@@ -255,7 +255,10 @@ fn a_task_ticked_on_the_page_is_done_in_the_next_render() {
     let body = answer["body"].as_str().expect("a body");
     let checkbox = haircut(body).expect("a task to tick");
     assert!(checkbox.contains("w-row-check") && !checkbox.contains(" checked"));
-    assert_eq!(body.matches(r#"w-list-group-head">2026-06-30"#).count(), 1);
+    let day = tilo_ui_base::format::day_fact_today("2026-06-30".parse().expect("a date"), None);
+    let heading = format!(r#"<time datetime="2026-06-30">{}</time>"#, day.text);
+    assert_eq!(body.matches(&heading).count(), 1);
+    assert!(!body.contains(">2026-06-30<"));
     let overview = body
         .split_once("w-nav-overview")
         .expect("overview")

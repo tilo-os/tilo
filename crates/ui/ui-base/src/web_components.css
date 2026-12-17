@@ -1812,11 +1812,15 @@ textarea.w-input { resize: vertical; min-height: 64px; }
 /* ── Virtual List, Grouped Headings & Chat/Assistant Transcript ── */
 .w-vlist { display: flex; flex-direction: column; gap: 4px; width: 100%; }
 .w-list-group-head {
+  margin: 0;
+  overflow-wrap: anywhere;
   padding: 12px 8px 4px;
   font-size: 12px;
   font-weight: 600;
   color: var(--tilo-text-dim);
 }
+.w-list-group-head.tone-danger { color: var(--tilo-danger); }
+.w-list-group-head.today { color: var(--tilo-focus); }
 .w-list-group-head:first-child { padding-top: 4px; }
 .w-list-item { position: relative; min-width: 0; }
 .w-list-item.done .w-row-title,

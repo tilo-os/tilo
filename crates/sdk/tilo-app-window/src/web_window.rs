@@ -2238,11 +2238,11 @@ impl WebHost for WebNodeHost<'_> {
     fn render_rows(&mut self, part: &str, out: &mut String) {
         const EST_ROW_PX: u64 = 88;
         const MAX_SPACER_PX: u64 = 8_000_000;
-        fn render(
-            host: &WebNodeHost<'_>,
-            row: &Node,
+        fn render<'a>(
+            host: &'a WebNodeHost<'_>,
+            row: &'a Node,
             chosen: &BTreeSet<&str>,
-            last: &mut Option<String>,
+            last: &mut Option<ListGroup<'a>>,
             out: &mut String,
         ) {
             if row.kind == "fragment" {
@@ -2252,15 +2252,11 @@ impl WebHost for WebNodeHost<'_> {
                 return;
             }
             if component_name(&row.kind) == Some("ListItem") {
-                let heading = format_list_group(row);
+                let heading = ListGroup::of(host.node, row);
                 if heading != *last
-                    && let Some(label) = &heading
+                    && let Some(group) = heading
                 {
-                    let _ = write!(
-                        out,
-                        r#"<div class="w-list-group-head">{}</div>"#,
-                        escape(label)
-                    );
+                    group.write(out);
                 }
                 *last = heading;
                 if let Some(value) = row.props.get("value").and_then(wire_text)
@@ -3216,42 +3212,80 @@ fn list_item_author_key(node: &Node) -> Option<String> {
     }
 }
 
-fn format_list_group(node: &Node) -> Option<String> {
-    if let Some(date_str) = node
-        .props
-        .get("group_date")
-        .and_then(wire_text)
-        .filter(|s| !s.trim().is_empty())
-    {
-        if let Ok(day) = tilo_failure::ignored!(
-            "group_date falls back to the plain group text when not a calendar date",
-            date_str.trim().parse::<tilo_ui_base::format::Date>()
-        ) {
-            let today = tilo_ui_base::clock::today();
-            let group_done = node
-                .props
-                .get("group_done")
-                .and_then(wire_bool)
-                .unwrap_or(false);
-            let label = if group_done {
-                tilo_ui_base::format::Formats::current().day_done(day, today)
-            } else {
-                tilo_ui_base::format::Formats::current()
-                    .day_fact(day, None, today)
-                    .text
-            };
-            if !label.is_empty() {
-                return Some(label);
-            }
+/// Compare stored group identities before formatting. Two days can read alike,
+/// and a long run of rows needs only one localized heading.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ListGroup<'a> {
+    Words(&'a str),
+    Calendar(&'a str),
+    Due(&'a str),
+    Done(&'a str),
+    Tail(&'a str),
+}
+
+impl<'a> ListGroup<'a> {
+    fn of(list: &'a Node, row: &'a Node) -> Option<Self> {
+        fn text<'a>(node: &'a Node, prop: &str) -> Option<&'a str> {
+            node.props
+                .get(prop)
+                .and_then(wire_text)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
         }
-        return Some(date_str.trim().to_owned());
+        if crate::reconcile::flag(row, "tail") {
+            return text(list, "tail_title").map(Self::Tail);
+        }
+        if let Some(date) = text(row, "group_date") {
+            return Some(Self::Calendar(date));
+        }
+        let Some(group) = text(row, "group") else {
+            return text(list, "ungrouped").map(Self::Words);
+        };
+        Some(if text(row, "group:as") != Some("date") {
+            Self::Words(group)
+        } else if crate::reconcile::flag(row, "group_done") {
+            Self::Done(group)
+        } else {
+            Self::Due(group)
+        })
     }
-    node.props
-        .get("group")
-        .and_then(wire_text)
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(str::to_owned)
+
+    fn write(self, out: &mut String) {
+        use tilo_ui_base::format;
+        let raw = match self {
+            Self::Words(s) | Self::Tail(s) | Self::Calendar(s) | Self::Due(s) | Self::Done(s) => s,
+        };
+        if !matches!(self, Self::Words(_) | Self::Tail(_))
+            && let Some(day) = tilo_formats::day_of(raw)
+        {
+            let today = tilo_ui_base::clock::today();
+            let (label, tone) = match self {
+                Self::Calendar(_) => (
+                    format::day_heading_short(day),
+                    if day == today { " today" } else { "" },
+                ),
+                Self::Done(_) => (format::day_done(day, today), ""),
+                _ => {
+                    let fact = format::day_fact(day, None, today);
+                    (
+                        fact.text,
+                        if fact.tone == tilo_ui_base::widget::Tone::Danger {
+                            " tone-danger"
+                        } else {
+                            ""
+                        },
+                    )
+                }
+            };
+            let _ = write!(
+                out,
+                r#"<h3 class="w-list-group-head{tone}"><time datetime="{day}">{}</time></h3>"#,
+                escape(&label)
+            );
+        } else {
+            let _ = write!(out, r#"<h3 class="w-list-group-head">{}</h3>"#, escape(raw));
+        }
+    }
 }
 
 fn render_ask_overlay(ask: &Ask, out: &mut String) {
@@ -3278,6 +3312,34 @@ fn render_ask_overlay(ask: &Ask, out: &mut String) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn calendar_and_history_days_are_never_overdue_and_literal_titles_stay_literal() {
+        let list = Node::empty("ui.VirtualList", "days");
+        let mut row = Node::empty("ui.ListItem", "entry");
+        let render = |row: &Node| {
+            let mut html = String::new();
+            if let Some(group) = ListGroup::of(&list, row) {
+                group.write(&mut html);
+            }
+            html
+        };
+        let day = jiff::civil::date(2000, 1, 1);
+        row.props
+            .insert("group".into(), WireVal::text("2000-01-01"));
+        assert!(render(&row).contains(">2000-01-01</h3>"));
+        row.props.insert("group:as".into(), WireVal::text("date"));
+        assert!(render(&row).contains("tone-danger"));
+        row.props.insert("group_done".into(), WireVal::Bool(true));
+        let done = render(&row);
+        assert!(done.contains(&tilo_ui_base::format::day_done_today(day)));
+        assert!(!done.contains("tone-danger"));
+        row.props
+            .insert("group_date".into(), WireVal::text("2000-01-01"));
+        let calendar = render(&row);
+        assert!(calendar.contains(&tilo_ui_base::format::day_heading_short(day)));
+        assert!(!calendar.contains("tone-danger"));
+    }
 
     #[test]
     fn the_header_exposes_the_documents_menu_even_without_other_actions() {
