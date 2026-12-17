@@ -2201,6 +2201,24 @@ private_env() {
   [[ -z ${RUST_BACKTRACE:-} ]] || printf 'RUST_BACKTRACE=%s\n' "$RUST_BACKTRACE"
 }
 
+# Package records contain absolute paths. Install and run at the image's
+# system store path, with its owner mapped to root only in this namespace.
+# An overlay keeps a new mount point off the host's /usr/share.
+server_store() {
+  local name=$1 mode=$2
+  if (( EUID != 0 )); then
+    printf '%s\0' --unshare-user --uid 0 --gid 0
+  fi
+  if [[ ! -d /usr/share/tilo-apps ]]; then
+    printf '%s\0' --overlay-src /usr/share --tmp-overlay /usr/share
+  fi
+  if [[ ! -d /usr/lib/tilo-runtime ]]; then
+    printf '%s\0' --overlay-src /usr/lib --tmp-overlay /usr/lib
+  fi
+  printf '%s\0' --ro-bind "$lounge/runtimes" /usr/lib/tilo-runtime
+  printf '%s\0' "$mode" "$runs/$name/system-apps" /usr/share/tilo-apps
+}
+
 # run_native NAME DIR COMMAND…: COMMAND as the service NAME, in a session of
 # its own, with only the environment $runs/NAME.env sets. bwrap puts the
 # stack's trust bundle (this machine's roots) at the one
@@ -2216,6 +2234,11 @@ run_native() {
   # server's apps start in bwrap as the image places it (system_bwrap).
   mapfile -d '' -t trust < <(image_trust)
   mapfile -d '' -t placed < <(system_bwrap)
+  if [[ $name == server || $name == home ]]; then
+    local system=()
+    mapfile -d '' -t system < <(server_store "$name" --ro-bind)
+    placed+=("${system[@]}")
+  fi
   # bwrap as the caller's PATH finds it (the preflight's check), since the service's own
   # environment, which env -i starts it with, need not name where it is.
   setsid env -i "${envs[@]}" \
@@ -2283,8 +2306,12 @@ start_native_server() {
   # The apps the workspace runs, installed into this server's own store as a
   # device installs the packages it is given (install-apps.sh): once per set of
   # packages this context carries, and again when a build changes them.
-  TILO_INSTALL="$lounge/bin/app" TILO_RUNTIME_BUNDLE_DIR="$lounge/runtimes" \
-    sh "$lounge/install-apps.sh" "$lounge/packages" "$state/$name/apps" >&2 \
+  local system=()
+  mkdir -p "$runs/$name/system-apps"
+  mapfile -d '' -t system < <(server_store "$name" --bind)
+  TILO_INSTALL="$lounge/bin/app" TILO_RUNTIME_BUNDLE_DIR=/usr/lib/tilo-runtime \
+    bwrap --dev-bind / / "${system[@]}" -- \
+    sh "$lounge/install-apps.sh" "$lounge/packages" /usr/share/tilo-apps >&2 \
     || die 'could not install the apps the workspace runs'
   { private_env "$name" "$lounge/bin"
     image_env_here "$repo/os/containers/tilo-lounge/Containerfile" \
@@ -2293,21 +2320,11 @@ start_native_server() {
     # and the product font catalog its components lay text out from.
     printf '%s\n' "TILO_SURFACES=$lounge/surfaces"
     printf '%s\n' "TILO_FONT_CATALOG=${font_catalog:-$lounge/fonts}"
-    # The store the apps were installed into, and the launcher they start through. The key
-    # they are trusted by is where the image keeps it, in /etc/tilo (image_trust).
-    printf '%s\n' "TILO_APPS_DATA_DIR=$state/$name/apps" \
-      "TILO_LAUNCHER_PATH=$lounge/bin/tilo-launcher"
+    # TILO_APPS_DATA_DIR would hide the system store, including its publishers.
+    printf '%s\n' "TILO_LAUNCHER_PATH=$lounge/bin/tilo-launcher"
     [[ ${#ticket[@]} == 0 ]] || printf '%s\n' "${ticket[@]}"
     server_env "$name"
   } > "$runs/$name.env"
-  # The runtimes the apps execute, where a device keeps the ones it fetched: its
-  # store's runtimes/<version>, each one this context's (the image's are in
-  # /usr/lib/tilo-runtime, which a Tilo program resolves as well).
-  local version
-  mkdir -p "$state/$name/apps/runtimes"
-  for version in "$lounge"/runtimes/*/; do
-    ln -sfn "${version%/}" "$state/$name/apps/runtimes/$(basename "$version")"
-  done
   run_native "$name" "$state/$name" sh "$lounge/entrypoint.sh"
 }
 
