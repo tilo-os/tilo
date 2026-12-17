@@ -10,6 +10,7 @@
 
 use std::collections::BTreeMap;
 use std::io::BufReader;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use serde_json::Value;
@@ -47,9 +48,8 @@ struct Provider {
     steps: Arc<Steps>,
     asked: Arc<Mutex<Vec<Asked>>>,
     content: Arc<Store>,
-    /// What the device refuses every step with, `status` too, as it would a caller its grants do
-    /// not let in.
-    refusal: Option<String>,
+    /// What the device refuses its calls with, `status` too, and how many more it refuses.
+    refusal: Option<(ActionCallError, Arc<AtomicUsize>)>,
 }
 
 #[derive(Default)]
@@ -131,10 +131,14 @@ impl ActionProvider for Provider {
                 reason: "a step takes an object".into(),
             }));
         };
-        if let Some(reason) = &self.refusal {
-            return Pending::ready(Err(ActionCallError::Refused {
-                reason: reason.clone(),
-            }));
+        if let Some((refusal, left)) = &self.refusal
+            && left
+                .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |left| {
+                    left.checked_sub(1)
+                })
+                .is_ok()
+        {
+            return Pending::ready(Err(refusal.clone()));
         }
         let argument = Value::Object(argument);
         let action = request.target.address.action.clone();
@@ -212,24 +216,17 @@ impl Device {
         arch: &str,
         steps: impl Fn(&str, &Value) -> Answer + Send + Sync + 'static,
     ) -> Self {
-        Self::with_status(
-            serde_json::json!({
-                "daemon_version": "0.0.0-test",
-                "arch": arch,
-                "tools": { "cargo": true, "python3": true, "sccache": false, "podman": true },
-                "accounts": [],
-                "seat0": null,
-                "storage": { "layers_bytes": 0, "targets_bytes": 0, "free_bytes": null, "total_bytes": null },
-                "issues": [],
-            }),
-            steps,
-        )
+        Self::with_status(plain_status(arch), steps)
     }
 
-    /// A device that refuses every step, `status` too, in `reason`'s words.
-    pub fn refusing(reason: &str) -> Self {
-        // It refuses before any step runs, so no step answers.
-        Self::answering(Value::Null, |_, _| Ok(Value::Null), Some(reason.to_owned()))
+    /// A device that refuses its first `times` calls, `status` too, with `refusal`, and answers
+    /// `status` after them as [`Self::serving`] does.
+    pub fn refusing(refusal: ActionCallError, times: usize) -> Self {
+        Self::answering(
+            plain_status(std::env::consts::ARCH),
+            |_, _| Ok(Value::Null),
+            Some((refusal, Arc::new(AtomicUsize::new(times)))),
+        )
     }
 
     /// [`Self::serving`], answering `status` with `status`.
@@ -243,7 +240,7 @@ impl Device {
     fn answering(
         status: Value,
         steps: impl Fn(&str, &Value) -> Answer + Send + Sync + 'static,
-        refusal: Option<String>,
+        refusal: Option<(ActionCallError, Arc<AtomicUsize>)>,
     ) -> Self {
         let (person, device) = ([1; 32], [2; 32]);
         let asked = Arc::new(Mutex::new(Vec::new()));
@@ -305,4 +302,17 @@ impl Device {
     pub fn asked(&self) -> Vec<Asked> {
         self.asked.lock().unwrap().clone()
     }
+}
+
+/// What a device of `arch` with no accounts answers `status` with.
+fn plain_status(arch: &str) -> Value {
+    serde_json::json!({
+        "daemon_version": "0.0.0-test",
+        "arch": arch,
+        "tools": { "cargo": true, "python3": true, "sccache": false, "podman": true },
+        "accounts": [],
+        "seat0": null,
+        "storage": { "layers_bytes": 0, "targets_bytes": 0, "free_bytes": null, "total_bytes": null },
+        "issues": [],
+    })
 }

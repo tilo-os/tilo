@@ -129,7 +129,12 @@ tilo_test_env::scenario! {
     phase a_refusal_shows_its_own_words_and_only_a_dead_link_shows_no_answer;
     {
         let words = "not granted: the grant on devices/0202/vm#status is missing";
-        let device = Device::refusing(words);
+        let device = Device::refusing(
+            tilo_actions::remote::ActionCallError::Refused {
+                reason: words.into(),
+            },
+            usize::MAX,
+        );
         let refused = Remote::connect("dev", &device.machine, &device.route).err().unwrap();
         let shown = crate::app::connect_failure("dev", Some(true), &[], &refused);
         // What `vm status` prints of it: the state's words, the error and its hint.
@@ -144,5 +149,38 @@ tilo_test_env::scenario! {
         let dead = Remote::connect("dev", &machine, &route).err().unwrap();
         let silent = crate::app::connect_failure("dev", Some(true), &[], &dead);
         assert_eq!(silent.state, "no-answer", "{dead:?}");
+    }
+
+    phase a_link_that_drops_mid_call_and_a_call_never_answered_stay_no_answer;
+    {
+        use std::io::BufRead as _;
+
+        let device = Device::serving(|_, _| Ok(Value::Null));
+        // A daemon that takes the call, then drops the link before it answers.
+        let sockets = tempfile::tempdir().unwrap();
+        let native = sockets.path().join("native");
+        let listener = tilo_files::native::socket::bind(&native).unwrap();
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let Ok(stream) = stream else { return };
+                let mut call = String::new();
+                let _ = std::io::BufReader::new(stream.try_clone().unwrap()).read_line(&mut call);
+                drop(stream);
+            }
+        });
+        let machine = super::Machine {
+            native,
+            ..device.machine.clone()
+        };
+        let dropped = Remote::connect("dev", &machine, &device.route).err().unwrap();
+        let shown = crate::app::connect_failure("dev", Some(true), &[], &dropped);
+        assert_eq!(shown.state, "no-answer", "{dropped:?}");
+
+        // A call whose reply deadline passed is told as the one that never came.
+        let remote = Remote::connect("dev", &device.machine, &device.route).unwrap();
+        let unanswered =
+            remote.refused("status", tilo_actions::remote::ActionCallError::Unanswered);
+        let shown = crate::app::connect_failure("dev", Some(true), &[], &unanswered);
+        assert_eq!(shown.state, "no-answer", "{unanswered:?}");
     }
 }

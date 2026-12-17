@@ -728,12 +728,12 @@ impl App {
 
     /// Why a device that started gave no answer within its wait: the last refusal it gave, and
     /// to which workspace, after how long a join; what the guest's daemon holds and what it
-    /// said.
+    /// said. One that kept refusing in words is that refusal, in its words.
     fn never_answered(
         &mut self,
         vm: &Resolved,
         adapter: &dyn Hypervisor,
-        last_refusal: Option<String>,
+        last_refusal: Option<CliError>,
         joined: Option<&(Duration, String)>,
     ) -> CliError {
         let holds = self.guest_holds(vm).unwrap_or_default();
@@ -743,13 +743,25 @@ impl App {
             .device
             .as_ref()
             .map_or("no workspace", |route| route.workspace.as_str());
-        let why = last_refusal.map_or_else(String::new, |why| {
-            format!(" (last attempt, addressed to workspace {addressed}: {why})")
-        });
         let after = joined.map_or_else(
             || "of starting".to_owned(),
             |(took, steps)| format!("of joining, which took {}s ({steps})", took.as_secs()),
         );
+        let why = match last_refusal {
+            Some(CliError::Refused { vm, action, reason }) => {
+                return CliError::Refused {
+                    vm,
+                    action,
+                    reason: format!(
+                        "{reason}; it still refused 180s {after}, addressed to workspace {addressed}{holds}{said}"
+                    ),
+                };
+            }
+            Some(CliError::Unreachable { detail, .. }) => {
+                format!(" (last attempt, addressed to workspace {addressed}: {detail})")
+            }
+            _ => String::new(),
+        };
         CliError::Unreachable {
             vm: vm.name.clone(),
             detail: format!("its device did not answer within 180s {after}{why}{holds}{said}"),
@@ -2629,7 +2641,8 @@ impl App {
         let started = Instant::now();
         let mut remote = None;
         let mut last_whpx_running_check = started;
-        // Why the last attempt did not get an answer: what the person reads when none comes.
+        // Why the last attempt did not get an answer, or the words it was refused in: what the
+        // person reads when none comes.
         let mut last_refusal = None;
         while started.elapsed() < Duration::from_secs(180) {
             match self.connect(&vm) {
@@ -2637,8 +2650,11 @@ impl App {
                     remote = Some(connected);
                     break;
                 }
-                Err(CliError::Unreachable { detail, .. }) => {
-                    last_refusal = Some(detail);
+                // A device that is still settling refuses in words that pass (no workspace yet, a
+                // roster behind, a rate limit), and its refusals carry no code that tells those
+                // from a lasting one: it is asked again, as one that does not answer is.
+                Err(error @ (CliError::Unreachable { .. } | CliError::Refused { .. })) => {
+                    last_refusal = Some(error);
                     if vm.entry.hypervisor == "whpx"
                         && last_whpx_running_check.elapsed() >= Duration::from_secs(2)
                     {
@@ -2652,8 +2668,8 @@ impl App {
                     };
                     std::thread::sleep(interval);
                 }
-                // The device answered. Waiting cannot fix a missing grant, an image without
-                // the step, or any other semantic failure.
+                // The device answered with a lasting no. Waiting cannot fix a missing grant, an
+                // image without the step, or any other semantic failure.
                 Err(error) => return Err(error),
             }
         }
@@ -6250,6 +6266,74 @@ mod host_layer_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `vm start` on a device of `device`'s, registered as `dev`, asked as `device`'s machine.
+    fn start_device(device: &crate::remote::fixture::Device) -> Result<Outcome, CliError> {
+        let dir = tempfile::tempdir().unwrap();
+        let registry_path = dir.path().join("vms.toml");
+        let mut registry = Registry::default();
+        registry.vms.insert(
+            "dev".into(),
+            VmEntry {
+                hypervisor: hypervisor::DEVICE.into(),
+                device: Some(device.route.clone()),
+                ..VmEntry::default()
+            },
+        );
+        registry.save(&registry_path).unwrap();
+        let mut app = App {
+            json: true,
+            local: false,
+            target: None,
+            worktree: None,
+            registry_path,
+            runner: SystemRunner { cwd: None },
+            receipt: Receipt::new(dir.path(), vec![]),
+            warnings: Vec::new(),
+            machine: Some(device.machine.clone()),
+        };
+        app.vm_start(Some("dev"))
+    }
+
+    /// A device that is still settling refuses in words that pass ("this device does not have
+    /// that workspace" until it holds the one it joined): `vm start` asks it again and is
+    /// answered. One that refuses for good, a grant this machine lacks, stops the start at once,
+    /// naming that grant.
+    #[test]
+    fn vm_start_asks_again_through_a_passing_refusal_and_stops_on_a_lasting_one() {
+        use crate::remote::fixture::Device;
+        use tilo_actions::remote::ActionCallError;
+
+        let settling = Device::refusing(
+            ActionCallError::Refused {
+                reason: "this device does not have that workspace".into(),
+            },
+            2,
+        );
+        let up = start_device(&settling).unwrap();
+        assert!(up.text.contains("VM dev is up"), "{}", up.text);
+
+        let ungranted = Device::refusing(ActionCallError::NotPermitted, usize::MAX);
+        let asked = Instant::now();
+        let Err(refused) = start_device(&ungranted) else {
+            panic!("a start this machine is not granted went ahead");
+        };
+        assert!(
+            asked.elapsed() < Duration::from_secs(2),
+            "it did not wait: {refused}"
+        );
+        assert!(
+            matches!(refused, CliError::NotGranted { .. }),
+            "{refused:?}"
+        );
+        let resource = format!("devices/{}/vm", ungranted.route.device);
+        assert!(refused.to_string().contains(&resource), "{refused}");
+        assert!(
+            refused.hint().contains(&format!("tilo grant {resource}")),
+            "{}",
+            refused.hint()
+        );
+    }
 
     /// A join's steps come from its daemon's journal marks, each from the one before; a boot
     /// that never spent its ticket lists the steps it did reach.

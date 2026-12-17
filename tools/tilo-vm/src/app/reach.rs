@@ -330,9 +330,13 @@ impl App {
         let remote = loop {
             match self.connect(vm) {
                 Ok(remote) => break remote,
-                Err(CliError::Unreachable { .. } | CliError::DeviceAsleep { .. })
-                    if started.elapsed() < WAKE_WAIT =>
-                {
+                // A refusal in words may pass once the device settles; one still given at the
+                // end of the wait is said in its words.
+                Err(
+                    CliError::Unreachable { .. }
+                    | CliError::DeviceAsleep { .. }
+                    | CliError::Refused { .. },
+                ) if started.elapsed() < WAKE_WAIT => {
                     std::thread::sleep(Duration::from_secs(2));
                 }
                 Err(

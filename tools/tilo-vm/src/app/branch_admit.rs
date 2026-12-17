@@ -534,9 +534,13 @@ impl Guests for LiveGuests {
         let resolved = self.app.resolve_vm(Some(vm))?;
         let mut remote = match self.app.connect(&resolved) {
             Ok(remote) => remote,
-            // A device that does not answer yet mid-boot is read again; one that never answers
-            // is what the admission's timeout names.
-            Err(CliError::Unreachable { .. } | CliError::NotJoined { .. }) => return Ok(None),
+            // A device that does not answer yet mid-boot, or refuses while it settles, is read
+            // again; one that never answers is what the admission's timeout names.
+            Err(
+                CliError::Unreachable { .. }
+                | CliError::NotJoined { .. }
+                | CliError::Refused { .. },
+            ) => return Ok(None),
             Err(error) => return Err(error),
         };
         let status = remote.status.clone();
