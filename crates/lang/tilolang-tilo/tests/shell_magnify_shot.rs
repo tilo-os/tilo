@@ -572,6 +572,46 @@ fn check_dock_spacing(shell: &StagedWindow, count: usize) {
     );
 }
 
+fn hover_front_minimize(shell: &mut StagedWindow) -> (f64, f64) {
+    // The left corner of Tasks is underneath Notes. Use the exposed light
+    // on the front window and check the glyph appears within its resting disc.
+    let light = shell
+        .accessible()
+        .into_iter()
+        .filter(|node| node.name.as_deref() == Some("Minimize"))
+        .filter_map(|node| node.bounds)
+        .min_by(|a, b| a.x0.total_cmp(&b.x0))
+        .unwrap();
+    let x = f64::midpoint(light.x0, light.x1);
+    let y = f64::midpoint(light.y0, light.y1);
+    assert!(x < 200.0, "the light leads the Notes toolbar: {light:?}");
+    let centre = usize_of_f64(x);
+    let scanline = |frame: &[u8]| {
+        frame
+            .chunks_exact(1280 * 4)
+            .nth(usize_of_f64(y))
+            .expect("the light is on screen")
+            .as_chunks::<4>()
+            .0
+            .to_vec()
+    };
+    let resting = scanline(&shell.harness.render_rgba());
+    shell.harness.hover_at(x, y);
+    settle(shell);
+    let hovered = scanline(&shell.harness.render_rgba());
+    assert_ne!(resting[centre], hovered[centre], "hover reveals the minus");
+    // Sample the red disc to the left. The pointer never entered it.
+    let changed = resting[..centre]
+        .iter()
+        .zip(&hovered[..centre])
+        .filter(|(face, ink)| {
+            face[0].saturating_sub(face[1]) > 100 && face[0].saturating_sub(ink[0]) > 60
+        })
+        .count();
+    assert!(changed >= 2, "hovering minimize also reveals close");
+    (x, y)
+}
+
 #[test]
 fn a_minimized_window_returns_from_its_own_dock_item() {
     let previews = tilo_ui_window_widgets::Previews::new();
@@ -590,38 +630,7 @@ fn a_minimized_window_returns_from_its_own_dock_item() {
     };
     let before = windows(&shell);
     assert!(before >= 2, "both windows have a minimize control");
-    // The left corner of Tasks is underneath Notes. Use the exposed light
-    // on the front window and check the glyph appears within its resting disc.
-    let light = shell
-        .accessible()
-        .into_iter()
-        .filter(|node| node.name.as_deref() == Some("Minimize"))
-        .filter_map(|node| node.bounds)
-        .min_by(|a, b| a.x0.total_cmp(&b.x0))
-        .unwrap();
-    let x = f64::midpoint(light.x0, light.x1);
-    let y = f64::midpoint(light.y0, light.y1);
-    assert!(x < 200.0, "the light leads the Notes toolbar: {light:?}");
-    let centre = (usize_of_f64(y) * 1280 + usize_of_f64(x)) * 4;
-    let resting = shell.harness.render_rgba();
-    shell.harness.hover_at(x, y);
-    settle(&mut shell);
-    let hovered = shell.harness.render_rgba();
-    assert_ne!(
-        &resting[centre..centre + 3],
-        &hovered[centre..centre + 3],
-        "hover reveals the minus"
-    );
-    // Sample the red disc to the left. The pointer never entered it.
-    let row = usize_of_f64(y) * 1280 * 4;
-    let changed = resting[row..centre]
-        .chunks_exact(4)
-        .zip(hovered[row..centre].chunks_exact(4))
-        .filter(|(face, ink)| {
-            face[0].saturating_sub(face[1]) > 100 && face[0].saturating_sub(ink[0]) > 60
-        })
-        .count();
-    assert!(changed >= 2, "hovering minimize also reveals close");
+    let (x, y) = hover_front_minimize(&mut shell);
     shell.harness.click_at(x, y);
     shell.exchange();
     shell.exchange();
