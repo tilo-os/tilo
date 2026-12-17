@@ -268,12 +268,14 @@ impl Magnify {
         }
     }
 
-    // Track the pointer along the run. Keep the last light source while
-    // the face settles, so leaving the window never flips the highlight.
+    // Follow the light only while the tile is a target. During the return
+    // its last highlight fades in place, even if the pointer crosses the
+    // workspace or keyboard focus jumps to the other end of the shelf.
     fn shoulder(&self) -> (f64, f64) {
         if self.tile.is_none()
             || self.motion.reduced()
             || (self.applied == 0.0 && self.painted_lift == 0.0)
+            || (self.extra.target() == 0.0 && self.lift.target() == 0.0)
             || self.rect.is_zero_area()
         {
             return self.light_at;

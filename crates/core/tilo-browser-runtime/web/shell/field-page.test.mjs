@@ -1738,22 +1738,31 @@ test('a jump across the dock transfers lift directly and reverses without a flas
         return sizes(${vertical});
       };
       try {
+        const light = i => lane.children[i].style.getPropertyValue('--dock-light');
+        const startLight = light(0);
         move(4);
         const jump = tick(10);
+        const jumpLight = light(0);
         // A scroll invalidates the cached geometry without changing the tiles.
         lane.parentElement.dispatchEvent(new Event('scroll'));
         const next = tick(8);
+        const lights = [startLight, jumpLight, light(0)];
+        const endLight = light(4);
         move(0);
         const reverse = tick(8);
+        const returnLight = light(4);
         const rest = tick(1000);
         move(0,2);
-        return {jump, next, reverse, rest, pending:frames.size};
+        return {jump, next, reverse, rest, pending:frames.size, lights, endLight, returnLight};
       } finally {
         window.requestAnimationFrame = request;
         window.cancelAnimationFrame = cancel;
       }
     })()`);
-    const {jump, next, reverse, rest, pending} = samples;
+    const {jump, next, reverse, rest, pending, lights, endLight, returnLight} = samples;
+    assert.ok(lights[0] && endLight);
+    assert.equal(new Set(lights).size, 1, 'outgoing light stays put through remeasurement');
+    assert.equal(endLight, returnLight, 'reversing leaves the other light in place');
     assert.ok(jump[4] > start[4] && next[4] > jump[4] && next[4] < start[0], JSON.stringify(samples));
     assert.ok(reverse[0] > next[0] && reverse[4] < next[4]);
     for (const widths of [jump, next, reverse]) {

@@ -2076,6 +2076,9 @@ function dockMotion(surface) {
       // Same compact, twice-differentiable curve as Magnify::target.
       const t = item.extent ? Math.max(0, 1 - distance / (2.25 * item.extent)) : 0;
       const wanted = item.grow * t ** 3 * (10 + t * (6 * t - 15));
+      // Keep the highlight in place while an outgoing face settles.
+      // A jump to a distant tile must not swing its light across the icon.
+      item.trackLight = !leaving && wanted > 0;
       const remaining = ((item.weight ?? wanted) - wanted) * tracking;
       item.weight = Math.abs(remaining) < .0003 ? wanted : wanted + remaining;
       if (item.weight !== wanted) moving = true;
@@ -2116,12 +2119,12 @@ function dockMotion(surface) {
       body.style.setProperty('--dock-stretch', room ? 1 + extraSpace / size : 1);
       run.toggleAttribute('data-wave-room', !!room);
     }
-    for (const {layer, lift, extent, advance, center} of items) {
+    for (const {layer, lift, extent, advance, center, trackLight} of items) {
       const shift = offset + advance;
       const percent = extent ? shift / extent * 100 : 0;
       layer.style.setProperty('--dock-shift', percent.toFixed(3) + '%');
       layer.style.setProperty('--dock-lift', lift.toFixed(4));
-      if (lift > 0) {
+      if (trackLight && lift > 0) {
         const position = Math.max(-.5, Math.min(.5, (axis - center - shift) / (extent * (1 + lift))));
         layer.style.setProperty('--dock-light', vertical
           ? '16% ' + (38 + 56 * position).toFixed(1) + '%'

@@ -250,6 +250,31 @@ fn sweeping_toward_the_next_tile_moves_it_on_the_input_frame() {
 }
 
 #[test]
+fn crossing_the_workspace_during_dock_return_does_not_swing_the_light() {
+    use tilo_process_services::time::testing::with_monotonic_time;
+
+    for theme in [Theme::dark(), Theme::light()] {
+        let mut driver = shelf_driver(theme.with_reduce_motion(false));
+        let rest = driver.targets()["t2"];
+        driver.hover_at(rest.center().x, rest.center().y);
+        assert!(settle(&mut driver, &mut Vec::new()));
+        let peak = driver.targets()["t2"].height();
+        let exit = Instant::now();
+        with_monotonic_time(exit, || driver.hover_at(1., 139.));
+        // Sample the same instant of the return with the pointer on opposite
+        // sides of the workspace. Only the passage of time should change it.
+        with_monotonic_time(exit + Duration::from_millis(32), || {
+            driver.hover_at(2., 139.);
+            let height = driver.targets()["t2"].height();
+            assert!(height > rest.height() && height < peak);
+            let left = driver.render_rgba();
+            driver.hover_at(599., 139.);
+            assert!(driver.render_rgba() == left);
+        });
+    }
+}
+
+#[test]
 fn leaving_settles_every_item_back_to_its_size() {
     let mut driver = driver_with(0.6, Theme::dark());
     let rest = driver.targets()["t2"].height();
