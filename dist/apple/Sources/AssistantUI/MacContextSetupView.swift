@@ -188,7 +188,10 @@ private func statePill(_ w: AssistantWords, _ tone: StatePill.Tone = .quiet) -> 
 private func dictBinding(_ d: Binding<[String: String]>, _ k: String) -> Binding<String> { Binding(get: { d.wrappedValue[k] ?? "" }, set: { d.wrappedValue[k] = $0 }) }
 private func submitDictSecret(_ d: Binding<[String: String]>, _ k: String, trim: Bool = false, run: @escaping @MainActor (Secret) async -> Void) {
     let raw = d.wrappedValue[k] ?? "", v = trim ? raw.trimmingCharacters(in: .whitespacesAndNewlines) : raw
-    guard !v.isEmpty else { return }; d.wrappedValue[k] = ""; Task { @MainActor in await run(Secret(v)) }
+    guard !v.isEmpty else { return }
+    let secret = Secret(v)
+    d.wrappedValue[k] = ""
+    Task { @MainActor in await run(secret) }
 }
 
 struct MacSnapshotSection: View {
@@ -388,7 +391,7 @@ struct MacLiveSection: View {
                         case .needsPassword: statePill(.macPasswordNeeded, .you); case .failed: statePill(.macFailed, .you); case .standardOAuth: EmptyView()
                         }
                     } extra: {
-                        if item.status == .needsPassword || item.status == .failed {
+                        if item.status == .needsPassword {
                             SecretLine(label: AssistantWords.macMailPassword.said(["address": item.address]), typed: dictBinding($mailPasswords, item.id), button: AssistantWords.connect.said) { submitDictSecret($mailPasswords, item.id) { _ = await model.connectMacMail(item.address, password: $0) } }
                         }
                         rowProblem(item.error)

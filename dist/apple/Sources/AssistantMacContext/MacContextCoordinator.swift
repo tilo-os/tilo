@@ -728,7 +728,14 @@ public final class MacContextCoordinator {
     // MARK: Non-standard Mail & Projects
 
     private func showMailAccounts(_ localEmails: [MacMigration.DiscoveredLocalEmail], scope: MacContextScope) async {
-        let existing = Dictionary(((try? await engine.mailAccounts()) ?? []).map { ($0.address.lowercased(), $0) }, uniquingKeysWith: { _, b in b })
+        let existing: [String: PersonMailAccount]
+        var problem: String?
+        do {
+            existing = Dictionary(try await engine.mailAccounts().map { ($0.address.lowercased(), $0) }, uniquingKeysWith: { _, b in b })
+        } catch {
+            existing = [:]
+            problem = MacMailConnectItem.mailProblem(error, fallback: .macMailListFailed).said
+        }
         guard current == scope else { return }
         var items: [MacMailConnectItem] = []
         for email in localEmails {
@@ -737,6 +744,8 @@ public final class MacContextCoordinator {
                 items.append(.init(id: addr, address: addr, displayName: k.displayName, username: addr, incomingHost: k.incomingHost, incomingPort: k.incomingPort, outgoingHost: k.outgoingHost, outgoingPort: k.outgoingPort, foundHow: "already connected", status: .connected))
             } else if MacMigration.isStandardOAuthDomain(addr) {
                 items.append(.init(id: addr, address: addr, displayName: email.displayName, status: .standardOAuth))
+            } else if let problem {
+                items.append(.init(id: addr, address: addr, displayName: email.displayName, status: .failed, error: problem))
             } else {
                 items.append(.init(id: addr, address: addr, displayName: email.displayName,
                                    incomingHost: email.localIncomingHost ?? "", outgoingHost: email.localOutgoingHost ?? "", status: .needsPassword))
@@ -746,30 +755,18 @@ public final class MacContextCoordinator {
     }
 
     public func connectMail(_ address: String, password: Secret) async throws {
-        guard let scope = current else { return }
         let key = address.lowercased()
-        guard var item = state.mailAccounts.first(where: { $0.id == key }) else { return }
-        updateItem(\.mailAccounts, id: key) { $0.status = .connecting; $0.error = nil }
-        do {
-            if item.incomingHost.isEmpty || item.outgoingHost.isEmpty {
-                let servers = try await engine.discoverMailServers(address: item.address)
-                guard current == scope else { throw CancellationError() }
-                if let signIn = servers.ownSignIn, !signIn.isEmpty {
-                    updateItem(\.mailAccounts, id: key) { $0.status = .standardOAuth; $0.foundHow = signIn }
-                    return
-                }
-                item.incomingHost = servers.incomingHost; item.incomingPort = servers.incomingPort
-                item.outgoingHost = servers.outgoingHost; item.outgoingPort = servers.outgoingPort
-                item.username = servers.username ?? item.address
-            }
-            _ = try await engine.addMailAccount(address: item.address, displayName: item.displayName, username: item.username, incomingHost: item.incomingHost, incomingPort: item.incomingPort, outgoingHost: item.outgoingHost, outgoingPort: item.outgoingPort, password: Protected(password.handOver()))
-            guard current == scope else { throw CancellationError() }
-            updateItem(\.mailAccounts, id: key) { $0 = item; $0.status = .connected; $0.error = nil }
-        } catch {
-            guard current == scope else { throw CancellationError() }
-            updateItem(\.mailAccounts, id: key) { $0.status = .needsPassword; $0.error = error.localizedDescription }
-            throw error
+        guard let scope = current, !password.isEmpty,
+              let item = state.mailAccounts.first(where: { $0.id == key }), item.status == .needsPassword else {
+            throw CancellationError()
         }
+        updateItem(\.mailAccounts, id: key) { $0.status = .connecting; $0.error = nil }
+        let result = try await item.connect(using: engine, password: password) {
+            self.current == scope && self.state.mailAccounts.contains { $0.id == key && $0.status == .connecting }
+        }
+        guard current == scope else { throw CancellationError() }
+        updateItem(\.mailAccounts, id: key) { $0 = result }
+        if let message = result.error { throw SourceProblem.refused(message) }
     }
 
     public func addProjectFolder(_ url: URL) async throws {

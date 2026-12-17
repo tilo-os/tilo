@@ -20,8 +20,8 @@ public enum PersonProvider: String, Sendable, CaseIterable {
     case connections = "tilo.connections"
     /// Workspace activity and away attention summaries.
     case activity = "tilo.activity"
-    /// The person's mail accounts kept on their host (IMAP/SMTP discovery and sign-in).
-    case mail = "so.tilo.mail"
+    /// The workspace's account service, invoked by the signed-in person for mail setup.
+    case accounts = "tilo.accounts"
 }
 
 /// What a person typed into a protected field, on its way to their host. It says nothing of
@@ -207,7 +207,7 @@ extension TiloEngine {
             abort = { [weak self, token = snapshot.token] in self?.abortSnapshot(token) }
         }
         // The browser follows the original receipt for up to 85 seconds after acceptance.
-        let patience: Duration? = snapshot != nil && action == "assess" ? .seconds(105) : nil
+        let patience: Duration? = provider == .accounts || (snapshot != nil && action == "assess") ? .seconds(105) : nil
         let answer = try await ask("return globalThis.__tiloLive.person(given, provider, resource, action, argument, hidden, scope)",
                                    patience: patience, passed, hiding: secret, abort: abort, beforeDispatch: snapshot?.beforeDispatch)
         return try unwrapEnvelope(answer, as: type)

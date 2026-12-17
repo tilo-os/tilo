@@ -72,7 +72,13 @@ extension AssistantModel {
     public func addCustomMacMCP(address: String) async -> Bool { await call { try await self.source.addCustomMacMCP(address: address) } }
     public func addCustomMacDevAuth(origin: String, username: String, secret: Secret) async -> Bool { await call { try await self.source.addCustomMacDevAuth(origin: origin, username: username, secret: secret) } }
     public func unlockMacDevAuth(_ id: String, passphrase: Secret) async -> Bool { await call { try await self.source.unlockMacDevAuth(id, passphrase: passphrase) } }
-    public func connectMacMail(_ address: String, password: Secret) async -> Bool { await call { try await self.source.connectMacMail(address, password: password) } }
+    public func connectMacMail(_ address: String, password: Secret) async -> Bool {
+        // The account row owns the connection result. A second banner would repeat it.
+        do {
+            try await source.connectMacMail(address, password: password)
+            return !Task.isCancelled
+        } catch { return false }
+    }
     public func migrateMacProject(_ id: String) { perform { try await self.source.migrateMacProject(id) } }
     public func cancelMacProjectSync(_ id: String) { fire { await self.source.cancelMacProjectSync(id) } }
     public func addMacProjectFolder(_ url: URL) { perform { try await self.source.addMacProjectFolder(url) } }

@@ -453,8 +453,16 @@ final class Recording: AssistantSource, @unchecked Sendable {
     private var written: [String] = []
     private var secrets: [String] = []
 
-    init(_ inner: MemorySource) {
+    private let mail: (@MainActor @Sendable (String, Secret) async throws -> Void)?
+
+    init(_ inner: MemorySource, mail: (@MainActor @Sendable (String, Secret) async throws -> Void)? = nil) {
         self.inner = inner
+        self.mail = mail
+    }
+
+    func connectMacMail(_ address: String, password: Secret) async throws {
+        note("connectMacMail(\(password))")
+        try await mail?(address, password)
     }
 
     /// Every call so far, oldest first: its name and what it carried.

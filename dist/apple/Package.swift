@@ -104,7 +104,10 @@ let package = Package(
             "AssistantCore", "AssistantUI", "AssistantDrawing",
             .target(name: "AssistantMacContext", condition: .when(platforms: [.macOS])),
         ] + voiceTargets),
-        .testTarget(name: "TiloLiveTests", dependencies: ["ShellCore", "TiloLive", "AssistantCore", "AssistantClosed", "AssistantTilo"], exclude: ["Fixtures"]),
+        .testTarget(name: "TiloLiveTests", dependencies: [
+            "ShellCore", "TiloLive", "AssistantCore", "AssistantClosed", "AssistantTilo",
+            .target(name: "AssistantMacContext", condition: .when(platforms: [.macOS])),
+        ], exclude: ["Fixtures"]),
     ],
     swiftLanguageModes: [.v6]
 )

@@ -558,6 +558,13 @@
 "mac-passphrase" = "Key passphrase";
 "mac-found" = "Found";
 "mac-mail-password" = "Password for {address}";
+"mac-mail-unavailable" = "Mail setup isn’t available on this server. Check for Tilo updates.";
+"mac-mail-denied" = "You don’t have permission to connect mail in this workspace.";
+"mac-mail-sign-in" = "Use your provider’s sign-in in Accounts to connect this address.";
+"mac-mail-servers" = "Tilo couldn’t find both mail servers. Check the server settings in Accounts.";
+"mac-mail-check" = "Tilo couldn’t connect. Check the mail server settings and enter your password again.";
+"mac-mail-unconfirmed" = "Tilo couldn’t confirm the connection. Check Accounts before trying again.";
+"mac-mail-list-failed" = "Tilo couldn’t check your connected accounts. Check your connection and try again.";
 "mac-vault-note" = "Bring logins and one-time codes into your Tilo vault from an export file. Banking and password-manager entries start unchecked.";
 "mac-vault-import" = "Import an export file";
 "mac-vault-tool" = "Unlock the password manager";

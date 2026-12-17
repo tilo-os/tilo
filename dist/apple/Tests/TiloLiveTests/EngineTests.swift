@@ -1,4 +1,6 @@
 #if os(macOS)
+import AssistantCore
+@testable import AssistantMacContext
 import ShellCore
 @testable import TiloLive
 import WebKit
@@ -491,6 +493,131 @@ final class EngineTests: XCTestCase {
                                                   contentWorld: .page) as? String ?? ""
     }
 
+    func testMailSetupUsesTheAccountsServiceAndFollowsTheOriginalReceipt() async throws {
+        try await run(#"""
+        location.hash = '#/w/ws-1/so.tilo.chat';
+        window.calls = [];
+        const account = {id:'a',address:'reader@example.test',displayName:'Reader',hasSecret:true,
+          incomingHost:'imap.example.test',incomingPort:1993,outgoingHost:'smtp.example.test',outgoingPort:1465};
+        const success = value => ({state:'succeeded',invocation:'add-1',output:{value}});
+        tiloNativeHost.device({person:'reader',workspace:'ws-1',
+          async invoke({provider,address:{resource,action}}, args) {
+            calls.push(action);
+            if (provider !== 'tilo.accounts' || resource !== 'accounts') throw new Error('unknown_action');
+            if (action === 'list') return success({accounts:[],active:''});
+            if (action === 'find-servers' && Object.keys(args).length === 1 && args.address === account.address)
+              return success({provider:'other',incoming:{name:account.incomingHost,port:1993},
+                              outgoing:{name:account.outgoingHost,port:1465},username:'reader'});
+            if (action === 'add-mail' && args.password === ' disposable ' && args.username === 'reader' &&
+                Object.keys(account).every(k => ['id','hasSecret'].includes(k) || args[k] === account[k]))
+              return {state:'accepted',invocation:'add-1'};
+            if (action === 'add-mail-with-item' && args.password === 'vault.item:fixture') return success(account);
+            throw new Error('Unexpected account action or argument');
+          },
+          async status(id) {
+            if (id !== 'add-1') throw new Error('Wrong receipt');
+            calls.push('status');
+            return success(account);
+          }
+        });
+        enter()
+        """#)
+        try await until("the mail device is in") { if case .open = self.engine.state { true } else { false } }
+        let listed = try await engine.mailAccounts()
+        XCTAssertTrue(listed.isEmpty)
+        let address = "reader@example.test"
+        let row = MacMailConnectItem(id: address, address: address, displayName: "Reader", status: .needsPassword)
+        let account = try await row.connect(using: engine, password: Secret(" disposable ")) { true }
+        XCTAssertEqual(account.status, .connected)
+        XCTAssertNil(account.error)
+        XCTAssertEqual(account.address, address)
+        let referenced = try await engine.addMailAccountWithVaultItem(address: address,
+            incomingHost: account.incomingHost, outgoingHost: account.outgoingHost, vaultRef: "vault.item:fixture")
+        XCTAssertEqual(referenced.id, "a")
+        let calls = try await said("return calls.join(',')")
+        XCTAssertEqual(calls, "list,find-servers,add-mail,status,add-mail-with-item")
+    }
+
+    func testDeniedMailSetupNeverEchoesThePasswordOrResubmits() async throws {
+        try await run(#"""
+        location.hash = '#/w/ws-1/so.tilo.chat';
+        window.submissions = 0;
+        tiloNativeHost.device({person:'reader', workspace:'ws-1', async invoke(target, args) {
+          window.submissions++;
+          return {state:'failed',error:{code:'not_permitted',message:'Rejected ' + args.password}};
+        }});
+        enter()
+        """#)
+        try await until("the mail device is in") { if case .open = self.engine.state { true } else { false } }
+        do {
+            _ = try await engine.addMailAccount(address: "reader@example.test", incomingHost: "imap.example.test",
+                outgoingHost: "smtp.example.test", password: Protected("disposable"))
+            XCTFail("Denied request succeeded")
+        } catch TiloEngine.Problem.refused(let code, let reason) {
+            XCTAssertEqual(code, "not_permitted")
+            XCTAssertFalse(reason.contains("disposable"))
+        }
+        let calls = try await said("return String(window.submissions)")
+        XCTAssertEqual(calls, "1")
+    }
+
+    func testMailSetupStopsAtDiscoveryOnProviderSignInOrSessionChange() async throws {
+        try await run(#"""
+        location.hash = '#/w/ws-1/so.tilo.chat';
+        window.calls = [];
+        tiloNativeHost.device({person:'reader',workspace:'ws-1',
+          async invoke({address:{action}}, args) {
+            calls.push([action,Object.keys(args).join(',')].join(':'));
+            return {state:'succeeded',output:{value:{provider:calls.length===1?'google':'other',
+              incoming:{name:'imap.example.test',port:993},outgoing:{name:'smtp.example.test',port:465}}}};
+          }});
+        enter()
+        """#)
+        try await until("signed in") { if case .open = self.engine.state { true } else { false } }
+        let row = MacMailConnectItem(id: "m", address: "reader@example.test", status: .needsPassword)
+        let other = try await row.connect(using: engine, password: Secret("fixture")) { true }
+        XCTAssertEqual(other.status, .failed)
+        XCTAssertEqual(other.error, AssistantWords.macMailSignIn.said)
+        var current = true
+        do {
+            _ = try await row.connect(using: engine, password: Secret("fixture")) {
+                defer { current = false }
+                return current
+            }
+            XCTFail("An expired session may not finish a connection")
+        } catch is CancellationError {}
+        let calls = try await said("return calls.join(';')")
+        XCTAssertEqual(calls, "find-servers:address;find-servers:address")
+    }
+
+    func testMailSetupDistinguishesDenialFromLoginFailureAndLostReceipt() async throws {
+        try await run(#"""
+        location.hash = '#/w/ws-1/so.tilo.chat';
+        window.submissions = 0;
+        tiloNativeHost.device({person:'reader',workspace:'ws-1',
+          async invoke({address:{action}}, args) {
+            if (action !== 'add-mail') throw new Error('Already have both servers');
+            const code = ['not_permitted','unknown_action','refused'][submissions++];
+            if (!code) return {state:'accepted',invocation:'first'};
+            return {state:'failed',error:{code,message:'private '+args.password}};
+          },
+          async status() { return {state:'succeeded',invocation:'different',output:{value:{
+            id:'foreign',address:'reader@example.test',hasSecret:true}}}; }
+        });
+        enter()
+        """#)
+        try await until("signed in") { if case .open = self.engine.state { true } else { false } }
+        let row = MacMailConnectItem(id: "m", address: "reader@example.test", incomingHost: "imap.example.test",
+                                     outgoingHost: "smtp.example.test", status: .needsPassword)
+        for expected in [AssistantWords.macMailDenied, .macMailUnavailable, .macMailCheck, .macMailUnconfirmed] {
+            let result = try await row.connect(using: engine, password: Secret("fixture")) { true }
+            XCTAssertEqual(result.status, expected == .macMailCheck ? .needsPassword : .failed)
+            XCTAssertEqual(result.error, expected.said)
+        }
+        let calls = try await said("return String(submissions)")
+        XCTAssertEqual(calls, "4")
+    }
+
     func testThePersonsOwnProvidersAnswerTheAppsCodeThroughThePagesSession() async throws {
         try await enterAsADevice()
         let linked = try await engine.modelProviders()
@@ -612,11 +739,14 @@ final class EngineTests: XCTestCase {
     func testAProviderOffTheEnginesListIsRefusedBeforeThePageIsAsked() async throws {
         try await enterAsADevice()
         XCTAssertEqual(PersonProvider.allCases.map(\.rawValue),
-                       ["tilo.models", "tilo.vault", "tilo.events", "so.tilo.assistant", "tilo.initiative", "tilo.connections", "tilo.activity", "so.tilo.mail"])
+                       ["tilo.models", "tilo.vault", "tilo.events", "so.tilo.assistant", "tilo.initiative", "tilo.connections", "tilo.activity", "tilo.accounts"])
         // With the engine's own pass: what the device could ask its host, and the engine does not.
         let refused = try await engine.view.callAsyncJavaScript(#"""
             const said = [];
-            for (const provider of ['tilo.environment', 'tilo.mcp-server', 'tilo.device-pairing', 'so.tilo.calendar', 'tilo.server',
+            for (const [resource,action] of [['mail.accounts','list'],['accounts','remove'],['accounts','add-mail']]) {
+              said.push(JSON.parse(await __tiloLive.person(pass,'tilo.accounts',resource,action,{},null)).error?.code ?? 'answered');
+            }
+            for (const provider of ['tilo.environment', 'tilo.mcp-server', 'tilo.device-pairing', 'so.tilo.calendar', 'so.tilo.mail', 'tilo.server',
                                     'tilo.learned', 'workspace.permissions:ws-1', 'record:so.tilo.chat:x', 'tilo.models ', 'TILO.MODELS', '']) {
               said.push(JSON.parse(await __tiloLive.person(pass, provider, 'models', 'list', null, null)).error?.code ?? 'answered');
             }

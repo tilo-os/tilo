@@ -528,6 +528,7 @@ public enum EngineScript {
       \#(handoffTransport)
       // The steps of putting one or more files into the workspace this page is in (`put` below).
       const putSteps = new Set(['offered', 'begin', 'append', 'finish', 'many']);
+      const mailSetup = new Set(['list', 'find-servers', 'add-mail', 'add-mail-with-item']);
 
       Object.defineProperty(globalThis, '__tiloLive', {value: Object.freeze({
         seen,
@@ -540,6 +541,11 @@ public enum EngineScript {
           if (!holds(given) || !providers.has(provider)) return unknown(provider, action);
           if (!device) return noDevice();
           const secret = hidden && typeof hidden.value === 'string' ? hidden.value : '';
+          const accounts = provider === 'tilo.accounts';
+          if (accounts && (resource !== 'accounts' || !mailSetup.has(action) ||
+              (action === 'add-mail' ? hidden?.field !== 'password' || !secret : hidden != null))) {
+            return unknown(provider, action);
+          }
           const snapshot = provider === 'tilo.initiative' && resource === 'proposals' && snapshotFields.has(action);
           if (snapshot !== !!scope) return unknown(provider, action);
           let controller;
@@ -554,9 +560,17 @@ public enum EngineScript {
           }
           try {
             const plain = snapshot || (argument && Object.keys(argument).length) ? argument : null;
-            const answer = await device.invoke({provider, address: {resource, action}},
+            const sender = device, person = accounts && sender.person, workspace = accounts && sender.workspace;
+            let answer = await sender.invoke({provider, address: {resource, action}},
               hidden ? {...(argument ?? {}), [hidden.field]: secret} : plain,
               controller ? {signal: controller.signal} : undefined);
+            if (accounts) {
+              // Checking a login may outlast the first reply. Follow that receipt only.
+              const id = answer?.invocation;
+              const current = reply => device === sender && sender.person === person && sender.workspace === workspace && reply?.invocation === id;
+              answer = await settled(answer, current);
+              if (!current(answer)) return JSON.stringify({error: {code: 'unanswered'}});
+            }
             if (snapshot && !sameSession(scope)) return JSON.stringify({error: {code: 'session_changed'}});
             if (snapshot && (controller.signal.aborted || answer?.state === 'cancelled')) {
               return JSON.stringify({error: {code: 'cancelled'}});
