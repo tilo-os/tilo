@@ -798,6 +798,32 @@ html, body {
   }
   .w-empty.inline + .w-col > .w-btn[data-fill]:active:enabled { scale: .985; }
 }
+/* Measure the space left above the composer, including when typing
+   several lines or sharing a short window with the on-screen keyboard. */
+.w-docked-content:has(.w-empty.inline + .w-col > .w-btn[data-fill]) {
+  container: welcome / size;
+}
+@container welcome (height < 440px) {
+  .w-col:has(> .w-empty.inline + .w-col > .w-btn[data-fill]) > .w-spacer { display: none; }
+  .w-empty.inline:has(+ .w-col > .w-btn[data-fill]) {
+    padding: 0;
+    gap: 4px;
+  }
+  .w-empty.inline:has(+ .w-col > .w-btn[data-fill]) .w-empty-icon { display: none; }
+}
+@container welcome (height < 340px) {
+  .w-empty.inline:has(+ .w-col > .w-btn[data-fill]) .w-empty-msg { display: none; }
+  .w-empty.inline:has(+ .w-col > .w-btn[data-fill]) .w-empty-title { font-size: 16px; }
+}
+@container welcome (height < 440px) and (width >= 550px) {
+  .w-empty.inline + .w-col:has(> .w-btn[data-fill]) {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    max-width: 42rem !important;
+  }
+  .w-empty.inline + .w-col > .w-btn[data-fill] { height: 100%; }
+}
+
 .w-row > .w-btn[data-fill] {
   flex: var(--button-fill) 1 0px; min-width: 0; padding-inline: 4px; container-type: inline-size;
 }

@@ -1826,3 +1826,32 @@ test('a narrow pane opens its own sidebar, keeps focus inside and releases it on
   await tab.waitFor("!shell.dataset.drawerOpen && getComputedStyle(panel).position!=='absolute'");
   await tab.evaluate('pane.dispose()');
 });
+
+test('a shorter Assistant pane keeps suggested actions above the focused composer', async t => {
+  const tab = await fixture(t);
+  const css = readFileSync(new URL('../../../../ui/ui-base/src/web_components.css', import.meta.url), 'utf8');
+  const result = await tab.evaluate(`(() => {
+    document.head.appendChild(document.createElement('style')).textContent = ${JSON.stringify(css)};
+    document.body.innerHTML = '<div class="w-docked" style="width:600px;height:580px">' +
+      '<div class="w-docked-content"><div class="w-col" style="align-items:center;padding:16px;gap:14px">' +
+      '<div class="w-empty inline"><div class="w-empty-icon"></div><div class="w-empty-title">Welcome</div>' +
+      '<div class="w-empty-msg">Choose a suggestion or start typing.</div></div>' +
+      '<div class="w-col" style="width:100%;max-width:28rem;gap:6px">' +
+      ['Plan my day', 'Draft a note', 'Catch me up', 'Summarize mail'].map(label =>
+        '<button class="w-btn secondary" data-fill>' + label + '</button>').join('') +
+      '</div></div></div><div class="w-docked-foot"><textarea></textarea></div></div>';
+    const pane = document.querySelector('.w-docked');
+    const input = pane.querySelector('textarea');
+    const actions = [...pane.querySelectorAll('button')];
+    const single = actions[1].offsetTop > actions[0].offsetTop;
+    input.focus();
+    pane.style.height = '250px';
+    const bounds = pane.firstElementChild.getBoundingClientRect();
+    const visible = actions.every(action => {
+      const r = action.getBoundingClientRect();
+      return r.top >= bounds.top && r.bottom <= bounds.bottom && r.height >= 44;
+    });
+    return {single, visible, focused: document.activeElement === input};
+  })()`);
+  assert.deepEqual(result, {single:true, visible:true, focused:true});
+});
