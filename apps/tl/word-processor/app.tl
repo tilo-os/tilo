@@ -855,8 +855,7 @@ action push_projection(d: Document, p: Projection) -> Result<Text, Text> uses fi
     }
 }
 
-/// Imports external changes from `p.path` (e.g. edited in LibreOffice or Word) back into `d` via
-/// CRDT reconciliation so untouched blocks, history, and undo stay intact.
+/// Imports changes from the linked file while preserving unchanged blocks, history and undo.
 action pull_projection(d: Document, p: Projection) -> Result<Text, Text> uses files (
     icon: .download,
     label: "Pull from projected file",
@@ -896,10 +895,8 @@ action pull_projection(d: Document, p: Projection) -> Result<Text, Text> uses fi
     }
 }
 
-/// Synchronizes `d` with its projected file `p` in both directions:
-/// - only document changed -> pushes outward to `.docx`/`.odt`
-/// - only file on disk changed -> pulls inward via CRDT reconciliation
-/// - both changed -> marks `"conflict"` without overwriting either side
+/// Syncs changes between the document and the linked file, flagging conflicts without
+/// overwriting either version when both have changed.
 action sync_projection(d: Document, p: Projection) -> Result<Text, Text> uses files (
     icon: .refresh,
     label: "Sync projection",
@@ -960,8 +957,7 @@ action remove_projection(d: Document, p: Projection) (icon: .unlink, label: "Sto
     d.projections.remove(p)
 }
 
-/// Imports a document file at `path` (`.docx`, `.odt`, `.rtf`, `.html`, `.md`, `.txt`) into `d`
-/// via CRDT reconciliation and optionally links it as a live bidirectional projection.
+/// Imports a file (.docx, .odt, .rtf, .html, .md or .txt) with optional two-way sync.
 action import_from_path(
     d: Document,
     path: Text,

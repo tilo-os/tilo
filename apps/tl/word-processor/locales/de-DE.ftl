@@ -746,14 +746,14 @@ d-4cbk25wg = In projizierte Datei schreiben
 d-4cbk25wg-p = Projektion
 
 d-5ahymxc5 = Aus projizierter Datei übernehmen
-    .doc = Importiert externe Änderungen aus `p.path` per CRDT-Abgleich zurück in `d`, sodass Verlauf und Rückgängig erhalten bleiben.
+    .doc = Übernimmt Änderungen aus der verknüpften Datei und behält unveränderte Blöcke, den Verlauf und die Rückgängig-Funktion bei.
     .w-this-document-is-open-to-view = Dieses Dokument ist nur zum Ansehen geöffnet
     .w-pdf-projections-are-one-way-exports = PDF-Projektionen sind reine Exporte und können nicht zurückübernommen werden
 
 d-5ahymxc5-p = Projektion
 
 d-pmdgwqxi = Projektion abgleichen
-    .doc = Synchronisiert `d` bidirektional mit der projizierten Datei `p` und markiert Konflikte, wenn beide Seiten geändert wurden.
+    .doc = Gleicht Änderungen zwischen dem Dokument und der verknüpften Datei ab und meldet bei beidseitigen Änderungen einen Konflikt, ohne eine Version zu überschreiben.
     .w-this-document-is-open-to-view = Dieses Dokument ist nur zum Ansehen geöffnet
 
 d-pmdgwqxi-p = Projektion
@@ -772,7 +772,7 @@ d-irdrvgf4 = Projektion beenden
 d-irdrvgf4-p = Projektion
 
 d-gjcy4wrx = Von Dateipfad importieren
-    .doc = Importiert eine Dokumentdatei unter `path` (`.docx`, `.odt`, `.rtf`, `.html`, `.md`, `.txt`) in `d` und verknüpft sie optional als Live-Projektion.
+    .doc = Importiert eine Datei (.docx, .odt, .rtf, .html, .md oder .txt) und kann Änderungen mit der Originaldatei abgleichen.
     .w-this-document-is-open-to-view = Dieses Dokument ist nur zum Ansehen geöffnet
     .w-name-the-file-path-to-import = Nennen Sie den zu importierenden Dateipfad
 
