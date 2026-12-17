@@ -7492,6 +7492,12 @@ env = { TILO_VM_BIN = "/target/tilo-vm-tool/tilo-vm" }
 requires = ["arch={arch}", "/dev/kvm", "disk-100g"]
 isolation = "nested"
 outputs = ["/target/publish/os-acceptance/{arch}/**"]
+# Only the joining desktop. The issuing device can display a one-use code.
+evidence = [
+    "/target/publish/os-acceptance/{arch}/joined-device/b-final.png",
+    "/target/publish/os-acceptance/{arch}/joined-device/joined-notes.png",
+    "/target/publish/os-acceptance/{arch}/joined-device/failure.txt",
+]
 git = true
 timeout_secs = 10800
 on = ["dispatch", "idle:240m", "stable"]
@@ -7514,6 +7520,12 @@ env = { TILO_VM_BIN = "/target/tilo-vm-tool/tilo-vm" }
 requires = ["arch={arch}", "/dev/kvm", "disk-100g"]
 isolation = "nested"
 outputs = ["/target/publish/os-acceptance-lean/{arch}/**"]
+# Only the joining desktop. The issuing device can display a one-use code.
+evidence = [
+    "/target/publish/os-acceptance-lean/{arch}/joined-device/b-final.png",
+    "/target/publish/os-acceptance-lean/{arch}/joined-device/joined-notes.png",
+    "/target/publish/os-acceptance-lean/{arch}/joined-device/failure.txt",
+]
 timeout_secs = 10800
 default = false
 dispatch_inputs = { tracks = "devices desktop" }
