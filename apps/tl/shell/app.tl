@@ -84,21 +84,19 @@ view shell_view(a: Layout) screen "Desktop shell" {
         if shell.editing != "" {
             // Keep the drop lanes behind every control. Only their animated
             // guides belong above the dock, windows and inspector.
-            if not space.compact {
-                let across = (space.width * space.rem - 2.0 * edge_lane()).max(48.0)
-                let along = (space.height * space.rem - 2.0 * edge_lane()).max(48.0)
-                stack(at: .top) {
-                    edge_target(shell, .top, across)
-                }
-                stack(at: .bottom) {
-                    edge_target(shell, .bottom, across)
-                }
-                stack(at: .leading) {
-                    edge_target(shell, .left, along)
-                }
-                stack(at: .trailing) {
-                    edge_target(shell, .right, along)
-                }
+            let across = (space.width * space.rem - 2.0 * edge_lane()).max(48.0)
+            let along = (space.height * space.rem - 2.0 * edge_lane()).max(48.0)
+            stack(at: .top) {
+                edge_target(shell, .top, across)
+            }
+            stack(at: .bottom) {
+                edge_target(shell, .bottom, across)
+            }
+            stack(at: .leading) {
+                edge_target(shell, .left, along)
+            }
+            stack(at: .trailing) {
+                edge_target(shell, .right, along)
             }
             // Preview the real places, without the desktop's resize or drop handlers.
             // Only the editor's handles and edge targets may rearrange the chrome.

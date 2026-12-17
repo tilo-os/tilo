@@ -78,11 +78,19 @@ action dock_drop(s: Shell, held: host.Resource, edge: Edge) (label: "Move to edg
 
 /// Press a handle to select the element or drag it directly to another edge.
 view editor_handle(s: Shell, element: Text, address: Text, title: Text) {
-    ui.DragSource(address, title: title) {
+    ui.DragSource(address, title: title, handle: true) {
         on activate: edit_desktop(s, element)
-        row(gap: .tight, align: .center, padding: .related) {
-            ui.Icon(.grip_vertical, accent: s.editing == element, secondary: s.editing != element)
-            if not space.compact {
+        if space.compact {
+            row(min: 44dp, padding: .sibling, align: .center, distribute: .center) {
+                ui.Icon(.grip_vertical, accent: true)
+            }
+        } else {
+            row(gap: .tight, align: .center, padding: .related) {
+                ui.Icon(
+                    .grip_vertical,
+                    accent: s.editing == element,
+                    secondary: s.editing != element,
+                )
                 ui.Text(title, role: .label, secondary: s.editing != element)
             }
         }
@@ -329,7 +337,7 @@ view edit_dock(s: Shell, page: Int) {
 // Use the desktop's offer. The inspector itself is always a narrow column.
 view desktop_editor(s: Shell, compact: Bool, room: Float, height_px: Float) {
     let wide = not compact and room >= 1060.0
-    let viewport = (height_px - if compact { 356.0 } else { 350.0 }).max(100.0).min(480.0)
+    let viewport = (height_px - if compact { 304.0 } else { 350.0 }).max(100.0).min(480.0)
     let selected = s.docks.find(d -> d.id() == s.editing)
     let current = if s.editing == "bar" { s.bar_edge } else { selected?.edge ?? s.dock_edge }
     // At phone widths, favour a clear view of the selected edge. A
@@ -402,6 +410,16 @@ view edit_panel(s: Shell, compact: Bool, viewport: Float, width: Float) {
                         } else {
                             if let extra = selected { extra.edge.label() } else { std.say("Dock") }
                         }
+                        // Move the selected element from the inspector on small screens.
+                        // The dock keeps its real size and every shortcut stays reachable.
+                        let grip = compact and s.editing != "windows"
+                        if grip {
+                            let address = if s.editing == "bar" {
+                                viewing.id()
+                            } else if let d = selected { d.id() } else { s.id() }
+                            editor_handle(s, s.editing, address, active)
+                        }
+                        let inline_add = width >= 272.0 and not grip
                         ui.MenuButton(active, role: .plain) {
                             ui.MenuItem("Desktop", checked: s.editing == "windows") {
                                 on choose: edit_desktop(s, "windows")
@@ -417,7 +435,12 @@ view edit_panel(s: Shell, compact: Bool, viewport: Float, width: Float) {
                                     on choose: edit_desktop(s, d.id())
                                 }
                             }
-                            if width < 272.0 {
+                            if width < 260.0 {
+                                ui.MenuItem("Preview", icon: .eye) {
+                                    on choose: set(previewing, s.editing)
+                                }
+                            }
+                            if not inline_add {
                                 for edge in free {
                                     ui.MenuItem(edge.label(), group: "Add dock", icon: .plus) {
                                         on choose: add_dock(s, edge)
@@ -426,10 +449,12 @@ view edit_panel(s: Shell, compact: Bool, viewport: Float, width: Float) {
                             }
                         }
                         spacer()
-                        ui.Button("Preview", icon: .eye, icon_only: true, role: .plain) {
-                            on press: set(previewing, s.editing)
+                        if width >= 260.0 {
+                            ui.Button("Preview", icon: .eye, icon_only: true, role: .plain) {
+                                on press: set(previewing, s.editing)
+                            }
                         }
-                        if width >= 272.0 and not free.is_empty() {
+                        if inline_add and not free.is_empty() {
                             ui.MenuButton("Add dock", icon: .plus, icon_only: true) {
                                 for edge in free {
                                     ui.MenuItem(edge.label()) {

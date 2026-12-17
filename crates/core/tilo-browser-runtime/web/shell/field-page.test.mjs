@@ -1525,8 +1525,28 @@ test('desktop handles only offer matching edges and commit once on release', asy
   assert.equal(await tab.evaluate('events.shift()?.event'),'activate');
   await tab.send('Emulation.setTouchEmulationEnabled',{enabled:true});
   const touch = (type,...touchPoints) => tab.send('Input.dispatchTouchEvent',{type,touchPoints});
-  await touch('touchStart',{x,y});
-  await touch('touchMove',{x:770,y:270});
+  // Compact layouts move the grip into the inspector to preserve the preview.
+  await tab.send('Emulation.setDeviceMetricsOverride',{width:390,height:540,deviceScaleFactor:1,mobile:false});
+  const grip = await tab.evaluate(`(() => {
+    const source = document.querySelector('[data-edge-handle]');
+    source.parentElement.className = 'w-panel';
+    const head = document.createElement('div');
+    head.className = 'w-panel-head';
+    source.parentElement.appendChild(head);
+    head.appendChild(source);
+    source.style.cssText = 'margin:90px auto';
+    const r = source.getBoundingClientRect();
+    return {x:r.x+2, y:r.y+2, width:r.width, height:r.height};
+  })()`);
+  assert.ok(grip.width >= 44 && grip.height >= 44);
+  const start = {x:grip.x, y:grip.y};
+  await touch('touchStart',start);
+  await touch('touchMove',{x:360,y:270});
+  await tab.waitFor("!!document.querySelector('[data-over]')");
+  await touch('touchCancel');
+  assert.equal(await tab.evaluate("events.length + document.querySelectorAll('[data-available],.w-edge-ghost').length"),0);
+  await touch('touchStart',start);
+  await touch('touchMove',{x:360,y:270});
   await touch('touchEnd');
   assert.deepEqual(await tab.evaluate('events.map(e=>[e.event,e.key,e.source,e.value])'),
     [['drop','trailing','handle',[46,90]]]);

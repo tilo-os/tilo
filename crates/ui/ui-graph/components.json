@@ -1099,6 +1099,11 @@
           "type": {
             "list": "text"
           }
+        },
+        {
+          "name": "handle",
+          "doc": "A dedicated grip. A finger drag moves the resource immediately instead of scrolling the surrounding view.",
+          "type": "bool"
         }
       ],
       "parts": [

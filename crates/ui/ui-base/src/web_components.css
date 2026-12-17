@@ -3715,6 +3715,32 @@ button.w-quote-lines:hover .w-quote-body { color: inherit; }
 .w-chrome-body:is([data-edge="leading"],[data-edge="trailing"]) .w-drag-source[data-edge-handle] {
   translate: 0 var(--handle-shift, 0px);
 }
+/* The compact inspector carries the grip so the real dock stays at
+   preview size. Clear the view of the landing edge during a drag. */
+.w-panel-head:has([data-edge-handle]) {
+  padding: 6px;
+  & [data-edge-handle] {
+    flex: none; width: 44px; height: 44px;
+    display: grid; place-items: center;
+  }
+  & .w-btn.icon-only { width: 44px; height: 44px; }
+  & .w-menu-wrap { min-width: 0; }
+  & .w-menu-wrap > .w-btn {
+    height: 44px; max-width: 100%; padding-inline: 6px;
+    & > span { overflow: hidden; text-overflow: ellipsis; }
+  }
+}
+.w-panel .w-menu-wrap > .w-btn:not(.icon-only):not(:has(.tilo-glyph))::after {
+  content: ""; width: 6px; height: 6px; flex: none;
+  border: solid currentColor; border-width: 0 1.5px 1.5px 0;
+  rotate: 45deg; margin-block-end: 3px;
+}
+.w-panel:has(> .w-panel-head [data-edge-handle]) {
+  @media (prefers-reduced-motion: no-preference) {
+    transition: opacity var(--tilo-fade, 130ms) ease-out;
+  }
+  &:has([data-moving]) { opacity: .2; }
+}
 .w-drag-source[data-edge-handle] {
   cursor: grab; touch-action: none; user-select: none;
   border-radius: var(--tilo-control-radius, 8px);

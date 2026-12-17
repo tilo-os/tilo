@@ -78,6 +78,7 @@ pub struct DragSource {
     /// on itself.
     key: String,
     rect: Rect,
+    handle: bool,
     lift: Option<Lift>,
     activate: tilo_ui_base::component::Event,
     /// Where the pointer last was, in this widget's logical coordinates.
@@ -104,6 +105,7 @@ impl DragSource {
             files: Vec::new(),
             key: key.into(),
             rect: Rect::ZERO,
+            handle: false,
             lift: None,
             activate: tilo_ui_base::component::Event::None,
             cursor: Point::ZERO,
@@ -300,6 +302,14 @@ impl Decorator for DragSource {
 
     fn needs_redraw(&self) -> bool {
         self.dirty || self.column.needs_redraw()
+    }
+
+    fn touch_claim(&self, point: Point) -> tilo_ui_base::interaction::TouchClaim {
+        if self.handle && self.takes(point) {
+            tilo_ui_base::interaction::TouchClaim::Drag
+        } else {
+            self.column.touch_claim(point)
+        }
     }
 
     fn wants_pointer_capture(&self) -> bool {

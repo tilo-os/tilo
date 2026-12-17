@@ -28,6 +28,8 @@ pub struct DragSourceProps {
     /// desktop's own drag of them, so a person can drop them into another window. Without them
     /// the drag carries its `resource` on this window's drag bus.
     pub files: Vec<String>,
+    /// A dedicated grip. A finger drag moves the resource immediately instead of scrolling the surrounding view.
+    pub handle: bool,
     /// What it draws.
     #[component(part(default))]
     pub content: Option<Element>,
@@ -45,6 +47,7 @@ impl Described for DragSource {
             resource,
             title,
             files,
+            handle,
             content,
             activate,
         } = props;
@@ -60,6 +63,7 @@ impl Described for DragSource {
             title.unwrap_or_default(),
         )
         .with_files(files.into_iter().map(std::path::PathBuf::from).collect());
+        source.handle = handle;
         source.activate = activate;
         source
     }
@@ -69,9 +73,11 @@ impl Described for DragSource {
             resource,
             title,
             files,
+            handle,
             content,
             activate,
         } = props;
+        self.handle = handle;
         self.activate = activate;
         self.set_content(
             content,

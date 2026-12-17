@@ -1177,6 +1177,19 @@ fn compact_desktop_edits_the_live_dock_and_keeps_its_edge_after_preview() {
     };
     let bottom = button(&shell, "Files");
     assert!(bottom.y0 > 740.0 && bottom.y1 <= 844.0, "{bottom:?}");
+    let grip = shell
+        .harness
+        .targets()
+        .into_iter()
+        .find_map(|(name, rect)| name.ends_with("/DragSource[0]").then_some(rect))
+        .expect("the inspector carries the selected dock");
+    assert!(grip.width() >= 40.0 && grip.height() >= 40.0, "{grip:?}");
+    let start = grip.center();
+    shell.harness.swipe_at((start.x, start.y), (388.0, 422.0));
+    shell.exchange();
+    settle(&mut shell);
+    let right = button(&shell, "Files");
+    assert!(right.x0 > 294.0 && right.x1 <= 390.0, "{right:?}");
     tap(&mut shell, "Left");
     shell.exchange();
     settle(&mut shell);

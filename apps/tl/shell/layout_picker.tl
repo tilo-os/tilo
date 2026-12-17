@@ -288,7 +288,7 @@ view showing_options(s: Shell, bar: Bool = false) {
     let current = if bar { s.bar_showing } else { s.dock_showing }
     row(gap: .tight, align: .center, distribute: .between, wrap: true) {
         ui.Text("When it shows", role: .label)
-        ui.MenuButton(current.label(), icon: .chevron_down) {
+        ui.MenuButton(current.label()) {
             for showing in cases(Showing) {
                 ui.MenuItem(showing.label(), checked: current == showing) {
                     on choose: if bar {
