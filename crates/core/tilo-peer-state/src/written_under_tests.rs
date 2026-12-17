@@ -471,6 +471,29 @@ tilo_test_env::scenario! {
         sent(&mut owner_copy, &guest, beside).expect("an edit of a role no Deny reaches");
         assert_eq!(value(&owner_copy), "beside");
     }
+
+    phase an_edit_a_deny_to_its_role_kept_is_taken_after_the_workspace_starts_over_from_a_base;
+    // The owner took an editor's edit before keeping every Editor out. The workspace then starts
+    // over from a base, as at the next admission, and a device that held the record from before
+    // is handed that edit: it was the editor's to make, after the Deny as before it.
+    {
+        let (mut owner_copy, key, guest) = workspace_with(Role::Editor);
+        let (owner_key, owner) = owner();
+        let mut device = empty_copy(Arc::new(Source(true)));
+        take_in(&mut device, &mut owner_copy, true);
+        let taken = edit(&owner_copy, &key, "taken", 1);
+        sent(&mut owner_copy, &guest, taken.clone()).expect("an editor edits");
+        give(
+            &mut owner_copy,
+            "editors-kept-out",
+            tilo_action_policy::Grantee::role(Role::Editor),
+            tilo_action_policy::Answer::Deny,
+        );
+        assert!(owner_copy.compact_workspace(&owner, &owner_key, at()).unwrap());
+        take_in(&mut device, &mut owner_copy, false);
+        handed(&mut device, &guest, taken).expect("an edit the Deny kept");
+        assert_eq!(value(&device), "taken");
+    }
 }
 
 /// The owner defines the workspace's own role `id`.
