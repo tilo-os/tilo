@@ -165,6 +165,7 @@ impl ListRowFace<'_> {
                 self.interaction,
                 under,
                 self.selected,
+                true,
             );
             (colors.surfaces.raised, under)
         } else {

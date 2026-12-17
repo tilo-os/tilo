@@ -160,20 +160,31 @@ pub(crate) fn paint_surface(
     interaction: Interaction,
     fill: Color,
     selected: bool,
+    pressable: bool,
 ) {
     if rect.width() <= 0.0 || rect.height() <= 0.0 {
         return;
     }
     let theme = ctx.theme;
     let m = CardMetrics::new(theme);
-    tilo_ui_base::surface::selectable_card(
-        ctx.scene,
-        ctx.transform,
-        (rect, m.radius),
-        fill,
-        selected,
-        theme,
-    );
+    // Content cards frame an object. Only a card that is itself a
+    // control needs the stronger boundary against the surrounding page.
+    if selected
+        || pressable
+        || theme.colors_are_forced()
+        || theme.tokens.colors.palette.high_contrast
+    {
+        tilo_ui_base::surface::selectable_card(
+            ctx.scene,
+            ctx.transform,
+            (rect, m.radius),
+            fill,
+            selected,
+            theme,
+        );
+    } else {
+        tilo_ui_base::surface::card(ctx.scene, ctx.transform, rect, m.radius, fill);
+    }
     if let Some(tone) = stripe {
         let shape = RoundedRect::from_rect(rect, m.radius);
         ctx.scene.push_layer(
@@ -328,6 +339,7 @@ impl<'a> CardFace<'a> {
             self.interaction,
             surface_fill(ctx.theme, self.interaction, self.pressable),
             self.selected,
+            self.pressable,
         );
         if !self.has_header() {
             return;
@@ -881,6 +893,7 @@ impl Widget for Card {
             state,
             fill,
             self.selected,
+            self.activation.is_bound(),
         );
         let inner = CardFace::content_theme(theme);
         self.parts.draw(&mut tilo_ui_base::draw::DrawCtx::new(
@@ -1044,11 +1057,13 @@ impl Widget for Card {
             // selected one.
             return (name.is_some() || self.selected).then(|| {
                 AccessNode::new(Role::Group)
+                    .with_bounds(self.parts.rect)
                     .with_optional_name(name)
                     .with_state(AccessState::new().selected(self.selected))
             });
         }
         let mut node = AccessNode::new(Role::Button)
+            .with_bounds(self.parts.rect)
             .with_semantic_key(self.activation.id())
             .with_optional_name(name)
             .with_state(
