@@ -1572,6 +1572,61 @@ fn digest_document(route: &Route, entry: &Document) -> Result<Vec<super::Stretch
     ])
 }
 
+impl StatePeer {
+    /// Check only the governance at the front of a durable replica before opening any
+    /// store for writing. A split head may need more parts. Full restore still checks
+    /// every document and the certificate roster.
+    ///
+    /// # Errors
+    /// The header is malformed or governance does not establish this workspace's owner.
+    pub fn preflight_membership(
+        bytes: &[u8],
+        workspace: &str,
+        complete: bool,
+    ) -> Result<bool, String> {
+        type Header<'a> = (u32, &'a str, [u8; 32], Option<&'a [u8]>);
+        let current;
+        let bytes = if complete {
+            current = brought_up(bytes)?;
+            current.as_ref()
+        } else {
+            bytes
+        };
+        let ((version, named, owner, governance), _) =
+            match postcard::take_from_bytes::<Header<'_>>(bytes) {
+                Err(postcard::Error::DeserializeUnexpectedEnd) if !complete => return Ok(false),
+                result => result.map_err(err)?,
+            };
+        if version != DURABLE_VERSION && !complete {
+            return Ok(false);
+        }
+        if version != DURABLE_VERSION || named != workspace {
+            return Err("durable admission namespace mismatch".into());
+        }
+        let doc = restored_workspace(governance.ok_or("restored workspace has no governance")?)?;
+        // Replay starts with the structural owner even when it ignores every
+        // signature. Check the founding (or signed base) and each decision directly.
+        let recovery = |reason: String| {
+            format!(
+                "Workspace membership could not be verified ({reason}). Protocol 77 and earlier \
+             did not sign the workspace ID on each decision. Stop all devices. \
+             Only if the entire profile was last used with the previous build, reopen it \
+             offline on the original device with that build. Do not reset membership."
+            )
+        };
+        crate::workspace::compaction::verified_start(&doc, workspace)
+            .map_err(|error| recovery(error.to_string()))?;
+        for bytes in crate::members::replay::raw(&doc).into_values() {
+            crate::members::SignedMembershipOp::verified_stored(&bytes, workspace)
+                .map_err(recovery)?;
+        }
+        if super::receiving::owner_named_by(&doc, workspace) != Some(owner) {
+            return Err("durable admission namespace mismatch".into());
+        }
+        Ok(true)
+    }
+}
+
 /// The workspace document a peer kept, loaded in isolation so it stays in a
 /// worker and the first inbound change does not pay a full rebuild.
 fn restored_workspace(bytes: &[u8]) -> Result<CachedDocument, String> {

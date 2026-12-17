@@ -542,19 +542,67 @@ pub(crate) fn kept_report(
     ))
 }
 
-/// The record kept at `path`, with the changes its log kept after the file was last written
-/// whole, and the replica restored from the durable state its parts name, and whether that
-/// state is of an older layout, which an opening writes again in this build's: what an opening
-/// starts from, and what a report reads. The record names the workspace's owner, a fact of its membership that every holder
-/// keeps as it was handed over: the device opening it only writes what this host changes, and is
-/// never taken for the owner. A record of an older version loads through
-/// [`document_format`]'s declaration when `bring_up` (the file left as it is), and is refused
-/// otherwise.
-fn read_kept(
+#[derive(Clone, Copy)]
+enum ReadMode {
+    Open,
+    Report,
+    Preflight,
+}
+
+/// Check every hosted and member copy before startup can change any of them.
+/// Protocols 77 and 78 wrote the same record and peer versions. Only verification
+/// of the effective governance, including the change log, distinguishes them.
+///
+/// # Errors
+/// A saved workspace cannot be read or its membership does not verify.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn preflight_workspaces(dir: &Path) -> std::io::Result<()> {
+    use std::io::{Error, ErrorKind};
+    let entries = match std::fs::read_dir(dir) {
+        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(()),
+        result => result?,
+    };
+    for entry in entries {
+        let path = entry?.path();
+        if path.extension().is_some_and(|ext| ext == "workspace") {
+            preflight_record(&path).map_err(|error| {
+                Error::new(
+                    ErrorKind::InvalidData,
+                    format!(
+                        "Cannot start Tilo. Saved workspace {} failed verification. \
+                         All workspaces in this profile are offline, including compatible ones. \
+                         Keep the entire profile intact. Do not open a mixed-version profile \
+                         with an older build. {error}",
+                        path.display()
+                    ),
+                )
+            })?;
+        }
+    }
+    Ok(())
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn preflight_record(path: &Path) -> Result<(), String> {
+    let parts = peer_parts::PeerParts::reading(path);
+    let record = read_record(path, &parts, ReadMode::Preflight)?;
+    let mut header = Vec::new();
+    let mut remaining = record.peer.iter().peekable();
+    while let Some(part) = remaining.next() {
+        header.extend(parts.load(std::slice::from_ref(part))?);
+        if StatePeer::preflight_membership(&header, &record.workspace, remaining.peek().is_none())?
+        {
+            return Ok(());
+        }
+    }
+    Err("missing workspace governance".into())
+}
+
+fn read_record(
     path: &Path,
     parts: &peer_parts::PeerParts,
-    bring_up: bool,
-) -> Result<(WorkspaceDocumentEntry, StatePeer, bool), String> {
+    mode: ReadMode,
+) -> Result<WorkspaceDocumentEntry, String> {
     let at = |error: String| format!("{}: {error}", path.display());
     let bytes = std::fs::read(path).map_err(|error| at(error.to_string()))?;
     // What the change log beside the file follows it by.
@@ -564,10 +612,14 @@ fn read_kept(
             "a workspace record names its version first: {error}"
         ))
     })?;
-    let bytes = if bring_up {
+    let bytes = if matches!(mode, ReadMode::Open) {
         document_format::FORMAT
             .bring_up(path, bytes, version)
             .map_err(|error| error.to_string())?
+    } else if matches!(mode, ReadMode::Preflight) {
+        document_format::FORMAT
+            .migrate(bytes, version)
+            .map_err(|error| at(error.to_string()))?
     } else if version == DOCUMENT_VERSION {
         bytes
     } else {
@@ -584,7 +636,7 @@ fn read_kept(
         })?;
     // Once the record names no receipts in the file beside it, nothing reads that file: an
     // opening removes what an earlier build left of it.
-    if bring_up && stored.filed_receipts == 0 {
+    if matches!(mode, ReadMode::Open) && stored.filed_receipts == 0 {
         let receipts = path.with_extension(document_format::RECEIPTS);
         if let Err(error) = std::fs::remove_file(&receipts)
             && error.kind() != std::io::ErrorKind::NotFound
@@ -599,9 +651,32 @@ fn read_kept(
             document_format::take_change(collaboration, change)
         })
         .map_err(|error| at(format!("workspace change log: {error}")))?;
+    Ok(record)
+}
+
+/// The record kept at `path`, with the changes its log kept after the file was last written
+/// whole, and the replica restored from the durable state its parts name, and whether that
+/// state is of an older layout, which an opening writes again in this build's: what an opening
+/// starts from, and what a report reads. The record names the workspace's owner, a fact of its membership that every holder
+/// keeps as it was handed over: the device opening it only writes what this host changes, and is
+/// never taken for the owner. A record of an older version loads through
+/// [`document_format`]'s declaration when `bring_up` (the file left as it is), and is refused
+/// otherwise.
+fn read_kept(
+    path: &Path,
+    parts: &peer_parts::PeerParts,
+    bring_up: bool,
+) -> Result<(WorkspaceDocumentEntry, StatePeer, bool), String> {
+    let mode = if bring_up {
+        ReadMode::Open
+    } else {
+        ReadMode::Report
+    };
+    let record = read_record(path, parts, mode)?;
     let kept = parts
         .load(&record.peer)
-        .map_err(|error| at(format!("peer state parts: {error}")))?;
+        .map_err(|error| format!("{}: peer state parts: {error}", path.display()))?;
+    let at = |error: String| format!("{}: {error}", path.display());
     let older = postcard::take_from_bytes::<u32>(&kept)
         .is_ok_and(|(version, _)| version < tilo_peer_state::DURABLE_VERSION);
     let peer = StatePeer::restore(

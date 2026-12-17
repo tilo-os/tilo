@@ -10,13 +10,12 @@ use tilo_workspace_service::surfaces::installed_surface;
     clippy::disallowed_methods,
     reason = "called from `run` before tracing or any other thread starts, so no other thread can read the environment concurrently; the profile variables must reach this process and every child it spawns"
 )]
-fn configure_profile(profile: &Path) -> io::Result<()> {
-    for (name, path) in profile::prepare_environment(profile)? {
+fn configure_profile(profile: &Path) {
+    for (name, path) in profile::environment(profile) {
         // SAFETY: this executable has not started any threads. Reusable host
         // code never mutates the environment; applications receive Command env.
         unsafe { std::env::set_var(name, path) };
     }
-    Ok(())
 }
 
 /// Runs this executable as the file chooser a confined app's request is
@@ -135,13 +134,22 @@ fn run() -> io::Result<()> {
     let args = daemon::parse_args(arguments)?;
     if args.mode != daemon::Mode::Connect && !matches!(args.mode, daemon::Mode::RunApp { .. }) {
         if args.standalone {
-            // A profile named apart keeps the daemon's environment inside it.
             daemon::validate_profile(&args.profile)?;
-            configure_profile(&args.profile)?;
+            // Verification can start document workers. Set the environment first,
+            // but create no service directories until every workspace checks out.
+            configure_profile(&args.profile);
         } else {
-            // The person's own profile, made on the first start; on Tilo OS the computer's, which
-            // only the account that owns it serves and none makes.
             crate::daemon_args::judge_profile(&args.profile, &tilo_machine::SystemProfile::here())?;
+        }
+        let state =
+            tilo_paths::state_dir().ok_or_else(|| io::Error::other("no device state directory"))?;
+        let device = tilo_device_identity::login::device_place_in(&state);
+        tilo_workspace_service::workspaces::preflight_workspaces(
+            &tilo_workspace_service::own_device::workspaces_dir(&device),
+        )?;
+        if args.standalone {
+            profile::prepare_environment(&args.profile)?;
+        } else {
             tilo_files::native::private::directory(&args.profile)?;
         }
     }

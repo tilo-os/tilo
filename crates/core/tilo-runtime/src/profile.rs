@@ -37,7 +37,7 @@ pub(crate) fn prepare_environment(profile: &Path) -> io::Result<[(&'static str, 
 
 /// The directories inside the profile the runtime's services keep their state
 /// in, as the environment names them.
-fn environment(profile: &Path) -> [(&'static str, PathBuf); 4] {
+pub(crate) fn environment(profile: &Path) -> [(&'static str, PathBuf); 4] {
     [
         ("XDG_CONFIG_HOME", profile.join("config")),
         ("XDG_DATA_HOME", profile.join("data")),

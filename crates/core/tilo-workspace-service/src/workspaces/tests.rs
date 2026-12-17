@@ -2812,6 +2812,7 @@ fn readers_report_reads_a_state_directory_without_writing_it() {
     std::fs::create_dir(&surfaces).unwrap();
 
     let before = state_tree(&workspaces);
+    preflight_workspaces(&workspaces).unwrap();
     let reports = crate::readers_report::read_state(&workspaces, &surfaces).unwrap();
     let after = state_tree(&workspaces);
     assert_eq!(
@@ -2826,6 +2827,77 @@ fn readers_report_reads_a_state_directory_without_writing_it() {
     assert!(
         report.misplaced.is_empty(),
         "a workspace that wrote no record holds none where its readers are not: {report:?}"
+    );
+}
+
+#[test]
+fn preflight_leaves_a_signed_compacted_workspace_readable() {
+    use tilo_peer_state::fixture::{Founding, add_member_with, at, device};
+
+    let owner = device(1, 2);
+    let mut peer = Founding::by(&owner).peer();
+    let (_, _, member) = add_member_with(&mut peer, &owner.0, at(), 3, 4);
+    assert!(peer.compact_workspace(&owner.1, &owner.0, at()).unwrap());
+    let saved = peer.durable().unwrap();
+    assert!(StatePeer::preflight_membership(&saved, peer.workspace_id(), true).unwrap());
+    let reopened = StatePeer::restore(
+        &saved,
+        peer.workspace_id(),
+        owner.1.clone(),
+        vec![owner.1.clone()],
+        RevocationList::new(),
+        at(),
+    )
+    .unwrap();
+    assert_eq!(peer.workspace_heads(), reopened.workspace_heads());
+    assert_eq!(peer.owner(), reopened.owner());
+    assert!(reopened.is_member(&member));
+}
+
+/// The first incompatible record must stop the entire startup before cleanup or
+/// migration. A retry sees the same evidence, including an interrupted write.
+#[test]
+fn preflight_leaves_every_copy_intact_on_failure_and_retry() {
+    let root = tempfile::tempdir().unwrap();
+    let dir = root.path();
+    let (key, cert) = hosting_device();
+    let create = |name| {
+        HostedWorkspace::create(
+            dir,
+            name,
+            &cert,
+            &key,
+            Some(&crate::workspaces::fixtures::founding_device()),
+            (&[], &[]),
+            SystemTime::now(),
+        )
+        .unwrap()
+        .path
+        .clone()
+    };
+    let first = create("Orchids");
+    let second = create("Lilies");
+    preflight_workspaces(dir).unwrap();
+    let parts = first.with_extension("parts");
+    std::fs::create_dir_all(&parts).unwrap();
+    std::fs::write(parts.join("interrupted"), b"unfinished").unwrap();
+    let original = std::fs::read(&second).unwrap();
+    let (mut stored, _) = kept_peer_state(&second);
+    stored.peer.clear();
+    std::fs::write(&second, postcard::to_stdvec(&stored).unwrap()).unwrap();
+    let before = state_tree(dir);
+    for _ in 0..2 {
+        let error = preflight_workspaces(dir).unwrap_err();
+        assert!(error.to_string().contains(&second.display().to_string()));
+        assert!(error.to_string().contains("All workspaces in this profile"));
+        assert!(error.to_string().contains("mixed-version profile"));
+        assert_eq!(before, state_tree(dir));
+    }
+    std::fs::write(&second, original).unwrap();
+    preflight_workspaces(dir).unwrap();
+    assert_eq!(
+        HostedWorkspace::open(second, None).unwrap().summary().name,
+        "Lilies"
     );
 }
 

@@ -48,6 +48,35 @@ personal files from `/var/home` to a mounted external disk, and the installer
 medium can open an otherwise unbootable Tilo volume read-only. Neither workflow
 rewrites the original while recovering files.
 
+## When workspace membership fails verification after an upgrade
+
+Protocol 78 requires each signed membership decision to name its workspace.
+Protocol 77 omitted that binding. A saved copy can have the expected file
+version and still fail verification. Pairing another device cannot repair
+the membership history.
+
+**One failed check stops the whole profile.** Even compatible workspaces
+in it stay offline. The device store is shared, and startup cannot isolate
+one workspace read-only. Do not move records out of the profile to bypass
+the check. A separate, unaffected profile can still start normally.
+
+1. Stop the rollout and keep the original devices offline. Preserve the
+   complete original profiles and backups, including the host and returning
+   members' copies. Leave the change logs and parts alongside their records.
+2. If the entire profile was last written by protocol 77 and the new daemon refused
+   it before startup, use the matching previous build on the original device
+   offline. Check the existing workspace, members and recent changes. Keep
+   protocol 78 profiles separate. Never open a mixed profile with protocol 77.
+   If versions are mixed, the writer is unknown or the older build
+   also refuses the profile, stop and retain the evidence for recovery.
+3. For urgent access, the owner can save individual documents through the
+   previous build's normal export actions where available. Exported content
+   cannot restore membership, consent, permissions or change history.
+
+There is no automatic conversion. Do not reset membership, re-create the
+workspace, move identity files between devices or connect old peers to a
+new host. Resume the upgrade only with a supported owner-authorized migration.
+
 ## From a working session
 
 ```bash
