@@ -75,7 +75,9 @@ pub fn decide_op(
         surfaces,
         allows,
         (None, None),
-        Whole::of(op, true),
+        // Who sends the op is unknown here, and only one who checkpoints the record
+        // re-addresses its content.
+        Whole::of(op, false),
     )
 }
 
@@ -196,7 +198,9 @@ pub fn decide_opened(
         surfaces,
         allows,
         (imported, signer),
-        Whole::of(op, true),
+        // Who sends the op is unknown here, and only one who checkpoints the record
+        // re-addresses its content.
+        Whole::of(op, false),
     )
 }
 

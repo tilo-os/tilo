@@ -2050,16 +2050,16 @@ impl StatePeer {
             );
         // Such a device's record sent whole in the clear is that checkpoint of the record, the
         // owner's write of it as it stands, and is decided as itself, never change by change at
-        // the grants of the moment. Sealed, it is read as its changes. Either way only its
-        // sender, or the import the governance names, re-addresses content: a stamp saying so is
-        // the writer's word.
+        // the grants of the moment. Sealed, it is read as its changes. Either way only such a
+        // sender re-addresses content: a stamp saying so is the writer's word, and an import
+        // step in the governance is too, since any member's device signs one of its own.
         let sent = if !sent_whole {
             collab_admission::Whole::Pieces
         } else if checkpoints && envelope.encryption.is_none() {
             collab_admission::Whole::Checkpoint
         } else {
             collab_admission::Whole::Read {
-                readdresses: checkpoints || imported.is_some(),
+                readdresses: checkpoints,
             }
         };
         // A change a holder hands on from its store was admitted when it was made: one that

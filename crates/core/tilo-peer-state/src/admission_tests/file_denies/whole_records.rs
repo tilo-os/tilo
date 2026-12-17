@@ -279,6 +279,54 @@ tilo_test_env::scenario! {
             "the member's whole record re-addressed content"
         );
     }
+
+    phase a_members_own_import_step_lets_their_whole_record_write_no_alias;
+    {
+        // The member signs a step in the governance saying their own device imported their
+        // history of the tree's record through every write it will ever make, then sends the
+        // record whole stamped as that import. A step names whose writes the nameless changes
+        // are; it makes no one a checkpointer of the tree.
+        let (mut receiver, key, cert, now) = a_peer_keeping_no_chunk();
+        let record = tree_record();
+        let step = crate::ImportedHistory::signed(
+            WORKSPACE,
+            cert.user_public_key,
+            vec![crate::Imported {
+                device: cert.device_public_key,
+                record: neighbour_wire::app_document_group(FILES, &record),
+                seq: u64::MAX,
+            }],
+            &key,
+        );
+        assert!(
+            receiver
+                .governance_mut()
+                .author_imported_history(&step, &key, now)
+                .unwrap(),
+            "the member's device signs a step of their own"
+        );
+        let genesis = empty_genesis(&record, (&key, &cert), now);
+        take(&mut receiver, sent(&record, genesis), now)
+            .expect("the empty genesis of the tree's record is taken in");
+        let forged = forged_whole(
+            &record,
+            (&key, &cert),
+            |_| tilo_actions::FrameworkChange::Migrate.change_message(),
+            |doc| {
+                let aliases = doc
+                    .put_object(ROOT, "file_version_aliases", ObjType::Map)
+                    .unwrap();
+                doc.put(&aliases, "aa".repeat(32).as_str(), "bb".repeat(32))
+                    .unwrap();
+            },
+            now,
+        );
+        refused_at_the_tree(sent(&record, forged), &mut receiver, now);
+        assert!(
+            aliases_of(&receiver, &record).is_empty(),
+            "the member's own import step let their whole record re-address content"
+        );
+    }
 }
 
 tilo_test_env::scenario! {

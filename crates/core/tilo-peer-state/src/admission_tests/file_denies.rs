@@ -1127,12 +1127,14 @@ tilo_test_env::scenario! {
         );
     }
 
-    phase a_records_founding_may_carry_them_for_an_import;
+    phase a_founding_decided_without_its_sender_carries_none;
     {
         let (peer, key, cert, now) = kept_from_secret();
         let content = "aa".repeat(32);
-        // A record's founding carries what an import re-addressed, as a branch's records arrive
-        // whole: a receiver holding nothing takes it.
+        // A branch's records arrive whole with what its import re-addressed, from the owner who
+        // checkpoints the tree, and are decided where that sender is known. Decided by what
+        // knows no sender, as the identity broker asks, a member's founding carrying aliases is
+        // refused.
         let envelope = founding_op(
             &stored(&chunk()),
             (&key, &cert),
@@ -1147,8 +1149,8 @@ tilo_test_env::scenario! {
             now,
         );
         assert!(
-            !decides_holding_nothing(&peer, &stored(&chunk()), &envelope, (&cert, now)),
-            "a record's founding could not carry the aliases an import re-addressed"
+            decides_holding_nothing(&peer, &stored(&chunk()), &envelope, (&cert, now)),
+            "a member's founding decided without its sender re-addressed content"
         );
     }
 }

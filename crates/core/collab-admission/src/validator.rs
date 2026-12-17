@@ -116,9 +116,9 @@ fn check_op_permission(
         &state.surfaces,
         &allows,
         (state.imported.as_ref(), None),
-        // The validator keeps no record and knows no sender's standing: what it lets through,
-        // the devices that keep the record decide again.
-        crate::receipt::Whole::of(op, true),
+        // The validator keeps no record and knows no sender's standing, so it lets no whole
+        // record re-address content; the devices that keep the record decide its sender.
+        crate::receipt::Whole::of(op, false),
     ) {
         Ok(collab_types::receipt::Receipt::Admit) => Ok(()),
         Ok(collab_types::receipt::Receipt::Hold) => Err(ValidationError::SurfaceUnavailable),
