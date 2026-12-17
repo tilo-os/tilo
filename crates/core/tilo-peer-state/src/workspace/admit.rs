@@ -337,6 +337,15 @@ pub fn admit_workspace_changes(
                 .filter_map(|bytes| automerge::Change::try_from(bytes.as_slice()).ok())
                 .collect();
             let touched = super::rows::touched(&candidate, &written);
+            // An import step says which of a person's writes that name no one are theirs, and
+            // every receiver admits those as the person's: it decides what the workspace's
+            // history is, so the workspace's administrators alone write one, whatever else the
+            // batch carries.
+            if super::rows::writes_under(touched.as_ref(), &written, crate::IMPORTED_HISTORY_PREFIX)
+                && !holds_settings(&input)
+            {
+                return Err(WorkspaceRefusal::GovernanceWriter.into());
+            }
             let changed_rows =
                 |before: &AutoCommit| super::changed_rows_by(before, &candidate, &written, true);
             // Governance a batch changes is judged here, where the rows it wrote are read: an
@@ -347,7 +356,7 @@ pub fn admit_workspace_changes(
                     &candidate,
                     &changes,
                     input.workspace,
-                    (input.now_ns, keeps_checkpoints(&input)),
+                    (input.now_ns, holds_settings(&input)),
                 )
                 .map_err(membership)?;
             } else if let Some(changed) = input
@@ -358,7 +367,7 @@ pub fn admit_workspace_changes(
                 // A change to the workspace's governance is an operation's: a
                 // batch that changes it without one changes nothing, but for
                 // the checkpoints a keeper publishes as it publishes them.
-                if !(changed == [super::GovernanceRow::Checkpoints] && keeps_checkpoints(&input)) {
+                if !(changed == [super::GovernanceRow::Checkpoints] && holds_settings(&input)) {
                     return Err(WorkspaceRefusal::GovernanceWriter.into());
                 }
             }
@@ -392,7 +401,7 @@ pub fn admit_workspace_changes(
                     before,
                     &candidate,
                     input.workspace,
-                    (input.now_ns, keeps_checkpoints(&input)),
+                    (input.now_ns, holds_settings(&input)),
                 )
                 .map_err(membership)?;
             }
@@ -959,16 +968,13 @@ fn saved_shortcuts_proven(
     Ok(())
 }
 
-/// Whether a sender may make undoable changes on the workspace (`true`), or only read it and so record its own
-/// effect receipts and give its own shares (`false`), decided against the
-/// policy already held — never the one the batch brings.
 /// Whether the sender's role holds the workspace's settings, so it keeps the
-/// workspace's checkpoints (coverage, durability receipts and import floors).
-/// Those move with every checkpoint a keeper of the workspace publishes, so
-/// they are written as it publishes, with no operation recorded for each;
-/// what they say is judged as for every writer: coverage and durability never
-/// rewind ([`checked`]).
-fn keeps_checkpoints(input: &WorkspaceAdmission<'_>) -> bool {
+/// workspace's checkpoints (coverage, durability receipts and import floors) and writes the
+/// workspace's import steps. The checkpoints move with every checkpoint a keeper of the
+/// workspace publishes, so they are written as it publishes, with no operation recorded for
+/// each; what they say is judged as for every writer: coverage and durability never rewind
+/// ([`checked`]).
+fn holds_settings(input: &WorkspaceAdmission<'_>) -> bool {
     let (Some(before), SenderAccess::Member { person, foreign }) =
         (input.before, input.source.access)
     else {
@@ -987,6 +993,9 @@ fn keeps_checkpoints(input: &WorkspaceAdmission<'_>) -> bool {
         .is_ok()
 }
 
+/// Whether a sender may make undoable changes on the workspace (`true`), or only read it and so
+/// record its own effect receipts and give its own shares (`false`), decided against the policy
+/// already held — never the one the batch brings.
 fn may_write(
     before: Option<&AutoCommit>,
     workspace: &str,

@@ -355,6 +355,28 @@ pub(crate) fn only_coverage(touched: &BTreeMap<String, Wrote>) -> bool {
     })
 }
 
+/// Whether `changes` write a key of the workspace's root object that begins with `prefix`, read
+/// where `touched` placed them or, when an operation named no object it could place, from the
+/// changes themselves.
+pub(crate) fn writes_under(
+    touched: Option<&BTreeMap<String, Wrote>>,
+    changes: &[automerge::Change],
+    prefix: &str,
+) -> bool {
+    use automerge::legacy::{Key, ObjectId};
+    if let Some(touched) = touched {
+        return touched.keys().any(|key| key.starts_with(prefix));
+    }
+    changes.iter().any(|change| {
+        change.decode().operations.iter().any(|op| {
+            matches!(
+                (&op.obj, &op.key),
+                (ObjectId::Root, Key::Map(key)) if key.starts_with(prefix)
+            )
+        })
+    })
+}
+
 /// Where operations wrote under one document key.
 #[derive(Debug)]
 pub(crate) enum Wrote {

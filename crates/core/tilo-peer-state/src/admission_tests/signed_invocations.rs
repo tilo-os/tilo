@@ -1329,6 +1329,132 @@ fn an_imported_historys_nameless_changes_are_the_persons_and_a_later_one_is_refu
     );
 }
 
+/// The frame `signer`'s device sends with `step` written into the workspace's governance: the
+/// workspace as the receiver holds it, one change of the member's on it, sent alone.
+fn import_step_frame(
+    receiver: &StatePeer,
+    signer: &SigningKey,
+    step: &crate::ImportedHistory,
+) -> NeighbourMsg {
+    let mut doc = receiver
+        .admitted_workspace()
+        .expect("the workspace's governance is held")
+        .clone();
+    doc.set_actor(automerge::ActorId::from(
+        signer.verifying_key().to_bytes().to_vec(),
+    ));
+    let heads = doc.get_heads();
+    let json = serde_json::to_string(step).unwrap();
+    let key = format!(
+        "{}{}",
+        crate::IMPORTED_HISTORY_PREFIX,
+        hex::encode(&step.signature[..16])
+    );
+    doc.put(ROOT, key.as_str(), json.as_str()).unwrap();
+    doc.commit();
+    NeighbourMsg::SyncResp {
+        changes: doc
+            .get_changes(&heads)
+            .into_iter()
+            .map(|change| change.raw_bytes().to_vec())
+            .collect(),
+        workspace: receiver.workspace_id().to_owned(),
+    }
+}
+
+/// A step for `person`'s history of `cert`'s writes on [`RECORD`] through its third write.
+fn step_through_three(
+    person: [u8; 32],
+    cert: &tilo_user_identity::DeviceCert,
+    key: &SigningKey,
+) -> crate::ImportedHistory {
+    crate::ImportedHistory::signed(
+        WORKSPACE,
+        person,
+        vec![crate::Imported {
+            device: cert.device_public_key,
+            record: neighbour_wire::app_document_group(APP, RECORD),
+            seq: 3,
+        }],
+        key,
+    )
+}
+
+/// An import step says which of a person's writes that name no one are theirs, and every
+/// receiver admits those as the person's: the workspace's administrators alone decide the
+/// steps it keeps, so a member who is no administrator writes none.
+#[test]
+fn an_import_step_is_admitted_only_from_an_administrator() {
+    let (mut receiver, a, _ac, _b, _bc, now) = seeded_with(RevocationList::new());
+    let (key, cert, person) = add_member_with(&mut receiver, &a, now, 31, 32);
+    let step = step_through_three(person, &cert, &key);
+    let refused = receiver
+        .receive_from(
+            crate::fixture::origin(&key),
+            import_step_frame(&receiver, &key, &step),
+            now,
+        )
+        .unwrap_err();
+    assert!(
+        refused
+            .to_string()
+            .contains("governance is not this writer's to change"),
+        "{refused}"
+    );
+    assert!(
+        receiver.governance().imported_histories().is_empty(),
+        "no step is kept"
+    );
+
+    // Made one of the workspace's administrators, the same member writes the same step, and it
+    // is kept: a step is the administrators' to write, not any member's.
+    receiver
+        .governance_mut()
+        .place_member(
+            person,
+            crate::workspace_membership::MemberPlace::Administrator,
+            None,
+            &a,
+            now,
+        )
+        .unwrap();
+    receiver
+        .receive_from(
+            crate::fixture::origin(&key),
+            import_step_frame(&receiver, &key, &step),
+            now,
+        )
+        .unwrap_or_else(|error| panic!("an administrator's import step is kept: {error}"));
+    assert_eq!(receiver.governance().imported_histories(), vec![step]);
+}
+
+/// A step a member wrote covers writes by their own device that name no one, and a receiver
+/// takes those as the member's: a build that admits a member's step lets the member write a
+/// change that names nobody, which is refused of every write without one. Neither is admitted.
+#[test]
+fn an_import_step_a_member_wrote_admits_no_write_that_names_no_one() {
+    let (mut receiver, a, _ac, _b, _bc, now) = seeded_with(RevocationList::new());
+    let (key, cert, person) = add_member_with(&mut receiver, &a, now, 31, 32);
+    let step = step_through_three(person, &cert, &key);
+    let _ = receiver.receive_from(
+        crate::fixture::origin(&key),
+        import_step_frame(&receiver, &key, &step),
+        now,
+    );
+    let nameless = nameless_at(&receiver, &key, "imported", 2, now);
+    let refused = take(&mut receiver, nameless, now).unwrap_err();
+    assert!(
+        refused.reason.contains("names no invoker"),
+        "{}",
+        refused.reason
+    );
+    assert!(
+        value(&receiver).contains("seed"),
+        "nothing the member wrote naming no one is admitted: {}",
+        value(&receiver)
+    );
+}
+
 /// A stamp naming the placeholder a window runs as before anyone signed in, unrewritten, is
 /// refused where the workspace admits it: no change passes as a person by that name.
 #[test]
