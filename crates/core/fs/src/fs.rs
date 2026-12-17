@@ -3213,14 +3213,14 @@ impl QuickFS {
         if !entries.iter().any(|(entry, _, _)| *entry == ino) {
             return Vec::new();
         }
-        let mut siblings: Vec<(u64, fs_protocol::FileNameV1)> = entries
-            .into_iter()
+        let mut siblings: Vec<_> = entries
+            .iter()
             .filter(|(entry, kind, name)| {
                 *entry == ino
                     || (*kind == FileType::RegularFile
                         && extension_of(name.as_bytes()) == extension)
             })
-            .map(|(entry, _, name)| (entry, name))
+            .map(|(entry, _, name)| (*entry, name))
             .collect();
         siblings.sort_by(|(_, a), (_, b)| natural_cmp(a.as_bytes(), b.as_bytes()));
         let order: Vec<u64> = siblings.into_iter().map(|(entry, _)| entry).collect();

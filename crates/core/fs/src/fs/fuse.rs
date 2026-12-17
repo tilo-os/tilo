@@ -86,12 +86,13 @@ impl Filesystem for QuickFS {
                     reply.error(to_errno(ENOTDIR));
                     return;
                 };
-                (self.kernel_listing(dir, entries), Some(dir))
+                (entries, Some(dir))
             }
-            folder => (self.device_listing(folder), None),
+            folder => (Arc::new(self.device_listing(folder)), None),
         };
         let skip = usize::try_from(offset).unwrap_or(usize::MAX);
-        for (i, (e_ino, kind, name)) in entries.into_iter().enumerate().skip(skip) {
+        for (i, &(e_ino, kind, ref name)) in entries.iter().enumerate().skip(skip) {
+            let e_ino = listed.map_or(e_ino, |dir| self.listing_ino(dir, e_ino, name));
             let next_offset = u64::try_from(i).unwrap_or(u64::MAX).saturating_add(1);
             if reply.add(
                 INodeNo(e_ino),
@@ -141,20 +142,16 @@ impl Filesystem for QuickFS {
         let skip = usize::try_from(offset).unwrap_or(usize::MAX);
         // Each page's attributes are read in one namespace pass over the entries it answers,
         // so a folder of a thousand answers pays a handful of locks rather than a thousand.
-        let mut remaining = entries.into_iter().enumerate().skip(skip);
-        'pages: loop {
-            let page: Vec<(usize, (u64, FileType, fs_protocol::FileNameV1))> =
-                remaining.by_ref().take(ATTRIBUTES_PER_PASS).collect();
-            if page.is_empty() {
-                break;
-            }
+        let remaining = entries.get(skip..).unwrap_or_default();
+        let mut offsets = skip..;
+        'pages: for page in remaining.chunks(ATTRIBUTES_PER_PASS) {
             let attrs: Vec<Option<FileAttr>> = {
                 let ns = self.ns();
                 page.iter()
-                    .map(|(_, (e_ino, _, _))| ns.getattr(*e_ino))
+                    .map(|(e_ino, _, _)| ns.getattr(*e_ino))
                     .collect()
             };
-            for ((i, (e_ino, _, name)), attr) in page.into_iter().zip(attrs) {
+            for ((&(e_ino, _, ref name), i), attr) in page.iter().zip(offsets.by_ref()).zip(attrs) {
                 let Some(attr) = attr else {
                     continue;
                 };

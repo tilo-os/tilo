@@ -297,24 +297,13 @@ impl QuickFS {
         listing
     }
 
-    /// A listing of the tree's folder `dir` by kernel inode: the tree's root's `..` is
-    /// `.workspaces`.
-    pub(super) fn kernel_listing(
-        &self,
-        dir: u64,
-        entries: Vec<(u64, FileType, fs_protocol::FileNameV1)>,
-    ) -> Vec<(u64, FileType, fs_protocol::FileNameV1)> {
-        entries
-            .into_iter()
-            .map(|(ino, kind, name)| {
-                let ino = if dir == ROOT_INO && name == ".." && self.layout.served().is_some() {
-                    TREES_INO
-                } else {
-                    self.layout.kernel_ino(ino)
-                };
-                (ino, kind, name)
-            })
-            .collect()
+    /// The tree root's parent on the device is `.workspaces`.
+    pub(super) fn listing_ino(&self, dir: u64, ino: u64, name: &fs_protocol::FileNameV1) -> u64 {
+        if dir == ROOT_INO && name == ".." && self.layout.served().is_some() {
+            TREES_INO
+        } else {
+            self.layout.kernel_ino(ino)
+        }
     }
 }
 

@@ -2293,6 +2293,10 @@ mod listing_stream_tests {
             next, first,
             "a listing's pages are one pass over its folder"
         );
+        assert!(
+            Arc::ptr_eq(&next, &first),
+            "continuing a listing must not copy the folder's names"
+        );
         let fresh = fs.listing_page(flat, 0).unwrap();
         assert_eq!(fresh.len(), 6, "the next listing sees the new name");
     }

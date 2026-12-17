@@ -9,16 +9,21 @@
 //! listing asks again. An ACL change is different: a page must not show what
 //! was just revoked, so that rebuilds even mid-listing.
 
+use std::sync::Arc;
+
 use crate::node::FileType;
 use tilo_lock::MutexRecover as _;
 
 use super::{QuickFS, child_path};
 
+// Share the names on cache hits. A page can finish after the cache is replaced.
+type Listing = Arc<Vec<(u64, FileType, fs_protocol::FileNameV1)>>;
+
 /// A directory listing as the mount's identity sees it, with the revisions it was taken at:
 /// the folder, the ACL, and the tree.
 pub(super) struct ReaddirCache {
     pub(super) key: (u64, u64, String),
-    pub(super) entries: Vec<(u64, FileType, fs_protocol::FileNameV1)>,
+    pub(super) entries: Listing,
 }
 
 /// Whether every answered request is named on stderr (`TILO_FS_FUSE_REQUESTS=1`), so the
@@ -72,28 +77,17 @@ impl Drop for OpTimer {
 impl QuickFS {
     /// The entries of `ino` that belong in the view, as `readdir` would report them; `None`
     /// when `ino` is not a directory in the view. `.` and `..` always survive.
-    pub(super) fn visible_entries(
-        &self,
-        ino: u64,
-    ) -> Option<Vec<(u64, FileType, fs_protocol::FileNameV1)>> {
+    pub(super) fn visible_entries(&self, ino: u64) -> Option<Listing> {
         self.listed(ino, None)
     }
 
     /// One page of a listing at `offset`: the first page of a listing is taken fresh, and its
     /// later pages continue it.
-    pub(super) fn listing_page(
-        &self,
-        ino: u64,
-        offset: u64,
-    ) -> Option<Vec<(u64, FileType, fs_protocol::FileNameV1)>> {
+    pub(super) fn listing_page(&self, ino: u64, offset: u64) -> Option<Listing> {
         self.listed(ino, Some(offset))
     }
 
-    fn listed(
-        &self,
-        ino: u64,
-        page: Option<u64>,
-    ) -> Option<Vec<(u64, FileType, fs_protocol::FileNameV1)>> {
+    fn listed(&self, ino: u64, page: Option<u64>) -> Option<Listing> {
         if !self.may_read_workspace() {
             return None;
         }
@@ -116,7 +110,7 @@ impl QuickFS {
                 let continuing = page.is_some_and(|offset| offset > 0);
                 let same_listing = cached.key.0 == ino && cached.key.1 == acl_revision;
                 if cached.key == key || (continuing && same_listing) {
-                    return Some(cached.entries.clone());
+                    return Some(Arc::clone(&cached.entries));
                 }
             }
         }
@@ -143,11 +137,12 @@ impl QuickFS {
             }
             (Some(_), None) => return None,
         };
+        let visible = Arc::new(visible);
         {
             let mut cache = self.readdir_cache.lock_recover();
             cache.replace(ReaddirCache {
                 key,
-                entries: visible.clone(),
+                entries: Arc::clone(&visible),
             });
         }
         Some(visible)
