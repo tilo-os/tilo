@@ -1030,7 +1030,6 @@ inputs = [
   "crates/lang/tilolang-process/tilo-runtime.toml",
 ]
 readers = [
-  "crates/lang/tilolang-tilo/examples/write_rate.rs",
   "crates/lang/tilolang-tilo/tests/backups_sheet.rs",
   "crates/lang/tilolang-tilo/tests/example_rust_tally.rs",
   "crates/lang/tilolang-tilo/tests/notes_window.rs",
