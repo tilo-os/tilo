@@ -79,6 +79,8 @@ pub struct MagnifyProps {
     pub scale: Option<f64>,
     /// Icon name or app identity for a themed square behind a dock icon. Omit for a bare control.
     pub tile: Option<String>,
+    /// Highlight this tile as the active item without moving its hit target.
+    pub active: bool,
     /// Name this item for the surrounding scroll view's `keep` request.
     #[component(data)]
     pub keep: Option<String>,
@@ -101,6 +103,9 @@ pub struct Magnify {
     scale: f64,
     tile: Option<String>,
     keep: Option<String>,
+    active: bool,
+    selection: MotionValue<f64>,
+    selection_pending: bool,
     destination: Option<tilo_ui_base::motion::Destination>,
     preview: Option<Box<DockPicture>>,
     axis: MagnifyAxis,
@@ -144,6 +149,9 @@ impl Magnify {
             scale: 1.0,
             tile: None,
             keep: None,
+            active: false,
+            selection: MotionValue::new(0.0),
+            selection_pending: false,
             destination: None,
             preview: None,
             child,
@@ -223,6 +231,56 @@ impl Magnify {
         self.zoom * falloff(delta.abs() / (extent * SUPPORT)) * falloff(outside / REACH)
     }
 
+    /// The selection stays on the shelf as the artwork lifts or compresses.
+    /// Keep the running mark outside this animation, including at high contrast.
+    fn paint_plate(
+        &mut self,
+        scene: &mut vello::Scene,
+        transform: vello::kurbo::Affine,
+        theme: &Theme,
+        now: tilo_clock::time::Instant,
+    ) {
+        use tilo_ui_base::motion::unit_opacity;
+        use vello::peniko::Fill;
+
+        self.selection.set(
+            f64::from(self.active),
+            ControlChange::grow(theme.motion()),
+            now,
+        );
+        self.selection_pending = self.selection.is_moving(now);
+        let selected = unit_opacity(self.selection.get(now));
+        let hover = unit_opacity(self.painted_lift);
+        if (selected == 0.0 && hover == 0.0) || self.tile.is_none() || self.destination.is_some() {
+            return;
+        }
+        let colors = &theme.tokens.colors;
+        if theme.colors_are_forced() || colors.palette.high_contrast {
+            return;
+        }
+        let radius = f64::from(theme.tokens.radii.control);
+        let plate = self.rect.to_rounded_rect(radius);
+        if selected > 0.0 {
+            let strength = if colors.palette.dark { 0.24 } else { 0.14 };
+            scene.fill(
+                Fill::NonZero,
+                transform,
+                colors.intent.accent_ink.with_alpha(strength * selected),
+                None,
+                &plate,
+            );
+        }
+        if hover > 0.0 {
+            scene.fill(
+                Fill::NonZero,
+                transform,
+                colors.text_primary.with_alpha(0.07 * hover),
+                None,
+                &plate,
+            );
+        }
+    }
+
     /// Take `view` as what it holds, laid at the growth it stands at now: a rebuilt item must not
     /// fall back to its own size for a frame while the pointer is still over it.
     fn adopt(&mut self, mut view: Element) {
@@ -279,6 +337,7 @@ impl Described for Magnify {
             scale,
             tile,
             keep,
+            active,
             destination,
             preview,
         } = props;
@@ -290,6 +349,8 @@ impl Described for Magnify {
         magnify.scale = scale.unwrap_or(1.0).clamp(0.75, 2.5);
         magnify.tile = tile;
         magnify.keep = keep;
+        magnify.active = active;
+        magnify.selection = MotionValue::new(f64::from(active));
         magnify.preview = preview.map(|key| Box::new(DockPicture::new(key)));
         magnify.destination = destination.map(tilo_ui_base::motion::Destination::new);
         magnify
@@ -303,6 +364,10 @@ impl Described for Magnify {
             != props.destination.as_deref()
         {
             return false;
+        }
+        if self.active != props.active {
+            self.active = props.active;
+            self.dirty = true;
         }
         if self.keep != props.keep {
             self.keep = props.keep;
@@ -454,6 +519,7 @@ impl Widget for Magnify {
         self.lift
             .set(lift, ControlChange::magnify(theme.motion()), now);
         self.painted_lift = self.lift.get(now);
+        self.paint_plate(scene, transform, theme, now);
         self.compression
             .set(if held { 0.09 } else { 0.0 }, timing, now);
         // A completed press rebounds in paint only. The wave, hit testing
@@ -567,6 +633,7 @@ impl Widget for Magnify {
         // The spring can expire between two frames. Keep the last layout owed
         // until the scale actually applied to the button reaches its destination.
         self.retarget
+            || self.selection_pending
             || self.release.is_moving(frame_now())
             || self.lift.is_moving(frame_now())
             || (self.painted_lift - self.lift_target()).abs() > f64::EPSILON

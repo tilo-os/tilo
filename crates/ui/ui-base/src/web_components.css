@@ -2465,10 +2465,34 @@ button.w-quote-lines:hover .w-quote-body { color: inherit; }
       color-mix(in srgb, var(--tile-1) 34%, transparent), transparent);
   }
 }
+/* The plate stays on the shelf while the tile lifts. Keep the inner button
+   and the outward running indicator in their original hit boxes. */
+.w-magnify.tiled { border-radius: var(--tilo-control-radius, 8px); }
+@media (forced-colors: none) and (prefers-contrast: no-preference) {
+  .w-magnify.tiled[data-active] {
+    background-color: color-mix(in srgb, var(--tilo-accent) 16%, transparent);
+  }
+  .w-magnify.tiled[data-fixed]:not([data-landing]):hover {
+    box-shadow: inset 0 0 0 100px color-mix(in srgb, var(--tilo-text) 7%, transparent);
+  }
+}
+@media (hover: hover) and (prefers-reduced-motion: no-preference) {
+  .w-chrome-body[data-edge="top"] { --tile-rise: 0 2px; }
+  .w-chrome-body[data-edge="leading"] { --tile-rise: 2px 0; }
+  .w-chrome-body[data-edge="trailing"] { --tile-rise: -2px 0; }
+  .w-magnify.tiled[data-fixed]:not([data-landing]):hover:not(:active) {
+    --tile-offset: var(--tile-rise, 0 -2px);
+  }
+  .w-magnify.tiled[data-fixed]::before,
+  .w-magnify.tiled[data-fixed] > .w-btn.tile > * { translate: var(--tile-offset, 0 0); }
+}
 /* Keep the pointer target and the layout pitch fixed during a press. */
 @media (prefers-reduced-motion: no-preference) {
-  .w-magnify.tiled::before, .w-magnify .w-btn > :is(.tile-mark, .tilo-glyph) {
-    transition: scale var(--tilo-move) var(--tilo-settle);
+  .w-magnify.tiled {
+    transition-property: transform, margin, background-color, box-shadow;
+  }
+  .w-magnify.tiled::before, .w-magnify .w-btn > * {
+    transition: scale var(--tilo-move) var(--tilo-settle), translate var(--tilo-move) var(--tilo-settle);
   }
   .w-magnify.tiled:has(.w-btn:active:enabled)::before,
   .w-magnify .w-btn:active:enabled > :is(.tile-mark, .tilo-glyph) {
@@ -2510,7 +2534,8 @@ button.w-quote-lines:hover .w-quote-body { color: inherit; }
   pointer-events: auto;
   margin: 0;
   transform: translateX(var(--dock-shift)) scale(calc(1 + var(--dock-lift)));
-  transition: transform var(--dock-follow) var(--tilo-settle, ease-out);
+  transition: transform var(--dock-follow) var(--tilo-settle, ease-out),
+    background-color var(--tilo-fade) ease, box-shadow var(--tilo-fade) ease;
 }
 .ts-tl-host :is(.w-drag-run, .w-chrome-body) .w-layer > .w-magnify.vertical {
   transform: translateY(var(--dock-shift)) scale(calc(1 + var(--dock-lift)));

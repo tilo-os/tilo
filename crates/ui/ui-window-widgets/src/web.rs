@@ -156,6 +156,12 @@ impl WebRender for Magnify {
         }
         out.push('"');
         ctx.write_key_attr(out);
+        if props.active {
+            out.push_str(" data-active");
+        }
+        if zoom == 0.0 {
+            out.push_str(" data-fixed");
+        }
         if let Some(target) = props.destination.as_deref().filter(|s| !s.is_empty()) {
             let _ = write!(out, r#" data-landing="{}""#, escape(target));
         }

@@ -11766,6 +11766,11 @@
           }
         },
         {
+          "name": "active",
+          "doc": "Highlight this tile as the active item without moving its hit target.",
+          "type": "bool"
+        },
+        {
           "name": "keep",
           "doc": "Name this item for the surrounding scroll view's `keep` request.",
           "type": {

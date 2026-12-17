@@ -51,6 +51,7 @@ fn scaled_dock(zoom: f64, count: usize, scale: Option<f64>) -> Row {
         row = row.push(Box::new(Magnify::from_props(
             &format!("m{index}"),
             MagnifyProps {
+                active: false,
                 keep: None,
                 destination: None,
                 preview: None,
@@ -260,6 +261,7 @@ fn a_row_of_bare_tiles_at_touch_keeps_them_apart() {
         row = row.push(Box::new(Magnify::from_props(
             &format!("m{index}"),
             MagnifyProps {
+                active: false,
                 keep: None,
                 destination: None,
                 preview: None,
@@ -425,6 +427,7 @@ fn a_dock_body_keeps_its_band_while_an_item_grows_over_it() {
     let magnify = Magnify::from_props(
         "m",
         MagnifyProps {
+            active: false,
             keep: None,
             destination: None,
             preview: None,
@@ -733,4 +736,46 @@ fn the_mail_counter_leaves_more_of_the_enlarged_icon_visible() {
     host.hover_at(395., 215.);
     assert!(settle(&mut host, &mut Vec::new()));
     assert_eq!(sizes(host.root_widget()), Some((rest, badge)));
+}
+
+#[test]
+fn switching_active_tiles_changes_only_paint_and_settles() {
+    for reduced in [false, true] {
+        let props = |active| MagnifyProps {
+            active,
+            tile: Some("folder".into()),
+            ..Default::default()
+        };
+        let item = Magnify::from_props(
+            "item",
+            MagnifyProps {
+                body: Some(Box::new(Button::icon_only("files", Icon::Folder, "Files"))),
+                ..props(false)
+            },
+        );
+        let mut driver = Driver::for_root(
+            tilo_ui_app::State::new(),
+            Row::new().push(Box::new(item)),
+            (240, 100),
+            Theme::light().with_reduce_motion(reduced),
+        );
+        driver.hover_at(220., 80.);
+        assert!(settle(&mut driver, &mut Vec::new()));
+        let start = driver.targets()["files"];
+        let idle = driver.render_rgba();
+        for active in [true, false] {
+            assert_eq!(
+                driver.with_widget_mut(|item: &mut Magnify| item.set_props(props(active))),
+                Some(true)
+            );
+            driver.relayout();
+            assert_eq!(
+                driver.with_widget_mut(|item: &mut Magnify| Widget::needs_animation_frame(item)),
+                Some(!reduced)
+            );
+            assert!(settle(&mut driver, &mut Vec::new()));
+            assert_eq!(driver.targets()["files"], start);
+            assert_eq!(driver.render_rgba() != idle, active);
+        }
+    }
 }
