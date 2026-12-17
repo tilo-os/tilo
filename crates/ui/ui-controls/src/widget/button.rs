@@ -64,6 +64,7 @@ pub struct Button {
     menu_group: Option<String>,
     rect: Rect,
     is_hovered: bool,
+    light_reveal: Option<f32>,
     press: crate::pointer_replay::HeldPress,
     is_focused: bool,
     /// Focus came from pressing the button: the pointer already shows where
@@ -220,6 +221,7 @@ impl Button {
             menu_group: None,
             rect: Rect::ZERO,
             is_hovered: false,
+            light_reveal: None,
             press: crate::pointer_replay::HeldPress::default(),
             is_focused: false,
             pressed_into_focus: false,
@@ -778,6 +780,23 @@ impl Button {
     #[must_use]
     pub const fn role_of(&self) -> ButtonRole {
         self.role
+    }
+
+    /// Whether this window command requests the symbols on its whole group.
+    pub fn reveals_window_lights(&self) -> bool {
+        self.role == ButtonRole::WindowLight
+            && self.effectively_enabled()
+            && (self.focus_visible()
+                || self.shows_held()
+                || (self.is_hovered && self.interaction.supports_hover()))
+    }
+
+    /// Follow the frame's shared fade while keeping press feedback local.
+    pub fn set_light_reveal(&mut self, opacity: f32) {
+        if self.role == ButtonRole::WindowLight && self.light_reveal != Some(opacity) {
+            self.light_reveal = Some(opacity);
+            self.dirty = true;
+        }
     }
 
     /// Wear the primary face while the pointer is over it, and its own role otherwise: a row of
@@ -1623,10 +1642,8 @@ impl FaceContent<'_> {
                 return;
             }
             if let Some(who) = self.avatar {
-                // One person's avatar alone (their own menu on a bar) at an avatar's own size.
-                let side = rect
-                    .height()
-                    .min(tilo_ui_base::widget::AvatarSize::Regular.side(ctx.theme));
+                // A touch target grows independently of the face on the bar.
+                let side = metrics.avatar.min(rect.height()).min(rect.width());
                 let face = Rect::new(
                     rect.center().x - side / 2.0,
                     rect.center().y - side / 2.0,
@@ -1819,6 +1836,7 @@ fn shortcut_text(shortcut: &tilo_ui_base::platform::Shortcut) -> String {
 /// the immediate-mode [`Button::paint`], so the two are pixel-identical.
 struct FacePaint<'a> {
     supports_hover: bool,
+    light_reveal: Option<f32>,
     rect: Rect,
     role: ButtonRole,
     /// A field that opens a list, edged as a dropdown is.
@@ -1916,7 +1934,7 @@ impl FacePaint<'_> {
     }
 
     /// The disc is optical. Layout, focus and hit testing keep the full
-    /// bar button. Always draw the glyph so colour never carries the action alone.
+    /// bar button. Touch always shows the command.
     fn window_light(&self, ctx: &mut PaintCtx<'_>) -> bool {
         use tilo_ui_base::icons::Icon;
         let colors = &ctx.theme.tokens.colors;
@@ -1932,9 +1950,9 @@ impl FacePaint<'_> {
             return false;
         };
         let tone = match icon {
-            Icon::X => colors.semantic.danger,
-            Icon::Minus => colors.semantic.warning,
-            Icon::Maximize2 | Icon::Minimize2 => colors.semantic.success,
+            Icon::X => colors.window_lights[0],
+            Icon::Minus => colors.window_lights[1],
+            Icon::Maximize2 | Icon::Minimize2 => colors.window_lights[2],
             _ => return false,
         };
         let active = |state: States| {
@@ -1950,8 +1968,10 @@ impl FacePaint<'_> {
         let scale = from + (active(self.moment.state.now) - from) * f64::from(self.moment.progress);
         // Touch keeps the larger, labelled face. A mouse can reveal the
         // command on approach without changing the hit target or layout.
-        let size = if self.supports_hover { 0.9 } else { 1.12 };
-        let diameter = (self.metrics.icon * size * scale).min(self.rect.height());
+        let size = if self.supports_hover { 1.0 } else { 1.25 };
+        let diameter = (self.metrics.icon * size * scale)
+            .min(self.rect.height())
+            .min(self.rect.width());
         let disc = vello::kurbo::Circle::new(self.rect.center(), diameter / 2.0);
         let ink = colors.ink_on_any(&[tone], colors.text_primary, ON_FILL_MIN_CONTRAST);
         ctx.scene.fill(
@@ -1960,6 +1980,13 @@ impl FacePaint<'_> {
             tone,
             None,
             &disc,
+        );
+        ctx.scene.stroke(
+            &vello::kurbo::Stroke::new(1.0),
+            ctx.transform,
+            vello::peniko::Color::from_rgba8(0, 0, 0, 32),
+            None,
+            &vello::kurbo::Circle::new(self.rect.center(), (diameter - 1.0).max(0.0) / 2.0),
         );
         let reveal = |state: States| {
             if !self.supports_hover
@@ -1974,6 +2001,11 @@ impl FacePaint<'_> {
         };
         let start = reveal(self.moment.state.was);
         let opacity = start + (reveal(self.moment.state.now) - start) * self.moment.progress;
+        let opacity = if self.supports_hover {
+            self.light_reveal.unwrap_or(opacity)
+        } else {
+            1.0
+        };
         if opacity > 0.0 {
             let side = diameter * 0.7;
             self.content.draw_icon(
@@ -1991,7 +2023,12 @@ impl FacePaint<'_> {
         let disabled = self.interact.disabled;
         let (fill, edge, ink) = self.colors(theme);
         let mut container = Scene::new();
-        let painted = self.painted_container(&mut container, ctx.transform, theme);
+        let light = self.window_light(ctx);
+        let painted = if light {
+            None
+        } else {
+            self.painted_container(&mut container, ctx.transform, theme)
+        };
         // A date, person or status is an inline value. A touch target can be
         // much taller than its label. Keep that space available to the finger.
         let mut face_rect = self.face_rect();
@@ -2028,7 +2065,8 @@ impl FacePaint<'_> {
         // A painted container draws its own fill; a boundary the role states still stands over
         // it (a secondary face measures its edge on the ground), and only where the role names
         // none does the toolkit's own hairline stand in for the rest edge.
-        let bordered = painted.is_some()
+        let bordered = light
+            || painted.is_some()
             || tilo_ui_base::surface::control_face(ctx.scene, ctx.transform, &shape, fill, theme);
         let edge = if self.field
             && self.role == ButtonRole::Secondary
@@ -2047,7 +2085,7 @@ impl FacePaint<'_> {
         };
         let hit = painted.and_then(|painted| painted.hit);
         let hint = hint_ink(theme, self.role, ink, fill);
-        if !self.window_light(ctx) {
+        if !light {
             self.content
                 .paint(ctx, self.rect, self.metrics, ink, hint, self.role);
         }
@@ -2349,6 +2387,7 @@ impl<'a> ButtonFace<'a> {
     fn painter<'b>(&'b self, metrics: &'b FaceMetrics, label: &'b str) -> FacePaint<'b> {
         FacePaint {
             supports_hover: false,
+            light_reveal: None,
             palette: None,
             rect: self.rect,
             role: self.role,
@@ -2451,6 +2490,7 @@ impl Button {
         let engaged = interact.hovered && !interact.disabled;
         FacePaint {
             supports_hover: self.interaction.supports_hover(),
+            light_reveal: self.light_reveal,
             palette: None,
             rect: self.rect,
             role: if self.primary_on_hover && engaged {

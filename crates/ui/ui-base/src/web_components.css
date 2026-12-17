@@ -3346,21 +3346,15 @@ button.w-quote-lines:hover .w-quote-body { color: inherit; }
   .w-window-bar .w-btn.window-light.icon-only { width: 44px; height: 44px; }
 }
 @media (forced-colors: none) and (prefers-contrast: no-preference) {
-  /* Keep the theme hues. A signal with dark ink needs a brighter face
-     than the semantic text colour on a light background. */
-  .w-btn.window-light.close { --signal: var(--tilo-danger); --lightness: 71%; }
-  .w-btn.window-light.minimize { --signal: var(--tilo-warning); --lightness: 83%; }
-  .w-btn.window-light.zoom { --signal: var(--tilo-success); --lightness: 74%; }
+  .w-btn.window-light.close { --signal: var(--tilo-window-close); }
+  .w-btn.window-light.minimize { --signal: var(--tilo-window-minimize); }
+  .w-btn.window-light.zoom { --signal: var(--tilo-window-zoom); }
   .w-btn.window-light.plain:enabled { background: transparent; }
   .w-btn.window-light.icon-only:enabled > .tilo-glyph {
     flex: none; width: 20px; height: 20px; padding: 3px; box-sizing: border-box;
-    border-radius: 50%; background: var(--signal); color: var(--tilo-ground, Canvas);
+    border-radius: 50%; background: var(--signal); color: #201e20;
     stroke-width: 2.4;
-    @supports (color: oklch(from red l c h)) {
-      background: oklch(from var(--signal) var(--lightness) calc(c * 1.65) h);
-      color: oklch(from var(--signal) 24% .055 h);
-      box-shadow: inset 0 0 0 1px #0002, inset 0 2px 1px #fff3;
-    }
+    box-shadow: inset 0 0 0 1px #0002, inset 0 2px 1px #fff3;
   }
 }
 @media (hover: hover) and (pointer: fine) and (forced-colors: none) and (prefers-contrast: no-preference) {

@@ -612,6 +612,16 @@ fn a_minimized_window_returns_from_its_own_dock_item() {
         &hovered[centre..centre + 3],
         "hover reveals the minus"
     );
+    // Sample the red disc to the left. The pointer never entered it.
+    let row = usize_of_f64(y) * 1280 * 4;
+    let changed = resting[row..centre]
+        .chunks_exact(4)
+        .zip(hovered[row..centre].chunks_exact(4))
+        .filter(|(face, ink)| {
+            face[0].saturating_sub(face[1]) > 100 && face[0].saturating_sub(ink[0]) > 60
+        })
+        .count();
+    assert!(changed >= 2, "hovering minimize also reveals close");
     shell.harness.click_at(x, y);
     shell.exchange();
     shell.exchange();

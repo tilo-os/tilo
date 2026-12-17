@@ -243,6 +243,8 @@ pub struct WindowFrame {
     /// The keyboard edge changes immediately. Only the floating shadow eases.
     elevation: MotionValue<f32>,
     painted_elevation: f32,
+    lights: MotionValue<f32>,
+    painted_lights: Option<f32>,
     shadow_reach: vello::kurbo::Insets,
     opaque_inset: Option<f64>,
     last_painted: Option<Rect>,
@@ -408,6 +410,35 @@ fn controls_room(widget: &dyn Widget, theme: &Theme, chip: f64) -> Option<f64> {
     room
 }
 
+// Only visit the action strip. Menu contents and the hosted app have
+// their own focus and must never reveal this frame's commands.
+fn lights_active(widget: &dyn Widget) -> bool {
+    if let Some(button) = widget
+        .as_any()
+        .and_then(|item| item.downcast_ref::<tilo_ui_controls::widget::Button>())
+    {
+        return button.reveals_window_lights();
+    }
+    let mut active = false;
+    if !widget.is_focusable() {
+        widget.for_each_child(&mut |child| active = active || lights_active(child));
+    }
+    active
+}
+
+fn reveal_lights(widget: &mut dyn Widget, opacity: f32) {
+    if let Some(button) = widget
+        .as_any_mut()
+        .and_then(|item| item.downcast_mut::<tilo_ui_controls::widget::Button>())
+    {
+        button.set_light_reveal(opacity);
+    } else if !widget.is_focusable() {
+        for child in widget.children_mut() {
+            reveal_lights(child, opacity);
+        }
+    }
+}
+
 /// Whether `widget` holds the window's tabs: a view names the tabs part on every window, so
 /// what the part holds says whether this window has tabs, never the part's mere presence.
 fn holds_tabs(widget: &dyn Widget) -> bool {
@@ -557,6 +588,8 @@ impl Described for WindowFrame {
             flight: tilo_ui_base::motion::Flight::new(destination),
             elevation: MotionValue::new(f32::from(focused)),
             painted_elevation: f32::from(focused),
+            lights: MotionValue::new(0.0),
+            painted_lights: None,
             shadow_reach: vello::kurbo::Insets::ZERO,
             opaque_inset: None,
             last_painted: None,
@@ -1479,11 +1512,13 @@ impl Decorator for WindowFrame {
             }
         }
         self.pill = WindowControls::around(self.bar, controls);
+        self.painted_lights = None;
     }
 
     fn needs_redraw(&self) -> bool {
         self.depth_changing()
             || self.layers.needs_redraw()
+            || self.lights_changing()
             || self.layers.needs_animation_frame()
             || self.resize_dirty
             || self.grip.is_some()
@@ -1504,6 +1539,7 @@ impl Decorator for WindowFrame {
         (self.leaving && !self.departure_sent && self.rect.area() > 0.0)
             || self.depth_changing()
             || self.placed.is_moving(tilo_ui_base::motion::frame_now())
+            || self.lights_changing()
             || self.layers.needs_animation_frame()
             || self
                 .feedback
@@ -1511,7 +1547,15 @@ impl Decorator for WindowFrame {
     }
 
     fn collect_damage(&self, regions: &mut Vec<Rect>) {
+        let start = regions.len();
         self.layers.collect_damage(regions);
+        if self.lights_changing()
+            || regions[start..]
+                .iter()
+                .any(|r| r.intersect(self.pill).area() > 0.0)
+        {
+            regions.push(self.pill);
+        }
         let now = tilo_ui_base::motion::frame_now();
         // The flight can leave the layout box entirely. Cover both samples
         // even when the next paint skips straight to the end of the motion.
@@ -1582,6 +1626,30 @@ impl Decorator for WindowFrame {
             theme.motion(),
             tilo_ui_base::motion::input_source(),
         );
+        let active = self
+            .controls_row()
+            .and_then(|row| row.child_mut(ACTIONS))
+            .is_some_and(|actions| lights_active(actions.as_ref()));
+        self.lights.set(
+            f32::from(active),
+            CROSS_FADE.timing(
+                if active {
+                    Direction::Enter
+                } else {
+                    Direction::Exit
+                },
+                theme.motion(),
+                tilo_ui_base::motion::input_source(),
+            ),
+            now,
+        );
+        let opacity = self.lights.get(now).clamp(0.0, 1.0);
+        if self.painted_lights != Some(opacity) {
+            if let Some(actions) = self.controls_row().and_then(|row| row.child_mut(ACTIONS)) {
+                reveal_lights(actions.as_mut(), opacity);
+            }
+            self.painted_lights = Some(opacity);
+        }
         self.elevation.set(target, timing, now);
         self.painted_elevation = self.elevation.get(now).clamp(0.0, 1.0);
         // Pose applies its own transform to the opacity clip. Include the
@@ -1754,6 +1822,14 @@ fn window_reach(theme: &Theme) -> vello::kurbo::Insets {
 }
 
 impl WindowFrame {
+    fn lights_changing(&self) -> bool {
+        !self.departure_sent
+            && self.painted_lights.is_some_and(|painted| {
+                (painted - self.lights.target()).abs() > f32::EPSILON
+                    || self.lights.is_moving(tilo_ui_base::motion::frame_now())
+            })
+    }
+
     fn depth_changing(&self) -> bool {
         !self.departure_sent
             && self.rect.area() > 0.0

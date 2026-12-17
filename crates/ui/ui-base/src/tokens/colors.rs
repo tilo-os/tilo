@@ -526,6 +526,8 @@ pub struct Colors {
     pub you: PresenceHue,
     pub neutral: ColorRamp,
     pub semantic: SemanticColors,
+    /// Window control faces in close, minimize and zoom order.
+    pub window_lights: [Color; 3],
     pub surfaces: Surfaces,
     pub intent: Intents,
     pub presence: PresencePalette,
@@ -808,6 +810,15 @@ impl Colors {
             emphasis,
             you,
             neutral: ColorRamp::neutral(ramp.0, ramp.1, chroma, hue),
+            // A face carrying dark ink needs more light than status text.
+            window_lights: std::array::from_fn(|i| {
+                let tone = palette.status.in_hue_order()[i];
+                oklch(
+                    [0.71, 0.83, 0.74][i],
+                    tone.chroma.min(STATUS_MAX_CHROMA) * 1.65,
+                    STATUS_HUES[i],
+                )
+            }),
             semantic: SemanticColors {
                 success,
                 warning,
