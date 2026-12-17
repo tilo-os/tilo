@@ -313,7 +313,7 @@ struct Handed {
     stage: Stage,
     /// Callers asking how it went, waiting for it to move, by the number
     /// that finds them again once their wait is over.
-    waiting: Vec<(u64, Completer<RemoteActionMessage>)>,
+    waiting: Vec<Observation>,
     /// For a held request let leave, the page action whose run made the page hold it, as the
     /// call named it when it was handed over.
     held_by: Option<tilo_actions::InvocationId>,
@@ -321,6 +321,28 @@ struct Handed {
     counted: bool,
     /// A request its run made the page hold was let leave: its count covered that one.
     released: bool,
+}
+
+/// A local timeout token distinguishes waits from different clients, whose
+/// wire correlations need only be unique within their own connection.
+struct Observation {
+    token: u64,
+    correlation: u64,
+    answer: Completer<RemoteActionMessage>,
+}
+
+impl Handed {
+    fn transition(&mut self, stage: Stage) {
+        self.stage = stage;
+        let invocation = self.request.invocation;
+        for wait in self.waiting.drain(..) {
+            wait.answer.complete(state_message(
+                invocation,
+                self.stage.state(invocation),
+                Some(wait.correlation),
+            ));
+        }
+    }
 }
 
 /// How far a handed page action has come.
@@ -369,10 +391,33 @@ impl AskedDispatch for BrowsersAsks {
         request: InvokeRequest,
         context: &serde_json::Value,
     ) -> Result<(), ActionCallError> {
-        self.0
-            .upgrade()
-            .ok_or_else(not_waiting)?
+        let browsers = self.0.upgrade().ok_or_else(not_waiting)?;
+        let invocation = request.invocation;
+        let record = request.approval().ok_or_else(not_waiting)?.record.clone();
+        // The store has consumed the answer. If the window is gone, the caller
+        // must not go on waiting for a question nobody can answer again.
+        browsers
             .readmit(caller, request, context)
+            .inspect_err(|error| {
+                let _ = browsers.end_review(
+                    invocation,
+                    Some(&record),
+                    update_of_error(invocation, error),
+                );
+            })
+    }
+
+    fn withdrawn(&self, _: &Caller, invocation: tilo_actions::InvocationId, message: &str) {
+        if let Some(browsers) = self.0.upgrade() {
+            let _ = browsers.end_review(
+                invocation,
+                None,
+                InvocationUpdate::Cancelled {
+                    invocation,
+                    message: Some(message.to_owned()),
+                },
+            );
+        }
     }
 
     fn declined(
@@ -727,7 +772,6 @@ impl HostedBrowsers {
         }
         self.hand_over(workspace_id, caller.clone(), window, request);
         let Some(asked) = self.keep_asked(request.invocation, &leaving_asked(request)) else {
-            self.handed.lock_recover().remove(&request.invocation);
             return answered_with(
                 message,
                 ActionCallError::Unavailable {
@@ -906,28 +950,13 @@ impl HostedBrowsers {
         let hand = self.hand().ok_or_else(|| ActionCallError::Unavailable {
             reason: "this host reaches no window".to_owned(),
         })?;
-        {
-            let mut handed = self.handed.lock_recover();
-            let Some(entry) = handed.get_mut(&request.invocation) else {
-                return Err(not_waiting());
-            };
-            if entry.window != window {
-                return Err(not_waiting());
-            }
-            entry.request = request.clone();
-            entry.stage = Stage::Running;
-            let accepted = InvocationUpdate::Accepted {
-                invocation: request.invocation,
-            };
-            for (_, waiter) in entry.waiting.drain(..) {
-                waiter.complete(state_message(request.invocation, accepted.clone(), None));
-            }
-        }
         // The window it is handed to runs it once, counted as any page action is; so that its
         // answer reaches this caller, this host follows the answer and answers the invocation
         // with it (nothing on a connection asked for this run).
         let browsers = self.me().ok_or_else(not_waiting)?;
         let runtime = self.runtime().ok_or_else(not_waiting)?;
+        let invocation = request.invocation;
+        self.resume_review(window, &request)?;
         let answer = hand.frame(
             workspace_id,
             (device, caller.user_public_key().copied().unwrap_or([0; 32])),
@@ -935,10 +964,59 @@ impl HostedBrowsers {
             RemoteActionMessage::Invoke(request),
         );
         runtime.spawn(async move {
-            if let Some(Some(reply)) = answer.await {
-                let _ = browsers.relayed(workspace_id, window, &reply);
-            }
+            browsers.review_reply(window, invocation, answer.await.flatten());
         });
+        Ok(())
+    }
+
+    /// The window may disconnect while answering. Never claim the action ran or
+    /// retry it automatically when the outcome is unknown.
+    fn review_reply(
+        &self,
+        window: [u8; 32],
+        invocation: tilo_actions::InvocationId,
+        reply: Option<RemoteActionMessage>,
+    ) {
+        let receipt = match reply {
+            Some(RemoteActionMessage::Receipt(receipt)) if receipt.invocation == invocation => {
+                receipt
+            }
+            _ => InvocationReceipt {
+                invocation,
+                status: ReceiptStatus::Failed {
+                    error: ActionFailure {
+                        code: "browser_unanswered".into(),
+                        message: "The browser did not answer. Check the page before trying again."
+                            .into(),
+                        details: None,
+                        retryable: false,
+                    },
+                },
+            },
+        };
+        let _ = self.window_receipt(window, &receipt);
+    }
+
+    /// An answer resumes only the call that still waits on that record in that window.
+    /// The person may edit the arguments, but the action and target stay the same.
+    fn resume_review(
+        &self,
+        window: [u8; 32],
+        request: &InvokeRequest,
+    ) -> Result<(), ActionCallError> {
+        let approved = request.approval().ok_or_else(not_waiting)?;
+        let mut handed = self.handed.lock_recover();
+        let entry = handed
+            .get_mut(&request.invocation)
+            .ok_or_else(not_waiting)?;
+        if entry.window != window
+            || entry.request.target != request.target
+            || !matches!(&entry.stage, Stage::Asked(record) if record == &approved.record)
+        {
+            return Err(not_waiting());
+        }
+        entry.request.clone_from(request);
+        entry.transition(Stage::Running);
         Ok(())
     }
 
@@ -948,15 +1026,32 @@ impl HostedBrowsers {
         &self,
         invocation: tilo_actions::InvocationId,
     ) -> Result<(), ActionCallError> {
+        self.end_review(
+            invocation,
+            None,
+            InvocationUpdate::Cancelled {
+                invocation,
+                message: Some(tilo_actions::remote::asked::DECLINED.to_owned()),
+            },
+        )
+    }
+
+    fn end_review(
+        &self,
+        invocation: tilo_actions::InvocationId,
+        expected: Option<&RecordRef>,
+        update: InvocationUpdate,
+    ) -> Result<(), ActionCallError> {
         let mut handed = self.handed.lock_recover();
-        let Some(entry) = handed.get_mut(&invocation) else {
+        let entry = handed.get_mut(&invocation).ok_or_else(not_waiting)?;
+        let Stage::Asked(record) = &entry.stage else {
             return Err(not_waiting());
         };
-        let update = InvocationUpdate::Cancelled {
-            invocation,
-            message: Some(tilo_actions::remote::asked::DECLINED.to_owned()),
-        };
-        over(entry, update);
+        if expected.is_some_and(|expected| expected != record) {
+            return Err(not_waiting());
+        }
+        entry.transition(Stage::Over(update));
+        self.fill_ended(invocation);
         Ok(())
     }
 
@@ -979,9 +1074,18 @@ impl HostedBrowsers {
         if !self.open.lock_recover().contains_key(&workspace_id) {
             return None;
         }
+        self.window_receipt(from, receipt)
+    }
+
+    /// Settle a receipt delivered by an open workspace's window.
+    fn window_receipt(
+        &self,
+        from: [u8; 32],
+        receipt: &InvocationReceipt,
+    ) -> Option<RemoteActionMessage> {
         let mut handed = self.handed.lock_recover();
         let known = handed.get(&receipt.invocation)?;
-        if known.window != from {
+        if known.window != from || !matches!(known.stage, Stage::Running) {
             return None;
         }
         match &receipt.status {
@@ -991,7 +1095,6 @@ impl HostedBrowsers {
                 // action that made the page hold it was counted already: that count covers one
                 // release, never two.
                 let entry = handed.get(&receipt.invocation)?;
-                let ran = matches!(entry.stage, Stage::Running);
                 let workspace = entry.workspace.clone();
                 let held_by = entry.held_by;
                 let covered = held_by.is_some_and(|held_by| {
@@ -1005,7 +1108,7 @@ impl HostedBrowsers {
                 let entry = handed.get_mut(&receipt.invocation)?;
                 answered(entry, &receipt.status);
                 self.fill_ended(receipt.invocation);
-                let count = ran && !covered;
+                let count = !covered;
                 entry.counted |= count;
                 drop(handed);
                 if count {
@@ -1044,9 +1147,22 @@ impl HostedBrowsers {
         invocation: tilo_actions::InvocationId,
         facts: &tilo_actions::remote::asked::AskedFacts,
     ) -> Option<RemoteActionMessage> {
+        // The record store calls back into this host. A second answer can
+        // arrive before it returns, or after the person has already decided.
+        // In either case report the existing state without reopening the call.
+        let settled = |entry: &Handed| {
+            (!matches!(entry.stage, Stage::Running)).then(|| {
+                RemoteActionMessage::Receipt(
+                    InvocationState::new(invocation, entry.stage.state(invocation)).receipt(),
+                )
+            })
+        };
         let (workspace, caller, request) = {
             let handed = self.handed.lock_recover();
             let entry = handed.get(&invocation)?;
+            if let Some(reply) = settled(entry) {
+                return Some(reply);
+            }
             (
                 entry.workspace.clone(),
                 entry.caller.clone(),
@@ -1059,18 +1175,18 @@ impl HostedBrowsers {
                 .write_asked(&workspace, &caller, &request, facts)
                 .ok()
         });
-        let Some(record) = record else {
-            // No store here keeps it: the caller is answered the refusal it always was.
-            self.handed.lock_recover().remove(&invocation);
-            return None;
-        };
         let mut handed = self.handed.lock_recover();
         let entry = handed.get_mut(&invocation)?;
-        entry.stage = Stage::Asked(record.clone());
-        let waiting = InvocationState::new(invocation, record.waiting(invocation));
-        for (_, waiter) in entry.waiting.drain(..) {
-            waiter.complete(state_message(invocation, waiting.update.clone(), None));
+        if let Some(reply) = settled(entry) {
+            return Some(reply);
         }
+        let Some(record) = record else {
+            // No store here keeps it: the caller is answered the refusal it always was.
+            handed.remove(&invocation);
+            return None;
+        };
+        let waiting = InvocationState::new(invocation, record.waiting(invocation));
+        entry.transition(Stage::Asked(record));
         Some(RemoteActionMessage::Receipt(waiting.receipt()))
     }
 
@@ -1138,18 +1254,19 @@ impl HostedBrowsers {
         }
         let token = self.next_waiter.fetch_add(1, Ordering::Relaxed);
         let (completer, answer) = pending();
-        entry.waiting.push((token, completer));
+        entry.waiting.push(Observation {
+            token,
+            correlation,
+            answer: completer,
+        });
         let handed = Arc::clone(&self.handed);
         tokio::runtime::Handle::current().spawn(async move {
             tokio::time::sleep(wait).await;
             let found = {
                 let mut handed = handed.lock_recover();
                 handed.get_mut(&invocation).and_then(|entry| {
-                    let at = entry
-                        .waiting
-                        .iter()
-                        .position(|(found, _)| *found == token)?;
-                    let (_, waiting) = entry.waiting.remove(at);
+                    let at = entry.waiting.iter().position(|wait| wait.token == token)?;
+                    let waiting = entry.waiting.remove(at).answer;
                     Some((waiting, entry.stage.state(invocation)))
                 })
             };
@@ -2215,17 +2332,7 @@ fn leaving_asked(request: &InvokeRequest) -> tilo_actions::remote::asked::AskedF
 /// asking after it is answered with, and what the callers waiting on it are
 /// answered with now.
 fn answered(entry: &mut Handed, status: &ReceiptStatus) {
-    over(entry, update_of(entry.request.invocation, status));
-}
-
-/// Note that a handed page action is over with `update`, and answer the
-/// callers waiting on it.
-fn over(entry: &mut Handed, update: InvocationUpdate) {
-    entry.stage = Stage::Over(update.clone());
-    let state = state_message(entry.request.invocation, update, None);
-    for (_, waiting) in entry.waiting.drain(..) {
-        waiting.complete(state.clone());
-    }
+    entry.transition(Stage::Over(update_of(entry.request.invocation, status)));
 }
 
 /// How an invocation ends, as `status` says: the update its callers read.
@@ -2608,18 +2715,285 @@ mod tests {
         }
     }
 
+    struct NoMachines;
+    impl BrowserSessions for NoMachines {
+        fn start(&self, _: &Material) -> Result<Started, String> {
+            Err("no machines".into())
+        }
+        fn stop(&self, _: &str) {}
+    }
+
+    #[test]
+    fn an_answered_browser_review_cannot_wait_for_a_closed_window() {
+        use tilo_actions::remote::asked::{Offer, Resolve};
+        let dir = tempfile::tempdir().unwrap();
+        let log = dir.path().join("actions.jsonl");
+        let host = Arc::new(HostedBrowsers::new(
+            Arc::new(NoMachines),
+            Box::new(crate::device::keep::browser_actions::BrowserMeter::new(
+                dir.path().join("plans.json"),
+                log.clone(),
+            )),
+            "garden".into(),
+        ));
+        let store = AskedStore::opened(None, None, Vec::new()).unwrap();
+        host.keep_asked_in(&store);
+        let workspace = WorkspaceId::from_u128(1);
+        let name = workspace.to_string();
+        let owner = Caller::authenticated([1; 32], [2; 32]).in_workspace(name.clone());
+        let ask = |resource| {
+            let request = InvokeRequest::plain(page("42", resource), serde_json::Map::new());
+            let id = request.invocation;
+            host.hand_over(workspace, owner.clone(), [3; 32], &request);
+            // Keep the original workspace after its window has gone away.
+            host.handed
+                .lock_recover()
+                .get_mut(&id)
+                .unwrap()
+                .workspace
+                .clone_from(&name);
+            assert!(host.keep_asked(id, &Default::default()).is_some());
+            let at = store.record(&id.0.to_string()).unwrap();
+            assert_eq!(at.workspace, name);
+            (id, at)
+        };
+        let resolve = |at: &RecordRef, resolution| {
+            store
+                .resolve(
+                    at,
+                    &owner,
+                    &Resolve {
+                        resolution,
+                        ..Resolve::default()
+                    },
+                )
+                .wait_timeout(Duration::from_secs(2))
+                .ok()
+                .flatten()
+                .unwrap()
+        };
+        let (closed, first) = ask("herbs");
+        let (withdrawn, second) = ask("berries");
+        let (declined, third) = ask("flowers");
+        assert_eq!(store.waiting_in(&name).len(), 3);
+        assert!(resolve(&first, Offer::Approve).is_err());
+        assert!(!store.withdraw_call(&owner, closed, "Stopped"));
+        assert!(store.withdraw_call(&owner, withdrawn, "Stopped"));
+        assert!(resolve(&second, Offer::Approve).is_err());
+        resolve(&third, Offer::Decline).unwrap();
+        assert!(store.waiting_in(&name).is_empty());
+        assert!(store.asked_by(ASKED_BY).is_empty());
+        let state = |id| ActionProvider::observe(&*host, &owner, &id).unwrap().update;
+        assert!(matches!(state(closed), InvocationUpdate::Failed { .. }));
+        assert!(
+            matches!(state(withdrawn), InvocationUpdate::Cancelled { message: Some(reason), .. } if reason == "Stopped")
+        );
+        assert!(matches!(
+            state(declined),
+            InvocationUpdate::Cancelled { .. }
+        ));
+        host.review_reply([3; 32], withdrawn, None);
+        assert!(matches!(
+            state(withdrawn),
+            InvocationUpdate::Cancelled { .. }
+        ));
+        assert!(resolve(&first, Offer::Approve).is_err());
+        assert!(!log.exists());
+    }
+
+    #[test]
+    fn a_review_resumes_only_its_pending_item_in_its_own_window() {
+        use tilo_actions::remote::asked::Approval;
+        let dir = tempfile::tempdir().unwrap();
+        let log = dir.path().join("actions.jsonl");
+        let host = HostedBrowsers::new(
+            Arc::new(NoMachines),
+            Box::new(crate::device::keep::browser_actions::BrowserMeter::new(
+                dir.path().join("plans.json"),
+                log.clone(),
+            )),
+            "garden".into(),
+        );
+        let pending_review = |window, target| {
+            let mut request = InvokeRequest::plain(target, serde_json::Map::new());
+            let record = RecordRef {
+                workspace: "garden".into(),
+                record: request.invocation.0.to_string(),
+                device: None,
+            };
+            host.hand_over(
+                WorkspaceId::from_u128(1),
+                Caller::local_person("Ada"),
+                window,
+                &request,
+            );
+            host.handed
+                .lock_recover()
+                .get_mut(&request.invocation)
+                .unwrap()
+                .transition(Stage::Asked(record.clone()));
+            request.confirmation = Some(Confirmation::Asked(Approval::new(record, None)));
+            request
+        };
+        let first = pending_review([0; 32], page("42", "herbs"));
+        let second = pending_review([1; 32], page("43", "berries"));
+        for (window, here, other) in [([0; 32], &first, &second), ([1; 32], &second, &first)] {
+            let mut wrong_record = here.clone();
+            wrong_record.confirmation.clone_from(&other.confirmation);
+            let mut wrong_target = here.clone();
+            wrong_target.target.clone_from(&other.target);
+            for mismatched in [other, &wrong_record, &wrong_target] {
+                assert!(matches!(
+                    host.resume_review(window, mismatched),
+                    Err(ActionCallError::Refused { .. })
+                ));
+            }
+        }
+        {
+            let handed = host.handed.lock_recover();
+            for request in [&first, &second] {
+                let entry = handed.get(&request.invocation).unwrap();
+                assert!(
+                    matches!(&entry.stage, Stage::Asked(record) if record == &request.approval().unwrap().record)
+                );
+                assert_eq!(entry.request.target, request.target);
+                assert!(entry.request.confirmation.is_none());
+            }
+        }
+        host.declined_by_person(first.invocation).unwrap();
+        assert!(host.resume_review([0; 32], &first).is_err());
+        host.resume_review([1; 32], &second).unwrap();
+        assert!(host.resume_review([1; 32], &second).is_err());
+        let handed = host.handed.lock_recover();
+        assert!(matches!(
+            handed.get(&first.invocation).unwrap().stage,
+            Stage::Over(InvocationUpdate::Cancelled { .. })
+        ));
+        assert!(matches!(
+            handed.get(&second.invocation).unwrap().stage,
+            Stage::Running
+        ));
+        drop(handed);
+        host.review_reply([1; 32], second.invocation, None);
+        let handed = host.handed.lock_recover();
+        assert!(
+            matches!(&handed.get(&second.invocation).unwrap().stage, Stage::Over(InvocationUpdate::Failed { error, .. }) if error.code == "browser_unanswered" && !error.retryable)
+        );
+        assert!(!log.exists());
+    }
+
+    #[test]
+    fn declining_a_review_answers_each_observer_and_leaves_the_meter_untouched() {
+        use crate::device::keep::browser_actions::BrowserMeter;
+        let dir = tempfile::tempdir().unwrap();
+        let log = dir.path().join("actions.jsonl");
+        let host = Arc::new(HostedBrowsers::new(
+            Arc::new(NoMachines),
+            Box::new(BrowserMeter::new(
+                dir.path().join("plans.json"),
+                log.clone(),
+            )),
+            "garden".into(),
+        ));
+        let reviews = BrowsersAsks(Arc::downgrade(&host));
+        let reviewer = Caller::local_person("Ada");
+        let request = InvokeRequest::plain(page("42", "garden"), serde_json::Map::new());
+        let invocation = request.invocation;
+        host.hand_over(
+            WorkspaceId::from_u128(1),
+            reviewer.clone(),
+            [0; 32],
+            &request,
+        );
+        let other = tilo_actions::InvocationId::new();
+        let second = InvokeRequest {
+            invocation: other,
+            target: page("43", "orchard"),
+            ..request.clone()
+        };
+        host.hand_over(
+            WorkspaceId::from_u128(2),
+            reviewer.clone(),
+            [1; 32],
+            &second,
+        );
+        let observers = {
+            let mut handed = host.handed.lock_recover();
+            handed
+                .get_mut(&other)
+                .unwrap()
+                .transition(Stage::Asked(RecordRef {
+                    workspace: "orchard".into(),
+                    record: "other draft".into(),
+                    device: None,
+                }));
+            let entry = handed.get_mut(&invocation).unwrap();
+            entry.transition(Stage::Asked(RecordRef {
+                workspace: "garden".into(),
+                record: "draft".into(),
+                device: None,
+            }));
+            [41, 73].map(|correlation| {
+                let (answer, received) = pending();
+                entry.waiting.push(Observation {
+                    token: correlation + 1,
+                    correlation,
+                    answer,
+                });
+                (correlation, received)
+            })
+        };
+        reviews.declined(&reviewer, invocation).unwrap();
+        for (expected, received) in observers {
+            let reply = received.wait_timeout(Duration::from_secs(1)).ok().flatten();
+            assert!(matches!(reply, Some(RemoteActionMessage::Update {
+                correlation: Some(id),
+                state: Some(InvocationState { update: InvocationUpdate::Cancelled { .. }, .. }),
+                ..
+            }) if id == expected));
+        }
+        assert!(reviews.declined(&reviewer, invocation).is_err());
+        // Completion already in flight cannot revive a declined action, or
+        // decide a second review still on the other window.
+        let finished = InvocationReceipt {
+            invocation,
+            status: ReceiptStatus::Completed {
+                output: ActionOutput::default(),
+            },
+        };
+        assert!(host.window_receipt([0; 32], &finished).is_none());
+        let late = host.keep_asked(invocation, &Default::default());
+        assert!(matches!(
+            late,
+            Some(RemoteActionMessage::Receipt(
+                tilo_actions::remote::InvocationReceipt {
+                    status: ReceiptStatus::Cancelled { .. },
+                    ..
+                }
+            ))
+        ));
+        let handed = host.handed.lock_recover();
+        let entry = handed.get(&invocation).unwrap();
+        assert!(entry.waiting.is_empty());
+        assert!(matches!(
+            entry.stage,
+            Stage::Over(InvocationUpdate::Cancelled { .. })
+        ));
+        assert!(!entry.counted);
+        let untouched = handed.get(&other).unwrap();
+        assert!(matches!(&untouched.stage, Stage::Asked(record) if record.record == "other draft"));
+        assert_eq!(untouched.request.target, second.target);
+        assert!(!untouched.counted);
+        drop(handed);
+        reviews.declined(&reviewer, other).unwrap();
+        assert!(!log.exists());
+    }
+
     #[test]
     fn a_host_serves_browsers_only_when_it_is_handed_sessions_is_reached_and_counts_them() {
         use crate::device::keep::browser_actions::BrowserMeter;
         use linux_vm::hosted::account::{ACTIONS_LOG_ENV, PLANS_ENV};
 
-        struct NoMachines;
-        impl BrowserSessions for NoMachines {
-            fn start(&self, _: &Material) -> Result<Started, String> {
-                Err("no machines".into())
-            }
-            fn stop(&self, _: &str) {}
-        }
         let sessions = || {
             Some(Sessions {
                 sessions: Arc::new(NoMachines),

@@ -171,8 +171,18 @@ mod tests {
                 meter.record("acct-1", "ws2", NOW_MS).unwrap();
             }
             // phase: a new meter on the same log counts what the old one did
+            let standing = linux_vm::hosted::account::ServerAccountSource {
+                account: "acct-1".into(),
+                plans: plans.clone(),
+                log: Some(log.clone()),
+                socket: None,
+                name: "Garden".into(),
+            };
             {
                 let meter = BrowserMeter::new(plans.clone(), log.clone());
+                let subscription = standing.try_read(NOW_MS).unwrap().subscription.unwrap();
+                assert_eq!(subscription.usage.browser_actions, 2);
+                assert_eq!(subscription.limits.unwrap().free_browser_actions, Some(2));
                 let refusal = meter.admit("acct-1", NOW_MS).unwrap_err();
                 assert_eq!(
                     refusal.message,
@@ -192,6 +202,10 @@ mod tests {
                 let meter = BrowserMeter::new(plans, log);
                 let next_month = MONTH_START_MS + 31 * 86_400_000;
                 assert_eq!(meter.admit("acct-1", next_month), Ok(()));
+                assert_eq!(
+                    standing.try_read(next_month).unwrap().subscription.unwrap().usage.browser_actions,
+                    0
+                );
             }
         }
 
