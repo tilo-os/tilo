@@ -1500,6 +1500,20 @@ textarea.w-input { resize: vertical; min-height: 64px; }
 .w-card:has(> .w-hover-toolbar) { position: relative; }
 @media (hover: none) {
   .w-card > .w-hover-toolbar { opacity: 1; pointer-events: auto; }
+  /* A tap on the text must remain available for selection. Keep message
+     actions in flow, clear of the author, links and the next message. */
+  .w-msg > .w-hover-toolbar {
+    position: static; align-self: flex-start; max-width: 100%; flex-wrap: wrap;
+    opacity: 1; pointer-events: auto; z-index: auto;
+    background: transparent; box-shadow: none; border: 0; padding: 0;
+  }
+  .w-msg > .w-hover-toolbar > .w-btn.icon-only {
+    min-width: 44px; min-height: 44px; border-color: transparent; box-shadow: none;
+    &:not(:active, :focus-visible, [aria-pressed="true"]) {
+      background: transparent; color: var(--tilo-text-dim);
+    }
+    &:active:enabled { background: var(--tilo-hover); color: var(--tilo-text); }
+  }
 }
 .w-card:is(:hover, :focus-within) > .w-hover-toolbar,
 .w-list-item:hover > .w-hover-toolbar,

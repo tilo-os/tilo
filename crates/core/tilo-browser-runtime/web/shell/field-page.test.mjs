@@ -1548,6 +1548,32 @@ test('file clicks preview, extend the selection and activate on the second click
   ]);
 });
 
+test('touch message actions stay below the reply and fit a narrow conversation', async t => {
+  const tab = await fixture(t);
+  await tab.send('Emulation.setTouchEmulationEnabled', {enabled:true});
+  const css = readFileSync(new URL('../../../../ui/ui-base/src/web_components.css', import.meta.url), 'utf8');
+  const result = await tab.evaluate(`(() => {
+    document.head.appendChild(document.createElement('style')).textContent = ${JSON.stringify(css)};
+    document.body.innerHTML = '<div class="w-vlist" data-page-column style="width:260px">' +
+      '<div class="w-list-item w-msg"><div class="w-msg-head">Assistant</div>' +
+      '<div class="w-reading">Here is your draft.</div><div class="w-hover-toolbar">' +
+      ['Copy','Reply','Regenerate','Continue','Pin'].map(label =>
+        '<button class="w-btn icon-only" aria-label="' + label + '"></button>').join('') +
+      '</div></div><div class="w-list-item w-msg">Next message</div></div>';
+    const list = document.querySelector('.w-vlist');
+    const bottom = list.querySelector('.w-reading').getBoundingClientRect().bottom;
+    const next = list.lastElementChild.getBoundingClientRect().top;
+    const visible = getComputedStyle(list.querySelector('.w-hover-toolbar')).opacity === '1';
+    const reachable = [...list.querySelectorAll('button')].every(button => {
+      const r = button.getBoundingClientRect();
+      return r.width >= 44 && r.height >= 44 && r.top >= bottom && r.bottom <= next &&
+        document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2) === button;
+    });
+    return {visible, reachable, fits:list.scrollWidth <= list.clientWidth};
+  })()`);
+  assert.deepEqual(result, {visible:true, reachable:true, fits:true});
+});
+
 test('Assistant follows replies and a growing draft until the reader scrolls up', async t => {
   const css = readFileSync(new URL('../../../../ui/ui-base/src/web_components.css', import.meta.url), 'utf8');
   const tab = await fixture(t, `
