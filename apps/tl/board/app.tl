@@ -87,7 +87,7 @@ action setup_starter_board(b: Board) (icon: .layout_grid, label: "Create starter
 /// holds its actions, and opens in a page of its own.
 view board(b: Board) {
     state renaming: Option<Column> = .none
-    std.page(b, canvas: true, fill: true, empty: b.columns.is_empty()) {
+    std.page(b, edge_to_edge: true, empty: b.columns.is_empty()) {
         header: {
             if b.columns.is_empty() {
                 ui.Button("Create starter columns", icon: .layout_grid) {

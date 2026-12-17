@@ -824,13 +824,15 @@ template view after_body(content: View) {
 /// A window that is a page of `of`: its content at the readable measure, or as a `canvas` at
 /// the window's full width, under `header`, the page's own controls, and the actions the host
 /// puts in the bar with them. A `fill` page is exactly the window's height and scrolls inside
-/// its own parts, which is what a board's lists need; a page that grows with what it holds (a
-/// grid of cards, a gallery) leaves it off. A page with nothing on it (`empty`) says so.
+/// its own parts. A page that grows with what it holds (a grid of cards, a gallery) leaves it
+/// off. Use `edge_to_edge` for content that already owns
+/// its scroll views and gutters, such as a board. A page with nothing on it (`empty`) says so.
 view page<R>(
     of: R,
     canvas: Bool = false,
     fill: Bool = false,
     empty: Bool = false,
+    edge_to_edge: Bool = false,
     header: View,
     content: View,
 ) {
@@ -843,6 +845,8 @@ view page<R>(
         content: {
             if empty {
                 ui.EmptyState(phrase("tilolang-empty"), icon: meta(of).icon)
+            } else if edge_to_edge {
+                content
             } else {
                 ui.Scroll(fill_height: true) {
                     if canvas {

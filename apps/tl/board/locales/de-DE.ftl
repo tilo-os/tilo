@@ -100,7 +100,7 @@ d-t5kjcxjq = Board
 
 d-ufycrk6s = Kartenkachel
     .w-untitled = Ohne Titel
-    .w-move-to = Nach { $title } verschieben
+    .w-move-to = Nach { $target_title } verschieben
     .w-delete = Löschen
 
 d-aa76g3qb = Kartenzeile

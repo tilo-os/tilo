@@ -2941,35 +2941,27 @@ view board(t: Tasks) {
             places_side(t, chosen)
         }
         content: {
-            ui.Scroll(fill_height: true) {
-                page(full, fill: true) {
-                    stack(gap: .group, fill: true) {
-                        ui.Scroll(across: true, fill_height: true) {
-                            ui.Board(name: "Tasks") {
-                                for s in cases(Status) {
-                                    // A step under a task of the same place stands with it, never
-                                    // as a card of its own.
-                                    let cards = found.filter(
-                                        x -> x.status == s and x.parent == .none,
-                                    )
-                                    ui.BoardList(title: s.label(), count: cards.counted()) {
-                                        on drop(moved: Task, at: Int): set_status(moved, s, at)
-                                        foot: {
-                                            std.add_entry(
-                                                "New task",
-                                                new_task(
-                                                    t,
-                                                    p: project,
-                                                    status: .some(s),
-                                                    due: if chosen == "today" { today },
-                                                ),
-                                            )
-                                        }
-                                        for x in cards {
-                                            task_card(x, project)
-                                        }
-                                    }
-                                }
+            ui.Scroll(across: true, fill_height: true) {
+                ui.Board(name: "Tasks") {
+                    for s in cases(Status) {
+                        // A step under a task of the same place stands with it, never
+                        // as a card of its own.
+                        let cards = found.filter(x -> x.status == s and x.parent == .none)
+                        ui.BoardList(title: s.label(), count: cards.counted()) {
+                            on drop(moved: Task, at: Int): set_status(moved, s, at)
+                            foot: {
+                                std.add_entry(
+                                    "New task",
+                                    new_task(
+                                        t,
+                                        p: project,
+                                        status: .some(s),
+                                        due: if chosen == "today" { today },
+                                    ),
+                                )
+                            }
+                            for x in cards {
+                                task_card(x, project)
                             }
                         }
                     }
@@ -3188,7 +3180,7 @@ view project_list(p: Project) {
 
 /// A project's board: a list per column of its statuses, each open task a card.
 view project_board(p: Project) {
-    std.page(p, canvas: true, fill: true) {
+    std.page(p, edge_to_edge: true) {
         ui.Scroll(across: true, fill_height: true) {
             ui.Board(name: p.name) {
                 for s in cases(Status) {
