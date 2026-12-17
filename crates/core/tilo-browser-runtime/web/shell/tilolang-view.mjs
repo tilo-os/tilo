@@ -1142,58 +1142,116 @@ function windowFlights(surface, send) {
 function dockMotion(surface) {
   const win = surface.ownerDocument.defaultView;
   const reduced = win.matchMedia('(prefers-reduced-motion: reduce)');
-  // The label is outside the scrolling lane and the scaled tile. Measure
-  // after the wave settles so sweeping across the dock costs no extra reads.
+  // Delay discovery once. Keep one label alive through the gutters between
+  // neighbouring tiles, and follow the moving face without resizing the shelf.
   const hint = surface.ownerDocument.createElement('div');
   hint.className = 'w-dock-label';
   hint.setAttribute('aria-hidden', 'true');
-  let target, delay, restoreTitle;
-  function hideHint() {
+  const shortcut = '.w-magnify > button.icon-only[aria-label]';
+  const laneOf = node => node?.closest?.('.w-chrome-body .w-scroll:has(.w-magnify)')
+    ?? node?.closest?.('.w-drag-run') ?? null;
+  let target, delay, restoreTitle, hintFrame, metrics, keyboard;
+  function releaseTarget() {
     win.clearTimeout(delay);
-    hint.remove();
     if (target && restoreTitle && !target.hasAttribute('title')) target.title = restoreTitle;
     target = null;
+  }
+  function hideHint() {
+    releaseTarget();
+    if (hintFrame) win.cancelAnimationFrame(hintFrame);
+    hintFrame = metrics = null;
+    hint.remove();
   }
   function placeHint() {
     if (!target || !surface.contains(target)) return hideHint();
     const host = surface.parentElement;
-    const edge = target.closest('.w-chrome-body')?.dataset.edge;
+    if (!metrics) {
+      const bounds = host.getBoundingClientRect();
+      metrics = {
+        edge: target.closest('.w-chrome-body')?.dataset.edge,
+        x: bounds.left, y: bounds.top, width: host.clientWidth, height: host.clientHeight,
+        w: hint.offsetWidth, h: hint.offsetHeight, sx: host.scrollLeft, sy: host.scrollTop,
+      };
+    }
+    const {edge, width, height, w, h, sx, sy} = metrics;
     const side = edge === 'leading' || edge === 'trailing';
     const box = target.getBoundingClientRect();
-    const bounds = host.getBoundingClientRect();
-    const x = box.left - bounds.left;
-    const y = box.top - bounds.top;
-    const w = hint.offsetWidth, h = hint.offsetHeight;
+    const x = box.left - metrics.x, y = box.top - metrics.y;
     const left = side ? (edge === 'leading' ? x + box.width + 12 : x - w - 12) : x + (box.width - w)/2;
     const top = side ? y + (box.height - h)/2 : (edge === 'top' ? y + box.height + 12 : y - h - 12);
-    hint.style.left = host.scrollLeft + Math.max(4, Math.min(left, host.clientWidth - w - 4)) + 'px';
-    hint.style.top = host.scrollTop + Math.max(4, Math.min(top, host.clientHeight - h - 4)) + 'px';
+    const dx = sx + Math.max(4, Math.min(left, width - w - 4));
+    const dy = sy + Math.max(4, Math.min(top, height - h - 4));
+    hint.style.translate = dx + 'px ' + dy + 'px';
+  }
+  function showHint() {
+    hintFrame = null;
+    if (!target || !surface.contains(target)) return hideHint();
+    const label = target.getAttribute('aria-label');
+    if (!label) return hideHint();
+    if (hint.textContent !== label) hint.textContent = label;
+    if (!hint.isConnected) surface.parentElement.appendChild(hint);
+    metrics = null;
+    placeHint();
   }
   function offerHint(event) {
-    const button = event.target.closest?.('.w-magnify > button.icon-only[aria-label]');
-    if (button === target) return;
-    hideHint();
-    if (!button || event.pointerType === 'touch' || event.buttons ||
-        (event.type === 'focusin' && !button.matches(':focus-visible'))) return;
+    const button = event.target.closest?.(shortcut);
+    const focus = event.type === 'focusin';
+    if (event.pointerType === 'touch' || event.buttons) return hideHint();
+    if (!button || (focus && !button.matches(':focus-visible'))) return;
+    if (button === target && focus === keyboard) {
+      if (hint.isConnected) win.clearTimeout(delay);
+      return;
+    }
+    const warm = hint.isConnected && laneOf(target) === laneOf(button);
+    if (warm) releaseTarget();
+    else hideHint();
+    keyboard = focus;
     target = button;
     restoreTitle = button.title;
     if (restoreTitle) button.removeAttribute('title');
-    delay = win.setTimeout(() => {
-      if (!surface.contains(button)) return hideHint();
-      hint.textContent = button.getAttribute('aria-label');
-      surface.parentElement.appendChild(hint);
-      placeHint();
-    }, event.type === 'focusin' ? 0 : 190);
+    if (warm || focus) hintFrame ??= win.requestAnimationFrame(showHint);
+    else delay = win.setTimeout(showHint, 190);
+  }
+  function exitHint(event) {
+    if (!target || target.contains(event.relatedTarget)) return;
+    if (event.type === 'focusout' && !keyboard) return;
+    if (event.type === 'pointerout' && keyboard) return;
+    const lane = laneOf(target);
+    if (hint.isConnected && lane && lane.contains(event.relatedTarget)) {
+      win.clearTimeout(delay);
+      delay = win.setTimeout(hideHint, 90);
+    } else hideHint();
   }
   surface.addEventListener('pointerover', offerHint);
   surface.addEventListener('focusin', offerHint);
-  surface.addEventListener('focusout', hideHint);
+  surface.addEventListener('focusout', exitHint);
   surface.addEventListener('pointerdown', hideHint);
-  surface.addEventListener('scroll', hideHint, true);
-  surface.addEventListener('pointerout', event => {
-    if (target && !target.contains(event.relatedTarget)) hideHint();
+  surface.addEventListener('pointercancel', hideHint);
+  surface.addEventListener('scroll', () => {
+    if (keyboard && target === surface.ownerDocument.activeElement) {
+      hintFrame ??= win.requestAnimationFrame(showHint);
+    } else hideHint();
+  }, true);
+  surface.addEventListener('pointerout', exitHint);
+  surface.addEventListener('keydown', event => {
+    if (event.key === 'Escape') return hideHint();
+    if (event.defaultPrevented || event.isComposing || event.shiftKey || event.ctrlKey ||
+        event.altKey || event.metaKey || !event.target.matches?.(shortcut)) return;
+    const lane = laneOf(event.target);
+    if (!lane) return;
+    const vertical = event.target.parentElement.classList.contains('vertical');
+    const direction = vertical ? {ArrowUp:-1, ArrowDown:1} : {ArrowLeft:-1, ArrowRight:1};
+    const step = Object.hasOwn(direction, event.key) ? direction[event.key] : 0;
+    if (!step && event.key !== 'Home' && event.key !== 'End') return;
+    const buttons = [...lane.querySelectorAll(shortcut)].filter(b => b.matches(':enabled') && b.getClientRects().length);
+    const index = buttons.indexOf(event.target);
+    if (index < 0) return;
+    const rtl = !vertical && win.getComputedStyle(lane).direction === 'rtl';
+    const next = event.key === 'Home' ? 0 : event.key === 'End' ? buttons.length - 1 :
+      Math.max(0, Math.min(buttons.length - 1, index + (rtl ? -step : step)));
+    event.preventDefault();
+    buttons[next].focus();
   });
-  surface.addEventListener('keydown', event => { if (event.key === 'Escape') hideHint(); });
   win.addEventListener('blur', hideHint);
   win.addEventListener('resize', hideHint);
   let run = null, pointer, frame, fixed = false;
@@ -1292,6 +1350,7 @@ function dockMotion(surface) {
     axis = follow(axis ?? aim, aim, 9, .05);
     strength = follow(strength, goal, 5, .003);
     if (leaving && !strength) return stop();
+    if (hint.isConnected && !hintFrame) placeHint();
     let requested = 0;
     for (const item of items) {
       const distance = Math.abs(axis - item.center);
@@ -1342,7 +1401,7 @@ function dockMotion(surface) {
     if (strength !== goal || axis !== aim) schedule();
     else {
       lastTime = null;
-      if (hint.isConnected) placeHint();
+      if (hint.isConnected) hintFrame ??= win.requestAnimationFrame(showHint);
     }
   }
   function refresh() {
@@ -1350,11 +1409,8 @@ function dockMotion(surface) {
     if (target?.title) {
       restoreTitle = target.title;
       target.removeAttribute('title');
-      if (hint.isConnected) {
-        hint.textContent = target.getAttribute('aria-label');
-        placeHint();
-      }
     }
+    if (hint.isConnected) hintFrame ??= win.requestAnimationFrame(showHint);
     // Recheck after a live editor change. Fixed taskbars need no geometry
     // reads or animation frame on pointer moves.
     if (!run) return;
@@ -1370,8 +1426,7 @@ function dockMotion(surface) {
     }
   }
   function move(event) {
-    const next = event.target.closest?.('.w-chrome-body .w-scroll:has(.w-magnify)')
-      ?? event.target.closest?.('.w-drag-run') ?? null;
+    const next = laneOf(event.target);
     if (event.target.closest?.('.w-drawing[data-drag-start]')) {
       // The grip moves with the end of the wave. Keep that position
       // under the hand until it leaves the lane or moves back to a tile.

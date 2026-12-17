@@ -1051,6 +1051,27 @@ test('dock hover follows distance on both axes without moving its layout or swal
       await new Promise(resolve=>setTimeout(resolve,220));
       return document.querySelector('.w-dock-label')?.textContent;
     })()`), 'App 2');
+    // A warm tooltip should cross a gutter without another dwell or entrance.
+    const sweep = await tab.evaluate(`(async () => {
+      const row = document.querySelectorAll('.w-drag-run')[+${vertical}];
+      const from = row.children[2].querySelector('button');
+      const to = row.children[3].querySelector('button');
+      const label = document.querySelector('.w-dock-label');
+      const over = (a,b) => {
+        const r = b.getBoundingClientRect();
+        const init = {bubbles:true,pointerType:'mouse',clientX:r.x+r.width/2,clientY:r.y+r.height/2};
+        a.dispatchEvent(new PointerEvent('pointerout',{...init,relatedTarget:b}));
+        b.dispatchEvent(new PointerEvent('pointerover',{...init,relatedTarget:a}));
+      };
+      over(from,row);
+      over(row,to);
+      await new Promise(requestAnimationFrame);
+      const result = [label?.isConnected, label?.textContent, from.title, to.title];
+      over(to,from);
+      return result;
+    })()`);
+    assert.deepEqual(sweep, [true,'App 3','Launch','']);
+    await move(0);
     assert.ok(middle[2] > middle[1] && middle[1] > point.size, JSON.stringify(middle));
     assert.ok(Math.abs(middle[1] - middle[3]) < 0.1);
     assert.equal(await tab.evaluate(`document.elementFromPoint(${point.x},${point.y}).closest('button')?.textContent`), '2');
@@ -1186,6 +1207,20 @@ test('dock hover follows distance on both axes without moving its layout or swal
     await new Promise(resolve=>setTimeout(resolve,40));
     return document.querySelector('.w-dock-label')?.textContent;
   })()`), 'App 0');
+  const navigate = async (key, code) => {
+    await tab.send('Input.dispatchKeyEvent', {type:'keyDown',key,code:key,windowsVirtualKeyCode:code});
+    return tab.evaluate(`(async () => {
+      await new Promise(requestAnimationFrame);
+      return [document.activeElement.textContent, document.querySelector('.w-dock-label')?.textContent];
+    })()`);
+  };
+  await tab.evaluate("document.querySelectorAll('.w-drag-run')[0].children[1].querySelector('button').disabled=true");
+  assert.deepEqual(await navigate('ArrowRight',39), ['2','App 2']);
+  assert.deepEqual(await navigate('End',35), ['4','App 4']);
+  assert.deepEqual(await navigate('Home',36), ['0','App 0']);
+  await tab.evaluate("document.querySelectorAll('.w-drag-run')[1].querySelector('button').focus()");
+  assert.deepEqual(await navigate('ArrowDown',40), ['1','App 1']);
+  assert.deepEqual(await navigate('ArrowUp',38), ['0','App 0']);
   await tab.send('Input.dispatchKeyEvent', {type:'keyDown',key:'Escape',code:'Escape',windowsVirtualKeyCode:27});
   assert.equal(await tab.evaluate("document.querySelector('.w-dock-label') === null"), true);
   assert.deepEqual(await tab.evaluate(`(() => {
