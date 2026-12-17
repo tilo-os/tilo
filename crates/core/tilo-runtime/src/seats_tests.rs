@@ -40,9 +40,11 @@ fn pin(pid: u32) -> peer::Pinned {
 /// A shell that ends once the test ends it.
 #[cfg(target_os = "linux")]
 fn shell() -> std::process::Child {
+    use tilo_test_env::SpawnUnderEnvLock as _;
+
     std::process::Command::new("sleep")
         .arg("600")
-        .spawn()
+        .spawn_locked()
         .unwrap()
 }
 

@@ -16,6 +16,7 @@ use std::io::{BufRead as _, BufReader, Write as _};
 use std::os::unix::net::UnixListener;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
+use tilo_test_env::SpawnUnderEnvLock as _;
 
 const PAM_SUCCESS: c_int = 0;
 const PAM_PERM_DENIED: c_int = 6;
@@ -857,7 +858,7 @@ fn a_sign_in_hands_its_session_the_daemons_connection_and_no_secret() {
         .arg(r#"printf 'the session holds it' >&"$TILO_SHELL_LINK_FD"; exec sleep 30"#)
         .env_clear()
         .envs(env.iter().filter_map(|pair| pair.split_once('=')))
-        .spawn()
+        .spawn_locked()
         .unwrap();
     // Any process of the account reads the session's environment once it runs: no secret is in
     // it.
