@@ -2871,20 +2871,52 @@ view home(t: Tasks) {
                 if all_done {
                     ui.EmptyState(phrase("tilolang-all-done"), icon: .list_checks, inline: true)
                 } else if shown.is_empty() and showing == .none {
-                    // A workspace with nothing written yet and a place that holds nothing read
-                    // apart: the first says where tasks come from, the second where the rest are.
-                    if t.items.is_empty() {
+                    if not searched.is_empty() {
+                        ui.EmptyState(
+                            "No matches in {title}",
+                            message: "Try a different search or choose another list.",
+                            icon: .search,
+                        )
+                    } else if t.items.is_empty() {
                         ui.EmptyState(
                             "No tasks yet",
-                            message: "Add the first one below; a step belongs to a task, on its page.",
+                            message: "Type your first task below.",
                             icon: .list_checks,
                         )
-                    } else {
+                    } else if in_today
+                        and label == ""
+                        and not t.items.matching(Task.inbox).is_empty() {
                         ui.EmptyState(
-                            "Nothing here yet",
-                            message: "Choose another place in the sidebar, or clear the search, to see the rest.",
-                            icon: .list_checks,
-                        )
+                            "Nothing planned for today",
+                            message: "Check your inbox for tasks without a due date.",
+                            icon: .calendar,
+                            action: "Open inbox",
+                        ) {
+                            on act: set(chosen, "inbox").then(set(opened, .none))
+                        }
+                    } else {
+                        let empty_title = if project != .none {
+                            std.say("No tasks in {title}")
+                        } else if label != "" {
+                            std.say("No tasks with this label")
+                        } else if in_today {
+                            std.say("Nothing planned for today")
+                        } else if chosen == "inbox" {
+                            std.say("Your inbox is empty")
+                        } else if chosen == "done" {
+                            std.say("No completed tasks yet")
+                        } else if chosen == "upcoming" {
+                            std.say("No upcoming tasks")
+                        } else { std.say("No tasks in this list") }
+                        ui.EmptyState(
+                            empty_title,
+                            icon: if project != .none {
+                                .folder
+                            } else if label != "" { .tag } else { place.icon },
+                            action: "View all tasks",
+                        ) {
+                            on act: set(chosen, "tasks").then(set(opened, .none))
+                        }
                     }
                 } else {
                     task_list(shown, by_day, done_place, folds, opened, project)

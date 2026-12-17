@@ -345,6 +345,7 @@ scenario "a task two people changed" = xqz56lhm
 scenario "a task's subtasks" = ontrpmqo
 scenario "all done" = cjnnrzmg
 scenario "an agent's suggestion" = v4lh5ykd
+scenario "an open inbox" = gjwz37ez
 scenario "today" = cz3k7iyh
 scenario "what got done this week" = sfwspefi
 scenario "while you were away" = c4eq6z3p

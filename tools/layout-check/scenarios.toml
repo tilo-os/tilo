@@ -1839,6 +1839,12 @@ file = "apps/tl/tasks/0016-a-task-that-changed-since-you-looked.scenario.tl"
 title = "a task that changed since you looked"
 
 [[scenario]]
+name = "tasks/an-open-inbox"
+app = "tasks"
+file = "apps/tl/tasks/0017-an-open-inbox.scenario.tl"
+title = "an open inbox"
+
+[[scenario]]
 name = "terminal/a-build-that-failed"
 app = "terminal"
 file = "apps/tl/terminal/0001-a-build-that-failed.scenario.tl"
