@@ -138,7 +138,8 @@ impl WebRender for NavShell {
         } else {
             out.push_str("<main class=\"w-nav-main\">");
         }
-        let show_head = props.title.is_some()
+        let show_head = has_overview && has_content
+            || props.title.is_some()
             || has_leading
             || props.can_go_back
             || props.page
@@ -153,6 +154,19 @@ impl WebRender for NavShell {
                     "<button type=\"button\" class=\"w-btn plain icon-only w-sidebar-toggle\" \
                      data-a=\"toggle_sidebar\" aria-label=\"Toggle sidebar\">{}</button>",
                     ctx.icon_svg(tilo_ui_base::icons::Icon::PanelLeft)
+                );
+            }
+            if has_overview && has_content && !props.can_go_back && !props.page {
+                let destination = props
+                    .overview_title
+                    .as_deref()
+                    .filter(|t| !t.is_empty())
+                    .unwrap_or("Back");
+                let _ = write!(
+                    out,
+                    r#"<button type="button" class="w-btn plain icon-only w-list-back" aria-label="{}">{}</button>"#,
+                    escape(destination),
+                    ctx.icon_svg(tilo_ui_base::icons::Icon::ChevronLeft)
                 );
             }
             if props.can_go_back || props.page {

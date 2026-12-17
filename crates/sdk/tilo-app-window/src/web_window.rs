@@ -216,6 +216,36 @@ impl WebWindow {
         tree_choice(tree, row).map(|item| (level, WireVal::Ref(item.clone())))
     }
 
+    /// A list opens the resource in its current row. Only accept the row key from
+    /// the browser, never a resource id or the item of a list nested in that row.
+    #[must_use]
+    pub fn list_item(&self, list_key: &str, row_key: &str) -> Option<(Level, WireVal)> {
+        let (level, list) = self.find_node(list_key)?;
+        if component_name(&list.kind) != Some("VirtualList") || !list.events.contains_key("opened")
+        {
+            return None;
+        }
+        let matches =
+            |row: &&Node| row.key == row_key && component_name(&row.kind) == Some("ListItem");
+        let row = if let Some(window) = self.rows.get(&(level, list.key.clone())) {
+            window
+                .rows
+                .iter()
+                .map(unwrap_single_fragment)
+                .find(matches)?
+        } else {
+            let rows =
+                crate::adapter::part_components(list, catalogue().get("VirtualList")?, "rows");
+            rows.into_iter().map(unwrap_single_fragment).find(matches)?
+        };
+        let item = match row.props.get("item")? {
+            WireVal::Opt(Some(inner)) => inner.as_ref(),
+            value => value,
+        };
+        let WireVal::Ref(_) = item else { return None };
+        Some((level, item.clone()))
+    }
+
     /// Both the moved item and the slot it replaces must still belong to
     /// this run. Resolve the resource and index from the live tree on release.
     #[must_use]

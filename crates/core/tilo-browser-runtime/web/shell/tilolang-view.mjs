@@ -595,6 +595,41 @@ export function refreshTimeWidgets(surface, locale, nowMs = Date.now()) {
   return cadence ? cadence - nowMs % cadence : null;
 }
 
+// A standard list owns the open item. Its title is a native button so
+// checkboxes and trailing controls remain independent keyboard stops.
+function composeOverview(root) {
+  for (const list of root.querySelectorAll('.w-nav-overview .w-vlist[data-opens-item]')) {
+    const overview = list.closest('.w-nav-overview');
+    if (overview.closest('.w-nav-shell') !== list.closest('.w-nav-shell')) continue;
+    const columns = overview.parentElement;
+    const back = columns.querySelector(':scope > .w-nav-main > .w-nav-head > .w-nav-head-lead > .w-list-back');
+    if (back && list.hasAttribute('data-open-item')) {
+      columns.classList.add('showing-item');
+      back.dataset.list = list.dataset.k;
+      // A document already names itself in its editable title. In one column
+      // use the header to tell the reader where Back will take them.
+      const title = back.parentElement.querySelector('.w-nav-title')?.textContent;
+      const field = columns.querySelector(':scope > .w-nav-main > .w-nav-content .w-input.title');
+      if (title && title === field?.value) back.classList.add('named');
+    }
+    for (const item of list.querySelectorAll(':scope > .w-list-item[data-resource]')) {
+      const row = item.querySelector(':scope > .w-list-row:not(.interactive)');
+      const title = row?.querySelector(':scope > .w-row-main > .w-row-title-line > .w-row-title');
+      if (!title) continue;
+      const button = title.ownerDocument.createElement('button');
+      button.type = 'button';
+      button.className = 'w-row-title w-open-item';
+      button.append(...title.childNodes);
+      title.replaceWith(button);
+      row.classList.add('interactive');
+      if (list.dataset.openItem === item.dataset.resource) {
+        button.setAttribute('aria-current', 'true');
+        row.classList.add('selected');
+      }
+    }
+  }
+}
+
 // Compose a titleless navigation wrapper with the page it contains.
 // Move the real controls before reconciliation, keeping keys and menus.
 function composePageHeaders(root) {
@@ -2902,11 +2937,13 @@ export function mountTilolangApp({
       surface.innerHTML = html;
       if (reorder) prepareRuns(surface);
       if (html.includes('w-nav-head')) composePageHeaders(surface);
+      if (html.includes('data-opens-item')) composeOverview(surface);
     } else {
       const tpl = doc.createElement('template');
       tpl.innerHTML = html;
       if (reorder) prepareRuns(tpl.content);
       if (html.includes('w-nav-head')) composePageHeaders(tpl.content);
+      if (html.includes('data-opens-item')) composeOverview(tpl.content);
       flights?.before(tpl.content);
       morphChildren(surface, tpl.content, active, preserveInputValue);
     }
@@ -3183,6 +3220,31 @@ export function mountTilolangApp({
       ev.preventDefault();
       sendWebCmd({kind: 'answer', val: answerEl.dataset.val});
       return;
+    }
+
+    const listBack = ev.target?.closest?.('.w-list-back');
+    if (listBack) {
+      const columns = listBack.closest('.w-nav-columns');
+      const list = [...columns.querySelectorAll(':scope > .w-nav-overview .w-vlist[data-open-item]')]
+        .find(el => el.dataset.k === listBack.dataset.list);
+      if (!list) return;
+      const current = list.querySelector('.w-open-item[aria-current]');
+      sendWebCmd({kind:'fire', key:list.dataset.k, event:'closed'});
+      current?.focus({preventScroll:true});
+      return;
+    }
+    const row = ev.target?.closest?.('.w-list-row');
+    if (row && !stopPropActive && !ev.target.closest('a, input, select, textarea, button:not(.w-open-item), [data-ev], [contenteditable]')) {
+      const open = row.querySelector(':scope > .w-row-main > .w-row-title-line > .w-open-item');
+      if (open) {
+        const item = row.closest('.w-list-item');
+        const list = item.parentElement;
+        const columns = list.closest('.w-nav-columns');
+        sendWebCmd({kind:'fire', key:list.dataset.k, event:'opened', row:item.dataset.k});
+        const back = columns.querySelector(':scope > .w-nav-main > .w-nav-head .w-list-back');
+        if (back?.getClientRects().length) back.focus({preventScroll:true});
+        return;
+      }
     }
 
     const backEl = ev.target?.closest?.('[data-a="back"]');
@@ -3743,6 +3805,9 @@ export function mountTilolangApp({
       });
       return;
     }
+    // A checkbox's click already dispatched its action. The subsequent input
+    // carries the string "on", even when the person just unchecked it.
+    if (el.tagName === 'INPUT' && el.type === 'checkbox' && !el.dataset.inputEvent) return;
     if (el.tagName === 'INPUT' && el.type === 'range') {
       const min = Number(el.min ?? 0);
       const max = Number(el.max ?? 1);
@@ -3837,6 +3902,14 @@ export function mountTilolangApp({
       ev.preventDefault();
       closeDrawer();
       return;
+    }
+    if (ev.key === 'Escape' && !ev.defaultPrevented && !ev.target.closest('input, textarea, select, [contenteditable], [role="dialog"]')) {
+      const back = ev.target.closest('.w-nav-main')?.querySelector(':scope > .w-nav-head .w-list-back');
+      if (back?.getClientRects().length) {
+        ev.preventDefault();
+        back.click();
+        return;
+      }
     }
     if (ev.key === 'ArrowDown' || ev.key === 'ArrowUp') {
       const menu = surface.querySelector('.w-menu-wrap.open > .w-menu-popup, .w-menu-popup[data-menu-for]')

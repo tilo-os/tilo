@@ -634,6 +634,17 @@ html, body {
   .w-nav-pane-head .w-kbd { display: none; }
   .w-nav-pane-head .w-view-tabs .w-seg { padding-inline: 6px; }
 }
+@container (width < 380px) {
+  .w-nav-pane-head:has(.w-view-tabs) {
+    padding-inline: 8px;
+    gap: 6px;
+    & .w-btn.primary:has(> .tilo-glyph) {
+      width: 36px;
+      padding: 0;
+      & > span { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden; }
+    }
+  }
+}
 .w-guided-page { display: flex; flex-direction: column; min-height: 0; gap: 18px; padding: clamp(4px, 1.2vw, 16px); }
 .w-guided-head {
   display: grid; grid-template-columns: 1fr auto; align-items: baseline; gap: 10px;
@@ -839,7 +850,7 @@ html, body {
 /* A centered introduction followed by a column of choices. Keep the
    symbols aligned while longer labels wrap inside the available width. */
 .w-empty.inline:has(+ .w-col > .w-btn[data-fill]) .w-empty-icon,
-.w-nav-content > .w-empty:only-child .w-empty-icon,
+:is(.w-nav-content, .w-docked-content) > .w-empty:only-child:not(.inline) .w-empty-icon,
 :where(.w-scroll.fill > .w-col:has(> .w-spacer:first-child)) > .w-empty.inline .w-empty-icon {
   display: grid;
   place-items: center;
@@ -1099,6 +1110,21 @@ html, body {
   background: transparent;
   border-color: transparent;
   padding: 4px 0;
+}
+/* A fixed-size native date editor needs space for all three segments
+   and the calendar even in a row with wrapping selects. */
+.w-row > input.w-input[type="date"] { flex: 0 1 auto; width: auto; min-width: min(100%, 11em); }
+.w-input.title:not(:focus) { text-overflow: ellipsis; }
+.w-nav-content:has(> .w-scroll > .w-page[data-layout-page]:only-child) { padding: 0; }
+.w-nav-content > .w-scroll:has(> .w-page[data-layout-page]:only-child) { container: document-page / inline-size; }
+@container document-page (width < 400px) {
+  .w-page[data-layout-page] .w-input.title { font-size: 19px; }
+}
+@container document-page (width < 550px) {
+  .w-page[data-layout-page] .w-row:has(> input[type="date"]) > :is(.w-select, .w-input) {
+    flex: 1 1 40%;
+    min-height: 40px;
+  }
 }
 .w-input.title:focus { border-color: var(--tilo-focus); }
 .w-input:focus, .w-select:focus {
@@ -1655,6 +1681,17 @@ textarea.w-input { resize: vertical; min-height: 64px; }
 }
 .w-list-row.dense { padding: 5px 8px; }
 .w-list-row.interactive { cursor: pointer; }
+.w-list-row .w-open-item {
+  appearance: none; background: none; padding: 0; border: 0; font-family: inherit;
+  text-align: start; cursor: pointer;
+}
+.w-list-row:has(.w-open-item:focus-visible) {
+  outline: 2px solid var(--tilo-accent); outline-offset: -2px;
+}
+.w-list-row .w-open-item:focus-visible { outline: none; }
+@media (pointer: coarse) {
+  .w-list-row:has(.w-open-item) { min-height: 44px; }
+}
 .w-list-row.interactive:hover { background: var(--tilo-hover); }
 .w-vlist > [data-list-value] { border-radius: var(--tilo-item-radius, 7px); }
 @media (prefers-reduced-motion: no-preference) {
@@ -1995,7 +2032,7 @@ textarea.w-input { resize: vertical; min-height: 64px; }
 }
 /* A page with one empty state should have the same centre as the
    introduction it replaces. Leave room to scroll when the keyboard opens. */
-.w-nav-content > .w-empty:only-child {
+:is(.w-nav-content, .w-docked-content) > .w-empty:only-child:not(.inline) {
   flex: 1 0 auto; padding: 24px 8px; overflow-wrap: anywhere;
   & > .w-btn {
     height: auto; min-height: 40px; padding: 8px 16px;
@@ -2013,10 +2050,21 @@ textarea.w-input { resize: vertical; min-height: 64px; }
   & > .w-btn.plain { min-height: 40px; height: auto; white-space: normal; }
 }
 @media (prefers-reduced-motion: no-preference) {
-  .w-nav-content > .w-empty:only-child,
+  :is(.w-nav-content, .w-docked-content) > .w-empty:only-child:not(.inline),
   .w-scroll.fill > .w-col:has(> .w-spacer:first-child) > .w-empty.inline {
     transition: translate var(--tilo-move, 160ms) var(--tilo-settle, ease-out), opacity var(--tilo-fade, 120ms) ease;
     @starting-style { opacity: 0; translate: 0 5px; }
+  }
+}
+/* Let the entry field keep its space in a short pane. Only the decorative
+   glyph gives way. A long translation can still scroll above the field. */
+.w-docked-content:has(> .w-empty:only-child:not(.inline)) { container: empty-list / size; }
+@container empty-list (height < 260px) {
+  .w-docked-content > .w-empty:only-child:not(.inline) {
+    padding-block: 8px;
+    & .w-empty-icon { display: none; }
+    & .w-empty-title { font-size: 17px; }
+    & > .w-btn.primary { margin-top: 4px; }
   }
 }
 .w-empty.inline { padding: 16px; }
@@ -2603,7 +2651,29 @@ button.w-quote-lines:hover .w-quote-body { color: inherit; }
    reach without letting a pinned sidebar squeeze out the whole list. */
 .w-window-frame { position: relative; container: app-window / inline-size; }
 /* A split pane and an embedded window can both be narrower than the page. */
-.w-nav-shell.has-sidebar { container: navigation / inline-size; }
+.w-nav-shell:is(.has-sidebar, .has-overview) { container: navigation / inline-size; }
+.w-btn.w-list-back { display: none; }
+@container navigation (width < 960px) {
+  .w-nav-columns.showing-item {
+    & > .w-nav-overview { display: none; }
+    @media (prefers-reduced-motion: no-preference) {
+      & > .w-nav-main > .w-nav-content {
+        transition: translate var(--tilo-move, 180ms) var(--tilo-settle, ease-out), opacity var(--tilo-fade, 120ms) ease;
+        @starting-style { opacity: 0; translate: 12px 0; }
+      }
+    }
+    & > .w-nav-main > .w-nav-head > .w-nav-head-lead {
+      & > .w-sidebar-toggle { display: none; }
+      & > .w-list-back { display: inline-flex; }
+      & > .w-list-back:dir(rtl) > svg { scale: -1 1; }
+      & > .w-list-back.named {
+        width: auto; max-width: 100%; min-width: 0; padding-inline: 6px 10px;
+        &::after { content: attr(aria-label); overflow: hidden; text-overflow: ellipsis; }
+        & ~ .w-nav-title { display: none; }
+      }
+    }
+  }
+}
 @container navigation (width <= 768px) {
   .w-nav-shell.has-sidebar > .w-drawer-backdrop {
     display: block;

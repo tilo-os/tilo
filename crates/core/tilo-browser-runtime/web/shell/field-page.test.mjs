@@ -2162,6 +2162,52 @@ test('Assistant follows replies and a growing draft until the reader scrolls up'
   }
 });
 
+test('an overview opens its own row in a narrow pane and restores focus on Back', async t => {
+  const css = readFileSync(new URL('../../../../ui/ui-base/src/web_components.css', import.meta.url), 'utf8');
+  const body = active => `<div class="w-nav-shell has-overview${active ? '' : ' overview-only'}" style="height:500px">
+    <div class="w-nav-columns">
+      <section class="w-nav-overview"><div class="w-vlist" data-k="tasks" data-opens-item ${active ? 'data-open-item="book"' : ''}>
+        <div class="w-list-item" data-resource="book" data-k="row">
+          <div class="w-list-row"><input type="checkbox" data-a="fire" data-stop-prop="true" data-ev="check" data-k="check">
+            <div class="w-row-main"><div class="w-row-title-line"><span class="w-row-title">Return books</span></div></div>
+          </div>
+        </div>
+      </div></section>
+      <main class="w-nav-main" ${active ? '' : 'data-empty="1"'}>${active ? '<header class="w-nav-head"><div class="w-nav-head-lead"><button class="w-btn w-list-back">Inbox</button></div></header><div class="w-nav-content">Task</div>' : ''}</main>
+    </div></div>`;
+  const tab = await fixture(t, `
+    export default function init(){}
+    window.actions=[];
+    export function web_open_app(){return JSON.stringify({ok:true,handle:1,body:${JSON.stringify(body(false))}})}
+    export function web_act(h,cmd){
+      const c=JSON.parse(cmd);
+      window.actions.push([c.key,c.event,c.row ?? null]);
+      return JSON.stringify({ok:true,body:c.event==='opened' ? ${JSON.stringify(body(true))} : ${JSON.stringify(body(false))}});
+    }
+    export function web_close_app(){}
+  `);
+  await tab.send('Emulation.setDeviceMetricsOverride',{width:1200,height:720,deviceScaleFactor:1,mobile:false});
+  const result = await tab.evaluate(`(async()=>{
+    const {mountTilolangApp}=await import('/shell/tilolang-view.mjs');
+    document.head.appendChild(document.createElement('style')).textContent=${JSON.stringify(css)};
+    document.body.style.width='320px';
+    await new Promise(onReady=>window.pane=mountTilolangApp({container:document.body,appDir:'apps/tl/tasks',
+      appId:'so.tilo.tasks',client:{onChanges(){return ()=>{};}},onReady}));
+    const find=selector=>document.querySelector(selector);
+    find('input').click();
+    find('.w-open-item').click();
+    const pushed=!find('section').offsetWidth && document.activeElement===find('.w-list-back');
+    document.body.style.width='1060px';
+    const split=find('section').offsetWidth>0 && find('main').offsetWidth>0 && !find('.w-list-back').offsetWidth;
+    document.body.style.width='320px';
+    find('.w-list-back').dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true}));
+    const restored=document.activeElement===find('.w-open-item') && !find('main').offsetWidth;
+    return {pushed,split,restored,actions};
+  })()`);
+  assert.deepEqual(result,{pushed:true,split:true,restored:true,
+    actions:[['check','check',null],['tasks','opened','row'],['tasks','closed',null]]});
+});
+
 test('a narrow pane opens its own sidebar, keeps focus inside and releases it on close', async t => {
   const css = readFileSync(new URL('../../../../ui/ui-base/src/web_components.css', import.meta.url), 'utf8');
   const body = `<div class="w-nav-shell has-sidebar" style="width:390px;height:500px">

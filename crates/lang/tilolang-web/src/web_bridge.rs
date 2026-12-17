@@ -786,7 +786,16 @@ impl WebUiPage {
                 }
             }
             "fire" => {
-                let (level, key, payload) = if ev == "select"
+                let (level, key, payload) = if ev == "opened" && cmd.get("row").is_some() {
+                    let Some((level, item)) = cmd
+                        .get("row")
+                        .and_then(Json::as_str)
+                        .and_then(|row| self.window.list_item(key, row))
+                    else {
+                        return Ok(self.render());
+                    };
+                    (level, key, Some(item))
+                } else if ev == "select"
                     && let Some(tree) = val
                     && let Some((level, item)) = self.window.tree_selection(tree, key)
                 {

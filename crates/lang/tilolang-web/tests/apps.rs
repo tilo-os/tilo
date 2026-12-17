@@ -759,6 +759,58 @@ fn assistant_setup_has_one_window_header_and_one_set_of_commands() {
 }
 
 #[test]
+fn tasks_opens_a_live_inbox_row_and_returns_to_the_same_list() {
+    let files = files_json(&app_files());
+    let first = open(
+        &files,
+        "apps/tl/tasks",
+        r#"{"scenario":"an open inbox","width":320,"height":568}"#,
+    );
+    let h = handle(&first);
+    let today = first["body"].as_str().expect("tasks home");
+    assert!(today.contains("Nothing planned for today"));
+    let button = today
+        .split_once(">Open inbox</button>")
+        .expect("an inbox shortcut")
+        .0
+        .rsplit_once("<button")
+        .expect("button")
+        .1;
+    let list = fire(h, button);
+    let body = list["body"].as_str().expect("inbox");
+    let key = |prefix: &str| {
+        body.split_once(prefix)
+            .expect("element")
+            .1
+            .split_once("data-k=\"")
+            .expect("key")
+            .1
+            .split_once('"')
+            .expect("end")
+            .0
+    };
+    let list_key = key("class=\"w-vlist\"");
+    let row_key = key("class=\"w-list-item\"");
+    let send = |cmd: Json| {
+        let out: Json =
+            serde_json::from_str(&tilolang_web::web_act(h, &cmd.to_string())).expect("response");
+        assert_eq!(out["ok"], true, "{}", out["message"]);
+        out["body"].as_str().expect("render").to_owned()
+    };
+    let open_row = |row: &str| {
+        send(serde_json::json!({"kind":"fire","event":"opened","key":list_key,"row":row}))
+    };
+    assert!(!open_row("removed-row").contains("w-list-back"));
+    let detail = open_row(row_key);
+    assert!(detail.contains("w-list-back") && detail.contains("data-open-item="));
+    assert!(detail.contains("value=\"Return the library books\""));
+    let back = send(serde_json::json!({"kind":"fire","event":"closed","key":list_key}));
+    assert!(!back.contains("w-list-back"));
+    assert!(back.contains("Return the library books") && back.contains("Pick up the prints"));
+    assert!(tilolang_web::web_close_app(h));
+}
+
+#[test]
 fn unified_web_renderer_opens_real_apps_through_ui_registry() {
     let files = files_json(&app_files());
     for root in [
