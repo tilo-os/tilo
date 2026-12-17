@@ -3,6 +3,58 @@
 
 use super::*;
 
+/// The shell owns the focus stroke. A rounded cut on a square side would expose
+/// just the ends of that stroke over the client's four corners.
+#[test]
+fn strip_clients_reach_the_screen_but_keep_their_inside_corners() {
+    struct At(i32);
+    impl WindowPolicy for At {
+        fn initial_size(&mut self, _: &WindowInfo, _: &[LayoutRect]) -> Option<(i32, i32)> {
+            None
+        }
+
+        fn place(&mut self, _: &WindowInfo, _: (i32, i32), _: &[LayoutRect]) -> LayoutPoint {
+            (self.0, 52).into()
+        }
+    }
+
+    let red = [255, 0, 0, 255];
+    for (x, width, left, right) in [
+        (0, 640, true, true),
+        (0, 300, true, false),
+        (340, 300, false, true),
+        (20, 300, false, false),
+    ] {
+        let mut compositor = headless(Box::new(At(x)));
+        compositor.set_window_frame(WindowFrame::corners(14.0));
+        let _client = mapped_client(&mut compositor, "strip", (width, 320), red);
+        let id = compositor.windows()[0].0.id;
+        compositor.draw_frame().expect("a frame");
+        let frame = compositor.screenshot("HEADLESS-1").unwrap();
+        for y in [52, 371] {
+            for (at, square) in [(x, left), (x + width - 1, right)] {
+                assert_eq!(
+                    frame.pixel(u32::try_from(at).unwrap(), y) == Some(red),
+                    square,
+                    "corner at {at},{y} in {x}+{width}"
+                );
+            }
+        }
+        // Moving the tile into the workspace rounds it again.
+        compositor.set_window_effect(
+            id,
+            Some(WindowEffect {
+                offset: (24.0, 0.0),
+                ..WindowEffect::default()
+            }),
+        );
+        compositor.draw_frame().expect("moved");
+        let moved = compositor.screenshot("HEADLESS-1").unwrap();
+        assert_ne!(moved.pixel(u32::try_from(x + 24).unwrap(), 52), Some(red));
+        assert_eq!(moved.pixel(u32::try_from(x + 45).unwrap(), 52), Some(red));
+    }
+}
+
 /// A window framed square is drawn as its buffer is: the element reaches the
 /// renderer untouched, which is what lets a display show that buffer itself.
 #[test]

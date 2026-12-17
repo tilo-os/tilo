@@ -39,7 +39,7 @@ use smithay::desktop::Window;
 use smithay::utils::{Buffer, Logical, Physical, Point, Rectangle, Scale, Size};
 
 use crate::render::OutputRenderElement;
-use crate::window_frame::{self, FrameImages, WindowFrame};
+use crate::window_frame::{self, Flush, FrameImages, WindowFrame};
 use tilo_session_surface::surface::WindowPicture;
 
 /// How one window is drawn this frame instead of as it stands.
@@ -68,6 +68,8 @@ impl Default for WindowEffect {
 pub(crate) struct Framing<'a> {
     /// What every window of this drawing gets.
     pub(crate) frame: WindowFrame,
+    /// Physical tile bounds and the display edges they touch, for live clients only.
+    pub(crate) tile: Option<(Rectangle<i32, Physical>, Flush)>,
     /// The frames drawn so far, by window size and output scale.
     pub(crate) images: &'a FrameImages,
     /// The frames the windows last drew, kept for their close.
@@ -76,6 +78,35 @@ pub(crate) struct Framing<'a> {
     pub(crate) hdr: &'a crate::hdr::HdrSurfaces,
     /// The compositor's state: what a window's id is.
     pub(crate) state: &'a crate::state::State,
+}
+
+impl Framing<'_> {
+    /// A strip is square where it reaches the display. Match the whole
+    /// client to the logical display, never to a damage or occlusion clip.
+    pub(crate) fn fit_tile(
+        &mut self,
+        tile: Rectangle<i32, Logical>,
+        shown: Rectangle<i32, Physical>,
+    ) {
+        if self.frame.radius <= 0.0 || self.frame.edge.is_some() || self.frame.shadow.is_some() {
+            return;
+        }
+        let space = &self.state.space;
+        let Some(display) = space
+            .outputs()
+            .filter_map(|out| space.output_geometry(out))
+            .find(|rect| rect.contains_rect(tile))
+        else {
+            return;
+        };
+        let flush = Flush {
+            left: tile.loc.x == display.loc.x,
+            right: tile.loc.x + tile.size.w == display.loc.x + display.size.w,
+        };
+        if flush.left || flush.right {
+            self.tile = Some((shown, flush));
+        }
+    }
 }
 
 /// What a window's effect draws: its live surfaces, or the last frame it drew, kept so it can be
@@ -139,6 +170,7 @@ pub type FrameElement<R> =
 #[derive(Debug)]
 pub struct RoundedElement<E> {
     element: E,
+    flush: Flush,
     /// The corner radius, physical pixels.
     radius: f64,
     /// What it may cover, physical.
@@ -161,12 +193,27 @@ impl<E: Element> RoundedElement<E> {
         let src = cropped_source(whole_src, whole, whole.intersection(clip));
         Self {
             element,
+            flush: Flush::default(),
             radius,
             clip,
             whole,
             whole_src,
             src,
         }
+    }
+
+    // A popup or smaller subsurface keeps its own shape.
+    fn in_tile(mut self, framing: &Framing<'_>) -> Self {
+        if let Some((bounds, flush)) = framing.tile
+            && self.whole == bounds
+        {
+            if flush.left && flush.right {
+                self.radius = 0.0;
+            } else {
+                self.flush = flush;
+            }
+        }
+        self
     }
 
     /// The rect `whole` stands in as this draw shows it, and the radius its corners are cut by
@@ -315,8 +362,11 @@ where
         // The rows cut the corners of the rect the element stands in, whatever the clip leaves of
         // it: a window a card takes a bite out of keeps the corners it has, and one drawn larger
         // keeps them at the size it is drawn.
+        if self.radius <= 0.0 {
+            return self.element.draw(frame, src, dst, damage, opaque_regions);
+        }
         let (whole, radius) = self.whole_as_drawn(src, dst);
-        let bands = window_frame::bands(whole, radius);
+        let bands = window_frame::bands(whole, radius, self.flush);
         if bands.len() <= 1 {
             return self.element.draw(frame, src, dst, damage, opaque_regions);
         }
@@ -412,20 +462,18 @@ where
             .map(|element| {
                 let scaled =
                     RescaleRenderElement::from_element(element, placement.pivot, placement.scale);
-                OutputRenderElement::Transformed(TransformedElement::Surface(RoundedElement::new(
-                    scaled,
-                    radius,
-                    placement.clip,
-                    Scale::from(output_scale),
-                )))
+                OutputRenderElement::Transformed(TransformedElement::Surface(
+                    RoundedElement::new(scaled, radius, placement.clip, Scale::from(output_scale))
+                        .in_tile(&framing),
+                ))
             })
             .collect(),
         Some(pieces) => pieces
             .into_iter()
             .map(|piece| {
                 let scaled = match piece {
-                    crate::hdr::Piece::Surface(element) => {
-                        TransformedElement::Surface(RoundedElement::new(
+                    crate::hdr::Piece::Surface(element) => TransformedElement::Surface(
+                        RoundedElement::new(
                             RescaleRenderElement::from_element(
                                 element,
                                 placement.pivot,
@@ -434,10 +482,11 @@ where
                             radius,
                             placement.clip,
                             Scale::from(output_scale),
-                        ))
-                    }
-                    crate::hdr::Piece::Rendered(element) => {
-                        TransformedElement::Hdr(RoundedElement::new(
+                        )
+                        .in_tile(&framing),
+                    ),
+                    crate::hdr::Piece::Rendered(element) => TransformedElement::Hdr(
+                        RoundedElement::new(
                             RescaleRenderElement::from_element(
                                 element,
                                 placement.pivot,
@@ -446,8 +495,9 @@ where
                             radius,
                             placement.clip,
                             Scale::from(output_scale),
-                        ))
-                    }
+                        )
+                        .in_tile(&framing),
+                    ),
                 };
                 OutputRenderElement::Transformed(scaled)
             })

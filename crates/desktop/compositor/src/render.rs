@@ -469,7 +469,7 @@ where
             continue;
         };
         let effect = state.effect_of(window);
-        let framing = state.framing(window);
+        let mut framing = state.framing(window);
         // The part of this output the window may draw on: all of it, or where the policy cut it to
         // (a strip's window shows on its own display only).
         let area = drawable_area(state, window, location, origin, scale, bounds);
@@ -481,6 +481,9 @@ where
             (location.to_f64() - origin).to_physical_precise_round(scale),
             window.geometry().size.to_physical_precise_round(scale),
         );
+        if effect == WindowEffect::default() {
+            framing.fit_tile(Rectangle::new(location, window.geometry().size), shown);
+        }
         for piece in visible.iter().filter_map(|piece| piece.intersection(shown)) {
             for &(card, shadows, reach) in &lifts {
                 if reach.is_none_or(|r| r.intersection(piece).is_none()) {
@@ -649,6 +652,7 @@ where
         .unwrap_or_default();
     let framing = crate::effects::Framing {
         frame: closing.frame,
+        tile: None,
         images: &state.frame_images,
         snapshots: &state.snapshots,
         hdr: &state.hdr,

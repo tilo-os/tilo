@@ -391,6 +391,13 @@ fn erfc(x: f64) -> f64 {
     if x >= 0.0 { poly } else { 2.0 - poly }
 }
 
+/// Sides where the shell's tile meets a display boundary.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct Flush {
+    pub(crate) left: bool,
+    pub(crate) right: bool,
+}
+
 /// The rows a window's buffer is drawn in so its corners are round: the two corner strips cut to
 /// the arc, and the rows between them whole. Front to back along `rect` (output pixels); one row
 /// when nothing is cut.
@@ -398,7 +405,11 @@ fn erfc(x: f64) -> f64 {
 /// shows outside the corner — the sliver the rounding leaves is what the shadow and the edge show
 /// through.
 #[must_use]
-pub fn bands(rect: Rectangle<i32, Physical>, radius: f64) -> Vec<Rectangle<i32, Physical>> {
+pub(crate) fn bands(
+    rect: Rectangle<i32, Physical>,
+    radius: f64,
+    flush: Flush,
+) -> Vec<Rectangle<i32, Physical>> {
     let half = f64::from(rect.size.w.min(rect.size.h)) / 2.0;
     let radius = radius.clamp(0.0, half);
     let rows = i32_from(u32_from(radius.min(radius.floor() + 1.0)));
@@ -413,7 +424,7 @@ pub fn bands(rect: Rectangle<i32, Physical>, radius: f64) -> Vec<Rectangle<i32, 
     while y < rows {
         let next = (y + step).min(rows);
         let inset = inset_at(radius, f64::midpoint(f64::from(y), f64::from(next)));
-        bands.push(row(rect, y, next, inset));
+        bands.push(row(rect, y, next, inset, flush));
         y = next;
     }
     let mut y = rect.size.h - rows;
@@ -423,7 +434,7 @@ pub fn bands(rect: Rectangle<i32, Physical>, radius: f64) -> Vec<Rectangle<i32, 
             radius,
             f64::from(rect.size.h) - f64::midpoint(f64::from(y), f64::from(next)),
         );
-        bands.push(row(rect, y, next, inset));
+        bands.push(row(rect, y, next, inset, flush));
         y = next;
     }
     let middle = rect.size.h - 2 * rows;
@@ -436,12 +447,20 @@ pub fn bands(rect: Rectangle<i32, Physical>, radius: f64) -> Vec<Rectangle<i32, 
     bands
 }
 
-/// The row of `rect` from `from` to `to` pixels below its top, `inset` pixels in from each side.
-fn row(rect: Rectangle<i32, Physical>, from: i32, to: i32, inset: i32) -> Rectangle<i32, Physical> {
+/// The row of `rect` from `from` to `to` pixels below its top, `inset` pixels in from each rounded side.
+fn row(
+    rect: Rectangle<i32, Physical>,
+    from: i32,
+    to: i32,
+    inset: i32,
+    flush: Flush,
+) -> Rectangle<i32, Physical> {
     let inset = inset.clamp(0, rect.size.w / 2);
+    let left = if flush.left { 0 } else { inset };
+    let right = if flush.right { 0 } else { inset };
     Rectangle::new(
-        (rect.loc.x + inset, rect.loc.y + from).into(),
-        ((rect.size.w - 2 * inset).max(0), to - from).into(),
+        (rect.loc.x + left, rect.loc.y + from).into(),
+        ((rect.size.w - left - right).max(0), to - from).into(),
     )
 }
 
@@ -488,7 +507,7 @@ mod tests {
 
         phase a_rounded_rect_is_cut_into_rows_that_never_leave_it;
         {
-            let bands = bands(rect(10, 20, 100, 60), 10.0);
+            let bands = bands(rect(10, 20, 100, 60), 10.0, Flush::default());
             assert_eq!(bands.len(), 21, "ten rows a corner and the middle");
             let first = bands.first().expect("a first row");
             assert_eq!(first.loc.y, 20, "rows start at the window's top");
@@ -516,9 +535,9 @@ mod tests {
 
         phase a_square_window_is_one_row_and_a_small_one_is_clamped;
         {
-            assert_eq!(bands(rect(0, 0, 40, 40), 0.0), vec![rect(0, 0, 40, 40)]);
+            assert_eq!(bands(rect(0, 0, 40, 40), 0.0, Flush::default()), vec![rect(0, 0, 40, 40)]);
             // A radius larger than half the window is a pill: no row is negative.
-            let bands = bands(rect(0, 0, 20, 10), 40.0);
+            let bands = bands(rect(0, 0, 20, 10), 40.0, Flush::default());
             assert!(bands.iter().all(|band| band.size.w > 0));
             let mut rows: Vec<i32> = bands
                 .iter()
@@ -530,7 +549,7 @@ mod tests {
 
         phase a_huge_corner_stays_a_few_dozen_rows;
         {
-            let bands = bands(rect(0, 0, 4000, 3000), 500.0);
+            let bands = bands(rect(0, 0, 4000, 3000), 500.0, Flush::default());
             assert!(bands.len() <= 2 * MOST_ROWS as usize + 1, "{}", bands.len());
             let mut rows: Vec<i32> = bands
                 .iter()

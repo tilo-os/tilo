@@ -967,6 +967,7 @@ impl State {
                         }
                     })
             }),
+            tile: None,
             images: &self.frame_images,
             snapshots: &self.snapshots,
             hdr: &self.hdr,
