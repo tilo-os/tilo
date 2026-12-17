@@ -489,8 +489,7 @@ mod tests {
         ));
     }
 
-    #[test]
-    fn a_clock_can_precede_its_date_in_an_unconditional_update() {
+    fn supported_update(sentence: &str, when: &str, at: &str) -> bool {
         // Tuesday at 10:00 local. The earlier date in UTC must not choose
         // the day for a time in the sender's zone.
         let zone = TimeZone::get("Pacific/Auckland").unwrap();
@@ -498,11 +497,13 @@ mod tests {
             .parse::<Timestamp>()
             .unwrap()
             .as_millisecond();
-        let check = |sentence: &str, when: &str, at: &str| {
-            let body = format!("The results will be published later. {sentence}");
-            quotes_sentence(&body, sentence)
-                && supported(sent, sentence, Some(when), at.parse().unwrap(), Some(&zone))
-        };
+        let body = format!("The results will be published later. {sentence}");
+        quotes_sentence(&body, sentence)
+            && supported(sent, sentence, Some(when), at.parse().unwrap(), Some(&zone))
+    }
+
+    #[test]
+    fn a_clock_can_precede_its_date_in_an_unconditional_update() {
         let noon = "2027-04-06T00:00:00Z";
         let next = "2027-04-07T03:30:00Z";
         for (when, suffix, due) in [
@@ -532,8 +533,14 @@ mod tests {
             ("bis 15:30 Uhr morgen", ", auch wenn das Paket fehlt", next),
         ] {
             let sentence = format!("I will send a status report {when}{suffix}.");
-            assert!(check(&sentence, when, due), "{sentence}");
+            assert!(supported_update(&sentence, when, due), "{sentence}");
         }
+    }
+
+    #[test]
+    fn ambiguous_or_conditional_updates_do_not_match() {
+        let noon = "2027-04-06T00:00:00Z";
+        let next = "2027-04-07T03:30:00Z";
         for (sentence, when, at) in [
             (
                 "I'll call at noon on Tuesday six April.",
@@ -618,7 +625,10 @@ mod tests {
             ),
             ("I'll call by noon today.", "noon", noon),
         ] {
-            assert!(!check(sentence, when, at), "{sentence} / {when} / {at}");
+            assert!(
+                !supported_update(sentence, when, at),
+                "{sentence} / {when} / {at}"
+            );
         }
         assert!(!quotes_sentence(
             "I'll call by noon today if you approve.",
