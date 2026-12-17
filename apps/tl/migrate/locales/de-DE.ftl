@@ -289,6 +289,9 @@ d-gd45slyw = Umzugszeile
     .w-not-here = Nicht hier
 
 d-m6xdvzmk = Umzugsseite
+    .w-this-workspace = Dieser Arbeitsbereich
+    .w-workspace = Arbeitsbereich: { $destination }
+    .w-people-and-access = Personen und Zugriff
 
 d-ppjrgkrc = Quelle beginnen
     .w-enter-password-or-api-key = Passwort oder API-Schlüssel eingeben
@@ -304,7 +307,13 @@ d-ppjrgkrc = Quelle beginnen
     .w-that-could-not-be-done = Das ging nicht
 
 d-zezhz2t3 = Umzugsinhalt
-    .w-accounts-to-connect = Zu verbindende Konten
+    .w-import-complete = Import abgeschlossen
+    .w-some-items-couldn-t-be-imported = Einige Einträge konnten nicht importiert werden
+    .w-already-here = { $already_there } bereits vorhanden
+    .w-open-browser = Browser öffnen
+    .w-that-could-not-be-done = Das ging nicht
+    .w-import-details = Importdetails
+    .w-look-again = Erneut nachsehen
     .w-start-it-there = Dort starten
     .w-could-not-be-read = Nicht lesbar
     .w-what-to-bring-in = Was übernommen wird
@@ -312,18 +321,24 @@ d-zezhz2t3 = Umzugsinhalt
     .w-runs = Läufe
 
 d-eh7ap3fl = Zu verbindende Konten
-    .w-these-browsers-were-also-signed-in = Diese Browser waren außerdem bei { $join } angemeldet. Als Konten des Arbeitsbereichs verbinden, mit ihren E-Mails, Kalendern und Dateien? Jedes fragt auf seiner eigenen Anmeldeseite, und verbunden wird erst, wenn du dort zustimmst.
-    .w-connect-them = Verbinden
+    .w-found-in-your-browser = In deinem Browser gefunden
+    .w-calendars-and-cloud-storage = Kalender und Cloud-Speicher
 
 d-dqzhks7q = Zu verbindendes Konto
-    .w-connected = Verbunden
-    .w-spotify-connects-in-music-on-spotify = Spotify wird in Musik verbunden, auf Spotifys eigener Seite.
     .w-open-music = Musik öffnen
-    .w-discord-lets-no-program-act-with = Discord lässt kein Programm mit deiner eigenen Anmeldung handeln, darum bleibt sie im Browser. Melde dich auf Discords eigener Seite im Browser an: sein Menü öffnet Discord in einem eigenen Fenster.
     .w-open-browser = Browser öffnen
+    .w-manage-mail = E-Mail verwalten
+    .w-add-mail = E-Mail von { $title } hinzufügen
+    .w-email-address = E-Mail-Adresse
+    .w-this-mailbox-is-already-in-the = Dieses Postfach ist schon im Arbeitsbereich.
+    .w-this-workspace-will-be-able-to = Dieser Arbeitsbereich kann dann E-Mails lesen, versenden und löschen.
+    .w-members-with-access-in-will-be = Mitglieder mit Zugriff in { $destination } können dann E-Mails lesen, versenden und löschen.
+    .w-people-and-access = Personen und Zugriff
+    .w-sign-in-with = Mit { $title } anmelden
+    .w-enter-your-email-address-first = Gib zuerst deine E-Mail-Adresse ein.
+    .w-cancel = Abbrechen
     .w-sign-in-on-s-page = Auf der Seite von { $title } anmelden
-    .w-the-address-you-sign-in-to = Die Adresse, mit der du dich bei Microsoft anmeldest
-    .w-sign-in = Anmelden
+    .w-cancel-sign-in = Anmeldung abbrechen
 
 d-zwcqzi7i = Stand des Laufs
     .w-bringing-in = Wird übernommen
@@ -333,7 +348,6 @@ d-zwcqzi7i = Stand des Laufs
     .w-bring-in = Übernehmen
     .w-look-again = Erneut nachsehen
     .w-the-run-stopped-on-an-error = Der Lauf ist mit einem Fehler stehen geblieben
-    .w-that-could-not-be-done = Das ließ sich nicht tun
     .w-already-here = { $already_there } schon hier
 
 d-toxseay6 = Eintragszeile

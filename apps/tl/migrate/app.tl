@@ -9,6 +9,7 @@ use so.tilo.migrate.engine as engine
 use so.tilo.device as device
 use so.tilo.session as session
 use tilo.accounts as accounts
+use tilo.workspace as workspace
 
 /// Where a migration's run stands: offered, a source the device can read that nobody looked at
 /// yet; reviewed, with what the source holds waiting to be chosen;
@@ -507,6 +508,16 @@ view migration_row(g: Migration) {
 /// not be read, and the runs that brought things in.
 view migration_page(g: Migration) {
     std.document(g) {
+        if g.state != .complete {
+            text(g.title, role: .title)
+        }
+        if g.unavailable == "" and g.state != .complete {
+            let destination = if let gov = workspace.access.governance { gov.name } else { "" }
+            row(gap: .related, align: .center, wrap: true) {
+                text(if destination == "" { "This workspace" } else { "Workspace: {destination}" })
+                ui.Link("settings://workspace", label: "People and access")
+            }
+        }
         if g.state == .offered {
             source_start(g)
         } else {
@@ -568,9 +579,35 @@ view source_start(g: Migration) {
 /// A migration that was looked at: where its run stands, what the source holds to choose from,
 /// what could not be read, and the runs that brought things in.
 view migration_body(g: Migration) {
-    let signed_in = g.items.filter(x -> x.kind == "account-to-connect")
+    state details: Bool = false
     stack(gap: .group) {
-        run_status(g)
+        if g.state == .complete {
+            stack(gap: .related) {
+                text(
+                    if g.unreadable.is_empty() {
+                        "Import complete"
+                    } else { "Some items couldn’t be imported" },
+                    role: .title,
+                )
+                let brought = brought_said(g)
+                if brought != "" {
+                    text(brought)
+                }
+                if g.already_there > 0 {
+                    text("{g.already_there} already here", secondary: true)
+                }
+                if g.source == "browsers" and brought != "" {
+                    ui.Button("Open Browser", icon: .globe, role: .primary) {
+                        on press: session.open_app(app: "so.tilo.browser")
+                    }
+                }
+            }
+        } else {
+            run_status(g)
+        }
+        if g.refused != "" {
+            ui.Banner("That could not be done", message: g.refused, kind: .warning)
+        }
         // The migration on the old system is started there with a code from this one: what this
         // device adds, as Devices does.
         for what in g.while_it_runs {
@@ -581,11 +618,6 @@ view migration_body(g: Migration) {
                 }
             }
         }
-        if g.state == .complete and not signed_in.is_empty() {
-            section("Accounts to connect") {
-                accounts_to_connect(g)
-            }
-        }
         if not g.unreadable.is_empty() {
             section("Could not be read") {
                 for what in g.unreadable {
@@ -593,26 +625,52 @@ view migration_body(g: Migration) {
                 }
             }
         }
-        section("What to bring in") {
-            if g.items.is_empty() {
-                ui.EmptyState("The review found nothing to bring in", icon: .inbox, inline: true)
-            } else {
-                // The rows are built as they scroll into view, so a source of ten thousand items
-                // costs the rows on screen. An item has no page of its own: its row is all of it.
-                ui.VirtualList(tree: true, in_column: false, name: "What to bring in") {
-                    for x in g.items.filter(x -> x.kind != "account-to-connect") {
-                        ui.ListItem(
-                            item: x,
-                            presence: lenses(x).find(l -> not l.mine)?.who,
-                            parent: parent_of(g, x),
-                        ) {
-                            item_row(g, x)
+        if g.state == .complete {
+            if g.items.any(x -> x.kind == "account-to-connect") {
+                accounts_to_connect(g)
+            }
+            ui.Button(
+                "Import details",
+                icon: if details { .chevron_down } else { .chevron_right },
+                role: .plain,
+            ) {
+                on press: set(details, not details)
+            }
+            if details {
+                text(g.title)
+                if g.handle != "" {
+                    text(g.handle, role: .caption, secondary: true)
+                }
+                ui.Button("Look again", icon: .refresh) {
+                    on press: review(g)
+                }
+            }
+        } else {
+            section("What to bring in") {
+                if g.items.is_empty() {
+                    ui.EmptyState(
+                        "The review found nothing to bring in",
+                        icon: .inbox,
+                        inline: true,
+                    )
+                } else {
+                    // The rows are built as they scroll into view, so a source of ten thousand items
+                    // costs the rows on screen. An item has no page of its own: its row is all of it.
+                    ui.VirtualList(tree: true, in_column: false, name: "What to bring in") {
+                        for x in g.items.filter(x -> x.kind != "account-to-connect") {
+                            ui.ListItem(
+                                item: x,
+                                presence: lenses(x).find(l -> not l.mine)?.who,
+                                parent: parent_of(g, x),
+                            ) {
+                                item_row(g, x)
+                            }
                         }
                     }
                 }
             }
         }
-        if not g.runs.is_empty() {
+        if not g.runs.is_empty() and (g.state != .complete or details) {
             section("Runs") {
                 for r in g.runs {
                     run_row(g, r)
@@ -622,100 +680,114 @@ view migration_body(g: Migration) {
     }
 }
 
-/// The accounts the browsers a run read were signed in to, offered once the run is done: one
-/// confirmation begins each one's own sign-in, and nothing is connected until the person
-/// approves it on that page. A browser's cookies never connect an account.
+/// Browser sign-ins are suggestions. Only a person's explicit choice starts a provider flow.
 view accounts_to_connect(g: Migration) {
-    state confirmed: Bool = false
-    let found = g.items.filter(x -> x.kind == "account-to-connect")
-    stack(gap: .related) {
-        text(
-            "These browsers were also signed in to {found.map(x -> x.title).join(", ")}. Connect them as the workspace's accounts, with their mail, calendars and files? Each asks on its own sign-in page, and nothing is connected until you approve it there.",
-            secondary: true,
-        )
-        for x in found {
-            account_to_connect(g, x, confirmed)
+    section("Found in your browser") {
+        for x in g.items.filter(x -> x.kind == "account-to-connect") {
+            account_to_connect(x)
         }
-        if not confirmed {
-            ui.Button("Connect them", icon: .link, role: .primary) {
-                on press: set(confirmed, true)
-            }
-        }
+        ui.Link("settings://accounts", label: "Calendars and cloud storage")
     }
 }
 
-/// One account a browser was signed in to: its own sign-in, begun once the person confirmed
-/// connecting them, the page it asks on, and whether the workspace has it. Microsoft's asks for
-/// the address it signs in with when no saved password named it; Spotify's is Music's; Discord's
-/// is Discord's own page in Browser, as its token never leaves the browser it was in.
-view account_to_connect(g: Migration, x: Item, begin: Bool) {
+/// The browser can identify a provider without knowing the mailbox. An account with the
+/// same provider alone cannot tell us whether this is already the workspace's mail.
+view account_to_connect(x: Item) {
+    state editing: Bool = false
+    state pending: Text = ""
     state open: Text = ""
     state code: Text = ""
     state typed: Text = x.note
-    let spotify = x.key.ends_with("/spotify")
-    let discord = x.key.ends_with("/discord")
-    let provider = if x.key.ends_with("/google") { "google" } else { "microsoft" }
-    let connected = not spotify
-        and not discord
+    let provider = if x.key.ends_with("/google") {
+        "google"
+    } else if x.key.ends_with("/microsoft") { "microsoft" } else { "" }
+    let address = typed.trim()
+    let added = provider != ""
+        and address != ""
         and accounts.accounts.accounts.any(
-            a -> a.provider == provider and (typed == "" or a.address == typed),
+            a -> a.kind == .mail
+                and a.provider == provider
+                and a.address.lower() == address.lower(),
         )
     stack(gap: .related) {
-        ui.ListRow(
-            x.title,
-            secondary: if x.note != "" { x.note } else { parent_of(g, x)?.title ?? "" },
-            meta: if connected { "Connected" },
-            meta_tone: if connected { .success } else { .neutral },
-        )
-        if begin and not connected {
-            if spotify {
+        if x.key.ends_with("/spotify") {
+            ui.ListRow(x.title, secondary: "Open Music", icon: .music) {
+                on activate: session.open_app(app: "so.tilo.music")
+            }
+        } else if x.key.ends_with("/discord") {
+            ui.ListRow(x.title, secondary: "Open Browser", icon: .globe) {
+                on activate: session.open_app(app: "so.tilo.browser")
+            }
+        } else if added {
+            ui.ListRow(address, icon: .circle_check) {
+                trailing: {
+                    ui.Link("settings://accounts", label: "Manage mail")
+                }
+            }
+        } else if provider != "" and not editing {
+            ui.ListRow("Add {x.title} mail", secondary: x.note, icon: .mail) {
+                on activate: set(editing, true)
+            }
+        } else if editing {
+            ui.ListRow(x.title, secondary: if pending != "" { address } else { "" }, icon: .mail)
+        }
+        if editing and pending == "" {
+            ui.TextInput(bind: typed, placeholder: "Email address")
+            if added {
+                text("This mailbox is already in the workspace.", secondary: true)
+            } else {
+                let destination = if let gov = workspace.access.governance { gov.name } else { "" }
                 text(
-                    "Spotify connects in Music, on Spotify's own page.",
-                    role: .caption,
+                    if destination == "" {
+                        "This workspace will be able to read, send and delete mail."
+                    } else {
+                        "Members with access in {destination} will be able to read, send and delete mail."
+                    },
                     secondary: true,
                 )
-                ui.Button("Open Music", icon: .link) {
-                    on press: session.open_app(app: "so.tilo.music")
-                }
-            } else if discord {
-                text(
-                    "Discord lets no program act with your own sign-in, so it stays in the browser. Sign in on Discord's own page in Browser: its menu opens Discord in a window of its own.",
-                    role: .caption,
-                    secondary: true,
-                )
-                ui.Button("Open Browser", icon: .link) {
-                    on press: session.open_app(app: "so.tilo.browser")
-                }
-            } else if open != "" {
-                ui.Link(open, label: "Sign in on {x.title}'s page")
-                if code != "" {
-                    text(code, role: .caption, secondary: true)
-                }
-            } else if provider == "microsoft" and x.note == "" {
-                ui.TextInput(bind: typed, placeholder: "The address you sign in to Microsoft with")
-                ui.Button("Sign in", icon: .link) {
-                    on press: {
-                        let step = accounts.begin_sign_in(
-                            provider: provider,
-                            address: typed,
-                            mail: true,
-                            calendar: true,
-                            files: true,
-                        )
-                        set(open, step.open).then(set(code, step.code))
+                ui.Link("settings://workspace", label: "People and access")
+            }
+            row(gap: .related, wrap: true) {
+                if not added {
+                    ui.Button(
+                        "Sign in with {x.title}",
+                        icon: .log_in,
+                        enabled: address != "",
+                        description: if address == "" {
+                            "Enter your email address first."
+                        } else { "" },
+                    ) {
+                        on press: {
+                            let step = accounts.begin_sign_in(
+                                provider: provider,
+                                address: address,
+                                mail: true,
+                            )
+                            set(pending, step.id)
+                                .then(set(open, step.open))
+                                .then(set(code, step.code))
+                        }
                     }
                 }
-            } else {
-                after 0s: {
-                    let step = accounts.begin_sign_in(
-                        provider: provider,
-                        address: typed,
-                        mail: true,
-                        calendar: true,
-                        files: true,
-                    )
-                    set(open, step.open).then(set(code, step.code))
+                ui.Button("Cancel", role: .plain) {
+                    on press: set(typed, x.note).then(set(editing, false))
                 }
+            }
+        } else if pending != "" and not added {
+            if open != "" {
+                ui.Link(open, label: "Sign in on {x.title}'s page")
+            }
+            if code != "" {
+                text(code, role: .caption, secondary: true)
+            }
+            ui.Button("Cancel sign-in", role: .plain) {
+                on press: accounts
+                    .cancel_sign_in(signIn: pending)
+                    .then(set(pending, ""))
+                    .then(set(open, ""))
+                    .then(set(code, ""))
+                    .then(set(typed, x.note))
+                    .then(set(editing, false))
             }
         }
     }
@@ -729,8 +801,6 @@ view run_status(g: Migration) {
                 g.state.label(),
                 tone: if g.state == .failed {
                     .danger
-                } else if g.state == .complete {
-                    .success
                 } else if g.state == .running { .info } else { .neutral },
             )
             if g.state != .reviewed and g.run_title != "" {
@@ -747,7 +817,7 @@ view run_status(g: Migration) {
             }
         } else {
             row(gap: .related) {
-                if g.state != .complete and g.items.any(x -> x.chosen) {
+                if g.items.any(x -> x.chosen) {
                     ui.Button(
                         if g.state == .stopped {
                             "Resume"
@@ -764,9 +834,6 @@ view run_status(g: Migration) {
         }
         if g.state == .failed and g.failure != "" {
             ui.Banner("The run stopped on an error", message: g.failure, kind: .error)
-        }
-        if g.refused != "" {
-            ui.Banner("That could not be done", message: g.refused, kind: .warning)
         }
         if not g.brought.is_empty() or g.already_there > 0 {
             ui.Facts {

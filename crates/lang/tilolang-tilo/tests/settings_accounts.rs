@@ -39,6 +39,12 @@ fn pane(host: &Host) -> ViewInstance {
 
 /// The Accounts page with `accounts` connected.
 fn pane_with(host: &Host, accounts: &serde_json::Value) -> ViewInstance {
+    publish_accounts(host, accounts);
+    invoke(host, "open_pane", vec![Value::text("accounts")]);
+    open_window(host)
+}
+
+fn publish_accounts(host: &Host, accounts: &serde_json::Value) {
     set_reading(
         host,
         "accounts",
@@ -49,8 +55,6 @@ fn pane_with(host: &Host, accounts: &serde_json::Value) -> ViewInstance {
             "now_ms": 1_700_000_120_000_u64,
         }),
     );
-    invoke(host, "open_pane", vec![Value::text("accounts")]);
-    open_window(host)
 }
 
 /// The key of a control `kind` whose `prop` says `text`.
@@ -68,8 +72,8 @@ fn control(view: &ViewInstance, kind: &str, prop: &str, text: &str) -> String {
 /// The form opened and filled as the walk fills it: an address and a password, with its servers
 /// left to be found from the address.
 fn filled(view: &mut ViewInstance) {
-    let connect = control(view, "ui.Button", "label", "Connect");
-    view.press(&connect).expect("Connect opens the form");
+    let connect = control(view, "ui.Button", "label", "Email");
+    view.press(&connect).expect("Email opens the form");
     view.poll_patches().expect("the form draws");
     for (placeholder, text) in [
         (
@@ -159,7 +163,7 @@ fn an_add_the_service_takes_closes_the_form() {
                 != Some(&Value::text("The address, such as you@example.com"))),
         "the form closes once the account is added"
     );
-    control(&view, "ui.Button", "label", "Connect");
+    control(&view, "ui.Button", "label", "Email");
 }
 
 /// The accounts service as the forms reach it: a sign-in begins waiting for the person's
@@ -308,7 +312,7 @@ fn choosing_icloud_forgets_the_passwords_typed_before() {
     let (host, _) = settings();
     host.runtime().set_foreign_invoker(Signing::default());
     let mut view = pane(&host);
-    press(&mut view, "Connect");
+    press(&mut view, "Email");
     type_into(&mut view, "Its password or app password", "mail-secret");
     let password = state_of(&view, "Its password or app password");
     assert_eq!(
@@ -358,7 +362,7 @@ fn opening_the_email_form_forgets_a_calendar_servers_password() {
         "dav-secret",
         "the pane holds what was typed"
     );
-    press(&mut view, "Connect");
+    press(&mut view, "Email");
 
     control(
         &view,
@@ -381,7 +385,7 @@ fn choosing_another_form_cancels_a_waiting_sign_in() {
     let service = Signing::default();
     host.runtime().set_foreign_invoker(service.clone());
     let mut view = pane(&host);
-    press(&mut view, "Connect");
+    press(&mut view, "Email");
     type_into(
         &mut view,
         "The address, such as you@example.com",
@@ -409,7 +413,7 @@ fn choosing_another_form_cancels_a_waiting_sign_in() {
 
 /// The email form, with an address typed and a sign-in with Google waiting on it.
 fn waiting_on_google(view: &mut ViewInstance) {
-    press(view, "Connect");
+    press(view, "Email");
     type_into(
         view,
         "The address, such as you@example.com",
@@ -505,7 +509,7 @@ fn signing_in_again_waits_where_the_person_sees_it() {
             "filesMode": "", "paused": false, "service": "imap", "scope": "",
         }]),
     );
-    press(&mut view, "Connect");
+    press(&mut view, "Email");
     assert!(email_form_open(&view), "the email form is open");
 
     choose(&mut view, "Sign in again on Google's page");
@@ -532,4 +536,63 @@ fn signing_in_again_waits_where_the_person_sees_it() {
             .all(|link| link.props.get("label") != Some(&Value::text("Open the sign-in page"))),
         "nothing waits any more"
     );
+}
+
+/// A browser profile suggests several services. Reviewing it starts no sign-in, and
+/// connecting one mailbox never gives permission to start the next.
+#[test]
+fn migration_signs_in_only_the_mailbox_chosen() {
+    use crate::common::ada;
+    use crate::fixtures::{compiled_package, fleet_published};
+    use tilolang_runtime::InvokeOutcome;
+
+    let app = compiled_package("migrate", fleet_published());
+    let host = Host::new(ada(), || None).unwrap();
+    host.load_compiled(&app).unwrap();
+    tilolang_tilo::platform::load(host.runtime(), &app.meta.uses);
+    publish_accounts(&host, &json!([]));
+    let service = Signing::default();
+    host.runtime().set_foreign_invoker(service.clone());
+    let scenario = app
+        .meta
+        .scenarios
+        .iter()
+        .find(|s| s.name == "browsers signed in to accounts")
+        .unwrap();
+    let InvokeOutcome::Done(source) = host
+        .runtime()
+        .invoke_action(&ada(), (scenario.action.as_str(), vec![]))
+        .unwrap()
+    else {
+        panic!("the browser import completes")
+    };
+    let page = app
+        .meta
+        .views
+        .iter()
+        .find(|v| v.name == "migration_page")
+        .unwrap();
+    let mut view = host
+        .runtime()
+        .open_view(&ada(), &page.id, vec![source])
+        .unwrap();
+    view.set_lazy_rows(false).unwrap();
+    view.poll_patches().unwrap();
+
+    let google = control(&view, "ui.ListRow", "title", "Add Google mail");
+    view.fire(&google, "activate").unwrap();
+    view.poll_patches().unwrap();
+    press(&mut view, "Cancel");
+    assert!(service.calls().is_empty());
+    view.fire(&google, "activate").unwrap();
+    view.poll_patches().unwrap();
+    press(&mut view, "Sign in with Google");
+    control(&view, "ui.Link", "label", "Sign in on Google's page");
+    assert_eq!(service.calls(), ["begin_sign_in"]);
+    press(&mut view, "Cancel sign-in");
+    assert_eq!(
+        service.calls(),
+        ["begin_sign_in", "cancel_sign_in sign-in-1"]
+    );
+    control(&view, "ui.ListRow", "title", "Add Google mail");
 }

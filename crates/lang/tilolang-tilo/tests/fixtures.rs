@@ -432,7 +432,7 @@ fn fleet_dir() -> std::path::PathBuf {
 
 /// The platform's packages and the fleet's native apps beside it: what a fleet package compiles
 /// against before the fleet's own packages it `use`s.
-fn fleet_published() -> &'static Vec<tilolang::PackageMeta> {
+pub fn fleet_published() -> &'static Vec<tilolang::PackageMeta> {
     static PUBLISHED: std::sync::OnceLock<Vec<tilolang::PackageMeta>> = std::sync::OnceLock::new();
     PUBLISHED.get_or_init(|| {
         tilolang_tilo::platform::published_packages(std::slice::from_ref(&fleet_dir()))

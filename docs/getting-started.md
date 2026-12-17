@@ -159,6 +159,21 @@ open Notes from search, create one note, move between its window and Files, and
 open History once. That short loop exercises search, the strip, app state, and
 undo without asking you to configure collaboration first.
 
+## Bring over bookmarks and mail
+
+In development builds with **Migrations**, open the workspace where you want
+your data to live. Choose the browser source if it’s available.
+Review **People and access** before importing saved sign-ins, especially in a
+shared workspace. Choose what to copy, then select **Bring in**.
+
+When the import finishes, **Open Browser** takes you to your bookmarks.
+**Import details** shows the source and any recorded runs you can undo.
+
+You can stop there. To add mail, select a suggested mailbox, check the address
+and workspace, and sign in on the provider’s page. Granting access lets the
+workspace read, send and delete mail. You can cancel a pending sign-in or add
+accounts later in **Settings → Accounts**.
+
 ## If something fails
 
 Do not repeat a disk operation until you understand whether the destination was

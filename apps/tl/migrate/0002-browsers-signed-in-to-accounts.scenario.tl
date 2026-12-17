@@ -5,7 +5,7 @@ scenario "browsers signed in to accounts" -> Migration {
     let g = m.migrations.insert(
         Migration(
             source: "browsers",
-            title: "Browsers on this computer",
+            title: "Local browsers",
             device: "5b0e9c41d2a7f3e8",
             handle: "/home/sam",
             state: .complete,

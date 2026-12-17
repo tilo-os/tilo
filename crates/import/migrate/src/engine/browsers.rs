@@ -366,7 +366,7 @@ pub fn review(home: &Path, config: &Path) -> Review {
     }
     Review {
         source: "browsers".to_owned(),
-        title: "Browsers on this computer".to_owned(),
+        title: "Local browsers".to_owned(),
         handle: home.display().to_string(),
         items,
         unreadable,
