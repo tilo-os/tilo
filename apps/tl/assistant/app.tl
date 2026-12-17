@@ -2102,7 +2102,9 @@ view conversation(
                     let prev_label = last_assistant_model_label(said)
                     let next_label = active_agent_model_label(ag)
                     if prev_label != "" and next_label != "" and prev_label != next_label {
-                        ui.SectionDivider(std.say("Handover ready: {prev_label} → {next_label}"))
+                        ui.SectionDivider(
+                            std.say("Ready to hand over from {prev_label} to {next_label}"),
+                        )
                     }
                 }
                 working_hint(
@@ -2903,7 +2905,8 @@ view welcome(
         stack(gap: .related, align: .stretch, max: 28rem) {
             for s in subs.filter(s -> s.sub?.stands == .some(.needs_person)).take(2) {
                 if let sub = s.sub {
-                    ui.Button("Review {sub.job}", icon: .hand, size: .small) {
+                    let task = sub.job
+                    ui.Button("Review {task}", icon: .hand, size: .small) {
                         on press: set(place, "/sub/{s.id}")
                     }
                 }
