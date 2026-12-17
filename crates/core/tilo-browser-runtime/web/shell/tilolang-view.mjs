@@ -3310,9 +3310,23 @@ export function mountTilolangApp({
             });
           }
         };
+        // Native smooth scrolling keeps its original destination even if
+        // more text arrives. Resume following only if we reached that point.
+        let latestTop;
+        const cancelJump = () => { latestTop = undefined; };
+        const finishJump = () => {
+          const target = latestTop;
+          cancelJump();
+          if (target !== undefined && !state.later && Math.abs(pane.scrollTop - target) <= 1) {
+            state.pinned = true;
+            pin();
+            showJump();
+          }
+        };
         const go = event => {
           const action = event.target.closest('[data-jump]')?.dataset.jump;
           if (!action || action !== jump.dataset.show) return;
+          cancelJump();
           if (action === 'latest' && state.later) {
             sendWebCmd({kind:'history', key:list.dataset.k, start:Number(list.dataset.rowTotal)});
             pane.scrollTop = pane.scrollHeight;
@@ -3329,7 +3343,9 @@ export function mountTilolangApp({
             : pane.scrollHeight;
           const reduce = doc.defaultView.matchMedia('(prefers-reduced-motion: reduce)').matches;
           // Avoid scrolling through virtual spacers and triggering extra page requests.
+          if (action === 'latest') latestTop = pane.scrollHeight - pane.clientHeight;
           pane.scrollTo({top, behavior:reduce || acrossPages ? 'instant' : 'smooth'});
+          if (reduce) finishJump();
           if (acrossPages) {
             track();
             if (!reduce) state.marker.animate([{opacity:0.35, transform:'translateY(-4px)'}, {opacity:1, transform:'none'}],
@@ -3357,11 +3373,17 @@ export function mountTilolangApp({
           if (frame) doc.defaultView.cancelAnimationFrame(frame);
           jump?.removeEventListener('click', go);
           pane.removeEventListener('scroll', track);
+          pane.removeEventListener('scrollend', finishJump);
+          pane.removeEventListener('wheel', cancelJump);
+          pane.removeEventListener('pointerdown', cancelJump);
           list.removeEventListener('click', readHere, true);
         }};
         following.set(pane, state);
         jump?.addEventListener('click', go);
         pane.addEventListener('scroll', track, {passive: true});
+        pane.addEventListener('scrollend', finishJump);
+        pane.addEventListener('wheel', cancelJump, {passive:true});
+        pane.addEventListener('pointerdown', cancelJump, {passive:true});
         list.addEventListener('click', readHere, true);
         resize.observe(pane);
         if (pane !== list) resize.observe(list);

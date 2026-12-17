@@ -2795,6 +2795,7 @@ test('Assistant follows replies and a growing draft until the reader scrolls up'
         '<div class="w-docked-content"><div class="w-vlist" data-page-column data-follow-end="true">' +
         Array.from({length: count}, (_, i) => '<div class="w-list-item w-msg" data-k="m' + i + '">' +
           'Message ' + i + (i === count - 1 ? tail : '') + '</div>').join('') +
+        '</div><div class="w-history-jump"><button class="w-btn" data-jump="latest">Jump to latest</button>' +
         '</div></div><div class="w-docked-foot"><div class="w-row">' +
         '<textarea class="w-input" rows="1" data-autogrow data-submit="1" data-k="draft">' + draft +
         '</textarea></div></div></div>');
@@ -2836,8 +2837,14 @@ test('Assistant follows replies and a growing draft until the reader scrolls up'
         render(26, draft, ' more words'.repeat(60));
         await frame();
         const held = pane.scrollTop === top && !pane.firstElementChild.lastElementChild.getAnimations().length;
-        pane.scrollTop = pane.scrollHeight;
+        pane.querySelector('[data-jump=latest]').click();
         await frame();
+        const tail = pane.firstElementChild.lastElementChild;
+        tail.append(' still streaming'.repeat(16));
+        for (let i = 0; i < 60 && gap() > 1; i++) await frame();
+        tail.append(' and one more line'.repeat(6));
+        await frame();
+        const jumped = gap();
         render(27, draft);
         await frame();
         const history = '<details class="w-disclosure dense"><summary class="w-disclosure-header">Steps</summary>' +
@@ -2865,10 +2872,10 @@ test('Assistant follows replies and a growing draft until the reader scrolls up'
         const kept = document.activeElement === field && field.selectionStart === 2 && field.selectionEnd === 7;
         const nativeKeys = [{isComposing:true}, {keyCode:229}, {shiftKey:true}].every(options =>
           field.dispatchEvent(new KeyboardEvent('keydown', {bubbles:true, cancelable:true, key:'Enter', ...options})));
-        return {initial, grew, once, streamed, held, anchored, reading, resumed:gap(), kept, nativeKeys};
+        return {initial, grew, once, streamed, held, jumped, anchored, reading, resumed:gap(), kept, nativeKeys};
       } finally { app.dispose(); }
     })()`);
-    assert.deepEqual(result, {initial:0, grew:true, once:true, streamed:0, held:true, anchored:true, reading:true, resumed:0, kept:true, nativeKeys:true});
+    assert.deepEqual(result, {initial:0, grew:true, once:true, streamed:0, held:true, jumped:0, anchored:true, reading:true, resumed:0, kept:true, nativeKeys:true});
   }
 });
 
