@@ -1674,9 +1674,20 @@ function dockMotion(surface) {
       delay = win.setTimeout(hideHint, 90);
     } else hideHint();
   }
-  surface.addEventListener('pointerover', offerHint);
-  surface.addEventListener('focusin', offerHint);
-  surface.addEventListener('focusout', exitHint);
+  // Transforming a tile can generate pointer boundary events even though the
+  // mouse hasn't moved. Only real input takes over from keyboard navigation.
+  surface.addEventListener('pointerover', event => {
+    if (!pointer?.layer) offerHint(event);
+  });
+  surface.addEventListener('focusin', event => {
+    if (!event.target.matches?.(shortcut) || !event.target.matches(':focus-visible')) return;
+    move(event);
+    offerHint(event);
+  });
+  surface.addEventListener('focusout', event => {
+    exitHint(event);
+    if (pointer?.layer?.contains(event.target)) leave();
+  });
   surface.addEventListener('pointerdown', hideHint);
   surface.addEventListener('pointercancel', hideHint);
   // Scrolling a document (including follow-end during a streamed reply)
@@ -1751,6 +1762,7 @@ function dockMotion(surface) {
   }
   function leave() {
     if (!run || !strength) return stop();
+    pointer = null;
     leaving = true;
     schedule();
   }
@@ -1799,7 +1811,11 @@ function dockMotion(surface) {
     const dt = Math.max(1, now - lastTime);
     lastTime = now;
     const goal = leaving ? 0 : 1;
-    const aim = pointer ? (vertical ? pointer.y : pointer.x) : axis;
+    // Resolve focus against the resting layer on every layout change. Browser
+    // focus scrolling and live dock edits can both move it under the wave.
+    const aim = pointer?.layer ? items.find(item => item.layer === pointer.layer)?.center
+      : pointer ? (vertical ? pointer.y : pointer.x) : axis;
+    if (aim == null) return stop();
     const follow = (from, to, rate, epsilon) => {
       const delta = (from - to) * Math.exp(-dt * rate / duration);
       return !duration || Math.abs(delta) < epsilon ? to : to + delta;
@@ -1903,7 +1919,9 @@ function dockMotion(surface) {
       run = next;
     }
     if (event.pointerType === 'touch' || reduced.matches) return stop();
-    pointer = {x: event.clientX, y: event.clientY};
+    pointer = event.type === 'focusin'
+      ? {layer:event.target.closest('.w-layer')}
+      : {x:event.clientX, y:event.clientY};
     leaving = false;
     if (entered) refresh();
     else if (!fixed) schedule();
@@ -1938,10 +1956,19 @@ function dockMotion(surface) {
         {duration:240, easing:'ease-out'});
     }
   });
-  surface.addEventListener('pointerover', move);
-  surface.addEventListener('pointermove', event => { if (run) move(event); });
+  surface.addEventListener('pointerover', event => {
+    if (!pointer?.layer) move(event);
+  });
+  surface.addEventListener('pointermove', event => {
+    if (!run) return;
+    if (pointer?.layer) {
+      hideHint();
+      offerHint(event);
+    }
+    move(event);
+  });
   surface.addEventListener('pointerout', event => {
-    if (run && !run.contains(event.relatedTarget)) leave();
+    if (run && !pointer?.layer && !run.contains(event.relatedTarget)) leave();
   });
   reduced.addEventListener('change', stop);
   win.addEventListener('blur', stop);

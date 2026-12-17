@@ -2690,7 +2690,9 @@ button.w-quote-lines:hover .w-quote-body { color: inherit; }
 .w-map.canvas > .w-map-empty { pointer-events: none; user-select: none; }
 .w-map-pins { transform-origin: top left; }
 .w-map-pin { position: absolute; pointer-events: auto; box-sizing: border-box; cursor: auto; }
-.canvas-pin { display: flex; flex-direction: column; gap: 0; }
+/* A window and all its controls move through the stack as one unit.
+   A raised toolbar in a covered window must never steal a click. */
+.canvas-pin { display: flex; flex-direction: column; gap: 0; isolation: isolate; }
 .canvas-pin[inert] { pointer-events: none; }
 .canvas-pin > :first-child { min-height: 0; flex: 1 1 auto; }
 .w-map-outline {
@@ -3313,6 +3315,10 @@ button.w-quote-lines:hover .w-quote-body { color: inherit; }
 .w-magnify.tiled > .w-btn.tile {
   width: 36px; height: 36px; border: 0;
 }
+.w-magnify.tiled > .w-btn.tile:focus-visible {
+  border-radius: 25%;
+  outline-offset: 1px;
+}
 .w-magnify.tiled > .w-btn.tile.small { width: 30px; height: 30px; }
 .w-magnify.tiled > .w-btn.tile.large { width: 42px; height: 42px; }
 .w-magnify.vertical { margin-inline: 0; margin-block: calc(var(--half) * var(--lift)); }
@@ -3553,7 +3559,6 @@ button.w-quote-lines:hover .w-quote-body { color: inherit; }
    inspector still owns the full surface, including while moving a handle. */
 .w-layer:has(> [data-at] > .w-col > [data-guide-for]) {
   & > .w-layer:not([data-at]) {
-    & .w-map-pin { isolation: isolate; }
     & .w-window-frame { pointer-events: none; }
     position: absolute; inset: 0; height: 100%; width: 100%;
     pointer-events: auto; z-index: 0;

@@ -1431,6 +1431,41 @@ test('dock hover follows distance on both axes without moving its layout or swal
   await tab.evaluate('pane.dispose()');
 });
 
+test('dock focus lifts the chosen icon under a stationary pointer and hands back on motion', async t => {
+  const tab = await dockFixture(t);
+  const key = (key, code) => tab.send('Input.dispatchKeyEvent', {type:'keyDown', key, code:key, windowsVirtualKeyCode:code});
+  const move = (x, y) => tab.send('Input.dispatchMouseEvent', {type:'mouseMoved', x, y});
+  const [x,y,rest] = await tab.evaluate(`(() => {
+    window.buttons = [...document.querySelectorAll('.w-magnify button')];
+    const r = buttons[0].getBoundingClientRect();
+    window.raised = i => buttons[i].getBoundingClientRect().width > r.width * 1.5 &&
+      document.querySelector('.w-dock-label')?.textContent === buttons[i].getAttribute('aria-label');
+    return [r.x+r.width/2, r.y+r.height/2, r.width];
+  })()`);
+  await move(x,y);
+  await tab.waitFor('raised(0)');
+  await tab.evaluate('buttons[0].focus()');
+  await key('ArrowRight',39);
+  await tab.waitFor('raised(1)');
+  await key('End',35);
+  await tab.waitFor('raised(4)');
+  await move(x+1,y);
+  await tab.waitFor('raised(0)');
+  assert.equal(await tab.evaluate('document.activeElement === buttons[4]'), true);
+  await key('Tab',9);
+  await tab.waitFor('raised(5)');
+  await key('ArrowDown',40);
+  await tab.waitFor('raised(6)');
+  await tab.evaluate('document.activeElement.blur()');
+  await tab.waitFor("!document.querySelector('.w-layer[style*=dock-lift],.w-dock-label')");
+  await tab.send('Emulation.setEmulatedMedia', {features:[{name:'prefers-reduced-motion',value:'reduce'}]});
+  await tab.evaluate('buttons[0].focus()');
+  await key('ArrowRight',39);
+  await tab.waitFor("document.querySelector('.w-dock-label')?.textContent === 'App 1'");
+  assert.equal(await tab.evaluate('document.activeElement.getBoundingClientRect().width'), rest);
+  await tab.evaluate('pane.dispose()');
+});
+
 test('crowded docks keep both ends reachable when magnified on every edge', async t => {
   const css = readFileSync(new URL('../../../../ui/ui-base/src/web_components.css', import.meta.url), 'utf8');
   const tab = await fixture(t, `
@@ -1582,6 +1617,33 @@ test('a stacked split fits its parent and honors pane minima and key sizes when 
   assert.deepEqual(sizes.map(s => s.stacked), [false, true, true]);
   assert.ok(sizes.every(s => s.fits && s.balanced), JSON.stringify(sizes));
   assert.deepEqual(sizes.map(s => s.shortcut), [true, true, false]);
+});
+
+test('covered window controls stay behind the front document until their window comes forward', async t => {
+  const tab = await fixture(t);
+  const css = readFileSync(new URL('../../../../ui/ui-base/src/web_components.css', import.meta.url), 'utf8');
+  const point = await tab.evaluate(`(() => {
+    document.head.appendChild(document.createElement('style')).textContent = ${JSON.stringify(css)};
+    document.body.innerHTML = '<div class="w-map-pins">' +
+      '<div class="w-map-pin canvas-pin" style="left:220px;top:120px;width:350px;height:200px">' +
+      '<section class="w-window-frame controls-leading"><header class="w-window-bar shares-document">' +
+      '<button id="close">Close</button></header></section></div>' +
+      '<div class="w-map-pin canvas-pin" style="left:40px;top:40px;width:380px;height:240px">' +
+      '<section class="w-window-frame focused" id="note">Note</section></div></div>';
+    window.hits = [];
+    document.addEventListener('click', event => hits.push(event.target.id));
+    const r = document.querySelector('#close').getBoundingClientRect();
+    return {x:r.x+r.width/2, y:r.y+r.height/2};
+  })()`);
+  const click = async () => {
+    for (const type of ['mousePressed','mouseReleased']) {
+      await tab.send('Input.dispatchMouseEvent', {type,...point,button:'left',clickCount:1});
+    }
+  };
+  await click();
+  await tab.evaluate("document.querySelector('.w-map-pins').append(document.querySelector('.canvas-pin'))");
+  await click();
+  assert.deepEqual(await tab.evaluate('hits'), ['note','close']);
 });
 
 test('canvas gestures keep camera changes local and send logical coordinates through the shell', async t => {
