@@ -345,3 +345,44 @@ tilo_test_env::scenario! {
         assert_eq!(value(&fresh), "sent");
     }
 }
+
+tilo_test_env::scenario! {
+    fn a_deny_given_to_a_role_judges_writes_named_before_it;
+
+    phase an_editor_writes_nothing_before_a_deny_to_editors_by_picking_old_parents;
+    // The owner keeps every Editor from changing anything. An editor builds on the workspace as it
+    // was before that Deny: the write names governance in which it was allowed.
+    {
+        let (mut owner_copy, key, guest) = workspace_with(Role::Editor);
+        let (owner_key, owner) = owner();
+        let before = owner_copy.clone();
+        assert!(
+            owner_copy
+                .governance_mut()
+                .put_member_grants(
+                    &[tilo_action_policy::Grant::new(
+                        "editors-kept-out",
+                        tilo_action_policy::Grantee::role(Role::Editor),
+                        tilo_action_policy::TreePath::workspace(WORKSPACE),
+                        tilo_action_types::KindSet::UNDOABLE,
+                        tilo_action_policy::Answer::Deny,
+                        tilo_action_policy::Grantee::person(hex::encode(owner.user_public_key)),
+                    )],
+                    &owner_key,
+                    at(),
+                )
+                .unwrap()
+        );
+        // Written under the governance the editor's copy holds now, the edit is refused.
+        let now = under(edit(&before, &key, "now", 1), &heads(&owner_copy), &key);
+        refused(&mut owner_copy.clone(), &guest, now);
+        // Named before the Deny, it must be refused too.
+        let beside = edit(&before, &key, "beside", 1);
+        let taken = sent(&mut owner_copy, &guest, beside);
+        assert!(
+            taken.is_err(),
+            "an edit naming governance from before the Deny to its role was taken in"
+        );
+        assert_ne!(value(&owner_copy), "beside");
+    }
+}
