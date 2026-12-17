@@ -289,8 +289,16 @@ class AtspiClient:
             if "'click'" in self.call(path, "org.a11y.atspi.Action.GetActions", check=False)
         ]
 
-    def click(self, tree: dict[str, str], expected: str) -> None:
+    def has_bounds(self, path: str) -> bool:
+        rect = extents_reply(
+            self.call(path, "org.a11y.atspi.Component.GetExtents", SCREEN_COORDS, check=False)
+        )
+        return rect is not None and rect[2] > 0 and rect[3] > 0
+
+    def click(self, tree: dict[str, str], expected: str, *, rendered: bool = False) -> None:
         paths = self.clickable(tree, expected)
+        if rendered:
+            paths = [path for path in paths if self.has_bounds(path)]
         if not paths:
             raise CheckError(f"AT-SPI tree has no click-capable node named {expected!r}")
         path = paths[0]
@@ -1220,7 +1228,9 @@ def prepare_typing(
     while True:
         try:
             tree = client.tree(TYPING_TREE_NODE_LIMIT)
-            client.click(tree, create)
+            # The app also publishes commands with this name and no bounds.
+            # Only its rendered control opens the editor for the new document.
+            client.click(tree, create, rendered=True)
             break
         except CheckError:
             if time.monotonic() >= deadline:
