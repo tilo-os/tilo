@@ -572,6 +572,7 @@ impl StatePeer {
                 applied: self.applied_or_admitted((app, record), write, mutation),
                 in_log: true,
                 base: Some(base),
+                carried: super::authority::Carried::AsItsOp,
             },
         )
     }
@@ -616,6 +617,10 @@ impl StatePeer {
                     }
                 };
                 opened.payload = Vec::new();
+                let reading = super::authority::Reading {
+                    carried: super::authority::Carried::Whole,
+                    ..reading
+                };
                 self.decide_opened(app, record, write, (&opened, Some(&changes)), reading)
             }
             collab_types::DocumentMutation::Incremental(bytes) => {
@@ -1018,6 +1023,7 @@ const fn admitted(applied: bool, base: Option<&AutoCommit>) -> super::authority:
         applied,
         in_log: false,
         base,
+        carried: super::authority::Carried::AsItsOp,
     }
 }
 

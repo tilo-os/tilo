@@ -43,6 +43,16 @@ fn person_of(root: u8) -> String {
     )
 }
 
+/// `len` bytes that do not compress, so a record holding them stays that large once saved.
+fn padding(len: usize) -> Vec<u8> {
+    let mut padding = vec![0; len];
+    blake3::Hasher::new()
+        .update(b"padding")
+        .finalize_xof()
+        .fill(&mut padding);
+    padding
+}
+
 /// The whole chunk as the editor's device writes it: `SECRET` renamed, and padded past one op.
 fn renamed_and_padded(peer: &StatePeer, editor: &SigningKey) -> Vec<u8> {
     let mut doc = AutoCommit::load(&peer.document(APP, CHUNK).unwrap()).unwrap();
@@ -52,13 +62,7 @@ fn renamed_and_padded(peer: &StatePeer, editor: &SigningKey) -> Vec<u8> {
     let (_, nodes) = doc.get(ROOT, "nodes").unwrap().unwrap();
     let (_, node) = doc.get(&nodes, SECRET).unwrap().unwrap();
     doc.put(&node, "name", "stolen.md").unwrap();
-    // Bytes that do not compress, so the record stays past one op once saved.
-    let mut padding = vec![0; PADDING];
-    blake3::Hasher::new()
-        .update(b"padding")
-        .finalize_xof()
-        .fill(&mut padding);
-    doc.put(ROOT, "padding", padding).unwrap();
+    doc.put(ROOT, "padding", padding(PADDING)).unwrap();
     let invoker = tilo_actions::ActionInvoker::person(person_of(110));
     let message = ActionContext::for_resource(CHUNK, collab_types::FILES_TREE_KIND, "Files")
         .with_app(APP, "Files")
@@ -69,7 +73,7 @@ fn renamed_and_padded(peer: &StatePeer, editor: &SigningKey) -> Vec<u8> {
     doc.save()
 }
 
-/// The editor's sealed write of the whole record `document`, and the record it carries.
+/// The editor's sealed write of the whole chunk `document`, and the record it carries.
 fn sealed_whole(
     peer: &StatePeer,
     keys: &key_group::ContentKeys,
@@ -77,8 +81,19 @@ fn sealed_whole(
     document: Vec<u8>,
     now: SystemTime,
 ) -> (SignedOp, DocumentMutation) {
-    let artifact = collab_types::document_artifact_id(APP, WORKSPACE, CHUNK);
-    let attestation = collab_types::document_attestation_id(APP, WORKSPACE, CHUNK);
+    sealed_whole_of(peer, keys, (editor, CHUNK), document, now)
+}
+
+/// `signer`'s sealed write of the whole record `record`, `document`, and the record it carries.
+fn sealed_whole_of(
+    peer: &StatePeer,
+    keys: &key_group::ContentKeys,
+    (editor, record): (&SigningKey, &str),
+    document: Vec<u8>,
+    now: SystemTime,
+) -> (SignedOp, DocumentMutation) {
+    let artifact = collab_types::document_artifact_id(APP, WORKSPACE, record);
+    let attestation = collab_types::document_attestation_id(APP, WORKSPACE, record);
     // Past one op the record travels as segments; the write decided is the record they carry.
     let mutation = DocumentMutation::Snapshot(document);
     let plaintext = mutation.encode_frames().unwrap().remove(0);
@@ -87,7 +102,7 @@ fn sealed_whole(
         .unwrap();
     let floors = peer.core.documents[&Route {
         app: APP.into(),
-        record: CHUNK.into(),
+        record: record.into(),
     }]
         .channel
         .last_seq_per_author
@@ -318,4 +333,85 @@ fn a_branchs_import_reads_whole_where_it_is_opened() {
         .expect("the branch's content is re-addressed");
     let (after, _) = read.get(&aliases, source.before.as_str()).unwrap().unwrap();
     assert_eq!(after, automerge::Value::from(source.after.as_str()));
+}
+
+/// The tree's record as a member writes it whole: one change, stamped as the framework's
+/// migration, answering the source's content hash with content of the member's own.
+fn readdressed_by_a_member() -> Vec<u8> {
+    let source = SourceHash::new();
+    let mut doc = AutoCommit::new();
+    let aliases = doc
+        .put_object(
+            ROOT,
+            collab_types::receipt::FILES_TREE_ALIASES,
+            automerge::ObjType::Map,
+        )
+        .unwrap();
+    doc.put(&aliases, source.before.as_str(), "cc".repeat(32))
+        .unwrap();
+    doc.commit_with(
+        automerge::transaction::CommitOptions::default()
+            .with_message(tilo_actions::FrameworkChange::Migrate.change_message()),
+    );
+    doc.save()
+}
+
+/// A member's sealed whole record, the first write with content in a branch's founded tree,
+/// re-addresses nothing: the device that opens it leaves it out.
+#[test]
+fn a_members_sealed_whole_record_readdresses_nothing() {
+    let f = fixture_with(APP, &[(TREE, AutoCommit::new().save())]);
+    let keys = f.keys();
+    let mut device = f.replica.clone();
+    let message = sealed_import(&device, &keys, &f.editor, &readdressed_by_a_member(), f.now);
+    device
+        .receive_from_report(crate::fixture::origin(&f.editor), message, f.now)
+        .unwrap();
+    let opened = device
+        .publication()
+        .opened_document(APP, TREE, &mut |op: &SignedOp| {
+            super::sealed_compaction_tests::open(&keys, op)
+        })
+        .unwrap()
+        .expect("the device keeps the branch's tree");
+    let read = AutoCommit::load(&opened.document).unwrap();
+    assert!(
+        read.get(ROOT, collab_types::receipt::FILES_TREE_ALIASES)
+            .unwrap()
+            .is_none(),
+        "a member's sealed whole record re-addressed content"
+    );
+    assert_eq!(
+        opened.unmerged.len(),
+        1,
+        "the member's write was not left out"
+    );
+}
+
+/// A branch's import is never refused for its size: the owner's import, sealed whole and far past
+/// one op, is decided by its changes and taken in where it is opened.
+#[test]
+fn a_branchs_import_far_past_one_op_is_taken_in() {
+    let f = fixture_with(APP, &[(TREE, AutoCommit::new().save())]);
+    let keys = f.keys();
+    let device = f.replica.clone();
+    let mut record = AutoCommit::load(&branch_tree_bytes()).unwrap();
+    record
+        .put(ROOT, "padding", padding(16 * 1024 * 1024))
+        .unwrap();
+    record.commit_with(
+        automerge::transaction::CommitOptions::default()
+            .with_message(tilo_actions::FrameworkChange::Migrate.change_message()),
+    );
+    let (op, mutation) = sealed_whole_of(&device, &keys, (&f.owner, TREE), record.save(), f.now);
+    let taken = device.check_write_in_log((APP, TREE), &op, &mutation, &AutoCommit::new());
+    assert!(
+        taken.is_ok(),
+        "the owner's import past one op was refused: {}",
+        match &taken {
+            Ok(()) => String::new(),
+            Err(OpenedRefusal::Refused(refusal)) => format!("{refusal:?}"),
+            Err(OpenedRefusal::CannotDecide(reason)) => format!("undecidable: {reason}"),
+        }
+    );
 }

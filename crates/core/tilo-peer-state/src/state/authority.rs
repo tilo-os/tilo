@@ -29,6 +29,18 @@ pub(super) struct Reading<'base> {
     /// This device holds such a record sealed, so the copy it keeps names none of what the
     /// write changes. `None` decides a write over that copy, as a write in the clear is.
     pub base: Option<&'base AutoCommit>,
+    /// What the write is, where no op carries it as itself.
+    pub carried: Carried,
+}
+
+/// What a write is, as the op that carries it says or not.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Carried {
+    /// What its op carries says.
+    AsItsOp,
+    /// A record sent whole, though no op carries it: one past what an op holds was sent as
+    /// segments, and is decided by the changes of the record they make.
+    Whole,
 }
 
 /// What a refused change made by a key adds: the workspace holds no grant
@@ -1723,6 +1735,7 @@ impl StatePeer {
                 applied: false,
                 in_log: false,
                 base: None,
+                carried: Carried::AsItsOp,
             },
         )
     }
@@ -2020,23 +2033,35 @@ impl StatePeer {
         let imported = self
             .governance()
             .imported_invoker(source, app_id, record, envelope.seq);
-        // A record sent whole by a device that administers the workspace's history is that
-        // checkpoint of the record — the owner's write of it as it stands — and is decided as
-        // itself, never change by change at the grants of the moment. The owner is kept from
-        // nothing; an administrator may be kept from a file, and their record is then read as
-        // its changes like any member's, or it would carry that file in.
-        let checkpoint = envelope.encryption.is_none()
-            && matches!(
-                collab_types::DocumentMutation::decode(&envelope.payload),
+        // A device that administers the workspace's history checkpoints its records: the owner,
+        // who is kept from nothing, or an administrator the policy keeps from no file, whose
+        // record would otherwise carry that file in.
+        let checkpoints = member.acting.person_id().is_some_and(|person| {
+            person == hex::encode(self.core.owner)
+                || self.core.workspace_doc.as_ref().is_some_and(|doc| {
+                    let policy = doc.workspace_policy(&self.core.workspace);
+                    policy.is_administrator(person) && !self.kept_from_a_file(policy, &allows)
+                })
+        });
+        let sent_whole = reading.carried == Carried::Whole
+            || matches!(
+                collab_types::DocumentMutation::decode(&changes.payload),
                 Ok(collab_types::DocumentMutation::Snapshot(_))
-            )
-            && member.acting.person_id().is_some_and(|person| {
-                person == hex::encode(self.core.owner)
-                    || self.core.workspace_doc.as_ref().is_some_and(|doc| {
-                        let policy = doc.workspace_policy(&self.core.workspace);
-                        policy.is_administrator(person) && !self.kept_from_a_file(policy, &allows)
-                    })
-            });
+            );
+        // Such a device's record sent whole in the clear is that checkpoint of the record, the
+        // owner's write of it as it stands, and is decided as itself, never change by change at
+        // the grants of the moment. Sealed, it is read as its changes. Either way only its
+        // sender, or the import the governance names, re-addresses content: a stamp saying so is
+        // the writer's word.
+        let sent = if !sent_whole {
+            collab_admission::Whole::Pieces
+        } else if checkpoints && envelope.encryption.is_none() {
+            collab_admission::Whole::Checkpoint
+        } else {
+            collab_admission::Whole::Read {
+                readdresses: checkpoints || imported.is_some(),
+            }
+        };
         // A change a holder hands on from its store was admitted when it was made: one that
         // names no kind of the records it writes keeps the verdict it got then.
         let decide = if reading.retained {
@@ -2065,7 +2090,7 @@ impl StatePeer {
                 // A framework change that names no one is its signer's: the device's person, or
                 // the agent its key is certified for.
                 (imported.as_ref(), Some(&member.acting)),
-                checkpoint,
+                sent,
             )
         };
         let decided = decide_under(&self.surfaces, held);

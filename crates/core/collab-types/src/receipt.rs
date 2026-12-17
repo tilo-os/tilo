@@ -838,7 +838,7 @@ pub fn tree_writes(
     record: &str,
     held: Option<&automerge::Automerge>,
     changes: &[automerge::Change],
-    whole: bool,
+    readdresses: bool,
 ) -> Option<BTreeMap<[u8; 32], TreeWrite>> {
     is_tree_record(record).then(|| {
         use automerge::ReadDoc as _;
@@ -857,7 +857,7 @@ pub fn tree_writes(
             write_makes(&change, &mut made);
             writes.insert(
                 taken.hash().0,
-                tree_write(held, &made, taken, &change, whole),
+                tree_write(held, &made, taken, &change, readdresses),
             );
         }
         writes
@@ -893,7 +893,7 @@ fn tree_write(
     >,
     taken: &automerge::Change,
     change: &automerge::legacy::Change,
-    whole: bool,
+    readdresses: bool,
 ) -> TreeWrite {
     use automerge::legacy::Key;
     let mut write = TreeWrite::default();
@@ -904,7 +904,7 @@ fn tree_write(
                 Key::Map(key) if key == FILES_TREE_NODES => write.anywhere(held),
                 Key::Map(key) if key == FILES_TREE_CHUNKS => write.listing(held),
                 Key::Map(key) if key == FILES_TREE_ALIASES => {
-                    write.aliases(held, None, None, whole);
+                    write.aliases(held, None, None, readdresses);
                 }
                 _ => write.tree = true,
             },
@@ -920,7 +920,7 @@ fn tree_write(
             // An entry of the list of chunks, or of the re-addressed hashes.
             Some([key]) if key.as_str() == FILES_TREE_CHUNKS => write.chunk(&op.action),
             Some([key]) if key.as_str() == FILES_TREE_ALIASES => {
-                write.aliases(held, Some(taken), Some(&op.key), whole);
+                write.aliases(held, Some(taken), Some(&op.key), readdresses);
             }
             // The tree's own structure, and a write this receiver cannot place.
             Some(_) => write.tree = true,
@@ -984,13 +984,15 @@ impl TreeWrite {
     }
 
     /// Note a write of the aliases, as the map itself or as one of its entries: refused once the
-    /// record has anything, and refused for a change that does not name a branch's import.
+    /// record has anything, for a change that does not name a branch's import, and unless the
+    /// write `readdresses`: a whole record from one who checkpoints the tree, or the import the
+    /// governance names.
     fn aliases(
         &mut self,
         held: Option<&automerge::Automerge>,
         change: Option<&automerge::Change>,
         key: Option<&automerge::legacy::Key>,
-        whole: bool,
+        readdresses: bool,
     ) {
         // A record's aliases answer older content hashes, and the nodes that show them live in
         // the tree's chunks, never in the record that writes one: nothing here can be decided at
@@ -1002,8 +1004,9 @@ impl TreeWrite {
         let entry = key.is_none_or(|key| matches!(key, automerge::legacy::Key::Map(_)));
         let import = change.is_none_or(is_migration);
         // A route held empty is no founding of a whole record: an alias arriving in one change
-        // of a record sent in pieces is refused, whatever the route's heads say.
-        if kept || !entry || !import || !whole {
+        // of a record sent in pieces is refused, whatever the route's heads say, and so is one a
+        // member sends whole: the stamp is the writer's word, the sender's standing is not.
+        if kept || !entry || !import || !readdresses {
             self.refuse = true;
         } else {
             self.tree = true;

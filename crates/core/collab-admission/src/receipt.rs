@@ -14,6 +14,43 @@ use tilo_action_policy::TreePath;
 use tilo_action_types::ActionKind;
 use tilo_member_types::Acting;
 
+/// How a write that carries a record whole is read: the record's shape, and who sent it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Whole {
+    /// Changes, or a piece of a record: no record sent whole.
+    Pieces,
+    /// A record sent whole, read as the changes it carries. `readdresses` when its sender may
+    /// write what a branch's import writes, answering older content hashes with others: one who
+    /// checkpoints the record, or the import the workspace's governance names. Anyone else's
+    /// whole record is a write like any other and re-addresses nothing.
+    Read { readdresses: bool },
+    /// The record as it stands, from a device that checkpoints it: taken as itself.
+    Checkpoint,
+}
+
+impl Whole {
+    /// What `op` carries as its payload says, a whole record read as its changes whose sender
+    /// may re-address content when `readdresses`.
+    #[must_use]
+    pub fn of(op: &SignedOp, readdresses: bool) -> Self {
+        if whole(op) {
+            Self::Read { readdresses }
+        } else {
+            Self::Pieces
+        }
+    }
+
+    /// Whether the record is read as the changes it carries, not taken as itself.
+    const fn read(self) -> bool {
+        !matches!(self, Self::Checkpoint)
+    }
+
+    /// Whether the changes it carries may re-address content.
+    const fn readdresses(self) -> bool {
+        matches!(self, Self::Read { readdresses: true })
+    }
+}
+
 /// Decide a received op on `record`: a compaction as a write of the record
 /// (or the workspace's `compact` governance action), a redaction as the workspace's
 /// governance action, a change by its claims ([`check_claims`]) against the
@@ -38,7 +75,7 @@ pub fn decide_op(
         surfaces,
         allows,
         (None, None),
-        false,
+        Whole::of(op, true),
     )
 }
 
@@ -159,13 +196,14 @@ pub fn decide_opened(
         surfaces,
         allows,
         (imported, signer),
-        false,
+        Whole::of(op, true),
     )
 }
 
-/// [`decide_opened`] with `checkpoint` telling whether `op` is the record sent whole by a device
-/// that administers the workspace's history: that write is the record as it stands, and what it
-/// holds is not decided again change by change at the grants of the moment.
+/// [`decide_opened`] with `sent` telling how a record sent whole is read: the record as it stands,
+/// from a device that checkpoints it, is not decided again change by change at the grants of the
+/// moment, and only one who checkpoints it, or the import the governance names, re-addresses
+/// content.
 ///
 /// # Errors
 /// As [`decide_opened`].
@@ -181,7 +219,7 @@ pub fn decide_opened_checked(
     surfaces: &Surfaces,
     allows: &Allows<'_>,
     (imported, signer): (Option<&Acting>, Option<&Acting>),
-    checkpoint: bool,
+    sent: Whole,
 ) -> Result<Receipt, ReceiptRefusal> {
     decide_op_settled(
         (op, opened),
@@ -190,7 +228,7 @@ pub fn decide_opened_checked(
         holding,
         surfaces,
         allows,
-        (false, imported, signer, checkpoint),
+        (false, imported, signer, sent),
     )
 }
 
@@ -213,7 +251,7 @@ pub fn decide_op_replayed(
     surfaces: &Surfaces,
     allows: &Allows<'_>,
     (imported, signer): (Option<&Acting>, Option<&Acting>),
-    checkpoint: bool,
+    sent: Whole,
 ) -> Result<Receipt, ReceiptRefusal> {
     decide_op_settled(
         (op, opened),
@@ -222,7 +260,7 @@ pub fn decide_op_replayed(
         holding,
         surfaces,
         allows,
-        (true, imported, signer, checkpoint),
+        (true, imported, signer, sent),
     )
 }
 
@@ -279,7 +317,7 @@ fn decide_op_settled(
     holding: Option<&automerge::Automerge>,
     surfaces: &Surfaces,
     allows: &Allows<'_>,
-    (replay, imported, signer, checkpoint): (bool, Option<&Acting>, Option<&Acting>, bool),
+    (replay, imported, signer, sent): (bool, Option<&Acting>, Option<&Acting>, Whole),
 ) -> Result<Receipt, ReceiptRefusal> {
     use tilo_action_policy::roles;
     // A migration is the framework's change, never a history move its app claims: bytes that read
@@ -313,7 +351,7 @@ fn decide_op_settled(
             holding,
             surfaces,
             allows,
-            (replay, imported, signer, checkpoint),
+            (replay, imported, signer, sent),
         ),
     }
 }
@@ -333,7 +371,7 @@ fn decide_change_op(
     holding: Option<&automerge::Automerge>,
     surfaces: &Surfaces,
     allows: &Allows<'_>,
-    (replay, imported, signer, checkpoint): (bool, Option<&Acting>, Option<&Acting>, bool),
+    (replay, imported, signer, sent): (bool, Option<&Acting>, Option<&Acting>, Whole),
 ) -> Result<Receipt, ReceiptRefusal> {
     // An op of an app that publishes no surface (and of a record that
     // names none) is decided as an edit of the record; one naming a
@@ -344,13 +382,13 @@ fn decide_change_op(
     else {
         return decide_as_document_edit(
             (
-                opened_changes(op, opened, whole_read(document) && !checkpoint)?.as_deref(),
+                opened_changes(op, opened, whole_read(document) && sent.read())?.as_deref(),
                 &op.claims,
             ),
             (document, holding),
             allows,
             (imported, signer),
-            whole(op) && !checkpoint,
+            sent.readdresses(),
         );
     };
     // A change of a store's content document that names no kind is of the one resource the
@@ -359,7 +397,7 @@ fn decide_change_op(
     let kind = kind.or(content);
     let surface_for =
         |kind: Option<&str>| source.surface(document, kind.or(content), op.surface.as_ref());
-    let Some(changes) = opened_changes(op, opened, whole_read(document) && !checkpoint)? else {
+    let Some(changes) = opened_changes(op, opened, whole_read(document) && sent.read())? else {
         // A sealed op: the server decides the claims its envelope carries, each as who it names
         // ([`sealed_invoker`]); devices check the changes once they open them.
         let mut claims = op.claims.clone();
@@ -381,7 +419,7 @@ fn decide_change_op(
         holding,
         &surface_for,
         allows,
-        (replay, imported, signer, checkpoint),
+        (replay, imported, signer, sent),
     )
 }
 
@@ -400,7 +438,7 @@ fn decide_cleartext_changes(
     holding: Option<&automerge::Automerge>,
     surface_for: &SurfaceFor<'_>,
     allows: &Allows<'_>,
-    (replay, imported, signer, checkpoint): (bool, Option<&Acting>, Option<&Acting>, bool),
+    (replay, imported, signer, sent): (bool, Option<&Acting>, Option<&Acting>, Whole),
 ) -> Result<Receipt, ReceiptRefusal> {
     // The units each change writes, read from the record as this
     // receiver holds it.
@@ -421,12 +459,8 @@ fn decide_cleartext_changes(
     let written = held.and_then(|held| collab_types::units::units_by_change(held, changes));
     // The nodes each change writes in a record of the workspace's files tree, as this receiver
     // holds it: a change of the tree is decided by what it writes, not by the file it names.
-    let tree = collab_types::receipt::tree_writes(
-        document.document,
-        holding,
-        changes,
-        whole(op) && !checkpoint,
-    );
+    let tree =
+        collab_types::receipt::tree_writes(document.document, holding, changes, sent.readdresses());
     let mut claims = cleartext_claims(changes, written.as_ref(), (imported, signer))?;
     collab_types::claim::name_record_kinds(&mut claims, &kinds);
     // A change whose earlier changes are not here yet waits, never refused.
@@ -659,7 +693,7 @@ fn decide_as_document_edit(
     (document, holding): (&WrittenDocument<'_>, Option<&automerge::Automerge>),
     allows: &Allows<'_>,
     (imported, signer): (Option<&Acting>, Option<&Acting>),
-    whole: bool,
+    readdresses: bool,
 ) -> Result<Receipt, ReceiptRefusal> {
     // Each change is decided as who made it ([`crate::claim::maker_of`]) at the record of the
     // tree it was made through ([`invoker_app`]), or a store's change at the verb it was written
@@ -673,7 +707,7 @@ fn decide_as_document_edit(
     // it: a change of the tree is decided at the nodes it writes, never at the file it names.
     // A write this receiver cannot read names its file, and is decided as the claim says.
     let tree = changes.and_then(|changes| {
-        collab_types::receipt::tree_writes(document.document, holding, changes, whole)
+        collab_types::receipt::tree_writes(document.document, holding, changes, readdresses)
     });
     let mut invokers: Vec<(Option<Acting>, TreePath)> = Vec::new();
     match changes {

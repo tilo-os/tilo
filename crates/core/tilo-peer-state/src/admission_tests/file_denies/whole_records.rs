@@ -245,3 +245,38 @@ tilo_test_env::scenario! {
         assert_eq!(name_of(&peer, SECRET).as_deref(), Some("\"kept.md\""));
     }
 }
+
+tilo_test_env::scenario! {
+    fn a_member_cannot_readdress_content_with_a_whole_record;
+
+    phase a_members_whole_record_after_an_empty_genesis_writes_no_alias;
+    {
+        // The member founds the tree's own record empty on a device that keeps none of it, then
+        // sends it whole with one change stamped as the framework's migration, pointing the kept
+        // file's content at their own. Only a branch's import re-addresses content, and only one
+        // who checkpoints the tree imports it.
+        let (mut receiver, key, cert, now) = a_peer_keeping_no_chunk();
+        let record = tree_record();
+        let genesis = empty_genesis(&record, (&key, &cert), now);
+        take(&mut receiver, sent(&record, genesis), now)
+            .expect("the empty genesis of the tree's record is taken in");
+        let forged = forged_whole(
+            &record,
+            (&key, &cert),
+            |_| tilo_actions::FrameworkChange::Migrate.change_message(),
+            |doc| {
+                let aliases = doc
+                    .put_object(ROOT, "file_version_aliases", ObjType::Map)
+                    .unwrap();
+                doc.put(&aliases, "aa".repeat(32).as_str(), "bb".repeat(32))
+                    .unwrap();
+            },
+            now,
+        );
+        refused_at_the_tree(sent(&record, forged), &mut receiver, now);
+        assert!(
+            aliases_of(&receiver, &record).is_empty(),
+            "the member's whole record re-addressed content"
+        );
+    }
+}
