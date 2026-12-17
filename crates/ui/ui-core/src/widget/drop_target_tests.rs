@@ -339,3 +339,58 @@ fn a_target_holds_its_content_unless_it_asks_to_fill_the_room() {
         "a gap between windows asks to fill the room"
     );
 }
+
+#[test]
+fn leaving_a_target_releases_the_drop_immediately_and_fades_the_slot() {
+    use tilo_process_services::time::testing::with_monotonic_time;
+    let queue = tilo_ui_base::Intents::<Fired>::default();
+    let mut laid = Laid::of(target(&queue));
+    let theme = Theme::dark().with_reduce_motion(false);
+    let start = tilo_process_services::time::now();
+    let paint = |laid: &mut Laid| {
+        let tags = crate::test_support::draw_tags(laid.0.widget.as_mut(), &theme);
+        laid.0.widget.mark_drawn();
+        tags
+    };
+    let rest = paint(&mut laid);
+    with_monotonic_time(start, || {
+        tilo_ui_base::motion::note_source(MotionSource::Pointer);
+        carried();
+        laid.update();
+        paint(&mut laid);
+    });
+    with_monotonic_time(start + Duration::from_secs(1), || {
+        paint(&mut laid);
+        assert!(laid.target().drawn_slot().is_some());
+        tilo_ui_base::motion::note_source(MotionSource::Pointer);
+        drag_bus::end(None);
+        laid.update();
+        assert!(laid.deadline().is_none());
+        assert!(paint(&mut laid) > rest);
+        assert!(laid.0.widget.needs_animation_frame());
+    });
+    with_monotonic_time(start + Duration::from_secs(2), || {
+        assert!(laid.0.widget.needs_redraw());
+        assert_eq!(paint(&mut laid), rest);
+        assert!(!laid.0.widget.needs_animation_frame());
+        assert!(!laid.0.widget.needs_redraw());
+    });
+}
+
+/// A different view under an edge lane can still receive its own drag.
+#[test]
+fn an_edge_guide_leaves_unrelated_drops_for_the_view_under_it() {
+    let queue = tilo_ui_base::Intents::<Fired>::default();
+    let mut edge = target(&queue);
+    edge.guide_for = vec!["dock".to_owned()];
+    let mut laid = Laid::of(edge);
+    laid.update();
+    let rest = laid.drawn_tags();
+    carried();
+    laid.update();
+    assert_eq!(laid.drawn_tags(), rest);
+    assert!(laid.deadline().is_none());
+    assert!(drag_bus::let_go_here());
+    laid.update();
+    assert!(drag_bus::take("underneath", laid.target().extent()).is_some());
+}

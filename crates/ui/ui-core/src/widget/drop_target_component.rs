@@ -43,6 +43,13 @@ pub struct DropTargetProps {
     /// Fill the height of the room it is given rather than standing as tall as what it holds: a
     /// gap between windows, so a tab carried into it at any height lands.
     pub fill_height: bool,
+    /// For an edge lane, the addresses of the resources it can receive. A matching
+    /// drag reveals a guide before it enters the lane. Empty keeps a regular target.
+    #[component(data)]
+    pub guide_for: Vec<String>,
+    /// Anchor the guide to the bottom or right rim of the lane. By default
+    /// it opens inward from the top or left rim.
+    pub guide_end: bool,
 }
 
 impl Described for DropTarget {
@@ -55,6 +62,8 @@ impl Described for DropTarget {
             drop_files,
             hover,
             fill_height,
+            guide_for,
+            guide_end,
         } = props;
         let empty = || {
             Box::new(tilo_ui_base::widget::Spacer::token(
@@ -62,11 +71,13 @@ impl Described for DropTarget {
             )) as Element
         };
         let child = content.unwrap_or_else(empty);
-        let target = if fill_height {
+        let mut target = if fill_height {
             Self::filling(key, child, drop)
         } else {
             Self::new(key, child, drop)
         };
+        target.guide_for = guide_for;
+        target.guide_end = guide_end;
         target.with_files(drop_files).with_spring(hover)
     }
 
@@ -77,11 +88,15 @@ impl Described for DropTarget {
             drop_files,
             hover,
             fill_height,
+            guide_for,
+            guide_end,
         } = props;
         // How tall the target stands is how it is built, not something it changes in place.
         if fill_height != self.fills_height() {
             return false;
         }
+        self.guide_for = guide_for;
+        self.guide_end = guide_end;
         self.set_content(content, drop, drop_files);
         self.set_spring(hover);
         true

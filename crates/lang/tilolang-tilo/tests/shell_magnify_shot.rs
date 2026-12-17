@@ -816,29 +816,94 @@ fn compact_desktop_edits_the_live_dock_and_keeps_its_edge_after_preview() {
     );
 }
 
+fn editor_grip(widget: &dyn tilo_ui_base::Widget, bottom: bool) -> Option<Point> {
+    let rect = widget.get_rect();
+    let edge = if bottom {
+        rect.y0 > 700.0
+    } else {
+        rect.y1 < 80.0
+    };
+    if widget.name() == "DragSource" && edge && !rect.is_zero_area() {
+        return Some(rect.center());
+    }
+    let mut found = None;
+    widget.for_each_child(&mut |child| {
+        if found.is_none() {
+            found = editor_grip(child, bottom);
+        }
+    });
+    found
+}
+
+/// The inspector is on the right. A destination must be visible even over
+/// the inspector, and Escape must clear it without moving the selected dock.
+#[test]
+fn dragging_a_handle_reveals_only_the_edges_it_can_take() {
+    for (name, theme) in [
+        ("light", tilo_ui_base::Theme::light()),
+        ("dark", tilo_ui_base::Theme::dark()),
+    ] {
+        let mut shell = StagedWindow::staged("editing the desktop", (1280, 800), theme);
+        settle(&mut shell);
+        let rest = shell.harness.render_rgba();
+        let changes = |pixels: &[u8], x: usize, y: usize| {
+            (y - 32..y + 32)
+                .flat_map(|row| (x - 32..x + 32).map(move |col| (row * 1280 + col) * 4))
+                .filter(|&i| (0..3).any(|c| rest[i + c].abs_diff(pixels[i + c]) > 40))
+                .count()
+        };
+        let out = captures();
+        std::fs::create_dir_all(&out).expect("captures");
+        for bottom in [false, true] {
+            let grip = editor_grip(shell.harness.root_widget(), bottom).expect("handle");
+            shell.harness.press_and_hold_at(grip.x, grip.y);
+            shell.harness.hover_at(640., 400.);
+            settle(&mut shell);
+            let guides = shell.harness.render_rgba();
+            let element = if bottom { "dock" } else { "bar" };
+            shell
+                .harness
+                .render_png(&out.join(format!("editor-{element}-guides-{name}.png")));
+            for (x, y, expected) in [
+                (640, 32, bottom),
+                (32, 400, bottom),
+                (1248, 400, bottom),
+                (640, 768, !bottom),
+            ] {
+                let count = changes(&guides, x, y);
+                assert_eq!(
+                    count > 120,
+                    expected,
+                    "{element} at {x},{y}: {count} pixels"
+                );
+            }
+            shell.harness.key("Escape");
+            shell.harness.release_here();
+            settle(&mut shell);
+            let cancelled = shell.harness.render_rgba();
+            assert!(changes(&cancelled, 1248, 400) < 120);
+            assert!(editor_grip(shell.harness.root_widget(), true).is_some());
+        }
+    }
+}
+
 #[test]
 fn dragging_the_dock_to_the_screen_boundary_moves_its_live_tiles() {
-    fn bottom_grip(widget: &dyn tilo_ui_base::Widget) -> Option<Point> {
-        let rect = widget.get_rect();
-        if widget.name() == "DragSource" && rect.y0 > 700.0 {
-            return Some(rect.center());
-        }
-        let mut found = None;
-        widget.for_each_child(&mut |child| {
-            if found.is_none() {
-                found = bottom_grip(child);
-            }
-        });
-        found
-    }
     let mut shell = StagedWindow::staged(
         "editing the desktop",
         (1280, 800),
         tilo_ui_base::Theme::light(),
     );
     settle(&mut shell);
-    let grip = bottom_grip(shell.harness.root_widget()).expect("dock drag handle");
-    shell.harness.drag_at((grip.x, grip.y), (1279.0, 400.0));
+    let grip = editor_grip(shell.harness.root_widget(), true).expect("dock drag handle");
+    shell.harness.press_and_hold_at(grip.x, grip.y);
+    shell.harness.hover_at(640., 400.);
+    shell.harness.hover_at(1279., 400.);
+    settle(&mut shell);
+    let out = captures();
+    std::fs::create_dir_all(&out).expect("captures");
+    shell.harness.render_png(&out.join("editor-right-open.png"));
+    shell.harness.release_here();
     shell.exchange();
     settle(&mut shell);
     shell.exchange();

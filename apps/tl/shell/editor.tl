@@ -71,7 +71,7 @@ action dock_drop(s: Shell, held: host.Resource, edge: Edge) (label: "Move to edg
     } else if s.docks.any(d -> d.id() == held.id()) { move_chrome(s, held.id(), edge) }
 }
 
-/// Handles replace the actual launch targets during editing.
+/// Press a handle to select the element or drag it directly to another edge.
 view editor_handle(s: Shell, element: Text, address: Text, title: Text) {
     ui.DragSource(address, title: title) {
         on activate: edit_desktop(s, element)
@@ -85,18 +85,30 @@ view editor_handle(s: Shell, element: Text, address: Text, title: Text) {
 }
 
 view edge_target(s: Shell, edge: Edge, span: Float) {
-    // Give the lane a definite height even when its content is empty.
-    // Only the animated drop highlight paints over the workspace.
+    // A handle can be picked up without selecting it in the inspector first.
+    // Guide the actual resource being carried, including swaps between docks.
     let side = edge == .left or edge == .right
-    stack(min: if side { 84dp } else { span * 1dp }, height: if side { span * 1dp } else { 84dp }) {
-        ui.DropTarget(fill_height: true) {
-            on drop(held: host.Resource): dock_drop(s, held, edge)
-            ui.Drawing(
-                [],
-                meaning: .decoration,
-                width: .some(if side { 84.0 } else { span }),
-                height: .some(if side { span } else { 84.0 }),
-            )
+    let main = if edge != s.dock_edge { [s.id()] } else { [] }
+    let bar = if not side and edge != s.bar_edge { [viewing.id()] } else { [] }
+    let sources = main + bar + s.docks.filter(d -> d.edge != edge).map(d -> d.id())
+    if not sources.is_empty() {
+        stack(
+            min: if side { 84dp } else { span * 1dp },
+            height: if side { span * 1dp } else { 84dp },
+        ) {
+            ui.DropTarget(
+                fill_height: true,
+                guide_for: sources,
+                guide_end: edge == .bottom or edge == .right,
+            ) {
+                on drop(held: host.Resource): dock_drop(s, held, edge)
+                ui.Drawing(
+                    [],
+                    meaning: .decoration,
+                    width: .some(if side { 84.0 } else { span }),
+                    height: .some(if side { span } else { 84.0 }),
+                )
+            }
         }
     }
 }
@@ -269,34 +281,6 @@ view desktop_editor(s: Shell, compact: Bool, room: Float, height_px: Float) {
     let viewport = (height_px - if compact { 356.0 } else { 350.0 }).max(100.0).min(480.0)
     let selected = s.docks.find(d -> d.id() == s.editing)
     let current = if s.editing == "bar" { s.bar_edge } else { selected?.edge ?? s.dock_edge }
-    // Leave the corners unambiguous. The lanes meet the actual edge so
-    // a pointer pushed to the screen boundary can release there.
-    if not compact and s.editing != "windows" {
-        let across = (room - 168.0).max(48.0)
-        let along = (height_px - 168.0).max(48.0)
-        if current != .top {
-            stack(at: .top) {
-                edge_target(s, .top, across)
-            }
-        }
-        if current != .bottom {
-            stack(at: .bottom) {
-                edge_target(s, .bottom, across)
-            }
-        }
-        if s.editing != "bar" {
-            if current != .left {
-                stack(at: .leading) {
-                    edge_target(s, .left, along)
-                }
-            }
-            if current != .right {
-                stack(at: .trailing) {
-                    edge_target(s, .right, along)
-                }
-            }
-        }
-    }
     // At phone widths, favour a clear view of the selected edge. A
     // centred inspector can cover half of a side dock on these screens.
     let leading = current == .left or current != .right and s.docks.any(d -> d.edge == .left)
@@ -317,6 +301,24 @@ view desktop_editor(s: Shell, compact: Bool, room: Float, height_px: Float) {
     } else {
         stack(at: .trailing, padding: .related) {
             edit_panel(s, compact, viewport, width)
+        }
+    }
+    // Paint the guides above the inspector, including on its own edge.
+    // Leave the corners unambiguous, and accept a release at the boundary.
+    if not compact {
+        let across = (room - 168.0).max(48.0)
+        let along = (height_px - 168.0).max(48.0)
+        stack(at: .top) {
+            edge_target(s, .top, across)
+        }
+        stack(at: .bottom) {
+            edge_target(s, .bottom, across)
+        }
+        stack(at: .leading) {
+            edge_target(s, .left, along)
+        }
+        stack(at: .trailing) {
+            edge_target(s, .right, along)
         }
     }
 }

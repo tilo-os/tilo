@@ -1123,6 +1123,19 @@
           "name": "fill_height",
           "doc": "Fill the height of the room it is given rather than standing as tall as what it holds: a gap between windows, so a tab carried into it at any height lands.",
           "type": "bool"
+        },
+        {
+          "name": "guide_for",
+          "doc": "For an edge lane, the addresses of the resources it can receive. A matching drag reveals a guide before it enters the lane. Empty keeps a regular target.",
+          "type": {
+            "list": "text"
+          },
+          "data": true
+        },
+        {
+          "name": "guide_end",
+          "doc": "Anchor the guide to the bottom or right rim of the lane. By default it opens inward from the top or left rim.",
+          "type": "bool"
         }
       ],
       "parts": [

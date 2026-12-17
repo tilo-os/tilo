@@ -114,6 +114,13 @@ pub struct DropTarget {
     slot: MotionValue<f64>,
     /// Whether a drag was over the target when its motion was last set.
     over_now_drawn: bool,
+    guide_for: Vec<String>,
+    guide_end: bool,
+    guiding: bool,
+    /// Keep the last insertion still while its ink fades away.
+    last_over: Point,
+    /// A spring can finish between frames. Repaint its endpoint once.
+    painted: (u64, u64),
     /// The slot the last draw painted, while one was: the box a drop of this drag would land
     /// in, at the target's trailing end.
     #[cfg(test)]
@@ -161,6 +168,11 @@ impl DropTarget {
             reveal: MotionValue::new(0.0),
             slot: MotionValue::new(0.0),
             over_now_drawn: false,
+            guide_for: Vec::new(),
+            guide_end: false,
+            guiding: false,
+            last_over: Point::ZERO,
+            painted: (0, 0),
             #[cfg(test)]
             slot_drawn: None,
             #[cfg(test)]
@@ -356,6 +368,11 @@ impl DropTarget {
     /// where inside the target it was let go, in the target's own logical pixels. One target
     /// takes it; the rest see nothing.
     fn take(&mut self) -> Option<(Dropped, Point)> {
+        if !self.guide_for.is_empty()
+            && !crate::widget::drag_bus::landed().is_some_and(|drag| self.guides(&drag.payload))
+        {
+            return None;
+        }
         let landed = crate::widget::drag_bus::take(&self.key, self.rect)?;
         let dropped = dropped_of(&landed.payload)?;
         self.spring_at = None;
@@ -363,17 +380,38 @@ impl DropTarget {
         Some((dropped, landed.pointer - self.rect.origin().to_vec2()))
     }
 
-    /// The resource a drag over the target now carries, while one hovers it: one on the bus, or
-    /// one whose files a source of this window handed to the desktop.
-    fn over_now(&self) -> Option<String> {
-        if self.files_over && self.rect.contains(self.cursor) {
-            return crate::widget::drag_bus::offered();
+    fn guides(&self, payload: &tilo_ui_base::dnd::DragPayload) -> bool {
+        matches!(payload, tilo_ui_base::dnd::DragPayload::Custom { kind, blob }
+            if kind == super::drag_source::RESOURCE_PAYLOAD
+                && self.guide_for.iter().any(|id| id.as_bytes() == blob.as_slice()))
+    }
+
+    /// A guide is visible across the whole drag. Only the lane under the pointer
+    /// opens, and only that lane can claim the drop.
+    fn offering(&self) -> (bool, Option<(String, Point)>) {
+        if self.files_over && self.guide_for.is_empty() && self.rect.contains(self.cursor) {
+            return (
+                false,
+                crate::widget::drag_bus::offered().map(|label| (label, self.cursor)),
+            );
         }
-        let in_flight = crate::widget::drag_bus::current()?;
-        if in_flight.source == self.key || !self.rect.contains(in_flight.pointer) {
-            return None;
+        let Some(drag) = crate::widget::drag_bus::current() else {
+            return (false, None);
+        };
+        let guide = !self.guide_for.is_empty();
+        if drag.source == self.key || (guide && !self.guides(&drag.payload)) {
+            return (false, None);
         }
-        dropped_of(&in_flight.payload).map(|_| in_flight.label)
+        let over =
+            self.rect.contains(drag.pointer) && (guide || dropped_of(&drag.payload).is_some());
+        (guide, over.then_some((drag.label, drag.pointer)))
+    }
+
+    fn motion_pending(&self) -> bool {
+        let now = tilo_ui_base::motion::frame_now();
+        self.reveal.is_moving(now)
+            || self.slot.is_moving(now)
+            || self.painted != (self.reveal.target().to_bits(), self.slot.target().to_bits())
     }
 }
 
@@ -432,7 +470,16 @@ impl Decorator for DropTarget {
             }
             changed = true;
         }
-        let over = self.over_now();
+        let (guiding, offer) = self.offering();
+        if self.guiding != guiding {
+            self.guiding = guiding;
+            self.dirty = true;
+        }
+        let over = offer.map(|(label, pointer)| {
+            self.dirty |= self.last_over != pointer && !guiding;
+            self.last_over = pointer;
+            label
+        });
         if over != self.hovered {
             self.hovered = over;
             // A drag that has just come over the target rests on it from now: the moment it has
@@ -469,28 +516,29 @@ impl Decorator for DropTarget {
         let now = tilo_ui_base::motion::frame_now();
         let motion = theme.motion();
         let source = tilo_ui_base::motion::recent_input(now).unwrap_or(MotionSource::Action);
-        let over = self
-            .hovered
-            .as_deref()
-            .is_some_and(|label| !label.is_empty());
-        if over != self.over_now_drawn {
+        let over = self.hovered.is_some();
+        let visible = over || self.guiding;
+        if self.reveal.target().to_bits() != f64::from(visible).to_bits()
+            || self.over_now_drawn != over
+        {
             self.over_now_drawn = over;
-            let target = if over { 1.0 } else { 0.0 };
             self.reveal.set(
-                target,
-                LIFT.timing(Direction::of(over), motion, source),
+                f64::from(visible),
+                LIFT.timing(Direction::of(visible), motion, source),
                 now,
             );
             self.slot.set(
-                target,
+                f64::from(over),
                 SLOT.timing(Direction::of(over), motion, source),
                 now,
             );
         }
         let reveal = self.reveal.get(now).clamp(0.0, 1.0);
-        let Some(label) = self.hovered.as_deref().filter(|label| !label.is_empty()) else {
+        let expansion = self.slot.get(now).clamp(0.0, 1.0);
+        self.painted = (reveal.to_bits(), expansion.to_bits());
+        if reveal <= 0.0 && !visible {
             return;
-        };
+        }
         if self.rect.width() <= 0.0 || self.rect.height() <= 0.0 {
             return;
         }
@@ -499,7 +547,7 @@ impl Decorator for DropTarget {
             clippy::cast_possible_truncation,
             reason = "a reveal is clamped to 0..=1 before it narrows to an alpha"
         )]
-        let alpha = if motion.still() { 1.0 } else { reveal as f32 };
+        let alpha = reveal as f32;
         let line = f64::from(theme.tokens.metrics.drag_line_px).max(1.0);
         let radius = f64::from(theme.tokens.radii.control);
         let inset = f64::from(theme.tokens.spacing.rhythm.related);
@@ -510,6 +558,51 @@ impl Decorator for DropTarget {
             return;
         }
         let colors = theme.tokens.colors.intent;
+        if !self.guide_for.is_empty() {
+            // A slim rail marks an available edge. It widens in place into a
+            // translucent landing area, leaving the actual dock visible below.
+            let vertical = target.height() > target.width();
+            let long = target.width().max(target.height());
+            let short = target.width().min(target.height());
+            let reach = long.min(128.0) + (long - long.min(128.0)) * expansion;
+            let thickness = (line * 2.0).min(short);
+            let depth = thickness + (short - thickness) * expansion;
+            let size = if vertical {
+                (depth, reach)
+            } else {
+                (reach, depth)
+            };
+            // Keep the grip clear of the dock and inspector controls. The
+            // whole lane accepts a drop even when only the grip is visible.
+            let sign = if self.guide_end { 1.0 } else { -1.0 };
+            let travel = (short - depth) / 2.0 + (inset - line) * (1.0 - expansion);
+            let mut centre = target.center();
+            if vertical {
+                centre.x += sign * travel;
+            } else {
+                centre.y += sign * travel;
+            }
+            let rail = RoundedRect::from_rect(
+                Rect::from_center_size(centre, size),
+                radius.min(depth / 2.0),
+            );
+            let amount = tilo_ui_base::num::f32_of_f64(expansion);
+            scene.fill(
+                vello::peniko::Fill::NonZero,
+                transform,
+                colors.drop_line.with_alpha(alpha * (0.9 - 0.74 * amount)),
+                None,
+                &rail,
+            );
+            scene.stroke(
+                &Stroke::new(line),
+                transform,
+                colors.drop_line.with_alpha(alpha),
+                None,
+                &rail,
+            );
+            return;
+        }
         // The target is where the thing would land: a wash over its own ground, strong enough to
         // read as a state on the surfaces a target can hold.
         scene.fill(
@@ -526,15 +619,13 @@ impl Decorator for DropTarget {
             .as_ref()
             .and_then(|flight| flight.runs.first())
             .map(|(_, rect)| rect.size());
-        let pointer = in_flight
-            .as_ref()
-            .map_or(self.cursor, |flight| flight.pointer);
+        let pointer = self.last_over;
         let insertion = self.insertion(target, pointer);
         #[allow(
             clippy::cast_possible_truncation,
             reason = "the slot's share is clamped to 0..=1 before it narrows"
         )]
-        let open = self.slot.get(now).clamp(0.0, 1.0) as f32;
+        let open = expansion as f32;
         let shown = alpha * open;
         if insertion.slot.width() > 0.5 && insertion.slot.height() > 0.5 && shown > 0.0 {
             #[cfg(test)]
@@ -577,7 +668,7 @@ impl Decorator for DropTarget {
         }
         // What the person holds, lifted under the pointer: a real card of the thing's size, its
         // shadow and its name, never a thin label that covers what it is over.
-        let Some(size) = carried else {
+        let (Some(size), Some(label)) = (carried, self.hovered.as_deref()) else {
             return;
         };
         let width = size.width.min(self.rect.width()).max(48.0);
@@ -645,8 +736,7 @@ impl Decorator for DropTarget {
     // A decorator's damage is its inner's unless it says otherwise: the line, the slot and the
     // answer it draws over its content are its own, so its box is damaged when they change.
     fn collect_damage(&self, regions: &mut Vec<Rect>) {
-        let now = tilo_ui_base::motion::frame_now();
-        if self.dirty || self.reveal.is_moving(now) || self.slot.is_moving(now) {
+        if self.dirty || self.motion_pending() {
             regions.push(Decorator::get_rect(self));
         } else {
             self.column.collect_damage(regions);
@@ -654,16 +744,11 @@ impl Decorator for DropTarget {
     }
 
     fn needs_redraw(&self) -> bool {
-        let now = tilo_ui_base::motion::frame_now();
-        self.dirty
-            || self.reveal.is_moving(now)
-            || self.slot.is_moving(now)
-            || self.column.needs_redraw()
+        self.dirty || self.motion_pending() || self.column.needs_redraw()
     }
 
     fn needs_animation_frame(&self) -> bool {
-        let now = tilo_ui_base::motion::frame_now();
-        self.reveal.is_moving(now) || self.slot.is_moving(now)
+        self.motion_pending() || self.column.needs_animation_frame()
     }
 
     fn next_wake_deadline(&self) -> Option<Instant> {
@@ -682,7 +767,7 @@ impl Decorator for DropTarget {
             self.spring_at = None;
             // The drag may have ended between the deadline and this pass: only a drag the target
             // holds now has rested on it.
-            if self.over_now().is_some() {
+            if self.offering().1.is_some() {
                 self.spring.fire(None);
                 changed = true;
             }
