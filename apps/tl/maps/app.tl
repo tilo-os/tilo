@@ -2988,33 +2988,37 @@ view map_controls(
                 on choose: set_layer(a, .transit)
             }
         }
-        ui.Button("Zoom in", icon: .plus, icon_only: true, keys: ["+", "="]) {
-            on press: zoom_map(a, 1.0)
+        row(gap: .tight) {
+            ui.Button("Zoom in", icon: .plus, icon_only: true, keys: ["+", "="]) {
+                on press: zoom_map(a, 1.0)
+            }
+            ui.Button("Zoom out", icon: .minus, icon_only: true, keys: ["-", "_"]) {
+                on press: zoom_map(a, -1.0)
+            }
         }
-        ui.Button("Zoom out", icon: .minus, icon_only: true, keys: ["-", "_"]) {
-            on press: zoom_map(a, -1.0)
-        }
-        ui.Button("Use my location", icon: .locate_fixed, icon_only: true, keys: ["l"]) {
-            on press: locate(a)
-        }
-        ui.MenuButton("Map tools", icon: .ellipsis, icon_only: true) {
-            ui.MenuItem("Directions", icon: .route, checked: directions) {
-                on choose: set(show_places, true).then(set_directions(a, true))
+        row(gap: .tight) {
+            ui.Button("Use my location", icon: .locate_fixed, icon_only: true, keys: ["l"]) {
+                on press: locate(a)
             }
-            ui.MenuItem("What is nearby", icon: .compass) {
-                on choose: find_nearby(a)
-            }
-            ui.MenuItem("Measure distance", icon: .ruler, checked: a.measuring) {
-                on choose: toggle_measure(a)
-            }
-            ui.MenuItem("Show traffic", icon: .route, checked: traffic) {
-                on choose: set(traffic, not traffic)
-            }
-            ui.MenuItem("Offline maps", icon: .cloud_download, checked: sheet == "offline") {
-                on choose: set(sheet, if sheet == "offline" { "" } else { "offline" })
-            }
-            ui.MenuItem("Attribution", icon: .info) {
-                on choose: set(sheet, "info")
+            ui.MenuButton("Map tools", icon: .ellipsis, icon_only: true) {
+                ui.MenuItem("Directions", icon: .route, checked: directions) {
+                    on choose: set(show_places, true).then(set_directions(a, true))
+                }
+                ui.MenuItem("What is nearby", icon: .compass) {
+                    on choose: find_nearby(a)
+                }
+                ui.MenuItem("Measure distance", icon: .ruler, checked: a.measuring) {
+                    on choose: toggle_measure(a)
+                }
+                ui.MenuItem("Show traffic", icon: .route, checked: traffic) {
+                    on choose: set(traffic, not traffic)
+                }
+                ui.MenuItem("Offline maps", icon: .cloud_download, checked: sheet == "offline") {
+                    on choose: set(sheet, if sheet == "offline" { "" } else { "offline" })
+                }
+                ui.MenuItem("Attribution", icon: .info) {
+                    on choose: set(sheet, "info")
+                }
             }
         }
     }
@@ -3084,7 +3088,7 @@ view directions_panel(a: Atlas, showing: Bool) {
     state to_words: Text = ""
     ui.DisclosureRow(title: "Directions", icon: .route, expanded: showing) {
         on toggle(open: Bool): set_directions(a, open)
-        row(gap: .tight) {
+        grid(min: 9rem, gap: .tight) {
             for mode in modes() {
                 ui.Button(
                     mode_name(mode),
