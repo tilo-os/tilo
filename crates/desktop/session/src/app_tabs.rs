@@ -483,6 +483,23 @@ impl AppTabs {
             let Some(link) = self.links.get(&connection) else {
                 continue;
             };
+            // GrabFocus selects a field in the app, but only the desktop can
+            // send that window the keyboard. A stale accessibility tree must
+            // never bring a hidden tab or another workspace to the front.
+            if action.request.action == ui::accesskit::Action::Focus {
+                desktop.with_policy(|policy| {
+                    let tab = action.instance;
+                    if policy.focused_tab() != Some(tab)
+                        && policy
+                            .handle()
+                            .shown_tabs()
+                            .iter()
+                            .any(|(id, _)| *id == tab)
+                    {
+                        policy.focus_tab(tab);
+                    }
+                });
+            }
             tell(
                 &link.writer,
                 &FloatingSurfaceHostMessage::AccessibilityAction {
