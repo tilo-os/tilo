@@ -174,6 +174,7 @@ pub(super) struct PartBar {
     /// app's merged header bar (`self.held`).
     pointer: vello::kurbo::Point,
     /// Last left-click on empty ground of the app's merged header bar, for double-click maximize.
+    #[cfg(feature = "native")]
     last_header_click: Option<(tilo_process_services::time::Instant, vello::kurbo::Point)>,
 }
 
@@ -186,6 +187,7 @@ impl PartBar {
             held: None,
             controls: crate::widget::window_header::FurnitureControls::Desktop,
             pointer: vello::kurbo::Point::ORIGIN,
+            #[cfg(feature = "native")]
             last_header_click: None,
         }
     }
@@ -519,6 +521,7 @@ impl PartBar {
     /// Handle an unhandled pointer event that fell through the app's own widgets onto empty
     /// ground in its merged header bar (`self.held`): left-press drags the window, and a quick
     /// double-click toggles maximize — matching native titlebar ergonomics for every app.
+    #[cfg(feature = "native")]
     pub(super) fn route_unhandled_header(
         &mut self,
         window: &dyn BarWindow,

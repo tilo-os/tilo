@@ -8,7 +8,7 @@
 use tilo_sort::CompactSort as _;
 
 use super::Driver;
-#[cfg(feature = "model")]
+#[cfg(feature = "host")]
 use crate::headless::DEFAULT_VIEWPORT;
 use crate::headless::{Capture, Spec};
 
@@ -36,7 +36,7 @@ impl Driver {
         })
     }
 
-    #[cfg(feature = "model")]
+    #[cfg(feature = "host")]
     fn run_staged(
         spec: &Spec,
         mut driver: Driver,
@@ -94,7 +94,7 @@ impl Driver {
 
     /// Wait for the controls the app pressed on its own to run, then run `spec`'s steps in order,
     /// offering the record's writer what each changed. Why the run stopped, if it did.
-    #[cfg(feature = "model")]
+    #[cfg(feature = "host")]
     fn drive_spec_steps(&mut self, spec: &Spec) -> Option<String> {
         tilo_startup_metrics::mark("headless-actions-start");
         if !self.wait_until(
@@ -130,7 +130,7 @@ impl Driver {
 
     /// The accessibility audit `spec` asks for: its issues printed, its report written, and the
     /// run failed when it is not clean and nothing failed before.
-    #[cfg(feature = "model")]
+    #[cfg(feature = "host")]
     fn audit_spec(&self, spec: &Spec, failure: &mut Option<String>) -> Result<(), String> {
         if !spec.audit && spec.audit_report.is_none() {
             return Ok(());

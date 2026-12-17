@@ -417,7 +417,7 @@ pub(super) struct ActionRuntime {
     /// The window is a tile its host lays out in its own process (the
     /// shell): searches go to the host's one search through the app's
     /// component ([`super::App::hand_search_to_session`]).
-    #[cfg(feature = "model")]
+    #[cfg(all(feature = "native", feature = "model"))]
     pub(super) search_in_host: bool,
     /// The control an accessibility action focused while the same action
     /// replaced widgets: focused again once the next layout admits them.
@@ -610,7 +610,7 @@ impl ActionRuntime {
             refused: RefusedLog::default(),
             press_refusal: None,
             control_notice: None,
-            #[cfg(feature = "model")]
+            #[cfg(all(feature = "native", feature = "model"))]
             search_in_host: false,
             focus_after_rebuild: None,
             action_registry: tilo_actions::ActionRegistry::new(),
@@ -763,10 +763,13 @@ pub(super) struct AccessibilityRuntime {
     /// The window's controls where the last frame that was drawn placed them: what a listing
     /// names is what the screen shows, never a tree a press has already moved and no frame has
     /// drawn yet (`App::window_targets`).
+    #[cfg(feature = "native")]
     pub(super) presented_targets: Vec<crate::window_targets::WindowTarget>,
     /// Whether a listing has been asked for: until one has, no frame keeps its controls.
+    #[cfg(feature = "native")]
     pub(super) targets_asked: bool,
     /// The semantic revision and layout count the kept controls were drawn at.
+    #[cfg(feature = "native")]
     pub(super) presented_at: Option<(u64, u64)>,
     /// What the last frame drawn shows at each place, for a press the person made before the
     /// next one ([`crate::App::aim_at`]).
@@ -807,8 +810,11 @@ impl AccessibilityRuntime {
             #[cfg(feature = "native")]
             export_scale: 1.0,
             semantic_tree_presentation: 0,
+            #[cfg(feature = "native")]
             presented_targets: Vec::new(),
+            #[cfg(feature = "native")]
             targets_asked: false,
+            #[cfg(feature = "native")]
             presented_at: None,
             #[cfg(feature = "native")]
             presented_points: Vec::new(),

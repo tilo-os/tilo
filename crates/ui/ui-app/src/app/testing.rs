@@ -8,6 +8,7 @@
     reason = "test fixture helpers"
 )]
 
+#[cfg(feature = "native")]
 use super::*;
 use crate::State;
 use automerge::{ROOT, transaction::Transactable};

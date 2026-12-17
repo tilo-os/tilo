@@ -16,9 +16,9 @@
 //! ([`crate::widget::WindowHeader::set_window_presents_search`]) and its
 //! History draws no toggle of its own.
 
+use crate::widget::FindAbilities;
 use crate::widget::InPlace;
 use crate::widget::SearchDriver;
-use crate::widget::{FindAbilities, FindOptions};
 use crate::window_toolbar::{SearchOffer, WindowOffer};
 use crate::window_toolbar::{SearchOpening, ToolbarEvent};
 
@@ -241,6 +241,7 @@ impl App {
     /// Run what the person did in the window's bar: the bar's search and History here, the
     /// app's own parts by the widgets that declared them, now, so that what it does comes
     /// before what the input after it does.
+    #[cfg(any(feature = "native", test))]
     pub(super) fn run_bar_event(&mut self, event: &ToolbarEvent, press: Option<u32>) {
         // What the bar runs belongs to the press that made it: its invocation names that serial,
         // never the window's last input.
@@ -257,6 +258,7 @@ impl App {
         }
     }
 
+    #[cfg(any(feature = "native", test))]
     fn run_bar_event_naming(&mut self, event: &ToolbarEvent) {
         if self.apply_window_bar_event(event).is_some() {
             return;
@@ -290,7 +292,10 @@ impl App {
             self.hand_keyboard_to_app();
         }
     }
+}
 
+#[cfg(any(feature = "native", test))]
+impl App {
     /// Run what the bar's search or History control asked of this app.
     /// `None` for an event about the app's parts, which the app reads
     /// itself ([`crate::window_toolbar::take_events`]); else whether
@@ -330,7 +335,7 @@ impl App {
             ToolbarEvent::SearchClose => {
                 let touched = self.drive_window_search(None, true);
                 self.floating.window_bar.query.clear();
-                self.floating.window_bar.options = FindOptions::default();
+                self.floating.window_bar.options = crate::widget::FindOptions::default();
                 self.floating.window_bar.adopted = None;
                 touched
             }

@@ -2055,7 +2055,7 @@ impl App {
 
     /// Whether this window presents search itself. A shell hosting the app
     /// presents it instead, and receives the request as a host intent.
-    #[cfg(feature = "model")]
+    #[cfg(all(feature = "native", feature = "model"))]
     fn presents_search(&self) -> bool {
         self.search_presented
     }

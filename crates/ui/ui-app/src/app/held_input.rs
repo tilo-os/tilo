@@ -62,6 +62,7 @@ pub(crate) enum Held {
     /// What the person did in the window's bar, after the input with the serial it names, and the
     /// press serial that made it: an invocation it runs names that press, never whatever the
     /// window handled last.
+    #[cfg(any(feature = "native", test))]
     Bar(
         Option<u32>,
         Option<u32>,
@@ -119,10 +120,6 @@ enum Went {
 /// controls known so it was in reading order and how many there were, where it stood, and where
 /// in it the pointer stood.
 #[derive(Clone, Debug, PartialEq)]
-#[cfg_attr(
-    not(feature = "native"),
-    expect(dead_code, reason = "a window without controls to list aims at none")
-)]
 pub(crate) struct Aim {
     pub(super) role: String,
     pub(super) name: String,
@@ -182,6 +179,7 @@ static NEXT_STROKE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64:
 /// What a window that stood in for an app held, for the app that takes its place: what waits,
 /// and the presses and keys what waits belongs to.
 #[derive(Debug, Default)]
+#[cfg(feature = "native")]
 pub(crate) struct Handed {
     queue: VecDeque<Held>,
     strokes: Vec<Stroke>,
@@ -194,6 +192,7 @@ pub(crate) struct Handed {
 /// location field): it goes to the app behind what the person did before it, as a press in the
 /// window does. The bar's search, History and the rest are the window's chrome, reached whatever
 /// the app is doing.
+#[cfg(any(feature = "native", test))]
 pub(super) fn for_app(event: &crate::window_toolbar::ToolbarEvent) -> bool {
     use crate::window_toolbar::ToolbarEvent;
     // Only what the window's own chrome does runs ahead of the app's input. Everything else,
@@ -489,6 +488,7 @@ impl HeldInput {
     }
 
     /// A frame is owed to look at what waits, at `now`: what came due by then wakes nothing more.
+    #[cfg(feature = "native")]
     pub(crate) fn looked_at(&mut self, now: tilo_process_services::time::Instant) {
         self.looked = Some(now);
     }
@@ -505,6 +505,7 @@ impl HeldInput {
     }
 
     /// Hold `held` behind what waits already.
+    #[cfg(any(feature = "native", test))]
     pub(crate) fn hold(&mut self, held: Held) {
         let place = self.queue.len();
         self.hold_at(place, held);
@@ -526,6 +527,7 @@ impl HeldInput {
 
     /// Take the bar event at `place`: what the person did in the bar came from the shell, so the
     /// count of what waits from the shell follows it out.
+    #[cfg(any(feature = "native", test))]
     fn take_bar(
         &mut self,
         place: usize,
@@ -555,6 +557,7 @@ impl HeldInput {
     }
 
     /// Put `held` back first, where it was taken from.
+    #[cfg(feature = "native")]
     pub(crate) fn push_front(&mut self, held: Held) {
         self.shells += usize::from(from_shell(&held));
         self.queue.push_front(held);
@@ -645,6 +648,7 @@ impl HeldInput {
                 }
                 false
             }
+            #[cfg(any(feature = "native", test))]
             Held::Bar(_, _, event) => !for_app(event),
             #[cfg(feature = "native")]
             Held::Press(_) | Held::Action(_) => true,
@@ -934,6 +938,7 @@ impl super::App {
                     Held::Press(press) => press.after,
                     #[cfg(feature = "native")]
                     Held::Action(action) => action.after,
+                    #[cfg(any(feature = "native", test))]
                     Held::Bar(after, _, _) => *after,
                 };
                 after.is_some_and(|serial| !self.floating.window_bar.handled(serial))
@@ -1239,6 +1244,7 @@ impl super::App {
                 Held::Press(press) => (press.after, true, false),
                 #[cfg(feature = "native")]
                 Held::Action(action) => (action.after, false, false),
+                #[cfg(any(feature = "native", test))]
                 Held::Bar(after, _, event) => (*after, for_app(event), false),
             };
             let input = match next {
@@ -1246,6 +1252,7 @@ impl super::App {
                 | Held::Gesture(Gesture {
                     event, modifiers, ..
                 }) => Some((event.clone(), *modifiers)),
+                #[cfg(any(feature = "native", test))]
                 _ => None,
             };
             if after.is_some_and(|serial| !self.floating.window_bar.handled(serial))
@@ -1293,6 +1300,7 @@ impl super::App {
                 }
                 #[cfg(feature = "native")]
                 Some(Held::Action(action)) => self.perform_accessibility_request(action.request),
+                #[cfg(any(feature = "native", test))]
                 Some(Held::Bar(_, press, event)) => self.run_bar_event(&event, press),
                 None => break,
             }
@@ -1302,6 +1310,7 @@ impl super::App {
         }
         // What the person did in the bar is the window's: a ready bar action runs ahead of what
         // waits for the app, in its place in the bar, stopping at the first that waits.
+        #[cfg(any(feature = "native", test))]
         self.run_bar_events_behind_app_answer();
         self.input.held.settle();
         self.input.held.looked = Some(tilo_process_services::time::now());
@@ -1334,6 +1343,7 @@ impl super::App {
     /// chrome: the bar is the window's, never the app's, and waits only for the input the shell
     /// sent before it to be read, and for what they did in the bar before. The app's own part of
     /// it (its actions, its location field) waits in its turn behind what the person did before it.
+    #[cfg(any(feature = "native", test))]
     fn run_bar_events_behind_app_answer(&mut self) {
         while let Some(at) = self
             .input
