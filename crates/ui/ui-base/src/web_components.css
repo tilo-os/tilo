@@ -196,7 +196,7 @@ html, body {
   background: var(--tilo-ground);
 }
 
-/* ── Composer (16px radius, quiet focus ring, 32px circular primary Send button) ── */
+/* ── Composer ── */
 .w-docked-foot .w-row:has(> textarea.w-input),
 .w-docked-foot .w-col:has(> textarea.w-input) {
   background: var(--tilo-field-bg, var(--tilo-raised));
@@ -709,6 +709,53 @@ html, body {
   white-space: nowrap;
   flex-shrink: 0;
   transition: background var(--tilo-fade, 120ms) ease, border-color var(--tilo-fade, 120ms) ease, opacity var(--tilo-fade, 120ms) ease;
+}
+.w-col > .w-btn[data-fill] {
+  align-self: stretch;
+  width: 100%;
+  white-space: normal;
+  height: auto;
+  min-height: 40px;
+  padding-block: 8px;
+}
+.w-scroll.fill > .w-col:only-child:has(> .w-spacer:first-child):has(> .w-spacer:last-child) {
+  min-height: 100%;
+}
+/* A centered introduction followed by a column of choices. Keep the
+   symbols aligned while longer labels wrap inside the available width. */
+.w-empty.inline:has(+ .w-col > .w-btn[data-fill]) .w-empty-icon {
+  display: grid;
+  place-items: center;
+  width: 56px;
+  height: 56px;
+  border-radius: 18px;
+  color: var(--tilo-accent);
+  background: color-mix(in srgb, currentColor 9%, transparent);
+  margin-block-end: 8px;
+}
+.w-empty.inline + .w-col > .w-btn[data-fill] {
+  min-height: 46px;
+  border-radius: var(--tilo-radius, 12px);
+  font-size: 14px;
+  gap: 12px;
+  padding-inline: 16px;
+  justify-content: flex-start;
+  text-align: start;
+}
+.w-empty.inline + .w-col > .w-btn[data-fill] > .tilo-glyph {
+  width: 18px;
+  height: 18px;
+}
+.w-empty.inline + .w-col > .w-btn.secondary[data-fill]:not(:hover, :active) {
+  background: var(--tilo-ground);
+  border-color: var(--tilo-border);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .w-empty.inline + .w-col:has(> .w-btn[data-fill]) {
+    transition: translate var(--tilo-move) var(--tilo-settle), opacity var(--tilo-fade) ease;
+    @starting-style { translate: 0 6px; opacity: 0; }
+  }
+  .w-empty.inline + .w-col > .w-btn[data-fill]:active:enabled { scale: .985; }
 }
 .w-row > .w-btn[data-fill] {
   flex: var(--button-fill) 1 0px; min-width: 0; padding-inline: 4px; container-type: inline-size;
@@ -1520,8 +1567,8 @@ textarea.w-input { resize: vertical; min-height: 64px; }
 }
 .w-empty.inline { padding: 16px; }
 .w-empty-icon .tilo-glyph { width: 36px; height: 36px; opacity: 0.78; }
-.w-empty-title { font-size: 20px; font-weight: 650; letter-spacing: -0.015em; color: var(--tilo-text); }
-.w-empty-msg, .w-empty-hint { font-size: 13px; color: var(--tilo-text-dim); max-width: 380px; line-height: 1.5; }
+.w-empty-title { text-wrap: balance; font-size: 20px; font-weight: 650; letter-spacing: -0.015em; color: var(--tilo-text); }
+.w-empty-msg, .w-empty-hint { text-wrap: pretty; font-size: 13px; color: var(--tilo-text-dim); max-width: 380px; line-height: 1.5; }
 .w-card .w-text.code {
   font-family: var(--tilo-font-mono);
   font-size: 26px;

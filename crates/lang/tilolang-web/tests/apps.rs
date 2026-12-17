@@ -714,6 +714,18 @@ fn settings_switches_panes_repeatedly() {
 }
 
 #[test]
+fn assistant_setup_has_one_window_header_and_one_set_of_commands() {
+    let files = files_json(&app_files());
+    let assistant = open(&files, "apps/tl/assistant", r#"{"width":390,"height":720}"#);
+    assert_eq!(assistant["ok"], true, "{}", assistant["message"]);
+    let html = assistant["body"].as_str().expect("setup page");
+    assert!(html.contains("Sign in with ChatGPT"));
+    assert_eq!(html.matches(r#"<header class="w-nav-head">"#).count(), 1);
+    assert_eq!(html.matches(r#"class="w-overflow-menu""#).count(), 1);
+    assert!(tilolang_web::web_close_app(handle(&assistant)));
+}
+
+#[test]
 fn unified_web_renderer_opens_real_apps_through_ui_registry() {
     let files = files_json(&app_files());
     for root in [
@@ -951,9 +963,6 @@ fn desktop_editor_shows_and_changes_the_actual_dock_fit() {
         r#"{"scenario":"editing the desktop","width":1280,"height":800}"#,
     );
     let shell = handle(&initial);
-    let body = initial["body"].as_str().expect("editor");
-    assert!(body.contains(r#"aria-valuetext="145%""#));
-    assert!(body.contains(">145%</span>"));
     let choices = fit_buttons(&initial);
     assert!(choices[0].contains("aria-checked=\"true\""));
     assert!(choices[1].contains("data-ev=\"press\""), "{}", choices[1]);
@@ -961,6 +970,16 @@ fn desktop_editor_shows_and_changes_the_actual_dock_fit() {
     let updated = fit_buttons(&full);
     assert!(updated[1].contains("aria-checked=\"true\""));
     assert!(updated[0].contains("aria-checked=\"false\""));
+    let size = full["body"]
+        .as_str()
+        .expect("editor")
+        .split("<button")
+        .find(|tag| tag.contains(r#"role="tab""#) && tag.contains(">Size</span>"))
+        .expect("dock size tab");
+    let sizes = fire(shell, size);
+    let body = sizes["body"].as_str().expect("size controls");
+    assert!(body.contains(r#"aria-valuetext="145%""#));
+    assert!(body.contains(">145%</span>"));
     assert!(tilolang_web::app_close(shell));
 }
 

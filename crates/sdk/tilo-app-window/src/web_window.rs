@@ -382,9 +382,20 @@ impl WebWindow {
     pub fn render(&self) -> String {
         let mut out = String::with_capacity(4096);
         out.push_str("<div class=\"w-root\">");
-        let root_has_nav_shell = self.root.as_ref().and_then(window_navigation).is_some();
+        // Opening the window's own view as a detail presents the same navigation
+        // twice. Render that detail once, preserving its live actions and bindings.
+        let root_nav = self.root.as_ref().and_then(window_navigation);
+        let repeated = self.root_target == self.detail_target
+            && root_nav.is_some_and(|root| {
+                !root.key.is_empty()
+                    && self
+                        .detail
+                        .as_ref()
+                        .and_then(window_navigation)
+                        .is_some_and(|detail| detail.key == root.key)
+            });
         if let Some(root) = self.root.as_ref()
-            && (self.detail.is_none() || root_has_nav_shell)
+            && (self.detail.is_none() || (root_nav.is_some() && !repeated))
         {
             self.render_node(Level::Root, root, &mut out);
         } else if let Some(detail) = self.detail.as_ref() {
