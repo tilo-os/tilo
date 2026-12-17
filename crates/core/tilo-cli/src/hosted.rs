@@ -315,8 +315,9 @@ fn still_running(answer: &Value) {
     }
 }
 
-/// `tilo invocations <invocation> -w <workspace>`: how one invocation stands, as `tilo_status`
-/// answers, after stopping it (`cancel`), followed for `wait_ms` at most while it runs.
+/// A plain lookup can outlive the connection that ran the action. Read a
+/// finished entry from the same History record that listed its id. Live
+/// observation and cancellation belong to the run that owns them.
 pub fn invocation(
     reach: Reach<'_>,
     workspace: Option<&str>,
@@ -326,6 +327,17 @@ pub fn invocation(
     run(async {
         let client = open_action(reach, workspace, "").await?;
         let workspace = required_workspace_of(&client, workspace).await?;
+        if !cancel
+            && wait_ms.is_none()
+            && let Ok(history) = client
+                .read(Some(&workspace), "tilo.invocations/workspace", None)
+                .await
+            && let Some(entry) = history_entry(&history, id)
+            && let Some(answer) = history_answer(entry, id)?
+        {
+            let listed = json!({"total": 1, "items": [entry]});
+            return Ok(show(reach.json, &answer, &invocations_text(&listed)));
+        }
         if cancel {
             client
                 .typed(
@@ -579,6 +591,54 @@ pub fn invocations(
         }
         Ok(show(reach.json, &listed, &invocations_text(&listed)))
     })
+}
+
+/// Only the id printed for the row identifies its outcome. A call buried
+/// in a group need not share the outcome of the group's newest call.
+fn history_entry<'a>(history: &'a Value, id: &str) -> Option<&'a Value> {
+    history
+        .pointer("/fields/items")?
+        .as_array()?
+        .iter()
+        .find(|item| {
+            item.get("id")
+                .or_else(|| item.get("step"))
+                .and_then(Value::as_str)
+                == Some(id)
+        })
+}
+
+/// Keep the command's action answer shape. A recorded failure has a code,
+/// never the original provider's private error text.
+fn history_answer(entry: &Value, id: &str) -> Result<Option<Value>> {
+    use tilo_action_services::workspace_invocations::InvocationStatus;
+    let status: InvocationStatus = serde_json::from_value(entry["status"].clone())?;
+    let mut answer = json!({"invocation": id});
+    match status {
+        InvocationStatus::Ended => {
+            answer["status"] = json!("ok");
+            if let Some(result) = entry.get("output") {
+                answer["result"] = result.clone();
+            }
+        }
+        InvocationStatus::Cancelled => answer["status"] = json!("cancelled"),
+        InvocationStatus::Failed => {
+            let code = entry
+                .get("failure")
+                .and_then(Value::as_str)
+                .unwrap_or("failed");
+            bail!("invocation {id} failed ({code})");
+        }
+        InvocationStatus::Undone => {
+            answer["status"] = json!("ok");
+            answer["undone"] = entry["undone"].clone();
+        }
+        InvocationStatus::Waiting | InvocationStatus::Running => return Ok(None),
+    }
+    if let Some(action) = entry.get("action") {
+        answer["path"] = action.clone();
+    }
+    Ok(Some(answer))
 }
 
 /// A workspace's invocations as a person reads them: how many, one line per
