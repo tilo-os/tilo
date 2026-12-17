@@ -579,6 +579,21 @@ args = ["--locked", "--profile", "ci", "--tests", "--run-ignored", "only", "-E",
 timed = true
 on = ["idle:120m"]
 
+# What a glide over ten thousand tasks costs each frame: the UI thread's CPU of every frame a
+# wheel notch's motion draws in a hosted Tasks window, alone and on a shell connection, printed
+# as metrics a paired run sets side by side on one node. Its tests are `#[ignore]`d, so every
+# other run leaves them out.
+[[cargo]]
+name = "rows-glide"
+egress = { to = ["code.tilo.so:443"], pinned = true }
+tool = "nextest"
+requires = ["arch=x86_64"]
+unify = "workspace-unify"
+packages = ["tilolang-process"]
+args = ["--locked", "--profile", "ci", "--cargo-profile", "fast", "--tests", "--run-ignored", "only", "--success-output", "final", "--test-threads", "1", "-E", "(package(tilolang-process) and binary(window) and test(/^hosted::drawn_targets::ten_thousand_tasks_glide/))"]
+timed = true
+on = ["idle:120m"]
+
 # The repository policy suite, one check per step of `tools/policy/steps.toml`: the step's own
 # command, so `t test policy` runs the suite and `t test policy/<step>` one step. That file is the
 # list, so a step added there is a check here without a t.toml edit. Its `unit` step, which runs

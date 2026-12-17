@@ -27,7 +27,7 @@ use std::collections::BTreeMap;
 
 /// The workspace the interactions are measured in: what a person who has used Tasks for years
 /// keeps.
-const SEEDED: usize = 10_000;
+pub(super) const SEEDED: usize = 10_000;
 
 /// A workspace a tenth the size of the one a person has used for years.
 const SMALL: usize = 1_000;

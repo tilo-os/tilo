@@ -57,6 +57,8 @@ mod contacts_rows;
 mod cost;
 #[path = "hosted/counter.rs"]
 mod counter;
+#[path = "hosted/drawn_targets.rs"]
+mod drawn_targets;
 #[path = "hosted/emoji.rs"]
 mod emoji;
 #[path = "hosted/facts.rs"]
