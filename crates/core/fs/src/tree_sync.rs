@@ -1677,6 +1677,21 @@ impl Sync {
         try_namespace(&self.namespace)
     }
 
+    fn ready_to_push(&mut self) -> bool {
+        if !self.status.lock_recover().opened {
+            // The host has not said what it holds: a tree written now could found a second
+            // one beside it. What changed here waits for that answer, and [`Self::stuck`] says
+            // so rather than the folder going quiet with its changes held.
+            self.dirty_since.get_or_insert_with(Instant::now);
+            return false;
+        }
+        // A batch still gathering goes out once it is due, and its records are not read before
+        // then: a pass the holders' word woke would read every record's heads for nothing.
+        self.dirty_since
+            .is_none_or(|since| since.elapsed() >= BATCH)
+            || self.whole.load(Ordering::Relaxed)
+    }
+
     /// Hand the peer what the namespace changed since it last did, once the batch the first of
     /// those changes started is due: one write per record that changed.
     #[tracing::instrument(level = "trace", name = "tree.push", skip_all)]
@@ -1684,20 +1699,7 @@ impl Sync {
         // A write of a folder's tree that takes seconds names itself, with what else holds
         // the process, for as long as it takes.
         let _doing = tilo_rt::stall::doing("a folder's tree going out");
-        if !self.status.lock_recover().opened {
-            // The host has not said what it holds: a tree written now could found a second
-            // one beside it. What changed here waits for that answer, and [`Self::stuck`] says
-            // so rather than the folder going quiet with its changes held.
-            self.dirty_since.get_or_insert_with(Instant::now);
-            return;
-        }
-        // A batch still gathering goes out once it is due, and its records are not read before
-        // then: a pass the holders' word woke would read every record's heads for nothing.
-        if self
-            .dirty_since
-            .is_some_and(|since| since.elapsed() < BATCH)
-            && !self.whole.load(Ordering::Relaxed)
-        {
+        if !self.ready_to_push() {
             return;
         }
         let (heads, listed, checked_root) = {

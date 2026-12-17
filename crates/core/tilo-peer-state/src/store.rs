@@ -1897,6 +1897,7 @@ impl Store {
     /// at a time lets the host compact a prefix and replace the history the next
     /// suffix builds on. Send the signed changes together, as a normal workspace
     /// update does, within the receiver's document limits.
+    #[cfg(any(test, not(target_arch = "wasm32")))]
     pub(crate) fn member_changes(
         &self,
         workspace: WorkspaceId,
@@ -1925,7 +1926,7 @@ impl Store {
                 && bytes.saturating_add(size) <= limits.max_input_bytes
             {
                 batch.extend(changes);
-                bytes += size;
+                bytes = bytes.saturating_add(size);
             } else {
                 bytes = size;
                 batches.push(NeighbourMsg::SyncResp {

@@ -546,7 +546,7 @@ async fn write_sealed_chunks(
     // Keep a small file and its manifest in one commit. Flush larger files
     // as they stream so sealing never buffers a whole large input.
     let mut batch = Vec::new();
-    let mut buffered = 0;
+    let mut buffered = 0_usize;
     let mut overhead = None;
     for chunk in plaintext.chunks() {
         clear.resize(chunk.len as usize, 0);
@@ -562,7 +562,7 @@ async fn write_sealed_chunks(
             "inconsistent file chunk overhead"
         );
         let hash = Hash::new(&sealed);
-        buffered += sealed.len();
+        buffered = buffered.saturating_add(sealed.len());
         batch.push((hash, Bytes::from(sealed)));
         if buffered >= crate::store::INLINE_MAX {
             store.ingest_sealed(std::mem::take(&mut batch)).await?;
