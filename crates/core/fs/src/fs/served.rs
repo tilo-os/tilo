@@ -166,7 +166,30 @@ impl Filesystem for Served {
     }
 
     fn getattr(&self, req: &Request, ino: INodeNo, fh: Option<FileHandle>, reply: ReplyAttr) {
-        self.fs.getattr(req, ino, fh, reply);
+        // An app the device hosts is named before it is told anything, which reads its
+        // process: that is answered off the kernel's threads, as its other requests are.
+        if self.fs.apps_uid() != Some(req.uid()) {
+            self.fs.getattr(req, ino, fh, reply);
+            return;
+        }
+        let req = Asker::from(req);
+        self.answering.answer(
+            move |fs| match fs.getattr_request(req, ino.0, fh.map(|fh| fh.0)) {
+                Ok(attr) => reply.attr(&fs.attr_ttl(TTL), &attr),
+                Err(errno) => reply.error(to_errno(errno)),
+            },
+        );
+    }
+
+    fn releasedir(
+        &self,
+        req: &Request,
+        ino: INodeNo,
+        fh: FileHandle,
+        flags: OpenFlags,
+        reply: ReplyEmpty,
+    ) {
+        self.fs.releasedir(req, ino, fh, flags, reply);
     }
 
     fn opendir(&self, req: &Request, ino: INodeNo, _flags: OpenFlags, reply: ReplyOpen) {

@@ -162,6 +162,18 @@ impl Filesystem for QuickFS {
         self.noted_listed(ino.0);
     }
 
+    fn releasedir(
+        &self,
+        _req: &Request,
+        _ino: INodeNo,
+        fh: FileHandle,
+        _flags: OpenFlags,
+        reply: ReplyEmpty,
+    ) {
+        self.releasedir_request(fh.0);
+        reply.ok();
+    }
+
     fn open(&self, req: &Request, ino: INodeNo, flags: OpenFlags, reply: ReplyOpen) {
         self.open_as(Asker::from(req), self.reader(), ino, flags, reply);
     }
@@ -1198,7 +1210,9 @@ impl QuickFS {
         .ok_or(ENOENT)?;
         // An app refused what the name is finds nothing there.
         match self.layout.node(attr.ino.0) {
-            Node::Tree(found) => self.reads(caller, reader, found)?,
+            Node::Tree(found) => {
+                self.reads(caller, reader, found)?;
+            }
             _ => self.named_if_hosted(caller)?,
         }
         Ok((attr, ttl))
@@ -1215,10 +1229,24 @@ impl QuickFS {
     /// What `opendir` of `ino` opens: the handle its listing is read through.
     fn opened_dir(&self, caller: Asker, reader: Reader, ino: u64) -> Result<u64, i32> {
         self.answers_apps(caller.uid())?;
-        match self.layout.node(ino) {
-            Node::Tree(ino) => self.reads(caller, reader, ino).map(|()| 0),
-            _ => self.named_if_hosted(caller).map(|()| 0),
-        }
+        let app = match self.layout.node(ino) {
+            Node::Tree(ino) => self.reads(caller, reader, ino)?,
+            _ => {
+                self.named_if_hosted(caller)?;
+                None
+            }
+        };
+        // A listing an app opens lists what that app may read: its handle names the app.
+        Ok(app.map_or(0, |app| {
+            let handle = self.next_file_handle.fetch_add(1, Ordering::Relaxed);
+            self.app_listings.lock_recover().insert(handle, app);
+            handle
+        }))
+    }
+
+    /// `releasedir` of the listing open by `fh`.
+    pub fn releasedir_request(&self, fh: u64) {
+        self.app_listings.lock_recover().remove(&fh);
     }
 
     /// `getattr` of `ino`, through the handle `fh` when the kernel names one: its attributes
@@ -1235,11 +1263,21 @@ impl QuickFS {
         self.answers_apps(caller.uid())?;
         let _answering = self.activity.begin();
         note_request("getattr");
+        // An app the device hosts is told of what its grant lets it read, and of nothing for a
+        // process of its account no launch names.
+        let hosted = self.apps_uid() == Some(caller.uid());
         match self.layout.node(ino) {
-            Node::Tree(ino) => self
-                .attr_for_request(ino, fh)
-                .map(|attr| self.presented_to(caller, attr)),
-            _ => Ok(self.device_folder_attr(caller, ino)),
+            Node::Tree(ino) => {
+                if hosted {
+                    self.reads(caller, Reader::Named, ino)?;
+                }
+                self.attr_for_request(ino, fh)
+                    .map(|attr| self.presented_to(caller, attr))
+            }
+            _ => {
+                self.named_if_hosted(caller)?;
+                Ok(self.device_folder_attr(caller, ino))
+            }
         }
     }
 
@@ -1282,15 +1320,17 @@ impl QuickFS {
     /// asker can see, so paging never has a gap.
     fn tree_listing(
         &self,
-        _caller: Asker,
+        caller: Asker,
         dir: u64,
-        _fh: u64,
+        fh: u64,
         offset: u64,
     ) -> Result<Arc<Vec<(u64, FileType, fs_protocol::FileNameV1)>>, i32> {
+        self.answers_apps(caller.uid())?;
         if !self.ino_in_view(dir) {
             return Err(ENOENT);
         }
-        self.listing_page(dir, offset).ok_or(ENOTDIR)
+        let entries = self.listing_page(dir, offset).ok_or(ENOTDIR)?;
+        Ok(self.listed_for(fh, entries))
     }
 
     /// Note that the tree's folder `dir` was listed: what watches it and what predicts reads.

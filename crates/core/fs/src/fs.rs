@@ -696,6 +696,9 @@ pub struct QuickFS {
     /// the person's files through the mount by it ([`Self::with_hosted_apps`]).
     apps: Option<(u32, u32)>,
     open_file_handles: Mutex<HashMap<u64, OpenFileHandleState>>,
+    /// The listings an app opened, by their handle, with the app each was opened as: what
+    /// they list is what that app may read.
+    app_listings: Mutex<HashMap<u64, tilo_actions::Acting>>,
     next_file_handle: AtomicU64,
     document_index_cursors: Mutex<HashMap<String, DocumentIndexCursor>>,
     document_index_initial_cursors: Mutex<HashMap<(String, String, u64), String>>,
@@ -797,6 +800,7 @@ impl QuickFS {
             owner: None,
             apps: None,
             open_file_handles: Mutex::new(HashMap::new()),
+            app_listings: Mutex::new(HashMap::new()),
             next_file_handle: AtomicU64::new(1),
             document_index_cursors: Mutex::new(HashMap::new()),
             document_index_initial_cursors: Mutex::new(HashMap::new()),
@@ -2433,16 +2437,42 @@ impl QuickFS {
 
     /// Whether the process `caller` names may read the tree's node `ino`, decided as `reader`
     /// says: a Tilo app by its own grant, the person and any other program by the person's
-    /// access, which the view decides where the node is read.
+    /// access, which the view decides where the node is read. The app, when one was decided.
     ///
     /// # Errors
     /// `ENOENT` for an app the workspace refuses the node: what it may not read is not there
     /// for it, as a name outside a share is not. `EACCES` for a process the mount cannot name.
-    fn reads(&self, caller: Asker, reader: Reader, ino: u64) -> Result<(), i32> {
+    fn reads(
+        &self,
+        caller: Asker,
+        reader: Reader,
+        ino: u64,
+    ) -> Result<Option<tilo_actions::Acting>, i32> {
+        let Some((admission, app)) = self.reading_app(caller, reader)? else {
+            return Ok(None);
+        };
+        if self.app_reads(admission, &app, ino) {
+            Ok(Some(app))
+        } else {
+            Err(ENOENT)
+        }
+    }
+
+    /// The app the process `caller` names reads as, decided as `reader` says, with what
+    /// decides it: `None` for a process the person's access decides.
+    ///
+    /// # Errors
+    /// `EACCES` for a process the mount cannot name, or an app the device hosts with nothing
+    /// here to decide it by.
+    fn reading_app(
+        &self,
+        caller: Asker,
+        reader: Reader,
+    ) -> Result<Option<(&crate::admission::FileAdmission, tilo_actions::Acting)>, i32> {
         // A process of the apps' account reads only as the app its launch is named.
         let hosted = self.apps_uid() == Some(caller.uid());
         let (Reader::Named, Some(writers)) = (reader, &self.writers) else {
-            return if hosted { Err(libc::EACCES) } else { Ok(()) };
+            return if hosted { Err(libc::EACCES) } else { Ok(None) };
         };
         let _timing = OpTimer::new("app-read");
         // The account was answered for already, from the kernel's header.
@@ -2451,23 +2481,55 @@ impl QuickFS {
             crate::writer::Writer::App { .. } => {}
             crate::writer::Writer::Unnamed => return Err(libc::EACCES),
             crate::writer::Writer::Program { .. } | crate::writer::Writer::Person => {
-                return if hosted { Err(libc::EACCES) } else { Ok(()) };
+                return if hosted { Err(libc::EACCES) } else { Ok(None) };
             }
         }
         // An app the device hosts reads only by what decides it: with nothing to decide by,
         // nothing.
         let Some(admission) = &self.admission else {
-            return if hosted { Err(libc::EACCES) } else { Ok(()) };
+            return if hosted { Err(libc::EACCES) } else { Ok(None) };
         };
         let invoker = writer
             .invoker(admission.person().as_deref())
-            .ok_or(ENOENT)?;
+            .ok_or(libc::EACCES)?;
+        Ok(Some((admission, invoker.acting)))
+    }
+
+    /// Whether `app` may read the tree's node `ino`, as `admission` decides it.
+    fn app_reads(
+        &self,
+        admission: &crate::admission::FileAdmission,
+        app: &tilo_actions::Acting,
+        ino: u64,
+    ) -> bool {
         let node = self.ns().id_for_ino(ino).map(str::to_owned);
-        if admission.app_reads(&invoker.acting, node.as_deref()) {
-            Ok(())
-        } else {
-            Err(ENOENT)
-        }
+        admission.app_reads(app, node.as_deref())
+    }
+
+    /// The entries of a listing through the handle `fh` that the app it was opened as may
+    /// read, the folder's own and its parent's kept: all of them for a listing no app opened.
+    fn listed_for(
+        &self,
+        fh: u64,
+        entries: Arc<Vec<(u64, FileType, fs_protocol::FileNameV1)>>,
+    ) -> Arc<Vec<(u64, FileType, fs_protocol::FileNameV1)>> {
+        let Some(app) = self.app_listings.lock_recover().get(&fh).cloned() else {
+            return entries;
+        };
+        let Some(admission) = &self.admission else {
+            return Arc::new(Vec::new());
+        };
+        Arc::new(
+            entries
+                .iter()
+                .filter(|(ino, _, name)| {
+                    name.as_bytes() == b"."
+                        || name.as_bytes() == b".."
+                        || self.app_reads(admission, &app, *ino)
+                })
+                .cloned()
+                .collect(),
+        )
     }
 
     /// That a process `caller` names of the apps' account is a launch of an app, for what is
