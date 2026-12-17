@@ -1291,7 +1291,9 @@ action navigate(p: Page, url: Text) -> Answer uses page (
         p.url = if answer.url == "" { url } else { answer.url }
     } else {
         p.retry_address = url
-        p.load_error = if answer.message != "" { answer.message } else { answer.code }
+        p.load_error = if answer.code == "web_view_only" or answer.message == "" {
+            answer.code
+        } else { answer.message }
     }
     answer
 }
@@ -4085,6 +4087,9 @@ view page_view(p: Page) {
     state editing: Bool = false
     // What the address bar's suggestions answer: what was typed, once the typing paused.
     state settled: Text = "" kept
+    // Only an address submitted here can start an embedded navigation. Never restore
+    // this from the document or let a remote edit choose the frame's destination.
+    state submitted: Text = ""
     state failed: Text = "" kept
     state zoom: Float = p.zoom_level kept
     state reading: Bool = false kept
@@ -4116,6 +4121,7 @@ view page_view(p: Page) {
                     zoom,
                     reading,
                     failed,
+                    submitted,
                     compact,
                     inset,
                     roomy,
@@ -4134,7 +4140,17 @@ view page_view(p: Page) {
             content: {
                 stack(fill, gap: .none) {
                     page_banners(p)
-                    page_content(b, p, address, drafting, editing, settled, failed, answer_text)
+                    page_content(
+                        b,
+                        p,
+                        address,
+                        drafting,
+                        editing,
+                        settled,
+                        failed,
+                        answer_text,
+                        submitted,
+                    )
                 }
             }
         }
@@ -4152,6 +4168,7 @@ view page_content(
     settled: State<Text>,
     failed: State<Text>,
     answer_text: State<Text>,
+    submitted: State<Text>,
 ) {
     if drafting and not isolated(p) and settled != address {
         ui.Timer(after: 0.15, restart: address) {
@@ -4161,7 +4178,7 @@ view page_content(
     page_extension_notices(p)
     page_find(p)
     page_progress(p)
-    page_body(b, p, address, drafting, editing, failed)
+    page_body(b, p, address, drafting, editing, failed, submitted)
     page_dialog(p, answer_text)
     if not isolated(p) {
         page_logins(p)
@@ -4201,6 +4218,7 @@ view page_address(
     zoom: State<Float>,
     reading: State<Bool>,
     failed: State<Text>,
+    submitted: State<Text>,
     compact: Bool,
     inset: Bool,
     roomy: Bool,
@@ -4276,6 +4294,7 @@ view page_address(
                             .then(set(settled, ""))
                             .then(blur())
                             .then(submit_address(p, typed))
+                            .then(set(submitted, typed.trim()))
                     }
                 }
                 if inset {
@@ -4500,9 +4519,36 @@ view page_body(
     drafting: State<Bool>,
     editing: State<Bool>,
     failed: State<Text>,
+    submitted: State<Text>,
 ) {
-    if p.retry_address != "" or failed != "" {
-        let why = if p.retry_address == "" { failed } else { p.load_error }
+    let why = if p.retry_address == "" { failed } else { p.load_error }
+    if why == "web_view_only"
+        and not isolated(p)
+        and p.account == ""
+        and submitted == p.retry_address
+        and (submitted.starts_with("https://") or submitted.starts_with("http://"))
+        and origin_of(submitted) != ""
+        and not submitted.contains("@") {
+        ui.Text(
+            "Embedded page · The address stays at the starting page. Use your browser’s Back and Forward buttons for links.",
+            role: .caption,
+            secondary: true,
+        )
+        ui.WebView(title: submitted, uri: submitted, continuable: false)
+    } else if why == "web_view_only" and not isolated(p) and p.account == "" {
+        ui.EmptyState(
+            "Enter a full web address",
+            message: "Use an address starting with https:// or http:// without sign-in details.",
+            icon: .globe,
+        )
+    } else if why == "this app's window shows no page" or why == "web_view_only" {
+        ui.EmptyState(
+            "This window can’t display web pages",
+            message: std.say("Copy the address above and open it in another browser."),
+            icon: .globe,
+            error: true,
+        )
+    } else if p.retry_address != "" or failed != "" {
         ui.EmptyState(
             "This page could not be shown",
             message: if why.contains("ERR_NETWORK_ACCESS_DENIED") {

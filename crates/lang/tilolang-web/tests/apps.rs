@@ -1525,3 +1525,38 @@ fn chat_compact_tools_send_formatting_to_the_draft() {
     );
     assert!(tilolang_web::app_close(h));
 }
+
+#[test]
+fn browser_embeds_an_address_submitted_here_and_drops_it_on_an_unsupported_scheme() {
+    let files = files_json(&app_files());
+    let opened = open(
+        &files,
+        "apps/tl/browser",
+        r#"{"scenario":"","viewerId":"ada"}"#,
+    );
+    let h = handle(&opened);
+    let body = opened["body"].as_str().expect("new page");
+    assert!(!body.contains("<iframe"));
+    let key = body
+        .split("<input ")
+        .filter_map(|input| input.split_once('>'))
+        .find(|(attrs, _)| attrs.contains(r#"aria-label="Address and search""#))
+        .and_then(|(attrs, _)| attrs.split_once("data-k=\""))
+        .and_then(|(_, key)| key.split_once('"'))
+        .expect("address field")
+        .0;
+    let submit = |address: &str| {
+        let cmd = serde_json::json!({
+            "kind":"fire", "key":key, "level":"root", "event":"submit", "value":address
+        });
+        let answer: Json = serde_json::from_str(&tilolang_web::web_act(h, &cmd.to_string()))
+            .expect("submit response");
+        answer["body"].as_str().expect("updated page").to_owned()
+    };
+    let shown = submit("https://garden.example/seed");
+    assert!(shown.contains(r#"src="https://garden.example/seed""#));
+    assert!(shown.contains("sandbox="));
+    assert!(!shown.contains("allow-same-origin"));
+    assert!(!submit("file:///garden").contains("<iframe"));
+    assert!(tilolang_web::app_close(h));
+}

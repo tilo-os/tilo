@@ -8,6 +8,7 @@
  * Agent, another person, or another device writes to the workspace.
  */
 
+import {keepsBrowserPage, prepareBrowserPage} from './browser-page.mjs';
 import {isAuthoritativeAccessRefusal, normalizeActionName} from './client.mjs';
 
 export const EXTRA_EMBED_PACKAGES = Object.freeze([
@@ -203,7 +204,14 @@ export function morphChildren(parent, nextParent, activeEl, preserveInputValue) 
 
     if (match) {
       const ref = parent.childNodes[i] || null;
-      if (match !== ref) parent.insertBefore(match, ref);
+      if (match !== ref) {
+        // Reparenting a live iframe reloads its document. Drop the old
+        // browsing context before moving an ancestor of a Browser page.
+        if (match.nodeType === 1 && match.closest('[data-tl-dir="apps/tl/browser"]')) {
+          match.querySelectorAll('iframe.w-webview-frame').forEach(frame => frame.remove());
+        }
+        parent.insertBefore(match, ref);
+      }
       morphNode(match, nextChild, activeEl, preserveInputValue);
     } else {
       const ref = parent.childNodes[i] || null;
@@ -225,6 +233,7 @@ function morphNode(existing, next, activeEl, preserveInputValue) {
     return;
   }
   if (existing.nodeType !== 1 || next.nodeType !== 1) return;
+  if (existing.tagName === 'IFRAME' && keepsBrowserPage(existing, next)) return;
   // A reused control key can now edit a different record. Keep the caret and
   // local text only while the control still edits the same field.
   if (existing.tagName !== next.tagName
@@ -3041,10 +3050,12 @@ export function mountTilolangApp({
     item?.scrollIntoView({block:'nearest', inline:'nearest'});
   }
 
-  function applyWebBody(html, {preserveInputValue = false} = {}) {
+  const isBrowser = () => resolvedAppId === 'so.tilo.browser' || appDir === 'apps/tl/browser';
+
+  function applyWebBody(html, {preserveInputValue = false, submitted = null} = {}) {
     if (typeof html !== 'string') return;
     activity?.refresh();
-    if (html === lastRenderedHtml && surface.childNodes.length > 0) {
+    if (!submitted && html === lastRenderedHtml && surface.childNodes.length > 0) {
       positionOpenMenus();
       reportDocument();
       return;
@@ -3054,7 +3065,7 @@ export function mountTilolangApp({
     const wasEmpty = surface.childNodes.length === 0;
     lastRenderedHtml = html;
     const active = doc.activeElement;
-    if (wasEmpty) {
+    if (wasEmpty && !isBrowser()) {
       surface.innerHTML = html;
       if (reorder) prepareRuns(surface);
       if (html.includes('w-nav-head')) composePageHeaders(surface);
@@ -3062,6 +3073,7 @@ export function mountTilolangApp({
     } else {
       const tpl = doc.createElement('template');
       tpl.innerHTML = html;
+      if (isBrowser()) prepareBrowserPage(surface, tpl.content, submitted);
       if (reorder) prepareRuns(tpl.content);
       if (html.includes('w-nav-head')) composePageHeaders(tpl.content);
       if (html.includes('data-opens-item')) composeOverview(tpl.content);
@@ -3119,7 +3131,7 @@ export function mountTilolangApp({
     reportDocument();
   }
 
-  function sendWebCmd(cmd, {debounceForward = false} = {}) {
+  function sendWebCmd(cmd, {debounceForward = false, submitted = null} = {}) {
     if (!engine || handle == null || disposed) return null;
     try {
       const beforeRecord = activeRecordControl()?.dataset?.record ?? '';
@@ -3131,7 +3143,7 @@ export function mountTilolangApp({
           documentReady = false;
           documentView.changed(null);
         }
-        if (typeof res.body === 'string') applyWebBody(res.body);
+        if (typeof res.body === 'string') applyWebBody(res.body, {submitted});
         const createsAndOpens = pressed.some(p => p && !p.call_id && p.opens);
         const afterRecord = activeRecordControl()?.dataset?.record ?? '';
         if (
@@ -4079,7 +4091,8 @@ export function mountTilolangApp({
         key: ev.target.dataset.k,
         event: 'submit',
         value: ev.target.value,
-      });
+      }, {submitted: isBrowser() && ev.isTrusted && ev.target === doc.activeElement && ev.target.tagName === 'INPUT'
+        ? ev.target.value.trim() : null});
     }
   });
 

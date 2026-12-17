@@ -1679,6 +1679,13 @@ impl Instance {
         std::mem::take(&mut self.pressed)
     }
 
+    /// Select the web renderer's sandboxed frames instead of an engine transport.
+    pub fn use_embedded_pages(&self) {
+        if let Some(page) = &self.page {
+            page.embedded.set(true);
+        }
+    }
+
     /// Ask the window's page `request`, as an action's `page.call` does, outside any run: how the
     /// host tells the page no once a call it raised ended without the person's yes.
     ///

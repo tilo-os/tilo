@@ -245,6 +245,7 @@ impl WebUiPage {
         let callees = Rc::new(callees);
 
         let mut protocol = ProtocolWindow::open(app, packages, opening)?;
+        protocol.instance.use_embedded_pages();
         protocol.instance.record_press_calls();
         let foreign_calls: Rc<RefCell<Vec<Json>>> = Rc::default();
         let pending_calls: Rc<RefCell<BTreeMap<String, Invocation>>> = Rc::default();

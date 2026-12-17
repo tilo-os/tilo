@@ -59,7 +59,7 @@ impl WebRender for WebView {
         if uri.starts_with("https://") || uri.starts_with("http://") {
             let _ = write!(
                 out,
-                "<iframe class=\"w-webview-frame\" src=\"{}\" title=\"{}\" sandbox=\"allow-scripts allow-forms allow-popups\"></iframe>",
+                "<iframe class=\"w-webview-frame\" referrerpolicy=\"no-referrer\" src=\"{}\" title=\"{}\" sandbox=\"allow-scripts allow-forms allow-popups\"></iframe>",
                 escape(uri),
                 escape(title)
             );

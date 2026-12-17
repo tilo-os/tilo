@@ -618,6 +618,8 @@ pub struct PageStation {
     pub(crate) owner: Option<Actor>,
     /// A private profile never becomes an ordinary one in the same window.
     pub(crate) private: Cell<bool>,
+    /// The window presents sandboxed frames and cannot service engine commands.
+    pub(crate) embedded: Cell<bool>,
     /// What the window sent while a call waited for its answer, oldest first.
     waiting: RefCell<VecDeque<ToApp>>,
     /// The id of the last call this station asked about.
@@ -640,6 +642,7 @@ impl PageStation {
             document: std::cell::OnceCell::new(),
             owner: None,
             private: Cell::new(false),
+            embedded: Cell::new(false),
             waiting: RefCell::new(VecDeque::new()),
             next: Cell::new(0),
             serving: Box::new(serving),
@@ -761,6 +764,25 @@ impl SharedPage {
                 return Err("This page is private".to_owned());
             }
             self.0.private.set(true);
+        }
+        if self.0.embedded.get() {
+            // A frame is a presentation option for a local navigation, never an
+            // engine acknowledgement, a remote command or a private profile.
+            if local_owner
+                && !self.0.private.get()
+                && invoker
+                    .as_ref()
+                    .is_some_and(|by| by.access == PageAccess::Operate)
+                && serde_json::from_str::<serde_json::Value>(&request)
+                    .is_ok_and(|value| value["op"] == "navigate")
+            {
+                return Ok(serde_json::json!({
+                    "code": "web_view_only",
+                    "error": "This window can only embed web pages",
+                })
+                .to_string());
+            }
+            return Err("this app's window shows no page".to_owned());
         }
         let request = request.into_owned().into_bytes();
         let message = match invoker {

@@ -185,7 +185,8 @@ html, body {
   height: 100%;
   flex: 1 1 0%;
 }
-.w-webview {
+.w-webview,
+.w-webview > .w-webview-frame {
   flex: 1 1 0%;
   width: 100%;
   height: 100%;
