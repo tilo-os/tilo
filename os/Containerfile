@@ -2009,7 +2009,7 @@ RUN --mount=type=bind,from=rpms,source=/repo,target=/frozen-repo \
         > /etc/tilo-swap.d/frozen.repo; \
     printf '[tilo-kernel]\nname=tilo-kernel\nbaseurl=file:///qkernel-repo\ngpgcheck=0\nenabled=1\n' \
         > /etc/tilo-swap.d/tilo-kernel.repo; \
-    case "$TILO_HARDWARE_PROFILE" in lenovo-83ed|lenovo-21n1-lcd|lenovo-21n1-oled) \
+    case "$TILO_HARDWARE_PROFILE" in lenovo-83ed|lenovo-21n1-lcd|lenovo-21n1-oled|dell-xps13-9345) \
         dnf install -y --setopt=reposdir=/etc/tilo-swap.d qcom-firmware;; \
     esac; \
     # --allowerasing lets the swap drop the base's `kernel` meta-package

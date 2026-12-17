@@ -51,6 +51,9 @@ usr_bytes = 8_800_000_000
 [flavour.board-lenovo-21n1-oled]
 usr_bytes = 8_800_000_000
 
+[flavour.board-dell-xps13-9345]
+usr_bytes = 8_800_000_000
+
 [flavour.board-orangepi-3b-v2-1]
 usr_bytes = 8_800_000_000
 

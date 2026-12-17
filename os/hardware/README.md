@@ -111,6 +111,25 @@ a firmware whose mssecapp refuses the TPM costs nothing at boot. Boards whose
 TPM driver is a module (an I2C or SPI TPM) still need the wait, so it stays on
 everywhere else.
 
+### Dell XPS 13 9345 with Snapdragon X Elite
+
+Check **System Model** in Windows System Information. Only the **9345** is
+covered by this development profile. The XPS 13 9340 uses a different
+processor. Keep Windows and its recovery partitions intact. There is no
+public installer for the 9345.
+
+Run `t test os-board-size-dell-xps13-9345` to build and check the development
+disk. It uses the kernel’s [XPS 13 9345 device tree](https://github.com/torvalds/linux/blob/master/arch/arm64/boot/dts/qcom/x1e80100-dell-xps13-9345.dts)
+and the Dell GPU, DSP and audio topology files in the pinned Fedora
+`qcom-firmware` package. The Iris video decoder requests
+`qcom/x1e80100/dell/xps13-9345/qcvss8380.mbn`, which that package lacks.
+Hardware video decoding is unavailable. Do not substitute another laptop’s
+firmware.
+
+Before offering installation, verify the panel, keyboard and touchpad at
+unlock, NVMe, Wi-Fi, audio, battery, suspend, updates and recovery on the
+physical laptop.
+
 ### ThinkPad T14s Gen 6 with Snapdragon X Elite
 
 Check the machine type and the installed panel before choosing a development

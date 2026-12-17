@@ -74,7 +74,7 @@ RUN --mount=type=bind,from=rpms,source=/repo,target=/repo \
     && { [ "$#" = 1 ] || { echo "expected one kernel in the dev image, found $#" >&2; exit 1; }; } \
     && install -d -m 1777 /var/tmp \
     && kver="$(basename "$1")" \
-    && case "$TILO_HARDWARE_PROFILE" in lenovo-83ed|lenovo-21n1-lcd|lenovo-21n1-oled) \
+    && case "$TILO_HARDWARE_PROFILE" in lenovo-83ed|lenovo-21n1-lcd|lenovo-21n1-oled|dell-xps13-9345) \
         dnf install -y --setopt=reposdir=/repo qcom-firmware;; esac \
     && python3 -B /run/tilo-board/os/dev/prepare-hardware-profile.py \
         --profile "$TILO_HARDWARE_PROFILE" --root / --kernel-version "$kver" \
