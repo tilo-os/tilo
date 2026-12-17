@@ -1609,6 +1609,7 @@ function dockMotion(surface) {
     target = null;
   }
   function hideHint() {
+    if (pointer) pointer.handoff = false;
     releaseTarget();
     if (hintFrame) win.cancelAnimationFrame(hintFrame);
     hintFrame = metrics = null;
@@ -1875,6 +1876,14 @@ function dockMotion(surface) {
     if (strength !== goal || axis !== aim) schedule();
     else {
       lastTime = null;
+      // Keyboard focus can shift the tile away from the pointer. A move
+      // through the gap starts the wave, but the button that settles under
+      // it need not receive another pointerover. Check that final hit once.
+      if (pointer?.handoff) {
+        pointer.handoff = false;
+        const hit = surface.ownerDocument.elementFromPoint(pointer.x, pointer.y);
+        if (hit && run.contains(hit)) offerHint({target:hit});
+      }
       if (hint.isConnected) hintFrame ??= win.requestAnimationFrame(showHint);
     }
   }
@@ -1921,7 +1930,7 @@ function dockMotion(surface) {
     if (event.pointerType === 'touch' || reduced.matches) return stop();
     pointer = event.type === 'focusin'
       ? {layer:event.target.closest('.w-layer')}
-      : {x:event.clientX, y:event.clientY};
+      : {x:event.clientX, y:event.clientY, handoff:pointer?.handoff};
     leaving = false;
     if (entered) refresh();
     else if (!fixed) schedule();
@@ -1961,11 +1970,13 @@ function dockMotion(surface) {
   });
   surface.addEventListener('pointermove', event => {
     if (!run) return;
+    const handoff = pointer?.layer || pointer?.handoff;
     if (pointer?.layer) {
       hideHint();
       offerHint(event);
     }
     move(event);
+    if (handoff && pointer && !pointer.layer && !event.buttons && !target) pointer.handoff = true;
   });
   surface.addEventListener('pointerout', event => {
     if (run && !pointer?.layer && !run.contains(event.relatedTarget)) leave();

@@ -1452,6 +1452,15 @@ test('dock focus lifts the chosen icon under a stationary pointer and hands back
   await move(x+1,y);
   await tab.waitFor('raised(0)');
   assert.equal(await tab.evaluate('document.activeElement === buttons[4]'), true);
+  // At the other edge of the gap, Chromium can deliver the motion to
+  // the shelf before the first tile slides back under the cursor.
+  await key('Home',36);
+  await tab.waitFor('raised(0)');
+  await key('End',35);
+  await tab.waitFor('raised(4)');
+  await move(x,y);
+  await tab.waitFor('raised(0)');
+  assert.equal(await tab.evaluate('document.activeElement === buttons[4]'), true);
   await key('Tab',9);
   await tab.waitFor('raised(5)');
   await key('ArrowDown',40);
