@@ -17,7 +17,6 @@ platform = [
 
 core = [
     "app-catalogue -> tilo-default-apps",
-    "launcher -> tilo-control",
     "launcher -> tilo-desktop-entry",
     "launcher -> tilo-render-protocol",
     "launcher -> tilo-settings-store",
