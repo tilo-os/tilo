@@ -548,6 +548,26 @@ write_stack_token() {
 
 podman_() { podman "$@"; }
 
+# Before taking over the state, stopping services or making any secrets.
+# Restarting either server restarts both. Use the checkout's entrypoint here:
+# the copy in the last build may predate this check.
+check_server_volumes() {
+  local entrypoint=$here/../tilo-lounge/entrypoint.sh id_file=$state/server/lounge/workspace-id
+  local records=$state/server/state/tilo/device/own/service/workspaces id
+  local files=("$records"/*.workspace)
+  sh "$entrypoint" --check-volume "$state/server" || exit $?
+  sh "$entrypoint" --check-volume "$state/home" || exit $?
+  # The server can already have written records when setup stops short of
+  # admitting the stack's person. Never generate a second ID or owner root.
+  if [[ -e $id_file.admitted || -e ${files[0]:-} ]]; then
+    [[ -s $id_file && -s $state/secrets/workspace-root-lounge ]] \
+      || die 'the existing Lounge is missing its workspace ID or owner root. Keep the state and restore a complete backup before starting.'
+    id=$(<"$id_file")
+    [[ $id != */* && -s $records/$id.workspace ]] \
+      || die 'the existing Lounge is missing its workspace record. Keep the state and restore a complete backup before starting.'
+  fi
+}
+
 # One command at a time over one state: two bring-ups over the same
 # directories build into, swap and start each other's files. A second stack
 # beside this one takes its own TILO_SH_STATE and TILO_SH_PORT_BASE. The lock
@@ -3372,6 +3392,10 @@ browser() {
 [[ ${BASH_SOURCE[0]} == "$0" ]] || return 0
 cmd=${1:-help}
 shift || true
+case $cmd in
+  # Even an API-only restart runs make_secrets before starting its service.
+  up|restart) check_server_volumes ;;
+esac
 case $cmd in
   up|down|restart) lock_state ;;
 esac

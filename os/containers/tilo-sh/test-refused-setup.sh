@@ -70,6 +70,56 @@ status=0
 (owner_tilo device add --server --json) > "$work/add-tilo" 2>&1 || status=$?
 ((status != 0)) || fault "a device add through owner_tilo ended 0"
 
+# Check before claiming the checkout, stopping services or wiping state.
+# Holding the lock also keeps a broken preflight from actually starting a stack.
+mkdir -p "$state/home/second/server/server/workspaces" "$state/server/lounge"
+printf 'old checkout' > "$state/checkout"
+exec 8>"$state/lock"
+flock -n 8
+refused_before_lock() {
+  local reason=$1 status=0
+  shift
+  bash "$here/stack.sh" "$@" > "$work/preflight" 2>&1 || status=$?
+  [[ $status != 0 ]] && grep -Fq "$reason" "$work/preflight" \
+    || fault "stack.sh $* missed $reason: $(cat "$work/preflight")"
+  [[ $(cat "$state/checkout") == 'old checkout' && ! -e $state/lock.pid ]] \
+    || fault "stack.sh $* took over a state it could not serve"
+}
+refused_before_lock 'earlier workspace server' up
+refused_before_lock 'earlier workspace server' up --fresh
+refused_before_lock 'earlier workspace server' restart --detach api server
+refused_before_lock 'earlier workspace server' restart api
+mv "$state/home/second/server" "$state/server/lounge/server"
+refused_before_lock 'earlier workspace server' restart home
+
+# A stack that already admitted its person may not invent a missing ID or root.
+mv "$state/server/lounge/server" "$work/earlier"
+: > "$state/server/lounge/workspace-id.admitted"
+refused_before_lock 'workspace ID or owner root' up
+printf 'old id' > "$state/server/lounge/workspace-id"
+refused_before_lock 'workspace ID or owner root' restart server
+mkdir -p "$state/secrets"
+printf 'owner root' > "$state/secrets/workspace-root-lounge"
+refused_before_lock 'missing its workspace record' restart server
+
+# Records can predate admission. Even a restart that just prepares the
+# shared secrets must refuse a lost owner root before changing anything.
+rm "$state/server/lounge/workspace-id.admitted"
+records=$state/server/state/tilo/device/own/service/workspaces
+mkdir -p "$records" "$state/server/identity/device/certs" "$state/server/identity/device-private"
+printf 'device' > "$state/server/identity/device-private/keypair.bin"
+printf 'cert' > "$state/server/identity/device/certs/one.bin"
+printf 'record' > "$records/old id.workspace"
+mv "$state/secrets/workspace-root-lounge" "$work/root"
+refused_before_lock 'workspace ID or owner root' restart api
+[[ ! -e $state/secrets/workspace-root-lounge ]] || fault 'a second owner root was made'
+mv "$work/root" "$state/secrets/workspace-root-lounge"
+mv "$state/server/lounge/workspace-id" "$work/id"
+refused_before_lock 'workspace ID or owner root' up
+mv "$work/id" "$state/server/lounge/workspace-id"
+check_server_volumes || fault 'a complete workspace before admission was refused'
+exec 8>&-
+
 if ((faults)); then
   echo "FAIL: $faults things stack.sh does with a refused set-up step did not hold" >&2
   exit 1

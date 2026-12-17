@@ -69,6 +69,67 @@ fail() {
   exit 2
 }
 
+has_device_certificate() {
+  for cert in "$1"/identity/device/certs/*.bin; do
+    [ ! -s "$cert" ] || return 0
+  done
+  return 1
+}
+
+# The old image ran tilo-server workspace --state VOLUME/NAME/server.
+# Its inner server directory (formerly relay) holds the workspace records.
+# A daemon would found the same IDs in its own store, leaving those records
+# and their owners behind. Check every name, even on a partly upgraded
+# volume. The stack still makes NAME/workspace-id and server/host-device.key
+# on a first start, so neither of those alone identifies an old store.
+check_volume() {
+  [ -e "$1" ] || [ -L "$1" ] || return 0
+  [ -d "$1" ] && [ -r "$1" ] && [ -x "$1" ] \
+    || fail "cannot inspect the workspace volume $1 before starting"
+  for dir in "$1"/* "$1"/.[!.]* "$1"/..?*; do
+    if [ -L "$dir" ] && [ ! -e "$dir" ]; then
+      fail "cannot inspect broken link $dir before starting"
+    fi
+    [ -d "$dir" ] || continue
+    [ -x "$dir" ] || fail "cannot inspect $dir for an earlier workspace server"
+    if { [ -d "$dir/server" ] || [ -L "$dir/server" ]; } && [ ! -x "$dir/server" ]; then
+      fail "cannot inspect $dir/server for an earlier workspace server"
+    fi
+    for old in "$dir/server/server" "$dir/server/relay" "$dir/relay"; do
+      if [ -d "$old" ] || [ -L "$old" ]; then
+        fail "earlier workspace server state at $old. Starting could create empty workspaces with the same IDs. Keep the whole volume and its keys. Open a verified copy with the previous server before upgrading."
+      fi
+    done
+  done
+  # A current store without its original device is an incomplete restore.
+  # Do not spend a new ticket or turn it into a different device.
+  # A shell glob also returns no matches when a parent cannot be searched.
+  records=$1
+  for part in state tilo device own service workspaces; do
+    records=$records/$part
+    [ -e "$records" ] || [ -L "$records" ] || return 0
+    [ -d "$records" ] && [ -r "$records" ] && [ -x "$records" ] \
+      || fail "cannot inspect workspace storage at $records before starting"
+  done
+  for record in "$records"/*.workspace; do
+    [ -e "$record" ] || [ -L "$record" ] || continue
+    [ -f "$record" ] && [ -s "$record" ] && [ -r "$record" ] \
+      || fail "incomplete workspace record at $record. Restore the complete volume before starting."
+    [ -s "$1/identity/device-private/keypair.bin" ] && has_device_certificate "$1" \
+      || fail "workspace records in $1 are missing their device identity. Restore the complete volume and its keys before starting."
+  done
+}
+
+# stack.sh asks before it stops anything. Check again here before touching
+# the profile or a pending ticket, including when the image runs on its own.
+if [ "${1:-}" = --check-volume ]; then
+  [ "$#" = 2 ] && [ -n "$2" ] || fail 'usage: --check-volume PATH'
+  check_volume "$2"
+  exit 0
+fi
+state=${TILO_WORKSPACES_STATE:-/run/tilo-workspaces}
+check_volume "$state"
+
 known='TILO_WORKSPACES_STATE TILO_WORKSPACES_WEB_ENTRY TILO_WORKSPACES_LIVE
 TILO_WORKSPACES_ADMISSION TILO_WORKSPACES_DESCRIPTION TILO_WORKSPACES_DEFAULT_ROLE
 TILO_WORKSPACES_WAIT_LIST_MAX TILO_WORKSPACES_CONTACT TILO_WORKSPACES_MAIL_FROM
@@ -83,7 +144,6 @@ for variable in $(env | sed -n 's/^\(TILO_WORKSPACES_[A-Za-z0-9_]*\)=.*/\1/p'); 
   esac
 done
 
-state=${TILO_WORKSPACES_STATE:-/run/tilo-workspaces}
 config=${TILO_SERVER_CONFIG:-$state/server.toml}
 
 # The daemon's identity, profile and state live on the volume, so one ticket is
@@ -113,7 +173,7 @@ owner_root=${TILO_WORKSPACES_ROOT_FILE:-}
 if [ -n "$owner_root" ] && [ ! -r "$owner_root" ]; then
   fail "TILO_WORKSPACES_ROOT_FILE names no readable file: $owner_root"
 fi
-if ! ls "$state/identity/device/certs/"*.bin >/dev/null 2>&1; then
+if ! has_device_certificate "$state"; then
   if [ -n "$owner_root" ]; then
     : # the root the deployment hands makes this device; no ticket joins it
   elif [ -z "${TILO_TICKET:-}" ]; then

@@ -50,6 +50,60 @@ fails_with() {
 has() { grep -Fqx -- "$1" "$config_file" || fail "the configuration lacks: $1"; }
 env_has() { grep -Fqx -- "$1" "$STUB_ENV" || fail "the daemon's environment lacks: $1"; }
 
+# Checking an absent volume creates nothing. An interrupted stack may already
+# have chosen the ID and prepared the VM host key before the daemon first runs.
+volume="$work/kept volume"
+sh "$here/entrypoint.sh" --check-volume "$volume"
+[[ ! -e $volume ]] || fail 'checking a fresh volume created it'
+mkdir -p "$volume/lounge/server"
+printf '%s\n' '4b0d9a52-7b4e-4e0d-9e0e-2b1c2a0c9a11' > "$volume/lounge/workspace-id"
+printf 'host key' > "$volume/lounge/server/host-device.key"
+lounge TILO_WORKSPACES_STATE="$volume" TILO_SERVER_CONFIG="$volume/server.toml"
+env_has "TILO_RUNTIME_PROFILE=$volume"
+
+# The earlier layout may sit beside a current one, under another name, or
+# have stopped before it wrote even the first workspace. In every case the
+# entrypoint must return before it spends a ticket or writes a configuration.
+mkdir -p "$volume/state/tilo/device/own/service/workspaces" "$volume/identity/device/certs"
+printf 'cert' > "$volume/identity/device/certs/one.bin"
+printf 'pending' > "$volume/credentials/tilo.ticket"
+rm "$STUB_ENV"
+for earlier in 'lounge/server/server' 'a second name/server/relay' '.another/relay'; do
+  mkdir -p "$volume/$earlier"
+  fails_with sh "$here/entrypoint.sh" --check-volume "$volume"
+  fails_with lounge TILO_WORKSPACES_STATE="$volume" TILO_SERVER_CONFIG="$volume/new.toml"
+  grep -Fq "$volume/$earlier" "$work/err" || fail 'the refusal did not locate the earlier server'
+  [[ ! -e $STUB_ENV && ! -e $volume/new.toml ]] || fail 'the daemon ran or a configuration was made'
+  [[ $(cat "$volume/credentials/tilo.ticket") == pending ]] || fail 'the pending ticket changed'
+  rmdir "$volume/$earlier"
+done
+ln -s missing "$volume/.another/server"
+fails_with sh "$here/entrypoint.sh" --check-volume "$volume"
+rm "$volume/.another/server"
+
+# A newer store restored without its device must not spend a second ticket.
+printf 'record' > "$volume/state/tilo/device/own/service/workspaces/one.workspace"
+fails_with lounge TILO_WORKSPACES_STATE="$volume"
+grep -Fq 'missing their device identity' "$work/err" || fail 'the missing device was not identified'
+mkdir "$volume/identity/device-private"
+printf 'device' > "$volume/identity/device-private/keypair.bin"
+mv "$volume/identity/device/certs/one.bin" "$work/one.bin"
+fails_with lounge TILO_WORKSPACES_STATE="$volume"
+[[ ! -e $STUB_ENV && $(cat "$volume/credentials/tilo.ticket") == pending ]] \
+  || fail 'the daemon ran or a new ticket replaced the pending one'
+mv "$work/one.bin" "$volume/identity/device/certs/one.bin"
+records=$volume/state/tilo/device/own/service/workspaces
+ln -s missing "$records/two.workspace"
+fails_with sh "$here/entrypoint.sh" --check-volume "$volume"
+rm "$records/two.workspace"
+mv "$records" "$work/records"
+ln -s missing "$records"
+fails_with sh "$here/entrypoint.sh" --check-volume "$volume"
+rm "$records"
+mv "$work/records" "$records"
+lounge TILO_WORKSPACES_STATE="$volume" TILO_SERVER_CONFIG="$volume/server.toml"
+env_has "TILO_RUNTIME_PROFILE=$volume"
+
 # The plain deployment: its web entry and its volume, and a ticket for an empty
 # volume, which the daemon spends from the credentials directory.
 lounge || fail "the plain deployment did not start: $(cat "$work/err")"

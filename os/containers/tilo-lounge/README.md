@@ -139,6 +139,10 @@ the name people know it by.
 
 ## State on the volume
 
+Before updating a persistent deployment, [check the volume and keep a recovery copy](RECOVERY.md).
+The entrypoint stops if an earlier server's records would be left behind. The same
+check runs before a local stack stops either server.
+
 ```
 $TILO_WORKSPACES_STATE/
   identity/       the device key, certificate and login the ticket left
