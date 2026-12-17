@@ -3445,7 +3445,8 @@ button.w-quote-lines:hover .w-quote-body { color: inherit; }
 .w-code-block {
   display: flex;
   flex-direction: column;
-  margin: 6px 0;
+  min-width: 0;
+  margin-block: 4px;
   border-radius: var(--tilo-radius, 10px);
   background: var(--tilo-sidebar, var(--tilo-raised));
   border: 1px solid var(--tilo-border);
@@ -3456,40 +3457,48 @@ button.w-quote-lines:hover .w-quote-body { color: inherit; }
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  padding: 6px 10px 6px 14px;
-  background: color-mix(in srgb, var(--tilo-raised) 70%, var(--tilo-sidebar, var(--tilo-ground)));
+  padding: 4px 6px 4px 14px;
   border-bottom: 1px solid var(--tilo-border);
 }
 .w-code-lang {
-  font-family: var(--tilo-font-mono);
-  font-size: 11.5px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font: 500 13px/1.4 var(--tilo-font-mono);
   color: var(--tilo-text-dim);
 }
-.w-code-copy {
-  height: 24px;
-  padding: 0 8px;
-  font-size: 11.5px;
-  color: var(--tilo-text-dim);
+.w-btn.w-code-copy {
+  flex: none;
+  height: 32px;
+  min-width: 7.75em;
+  font-size: 13px;
 }
-.w-code-copy:hover { color: var(--tilo-text); }
-.w-code-block .w-reading-code {
-  margin: 0;
-  border: 0;
-  border-radius: 0;
-  background: transparent;
+.w-code-copy[data-copied] { color: var(--tilo-success); background: var(--tilo-success-wash); }
+.w-code-copy:not([data-copied]) > svg + svg,
+.w-code-copy[data-copied] > svg:first-child { display: none; }
+@media (pointer: coarse) {
+  .w-code-head { padding-block: 2px; }
+  .w-btn.w-code-copy { height: 44px; font-size: 14px; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .w-code-copy[data-copied] > svg + svg { animation: code-confirm var(--tilo-move, 160ms) var(--tilo-settle, ease-out); }
+  @keyframes code-confirm { from { opacity: 0; scale: .5; } }
 }
 .w-reading-code {
-  margin: 4px 0;
-  padding: 12px 14px;
-  border-radius: var(--tilo-radius, 10px);
-  background: var(--tilo-sidebar, var(--tilo-raised));
-  border: 1px solid var(--tilo-border);
+  margin: 0;
+  padding: 14px;
   overflow-x: auto;
-  font-family: var(--tilo-font-mono);
-  font-size: 12.5px;
-  line-height: 1.5;
+  tab-size: 4;
+  font: 13px/1.6 var(--tilo-font-mono);
 }
-.w-reading-code code { padding: 0; border: 0; background: transparent; }
+.w-reading-code code { font: inherit; padding: 0; border: 0; background: transparent; }
+/* Keep wide answers inside their own scroller. Only break prose inside
+   cells at word boundaries, even in messages that wrap long links. */
+.w-reading .w-table-wrap { min-width: 0; overflow-wrap: normal; }
+.w-reading .w-table { font-size: 14px; font-variant-numeric: tabular-nums; }
+.w-reading .w-table :is(th,td) { text-align: start; vertical-align: top; }
+.w-reading .w-table th { white-space: nowrap; font-size: 13px; }
+.w-reading .w-table td { min-width: 9ch; }
 .w-mention {
   display: inline-flex;
   align-items: center;

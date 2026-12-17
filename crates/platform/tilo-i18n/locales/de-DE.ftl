@@ -301,6 +301,7 @@ block-editor-change-type = Blocktyp ändern
 block-editor-copy-code-hint = Code kopieren
 
 block-editor-code-copied = Kopiert
+block-editor-copy-failed = Kopieren fehlgeschlagen. Markiere den Code und kopiere ihn von Hand.
 widget-breadcrumb = Pfad
 
 widget-filepicker-cancel = Abbrechen

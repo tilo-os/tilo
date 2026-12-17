@@ -361,6 +361,13 @@ function morphNode(existing, next, activeEl, preserveInputValue) {
     return;
   }
 
+  // Keep brief feedback while unrelated parts of an answer stream in.
+  if (existing.hasAttribute('data-copied') && next.hasAttribute('data-copy-code') &&
+      existing.dataset.copyDone === next.dataset.copyDone &&
+      existing.dataset.copyText === next.dataset.copyText &&
+      existing.closest('.w-code-block')?.querySelector('code')?.textContent ===
+        next.closest('.w-code-block')?.querySelector('code')?.textContent) return;
+
   const isFocusedInput = activeEl === existing && (
     existing.tagName === 'INPUT' || existing.tagName === 'TEXTAREA' || existing.tagName === 'SELECT'
   );
@@ -3937,6 +3944,55 @@ export function mountTilolangApp({
     if (tools.querySelector(':scope > .w-menu-wrap.open')) sendWebCmd({kind: 'menu_close'});
   }, true);
 
+  // Clipboard writes must start in the click gesture. A streamed reply may
+  // replace the code while the browser is waiting for permission.
+  const copies = new Map();
+  async function copyReading(button) {
+    const code = button.hasAttribute('data-copy-code');
+    const text = () => {
+      const {copyText, copyCode} = button.dataset;
+      if (copyText != null) return copyText;
+      if (copyCode && copyCode !== 'true' && copyCode !== '1') return copyCode;
+      const block = button.closest('.w-code-block, .w-reading-code, .w-code-editor, pre');
+      const source = block?.querySelector('code, textarea, pre');
+      return source?.value ?? source?.textContent;
+    };
+    const value = text();
+    const previous = copies.get(button);
+    previous?.reset();
+    const label = button.querySelector('span') ?? button;
+    const original = label.textContent;
+    let timer;
+    const attempt = {reset() {
+      clearTimeout(timer);
+      copies.delete(button);
+      if (button.hasAttribute('data-copied')) {
+        delete button.dataset.copied;
+        label.textContent = original;
+      }
+    }};
+    copies.set(button, attempt);
+    try {
+      if (value == null) throw Error('Missing copy source');
+      await doc.defaultView.navigator.clipboard.writeText(value);
+    } catch {
+      if (copies.get(button) !== attempt) return;
+      attempt.reset();
+      onToast(button.dataset.copyFailure || 'Could not copy to clipboard');
+      return;
+    }
+    if (copies.get(button) !== attempt) return;
+    if (!surface.contains(button) || text() !== value) return attempt.reset();
+    if (!code) {
+      attempt.reset();
+      onToast('Copied to clipboard');
+      return;
+    }
+    label.textContent = button.dataset.copyDone || 'Copied';
+    button.dataset.copied = 'true';
+    timer = setTimeout(attempt.reset, 1800);
+  }
+
   // Click handling for direct `WebUiPage` elements
   // Close native overflow menus even when the action handler returns early.
   surface.addEventListener('click', ev => {
@@ -4018,40 +4074,11 @@ export function mountTilolangApp({
       return;
     }
 
-    // Code block Copy button (`[data-copy-code]`) with visual "Copied" feedback
-    const copyCodeEl = ev.target?.closest?.('[data-copy-code]');
-    if (copyCodeEl) {
+    const copy = ev.target?.closest?.('[data-copy-code], [data-copy-text]');
+    if (copy) {
       ev.preventDefault();
       ev.stopPropagation();
-      const explicitCode = copyCodeEl.dataset.copyCode;
-      let txt = copyCodeEl.dataset.copyText
-        ?? (explicitCode && explicitCode !== 'true' && explicitCode !== '1' ? explicitCode : '');
-      if (!txt) {
-        const block = copyCodeEl.closest('.w-code-block, .w-reading-code, .w-code-editor, pre');
-        const codeNode = block?.querySelector?.('code, textarea, pre');
-        txt = codeNode ? (codeNode.value ?? codeNode.textContent ?? '') : '';
-      }
-      const markCopied = () => {
-        const labelNode = copyCodeEl.querySelector('span') || copyCodeEl;
-        if (!copyCodeEl.dataset.origLabel) {
-          copyCodeEl.dataset.origLabel = labelNode.textContent || 'Copy';
-        }
-        labelNode.textContent = 'Copied';
-        copyCodeEl.dataset.copied = 'true';
-        clearTimeout(copyCodeEl._copyTimer);
-        copyCodeEl._copyTimer = setTimeout(() => {
-          labelNode.textContent = copyCodeEl.dataset.origLabel || 'Copy';
-          delete copyCodeEl.dataset.copied;
-        }, 1800);
-      };
-      if (globalThis.navigator?.clipboard?.writeText) {
-        globalThis.navigator.clipboard.writeText(txt).then(
-          () => markCopied(),
-          () => onToast('Could not copy to clipboard'),
-        );
-      } else {
-        markCopied();
-      }
+      void copyReading(copy);
       return;
     }
 
@@ -4109,23 +4136,6 @@ export function mountTilolangApp({
     if (backEl) {
       ev.preventDefault();
       sendWebCmd({kind: 'back'});
-      return;
-    }
-
-    const copyCodeBtn = ev.target?.closest?.('[data-copy-code]');
-    if (copyCodeBtn) {
-      ev.stopPropagation();
-      const pre = copyCodeBtn.closest('.w-code-block')?.querySelector('pre code, pre');
-      const text = pre?.textContent ?? '';
-      if (text && navigator?.clipboard?.writeText) {
-        void navigator.clipboard.writeText(text).then(() => {
-          const prev = copyCodeBtn.textContent;
-          copyCodeBtn.textContent = 'Copied';
-          setTimeout(() => {
-            if (!disposed) copyCodeBtn.textContent = prev || 'Copy';
-          }, 1400);
-        }, () => {});
-      }
       return;
     }
 
@@ -4213,21 +4223,6 @@ export function mountTilolangApp({
         text: swatchEl.dataset.val,
         mode: 'edit',
       });
-      return;
-    }
-
-    const copyEl = ev.target?.closest?.('[data-copy-text]');
-    if (copyEl) {
-      ev.stopPropagation();
-      const txt = copyEl.dataset.copyText ?? '';
-      if (globalThis.navigator?.clipboard?.writeText) {
-        globalThis.navigator.clipboard.writeText(txt).then(
-          () => onToast('Copied to clipboard'),
-          () => onToast('Could not copy to clipboard'),
-        );
-      } else {
-        onToast('Clipboard is unavailable in this browser context');
-      }
       return;
     }
 
@@ -5177,6 +5172,7 @@ export function mountTilolangApp({
     },
     dispose() {
       disposed = true;
+      for (const copy of copies.values()) copy.reset();
       replyModels?.dispose();
       activity?.dispose();
       historyFeed?.dispose();

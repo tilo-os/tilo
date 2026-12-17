@@ -3083,6 +3083,65 @@ async function assistantReadingFixture(t) {
   return {css, tab};
 }
 
+test('a streaming reply copies its visible code once and only confirms successful writes', async t => {
+  const {css, tab} = await assistantReadingFixture(t);
+  await tab.send('Emulation.setTouchEmulationEnabled', {enabled:true});
+  await tab.send('Emulation.setDeviceMetricsOverride', {width:320,height:568,deviceScaleFactor:1,mobile:false});
+  const result = await tab.evaluate(`(async () => {
+    const {mountTilolangApp} = await import('/shell/tilolang-view.mjs');
+    const style = document.createElement('style');
+    style.textContent = ${JSON.stringify(css)};
+    document.head.append(style);
+    const writes = [], errors = [];
+    let finish, app;
+    const clipboard = {writeText(text) {
+      writes.push(text);
+      return new Promise((resolve, reject) => { finish = ok => ok ? resolve() : reject(new DOMException('Denied')); });
+    }};
+    const settle = async ok => { finish(ok); await Promise.resolve(); };
+    Object.defineProperty(navigator, 'clipboard', {configurable:true, value:clipboard});
+    await new Promise(onReady => {
+      app = mountTilolangApp({container:document.body, appDir:'apps/tl/assistant', appId:'so.tilo.assistant',
+        client:{onChanges(){return ()=>{};}}, onToast:text=>errors.push(text), onReady});
+    });
+    const show = (source, after = '') => app.setReading('thread', '<article class="w-reading">' +
+      '<div class="w-code-block"><div class="w-code-head"><span class="w-code-lang">' +
+      'A-very-long-language-name-for-this-example</span><button class="w-btn plain small w-code-copy" ' +
+      'data-copy-code="1" data-copy-done="Kopiert" data-copy-failure="Fehler" aria-label="Code kopieren">' +
+      '<svg class="tilo-glyph"></svg><svg class="tilo-glyph"></svg><span role="status">Kopieren</span></button></div>' +
+      '<pre class="w-reading-code"><code>' + source + '</code></pre></div>' + after + '</article>');
+    const source = 'if (a &lt; b) {\\n    print(&quot;&amp;&quot;);\\n}';
+    show(source);
+    const button = app.surface.querySelector('button');
+    const box = button.getBoundingClientRect();
+    const fits = box.height >= 44 && box.right <= innerWidth && box.left >= 0;
+    button.focus();
+    button.querySelector('svg').dispatchEvent(new MouseEvent('click', {bubbles:true}));
+    const pending = button.textContent === 'Kopieren';
+    await settle(true);
+    show(source, '<p>More words</p>');
+    const kept = button.textContent === 'Kopiert' && document.activeElement === button &&
+      button.getBoundingClientRect().width === box.width && button.querySelector('svg + svg').getBoundingClientRect().width > 0;
+    button.click();
+    show('return 42;');
+    await settle(true);
+    const fresh = button.textContent === 'Kopieren' && !button.hasAttribute('data-copied');
+    button.click();
+    await settle(false);
+    Object.defineProperty(navigator, 'clipboard', {value:undefined});
+    button.click();
+    const refused = !button.hasAttribute('data-copied') && button.textContent === 'Kopieren';
+    Object.defineProperty(navigator, 'clipboard', {value:clipboard});
+    button.click();
+    app.dispose();
+    await settle(false);
+    return {fits, pending, kept, fresh, refused, writes, errors};
+  })()`);
+  const code = 'if (a < b) {\n    print("&");\n}';
+  assert.deepEqual(result, {fits:true, pending:true, kept:true, fresh:true, refused:true,
+    writes:[code,code,'return 42;','return 42;'], errors:['Fehler','Fehler']});
+});
+
 test('Assistant keeps the first draft focused as it settles below the reply', async t => {
   const {css, tab} = await assistantReadingFixture(t);
   for (const reduced of [false, true]) {

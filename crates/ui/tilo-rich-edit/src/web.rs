@@ -4,6 +4,8 @@
 use std::fmt::Write as _;
 
 use tilo_ui_base::component::{WebRender, WebRenderCtx};
+use tilo_ui_base::i18n::widget_text;
+use tilo_ui_base::icons::{Icon, glyph_svg};
 use tilo_ui_base::page_css::escape;
 
 use crate::DeclaredLine;
@@ -152,28 +154,35 @@ fn render_rich_doc(doc: &tilo_ui_graph::rich::RichText, out: &mut String) {
                 idx += 1;
             }
             "code" | "code_block" => {
-                let lang = match block
+                let language = match block
                     .attrs
                     .get("language")
                     .or_else(|| block.attrs.get("lang"))
                 {
-                    Some(tilo_ui_graph::rich::Attr::Text(s)) if !s.trim().is_empty() => s.trim(),
-                    _ => "",
+                    Some(tilo_ui_graph::rich::Attr::Text(s)) if !s.trim().is_empty() => {
+                        escape(s.trim())
+                    }
+                    _ => escape(&widget_text("block-kind-code-short")),
                 };
-                let escaped_code = escape(&block.text);
-                out.push_str("<div class=\"w-code-block\"><div class=\"w-code-head\">");
                 let _ = write!(
                     out,
-                    "<span class=\"w-code-lang\">{}</span>",
-                    escape(if lang.is_empty() { "code" } else { lang })
+                    concat!(
+                        r#"<div class="w-code-block"><div class="w-code-head">"#,
+                        r#"<span class="w-code-lang">{}</span>"#,
+                        r#"<button type="button" class="w-btn plain small w-code-copy" data-copy-code="1" "#,
+                        r#"data-copy-done="{}" data-copy-failure="{}" aria-label="{}">"#,
+                        r#"{}{}<span role="status">{}</span></button></div>"#,
+                        r#"<pre class="w-reading-code" dir="ltr"><code>"#,
+                    ),
+                    language,
+                    escape(&widget_text("block-editor-code-copied")),
+                    escape(&widget_text("block-editor-copy-failed")),
+                    escape(&widget_text("block-editor-copy-code-hint")),
+                    glyph_svg(Icon::Copy),
+                    glyph_svg(Icon::Check),
+                    escape(&widget_text("widget-copy")),
                 );
-                let _ = write!(
-                    out,
-                    "<button type=\"button\" class=\"w-btn plain small w-code-copy\" data-copy-code=\"1\" data-copy-text=\"{escaped_code}\" aria-label=\"Copy code\">{}<span>Copy</span></button>",
-                    tilo_ui_base::icons::glyph_svg(tilo_ui_base::icons::Icon::Copy)
-                );
-                out.push_str("</div><pre class=\"w-reading-code\"><code>");
-                out.push_str(&escaped_code);
+                out.push_str(&escape(&block.text));
                 out.push_str("</code></pre></div>");
                 idx += 1;
             }

@@ -300,6 +300,7 @@ block-editor-change-type = Change block type
 block-editor-copy-code-hint = Copy code
 
 block-editor-code-copied = Copied
+block-editor-copy-failed = Couldn’t copy. Select the code and copy it manually.
 widget-breadcrumb = Path
 
 widget-filepicker-cancel = Cancel
