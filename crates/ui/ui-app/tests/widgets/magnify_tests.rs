@@ -696,12 +696,20 @@ fn a_rows_parts_follow_each_others_widths() {
 }
 
 fn crowded_shelf() -> Driver {
+    crowded_shelf_with(Theme::dark())
+}
+
+fn crowded_shelf_with(theme: Theme) -> Driver {
     let lane = Scrollable::from_props(
         "strip",
         ScrollProps {
             across: true,
             strip: true,
-            content: Some(Box::new(scaled_dock(0.5, 20, Some(1.0)).no_wrap())),
+            content: Some(Box::new(
+                scaled_dock(0.5, 20, Some(1.0))
+                    .no_wrap()
+                    .with_align_items(taffy::AlignItems::FlexEnd),
+            )),
             ..Default::default()
         },
     );
@@ -719,12 +727,85 @@ fn crowded_shelf() -> Driver {
     );
     let mut driver = Driver::new_with_theme(
         tilo_ui_app::State::new(),
-        Box::new(chrome),
+        Box::new(
+            Column::new()
+                .with_no_padding()
+                .with_extra_top_padding(50.0)
+                .push(Box::new(chrome)),
+        ),
         (300, 120),
-        Theme::dark(),
+        theme,
     );
     driver.relayout();
     driver
+}
+
+#[test]
+fn tabbing_through_a_crowded_dock_keeps_the_focused_tile_out_of_the_fade() {
+    use tilo_ui_base::surface::{ContentEdge, content_edge_fade_band};
+
+    for reduced in [false, true] {
+        let theme = if reduced {
+            Theme::light()
+        } else {
+            Theme::dark()
+        };
+        let mut driver = crowded_shelf_with(theme.with_reduce_motion(reduced));
+        driver.tab(false); // scroll pane
+        driver.tab(false); // first tile
+        assert!(settle(&mut driver, &mut Vec::new()));
+        let start = driver.targets()["t0"].x0;
+        let band =
+            tilo_ui_base::widget::Widget::get_rect(driver.widget_mut::<ChromeBody>().unwrap());
+        for _ in 0..10 {
+            driver.tab(false);
+        }
+        let mut positions = Vec::new();
+        assert!(driver.wait_until(Duration::from_secs(3), |driver| {
+            positions.push(driver.targets()["t0"].x0);
+            driver.next_frame().is_none()
+        }));
+        let end = driver.targets()["t0"].x0;
+        assert!(end < start);
+        assert_eq!(
+            positions.iter().any(|&x| x < start && x > end),
+            !reduced,
+            "strip travel: {positions:?}"
+        );
+        for (back, index) in [(false, 10), (true, 3)] {
+            if back {
+                for _ in 3..10 {
+                    driver.tab(true);
+                }
+                assert!(settle(&mut driver, &mut Vec::new()));
+            }
+            assert_eq!(
+                driver.focused_access_node().and_then(|node| node.name),
+                Some(format!("Tile {index}"))
+            );
+            let tile = driver.targets()[&format!("t{index}")];
+            let clip = driver
+                .widget_mut::<Scrollable>()
+                .unwrap()
+                .content_viewport_rect();
+            assert!(
+                tile.y1 <= band.y1 && tile.y0 >= 0.0,
+                "tile {tile:?}, shelf {band:?}"
+            );
+            let neighbour =
+                driver.targets()[&format!("t{}", if back { index + 1 } else { index - 1 })];
+            assert!(
+                (neighbour.y1 - tile.y1).abs() <= 1.0,
+                "tiles should share a baseline: {neighbour:?} and {tile:?}"
+            );
+            let leading = content_edge_fade_band(clip, ContentEdge::Leading);
+            let trailing = content_edge_fade_band(clip, ContentEdge::Trailing);
+            assert!(
+                tile.x0 >= leading.x1 - 1.0 && tile.x1 <= trailing.x0 + 1.0,
+                "focused tile {index} under a fade: {tile:?}, viewport {clip:?}"
+            );
+        }
+    }
 }
 
 #[test]

@@ -1258,6 +1258,33 @@ impl Scrollable {
         distance
     }
 
+    // Keep a selected control clear of the continuation fade. In a very
+    // narrow strip the control itself takes priority over either margin.
+    fn strip_context(&self, rect: Rect) -> Rect {
+        if !self.strip || !self.edge_fade {
+            return rect;
+        }
+        let margin = |span: f32, size: f64| {
+            ((f64::from(span) - size) * 0.5).clamp(0.0, tilo_ui_base::surface::CONTENT_FADE_PX)
+        };
+        if self.axis_has_horizontal() {
+            rect.inflate(margin(self.viewport_w, rect.width()), 0.0)
+        } else {
+            rect.inflate(0.0, margin(self.effective_viewport_h(), rect.height()))
+        }
+    }
+
+    fn reveal_focus_rect(&mut self, rect: Rect) {
+        let x = f32_of_f64(rect.x0 - self.rect.x0) + self.offset_x;
+        let y = f32_of_f64(rect.y0 - self.rect.y0) + self.offset_y;
+        let (w, h) = (f32_of_f64(rect.width()), f32_of_f64(rect.height()));
+        if self.strip && tilo_ui_base::focus_visible::navigating() {
+            self.scroll_into_view(x, y, w, h);
+        } else {
+            self.scroll_into_view_at_once(x, y, w, h);
+        }
+    }
+
     /// Show the content rect at `x`, `y` (`w` by `h`, in content
     /// coordinates), moving as little as it takes. A jump the person's hand
     /// or key just asked for moves there ([`tilo_ui_base::motion::ScrollTo`]): it
@@ -1430,6 +1457,7 @@ impl Scrollable {
             self.landed = true;
             self.shown_event.fire_view(None);
         }
+        let rect = self.strip_context(rect);
         let viewport = self.content_viewport_rect();
         let x = f32_of_f64(rect.x0 - viewport.x0) + self.offset_x;
         let y = f32_of_f64(rect.y0 - viewport.y0) + self.offset_y;
@@ -2167,6 +2195,7 @@ impl Widget for Scrollable {
                     f64::from(self.effective_viewport_h()),
                 )
             });
+            let focus = focus.map(|(path, rect)| (path, self.strip_context(rect)));
             let path = focus.as_ref().map(|(path, _)| path.clone());
             // The first keyboard reveal can precede the dock spring. Follow
             // the growing run only while it changes the scroll extent, so
@@ -2186,12 +2215,7 @@ impl Widget for Scrollable {
             if path != self.last_focus_path || growing {
                 self.last_focus_path = path;
                 if let Some((_, rect)) = focus {
-                    self.scroll_into_view_at_once(
-                        f32_of_f64(rect.x0 - self.rect.x0) + self.offset_x,
-                        f32_of_f64(rect.y0 - self.rect.y0) + self.offset_y,
-                        f32_of_f64(rect.width()),
-                        f32_of_f64(rect.height()),
-                    );
+                    self.reveal_focus_rect(rect);
                     let clip = self.content_viewport_rect();
                     let origin = self.content_origin();
                     if let (Some(child), Some(node)) = (&mut self.child, self.child_node) {
@@ -2718,6 +2742,10 @@ impl Widget for Scrollable {
         };
         if !child.stands_for(target.cast::<()>()) && !child.reveal_descendant(target, rect) {
             return false;
+        }
+        if self.strip {
+            self.reveal_focus_rect(self.strip_context(rect));
+            return true;
         }
         let viewport = self.content_viewport_rect();
         let x = tilo_ui_base::num::f32_of_f64(rect.x0 - viewport.x0 + f64::from(self.offset_x));

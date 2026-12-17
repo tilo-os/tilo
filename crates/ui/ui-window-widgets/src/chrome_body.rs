@@ -480,6 +480,18 @@ impl Decorator for ChromeBody {
             crate::magnify::RunLayout::input(&self.container, self.reserve),
             || self.container.build_layout(taffy, theme, node_map),
         );
+        // Content-sized scrollers opt out of stretch with an explicit
+        // start alignment. Let the shelf choose the cross-axis anchor so
+        // a magnified bottom row grows up, away from the screen edge.
+        if self.reserve
+            && self.edge == ChromeEdge::Bottom
+            && let Some(&child) = taffy.children(node).unwrap_or_default().first()
+            && let Ok(mut style) = taffy.style(child).cloned()
+            && style.align_self == Some(taffy::AlignSelf::FlexStart)
+        {
+            style.align_self = Some(taffy::AlignSelf::FlexEnd);
+            let _ = taffy.set_style(child, style);
+        }
         // The node is this body's: the hooks it overrides (the band it reserves) are reached
         // through the node map, where the inner body would otherwise stand.
         tilo_ui_base::widget::register_node(node_map, node, self);

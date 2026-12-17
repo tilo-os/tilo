@@ -598,7 +598,19 @@ impl Widget for Magnify {
         let now = frame_now();
         self.follow(now);
         self.child.set_visual_scale(self.child_scale(self.applied));
-        self.child.build_layout(taffy, theme, node_map)
+        let node = self.child.build_layout(taffy, theme, node_map);
+        // A hugging wrapper aligns itself at the start by default. A tile
+        // should follow the row's outer edge just like a bare icon, or
+        // smaller neighbours ride up with the tallest tile in the wave.
+        if self.tile.is_some()
+            && let Ok(style) = taffy.style(node)
+            && style.align_self == Some(taffy::AlignSelf::Start)
+        {
+            let mut aligned = style.clone();
+            aligned.align_self = None;
+            let _ = taffy.set_style(node, aligned);
+        }
+        node
     }
 
     fn apply_layout(&mut self, taffy: &taffy::TaffyTree<()>, node: NodeId, origin: Point) {
