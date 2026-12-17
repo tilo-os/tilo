@@ -1,0 +1,12 @@
+{
+  "schema_version": 1,
+  "profile": "lenovo-83ed",
+  "files": {
+    "adsp_dtbs.elf": "5556fa684f96b203c330ba0bc2daddedeb5c358ff423b3d190e74ddfcde8b9ad",
+    "cdsp_dtbs.elf": "9ea41f43725e0210de43714ea232e60f7610eb118f79df4f7877db88a8eda87d",
+    "qcadsp8380.mbn": "0497f837f1d3b1788cbdb1fad665eea1e42fd5ad3a41fabffd421e5df7b9a1fc",
+    "qccdsp8380.mbn": "efcffa4cb458ee1f2b3ac7f81b14873662e7898426ff801695bfb6d6719cabbe",
+    "qcdxkmsuc8380.mbn": "31a3143b19b809b1eac200630ad9b50d0893a4820ba9e2cc5a03c0796f592da9",
+    "qcvss8380.mbn": "3456a15e01528c2ba2957ef2b78daefd875841b262dc02f0c3bb03c33cba657f"
+  }
+}

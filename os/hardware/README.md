@@ -172,8 +172,8 @@ leaves only the console log, which now has every message up to the reset.
 
 For the Lenovo profile, place these six files and `manifest.json` in
 `os/hardware/firmware/lenovo-83ed/`. This directory is a local build input;
-firmware blobs must not be committed. Preserve the matching Windows driver
-package pair when selecting `qccdsp8380.mbn` and `cdsp_dtbs.elf`.
+firmware blobs must not be committed. Keep the matching pair from one source revision
+when selecting `qccdsp8380.mbn` and `cdsp_dtbs.elf`.
 
 - `qcdxkmsuc8380.mbn`
 - `qcvss8380.mbn`
@@ -187,30 +187,44 @@ The manifest has exactly three fields: `schema_version` (integer `1`),
 basenames to its lowercase SHA-256). Hashes bind the selected local copies;
 they do not prove compatibility or establish a publisher's signature.
 
-### Public firmware gap for Lenovo 83ED
+### Upstream firmware candidate for Lenovo 83ED
 
-The six-file input above was extracted from this laptop's Windows drivers for
-private development. As checked on 2026-09-25, upstream
-[linux-firmware's 83ED directory](https://gitlab.com/kernel-firmware/linux-firmware/-/tree/main/qcom/x1e80100/LENOVO/83ED)
-and Fedora's
-[qcom-firmware file list](https://packages.fedoraproject.org/pkgs/linux-firmware/qcom-firmware/fedora-44-updates.html)
-contain five of those six names. Neither lists `cdsp_dtbs.elf` for 83ED.
-The five locally extracted files also have different SHA-256 values from the
-same-named upstream 83ED files, so a distro package cannot silently replace
-the reviewed private six-file set. The upstream
-[83ED entries in WHENCE](https://gitlab.com/kernel-firmware/linux-firmware/-/blob/main/WHENCE)
-identify the five published files and their licensing references; that does
-not establish redistribution rights for the separately extracted Windows
-files. The [Linux board device tree](https://github.com/torvalds/linux/blob/master/arch/arm64/boot/dts/qcom/x1e80100-lenovo-yoga-slim7x.dts)
-requests the 83ED `cdsp_dtbs.elf` alongside `qccdsp8380.mbn`.
+[linux-firmware commit f5b443a8](https://kernel.googlesource.com/pub/scm/linux/kernel/git/firmware/linux-firmware.git/+/f5b443a84fcb2728196f7ec0f872ed5d6d416bf0)
+added `cdsp_dtbs.elf` and updated `qccdsp8380.mbn` together. That revision has
+all six files the profile requests. The [candidate manifest](upstream/lenovo-83ed/manifest.json)
+pins the uncompressed upstream bytes for device testing. The board release
+still imports the separately pinned OCI artifact in `os/publication.env`.
 
-Do not publish a public 83ED image from the extracted six-file set. Before a
-public release, obtain an authoritative, redistributable 83ED CDSP DTB source
-with its license and notices, confirm the full firmware set against the
-target kernel on the device, and build and sign the image in CI. A profile
-that omits CDSP firmware would need a separately reviewed device tree and
-physical test of the resulting feature loss; this profile still requires all
-six files.
+To check a local linux-firmware Git checkout, set `LINUX_FIRMWARE` to the
+checkout path and run this from the Tilo repository root with Bash and jq.
+The temporary directory stays separate from the build inputs.
+
+```bash
+(
+  set -euo pipefail
+  revision=f5b443a84fcb2728196f7ec0f872ed5d6d416bf0
+  candidate=$(mktemp -d)
+  trap 'rm -rf "$candidate"' EXIT
+  cp os/hardware/upstream/lenovo-83ed/manifest.json "$candidate/"
+  profile=os/hardware/profiles/lenovo-83ed.json
+  jq -e --slurpfile profile "$profile" \
+    '(.files | keys) == ($profile[0].firmware | keys)' "$candidate/manifest.json" >/dev/null
+  jq -r '.firmware[]' "$profile" > "$candidate/paths"
+  while read -r path; do
+    git -C "${LINUX_FIRMWARE:?}" show "$revision:$path" > "$candidate/${path##*/}"
+  done < "$candidate/paths"
+  cd "$candidate"
+  jq -r '.files | to_entries[] | "\(.value)  \(.key)"' manifest.json | sha256sum -c -
+)
+```
+
+Review `WHENCE`, `LICENSES/LICENSE.qcom` and `LICENSES/NOTICE.qcom` at that
+same revision and carry the applicable notices with the image. Keep any
+Windows driver extracts private. Before changing the release pins, test the
+whole upstream set with the target kernel on the 83ED, including display,
+video, audio and compute DSP startup, suspend and resume. Publish the reviewed
+firmware artifact, pin its digest and manifest together and verify the signed
+board image and its update path.
 
 ## Image build integration
 

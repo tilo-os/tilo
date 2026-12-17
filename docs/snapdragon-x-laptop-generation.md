@@ -81,14 +81,13 @@ a boot that failed first:
   encrypted root is opened. A 2nd-generation Adreno will ask for names no
   released linux-firmware carries yet, and the names it asks for are only
   knowable from a kernel that has driven the block.
-- **The Qualcomm Windows-driver firmware set** for display, video, audio and
+- **The Qualcomm firmware set** for display, video, audio and
   compute DSPs (`qcdxkmsuc*`, `qcvss*`, `qcadsp*`, `qccdsp*` and the two
-  `*_dtbs.elf`), extracted from the machine's own Windows drivers, staged under
-  `os/hardware/firmware/<profile>/` with a hash manifest and never committed.
-  The public firmware gap for the 83ED set is described in
-  `os/hardware/README.md`; a 2nd-generation set starts with the same
-  redistribution question and usually ends with the same answer for the CDSP
-  DTBs.
+  `*_dtbs.elf`). Stage a matched set under `os/hardware/firmware/<profile>/`
+  with a hash manifest and keep the binaries out of Git. The
+  [83ED upstream candidate](../os/hardware/README.md#upstream-firmware-candidate-for-lenovo-83ed)
+  covers that board alone. Check the source, notices and device tree for
+  each new machine before testing it.
 - **Radio firmware and board data.** Wi-Fi and Bluetooth come from the distro's
   firmware packages when the module's calibration entry exists; a new module
   needs its `board-2.bin` entry and, for Bluetooth, the ROM/board-specific NVM
