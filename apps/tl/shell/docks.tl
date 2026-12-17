@@ -380,22 +380,18 @@ view dock_run(s: Shell, compact_width: Float, span: Float) {
 /// of the person's devices is not a window of this shell's dock, and an app the document already
 /// holds (pinned, or pinned and running) stands in the run, once.
 fn unfiled_running(s: Shell) -> List<DockItem> {
-    let windows = device.windows.all.filter(w -> not w.elsewhere).sort_by(w -> w.recency)
-    return windows
-        .filter(w -> front_of_its_app(windows, w))
-        .filter(w -> not s.dock_items.any(i -> i.key == w.app_key))
+    // Sort stably by app so its most recent window leads its run.
+    // Compare neighbours once instead of searching from the start for every tab.
+    let by_app = device.windows.all
+        .filter(w -> not w.elsewhere)
+        .sort_by(w -> w.recency)
         .sort_by(w -> w.app_key)
-        .map(w -> running_item(w))
-    // Switching windows never swaps the tiles under the pointer.
-}
-
-/// Whether `w` is the window of its app the person was in last: the first of `windows` showing
-/// that app, they being in the order of the walk.
-fn front_of_its_app(windows: List<device.Window>, w: device.Window) -> Bool {
-    if let front = windows.find(v -> v.app_key == w.app_key) {
-        return front.key == w.key
-    }
-    return false
+    by_app.flat_map(
+        (w, i) -> if (i == 0 or by_app.at(i - 1)?.app_key != .some(w.app_key))
+            and not s.dock_items.any(item -> item.key == w.app_key) {
+            [running_item(w)]
+        } else { [] },
+    )
 }
 
 /// The dock's item for the running window `w`: the window's app, by its `app_key`, named as the
@@ -425,21 +421,44 @@ view dock_running_tiles(s: Shell, running: List<DockItem>, front: Text, preview:
     }
 }
 
-/// What a press on a dock item does, by the app the item stands for: a window of that app on this
-/// screen comes to the front, so the shell says which window the person is in and the top bar's
-/// commands are its own; the window is the one the item was drawn for, so a press never opens a
-/// second copy. An app with no window open is opened (`session.open_app`). The launcher's own
-/// item is no app: its press shows the launcher straight away, with nothing of the person's record
-/// to run on, so a page whose person's devices give no answer still opens it.
-///
-/// It takes the app's key and not the item: an item the shell's document holds reaches an action as
-/// a document reference, and the press names the one thing it needs, so a run's item reaches it
-/// without a `DockItem` parameter to fit.
+/// One local app's tabs, in the same order as the window switcher.
+fn dock_windows(key: Text) -> List<device.Window> {
+    device.windows.all.filter(w -> w.app_key == key and not w.elsewhere).sort_by(w -> w.recency)
+}
+
+/// Use a window's stable group for cycling. Older readings omit the
+/// group for standalone windows, which still have a unique tab key.
+fn dock_group(w: device.Window) -> Text {
+    if w.group_key == "" { w.key } else { w.group_key }
+}
+
+/// Use the current workspace first. An app open only in another workspace
+/// still has a destination, but repeated presses stay in the chosen workspace.
+fn dock_destination_window(windows: List<device.Window>, front: Text) -> Option<device.Window> {
+    if windows.len() < 2 {
+        return windows.first()
+    }
+    if let current = windows.find(w -> w.key == front) {
+        let group = dock_group(current)
+        let peers = windows.filter(
+            w -> w.workspace_key == current.workspace_key and dock_group(w) != group,
+        )
+        if peers.is_empty() {
+            return .some(current)
+        }
+        // Focus changes recency. Walking stable groups prevents a three-window
+        // app from bouncing between just the last two windows.
+        let ordered = peers.sort_by(w -> w.tab_index).sort_by(w -> dock_group(w))
+        return ordered.find(w -> dock_group(w) > group) ?? ordered.first()
+    }
+    let workspace = front_workspace()
+    windows.find(w -> w.workspace_key == workspace) ?? windows.first()
+}
+
+/// First press returns to the app. A further press visits the next window.
+/// Resolve again at activation so a window closed since paint cannot be chosen.
 action open_item(s: Shell, key: Text (label: "App")) {
-    if let w = device.windows.all
-            .filter(w -> w.app_key == key and not w.elsewhere)
-            .sort_by(w -> w.recency)
-            .first() {
+    if let w = dock_destination_window(dock_windows(key), dock_focus(s)) {
         if let held = s.minimized.find(m -> m.place == w.key) { s.minimized.remove(held) }
         session.focus(window: window(w))
     } else { session.open_app(app: key) }
@@ -469,6 +488,19 @@ fn dock_focus(s: Shell) -> Text {
         ?? ""
 }
 
+/// One segment in the fixed 16 by 6 point running mark, rotated on side docks.
+fn dock_mark(side: Bool, offset: Float, span: Float, depth: Float, focused: Bool) -> ui.Shape {
+    let cross = (6.0 - depth) / 12.0
+    ui.Shape.rect(
+        x: if side { cross } else { offset / 16.0 },
+        y: if side { offset / 16.0 } else { cross },
+        w: if side { depth / 6.0 } else { span / 16.0 },
+        h: if side { span / 16.0 } else { depth / 6.0 },
+        round: 0.5,
+        fill: .some(if focused { .accent } else { .muted }),
+    )
+}
+
 /// One dock item: its glyph, with its badge on the glyph's top trailing corner (the count of what
 /// is new, or the mark that it wants the person), as a dock has always badged an app. The count is
 /// the button's own (`count:`), so it stands on the glyph and never on the tile beside it, and the
@@ -485,10 +517,17 @@ view dock_tile(
     extra: Option<ExtraDock> = .none,
 ) {
     let title = dock_item_name(item)
-    let windows = device.windows.all.filter(w -> w.app_key == item.key and not w.elsewhere)
+    let windows = dock_windows(item.key)
+    let current = windows.find(w -> w.key == front)
+    let destination = dock_destination_window(windows, front)
+    let multiple = if let first = destination {
+        windows.any(
+            w -> w.workspace_key == first.workspace_key and dock_group(w) != dock_group(first),
+        )
+    } else { false }
     let is_running = item.running or not windows.is_empty()
     let attention = item.attention or windows.any(w -> w.attention)
-    let focused = front != "" and windows.any(w -> w.key == front)
+    let focused = front != "" and current != .none
     let name = if item.badge == 0 { title } else { "{title}, {item.badge} new" }
     let edge = extra?.edge ?? s.dock_edge
     let access = edge == .left or edge == .right
@@ -517,13 +556,13 @@ view dock_tile(
                 }
                 if windows.len() > 1 {
                     ui.MenuSeparator()
-                    for w in windows.sort_by(w -> w.recency) {
-                        ui.MenuItem(w.title, checked: w.focused) {
+                    for w in windows {
+                        ui.MenuItem(w.title, checked: w.key == front) {
                             on choose: restore_window(s, w.key)
                         }
                     }
                 }
-                if let w = windows.sort_by(w -> w.recency).first() {
+                if let w = current ?? destination {
                     ui.MenuSeparator()
                     ui.MenuItem("Close", icon: .x) {
                         on choose: session.close(place: the_place(w.key))
@@ -553,7 +592,9 @@ view dock_tile(
                 icon_only: true,
                 role: if look == .tiles { .tile } else if focused { .primary } else { .plain },
                 toggled: focused and look != .tiles,
-                description: title,
+                description: if focused and multiple and s.editing == "" {
+                    "Switch to {destination?.title ?? title}"
+                } else { title },
                 size: if look == .compact or s.dock_size == .small {
                     .small
                 } else if s.dock_size == .large { .large } else { .regular },
@@ -572,10 +613,17 @@ view dock_tile(
             // Grow the focus mark along the edge, leaving the outward
             // gutter and the icon's hit target unchanged on every side.
             let taskbar = s.preset == .windows and look == .tiles
-            let span = if taskbar {
+            let span = if multiple {
+                if focused { 10.0 } else if taskbar { 6.0 } else { 4.0 }
+            } else if taskbar {
                 if focused { 16.0 } else { 8.0 }
             } else if focused { 10.0 } else { 4.0 }
             let depth = if taskbar or focused { 3.0 } else { 4.0 }
+            // Keep both shapes through the transition so the second dot
+            // can grow and retract without changing the tile's layout.
+            let tail = if multiple { depth } else { 0.0 }
+            let gap = if multiple { 2.0 } else { 0.0 }
+            let start = (16.0 - span - gap - tail) / 2.0
             row(
                 at: if edge == .left {
                     .leading
@@ -587,15 +635,10 @@ view dock_tile(
             ) {
                 ui.Drawing(
                     [
-                        ui.Shape.rect(
-                            x: if access { (6.0 - depth) / 12.0 } else { (16.0 - span) / 32.0 },
-                            y: if access { (16.0 - span) / 32.0 } else { (6.0 - depth) / 12.0 },
-                            w: if access { depth / 6.0 } else { span / 16.0 },
-                            h: if access { span / 16.0 } else { depth / 6.0 },
-                            round: 0.5,
-                            fill: .some(if focused { .accent } else { .muted }),
-                        ),
+                        dock_mark(access, start, span, depth, focused),
+                        dock_mark(access, start + span + gap, tail, depth, focused),
                     ],
+                    motion: .brisk,
                     meaning: .decoration,
                     width: .some(if access { 6.0 } else { 16.0 }),
                     height: .some(if access { 16.0 } else { 6.0 }),

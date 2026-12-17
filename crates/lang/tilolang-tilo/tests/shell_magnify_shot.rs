@@ -1231,3 +1231,66 @@ fn dragging_the_dock_to_the_screen_boundary_moves_its_live_tiles() {
         "dragged from {grip:?}: {files:?}"
     );
 }
+
+#[test]
+fn repeated_dock_presses_visit_each_local_window_once() {
+    use serde_json::json;
+    use tilolang_runtime::ResourceRef;
+
+    let mut shell = StagedWindow::staged(
+        "the traditional desktop",
+        (1280, 800),
+        tilo_ui_base::Theme::dark(),
+    );
+    let host = shell.instance.host().expect("desktop");
+    let at = ResourceRef::parse_id("session:windows", "so.tilo.device#Windows").unwrap();
+    let (mut windows, _) = host.runtime().reading(&at).expect("session windows");
+    let sample = windows["all"][0].clone();
+    let mut tabs = Vec::new();
+    for (key, group) in [
+        ("w1", "a"),
+        ("w2", "d"),
+        ("w3", "b"),
+        ("w4", "c"),
+        ("w5", "d"),
+        ("w6", "e"),
+    ] {
+        let mut tab = sample.clone();
+        tab["key"] = json!(key);
+        tab["group_key"] = json!(group);
+        tab["tab_index"] = json!(i32::from(key == "w2"));
+        tab["elsewhere"] = json!(key == "w3");
+        tab["workspace_key"] = json!(if key == "w4" { "away" } else { "home" });
+        tabs.push(tab);
+    }
+    for (from, to) in [("w1", "w5"), ("w5", "w6"), ("w6", "w1")] {
+        // The session moves the newly focused tab to the front of recency order.
+        tabs.sort_by_key(|tab| tab["key"] != from);
+        for (index, tab) in tabs.iter_mut().enumerate() {
+            tab["focused"] = json!(index == 0);
+            tab["recency"] = json!(index + 1);
+        }
+        windows["all"] = json!(tabs);
+        crate::fixtures::set_reading(&host, "session:windows", &windows);
+        shell.exchange();
+        settle(&mut shell);
+        let tile = shell
+            .accessible()
+            .into_iter()
+            .filter(|n| n.name.as_deref() == Some("Notes"))
+            .filter_map(|n| n.bounds)
+            .find(|b| b.y0 > 700.0)
+            .expect("Notes in the dock");
+        let before = shell.called.calls().len();
+        shell.harness.click_at(
+            f64::midpoint(tile.x0, tile.x1),
+            f64::midpoint(tile.y0, tile.y1),
+        );
+        shell.exchange();
+        assert_eq!(shell.called.calls().len(), before + 1);
+        assert_eq!(shell.called.called().1, "focus");
+        let target =
+            ResourceRef::parse_id(&format!("desktop:tab:{to}"), "so.tilo.session#Window").unwrap();
+        shell.called.last_args_acting_on("focus", &target);
+    }
+}

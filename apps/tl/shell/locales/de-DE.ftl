@@ -708,6 +708,7 @@ d-lwre5gd7 = Dock-Lauf
     .w-remove-shortcut = Verknüpfung entfernen
     .w-new-window = Neues Fenster
     .w-new = { $title }, { $badge } neu
+    .w-switch-to = Zu { $value } wechseln
     .w-style-settings = Stileinstellungen
 
 d-fr6w4hgp = Kacheln laufender Apps
@@ -719,6 +720,7 @@ d-fr6w4hgp = Kacheln laufender Apps
     .w-remove-shortcut = Verknüpfung entfernen
     .w-new-window = Neues Fenster
     .w-new = { $title }, { $badge } neu
+    .w-switch-to = Zu { $value } wechseln
 
 d-dpqvjh2f = Launcher
     .w-row = Zeile { $selected }
@@ -3161,6 +3163,7 @@ d-olkebmnk = Zusätzliche Leiste
     .w-resize-dock = Dockgröße ändern
     .w-add-shortcut = Verknüpfung hinzufügen
     .w-new = { $title }, { $badge } neu
+    .w-switch-to = Zu { $value } wechseln
     .w-new-window = Neues Fenster
     .w-remove-shortcut = Verknüpfung entfernen
     .w-remove-from-the-dock = Vom Dock entfernen
