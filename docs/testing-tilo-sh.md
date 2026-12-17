@@ -1,5 +1,16 @@
 # Testing tilo.sh on your machine
 
+For launcher changes, start with `t test web-launcher`. Chromium opens the real shell,
+finds the name form, dismisses it, then reopens search after invite access is revoked.
+The test uses a local workspace fixture and checks that the shell never requests the
+waiting contacts. It reuses the browser engine from `tilolang-web-module`.
+
+Run `t test user-stories/wait-list-sign-up` for the full flow with a server, two
+browser sessions and the stack’s mail sink. It checks confirmation, the host’s
+invitation and where the recipient lands.
+
+## Starting the stack
+
 tilo.sh is tested on a developer's machine or a build machine before a release,
 never on the deployed site. One command starts the whole product from your
 checkout, with the entrypoints, Caddyfiles and environment variables production

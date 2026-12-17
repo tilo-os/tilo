@@ -996,6 +996,10 @@ export function mountWebShell({
     overlayHere = overlayHere === surface ? 'none' : surface;
     updateRailWidth();
     shellHandle?.setReading('desktop:overlays', {here: overlayHere, spotlight: ''});
+    // The browser only honours autofocus on the first insertion in a document.
+    if (overlayHere === 'launcher') {
+      railSlot.querySelector('.w-autocomplete input[autofocus]')?.focus({preventScroll: true});
+    }
   }
 
   const appDirById = new Map();

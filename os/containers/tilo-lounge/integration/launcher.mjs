@@ -5,7 +5,7 @@ import {mkdtempSync, rmSync, symlinkSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join, resolve} from 'node:path';
 import {launch, serve} from '../../../../tools/web/chrome.mjs';
-import {searcher, until} from './shell.mjs';
+import {key, searcher, until} from './shell.mjs';
 
 const root = mkdtempSync(join(tmpdir(), 'tilo-launcher-'));
 let browser, server;
@@ -29,13 +29,18 @@ try {
     }});
   })`);
   await until(tab, "document.documentElement.dataset.arrival === 'done'", 'the shell opening');
-  // Permission can change after discovery. Choosing a cached command must
-  // check again before it requests anyone's contact details.
-  await tab.evaluate('window.allowed = false');
   const {search} = searcher({
     until, failed: assert.fail,
     dump: async tab => console.error(await tab.evaluate("document.querySelector('.tilo-web-rail').innerText")),
   });
+  await search(tab, 2, 'set your name', 'Set your name');
+  await until(tab, "!!document.querySelector('dialog[open] input[name=display-name]')", 'the name form');
+  await key(tab, 'Escape');
+  await until(tab, "!document.querySelector('dialog[open]')", 'the name form closing');
+
+  // Permission can change after discovery. Choosing a cached command must
+  // check again before it requests anyone's contact details.
+  await tab.evaluate('window.allowed = false');
   await search(tab, 2, 'waiting', 'Waiting to join');
   await until(tab, "!!document.querySelector('.tilo-waiting .tilo-entry-error:not([hidden])')", 'the access refusal');
   assert.equal(await tab.evaluate('window.reads'), 0);
