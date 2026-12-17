@@ -424,6 +424,7 @@ impl ListRowFace<'_> {
             geo.trailing = Some(Rect::new(right - width, rect.y0, right, rect.y1));
             right -= width + m.column_gap;
         }
+        let content_right = right;
         if self.value.is_some() || self.value_digits > 0 {
             // The value keeps the row's trailing edge, and the title keeps a
             // column: a value wider than what is left of the row elides in
@@ -529,6 +530,33 @@ impl ListRowFace<'_> {
             && self.author.is_none();
         geo.text_right = right;
         geo.second_right = if under_facts { facts_right } else { right };
+        // A checklist often has enough height for two lines even in a fixed
+        // virtual slot. Keep the checkbox target stable when the title needs
+        // the width occupied by its date, flags and reference.
+        if matches!(self.leading, Some(RowLeading::Checkbox { .. }))
+            && self.extra_lines() == 0
+            && self.actions.is_empty()
+            && self.author.is_none()
+            && self.note.is_none()
+            && self.value_digits == 0
+            && self.has_facts()
+            && text
+                .measure_style(&self.shown_title(), None, &self.title_style(m))
+                .0
+                > self.title_width(&geo, text, theme, m)
+        {
+            let block = self.text_block(text, m);
+            let facts = self.facts_height(text, m, theme);
+            let spare = rect.height() - block - facts;
+            if spare >= f64::from(theme.tokens.spacing.rhythm.tight) {
+                geo.stacked_top = Some(rect.y0 + spare / 2.0);
+                geo.facts_cy = rect.y1 - (spare + facts) / 2.0;
+                geo.title_right = content_right;
+                geo.text_right = content_right;
+                geo.second_right = content_right;
+                self.place_facts(&mut geo, content_right, m, text, theme);
+            }
+        }
         geo.change = self.said_face(rect, &geo, m, text, theme);
         geo
     }
@@ -647,6 +675,19 @@ impl ListRowFace<'_> {
             .min(rect.y1 - m.pad_y - facts / 2.0)
             .max(rect.y0 + m.pad_y + facts / 2.0);
         geo.facts_cy = cy;
+        self.place_facts(&mut geo, right, m, text, theme);
+        geo
+    }
+
+    fn place_facts(
+        &self,
+        geo: &mut RowGeometry,
+        right: f64,
+        m: &RowMetrics,
+        text: &mut TextRenderer,
+        theme: &Theme,
+    ) {
+        let cy = geo.facts_cy;
         // The facts that stand: only those the card has, in the row's order, a single spacing
         // token apart. An absent fact takes up nothing, so the run never leaves a hole.
         let avatar = self.fact_avatar(theme);
@@ -664,7 +705,22 @@ impl ListRowFace<'_> {
             reason = "a card shows at most a dozen facts"
         )]
         let gaps = items.saturating_sub(1) as f64 * m.tag_gap;
-        let meta = self.meta_width(m, text, (right - geo.text_x - tail - gaps).max(0.0));
+        // Reserve the end value before fitting a date. Long translated
+        // dates and progress labels must never paint over one another.
+        let room = (right - geo.text_x - tail - gaps).max(0.0);
+        let gap = if items > 0 && self.value.is_some() {
+            m.tag_gap
+        } else {
+            0.0
+        };
+        let value = self.value_width(m, text).min((room - gap).max(0.0));
+        geo.value_right = right;
+        geo.value_left = right - value;
+        geo.meta_left = geo.text_x;
+        geo.meta_right = geo.text_x;
+        let meta = self
+            .meta_width(m, text, (room - gap - value).max(0.0))
+            .min(room - value);
         let mut x = geo.text_x;
         let mut gap = 0.0;
         if meta > 0.0 {
@@ -688,11 +744,6 @@ impl ListRowFace<'_> {
         if marks > 0.0 {
             geo.marks_right = Some(x + gap + marks);
         }
-        if self.value.is_some() {
-            geo.value_right = right;
-            geo.value_left = right - self.value_width(m, text);
-        }
-        geo
     }
 
     /// The meta's painted width, capped at `cap`.

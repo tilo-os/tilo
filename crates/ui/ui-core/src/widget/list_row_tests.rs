@@ -859,3 +859,36 @@ fn a_press_on_a_rows_title_reaches_none_of_its_actions() {
     assert_eq!(reached(&row, Point::new(24.0, 24.0)), Some(vec![]));
     assert_eq!(focused(&row), Vec::<String>::new());
 }
+
+#[test]
+fn a_crowded_checklist_keeps_the_title_and_date_readable() {
+    let face = ListRowFace::new("Ring the letting agent")
+        .leading(RowLeading::Checkbox {
+            checked: false,
+            icon: None,
+        })
+        .meta("Overdue since Jun 29")
+        .value("#3 · In progress");
+    for theme in [Theme::light(), Theme::dark()] {
+        let mut text = TextRenderer::new();
+        let m = RowMetrics::new(&theme);
+        let narrow = Rect::new(0.0, 0.0, 288.0, 48.0);
+        let frame = face.text_frame(narrow, &m, &mut text, &theme);
+        assert_eq!(frame.lines, ["Ring the letting agent"]);
+        assert!(frame.title_cy < frame.facts_cy);
+        assert!(frame.geo.meta_right <= frame.geo.value_left);
+        let wide = face.text_frame(Rect::new(0.0, 0.0, 640.0, 48.0), &m, &mut text, &theme);
+        assert_eq!(wide.title_cy, wide.facts_cy);
+        assert_eq!(wide.geo.leading, frame.geo.leading);
+        let short = face.text_frame(Rect::new(0.0, 0.0, 288.0, 28.0), &m, &mut text, &theme);
+        assert_eq!(short.title_cy, short.facts_cy);
+        let card = face.clone().card();
+        let geo = card.geometry(
+            Rect::new(0.0, 0.0, 200.0, 112.0),
+            &RowMetrics::card(&theme),
+            &mut text,
+            &theme,
+        );
+        assert!(geo.meta_left >= geo.text_x && geo.meta_right < geo.value_left);
+    }
+}

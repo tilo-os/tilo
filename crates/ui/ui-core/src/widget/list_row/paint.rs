@@ -550,7 +550,9 @@ impl ListRowFace<'_> {
         let drawn = lines.len().clamp(1, usize::from(self.title_lines));
         let unused = usize::from(self.title_lines).saturating_sub(drawn);
         let block = self.text_block(text, m) - line * tilo_ui_base::num::f64_of_usize(unused);
-        let top = if self.card {
+        let top = if let Some(top) = geo.stacked_top {
+            top
+        } else if self.card {
             self.card_content_top(row, m, text, theme)
         } else {
             row.center().y - block / 2.0
@@ -578,7 +580,7 @@ impl ListRowFace<'_> {
         let extra = self.extra_lines() > 0;
         let title = self.title_layout(row, m, &geo, text, theme);
         let title_cy = title.top + title.line / 2.0;
-        let facts_cy = if self.card {
+        let facts_cy = if self.card || geo.stacked_top.is_some() {
             geo.facts_cy
         } else if extra {
             title_cy

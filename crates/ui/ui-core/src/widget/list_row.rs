@@ -198,6 +198,7 @@ struct RowGeometry {
     meta_right: f64,
     meta_left: f64,
     facts_cy: f64,
+    stacked_top: Option<f64>,
     /// The author cell, when the row shows who made it ([`ListRow::author_cell`]).
     author: Option<Rect>,
 }
