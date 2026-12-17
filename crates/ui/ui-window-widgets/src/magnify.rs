@@ -108,6 +108,10 @@ pub struct Magnify {
     // A press changes paint only. It never changes the dock's measured
     // pitch, the hit target or the destination of a minimizing window.
     release: tilo_ui_base::motion::Attention,
+    // Fixed-pitch taskbars give the hovered app depth without resizing
+    // the run. The live window preview must stay registered to its well.
+    lift: MotionValue<f64>,
+    painted_lift: f64,
     compression: MotionValue<f64>,
     painted_compression: f64,
     /// What the child was last laid at, so a frame that moved it is laid out again.
@@ -140,6 +144,8 @@ impl Magnify {
             child,
             extra: MotionValue::new(0.0),
             release: tilo_ui_base::motion::Attention::default(),
+            lift: MotionValue::new(0.0),
+            painted_lift: 0.0,
             compression: MotionValue::new(0.0),
             painted_compression: 0.0,
             applied: 0.0,
@@ -155,23 +161,34 @@ impl Magnify {
         }
     }
 
+    fn pointer(&self) -> Option<Point> {
+        if self.motion.reduced() || self.away || !self.interaction.supports_hover() {
+            return None;
+        }
+        // Clipped tiles cannot react through an adjacent control.
+        last_pointer().filter(|p| self.clip.is_none_or(|clip| clip.contains(*p)))
+    }
+
+    fn lift_target(&self) -> f64 {
+        if self.zoom == 0.0
+            && self.tile.is_some()
+            && self.destination.is_none()
+            && self.pointer().is_some_and(|p| self.rect.contains(p))
+        {
+            1.0
+        } else {
+            0.0
+        }
+    }
+
     /// How much larger the item is now, at the pointer: 0 at rest, `zoom` at its middle.
     fn target(&self) -> f64 {
-        if self.zoom <= 0.0
-            || self.motion.reduced()
-            || self.away
-            || !self.interaction.supports_hover()
-        {
+        if self.zoom <= 0.0 {
             return 0.0;
         }
-        let Some(pointer) = last_pointer() else {
+        let Some(pointer) = self.pointer() else {
             return 0.0;
         };
-        // A tile behind the end of a clipped run cannot be hovered through
-        // an adjacent control. A tile just outside may still rise as a neighbour.
-        if self.clip.is_some_and(|clip| !clip.contains(pointer)) {
-            return 0.0;
-        }
         let rest = if self.rest.width() > 0.0 && self.rest.height() > 0.0 {
             self.rest
         } else {
@@ -422,6 +439,10 @@ impl Widget for Magnify {
         } else {
             ControlChange::grow(theme.motion())
         };
+        let lift = self.lift_target();
+        self.lift
+            .set(lift, ControlChange::magnify(theme.motion()), now);
+        self.painted_lift = self.lift.get(now);
         self.compression
             .set(if held { 0.09 } else { 0.0 }, timing, now);
         // A completed press rebounds in paint only. The wave, hit testing
@@ -468,7 +489,12 @@ impl Widget for Magnify {
             // magnification on clearance and lift. This transform includes the
             // badge and press feedback, but never moves the hit box.
             let rise = self.applied.clamp(0.0, 1.0);
-            let offset = (side * 0.05).min(3.0) + rise * side * 0.06;
+            // Let a press land back on the shelf. Keep the travel inside
+            // the tile inset even on a tightly clipped strip.
+            let hover = self.painted_lift.clamp(0.0, 1.0)
+                * (1.0 - self.painted_compression / 0.09).clamp(0.0, 1.0);
+            let depth = rise.max(hover * 0.65);
+            let offset = (side * 0.05).min(3.0) * (1.0 + hover) + rise * side * 0.06;
             // The running mark stays on the screen edge. Lift the artwork
             // towards the workspace without changing its hit target.
             let outward = vello::kurbo::Vec2::from(match self.edge {
@@ -478,25 +504,12 @@ impl Widget for Magnify {
                 ChromeEdge::Trailing => (1.0, 0.0),
             });
             tilo_ui_base::icons::tile::reflection(
-                scene,
-                transform,
-                self.rect,
-                theme,
-                identity,
-                outward,
-                self.applied,
+                scene, transform, self.rect, theme, identity, outward, depth,
             );
             let lift = outward * -offset;
             ink *= vello::kurbo::Affine::translate(lift)
                 * vello::kurbo::Affine::scale_about(1.0 - 0.12 * rise, self.rect.center());
-            tilo_ui_base::icons::tile::background(
-                scene,
-                ink,
-                self.rect,
-                theme,
-                identity,
-                self.applied,
-            );
+            tilo_ui_base::icons::tile::background(scene, ink, self.rect, theme, identity, depth);
         }
         self.child.draw_child(scene, ink, text, theme, &env);
     }
@@ -540,6 +553,8 @@ impl Widget for Magnify {
         // until the scale actually applied to the button reaches its destination.
         self.retarget
             || self.release.is_moving(frame_now())
+            || self.lift.is_moving(frame_now())
+            || (self.painted_lift - self.lift_target()).abs() > f64::EPSILON
             || self.compression.is_moving(frame_now())
             || (self.painted_compression - self.compression.target()).abs() > f64::EPSILON
             || self.extra.is_moving(frame_now())

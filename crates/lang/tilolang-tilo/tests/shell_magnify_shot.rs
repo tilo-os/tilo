@@ -710,6 +710,64 @@ fn pressing_a_magnified_tile_keeps_its_neighbours_and_destination_still() {
     assert_eq!(width(&shell.harness.render_rgba()), before);
 }
 
+/// Fixed-size docks respond in paint. Check the top of the coloured Files
+/// icon independently of the hit box so a change of tint alone cannot pass.
+#[test]
+fn hovering_a_fixed_taskbar_lifts_only_the_artwork() {
+    use tilo_ui_base::Theme;
+    for (name, theme, reduced) in [
+        ("light", Theme::light(), false),
+        ("dark", Theme::dark(), false),
+        ("reduced", Theme::light(), true),
+    ] {
+        let mut shell = StagedWindow::staged(
+            "the windows preset",
+            (1280, 800),
+            theme.with_reduce_motion(reduced),
+        );
+        shell.harness.hover_at(4., 4.);
+        settle(&mut shell);
+        let targets = dock(&shell);
+        let files = shell
+            .accessible()
+            .into_iter()
+            .find_map(|node| {
+                let rect = node.bounds?;
+                (node.name.as_deref() == Some("Files") && rect.y0 > 700.).then_some(rect)
+            })
+            .expect("the Files shortcut");
+        let middle = usize_of_f64((files.x0 + files.x1) / 2.);
+        let top = |pixels: &[u8]| {
+            (usize_of_f64(files.y0)..usize_of_f64(files.y1))
+                .find(|y| {
+                    let i = (y * 1280 + middle) * 4;
+                    pixels[i + 2].saturating_sub(pixels[i]) > 80
+                })
+                .expect("the blue folder")
+        };
+        let before = top(&shell.harness.render_rgba());
+        shell
+            .harness
+            .hover_at((files.x0 + files.x1) / 2., (files.y0 + files.y1) / 2.);
+        settle(&mut shell);
+        assert_eq!(dock(&shell), targets, "{name}");
+        let after = top(&shell.harness.render_rgba());
+        if reduced {
+            assert_eq!(after, before);
+        } else {
+            assert!(after < before, "{name}: {before} to {after}");
+            let out = captures();
+            std::fs::create_dir_all(&out).expect("the captures' directory");
+            shell
+                .harness
+                .render_png(&out.join(format!("taskbar-hover-{name}.png")));
+        }
+        shell.harness.hover_at(4., 4.);
+        settle(&mut shell);
+        assert_eq!(top(&shell.harness.render_rgba()), before, "{name}");
+    }
+}
+
 #[test]
 fn a_compact_taskbar_keeps_the_last_app_beside_the_clock_menu() {
     let mut shell = StagedWindow::staged(
