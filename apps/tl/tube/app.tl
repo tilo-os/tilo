@@ -1890,7 +1890,11 @@ view feed(yt: YouTube) {
             }
         }
         content: {
-            stack(fill, padding: .section, gap: .group) {
+            stack(
+                fill,
+                padding: if not yt.online or yt.trouble != "" { .group } else { .section },
+                gap: .group,
+            ) {
                 // YouTube unreachable says so over whichever place the person stands on, in
                 // the service's own words, and the way to ask again: what the workspace
                 // keeps is still here to watch, queue and read.
