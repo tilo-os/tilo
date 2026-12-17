@@ -73,23 +73,40 @@ pub fn usable(checks: &[Check]) -> bool {
         .all(|c| c.state != "fail")
 }
 
+fn validate_registration(args: &AddArgs) -> Result<(), CliError> {
+    let device = &args.device;
+    if device.len() != 64 || !device.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Err(CliError::InvalidInput(format!(
+            "--device {}: a device key is 64 hex digits, as tilo device list shows it",
+            args.device
+        )));
+    }
+    if let Some(ssh) = &args.ssh
+        && SshEndpoint::parse(ssh).is_none()
+    {
+        return Err(CliError::Config {
+            path: "--ssh".into(),
+            detail: format!("'{ssh}' is not [user@]host[:port]"),
+        });
+    }
+    if let Some(relay) = &args.relay
+        && (relay.scheme() != "https"
+            || relay.host().is_none()
+            || !relay.username().is_empty()
+            || relay.password().is_some()
+            || relay.query().is_some()
+            || relay.fragment().is_some())
+    {
+        return Err(CliError::InvalidInput(
+            "--relay needs an HTTPS URL without credentials, query or fragment".into(),
+        ));
+    }
+    Ok(())
+}
+
 impl App {
     pub(super) fn vm_add(&mut self, args: &AddArgs) -> Result<Outcome, CliError> {
-        let device = args.device.to_ascii_lowercase();
-        if device.len() != 64 || !device.bytes().all(|b| b.is_ascii_hexdigit()) {
-            return Err(CliError::InvalidInput(format!(
-                "--device {}: a device key is 64 hex digits, as tilo device list shows it",
-                args.device
-            )));
-        }
-        if let Some(ssh) = &args.ssh
-            && SshEndpoint::parse(ssh).is_none()
-        {
-            return Err(CliError::Config {
-                path: "--ssh".into(),
-                detail: format!("'{ssh}' is not [user@]host[:port]"),
-            });
-        }
+        validate_registration(args)?;
         let key = ssh_key(args)?;
         let mut registry = self.registry()?;
         if let Some(existing) = registry.vms.get(&args.name)
@@ -110,10 +127,10 @@ impl App {
             ssh: args.ssh.clone(),
             key,
             device: Some(DeviceRoute {
-                device,
+                device: args.device.to_ascii_lowercase(),
                 workspace: machine.workspace,
                 addresses,
-                relay: None,
+                relay: args.relay.as_ref().map(ToString::to_string),
             }),
             ..VmEntry::default()
         };

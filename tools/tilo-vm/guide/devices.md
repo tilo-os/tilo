@@ -41,9 +41,15 @@ registered like a real machine (below).
 tilo device list                                   # on any device of yours: the machine's device key
 tilo-vm vm add opi --device 3f2a...e1 --address 10.0.0.108
 tilo-vm vm add yoga --device 9c41...07 --ssh me@10.0.0.223 --key ~/.ssh/yoga_ed25519   # vm ssh opens a shell there
+tilo-vm vm add pi --device 761c...78 --relay https://relay.example.org/
 tilo-vm vm status opi                              # its daemon's version and architecture
 tilo-vm vm use opi                                 # this worktree (writes .tilo-vm); --global for every worktree
 ```
+
+If the machine is off your network, you can give `--relay` the HTTPS URL
+of the relay it uses. You can supply both a LAN address and a relay. The
+device key still identifies the machine and your workspace grants still
+control access. The registry is updated only after the device answers.
 
 The machine must already run a board dev image and be one of your devices
 (`tilo device add` on it, or `tilo login` there). `vm add` asks its daemon

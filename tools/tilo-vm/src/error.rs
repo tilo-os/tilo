@@ -39,6 +39,8 @@ pub enum CliError {
     NotInWorktree,
     #[error("branch '{branch}' does not make a usable account name")]
     AccountName { branch: String },
+    #[error("device '{vm}' is unreachable and has no direct address ({detail})")]
+    NoDeviceAddress { vm: String, detail: String },
     #[error("device '{vm}' does not answer at {address} ({detail}){lookup}: it is asleep or gone")]
     DeviceAsleep {
         vm: String,
@@ -252,6 +254,9 @@ impl CliError {
                 "name the account explicitly (1-28 lowercase letters, digits, dashes), e.g. tilo-vm account create my-account"
                     .into()
             }
+            Self::NoDeviceAddress { vm, .. } => format!(
+                "check the device's address or relay and register it again with tilo-vm vm add {vm} --device <device key> --address <host> or --relay <https URL>"
+            ),
             Self::DeviceAsleep { vm, wakeable: true, .. } => format!(
                 "wake it: tilo-vm vm wake {vm}   (its magic packet, sent from this machine on its LAN; vm status says whether that can wake it)   |   or at its power button, then tilo-vm vm status {vm}. Next time keep it from sleeping: tilo-vm vm awake {vm} --for 2h"
             ),
@@ -465,6 +470,7 @@ impl CliError {
             | Self::DownloadFailed { .. }
             | Self::Qemu { .. } => "platforms",
             Self::RenderNodeMissing { .. }
+            | Self::NoDeviceAddress { .. }
             | Self::DeviceAsleep { .. }
             | Self::WakeTimeout { .. }
             | Self::NotLoggedIn { .. }
@@ -706,6 +712,10 @@ mod tests {
             CliError::Busy {
                 what: "the VM".into(),
             },
+            CliError::NoDeviceAddress {
+                vm: "yoga".into(),
+                detail: "no addressing information".into(),
+            },
             CliError::DeviceAsleep {
                 vm: "yoga".into(),
                 address: "10.0.0.223".into(),
@@ -839,6 +849,7 @@ mod tests {
                 | CliError::NotInWorktree
                 | CliError::AccountName { .. }
                 | CliError::Unreachable { .. }
+                | CliError::NoDeviceAddress { .. }
                 | CliError::DeviceAsleep { .. }
                 | CliError::NotLoggedIn { .. }
                 | CliError::NotJoined { .. }

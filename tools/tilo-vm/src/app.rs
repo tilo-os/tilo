@@ -880,6 +880,14 @@ impl App {
             transport()
         };
         let remote = connected.map_err(|error| match error {
+            CliError::Unreachable { detail, .. }
+                if adapter.name() == hypervisor::DEVICE && route.addresses.is_empty() =>
+            {
+                CliError::NoDeviceAddress {
+                    vm: vm.name.clone(),
+                    detail,
+                }
+            }
             CliError::Unreachable { detail, .. } if adapter.name() == hypervisor::DEVICE => {
                 CliError::DeviceAsleep {
                     vm: vm.name.clone(),
@@ -5866,6 +5874,12 @@ pub fn connect_failure(
         next
     };
     match error {
+        CliError::NoDeviceAddress { .. } => fail(
+            "no-address",
+            "no direct address is available and the device could not be reached".into(),
+            false,
+            vec!["tilo-vm guide devices".into()],
+        ),
         CliError::DeviceAsleep { wakeable, .. } => fail(
             "asleep",
             "asleep or gone: it does not answer at its address, nor by name".into(),
@@ -6326,6 +6340,19 @@ mod tests {
                 assert!(other.failed, "{}", other.text);
                 assert!(other.text.contains("not registered"), "{}", other.text);
                 assert!(!app.registry().unwrap().vms.contains_key("pi2"));
+            }
+            {
+                let mut via = add("relay-test", &device.route.device, &address);
+                via.relay = Some("https://user@relay.example.org".parse().unwrap());
+                assert!(app.vm_add(&via).err().unwrap().to_string().contains("--relay"));
+                assert!(!app.registry().unwrap().vms.contains_key("relay-test"));
+                via.relay = Some("https://relay.example.org".parse().unwrap());
+                let added = app.vm_add(&via).unwrap();
+                assert!(!added.failed, "{}", added.text);
+                let registry = app.registry().unwrap();
+                let route = registry.vms["relay-test"].device.as_ref().unwrap();
+                assert_eq!(route.relay, via.relay.map(|url| url.to_string()));
+                app.vm_rm(&mut SystemRunner { cwd: None }, "relay-test", false).unwrap();
             }
             {
                 let adapter = hypervisor::adapter("device").unwrap();
@@ -7166,6 +7193,7 @@ mod tests {
             name: name.into(),
             device: device.into(),
             address: Some(address.into()),
+            relay: None,
             ssh: None,
             key: None,
         }

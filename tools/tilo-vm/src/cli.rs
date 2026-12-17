@@ -1073,6 +1073,9 @@ pub struct AddArgs {
     /// bind the usual UDP 7703), tried before its relay.
     #[arg(long)]
     pub address: Option<String>,
+    /// The device's relay URL when a direct address is unavailable.
+    #[arg(long)]
+    pub relay: Option<iroh::RelayUrl>,
     /// `<user>@<host>[:<port>]` for `vm ssh`, the interactive shell; nothing else uses SSH.
     #[arg(long)]
     pub ssh: Option<String>,
