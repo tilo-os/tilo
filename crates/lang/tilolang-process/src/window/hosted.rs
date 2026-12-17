@@ -324,15 +324,15 @@ impl Watch {
     }
 
     /// Whether the instance's end of the connection hung up: nothing more will arrive.
+    #[cfg(target_os = "linux")]
     fn peer_closed(&self) -> bool {
-        #[cfg(target_os = "linux")]
-        {
-            runtime_portal::process_link::hung_up(&self.channel)
-        }
-        #[cfg(not(target_os = "linux"))]
-        {
-            false
-        }
+        runtime_portal::process_link::hung_up(&self.channel)
+    }
+
+    // Only Linux retains the channel for a synchronous check during page recovery.
+    #[cfg(not(target_os = "linux"))]
+    const fn peer_closed(_: &Self) -> bool {
+        false
     }
 
     #[cfg(target_os = "linux")]
