@@ -543,6 +543,10 @@ async fn write_sealed_chunks(
     let artifact = collab_types::file_content_artifact(workspace);
     let mut chunks = Vec::with_capacity(plaintext.chunks().len());
     let mut clear = Vec::new();
+    // Keep a small file and its manifest in one commit. Flush larger files
+    // as they stream so sealing never buffers a whole large input.
+    let mut batch = Vec::new();
+    let mut buffered = 0;
     let mut overhead = None;
     for chunk in plaintext.chunks() {
         clear.resize(chunk.len as usize, 0);
@@ -557,8 +561,15 @@ async fn write_sealed_chunks(
             overhead.get_or_insert(extra) == &extra,
             "inconsistent file chunk overhead"
         );
+        let hash = Hash::new(&sealed);
+        buffered += sealed.len();
+        batch.push((hash, Bytes::from(sealed)));
+        if buffered >= crate::store::INLINE_MAX {
+            store.ingest_sealed(std::mem::take(&mut batch)).await?;
+            buffered = 0;
+        }
         chunks.push(ChunkRef {
-            hash: *store.ingest(Bytes::from(sealed)).await?.as_bytes(),
+            hash: *hash.as_bytes(),
             len: chunk.len,
         });
     }
@@ -577,7 +588,11 @@ async fn write_sealed_chunks(
             overhead: overhead.ok_or_else(|| anyhow!("empty file manifest"))?,
         },
     );
-    store.ingest(Bytes::from(manifest.encode())).await
+    let encoded = Bytes::from(manifest.encode());
+    let hash = Hash::new(&encoded);
+    batch.push((hash, encoded));
+    store.ingest_sealed(batch).await?;
+    Ok(hash)
 }
 
 #[cfg(test)]
@@ -967,6 +982,7 @@ mod tests {
         let hash = write_sealed_chunks(&store, &keys, workspace, &plain, bytes.as_slice())
             .await
             .unwrap();
+        assert_eq!(store.write_syncs(), 1, "chunks and manifest share a commit");
         let manifest = store.manifest(hash).await.unwrap();
         let sealed = manifest.sealed().unwrap();
         assert_eq!(sealed.group, group_id);

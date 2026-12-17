@@ -596,16 +596,9 @@ impl ContentShelf for StoreShelf {
         let hash: Hash = hash
             .parse()
             .map_err(|_| "not a content address".to_owned())?;
-        let bytes = Bytes::copy_from_slice(bytes);
-        self.on_store(move |store| {
-            Box::pin(async move {
-                store
-                    .store_fetched(hash, bytes)
-                    .await
-                    .map_err(|error| error.to_string())
-            })
-        })
-        .unwrap_or_else(|| Err("the content store could not be reached".to_owned()))
+        self.0
+            .store_fetched_now(hash, Bytes::copy_from_slice(bytes))
+            .map_err(|error| error.to_string())
     }
 }
 

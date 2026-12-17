@@ -499,6 +499,13 @@ impl ContentStore {
         self.persist_owned(data.into()).await
     }
 
+    /// Ingest a bounded group of sealed chunks and their manifest together.
+    #[cfg(feature = "filesystem")]
+    pub(crate) async fn ingest_sealed(&self, blobs: Vec<(Hash, Bytes)>) -> Result<()> {
+        let _mutation = self.mutation.lock().await;
+        self.store_fetched_batch(blobs).await
+    }
+
     /// Locally available bytes of blob `hash` (cache, inline storage, a whole blob's file, or a
     /// file-backed chunk, each entry file checked against its hash), or `None`.
     pub async fn local(&self, hash: Hash) -> Option<Bytes> {
@@ -748,12 +755,25 @@ impl ContentStore {
     }
 
     pub async fn store_fetched(&self, hash: Hash, data: Bytes) -> Result<()> {
-        let actual = Hash::new(&data);
-        anyhow::ensure!(
-            actual == hash,
-            "fetched blob hash mismatch: expected {hash}, got {actual}"
-        );
-        self.persist_owned_batch(vec![(hash, data)]).await?;
+        let files = Arc::clone(&self.files);
+        let cached = self.cache.contains_key(&hash);
+        let stored =
+            tokio::task::spawn_blocking(move || keep_fetched(&files, hash, data, cached)).await??;
+        if let Some(stored) = stored {
+            self.owned_stored(stored);
+        }
+        Ok(())
+    }
+
+    /// Keep an answer on the content intake's blocking thread.
+    ///
+    /// # Errors
+    /// The bytes do not match the address or the store could not keep them.
+    pub fn store_fetched_now(&self, hash: Hash, data: Bytes) -> Result<()> {
+        if let Some(stored) = keep_fetched(&self.files, hash, data, self.cache.contains_key(&hash))?
+        {
+            self.owned_stored(stored);
+        }
         Ok(())
     }
 
@@ -1164,6 +1184,20 @@ impl ContentStore {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn a_fetched_blob_already_kept_by_the_workspace_costs_one_write() {
+        let store = ContentStore::memory();
+        let data = Bytes::from_static(b"shared shelf");
+        let hash = Hash::new(&data);
+        store.store_fetched_now(hash, data.clone()).unwrap();
+        let syncs = store.write_syncs();
+        store.store_fetched(hash, data.clone()).await.unwrap();
+        assert_eq!(store.write_syncs(), syncs);
+        assert!(store.store_fetched(hash, Bytes::new()).await.is_err());
+        store.forget_cached(hash);
+        assert_eq!(store.local(hash).await.unwrap(), data);
+    }
 
     #[tokio::test]
     async fn blobs_ingest_and_fetch_round_trip_through_one_store() {
@@ -1654,6 +1688,26 @@ pub const MAX_BLOB_LOOKUP_CHUNKS_PER_RECORD: usize = 100_000;
 /// persisted outboard, and a manifest at the same key as a file-backed content id always stays inline
 /// so the two never collide.
 pub const INLINE_MAX: usize = 1024 * 1024;
+
+/// The workspace shelf keeps an answer before notifying readers. A hydrator
+/// sharing that shelf need not append the same bytes to the log again.
+/// A cache hit alone is insufficient: a chunk may belong to an evictable file.
+fn keep_fetched(
+    files: &FileArea,
+    hash: Hash,
+    data: Bytes,
+    cached: bool,
+) -> Result<Option<Vec<(Hash, Bytes)>>> {
+    let actual = Hash::new(&data);
+    anyhow::ensure!(
+        actual == hash,
+        "fetched blob hash mismatch: expected {hash}, got {actual}"
+    );
+    if cached && files.get_inline(hash.as_bytes()).as_deref() == Some(data.as_ref()) {
+        return Ok(None);
+    }
+    Ok(Some(store_owned(files, vec![(hash, data)])?))
+}
 
 /// Store `data`, blobs this store owns, each with the hash its caller computed from its bytes, in
 /// `files` in one commit: inline, or as a whole blob with its outboard when too large to inline.
