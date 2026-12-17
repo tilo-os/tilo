@@ -129,17 +129,19 @@ impl Appending {
         write_vectored_all(&mut &writing.data, &mut buffers)?;
         // The bytes on the disk before the records that name them are written, so a record a
         // power cut leaves behind names bytes that are there: what a batch is answered from the
-        // index relies on, and a record whose bytes a crash lost still fails verification.
+        // index relies on, and a record whose bytes a crash lost still fails verification. A
+        // pack this batch made has its own name on the disk before its index does too, or a
+        // crash could keep the index and lose the pack.
         if durable {
             writing.data.sync_data()?;
-        }
-        writing.index.write_all(&records)?;
-        if durable {
-            writing.index.sync_data()?;
             if self.created {
                 tilo_files::native::atomic::sync_directory(&self.dir)?;
                 self.created = false;
             }
+        }
+        writing.index.write_all(&records)?;
+        if durable {
+            writing.index.sync_data()?;
         }
         writing.len = offset;
         Ok(placed)
@@ -572,11 +574,12 @@ fn write_vectored_all(writer: &mut impl Write, buffers: &mut [IoSlice<'_>]) -> s
     for group in buffers.chunks_mut(GROUP) {
         let mut left = group;
         while !left.is_empty() {
-            let written = writer.write_vectored(left)?;
-            if written == 0 {
-                return Err(std::io::ErrorKind::WriteZero.into());
+            match writer.write_vectored(left) {
+                Ok(0) => return Err(std::io::ErrorKind::WriteZero.into()),
+                Ok(written) => IoSlice::advance_slices(&mut left, written),
+                Err(error) if error.kind() == std::io::ErrorKind::Interrupted => {}
+                Err(error) => return Err(error),
             }
-            IoSlice::advance_slices(&mut left, written);
         }
     }
     Ok(())

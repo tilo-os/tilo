@@ -1063,3 +1063,71 @@ fn many_addresses_are_answered_from_the_index_through_packs_files_and_generation
 
     let _ = std::fs::remove_dir_all(dir.path());
 }
+
+/// Another backend over the same root collects a file this one read: its answer is not trusted
+/// once the store's generation has moved past the scan that read it, and the file is asked of
+/// the disk, which no longer has it.
+#[test]
+fn a_file_another_backend_collected_is_answered_absent() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = ContentStore::in_dir(dir.path());
+    let big: Vec<u8> = (0..1_500_000u32)
+        .map(|n| u8::try_from(n % 251).unwrap_or_default())
+        .collect();
+    let filed = store
+        .put_reader(&mut big.as_slice(), "application/octet-stream")
+        .unwrap();
+    // A write of this store's own reads the shards at the generation it writes: the file is
+    // named by the index this store holds.
+    let small = store.put(b"kept too").unwrap();
+    assert_eq!(store.has_many(&[filed.hash.as_str()]), vec![true]);
+
+    // Another backend over the root collects what no record names, and the generation moves.
+    let other = ContentStore::in_dir(dir.path());
+    let collected = other
+        .collect_unreferenced(&BTreeSet::from([small]))
+        .unwrap();
+    assert!(collected.hashes.contains(&filed.hash));
+
+    assert_eq!(
+        store.has_many(&[filed.hash.as_str()]),
+        vec![false],
+        "a file another writer collected is absent here too"
+    );
+}
+
+/// A crash that kept a pack item's record and lost its bytes reads as absent, as one look says:
+/// the index names the record, and the bytes it names are checked before the item is answered.
+#[test]
+fn a_pack_item_whose_bytes_were_lost_is_answered_absent() {
+    let dir = tempfile::tempdir().unwrap();
+    let items: Vec<Vec<u8>> = (0..4).map(|n| varied(100 + n * 7)).collect();
+    let refs: Vec<&[u8]> = items.iter().map(Vec::as_slice).collect();
+    let hashes: Vec<String> = {
+        let store = ContentStore::in_dir(dir.path());
+        store
+            .put_public_many(&refs)
+            .into_iter()
+            .map(Result::unwrap)
+            .collect()
+    };
+    let pack = std::fs::read_dir(dir.path().join("packs"))
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .find(|path| path.extension().is_some_and(|ext| ext == "pack"))
+        .unwrap();
+    let mut bytes = std::fs::read(&pack).unwrap();
+    let lost = bytes.len() - 3;
+    bytes[lost] ^= 0xff;
+    std::fs::write(&pack, &bytes).unwrap();
+
+    // A store that comes up after the crash reads the shards for a write of its own, so its
+    // index names every item.
+    let store = ContentStore::in_dir(dir.path());
+    store.put(b"a write that reads the shards").unwrap();
+    assert_eq!(
+        store.has_many(&[hashes[0].as_str(), hashes[3].as_str()]),
+        vec![true, false],
+        "the item whose bytes do not hash to its address is absent"
+    );
+}

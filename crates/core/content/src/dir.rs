@@ -373,29 +373,32 @@ impl DirBackend {
             }
             // Items kept where this store only reads (`also_read`) are in no shard the index
             // was scanned for, and shards no scan has read at this generation may keep a file
-            // the index does not name: those, and only those, are asked of the disk.
+            // the index does not name, or one another writer has since collected: only what
+            // both stand at the store's generation names the whole of what it keeps.
             let whole = self.also_read.is_empty() && packs.files_known_at(generation);
             for (at, hash) in hashes.iter().enumerate() {
                 let hash = lowercase(hash);
                 let hash = hash.as_ref();
-                if packs
+                let packed = packs
                     .get(hash)
-                    .is_some_and(|packed| self.within_item_limit(&packed))
-                    || packs.has_file(hash)
-                {
+                    .filter(|packed| self.within_item_limit(packed));
+                // Content this backend wrote or checked itself is content it holds: anything
+                // else — a record it has only read, a file of its own, or an item of a store
+                // whose index it has not read whole — is answered as one look answers it,
+                // which checks the bytes once and remembers them.
+                if packed.is_some_and(|packed| packs.is_verified(&packed)) {
                     if let Some(answered) = answered.get_mut(at) {
                         *answered = true;
                     }
-                } else if !whole {
+                } else if packed.is_some() || !whole || packs.has_file(hash) {
                     unread.push((at, hash.to_owned()));
                 }
             }
+            drop(packs);
         }
         for (at, hash) in unread {
             if let Some(answered) = answered.get_mut(at) {
-                *answered = self
-                    .existing(&hash)
-                    .is_some_and(|path| self.intact(&path, &hash, self.limits.max_item_bytes));
+                *answered = self.has(&hash);
             }
         }
         Some(answered)
