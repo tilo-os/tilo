@@ -839,9 +839,19 @@ fn editor_grip(widget: &dyn tilo_ui_base::Widget, bottom: bool) -> Option<Point>
 /// letters must disappear into the blur even on a cold renderer that has to
 /// retry the frame. Allow a gentle gradient from the underlying window.
 fn check_inspector(pixels: &[u8]) {
-    let edges = (218..231)
-        .flat_map(|y| (995..1210).map(move |x| (y * 1280 + x) * 4 + 1))
-        .filter(|&i| pixels[i].abs_diff(pixels[i + 4]) > 9)
+    assert_eq!(pixels.len(), 1280 * 800 * 4);
+    let edges = pixels
+        .chunks_exact(1280 * 4)
+        .skip(218)
+        .take(13)
+        .flat_map(|row| {
+            // Compare the green channel of horizontally adjacent pixels.
+            row.array_windows::<5>()
+                .skip(995 * 4 + 1)
+                .step_by(4)
+                .take(215)
+        })
+        .filter(|[left, _, _, _, right]| left.abs_diff(*right) > 9)
         .count();
     assert!(edges < 20, "{edges} sharp edges behind the inspector");
 }

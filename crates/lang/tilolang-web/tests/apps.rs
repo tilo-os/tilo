@@ -99,7 +99,9 @@ fn fire(handle: u32, tag: &str) -> Json {
     };
     let mut cmd = serde_json::json!({"kind":"fire","key":attr("data-k"),"event":attr("data-ev")});
     if tag.contains("data-val=\"") {
-        cmd["value"] = Json::String(attr("data-val"));
+        cmd.as_object_mut()
+            .expect("fire command")
+            .insert("value".to_owned(), Json::String(attr("data-val")));
     }
     let res: Json = serde_json::from_str(&tilolang_web::web_act(handle, &cmd.to_string()))
         .expect("event response");
