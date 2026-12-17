@@ -12,7 +12,7 @@
 # This proves both on a booted image, through the paths the image ships: the socket systemd
 # serves, a launch ordered on it as the daemon orders one (with no person's session), and the
 # tilolang process the daemon starts when a window of Notes opens. Nothing an app runs is owned by
-# `tilo`. Needs the desktop signed in; the password for `sudo` is the argument (the app host's
+# `tilo`. Needs Notes open on the signed-in desktop; the password for `sudo` is the argument (the app host's
 # socket is the daemon's account's alone). Exit codes: 0 every claim held; 1 one did not.
 set -uo pipefail
 
@@ -51,7 +51,8 @@ else
   exit 1
 fi
 
-work="$(mktemp -d)"
+work="$(mktemp -d)" || exit 1
+trap 'rm -rf "$work"' EXIT
 client="$work/order.py"
 # The daemon's order and the host's answer, as `runtime_portal::app_host` packets them: the
 # version, the message, one postcard value. The launch ordered runs `/bin/sh -c 'id -u >&2'`, and
@@ -155,19 +156,6 @@ else
 fi
 
 # --- 1. a tilolang process the daemon started --------------------------------
-notes_windows() {
-  tilo-control windows --json 2>/dev/null \
-    | python3 -c 'import json,sys; [print(w.get("resource") or "desktop:tab:%s" % w["tab"]) for w in json.load(sys.stdin) if w.get("app_id") == "so.tilo.notes"]'
-}
-close_notes() {
-  local window
-  for window in $(notes_windows); do
-    tilo do "$window#close-tab" >/dev/null 2>&1 || true
-  done
-}
-trap 'close_notes; rm -rf "$work"' EXIT
-close_notes
-
 # A visible window and the daemon's background process run the same binary.
 # Only the former has a tilolang-window launcher in its ancestry. Classify
 # the executable itself, not bwrap processes whose arguments name it.
@@ -188,22 +176,18 @@ hosted_processes() {
     }' | sort -u
 }
 
-if ! tilo open notes >/dev/null 2>&1; then
-  bad "tilo open notes failed: no window opened, so no tilolang process started"
+owners=""
+for _ in $(seq 1 90); do
+  owners="$(hosted_processes)"
+  [ -n "$owners" ] && break
+  sleep 1
+done
+if [ -z "$owners" ]; then
+  bad "no hosted tilolang process runs 90 s after Notes opened"
+elif [ "$owners" = "$uid" ]; then
+  ok "all hosted tilolang processes run as tilo-app (uid $uid)"
 else
-  owners=""
-  for _ in $(seq 1 90); do
-    owners="$(hosted_processes)"
-    [ -n "$owners" ] && break
-    sleep 1
-  done
-  if [ -z "$owners" ]; then
-    bad "no hosted tilolang process runs 90 s after Notes opened"
-  elif [ "$owners" = "$uid" ]; then
-    ok "all hosted tilolang processes run as tilo-app (uid $uid)"
-  else
-    bad "expected only tilo-app (uid $uid) to run hosted tilolang processes, found $owners"
-  fi
+  bad "expected only tilo-app (uid $uid) to run hosted tilolang processes, found $owners"
 fi
 
 # Nothing else of an app runs as the daemon either: no launch of it, and no tilolang process.

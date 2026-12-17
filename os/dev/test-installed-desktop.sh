@@ -92,6 +92,8 @@ cleanup() {
   kill "$sampler" 2>/dev/null || true
   if [ "$rc" -ne 0 ]; then
     TILO_SSH_BOUND=60 "$vm" ssh 'systemctl --failed --no-pager; journalctl -b --no-pager -o short-monotonic -p warning -n 200' || true
+    # The audit writes its findings at info priority.
+    TILO_SSH_BOUND=30 "$vm" ssh 'journalctl -b --no-pager -o cat -u tilo-security-audit.service --grep="^\[FAIL\]"' || true
     # A service that restarts can be absent from --failed. The reason a
     # repair entry was not staged can also be logged below warning priority.
     TILO_SSH_BOUND=30 "$vm" ssh 'journalctl -b --no-pager -o short-monotonic -n 40 -u fs.service -u tilo-boot-entries.service -u tilo-esp-write@boot-entries.service' || true
@@ -445,19 +447,21 @@ at 'the desktop chrome'
 at "the session's context"
 "$vm" test session-context-check.sh
 admin_actions
-# Nothing an app runs is the device daemon's account: a launch with no person's session runs at
-# the app host as tilo-app, and so does the tilolang process Notes' window starts.
+
+# Typing in a note is a keyboard's job: the sentence reaches Notes as key
+# presses, and the document reads back exactly what was typed, saved.
+at 'creating a note'
+typed_sentence='The quick brown fox jumps over the lazy dog, twice!'
+"$vm" test installed-atspi-apps.sh 'type-into Notes "New note" --field "Block text" --state /tmp/notes-typing'
+# Check ownership while the window is known to be open. A second launch
+# can outlive its cleanup and intercept the next keyboard test.
 at "the app host's account"
 packet_version=$(sed -n 's/^pub const VERSION: u8 = \([0-9]*\);$/\1/p' \
   "$repo/crates/core/runtime-portal/src/packet.rs")
 [[ $packet_version =~ ^[0-9]+$ ]] || die "could not read the runtime portal packet version"
 "$vm" test booted-app-host.sh "$TILO_PASS" "$packet_version"
 
-# Typing in a note is a keyboard's job: the sentence reaches Notes as key
-# presses, and the document reads back exactly what was typed, saved.
 at 'typing into Notes'
-typed_sentence='The quick brown fox jumps over the lazy dog, twice!'
-"$vm" test installed-atspi-apps.sh 'type-into Notes "New note" --field "Block text" --state /tmp/notes-typing'
 "$vm" type "$typed_sentence"
 "$vm" test installed-atspi-apps.sh "typed '$typed_sentence' --state /tmp/notes-typing --status Saved"
 
