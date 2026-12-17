@@ -169,7 +169,7 @@ fn a_paid_initial_failure_survives_restart_until_the_owner_retries() {
             assert_eq!(balance(&host), (37, 0));
             assert!(!repeated && replay.script.asked().is_empty());
             assert_eq!(status["distillationStage"], "failed");
-            assert!(status["retryId"] == *id);
+            assert_eq!(status["retryId"], *id);
             for args in [
                 json!({}),
                 json!({"holdIntro":true}),
@@ -492,7 +492,7 @@ fn a_due_promise_can_finish_without_acknowledging_a_failed_upload() {
         let after = observe(&host, &owner, "independent promise finished", &model.script).await;
         assert_eq!(after["distillationPending"], true);
         assert_eq!(after["devices"][0]["distilledHash"], "");
-        assert!(after["retryId"] == before["retryId"]);
+        assert_eq!(after["retryId"], before["retryId"]);
         let (_member, _) = host.other_person("Survey partner", host.workspace()).await;
         let shared = call(&owner, context::target(context::STATUS), json!({})).await;
         assert!(shared.get("retryId").is_none());
