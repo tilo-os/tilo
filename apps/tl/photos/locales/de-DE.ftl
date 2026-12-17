@@ -26,6 +26,9 @@ d-vf6rmvyr = Foto
 
 d-rv4vs7su = Name
 
+d-sjjkiu6v = Bearbeitete Vorschau
+    .doc = Ein kleines Vorschaubild der aktuellen Bearbeitung.
+
 d-r55t3rg3 = Bild
     .doc = Wo die Bytes des Bildes sind: eine Adresse `tilo-blob://<reference>`, die die Bilder des Fensters aus dem Inhaltsspeicher lesen.
 
@@ -352,11 +355,13 @@ d-hfgcskel = Bibliothek
     .w-places = Orte
     .w-albums = Alben
     .w-previous = Vorheriges
+    .w-this-is-the-first-photo = Dies ist das erste Foto.
+    .w-this-is-the-last-photo = Dies ist das letzte Foto.
     .w-next = Nächstes
     .w-stop = Beenden
     .w-zoom-out = Verkleinern
     .w-zoom-in = Vergrößern
-    .w-actual-size = Originalgröße
+    .w-fit-to-view = Ansicht anpassen
     .w-back = Zurück
     .w-remove-from-favorites = Aus Favoriten entfernen
     .w-favorite = Favorit
@@ -406,7 +411,7 @@ d-hfgcskel = Bibliothek
     .w-people-2 = Personen: { $shared_names_line }
     .w-people-to-add-separated-by-commas = Personen zum Hinzufügen, durch Kommas getrennt
     .w-people-to-take-off-separated-by = Personen zum Entfernen, durch Kommas getrennt
-    .w-place = Ort
+    .w-place = Ort: { $place_value }
     .w-give-every-photo-the-same-place = Allen Fotos denselben Ort geben
     .w-place-name = Ortsname
     .w-latitude = Breite
@@ -498,7 +503,7 @@ d-dho5ecc7 = Details
 d-coxhshbn = Foto
     .w-zoom-out = Verkleinern
     .w-zoom-in = Vergrößern
-    .w-actual-size = Originalgröße
+    .w-fit-to-view = Ansicht anpassen
     .w-remove-from-favorites = Aus Favoriten entfernen
     .w-favorite = Favorit
     .w-waiting-for-the-photo = Warten auf das Foto
@@ -591,6 +596,7 @@ d-smn7av4u-latitude = Breite
 d-smn7av4u-longitude = Länge
 
 d-j4y4smjx = Kartenstand
+    .w-favorite = Favorit
     .w-arriving-from-another-device = Kommt von einem anderen Gerät
     .w-could-not-open-this-photo = Dieses Foto konnte nicht geöffnet werden
 
@@ -873,6 +879,7 @@ d-lost5zj5 = Bild prüfen
 
 d-7el4bbgt = Entwickeln
     .doc = Hält eine Bearbeitung am Foto fest und zeichnet sie: das Gerät behält den gewählten Teil, dreht ihn dann und legt das Ergebnis im Inhaltsspeicher ab.
+    .w-could-not-edit-this-photo = Dieses Foto konnte nicht bearbeitet werden.
 
 d-7el4bbgt-rotation = Drehung
 
@@ -918,7 +925,7 @@ d-pzcabmuh = Analyseseite
     .w-retry-failed-photos = Fehlgeschlagene Fotos erneut versuchen
     .w-revision = Revision
     .w-reading-text = Reading text
-    .w-text-language = Text language: { $text_language }
+    .w-text-language = Textsprache: { $text_language_label }
 
 d-oyuobhyk = Hidden
     .doc = Set aside for now: the face is kept, out of the list, until the person asks to see the ones they hid.

@@ -23,6 +23,9 @@ type Photo (untitled: "Photo") {
     /// The picture the device drew from the person's edits: the part they kept, then the turns
     /// they made. Empty where they changed nothing; the photograph itself is never written.
     edited: Text = ""
+    /// A small rendering of the current edit. Keep the imported preview intact
+    /// so resetting the edit works even when the original is on another device.
+    edited_thumb: Text = ""
     /// The quarter turns clockwise the person made.
     rotation: Int = 0
     /// The part of the photograph they kept, as fractions of the upright picture: its left, top,
@@ -617,17 +620,18 @@ action reset_edits(p: Photo) uses image (icon: .undo_2, label: "Reset edits", gr
 /// photograph, so every edit can be taken back and the person can see the picture as it came
 /// beside the one they made.
 action develop(p: Photo, rotation: Int, crop: List<Float>) uses image {
-    p.rotation = rotation
-    p.crop = crop
     if crop.is_empty() and rotation == 0 {
+        p.rotation = 0
+        p.crop = []
         p.edited = ""
+        p.edited_thumb = ""
         return
     }
     let file = File.at(p.name, p.picture)
     // The part they kept, in the upright picture's own fractions, drawn first: a turn after it
     // leaves the crop meaning the same part of the photograph.
-    let kept = if crop.is_empty() {
-        file
+    let kept: Option<File> = if crop.is_empty() {
+        .some(file)
     } else {
         match file.cropped(
             crop.at(0) ?? 0.0,
@@ -635,19 +639,30 @@ action develop(p: Photo, rotation: Int, crop: List<Float>) uses image {
             crop.at(2) ?? 1.0,
             crop.at(3) ?? 1.0,
         ) {
-            .ok(part) => part,
-            .err(_) => file,
+            .ok(part) => .some(part),
+            .err(_) => .none,
         }
     }
-    if rotation == 0 {
-        p.edited = kept.url
-    } else {
-        match kept.turned(rotation) {
-            .ok(turned) => {
-                p.edited = turned.url
+    // Publish the crop, rotation and both renderings together. A failed
+    // transform leaves the last successful edit visible in every view.
+    let result: Option<File> = if let part = kept {
+        if rotation == 0 {
+            .some(part)
+        } else {
+            match part.turned(rotation) {
+                .ok(turned) => .some(turned),
+                .err(_) => .none,
             }
-            .err(_) => {}
         }
+    } else { .none }
+    if let edited = result {
+        p.rotation = rotation
+        p.crop = crop
+        p.edited = edited.url
+        p.edited_thumb = if let small = edited.thumbnail(512) { small.url } else { "" }
+    } else {
+        let lib = root Library
+        lib.notice = std.say("Could not edit this photo")
     }
 }
 
@@ -892,13 +907,19 @@ fn card_picture(p: Photo) -> Text {
     }
     // A picture whose bytes are still on another device shows the thumbnail this device holds
     // while there is one, and its shape while there is not: never a blank card.
+    if p.picture_state == "unreadable" {
+        return ""
+    }
+    if p.edited != "" {
+        if p.edited_thumb != "" {
+            return p.edited_thumb
+        }
+        return if p.picture_state == "waiting" { "" } else { p.edited }
+    }
     if p.picture_state == "waiting" {
         // The thumbnail stands in while the photograph arrives; without one the card shows
         // its shape and says what it waits for.
         return p.thumb
-    }
-    if p.picture_state == "unreadable" {
-        return ""
     }
     if p.thumb != "" { p.thumb } else { p.picture }
 }
@@ -908,7 +929,11 @@ fn card_picture(p: Photo) -> Text {
 fn card_state(p: Photo) -> List<Text> {
     if p.picture_state == "waiting" {
         [std.say("Arriving from another device")]
-    } else if p.picture_state == "unreadable" { [std.say("Could not open this photo")] } else { [] }
+    } else if p.picture_state == "unreadable" {
+        [std.say("Could not open this photo")]
+    } else if p.captured_at != "" {
+        [day_word(capture_day(p.captured_at))]
+    } else if p.favorite { [std.say("Favorite")] } else { [] }
 }
 
 /// The photo ids in a list, toggled: the one there is taken out, the one that is not is added.
@@ -1576,7 +1601,7 @@ action make_thumbnails(lib: Library, ids: List<Text>) -> List<File> uses image (
 
 /// A small preview of a photo's picture, or the picture itself where a preview cannot be made.
 fn preview_of(p: Photo) -> File {
-    let file = File.at(p.name, p.picture)
+    let file = File.at(p.name, shown_picture(p))
     match file.thumbnail(512) {
         .some(small) => small,
         .none => file,
@@ -1718,7 +1743,10 @@ view library(lib: Library) {
     on show analysis "Photo analysis" (icon: .sparkles): set(place, "analysis")
         .then(set(viewing, ""))
     ui.NavShell(
-        content_kind: .page,
+        content_kind: if viewing == "" and (place == "library" or place == "favorites") {
+            .grid
+        } else { .page },
+        sidebar_collapse: .drawer,
         title: if let p = lib.photos.find(x -> x.id == viewing) {
             p.name
         } else { place_title(lib, place) },
@@ -1777,32 +1805,33 @@ view library(lib: Library) {
                         then: chosen -> chooser_answered(lib, chosen),
                     )
                 }
-                ui.Button("Import folder", icon: .folder) {
+                ui.Button("Import folder", icon: .folder, role: .plain, in_menu: space.compact) {
                     on press: file.choose_folder(
                         import_folder_at(lib),
                         accept: ["image/png", "image/jpeg", "image/webp"],
                         then: chosen -> chooser_answered(lib, chosen),
                     )
                 }
-                ui.Button("New album", icon: .folder_plus) {
+                ui.Button("New album", icon: .folder_plus, role: .plain) {
                     on press: start_album_draft(lib, "")
                 }
-                ui.Button("Refresh library", icon: .refresh) {
-                    on press: reindex(lib)
-                }
-                ui.Button("Select", icon: .check) {
+                ui.Button("Select", icon: .check, role: .plain) {
                     on press: set(selecting, true)
                 }
                 ui.Button(
                     if big { "Smaller thumbnails" } else { "Larger thumbnails" },
                     icon: if big { .layout_grid } else { .maximize },
+                    role: .plain,
                 ) {
                     on press: set(big, not big)
                 }
                 if not lib.photos.is_empty() {
-                    ui.Button("Present", icon: .play) {
+                    ui.Button("Present", icon: .play, role: .plain) {
                         on press: set(slide, 0).then(set(presenting, true))
                     }
+                }
+                ui.Button("Refresh library", icon: .refresh, in_menu: true) {
+                    on press: reindex(lib)
                 }
                 if vision.analysis.phase == "running" {
                     ui.Button(
@@ -1815,10 +1844,7 @@ view library(lib: Library) {
                     ui.Button("Analysis paused", icon: .play) {
                         on press: vision.resume(vision.analysis)
                     }
-                } else if not lib.photos.is_empty() and not vision.image_model.available {
-                    // Why no model answers, in its own words: there is nothing to start.
-                    ui.Text(vision.image_model.detail, role: .caption, secondary: true)
-                } else if not lib.photos.is_empty() {
+                } else if not lib.photos.is_empty() and vision.image_model.available {
                     ui.Button("Analyze photos", icon: .sparkles) {
                         on press: vision.start(vision.analysis)
                     }
@@ -1827,19 +1853,24 @@ view library(lib: Library) {
         }
         sidebar: {
             ui.NavList(selected: place) {
-                ui.NavSection("Photos") {
-                    ui.NavItem("library", "Library", icon: .image) {
-                        on select: set(place, "library").then(set(viewing, ""))
-                    }
-                    ui.NavItem("favorites", "Favorites", icon: .star) {
-                        on select: set(place, "favorites").then(set(viewing, ""))
-                    }
-                    ui.NavItem("albums", "Albums", icon: .folder) {
-                        on select: set(place, "albums").then(set(viewing, ""))
-                    }
-                    ui.NavItem("timeline", "Timeline", icon: .clock) {
-                        on select: set(place, "timeline").then(set(viewing, ""))
-                    }
+                ui.NavItem("library", "Library", icon: .image, count: lib.photos.len()) {
+                    on select: set(place, "library").then(set(viewing, ""))
+                }
+                ui.NavItem(
+                    "favorites",
+                    "Favorites",
+                    icon: .star,
+                    count: lib.photos.count(p -> p.favorite),
+                ) {
+                    on select: set(place, "favorites").then(set(viewing, ""))
+                }
+                ui.NavItem("albums", "Albums", icon: .folder) {
+                    on select: set(place, "albums").then(set(viewing, ""))
+                }
+                ui.NavItem("timeline", "Timeline", icon: .clock) {
+                    on select: set(place, "timeline").then(set(viewing, ""))
+                }
+                ui.NavSection("Organize") {
                     ui.NavItem("people", "People", icon: .users) {
                         on select: set(place, "people").then(set(viewing, ""))
                     }
@@ -1877,7 +1908,7 @@ view library(lib: Library) {
             }
         }
         content: {
-            stack(padding: .group, gap: .related, fill) {
+            stack(padding: if space.compact { .sibling } else { .group }, gap: .related, fill) {
                 // What the last import did: what arrived, and what could not, so a folder of a
                 // thousand pictures says at once how many of them the library has.
                 if lib.import_job != "" {
@@ -2519,6 +2550,8 @@ view library_grid(
                     p,
                     title: p.name,
                     picture: card_picture(p),
+                    mark: if p.favorite { .star },
+                    mark_label: if p.favorite and p.captured_at != "" { "Favorite" },
                     meta: card_state(p),
                     selected: selection.contains(p.id),
                 ) {
@@ -2529,7 +2562,14 @@ view library_grid(
     } else {
         ui.MediaGrid(size: if big { .regular } else { .small }, fill) {
             for p in photos {
-                ui.MediaCard(p, title: p.name, picture: card_picture(p), meta: card_state(p)) {
+                ui.MediaCard(
+                    p,
+                    title: p.name,
+                    picture: card_picture(p),
+                    mark: if p.favorite { .star },
+                    mark_label: if p.favorite and p.captured_at != "" { "Favorite" },
+                    meta: card_state(p),
+                ) {
                     on activate: check_picture(p)
                         .then(set(viewing, p.id))
                         .then(set(confirming, false))
@@ -2773,72 +2813,102 @@ view viewer(
     crop_edges: State<List<Float>>,
     comparing: State<Bool>,
 ) {
-    stack(padding: .group, gap: .related, max: 72rem) {
-        row(gap: .related, align: .center, wrap: true) {
-            ui.Button("Zoom out", icon: .minus, icon_only: true, keys: ["-"]) {
+    stack(gap: .related, max: 72rem) {
+        // Keep the picture in reach on a phone. Pairs fold together and
+        // the same commands remain available from the toolbar's menu.
+        ui.Toolbar {
+            ui.ToolbarButton("Back", icon: .arrow_left, key: "Escape", priority: 24) {
+                on press: set(viewing, "").then(set(cropping, false)).then(set(zoom, 1.0))
+            }
+            ui.ToolbarSeparator()
+            ui.ToolbarButton(
+                "Previous",
+                icon: .chevron_left,
+                key: "ArrowLeft",
+                priority: 22,
+                enabled: previous_id(lib, p) != p.id,
+                description: "This is the first photo",
+            ) {
+                on press: set(viewing, previous_id(lib, p))
+                    .then(set(comparing, false))
+                    .then(set(confirming, false))
+                    .then(set(shared, ""))
+                    .then(set(cropping, false))
+                    .then(set(zoom, 1.0))
+            }
+            ui.ToolbarButton(
+                "Next",
+                icon: .chevron_right,
+                key: "ArrowRight",
+                priority: 22,
+                joined: true,
+                enabled: next_id(lib, p) != p.id,
+                description: "This is the last photo",
+            ) {
+                on press: set(viewing, next_id(lib, p))
+                    .then(set(comparing, false))
+                    .then(set(confirming, false))
+                    .then(set(shared, ""))
+                    .then(set(cropping, false))
+                    .then(set(zoom, 1.0))
+            }
+            ui.ToolbarSeparator()
+            ui.ToolbarButton("Zoom out", icon: .minus, key: "-", priority: 18) {
                 on press: set(zoom, (zoom - 0.25).max(1.0))
             }
-            ui.Button("Zoom in", icon: .plus, icon_only: true, keys: ["+"]) {
+            ui.ToolbarButton("Zoom in", icon: .plus, keys: ["+"], priority: 18, joined: true) {
                 on press: set(zoom, (zoom + 0.25).min(4.0))
             }
-            ui.Button("Actual size", icon: .maximize_2, icon_only: true, keys: ["0"]) {
+            ui.ToolbarButton("Fit to view", icon: .maximize_2, key: "0", priority: 17) {
                 on press: set(zoom, 1.0)
             }
-            ui.Text("{zoom * 100.0}%", role: .caption, numeric: true)
-            ui.Button("Back", icon: .arrow_left, keys: ["Escape"]) {
-                on press: set(viewing, "").then(set(cropping, false))
+            ui.ToolbarSeparator()
+            ui.ToolbarButton("Rotate left", icon: .rotate_ccw, key: "Shift+R", priority: 13) {
+                on press: rotate_left(p)
             }
-            ui.Button("Previous", icon: .chevron_left, keys: ["ArrowLeft"]) {
-                on press: set(viewing, previous_id(lib, p))
+            ui.ToolbarButton(
+                "Rotate right",
+                icon: .rotate_cw,
+                key: "r",
+                priority: 13,
+                joined: true,
+            ) {
+                on press: rotate_right(p)
             }
-            ui.Button("Next", icon: .chevron_right, keys: ["ArrowRight"]) {
-                on press: set(viewing, next_id(lib, p))
+            ui.ToolbarButton("Crop", icon: .crop, key: "c", priority: 16) {
+                on press: set(crop_edges, [0.0, 0.0, 1.0, 1.0])
+                    .then(set(comparing, false))
+                    .then(set(cropping, true))
             }
-            ui.Button(
+            ui.ToolbarButton("Describe", icon: .sparkles) {
+                on press: describe_photo(lib, p)
+            }
+            ui.ToolbarButton("Tags", icon: .tag) {
+                on press: tag_photo(lib, p)
+            }
+            ui.ToolbarButton("Read the text", icon: .scan_line) {
+                on press: recognize_text(lib, p)
+            }
+            ui.ToolbarSpacer()
+            ui.ToolbarButton(
                 if p.favorite { "Remove from favorites" } else { "Favorite" },
                 icon: .star,
-                keys: ["f"],
+                key: "f",
+                toggled: p.favorite,
+                priority: 20,
             ) {
                 on press: toggle_favorite(p)
             }
-            ui.Button("Rotate left", icon: .rotate_ccw, keys: ["Shift+R"]) {
-                on press: rotate_left(p)
-            }
-            ui.Button("Rotate right", icon: .rotate_cw, keys: ["r"]) {
-                on press: rotate_right(p)
-            }
-            ui.Button("Crop", icon: .crop, keys: ["c"]) {
-                on press: set(cropping, true)
-            }
-            if p.edited != "" {
-                ui.Button("Before", icon: .columns_2, toggled: comparing) {
-                    on press: set(comparing, not comparing)
-                }
-            }
-            ui.Button("Describe", icon: .sparkles) {
-                on press: describe_photo(lib, p)
-            }
-            ui.Button("Tags", icon: .tag) {
-                on press: tag_photo(lib, p)
-            }
-            ui.Button("Read the text", icon: .scan_line) {
-                on press: recognize_text(lib, p)
-            }
-            ui.Button("Copy", icon: .copy, keys: ["Ctrl+C"]) {
+            ui.ToolbarButton("Copy", icon: .copy, key: "Ctrl+C") {
                 on press: copy_photo(lib, p)
             }
-            ui.Button("Save", icon: .download, keys: ["Ctrl+S"]) {
+            ui.ToolbarButton("Save", icon: .download, key: "Ctrl+S", priority: 12) {
                 on press: file.save(export_photo(p), name: p.name)
             }
-            if p.edited != "" {
-                ui.Button("Reset edits", icon: .undo_2, role: .destructive) {
-                    on press: reset_edits(p)
-                }
-            }
-            ui.Button("Share", icon: .screen_share) {
+            ui.ToolbarButton("Share", icon: .screen_share, priority: 19) {
                 on press: copy_link(lib, p).then(set(shared, photo_link(p)))
             }
-            ui.Button("Remove", icon: .trash, role: .destructive, keys: ["Delete"]) {
+            ui.ToolbarButton("Remove", icon: .trash, key: "Delete") {
                 on press: set(confirming, true)
             }
         }
@@ -2878,7 +2948,7 @@ view viewer(
                 top: crop_edges.at(1) ?? 0.0,
                 right: crop_edges.at(2) ?? 1.0,
                 bottom: crop_edges.at(3) ?? 1.0,
-                aspect: 1.5,
+                aspect: if space.compact { 1.0 } else { 1.5 },
             ) {
                 on change(edges: List<Float>): set(crop_edges, edges)
             }
@@ -2901,21 +2971,30 @@ view viewer(
                 }
             }
         } else {
-            if comparing {
-                ui.Text("Before the edits", role: .caption, secondary: true)
-            } else if p.edited != "" {
-                ui.Text("After the edits", role: .caption, secondary: true)
+            if p.edited != "" {
+                row(align: .center, wrap: true, gap: .related) {
+                    ui.Button("Before", icon: .columns_2, toggled: comparing) {
+                        on press: set(comparing, not comparing)
+                    }
+                    ui.Text(
+                        if comparing { "Before the edits" } else { "After the edits" },
+                        role: .caption,
+                        secondary: true,
+                    )
+                    ui.Button("Reset edits", icon: .undo_2, role: .destructive) {
+                        on press: reset_edits(p).then(set(comparing, false))
+                    }
+                }
             }
             ui.ImageViewer(
-                if comparing { p.picture } else { shown_picture(p) },
+                if comparing and p.edited != "" { p.picture } else { shown_picture(p) },
                 alt: p.name,
-                aspect: 1.5,
+                aspect: if space.compact { 1.0 } else { 1.5 },
                 zoom: zoom,
             )
         }
-        ui.Text(p.name, role: .title)
         if p.captured_at != "" {
-            ui.Text(p.captured_at, role: .caption, secondary: true)
+            ui.Text(day_word(capture_day(p.captured_at)), role: .caption, secondary: true)
         }
         if not p.tags.is_empty() {
             row(gap: .related, wrap: true) {
@@ -3339,48 +3418,59 @@ view details(lib: Library, p: Photo) {
 view photo(p: Photo) {
     state zoom: Float = 1.0
     ui.NavShell(content_kind: .page, title: p.name) {
+        actions: {
+            ui.Button("Zoom out", icon: .minus, icon_only: true, role: .plain) {
+                on press: set(zoom, (zoom - 0.25).max(1.0))
+            }
+            ui.Button("Zoom in", icon: .plus, icon_only: true, role: .plain) {
+                on press: set(zoom, (zoom + 0.25).min(4.0))
+            }
+            ui.Button("Fit to view", icon: .maximize_2, icon_only: true, role: .plain) {
+                on press: set(zoom, 1.0)
+            }
+            ui.Button(
+                if p.favorite { "Remove from favorites" } else { "Favorite" },
+                icon: .star,
+                role: .plain,
+                toggled: p.favorite,
+                icon_only: true,
+            ) {
+                on press: toggle_favorite(p)
+            }
+        }
         content: {
             ui.Scroll(fill_height: true) {
-                stack(padding: .group, gap: .related, max: 72rem) {
-                    row(gap: .related, align: .center, wrap: true) {
-                        ui.Button("Zoom out", icon: .minus, icon_only: true) {
-                            on press: set(zoom, (zoom - 0.25).max(1.0))
+                row(distribute: .center, padding: if space.compact { .sibling } else { .group }) {
+                    stack(gap: .related, max: 56rem, fill) {
+                        if p.picture_state == "waiting" {
+                            ui.EmptyState(
+                                "Waiting for the photo",
+                                message: "It is still arriving from another device.",
+                                icon: .cloud_download,
+                            )
+                        } else if p.picture_state == "unreadable" {
+                            ui.EmptyState(
+                                "Could not open this photo",
+                                message: "The file is not an image Photos can read.",
+                                icon: .circle_alert,
+                                error: true,
+                            )
+                        } else {
+                            ui.ImageViewer(
+                                shown_picture(p),
+                                alt: p.name,
+                                aspect: if space.compact { 1.0 } else { 1.5 },
+                                zoom: zoom,
+                            )
                         }
-                        ui.Button("Zoom in", icon: .plus, icon_only: true) {
-                            on press: set(zoom, (zoom + 0.25).min(4.0))
-                        }
-                        ui.Button("Actual size", icon: .maximize_2, icon_only: true) {
-                            on press: set(zoom, 1.0)
-                        }
-                    }
-                    if p.picture_state == "waiting" {
-                        ui.EmptyState(
-                            "Waiting for the photo",
-                            message: "It is still arriving from another device.",
-                            icon: .cloud_download,
-                        )
-                    } else if p.picture_state == "unreadable" {
-                        ui.EmptyState(
-                            "Could not open this photo",
-                            message: "The file is not an image Photos can read.",
-                            icon: .circle_alert,
-                            error: true,
-                        )
-                    } else {
-                        stack(max: 680dp) {
-                            ui.ImageViewer(shown_picture(p), alt: p.name, aspect: 1.5, zoom: zoom)
-                        }
-                    }
-                    ui.Text(p.name, role: .title)
-                    if p.captured_at != "" {
-                        ui.Text(p.captured_at, role: .caption, secondary: true)
-                    }
-                    row(gap: .related) {
-                        ui.Button(
-                            if p.favorite { "Remove from favorites" } else { "Favorite" },
-                            icon: .star,
-                        ) {
-                            on press: toggle_favorite(p)
+                        if p.captured_at != "" {
+                            row(distribute: .center) {
+                                ui.Text(
+                                    day_word(capture_day(p.captured_at)),
+                                    role: .caption,
+                                    secondary: true,
+                                )
+                            }
                         }
                     }
                 }
@@ -3416,18 +3506,34 @@ scenario "a library" {
     // The library a shot shows is filled once: a session that stages this again, as a page
     // that opens afresh does, finds the photographs it already has rather than a second copy.
     if lib.photos.is_empty() {
-        lib.photos.insert(Photo(name: "Dawn", picture: sample(), favorite: true))
         lib.photos.insert(
-            Photo(name: "Blue hour", picture: sample(), captured_at: "2026-06-01T05:42Z"),
+            Photo(
+                name: "Dawn",
+                picture: "data:image/webp;base64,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",
+                favorite: true,
+                captured_at: "2026-06-02T05:30Z",
+            ),
         )
-        lib.photos.insert(Photo(name: "Dunes", picture: sample(), captured_at: "2026-05-30T17:10Z"))
         lib.photos.insert(
-            Photo(name: "Pines in fog", picture: sample(), captured_at: "2026-05-29T07:15Z"),
+            Photo(
+                name: "Blue hour",
+                picture: "data:image/webp;base64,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",
+                captured_at: "2026-06-01T05:42Z",
+            ),
+        )
+        lib.photos.insert(
+            Photo(
+                name: "Dunes",
+                picture: "data:image/webp;base64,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",
+                captured_at: "2026-05-30T17:10Z",
+            ),
+        )
+        lib.photos.insert(
+            Photo(
+                name: "Pines in fog",
+                picture: "data:image/webp;base64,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",
+                captured_at: "2026-05-29T07:15Z",
+            ),
         )
     }
-}
-
-/// The picture the scenario carries, so a page shows an image with no file behind it.
-fn sample() -> Text {
-    "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAYAAACqaXHeAAAAPElEQVR42u3OMQEAAAgDoC251a3gLwSgOXLVkiRJkiRJkiRJkiRJkiRJkiRJkiRJkiRJkiRJkiRJkiRJkiRJ0iN1AAG5eZ4hAAAAAElFTkSuQmCC"
 }

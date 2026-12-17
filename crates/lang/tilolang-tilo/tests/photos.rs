@@ -1315,9 +1315,32 @@ mod cases {
                 vec![Value::resource(&g.lib), g.chosen("Harbour.png")],
             ));
             let original = text_of(&g.rt.read(&photo, "picture").unwrap());
+            // A second view stays open on the grid while the editor changes
+            // the picture. Check the bytes it actually draws after every patch.
+            let mut grid = g.open("photos", vec![Value::resource(&g.lib)]);
+            let mut preview = || {
+                grid.poll_patches().unwrap();
+                let card = of_kind(grid.tree(), "ui.MediaCard")
+                    .into_iter()
+                    .next()
+                    .expect("the imported photo");
+                let source = match card.props.get("picture") {
+                    Some(Value::Opt(Some(inner))) => inner.as_ref(),
+                    Some(value) => value,
+                    None => panic!("the grid lost the photo"),
+                };
+                let url = match source {
+                    Value::Picture(url) | Value::Text(url) => url,
+                    other => panic!("the grid's picture reads {other:?}"),
+                };
+                tilo_image_codec::decode_upright_now(&g.device.bytes_at(url), None)
+                    .expect("the thumbnail decodes")
+            };
+            let first = preview();
             g.call("rotate_right", vec![Value::resource(&photo)]);
             assert_eq!(g.rt.read(&photo, "rotation").unwrap(), Value::Int(1));
             let turned = text_of(&g.rt.read(&photo, "edited").unwrap());
+            assert_ne!(preview().rgba, first.rgba, "the card follows the turn");
             assert_ne!(turned, original, "the device drew the photograph turned");
             assert_eq!(
                 g.rt.read(&photo, "picture").unwrap(),
@@ -1347,6 +1370,8 @@ mod cases {
                 (32, 32),
                 "the window's half of the photograph is what the device drew"
             );
+            let small = preview();
+            assert_eq!((small.width, small.height), (32, 32), "the grid shows the crop");
             let drawn = g.rt.read(&photo, "crop").unwrap();
             assert!(
                 matches!(drawn, Value::List(ref parts) if parts.len() == 4),
@@ -1389,6 +1414,7 @@ mod cases {
             );
             // Putting it back leaves the photograph as it came, and nothing edited.
             g.call("reset_edits", vec![Value::resource(&photo)]);
+            assert_eq!(preview().rgba, first.rgba, "reset restores the original preview");
             assert_eq!(g.rt.read(&photo, "edited").unwrap(), Value::text(""));
             assert_eq!(g.rt.read(&photo, "rotation").unwrap(), Value::Int(0));
             assert_eq!(g.rt.read(&photo, "crop").unwrap(), Value::List(Vec::new()));
