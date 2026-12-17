@@ -1390,8 +1390,12 @@ export function mountTilolangApp({
     host.appendChild(wrap);
   }
 
+  const nativeSizing = doc.defaultView?.CSS?.supports('field-sizing', 'content');
   function autogrowTextarea(ta) {
     if (!ta || ta.tagName !== 'TEXTAREA') return;
+    // Let the browser wrap and shrink the composer, including on a pane resize.
+    if (nativeSizing && ta.matches('.w-docked-foot textarea.w-input') &&
+        !ta.hasAttribute('data-autogrow-max') && !ta.hasAttribute('data-autogrow-min')) return;
     ta.style.height = 'auto';
     const max = Number(ta.dataset?.autogrowMax) || 180;
     const min = Number(ta.dataset?.autogrowMin) || 36;
@@ -2022,19 +2026,51 @@ export function mountTilolangApp({
     }
   }
 
-  function findFollowEndContainers() {
-    const out = new Set();
-    for (const el of surface.querySelectorAll('[data-follow-end="true"], [data-follow-end="1"], .w-vlist[data-follow-end], .w-scroll[data-follow-end]')) {
-      out.add(el);
-      const scrollParent = el.closest('.w-docked-content, .w-scroll, .w-nav-content');
-      if (scrollParent) out.add(scrollParent);
-    }
-    if (resolvedAppId === 'so.tilo.assistant' || resolvedAppId === 'so.tilo.chat') {
-      for (const el of surface.querySelectorAll('.w-docked-content')) {
-        out.add(el);
+  // Follow the list that opts in. The scroller can also resize independently
+  // of a render when a draft wraps, a keyboard opens or an image loads.
+  const following = new Map();
+  function followReplies() {
+    const live = new Set();
+    for (const list of surface.querySelectorAll('[data-follow-end="true"], [data-follow-end="1"]')) {
+      const pane = list.closest('.w-docked-content, .w-scroll, .w-nav-content') ?? list;
+      if (live.has(pane)) continue;
+      live.add(pane);
+      let state = following.get(pane);
+      const last = list.lastElementChild;
+      if (state?.list !== list) {
+        state?.dispose();
+        const track = () => {
+          state.pinned = pane.scrollHeight - pane.clientHeight - pane.scrollTop <= 2;
+        };
+        const pin = () => {
+          if (state.pinned) pane.scrollTop = pane.scrollHeight;
+        };
+        const resize = new ResizeObserver(pin);
+        state = {list, last, pinned: true, dispose() {
+          resize.disconnect();
+          pane.removeEventListener('scroll', track);
+        }};
+        following.set(pane, state);
+        pane.addEventListener('scroll', track, {passive: true});
+        resize.observe(pane);
+        if (pane !== list) resize.observe(list);
+        pin();
+      } else {
+        // Only animate a single appended message. A history load, a token in
+        // the current reply or a reader browsing earlier turns stays still.
+        if (state.pinned && state.last && list.children[list.childElementCount - 2] === state.last &&
+            last.matches('.w-msg') && doc.defaultView.matchMedia('(prefers-reduced-motion: no-preference)').matches) {
+          last.animate([{opacity: 0.45, transform: 'translateY(5px)'}, {opacity: 1, transform: 'none'}],
+            {duration: 170, easing: 'cubic-bezier(.2,.8,.2,1)'});
+        }
+        state.last = last;
       }
     }
-    return [...out];
+    for (const [pane, state] of following) {
+      if (live.has(pane)) continue;
+      state.dispose();
+      following.delete(pane);
+    }
   }
 
   function applyWebBody(html, {preserveInputValue = false} = {}) {
@@ -2045,14 +2081,6 @@ export function mountTilolangApp({
       return;
     }
     const wasEmpty = surface.childNodes.length === 0;
-    const followStates = [];
-    if (!wasEmpty) {
-      for (const el of findFollowEndContainers()) {
-        const gap = (el.scrollHeight || 0) - (el.scrollTop || 0) - (el.clientHeight || 0);
-        const nearBottom = gap <= 96 || (el.scrollHeight || 0) <= (el.clientHeight || 0) + 4;
-        followStates.push({el, nearBottom, hadScroll: el.scrollHeight > 0});
-      }
-    }
     lastRenderedHtml = html;
     const active = doc.activeElement;
     if (wasEmpty) {
@@ -2079,19 +2107,7 @@ export function mountTilolangApp({
     tickLiveWidgets();
     enableEditableBlocks();
     positionOpenMenus();
-    if (wasEmpty) {
-      for (const el of findFollowEndContainers()) {
-        el.scrollTop = el.scrollHeight;
-      }
-    } else {
-      const tracked = new Map(followStates.map(s => [s.el, s]));
-      for (const el of findFollowEndContainers()) {
-        const prev = tracked.get(el);
-        if (!prev || prev.nearBottom || !prev.hadScroll) {
-          el.scrollTop = el.scrollHeight;
-        }
-      }
-    }
+    followReplies();
     if (pendingSection && resolvedAppId === 'so.tilo.settings') {
       const sec = pendingSection;
       if (selectSectionNow(sec)) pendingSection = '';
@@ -2860,6 +2876,9 @@ export function mountTilolangApp({
   });
 
   surface.addEventListener('keydown', ev => {
+    // The IME owns Enter and Escape while a candidate is being chosen.
+    // Some browsers finish composition before dispatching the final keydown.
+    if (ev.isComposing || ev.keyCode === 229 || ev.defaultPrevented) return;
     if (ev.key === 'Escape') {
       const openOverflow = surface.querySelector('details.w-overflow-menu[open]');
       if (openOverflow) {
@@ -2924,6 +2943,7 @@ export function mountTilolangApp({
     const submitsOnEnter = ev.target?.dataset?.submit === '1' || ev.target?.dataset?.submit === 'true';
     if (ev.key === 'Enter' && submitsOnEnter && (!ev.shiftKey || ev.ctrlKey || ev.metaKey)) {
       ev.preventDefault();
+      if (ev.repeat) return;
       flushPendingEditPressed();
       sendWebCmd({
         kind: 'fire',
@@ -3239,6 +3259,8 @@ export function mountTilolangApp({
     },
     dispose() {
       disposed = true;
+      for (const state of following.values()) state.dispose();
+      following.clear();
       flights?.dispose();
       dock?.dispose();
       canvases?.dispose();

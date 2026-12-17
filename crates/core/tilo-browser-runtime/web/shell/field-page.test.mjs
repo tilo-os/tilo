@@ -1520,3 +1520,78 @@ test('file clicks preview, extend the selection and activate on the second click
     ['activate', 'budget', null],
   ]);
 });
+
+test('Assistant follows replies and a growing draft until the reader scrolls up', async t => {
+  const css = readFileSync(new URL('../../../../ui/ui-base/src/web_components.css', import.meta.url), 'utf8');
+  const tab = await fixture(t, `
+    export default function init() {}
+    export function web_open_app() { return JSON.stringify({ok:true, handle:1, body:'<div></div>'}); }
+    export function web_set_reading(handle, key, body) { return JSON.stringify({ok:true, body}); }
+    export function web_close_app() {}
+  `);
+  for (const reduced of [false, true]) {
+    await tab.send('Emulation.setEmulatedMedia', {
+      features: [{name:'prefers-reduced-motion', value:reduced ? 'reduce' : 'no-preference'}],
+    });
+    const result = await tab.evaluate(`(async () => {
+      const {mountTilolangApp} = await import('/shell/tilolang-view.mjs');
+      const style = document.createElement('style');
+      style.textContent = ${JSON.stringify(css)};
+      document.head.append(style);
+      let app;
+      await new Promise(onReady => {
+        app = mountTilolangApp({
+          container: document.body, appDir: 'apps/tl/assistant', appId: 'so.tilo.assistant',
+          client: {onChanges() { return () => {}; }}, onReady,
+        });
+      });
+      const frame = () => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)));
+      const render = (count, draft = 'Working draft', tail = '') => app.setReading('thread',
+        '<div class="w-docked" style="width:340px;height:360px;flex:none">' +
+        '<div class="w-docked-content"><div class="w-vlist" data-page-column data-follow-end="true">' +
+        Array.from({length: count}, (_, i) => '<div class="w-list-item w-msg" data-k="m' + i + '">' +
+          'Message ' + i + (i === count - 1 ? tail : '') + '</div>').join('') +
+        '</div></div><div class="w-docked-foot"><div class="w-row">' +
+        '<textarea class="w-input" rows="1" data-autogrow data-submit="1" data-k="draft">' + draft +
+        '</textarea></div></div></div>');
+      try {
+        render(24);
+        await frame();
+        const pane = app.surface.querySelector('.w-docked-content');
+        const field = app.surface.querySelector('textarea');
+        const gap = () => pane.scrollHeight - pane.scrollTop - pane.clientHeight;
+        const initial = gap();
+        const height = field.offsetHeight;
+        field.focus();
+        const draft = 'Long line of text '.repeat(12);
+        field.value = draft;
+        field.dispatchEvent(new Event('input', {bubbles:true}));
+        field.setSelectionRange(2, 7);
+        await frame();
+        const grew = field.offsetHeight > height && gap() <= 1;
+        render(25, draft);
+        const reply = pane.firstElementChild.lastElementChild;
+        const arrival = reply.getAnimations()[0];
+        render(25, draft, ' more words'.repeat(30));
+        const once = ${reduced} ? !arrival : !!arrival && reply.getAnimations()[0] === arrival;
+        await frame();
+        const streamed = gap();
+        pane.scrollTop -= 48;
+        await frame();
+        const top = pane.scrollTop;
+        render(26, draft, ' more words'.repeat(60));
+        await frame();
+        const held = pane.scrollTop === top && !pane.firstElementChild.lastElementChild.getAnimations().length;
+        pane.scrollTop = pane.scrollHeight;
+        await frame();
+        render(27, draft);
+        await frame();
+        const kept = document.activeElement === field && field.selectionStart === 2 && field.selectionEnd === 7;
+        const nativeKeys = [{isComposing:true}, {keyCode:229}, {shiftKey:true}].every(options =>
+          field.dispatchEvent(new KeyboardEvent('keydown', {bubbles:true, cancelable:true, key:'Enter', ...options})));
+        return {initial, grew, once, streamed, held, resumed:gap(), kept, nativeKeys};
+      } finally { app.dispose(); }
+    })()`);
+    assert.deepEqual(result, {initial:0, grew:true, once:true, streamed:0, held:true, resumed:0, kept:true, nativeKeys:true});
+  }
+});

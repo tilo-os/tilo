@@ -137,7 +137,7 @@ html, body {
   display: flex;
   flex-direction: column;
 }
-.w-nav-main .w-docked-content > .w-col {
+.w-nav-main .w-docked-content > :is(.w-col, .w-vlist[data-page-column]) {
   width: 100%;
   max-width: 760px;
   margin-inline: auto;
@@ -217,24 +217,33 @@ html, body {
 }
 .w-docked-foot textarea.w-input {
   resize: none;
-  min-height: 24px;
-  max-height: 180px;
+  min-height: 36px;
+  max-height: min(180px, 32dvh);
+  field-sizing: content;
+  min-width: 0;
+  overflow-y: auto;
+  overflow-wrap: anywhere;
   border: 0;
   background: transparent;
   padding: 6px 0;
   line-height: 1.45;
   font-size: 14px;
 }
+@media (pointer: coarse) {
+  .w-docked-foot textarea.w-input { font-size: 16px; }
+}
 .w-docked-foot textarea.w-input:focus {
   border-color: transparent;
   box-shadow: none;
 }
-.w-docked-foot .w-row:has(> textarea.w-input) > .w-btn.primary {
-  width: 32px;
-  height: 32px;
-  min-width: 32px;
+.w-docked-foot .w-row:has(> textarea.w-input) > .w-btn.icon-only {
+  width: 36px;
+  height: 36px;
+  min-width: 36px;
   padding: 0;
-  border-radius: 999px;
+  border-radius: 50%;
+}
+.w-docked-foot .w-row:has(> textarea.w-input) > .w-btn:is(.primary, .destructive) {
   background: var(--tilo-text);
   color: var(--tilo-ground);
   border-color: transparent;
@@ -242,15 +251,21 @@ html, body {
 .w-docked-foot .w-row:has(> textarea.w-input) > .w-btn.primary:hover:not(:disabled) {
   opacity: 0.88;
 }
-.w-docked-foot .w-row:has(> textarea.w-input) > .w-btn.destructive {
-  width: 32px;
-  height: 32px;
-  min-width: 32px;
-  padding: 0;
-  border-radius: 999px;
-  background: var(--tilo-text);
-  color: var(--tilo-ground);
-  border-color: transparent;
+@media (pointer: coarse) {
+  .w-docked-foot .w-row:has(> textarea.w-input) > .w-btn.icon-only {
+    width: 44px;
+    height: 44px;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .w-docked-foot .w-row:has(> textarea.w-input) > .w-btn.icon-only {
+    transition: scale var(--tilo-move, 160ms) var(--tilo-settle, ease),
+                background-color var(--tilo-fade, 120ms) ease, color var(--tilo-fade, 120ms) ease;
+  }
+  .w-docked-foot .w-row:has(> textarea.w-input) > .w-btn.icon-only:active:enabled {
+    scale: .92;
+    transition-duration: 60ms;
+  }
 }
 
 .w-nav-content:has(> .w-docked),
@@ -1247,7 +1262,11 @@ textarea.w-input { resize: vertical; min-height: 64px; }
   width: 30px; height: 30px; font-size: 13px;
 }
 .w-msg .w-msg-time { margin-inline-start: 0; }
-.w-msg > .w-reading { overflow-wrap: anywhere; }
+.w-msg > .w-reading { overflow-wrap: anywhere; font-size: 15px; gap: 0.75em; }
+.w-msg .w-msg-author { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.w-msg .w-msg-time { flex: none; }
+.w-vlist[data-page-column][data-follow-end] { padding-block: 16px; flex: none; }
+.w-docked-content:has(.w-vlist[data-follow-end]) { overscroll-behavior-y: contain; }
 .w-msg > .w-hover-toolbar { top: 0; }
 .w-msg-head {
   display: flex;
