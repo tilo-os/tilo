@@ -325,7 +325,7 @@ html, body {
    Additional tools keep their icons, accessible names and touch area. */
 @container draft-pane (width < 500px) {
   .w-docked-foot .w-row:has(> textarea.w-rich-input) + .w-row:is(
-    :has(> .w-text), :has(> .w-menu-wrap ~ .w-menu-wrap ~ .w-menu-wrap)
+    :has(> .w-spacer + .w-row), :has(> .w-menu-wrap ~ .w-menu-wrap ~ .w-menu-wrap)
   ) {
     & > .w-menu-wrap:has(> .w-btn > .tilo-glyph) { flex-basis: 100px; }
     & > .w-menu-wrap ~ .w-menu-wrap:has(> .w-btn > .tilo-glyph) {
@@ -2160,6 +2160,24 @@ textarea.w-input { resize: vertical; min-height: 64px; }
 /* A change of model belongs to the byline. Keep it with the author
    even if a model's name needs a second line on a phone. */
 [data-tl-app="so.tilo.assistant"] {
+  /* Keep the total and cost together, with the input and output counts
+     below. Providers can omit the price or the individual counts. */
+  & .w-msg .w-popover-body > .w-row:has(> .role-caption:first-child) {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    font-variant-numeric: tabular-nums;
+    & > :first-child {
+      color: var(--tilo-text);
+      font-weight: 600;
+      &:nth-last-child(odd) { grid-column: 1 / -1; }
+    }
+    & > :nth-child(even):last-child {
+      grid-area: 1 / 2;
+      text-align: end;
+      color: var(--tilo-text);
+    }
+    & > :nth-child(3) { text-align: end; }
+  }
   & .w-msg[data-agent] > .w-msg-head + .w-section-divider {
     margin: -10px 0 5px;
     padding-inline-start: 36px;

@@ -3145,11 +3145,27 @@ test('reply details stay inside a narrow transcript above or below their button'
       result.push([pane.scrollWidth === pane.clientWidth, popup.top >= area.top && popup.bottom <= area.bottom,
         popup.top >= row.bottom, popup.bottom <= row.top]);
     }
+    app.surface.dataset.tlApp = 'so.tilo.assistant';
+    const panel = pane.querySelector('.w-popover-body');
+    const facts = document.createElement('div');
+    facts.className = 'w-row';
+    panel.replaceChildren(facts);
+    for (const label of ['1.5k tokens', '1.2k input', '300 output', '$0.0123']) {
+      const fact = document.createElement('span');
+      fact.className = 'w-text role-caption';
+      fact.textContent = label;
+      facts.append(fact);
+    }
+    const [total, input, output, cost] = facts.children;
+    const grouped = total.offsetTop === cost.offsetTop && input.offsetTop === output.offsetTop &&
+      input.offsetTop > total.offsetTop && panel.scrollWidth === panel.clientWidth;
+    cost.remove();
+    const noPrice = total.offsetTop < input.offsetTop && input.offsetTop === output.offsetTop;
     app.dispose();
-    return result;
+    return {result, grouped, noPrice};
   })()`);
   const above = [true,true,false,true], below = [true,true,true,false];
-  assert.deepEqual(placements, [above,below,below,above,above]);
+  assert.deepEqual(placements, {result:[above,below,below,above,above], grouped:true, noPrice:true});
 });
 
 test('result titles use a second line only when needed and keep the resource type in view', async t => {
