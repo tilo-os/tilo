@@ -858,7 +858,7 @@ fn draft_clocks(text: &str) -> impl Iterator<Item = Result<i32, ()>> + '_ {
             return Some(match period {
                 None => Ok(minutes),
                 Some(_) if !(1..=12).contains(&(minutes / 60)) => Err(()),
-                Some("pm") => Ok(minutes % 720 + 720),
+                Some("pm") => (minutes % 720).checked_add(720).ok_or(()),
                 Some(_) => Ok(minutes % 720),
             });
         }
