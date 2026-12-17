@@ -666,8 +666,8 @@ impl StatePeer {
                 ));
             }
         }
-        let verified = VerifiedCertificate::new(cert.clone(), now_ns(now))
-            .map_err(crate::AdmissionError::malformed)?;
+        let verified = VerifiedCertificate::new_typed(cert.clone(), now_ns(now))
+            .map_err(MembershipError::Certificate)?;
         let mut metadata_changed =
             self.core.certificates.get(&source).map(AsRef::as_ref) != Some(cert);
         for entry in revocations {
@@ -729,18 +729,15 @@ impl StatePeer {
             ));
         }
         if cert.capabilities.placed_in(&self.core.workspace).is_none() {
-            return Err(crate::AdmissionError::rejected(
-                neighbour_wire::RefusalReason::NotCertified,
-                "the device was placed for records of another workspace",
-            ));
+            return Err(MembershipError::OtherWorkspace.into());
         }
         if self.core.certificates.contains_key(&source) {
             return Err(crate::AdmissionError::forbidden(
                 "a device of the workspace's roster is placed for no records",
             ));
         }
-        let verified = VerifiedCertificate::new(cert.clone(), now_ns(now))
-            .map_err(crate::AdmissionError::malformed)?;
+        let verified = VerifiedCertificate::new_typed(cert.clone(), now_ns(now))
+            .map_err(MembershipError::Certificate)?;
         let Some(rules) = self.core.workspace_doc.as_ref() else {
             return Err(crate::AdmissionError::malformed(
                 "a placed device is decided against the workspace's rules",

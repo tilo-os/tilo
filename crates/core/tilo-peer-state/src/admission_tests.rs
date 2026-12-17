@@ -54,6 +54,30 @@ tilo_test_env::scenario! {
         assert!(peer.certificates().contains(&cert));
     }
 
+    phase a_hello_waits_for_the_receivers_clock_but_expiry_is_final;
+    {
+        use crate::fixture::{Founding, at, device, key, ns};
+
+        let issued = at();
+        let expires = issued + Duration::from_secs(60);
+        let cert = member_cert_with(&key(1), &key(3), "Laptop", ns(issued), Some(ns(expires)));
+        let mut peer = Founding::by(&device(1, 2)).with([&cert]).peer();
+        let origin = TransportOrigin::UntrustedPresence(cert.device_public_key);
+        let hello = NeighbourMsg::IdentityHello {
+            protocol: neighbour_wire::PEER_PROTOCOL_VERSION,
+            cert: Box::new(cert),
+            revocations: vec![],
+        };
+        let early = peer.receive_from(origin, hello.clone(), issued - Duration::from_nanos(1))
+            .unwrap_err();
+        assert_eq!(early.reason(), RefusalReason::NotCertified);
+        assert!(!early.reason().permanent());
+        peer.receive_from(origin, hello.clone(), issued).unwrap();
+        let expired = peer.receive_from(origin, hello, expires).unwrap_err();
+        assert_eq!(expired.reason(), RefusalReason::Expired);
+        assert!(expired.reason().permanent());
+    }
+
     phase cached_policy_rechecks_membership_expiry_and_governance_replacement;
     {
         use tilo_action_policy::{Answer, Grant, Grantee, TreePath};

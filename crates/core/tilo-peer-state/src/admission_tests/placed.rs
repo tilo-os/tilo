@@ -310,7 +310,8 @@ tilo_test_env::scenario! {
         let (key, cert) = placed(OTHER_WORKSPACE, &PLACED, now, Duration::from_secs(3600));
         let device = cert.device_public_key;
         let origin = TransportOrigin::ServerDelta(device);
-        assert!(peer.receive_from(origin, hello(&cert), now).is_err());
+        let error = peer.receive_from(origin, hello(&cert), now).unwrap_err();
+        assert_eq!(error.reason(), RefusalReason::Forbidden);
         assert!(peer.placed_device(&device, now).is_none());
         let change = write(&mut author, &key, &laptop.user_public_key, PLACED[0], now, "from elsewhere");
         let _ = peer.receive_from(origin, change, now);

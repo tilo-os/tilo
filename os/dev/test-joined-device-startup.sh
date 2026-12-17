@@ -92,6 +92,11 @@ collect() {
   [ ! -f "$run/qemu.log" ] || cp -f "$run/qemu.log" "$out/$label-qemu.log"
   "$each" ssh 'journalctl -b --no-pager -o short-monotonic -n 600 _UID=$(id -u)' \
     > "$out/$label-session-journal.txt" 2>&1 || true
+  # Either runtime can refuse a change. Select peer events before taking the
+  # tail so app launches cannot push the reason out of the failure log.
+  "$each" ssh 'journalctl -b --no-pager -o short-monotonic -u tilo-runtime.service --grep=tilo_peer_state -n 80' \
+    | sed -E 's/tilo1[[:alnum:]_-]+/[redacted]/g' \
+    > "$out/$label-peer-runtime-service-journal.txt" 2>&1 || true
   # Joining starts the person's services before B has a desktop session.
   # The system daemon runs under its own uid, outside the journal above.
   if [ "$label" = b ]; then
