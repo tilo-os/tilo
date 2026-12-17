@@ -5388,7 +5388,7 @@ fn shell_processes(
     }
     #[cfg(not(target_os = "linux"))]
     {
-        let _ = (apps, workspaces);
+        let _ = (apps, workspaces, shell_links);
         None
     }
 }

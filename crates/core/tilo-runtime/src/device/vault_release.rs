@@ -15,6 +15,7 @@ use tilo_person_services::PersonServices;
 use tilo_action_services::environment_device::ItemUse;
 #[cfg(target_os = "linux")]
 use tilo_action_services::environment_window::ItemLent;
+#[cfg(target_os = "linux")]
 use tilo_action_services::vault::ItemRef;
 #[cfg(target_os = "linux")]
 use tilo_actions::remote::InvokeArgument;
