@@ -299,6 +299,26 @@ impl FileAdmission {
         )) == Answer::Allow
     }
 
+    /// Whether the workspace's grants to the app `invoker` acts through let it take the file
+    /// action `verb` at the tree's node `node` (the tree as a whole with no node named): what a
+    /// change an app makes reaches besides the node it names, as the folder a new file is made
+    /// in, or the folder and file a move puts it over ([`app_answer`]).
+    #[must_use]
+    pub fn app_admits(&self, invoker: &Acting, node: Option<&str>, verb: &str) -> bool {
+        let Some((policy, signer)) = self.policy() else {
+            return false;
+        };
+        let access = MemberAccess::new(policy, signer);
+        let at = access.node(&fs_protocol::file_action::verb_node(node, verb));
+        app_answer(
+            &access.policy,
+            invoker,
+            &at,
+            ActionKind::Undoable,
+            &Context::at_time(tilo_clock::wall()),
+        ) == Answer::Allow
+    }
+
     /// Whether `invoker` (the person at this device when `None`) may take the file action
     /// `verb` on the tree's node `node`, or on the tree as a whole with no node named, inside the
     /// folders `above` (their nodes, nearest first). Waits for the workspace's policy while this

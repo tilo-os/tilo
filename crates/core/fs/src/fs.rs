@@ -2333,6 +2333,36 @@ impl QuickFS {
         ino: Option<u64>,
         verb: &str,
     ) -> Result<WriterNote, i32> {
+        self.admit_writer_reaching(caller, ino, verb, &[])
+    }
+
+    /// [`Self::admit_writer`], an app writing also admitted by its grants at each of `reaches`,
+    /// the nodes (`None`: the tree) its change reaches besides `ino`, with the verb it takes
+    /// there: the folder a new name is made in, the file a move replaces.
+    ///
+    /// # Errors
+    /// `EROFS` when the workspace refuses any of it; `EACCES` for a process the mount cannot
+    /// name ([`Self::writing`]).
+    fn admit_writer_reaching(
+        &self,
+        caller: impl Into<Caller>,
+        ino: Option<u64>,
+        verb: &str,
+        reaches: &[(Option<u64>, &str)],
+    ) -> Result<WriterNote, i32> {
+        let parent = ino.and_then(|ino| self.ns().parent_ino(ino));
+        self.admit_writer_within(caller, (ino, parent), verb, reaches)
+    }
+
+    /// [`Self::admit_writer_reaching`] for `ino` (none for one not made yet) in the folder
+    /// `parent`: checks ancestor Denies via [`Self::admit_within`] and app grants at `reaches`.
+    fn admit_writer_within(
+        &self,
+        caller: impl Into<Caller>,
+        (ino, parent): (Option<u64>, Option<u64>),
+        verb: &str,
+        reaches: &[(Option<u64>, &str)],
+    ) -> Result<WriterNote, i32> {
         let _timing = OpTimer::new("admit");
         // A sync of the content or the journals failed: what is written now would be refused or
         // lost, so the change is refused before it is made.
@@ -2342,7 +2372,17 @@ impl QuickFS {
             return Err(EIO);
         }
         let writing = self.writing(caller)?;
-        self.admit_as(writing.invoker.as_ref(), ino, verb)?;
+        self.admit_within(writing.invoker.as_ref(), (ino, parent), verb)?;
+        if let (Some(invoker), Some(admission)) = (&writing.invoker, &self.admission)
+            && invoker.acting.app.is_some()
+        {
+            for &(node, verb) in reaches {
+                let node = node.and_then(|ino| self.ns().id_for_ino(ino).map(str::to_owned));
+                if !admission.app_admits(&invoker.acting, node.as_deref(), verb) {
+                    return Err(EROFS);
+                }
+            }
+        }
         Ok(writing.noted())
     }
 
@@ -2369,15 +2409,7 @@ impl QuickFS {
         parent: u64,
         verb: &str,
     ) -> Result<WriterNote, i32> {
-        let _timing = OpTimer::new("admit");
-        if *self.hydrator.store.sync_failed().borrow()
-            || self.sync_failed.as_ref().is_some_and(|failed| failed())
-        {
-            return Err(EIO);
-        }
-        let writing = self.writing(caller)?;
-        self.admit_within(writing.invoker.as_ref(), (None, Some(parent)), verb)?;
-        Ok(writing.noted())
+        self.admit_writer_within(caller, (None, Some(parent)), verb, &[(Some(parent), verb)])
     }
 
     /// How this mount decides the reads by name it is asked now ([`Reader`]): by the app asking

@@ -1118,8 +1118,27 @@ impl QuickFS {
             newname,
             fs_protocol::file_action::verbs::MOVE,
         )?);
-        let _writer =
-            self.admit_named(caller, parent, name, fs_protocol::file_action::verbs::MOVE)?;
+        // The move is the source's, and reaches the folder it goes into and the file it
+        // replaces there, if any.
+        let (moved, replaced) = {
+            let mut ns = self.ns();
+            (ns.lookup(parent, name), ns.lookup(newparent, newname))
+        };
+        let made = if moved.is_some_and(|attr| attr.kind == FileType::Directory) {
+            fs_protocol::file_action::verbs::NEW_FOLDER
+        } else {
+            fs_protocol::file_action::verbs::NEW_FILE
+        };
+        let mut reaches = vec![(Some(newparent), made)];
+        if let Some(replaced) = &replaced {
+            reaches.push((Some(replaced.ino.0), fs_protocol::file_action::verbs::TRASH));
+        }
+        let _writer = self.admit_writer_within(
+            caller,
+            (moved.map(|attr| attr.ino.0), Some(parent)),
+            fs_protocol::file_action::verbs::MOVE,
+            &reaches,
+        )?;
         if no_replace && self.ns().lookup(newparent, newname).is_some() {
             return Err(EEXIST);
         }
