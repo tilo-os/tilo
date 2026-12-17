@@ -718,7 +718,11 @@ impl ActionProvider for Notes {
                         || row.action.as_ref().map(|it| &it.address.action)
                             == Some(&address.action))
             });
-        if !offered || (!workspace && !*self.running.lock().unwrap()) {
+        // A workspace serving Notes without a window still answers its published read.
+        let record_read = request.target.provider == APP
+            && address.action == "read"
+            && *self.records.lock().unwrap();
+        if !offered || (!workspace && !record_read && !*self.running.lock().unwrap()) {
             return Pending::ready(Err(ActionCallError::UnknownAction));
         }
         // What the workspace's grants put to the person first: nothing runs
@@ -2168,6 +2172,38 @@ fn a_server_holding_calls_answers_pending_past_its_own_wait() {
         held >= std::time::Duration::from_millis(110) && held < std::time::Duration::from_secs(1),
         "answered after {held:?}"
     );
+}
+
+#[test]
+fn a_document_card_uses_only_the_record_this_read_reached() {
+    let notes = Notes::new(false).records_served();
+    run(async {
+        let server = agent(&notes);
+        let read = server.read_document("notes/Todo").await.unwrap();
+        assert_eq!(read.app, APP);
+        assert_eq!(read.record, "the-workspaces-notes");
+        // Groceries is listed, but the fixture's reader fails on that page.
+        assert!(server.read_document("notes/Groceries").await.is_err());
+        assert!(server.read_document("notes/Missing").await.is_err());
+        // A running app answers on its numbered provider, even when the
+        // document is its own workspace root. The path selects the app.
+        let live = Notes::new(true).with_foreign_root();
+        let window = agent(&live).read_document("notes").await.unwrap();
+        assert_eq!(window.app, APP);
+        assert_eq!(format!("tl:{}:{}", window.app, window.record), OWN_ROOT);
+        // The same reader cannot substitute its root for a different record
+        // explicitly named by the serving provider.
+        let conflict = Notes::new(false).records_served().with_foreign_root();
+        assert!(
+            agent(&conflict)
+                .read_document("notes")
+                .await
+                .unwrap_err()
+                .contains("different documents")
+        );
+        let refused = Notes::new(false).records_served().keeping_the_read_off();
+        assert!(agent(&refused).read_document("notes/Todo").await.is_err());
+    });
 }
 
 /// A read a turn's rules keep off its directory is refused as not permitted, before anything

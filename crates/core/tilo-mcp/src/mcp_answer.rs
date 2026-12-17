@@ -487,6 +487,7 @@ pub(super) fn outcome(value: &Value) -> Reply {
             _ => ToolProgress::Incomplete,
         },
         text,
+        read_by: None,
         structured: None,
         images: Vec::new(),
     }

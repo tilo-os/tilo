@@ -363,7 +363,15 @@ pub fn start_server_daemon(
     label: &str,
     sign_in: Option<&fake_model_providers::FakeProviders>,
 ) -> DaemonHost {
-    start_server_daemon_admitting(root, desk_host, desk, person_workspace, label, sign_in, &[])
+    start_server_daemon_admitting(
+        root,
+        desk_host,
+        desk,
+        person_workspace,
+        (label, &["chat"]),
+        sign_in,
+        &[],
+    )
 }
 
 /// [`start_server_daemon`], whose server also lets the people `guests` (their roots) connect:
@@ -373,7 +381,7 @@ pub fn start_server_daemon_admitting(
     desk_host: &TestHost,
     desk: &Device,
     person_workspace: &str,
-    label: &str,
+    (label, apps): (&str, &[&str]),
     sign_in: Option<&fake_model_providers::FakeProviders>,
     guests: &[[u8; 32]],
 ) -> DaemonHost {
@@ -409,7 +417,7 @@ pub fn start_server_daemon_admitting(
         )
         .expect("the person's computer prints a ticket");
         let daemon =
-            test_server::ServerDaemon::start(&issuing.ticket(), label, &["chat"], &env, &trusted);
+            test_server::ServerDaemon::start(&issuing.ticket(), label, apps, &env, &trusted);
         HOSTS
             .lock()
             .unwrap()

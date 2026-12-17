@@ -105,6 +105,16 @@ struct Granted {
     code_challenge: String,
 }
 
+/// How far a scripted tool reply reached, without the prompt, arguments or results.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ToolProgress {
+    #[default]
+    WaitingForPrompt,
+    NotOffered,
+    Generated,
+    ResultReceived,
+}
+
 #[derive(Debug)]
 struct State {
     device_auths: Vec<DeviceAuth>,
@@ -122,6 +132,8 @@ struct State {
     refuse_api_key: bool,
     refresh_count: u32,
     requests: Vec<Recorded>,
+    tool_reply: Option<(String, String, Value)>,
+    tool_progress: ToolProgress,
     /// `http://127.0.0.1:PORT`.
     base: String,
     next: u64,
@@ -140,6 +152,8 @@ impl Default for State {
             refuse_api_key: false,
             refresh_count: 0,
             requests: Vec::new(),
+            tool_reply: None,
+            tool_progress: ToolProgress::default(),
             base: String::new(),
             next: 0,
         }
@@ -208,6 +222,20 @@ impl FakeProviders {
             addr,
             tasks,
         })
+    }
+
+    /// Answer a matching user message with an offered tool call without putting the
+    /// tool name or its arguments in the conversation. Tool results still get a summary.
+    pub fn reply_with_tool(&self, prompt: &str, tool: &str, arguments: Value) {
+        let mut state = self.shared.lock();
+        state.tool_reply = Some((prompt.into(), tool.into(), arguments));
+        state.tool_progress = ToolProgress::default();
+    }
+
+    /// The last phase of the configured tool reply.
+    #[must_use]
+    pub fn tool_progress(&self) -> ToolProgress {
+        self.shared.lock().tool_progress
     }
 
     /// The fake's address.

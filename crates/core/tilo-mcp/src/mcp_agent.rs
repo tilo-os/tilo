@@ -128,6 +128,8 @@ pub(super) struct Reply {
     text: String,
     failed: bool,
     progress: ToolProgress,
+    /// Only a completed read of a workspace record supplies a document for a card.
+    read_by: Option<tilo_actions::tree::ReadSource>,
     /// The typed answer, for a caller that asked for it (a structured read).
     structured: Option<Value>,
     /// The pictures the answer shows, as MCP image content: what a view the agent looked
@@ -159,6 +161,7 @@ impl Reply {
             text,
             failed: false,
             progress: ToolProgress::Complete,
+            read_by: None,
             structured: None,
             images: Vec::new(),
         }
@@ -169,6 +172,7 @@ impl Reply {
             text,
             failed: true,
             progress: ToolProgress::Incomplete,
+            read_by: None,
             structured: None,
             images: Vec::new(),
         }
@@ -289,7 +293,12 @@ impl<H: ActionProvider + Send + Sync + 'static> McpServer<H> {
         structured: bool,
         report_progress: bool,
     ) -> Value {
-        let reply = self.agent_reply(name, args, structured).await;
+        let mut reply = self.agent_reply(name, args, structured).await;
+        let read_by = reply
+            .as_mut()
+            .ok()
+            .filter(|r| !r.failed)
+            .and_then(|r| r.read_by.take());
         let progress = match &reply {
             Ok(reply) if !reply.failed => reply.progress,
             _ => ToolProgress::Incomplete,
@@ -298,7 +307,13 @@ impl<H: ActionProvider + Send + Sync + 'static> McpServer<H> {
         // again would run them twice.
         let mut result = text_result(reply, structured, name != "tilo");
         if report_progress && let Some(fields) = result.as_object_mut() {
-            fields.insert("_meta".into(), json!({"so.tilo.mcp":{"progress":progress}}));
+            let mut metadata = json!({"progress":progress});
+            if let Some(source) = read_by
+                && let Some(fields) = metadata.as_object_mut()
+            {
+                fields.insert("read_by".into(), json!(source));
+            }
+            fields.insert("_meta".into(), json!({"so.tilo.mcp":metadata}));
         }
         result
     }
@@ -766,7 +781,7 @@ impl<H: ActionProvider + Send + Sync + 'static> McpServer<H> {
                 Unresolved::Asked(host) => Failure::from(host),
                 other => Failure::from(other),
             })?;
-        let (resource, outside) = match reading {
+        let (resource, outside, read_by) = match reading {
             tilo_actions::tree::Reading::Surface { path, app, surface } => {
                 return Ok((Self::app_surface(&path, &app, &surface), false));
             }
@@ -800,9 +815,20 @@ impl<H: ActionProvider + Send + Sync + 'static> McpServer<H> {
                 {
                     resource.kind = Some(form.to_owned());
                 }
-                (resource, false)
+                let read_by = (resolved.provider == resolved.app_id).then_some(
+                    tilo_actions::tree::ReadSource {
+                        app: resolved.app_id,
+                        provider: resolved.provider,
+                        root: None,
+                    },
+                );
+                (resource, false, read_by)
             }
-            tilo_actions::tree::Reading::Resource { resource, outside } => (resource, outside),
+            tilo_actions::tree::Reading::Resource {
+                resource,
+                outside,
+                read_by,
+            } => (resource, outside, read_by.map(|source| *source)),
         };
         if structured {
             // Typed, and paged by the app alone: the characters a text read
@@ -812,12 +838,13 @@ impl<H: ActionProvider + Send + Sync + 'static> McpServer<H> {
                 Some(serde_json::to_value(&resource).map_err(|error| error.to_string())?);
             return Ok((reply, outside));
         }
-        let reply = Reply::ok(read_answer(
+        let mut reply = Reply::ok(read_answer(
             &resource,
             already,
             app_cursor.as_deref(),
             max_chars,
         ));
+        reply.read_by = read_by;
         Ok((reply, outside))
     }
 

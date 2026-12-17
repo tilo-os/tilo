@@ -18,7 +18,6 @@
 //!   with what they hold: one the workspace lets read the document sees it, anyone else reads
 //!   only that something is there, never what it is called.
 
-use serde_json::json;
 use tilo_mcp::McpServer;
 use tilo_reference::Embed as Reference;
 
@@ -206,15 +205,8 @@ async fn read_as_the_turn(
     tools: &McpServer<WorkspaceActionProvider>,
     path: &str,
 ) -> Result<(String, String), String> {
-    let reading = json!({"path": path, "max_chars": 200});
-    let read = tilo_agent_turn::Tools::call(tools, "tilo_read", reading).await;
-    if read.is_error {
-        return Err(read.text);
-    }
-    tools
-        .acted()
-        .await
-        .map(|acted| (acted.app, acted.record))
+    let read = tools.read_document(path).await?;
+    Some((read.app, read.record))
         .filter(|(app, _)| names_app(path, app))
         .ok_or_else(|| format!("`{path}` names no document of an app the workspace keeps"))
 }

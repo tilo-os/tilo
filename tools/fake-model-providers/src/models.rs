@@ -31,7 +31,7 @@ impl Kind {
 
 /// The routes of one provider's API, matched by their last segment so an endpoint that
 /// already names `/v1` (which the wire code then appends its own path to) is served too.
-pub(crate) fn route(state: &State, request: &Recorded, kind: Kind, rest: &str) -> Answer {
+pub(crate) fn route(state: &mut State, request: &Recorded, kind: Kind, rest: &str) -> Answer {
     match (request.method.as_str(), rest) {
         ("GET", path) if path.ends_with("/models") => Answer::json(200, &model_list(kind)),
         ("POST", path) if path.ends_with("/responses") => {
@@ -39,7 +39,7 @@ pub(crate) fn route(state: &State, request: &Recorded, kind: Kind, rest: &str) -
                 return denied;
             }
             let turn = responses_turn(&request.json, model(&request.json));
-            let said = script(kind, &turn);
+            let said = script(state, kind, &turn);
             let input_tokens = bytes4(request.bytes);
             if request.json.get("stream") == Some(&Value::Bool(true)) {
                 Answer::sse(responses_stream(&turn, &said, input_tokens))
@@ -52,7 +52,7 @@ pub(crate) fn route(state: &State, request: &Recorded, kind: Kind, rest: &str) -
                 return denied;
             }
             let turn = anthropic_turn(&request.json, model(&request.json));
-            let said = script(kind, &turn);
+            let said = script(state, kind, &turn);
             let input_tokens = bytes4(request.bytes);
             if request.json.get("stream") == Some(&Value::Bool(true)) {
                 Answer::sse(anthropic_stream(&turn, &said, input_tokens))
@@ -65,7 +65,7 @@ pub(crate) fn route(state: &State, request: &Recorded, kind: Kind, rest: &str) -
                 return denied;
             }
             let turn = chat_turn(&request.json, model(&request.json));
-            let said = script(kind, &turn);
+            let said = script(state, kind, &turn);
             let input_tokens = bytes4(request.bytes);
             if request.json.get("stream") == Some(&Value::Bool(true)) {
                 Answer::sse(chat_stream(&turn, &said, input_tokens))
@@ -302,15 +302,27 @@ enum Said {
 }
 
 /// The scripted answer, the same on every provider so a model switch shows in the text.
-fn script(kind: Kind, turn: &Turn) -> Said {
+fn script(state: &mut State, kind: Kind, turn: &Turn) -> Said {
     let prefix = format!("[{} {}]", kind.provider(), turn.model);
     if !turn.results.is_empty() {
+        if state.tool_progress == super::ToolProgress::Generated {
+            state.tool_progress = super::ToolProgress::ResultReceived;
+        }
         let each: Vec<String> = turn
             .results
             .iter()
             .map(|result| truncate(result.trim(), 200))
             .collect();
         return Said::Text(format!("{prefix} Done: {}", each.join("; ")));
+    }
+    if let Some((prompt, name, arguments)) = &state.tool_reply
+        && turn.user.contains(prompt)
+    {
+        if turn.tools.contains(name) {
+            state.tool_progress = super::ToolProgress::Generated;
+            return Said::Calls(vec![(name.clone(), arguments.clone())]);
+        }
+        state.tool_progress = super::ToolProgress::NotOffered;
     }
     let calls = do_calls(turn);
     if !calls.is_empty() {

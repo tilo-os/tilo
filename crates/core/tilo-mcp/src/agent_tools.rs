@@ -82,42 +82,92 @@ impl<H: ActionProvider + Send + Sync + 'static> tilo_agent_turn::Tools for McpSe
 }
 
 impl<H: ActionProvider + Send + Sync + 'static> McpServer<H> {
-    /// Keep the host's decision alongside the compact content the model sees.
-    /// A document or action result that contains words like “asked” cannot
-    /// supply this metadata.
-    pub async fn call_with_progress(&self, name: &str, arguments: Value) -> (Answer, ToolProgress) {
-        let answer = self
+    async fn tool_result(&self, name: &str, arguments: Value) -> Result<Value, String> {
+        let mut answer = self
             .handle(json!({
                 "jsonrpc": "2.0",
                 "id": 2,
                 "method": "tools/call",
                 "params": {"name": name, "arguments": arguments, "_meta":{"so.tilo.mcp":{"progress":true}}},
             }))
-            .await;
-        let Some(answer) = answer else {
-            return (
-                Answer::failed("the tool did not answer"),
-                ToolProgress::Incomplete,
-            );
-        };
+            .await.ok_or("the tool did not answer")?;
         if let Some(error) = answer.get("error") {
-            return (
-                Answer::failed(
-                    error
-                        .get("message")
-                        .and_then(Value::as_str)
-                        .map_or_else(|| error.to_string(), str::to_owned),
-                ),
-                ToolProgress::Incomplete,
-            );
+            return Err(error
+                .get("message")
+                .and_then(Value::as_str)
+                .map_or_else(|| error.to_string(), str::to_owned));
         }
-        let Some(result) = answer.get("result") else {
-            return (
-                Answer::failed("the tool returned no result"),
-                ToolProgress::Incomplete,
-            );
+        answer
+            .get_mut("result")
+            .map(Value::take)
+            .ok_or_else(|| "the tool returned no result".to_owned())
+    }
+
+    /// Read as this turn, keeping the record of this call alone. The session's
+    /// previous or concurrent calls cannot supply a document for this answer.
+    ///
+    /// # Errors
+    /// The tool failed, or the path did not read a workspace record.
+    pub async fn read_document(&self, path: &str) -> Result<crate::ActedRecord, String> {
+        // Only the same unique provider in this workspace on both sides of the read
+        // can name its document. An empty document id is the app's own record.
+        fn record_of(providers: &[(String, Value)], app: &str, source: &str) -> Option<String> {
+            let mut rows = providers.iter().filter(|(provider, _)| provider == source);
+            let (_, row) = rows.next()?;
+            if rows.next().is_some()
+                || row.get("app_id")?.as_str()? != app
+                || (source != app && !tilo_actions::tree::is_window(source, row))
+            {
+                return None;
+            }
+            Some(row.get("document_id")?.as_str()?.to_owned())
+        }
+        let (_, before) = self.tree.providers().await.map_err(|why| why.to_string())?;
+        let result = self
+            .tool_result("tilo_read", json!({"path": path, "max_chars": 200}))
+            .await?;
+        let answer = answer_of(&result);
+        if answer.is_error {
+            return Err(answer.text);
+        }
+        let source = result
+            .pointer("/_meta/so.tilo.mcp/read_by")
+            .ok_or("The read returned no completed workspace resource")?;
+        let tilo_actions::tree::ReadSource {
+            app,
+            provider,
+            root,
+        } = serde_json::from_value(source.clone()).map_err(|_| "The read named no provider")?;
+        let record = record_of(&before, &app, &provider).ok_or(
+            "The answering provider did not identify one workspace document before the read",
+        )?;
+        let (_, after) = self.tree.providers().await.map_err(|why| why.to_string())?;
+        if record_of(&after, &app, &provider).as_ref() != Some(&record) {
+            return Err("The answering provider changed documents during the read".into());
+        }
+        // A windowless app can serve its own published root without naming
+        // a document in its route. Only the actual reader can identify it.
+        let record = match root {
+            Some(root)
+                if record.is_empty() || record == root || record == format!("tl:{app}:{root}") =>
+            {
+                root
+            }
+            Some(_) => return Err("The reader and its provider named different documents".into()),
+            None => record,
         };
-        let answer = answer_of(result);
+        Ok(crate::ActedRecord { app, record })
+    }
+
+    /// Keep the host's decision alongside the compact content the model sees.
+    /// A document or action result that contains words like “asked” cannot
+    /// supply this metadata.
+    pub async fn call_with_progress(&self, name: &str, arguments: Value) -> (Answer, ToolProgress) {
+        let result = match self.tool_result(name, arguments).await {
+            Ok(result) => result,
+            Err(why) => return (Answer::failed(why), ToolProgress::Incomplete),
+        };
+        let answer = answer_of(&result);
         let progress = if answer.is_error {
             ToolProgress::Incomplete
         } else if crate::put::is_put_tool(name) || crate::get::is_get_tool(name) {

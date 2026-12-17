@@ -675,6 +675,15 @@ const MARKS: &str = "marks";
 /// under its name alone.
 const MARK_VALUE: char = '\u{1f}';
 
+/// The logical mark name a reader sees, without the value used to distinguish
+/// overlapping marks in the stored document.
+#[must_use]
+pub fn mark_name(stored: &str) -> &str {
+    stored
+        .split_once(MARK_VALUE)
+        .map_or(stored, |(name, _)| name)
+}
+
 /// The name the document keeps the mark `name` valued `value` under ([`MARK_VALUE`]).
 fn mark_key(name: &str, value: &Json) -> String {
     if *value == Json::Bool(true) {
@@ -1077,10 +1086,7 @@ impl<D: automerge::ReadDoc> Look<'_, D> {
                 ScalarValue::Str(text) => Json::String(text.to_string()),
                 _ => return None,
             };
-            let name = mark
-                .name()
-                .split_once(MARK_VALUE)
-                .map_or_else(|| mark.name(), |(name, _)| name);
+            let name = mark_name(mark.name());
             Some(serde_json::json!({
                 "start": mark.start,
                 "end": mark.end,

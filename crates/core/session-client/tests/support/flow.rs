@@ -796,11 +796,19 @@ pub async fn start_app(
         };
         tilo_runtime::device::install_package(&package, &mut ask)
             .unwrap_or_else(|error| panic!("the workspace installs {app}: {error}"));
-        let running = apps(device, id, workspace).await;
-        assert!(
-            running.iter().any(|listed| listed == app),
-            "the workspace runs {app}, whose instance it starts: {running:?}"
-        );
+        // The install is answered by the host. Its changed catalogue reaches
+        // the calling device separately, just as a newly created workspace does.
+        super::wait_for(
+            &format!("the workspace lists {app} before starting it"),
+            || async {
+                apps(device, id, workspace)
+                    .await
+                    .iter()
+                    .any(|listed| listed == app)
+                    .then_some(())
+            },
+        )
+        .await;
     }
     let provider = tilo_actions::remote::workspace_provider(workspace);
     let resource = format!("{APPLICATION_RESOURCE_PREFIX}{app}");
@@ -845,6 +853,20 @@ pub async fn write_to(
 /// says what the replica held and what the server `host`, where the workspace's agents run,
 /// logged last.
 pub async fn chat_saying(peer: &Link, host: &DaemonHost, workspace: &str, text: &str) -> String {
+    chat_matching(peer, Some(host), workspace, text, |_, json| {
+        json.contains(text).then(|| json.to_owned())
+    })
+    .await
+}
+
+/// Read the phone's actual Chat documents, including rich-text marks omitted by AutoSerde.
+pub async fn chat_matching<T>(
+    peer: &Link,
+    host: Option<&DaemonHost>,
+    workspace: &str,
+    text: &str,
+    mut matching: impl FnMut(&[AutoCommit], &str) -> Option<T>,
+) -> T {
     const CHAT: &str = "so.tilo.chat";
     let record = DocumentRoute {
         app_id: CHAT.to_owned(),
@@ -869,6 +891,7 @@ pub async fn chat_saying(peer: &Link, host: &DaemonHost, workspace: &str, text: 
             .map(|(_, document)| document)
             .collect();
         let mut held = Vec::new();
+        let mut docs = Vec::new();
         for document in documents {
             let route = DocumentRoute {
                 document,
@@ -877,18 +900,26 @@ pub async fn chat_saying(peer: &Link, host: &DaemonHost, workspace: &str, text: 
             if opened.insert(route.document.clone()) {
                 open(peer, &route);
             }
-            if let Some(json) = record_of(peer, &route)
-                .and_then(|bytes| AutoCommit::load(&bytes).ok())
-                .and_then(|doc| serde_json::to_string(&automerge::AutoSerde::from(&doc)).ok())
+            if let Some(doc) =
+                record_of(peer, &route).and_then(|bytes| AutoCommit::load(&bytes).ok())
             {
+                let json = serde_json::to_string(&automerge::AutoSerde::from(&doc)).unwrap();
+                docs.push(doc);
                 held.push(json);
             }
         }
         let held = held.join("\n");
-        if held.contains(text) {
-            return held;
+        if let Some(found) = matching(&docs, &held) {
+            return found;
         }
         if std::time::Instant::now() > deadline {
+            let Some(host) = host else {
+                panic!(
+                    "Chat did not reach {text}, opened {} documents, loaded {}",
+                    opened.len(),
+                    docs.len()
+                );
+            };
             let log = host.daemon.log();
             let about: Vec<&str> = log
                 .lines()

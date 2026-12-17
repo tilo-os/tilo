@@ -44,6 +44,38 @@ pub struct ReadHost<'a> {
     pub surface: &'a (dyn Fn(String) -> Call<'a, Option<Vec<u8>>> + Sync),
 }
 
+/// The provider that completed a read, and the published root when the
+/// action itself read that root. Never taken from the action's output.
+#[derive(serde::Serialize, serde::Deserialize)]
+pub struct ReadSource {
+    pub app: String,
+    pub provider: String,
+    pub root: Option<String>,
+}
+
+fn completed_source(
+    value: &Value,
+    owner: &str,
+    address: &str,
+    app: String,
+    provider: String,
+) -> Option<Box<ReadSource>> {
+    if value.pointer("/update/state").and_then(Value::as_str) != Some("succeeded")
+        || (owner.starts_with("tl:") && !super::kept_by(owner, &app))
+    {
+        return None;
+    }
+    let root = address
+        .strip_prefix(&format!("tl:{app}:"))
+        .filter(|id| address == owner && id.starts_with("root-") && !id.contains('/'))
+        .map(str::to_owned);
+    Some(Box::new(ReadSource {
+        app,
+        provider,
+        root,
+    }))
+}
+
 /// What reading a path came to.
 pub enum Reading {
     Surface {
@@ -58,6 +90,8 @@ pub enum Reading {
     Resource {
         resource: Resource,
         outside: bool,
+        /// The app and actual provider that completed this read, after window selection.
+        read_by: Option<Box<ReadSource>>,
     },
     /// The answer the reader action gave, which failed.
     Failed(Value),
@@ -146,7 +180,7 @@ impl<P: ActionProvider + Sync + Clone + Send + 'static> Walk<P> {
         let (provider, reader) = self
             .for_window(&resolved.app_id, provider, reader, pinned)
             .await?;
-        let value = (host.run)(provider, reader.address.clone(), arguments).await?;
+        let value = (host.run)(provider.clone(), reader.address.clone(), arguments).await?;
         if value.pointer("/update/state").and_then(Value::as_str) == Some("failed") {
             return Ok(Reading::Failed(value));
         }
@@ -176,6 +210,13 @@ impl<P: ActionProvider + Sync + Clone + Send + 'static> Walk<P> {
         Ok(Reading::Resource {
             resource: read,
             outside,
+            read_by: completed_source(
+                &value,
+                &owner,
+                &reader.address.resource,
+                resolved.app_id,
+                provider,
+            ),
         })
     }
 

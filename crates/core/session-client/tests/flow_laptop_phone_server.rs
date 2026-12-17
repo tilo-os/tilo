@@ -96,12 +96,12 @@ impl Rig {
 }
 
 async fn rig() -> Rig {
-    Box::pin(rig_admitting(&[])).await
+    Box::pin(rig_admitting(&[], &["chat"])).await
 }
 
 /// [`rig`], whose server also lets the people `guests` (their roots) connect: someone the
 /// workspace holds as a member of their own reaches it as their own devices do.
-async fn rig_admitting(guests: &[[u8; 32]]) -> Rig {
+async fn rig_admitting(guests: &[[u8; 32]], apps: &[&str]) -> Rig {
     let (root, _) = UserIdentity::generate("Ada", 1);
     let laptop = enrol(&root, "laptop", DeviceCapabilities::primary());
     let phone = enrol(&root, "android-phone", DeviceCapabilities::member());
@@ -132,7 +132,7 @@ async fn rig_admitting(guests: &[[u8; 32]]) -> Rig {
         &desk_host,
         &desk,
         &person_workspace,
-        "the-server",
+        ("the-server", apps),
         None,
         guests,
     );
@@ -527,7 +527,8 @@ async fn flow_laptop_picks_the_canvas_shell_and_it_is_their_layout() {
 /// run, not on the laptop that wrote, and its answer is a message in that conversation, which the
 /// phone reads.
 ///
-/// No data path backs a view yet, so the answer is words.
+/// The model asks to show the workbook by its app path. Only the live card sent by Chat
+/// carries its resource reference, which the phone follows even after reconnecting.
 ///
 /// The turn answers on the server, and the reading device is sent the conversation's documents,
 /// sealed for the conversation's readers (the person and their agent): that device's session
@@ -535,7 +536,7 @@ async fn flow_laptop_picks_the_canvas_shell_and_it_is_their_layout() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn flow_chat_turn_writes_a_view_backed_by_a_dataset() {
     const QUESTION: &str = "Child mortality in Africa by country since 2000";
-    let f = Box::pin(rig()).await;
+    let f = Box::pin(rig_admitting(&[], &["chat", "sheets"])).await;
     let fake = fake_model_providers::FakeProviders::start().await.unwrap();
     let laptop = f.client(&f.laptop_session, &f.laptop, "laptop");
     flow::run_work_on(&laptop, f.work_id(), &fake.openai_api_url(), "custom-model").await;
@@ -556,6 +557,39 @@ async fn flow_chat_turn_writes_a_view_backed_by_a_dataset() {
         .expect("the server has Chat installed");
     flow::start_app(&laptop, &f.work, "so.tilo.chat", Some(&chat)).await;
 
+    // The source data is fictional. Put it in the workspace through Sheets, outside
+    // the conversation, so an echo of the question cannot supply the result.
+    const SHEETS: &str = "so.tilo.sheets";
+    const BOOK: &str = "tl:so.tilo.sheets:root-lpy3iqko";
+    let cells = [
+        "Country", "2000", "2020", "Luma", "71", "35", "Neri", "83", "46",
+    ];
+    let sheets = f
+        .host
+        .app_tapp(SHEETS)
+        .expect("the server has Sheets installed");
+    flow::start_app(&laptop, &f.work, SHEETS, Some(&sheets)).await;
+    flow::ask(
+        &laptop,
+        f.work_id(),
+        SHEETS,
+        BOOK,
+        "write_cells",
+        json!({
+            "sheet": "Sheet1",
+            "refs": ["A1","B1","C1","A2","B2","C2","A3","B3","C3"],
+            "inputs": cells,
+        }),
+    )
+    .await
+    .expect("the laptop writes the sample dataset");
+    const TITLE: &str = "Child mortality per 1,000 live births (fictional sample)";
+    fake.reply_with_tool(
+        QUESTION,
+        "answer_with_document",
+        json!({"path":"sheets","title":TITLE}),
+    );
+
     let sent = flow::write_to(&laptop, f.work_id(), f.person, "scout", QUESTION)
         .await
         .unwrap_or_else(|error| panic!("the laptop writes to the person's agent: {error:?}"));
@@ -564,15 +598,8 @@ async fn flow_chat_turn_writes_a_view_backed_by_a_dataset() {
         (&json!("tl.so.tilo.chat.Message"), &json!(QUESTION)),
         "the server's Chat answers the message it wrote to the agent: {sent}"
     );
-    // The fake model answers with what it was told, so its words in the conversation are the
-    // turn's answer.
-    let held = flow::chat_saying(
-        &f.phone_session,
-        &f.host,
-        &f.work,
-        &format!("You said: {QUESTION}"),
-    )
-    .await;
+    eprintln!("dataset written, question accepted");
+    let card = received_workbook(&f.phone_session, &f.work, TITLE, &fake, "first delivery").await;
     assert!(
         fake.requests()
             .iter()
@@ -580,12 +607,115 @@ async fn flow_chat_turn_writes_a_view_backed_by_a_dataset() {
         "the agent's turn asked the workspace's model what the laptop wrote: {sent}"
     );
 
-    assert!(
-        held.contains("so.tilo.sheets"),
-        "the agent answers with a view of the data it was asked for, backed by a workbook of \
-         the workspace's that reaches every device: no data path backs a view yet, so the \
-         answer is words"
-    );
+    assert_eq!(card.app, SHEETS);
+    assert_eq!(card.reference.kind, "tilo.window");
+    assert_eq!(workbook_address(&card), Some(BOOK));
+    eprintln!("first delivery verified the workspace workbook reference");
+
+    // Reopen Chat from a fresh phone session. Resolve the received window in the
+    // recipient's workspace and read the grid through the app it actually names.
+    let reopened = flow::session(&f.host, &f.phone, &f.server_device.cert);
+    flow::join(&reopened, &f.work, "Work").await;
+    let again = received_workbook(&reopened, &f.work, TITLE, &fake, "reopened conversation").await;
+    assert_eq!(again, card);
+    let phone = f.client(&reopened, &f.phone, "android-phone");
+    let target = workbook_address(&again).expect("the reopened card names its workbook");
+    let read = flow::ask(
+        &phone,
+        f.work_id(),
+        &again.app,
+        target,
+        "read_cells",
+        json!({"sheet":"Sheet1", "range":"A1:C3"}),
+    )
+    .await
+    .expect("the phone reads the shared workbook");
+    assert_eq!(read, json!(cells));
+    eprintln!("reopened workbook grid verified");
+}
+
+/// Report only bounded phase changes. A tool result or a title in plain text
+/// does not stand in for the resource reference on the recipient's copy.
+async fn received_workbook(
+    session: &Link,
+    workspace: &str,
+    title: &str,
+    fake: &fake_model_providers::FakeProviders,
+    phase: &str,
+) -> tilo_reference::ResourceAt {
+    let mut last = None;
+    let mut remaining = 8_u8;
+    flow::chat_matching(session, None, workspace, phase, |docs, text| {
+        let card = docs.iter().find_map(|doc| workbook_card(doc, title));
+        let outcome = [
+            ("installed but not running", "not running"),
+            ("no completed workspace resource", "no resource"),
+            ("before the read", "provider mismatch"),
+            ("changed documents during the read", "document changed"),
+            ("no read action", "no reader"),
+            ("not_permitted", "refused"),
+            ("The document was not shown", "share failed"),
+            ("It is shown live", "posted"),
+            ("Done: ", "answered"),
+        ]
+        .into_iter()
+        .find_map(|(part, state)| text.contains(part).then_some(state))
+        .unwrap_or("pending");
+        let now = (
+            fake.tool_progress(),
+            outcome,
+            text.contains(title),
+            card.is_some(),
+        );
+        if last != Some(now) && remaining > 0 {
+            eprintln!(
+                "{phase} tool={:?} reply={} title={} resource={}",
+                now.0, now.1, now.2, now.3
+            );
+            remaining -= 1;
+            last = Some(now);
+        }
+        card
+    })
+    .await
+}
+
+/// A window on a workbook must identify the same record in its published
+/// address and its record field. A window on the app alone names no workbook.
+fn workbook_address(card: &tilo_reference::ResourceAt) -> Option<&str> {
+    let record = card.record.as_deref().filter(|id| !id.is_empty())?;
+    let address = card.reference.id.as_str();
+    (address == format!("tl:{}:{record}", card.app)).then_some(address)
+}
+
+/// Read the reference on the visible title, not an app name in a message's text.
+fn workbook_card(doc: &AutoCommit, title: &str) -> Option<tilo_reference::ResourceAt> {
+    use automerge::{ObjType, ReadDoc as _, Value};
+    let mut pending = vec![automerge::ROOT];
+    while let Some(parent) = pending.pop() {
+        for (value, id) in doc.values(&parent) {
+            match value {
+                Value::Object(ObjType::Text) if doc.text(&id).ok()? == title => {
+                    for mark in doc.marks(&id).ok()? {
+                        if mark.start == 0
+                            && mark.end == title.chars().count()
+                            && tilo_resource_store::wire::mark_name(mark.name())
+                                == tilo_reference::embed::MARK
+                            && let Some(tilo_reference::Embed::Resource(at)) = mark
+                                .value()
+                                .as_str()
+                                .and_then(tilo_reference::Embed::of_mark)
+                        {
+                            return Some(at);
+                        }
+                    }
+                }
+                Value::Object(ObjType::Text) | Value::Scalar(_) => {}
+                Value::Object(_) => pending.push(id),
+            }
+        }
+    }
+    None
 }
 
 /// An alarm the person sets on the laptop through their agent rings on the phone.
@@ -719,7 +849,7 @@ async fn flow_brothers_device_syncs_only_files() {
     let (brother, _) = UserIdentity::generate("Bram", 1);
     let bram_root = brother.verifying_key().to_bytes();
     let bram = hex::encode(bram_root);
-    let f = Box::pin(rig_admitting(&[bram_root])).await;
+    let f = Box::pin(rig_admitting(&[bram_root], &["chat"])).await;
     let laptop = f.client(&f.laptop_session, &f.laptop, "laptop");
     // The workspace's Files are shared with him, and nothing else of it.
     let shared = flow::ask_permissions(
