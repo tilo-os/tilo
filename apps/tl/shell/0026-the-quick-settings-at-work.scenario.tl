@@ -10,6 +10,10 @@ scenario "the quick settings, at work" {
         device.battery,
         device.Battery(present: true, percentage: 76, state: "discharging", on_battery: true),
     )
+    stage(
+        device.quick_settings,
+        device.QuickSettings(controls: ["wifi", "bluetooth", "night_light"]),
+    )
     stage(device.power, device.Power(modes: [.saver, .balanced, .performance], mode: .balanced))
     stage(device.night_light, device.NightLight(on: false))
     stage(

@@ -490,7 +490,9 @@ view bar_part(part: BarPart, narrow: Bool, compact: Bool, wide: Bool, sharing: B
         // Sharing adds a way to stop beside the clock. Keep the compact bar's
         // usual spacing here too so both the bell and the person's full touch
         // target fit at the edge. Wider bars leave the cluster more room.
-        row(gap: if compact and sharing { .tight } else { .related }, align: .center) {
+        let recording = not device.sound.uses.is_empty()
+        let crowded = compact and sharing or not wide and recording
+        row(gap: if crowded { .tight } else { .related }, align: .center) {
             // What is live now — a video playing, a timer running — by its own view, on every
             // bar, compact or not: it is what a glance at the bar is for while it lasts.
             live_pill(compact: compact, wide: wide)
@@ -548,7 +550,9 @@ view bar_part(part: BarPart, narrow: Bool, compact: Bool, wide: Bool, sharing: B
             // What is using the camera or the microphone now: a glyph each, naming the first app
             // in reach and how many more, and a press that opens the quick settings where sound
             // and capture are changed.
-            capture_status(compact)
+            // The name stays available to assistive technology. On a tablet
+            // the icon leaves the roster its full touch target beside the clock.
+            capture_status(not wide)
             // The device's own status: the sound's level, the connection the machine's traffic
             // leaves on, and the pack's charge. Each reads the resource the session publishes —
             // the sound, the network and the battery `quick.tl` reads and changes too, so the bar
@@ -563,7 +567,7 @@ view bar_part(part: BarPart, narrow: Bool, compact: Bool, wide: Bool, sharing: B
                 sync_status()
             }
             network_status()
-            battery_status(compact)
+            battery_status(compact or crowded)
             bell(false)
             // The person's own face opens their own card: their name, status and colour, their
             // devices, pairing a new one and Settings. A question put to them shows as its dot

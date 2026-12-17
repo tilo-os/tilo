@@ -765,6 +765,12 @@ file = "apps/tl/settings/0009-a-signed-out-device.scenario.tl"
 title = "a signed-out device"
 
 [[scenario]]
+name = "settings/recording-at-a-desk"
+app = "settings"
+file = "apps/tl/settings/0010-recording-at-a-desk.scenario.tl"
+title = "recording at a desk"
+
+[[scenario]]
 name = "shell/the-default-shell"
 app = "shell"
 file = "apps/tl/shell/0001-the-default-shell.scenario.tl"

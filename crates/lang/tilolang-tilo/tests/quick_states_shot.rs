@@ -119,3 +119,36 @@ fn an_accessorys_page_in_both_themes() {
     shell.press("Sony WH-1000XM5");
     capture(&mut shell, "quick-accessory", (1280, 1600));
 }
+
+/// The readout and neighbouring mute button must leave the track usable on
+/// a phone. A drag still belongs to the output even when it ends off the rail.
+#[test]
+fn a_quick_volume_drag_reaches_the_device() {
+    for size in [(320, 568), (1280, 800)] {
+        let mut theme = tilo_ui_base::Theme::light();
+        theme.reduce_motion = true;
+        let mut shell = StagedWindow::staged("the quick settings, at work", size, theme);
+        shell.exchange();
+        let volume = shell
+            .accessible()
+            .into_iter()
+            .find(|node| {
+                node.role == tilo_ui_base::a11y::Role::Slider
+                    && node.name.as_deref() == Some("Volume")
+            })
+            .expect("output volume");
+        assert_eq!(volume.value.as_deref(), Some("62%"));
+        let rect = volume.bounds.expect("volume track");
+        let y = f64::midpoint(rect.y0, rect.y1);
+        shell.harness.press_and_hold_at(rect.x0 + 20.0, y);
+        shell.harness.hover_at(rect.x1 + 12.0, y);
+        shell.harness.release_here();
+        shell.exchange();
+        assert!(
+            shell.ran("set-volume"),
+            "{size:?}: {:?}",
+            shell.called.all()
+        );
+        assert!(!shell.ran("set-muted") && !shell.ran("set-input-volume"));
+    }
+}

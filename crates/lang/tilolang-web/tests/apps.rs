@@ -886,6 +886,9 @@ fn desktop_editor_shows_and_changes_the_actual_dock_fit() {
         r#"{"scenario":"editing the desktop","width":1280,"height":800}"#,
     );
     let shell = handle(&initial);
+    let body = initial["body"].as_str().expect("editor");
+    assert!(body.contains(r#"aria-valuetext="145%""#));
+    assert!(body.contains(">145%</span>"));
     let choices = fit_buttons(&initial);
     assert!(choices[0].contains("aria-checked=\"true\""));
     assert!(choices[1].contains("data-ev=\"press\""), "{}", choices[1]);
@@ -904,9 +907,11 @@ fn quick_settings_volume_keeps_its_device_level_and_action() {
         "apps/tl/shell",
         r#"{"scenario":"the quick settings, at work","width":1280,"height":800}"#,
     );
-    let slider = answer["body"]
-        .as_str()
-        .expect("shell")
+    let body = answer["body"].as_str().expect("shell");
+    for level in ["62%", "80%"] {
+        assert!(body.contains(&format!(">{level}</span>")));
+    }
+    let slider = body
         .split('<')
         .find(|tag| {
             tag.starts_with("input type=\"range\"") && tag.contains("aria-label=\"Volume\"")

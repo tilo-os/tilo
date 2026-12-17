@@ -182,14 +182,23 @@ view edit_bar(s: Shell) {
 
 view extra_options(s: Shell, d: ExtraDock) {
     ui.Text("Icon size", role: .label)
-    ui.Slider(bind: d.scale, min: 0.8, max: 2.0, step: 0.1, label: "Icon size", shows_value: true)
+    ui.Slider(
+        bind: d.scale,
+        min: 0.8,
+        max: 2.0,
+        step: 0.01,
+        label: "Icon size",
+        percentage: true,
+        shows_value: true,
+    )
     ui.Text("Magnification", role: .label)
     ui.Slider(
         bind: d.zoom,
         min: 0.0,
         max: 1.5,
-        step: 0.1,
+        step: 0.05,
         label: "Magnification",
+        percentage: true,
         shows_value: true,
     )
     ui.ToggleGroup(caption: "Dock material", fill: true) {
@@ -244,8 +253,9 @@ view edit_dock(s: Shell) {
         bind: s.dock_scale,
         min: 0.8,
         max: 2.0,
-        step: 0.1,
+        step: 0.01,
         label: size_label,
+        percentage: true,
         shows_value: true,
     )
     ui.ToggleGroup(caption: "Dock fit", fill: true) {

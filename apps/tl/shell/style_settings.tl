@@ -298,7 +298,8 @@ view desktop_style_settings(s: Shell) {
                 label: "Magnification",
                 min: 0.1,
                 max: 1.5,
-                step: 0.1,
+                step: 0.05,
+                percentage: true,
                 shows_value: true,
             )
         }

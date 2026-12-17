@@ -955,11 +955,12 @@ d-w3fe7tjv = Pegel
     .w-unmute = Stummschaltung aufheben
     .w-mute = Stummschalten
     .w-volume = Lautstärke
+    .w-unmute-the-microphone = Mikrofon einschalten
+    .w-mute-the-microphone = Mikrofon stummschalten
+    .w-microphone = Mikrofon
 
 d-wvxjuiww = Tonbereich
     .w-sound = Ton
-    .w-unmute-the-microphone = Mikrofon einschalten
-    .w-mute-the-microphone = Mikrofon stummschalten
     .w-microphone = Mikrofon
     .w-playing-here = Spielt hier
     .w-playing = Spielt

@@ -2187,7 +2187,13 @@ view displays_pane() {
             if let level = display.brightness {
                 row(gap: .related, align: .center) {
                     ui.Icon(.sun)
-                    ui.Slider(value: level, label: display.name, fill) {
+                    ui.Slider(
+                        value: level,
+                        label: display.name,
+                        level: true,
+                        shows_value: true,
+                        fill,
+                    ) {
                         on change(v): device.set_display_brightness(
                             device.displays,
                             display.connector,
@@ -2264,7 +2270,7 @@ view sound_pane() {
                 ) {
                     on press: device.set_muted(device.sound, not sound.muted)
                 }
-                ui.Slider(value: volume, label: "Volume", fill) {
+                ui.Slider(value: volume, label: "Volume", level: true, shows_value: true, fill) {
                     on change(v): device.set_volume(device.sound, v)
                 }
             }
@@ -2363,7 +2369,7 @@ view sound_pane() {
                 ) {
                     on press: device.toggle_input_muted(device.sound)
                 }
-                ui.Slider(value: level, label: "Microphone", fill) {
+                ui.Slider(value: level, label: "Microphone", level: true, shows_value: true, fill) {
                     on change(v): device.set_input_volume(device.sound, v)
                 }
             }

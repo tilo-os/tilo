@@ -557,6 +557,7 @@ scenario "a server waiting for admins" = rxj477n6
 scenario "a signed-out device" = ygwnzwfp
 scenario "adding an account" = cos3zxqq
 scenario "apps from several publishers" = bqz25f75
+scenario "recording at a desk" = jae6kvhq
 scenario "the themes of a person" = l43btocc
 scenario "the wallpaper picker at night" = erc2z7e7
 scenario "the wallpaper picker" = geibzuxq

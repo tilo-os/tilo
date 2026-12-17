@@ -72,7 +72,7 @@ view quick_settings_panel(fill_height: Bool, compact: Bool) {
                         clipboard_section()
                         // The tiles the person keeps on the panel, in their order: the same
                         // setting the editor below changes.
-                        grid(min: 10rem, gap: .related) {
+                        grid(min: 8rem, gap: .related) {
                             for c in device.quick_settings.controls {
                                 control_tile(c)
                             }
@@ -109,24 +109,26 @@ view control_tile(control: Text) {
                 on choose: device.hide_control(device.quick_settings, control: control)
             }
         }
-        if control == "wifi" {
-            wifi_tile()
-        } else if control == "bluetooth" {
-            bluetooth_tile()
-        } else if control == "vpn" {
-            vpn_tile()
-        } else if control == "night_light" {
-            night_light_tile()
-        } else if control == "airplane_mode" {
-            airplane_tile()
-        } else if control == "mobile_data" {
-            mobile_tile()
-        } else if control == "do_not_disturb" {
-            quiet_tile()
-        } else if control == "rotation_lock" {
-            rotation_tile()
-        } else if control == "power_mode" {
-            power_mode_tile()
+        row {
+            if control == "wifi" {
+                wifi_tile()
+            } else if control == "bluetooth" {
+                bluetooth_tile()
+            } else if control == "vpn" {
+                vpn_tile()
+            } else if control == "night_light" {
+                night_light_tile()
+            } else if control == "airplane_mode" {
+                airplane_tile()
+            } else if control == "mobile_data" {
+                mobile_tile()
+            } else if control == "do_not_disturb" {
+                quiet_tile()
+            } else if control == "rotation_lock" {
+                rotation_tile()
+            } else if control == "power_mode" {
+                power_mode_tile()
+            }
         }
     }
 }
@@ -134,7 +136,7 @@ view control_tile(control: Text) {
 /// Rotation lock: on while the screen stays put when the device turns.
 view rotation_tile() {
     let d = settings.display
-    ui.Button("Rotation lock", icon: .rotate_cw, toggled: d.rotation_lock) {
+    ui.Button("Rotation lock", icon: .rotate_cw, toggled: d.rotation_lock, fill) {
         on press: settings.set_rotation_lock(settings.display, locked: not d.rotation_lock)
     }
 }
@@ -155,6 +157,7 @@ view wifi_tile() {
         } else {
             "A switch on this device holds Wi-Fi off"
         },
+        fill,
     ) {
         on press: device.set_wifi(device.network, not wifi.on)
     }
@@ -169,6 +172,7 @@ view bluetooth_tile() {
         toggled: b.on,
         enabled: b.available,
         description: "This device has no Bluetooth",
+        fill,
     ) {
         on press: device.set_bluetooth(b, not b.on)
     }
@@ -182,7 +186,7 @@ view vpn_tile() {
     if not vpn.profiles.is_empty() {
         let on = vpn.profiles.any(p -> p.connected)
         let joined = vpn.profiles.find(p -> p.connected)
-        ui.Button(if let p = joined { p.name } else { "VPN" }, icon: .shield, toggled: on) {
+        ui.Button(if let p = joined { p.name } else { "VPN" }, icon: .shield, toggled: on, fill) {
             on press: toggle_vpn(device.vpn)
         }
     }
@@ -199,7 +203,7 @@ action toggle_vpn(v: device.Vpn) {
 /// Dark mode: on while every app draws dark, each with the theme the person chose for it.
 view dark_tile() {
     let a = settings.appearance
-    ui.Button("Dark mode", icon: .moon, toggled: a.mode == "dark") {
+    ui.Button("Dark mode", icon: .moon, toggled: a.mode == "dark", fill) {
         on press: settings.set_dark_mode(a, a.mode != "dark")
     }
 }
@@ -207,7 +211,7 @@ view dark_tile() {
 /// Do not disturb: on while banners and sounds wait.
 view quiet_tile() {
     let n = settings.notifications
-    ui.Button("Do not disturb", icon: .bell_off, toggled: n.do_not_disturb) {
+    ui.Button("Do not disturb", icon: .bell_off, toggled: n.do_not_disturb, fill) {
         on press: settings.set_do_not_disturb(n, not n.do_not_disturb)
     }
 }
@@ -215,7 +219,7 @@ view quiet_tile() {
 /// Night light: on while the screen is warm.
 view night_light_tile() {
     let nl = device.night_light
-    ui.Button("Night light", icon: .moon, toggled: nl.on) {
+    ui.Button("Night light", icon: .sun, toggled: nl.on, fill) {
         on press: device.toggle(device.night_light, on: not nl.on)
     }
 }
@@ -223,7 +227,7 @@ view night_light_tile() {
 /// Airplane mode: on while every wireless radio is off.
 view airplane_tile() {
     let net = device.network
-    ui.Button("Airplane mode", icon: .plane, toggled: net.airplane_mode) {
+    ui.Button("Airplane mode", icon: .plane, toggled: net.airplane_mode, fill) {
         on press: device.set_airplane_mode(device.network, not net.airplane_mode)
     }
 }
@@ -232,7 +236,7 @@ view airplane_tile() {
 view mobile_tile() {
     let mobile = device.network.mobile
     if mobile.available {
-        ui.Button("Mobile data", icon: .globe, toggled: mobile.on) {
+        ui.Button("Mobile data", icon: .globe, toggled: mobile.on, fill) {
             on press: device.set_mobile_data(device.network, not mobile.on)
         }
     }
@@ -244,7 +248,7 @@ view power_mode_tile() {
     let p = device.power
     if not p.modes.is_empty() {
         let current = p.mode ?? .balanced
-        ui.MenuButton(power_mode_label(current), icon: .gauge) {
+        ui.MenuButton(power_mode_label(current), icon: .gauge, fill) {
             ui.MenuItem("Power saver", checked: current == .saver) {
                 on choose: device.set_power_mode(device.power, mode: "saver")
             }
@@ -361,8 +365,8 @@ fn copy_from(copy: device.ClipboardCopy) -> Text {
     return ""
 }
 
-/// The brightness and the volume, each where the device has it: dragging sets it as the device
-/// reads it back, and the volume's mute button silences it in one press.
+/// Brightness and audio levels stay together above the device lists. Each mute button
+/// changes only its own channel, even on a device with an input alone.
 view levels() {
     // One slider per display that can be dimmed, the focused display first: each sets that
     // display's own brightness.
@@ -370,7 +374,7 @@ view levels() {
         if let level = display.brightness {
             row(gap: .related, align: .center) {
                 ui.Icon(.sun)
-                ui.Slider(value: level, label: display.name, fill) {
+                ui.Slider(value: level, label: display.name, level: true, shows_value: true, fill) {
                     on change(v): device.set_display_brightness(
                         device.displays,
                         display.connector,
@@ -392,37 +396,34 @@ view levels() {
             ) {
                 on press: device.set_muted(device.sound, not sound.muted)
             }
-            ui.Slider(value: volume, label: "Volume", fill) {
+            ui.Slider(value: volume, label: "Volume", level: true, shows_value: true, fill) {
                 on change(v): device.set_volume(device.sound, v)
+            }
+        }
+    }
+    if let level = sound.input_volume {
+        row(gap: .related, align: .center) {
+            ui.Button(
+                if sound.input_muted { "Unmute the microphone" } else { "Mute the microphone" },
+                icon: if sound.input_muted { .mic_off } else { .mic },
+                icon_only: true,
+                toggled: sound.input_muted,
+                role: .plain,
+            ) {
+                on press: device.toggle_input_muted(device.sound)
+            }
+            ui.Slider(value: level, label: "Microphone", level: true, shows_value: true, fill) {
+                on change(v): device.set_input_volume(device.sound, v)
             }
         }
     }
 }
 
-/// Where the sound goes and where it is recorded from: the microphone's level and mute, the
-/// outputs to play through, and the inputs to record from, each chosen by a press.
+/// The outputs to play through and the inputs to record from, each chosen by a press.
 view sound_section() {
     let sound = device.sound
-    if sound.volume != .none or not sound.outputs.is_empty() or not sound.inputs.is_empty() {
+    if not sound.streams.is_empty() or not sound.outputs.is_empty() or not sound.inputs.is_empty() {
         ui.Section("Sound") {
-            if let level = sound.input_volume {
-                row(gap: .related, align: .center) {
-                    ui.Button(
-                        if sound.input_muted {
-                            "Unmute the microphone"
-                        } else { "Mute the microphone" },
-                        icon: if sound.input_muted { .mic_off } else { .mic },
-                        icon_only: true,
-                        toggled: sound.input_muted,
-                        role: .plain,
-                    ) {
-                        on press: device.toggle_input_muted(device.sound)
-                    }
-                    ui.Slider(value: level, label: "Microphone", fill) {
-                        on change(v): device.set_input_volume(device.sound, v)
-                    }
-                }
-            }
             for output in sound.outputs {
                 ui.ListRow(
                     output.label,
@@ -481,7 +482,13 @@ view sound_section() {
                     }
                 }
                 if let level = stream.volume {
-                    ui.Slider(value: level, label: stream.application, fill) {
+                    ui.Slider(
+                        value: level,
+                        label: stream.application,
+                        level: true,
+                        shows_value: true,
+                        fill,
+                    ) {
                         on change(v): device.set_stream_volume(
                             device.sound,
                             stream: stream.node,
