@@ -536,6 +536,11 @@ mod tests {
         }
         for (sentence, when, at) in [
             (
+                "I'll call at noon on Tuesday six April.",
+                "at noon on Tuesday six April",
+                noon,
+            ),
+            (
                 "I'll call by 15:30 tomorrow.",
                 "15:30",
                 "2027-04-06T03:30:00Z",

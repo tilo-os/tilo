@@ -938,12 +938,22 @@ impl AssignmentInput {
         };
         let snapshot = serde_json::from_str::<Value>(&selection.snapshot)
             .map_err(|_| "Tasks returned unreadable draft sources")?;
-        let sources = snapshot
+        let passages = snapshot
             .get("sources")
             .and_then(Value::as_array)
+            .filter(|items| !items.is_empty())
+            .ok_or("Tasks returned no draft sources")?;
+        let mut texts = Vec::with_capacity(passages.len());
+        for passage in passages {
+            let text = passage
+                .get("text")
+                .and_then(Value::as_str)
+                .filter(|text| !text.trim().is_empty())
+                .ok_or("Tasks returned an unreadable draft passage")?;
+            texts.push(text);
+        }
+        let sources = texts
             .into_iter()
-            .flatten()
-            .filter_map(|s| s.get("text")?.as_str())
             .chain(self.clarifications.iter().map(|c| c.answer.as_str()))
             .chain(self.previous.iter().map(|edit| edit.answer.as_str()))
             .collect::<Vec<_>>()
@@ -1879,6 +1889,39 @@ mod tests {
             assert!(request.contains("one change"));
             assert!(!request.contains("prepared_for"));
         }
+    }
+
+    #[test]
+    fn draft_evidence_requires_every_passage_before_using_human_edits() {
+        let read = |snapshot: &str| {
+            let value = json!({
+                "title": "Prepare an update", "notes": "", "work": {},
+                "handoff": {"source":"assistant.context","revision":"r1",
+                    "snapshot":snapshot,"independent":true,"prepared_for":{"id":"fixture"}},
+                "clarifications":[{"question":"Where?", "answer":"Oak"}],
+                "previous":{"question":"When?", "answer":"Tuesday"}
+            });
+            AssignmentInput::decode(&json!({"value": value.to_string()}))
+                .and_then(AssignmentInput::with_draft_sources)
+        };
+        for bad in [
+            "{",
+            "{}",
+            r#"{"sources":null}"#,
+            r#"{"sources":[]}"#,
+            r#"{"sources":[{}]}"#,
+            r#"{"sources":[{"text":42}]}"#,
+            r#"{"sources":[{"text":"Valid"},{"text":"  "}]}"#,
+            r#"{"sources":[null,{"text":"Valid"}]}"#,
+        ] {
+            assert!(read(bad).is_err(), "{bad}");
+        }
+        let original = r#"{"sources":[{"text":"Brief"},{"text":"  Report  "}]}"#;
+        let (input, evidence) = read(original).unwrap();
+        assert_eq!(evidence.as_deref(), Some("Brief\n  Report  \nOak\nTuesday"));
+        assert_eq!(input.handoff.unwrap().snapshot, original);
+        assert_eq!(input.clarifications[0].answer, "Oak");
+        assert_eq!(input.previous.unwrap().answer, "Tuesday");
     }
 
     fn task(title: &str) -> Task {
