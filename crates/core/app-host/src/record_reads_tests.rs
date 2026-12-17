@@ -423,7 +423,7 @@ async fn a_program_reads_only_what_its_person_granted_it() {
         app: CHAT.to_owned(),
         record: record.to_owned(),
     };
-    let notes = h.read(&program, &h.kitchen, "").await;
+    let notes = h.read(&program, &h.kitchen, SHARED).await;
     assert!(document(&notes), "within its grant it reads: {notes:?}");
     assert!(
         reads
@@ -486,9 +486,9 @@ async fn a_program_granted_in_one_workspace_reads_nothing_in_another() {
         record: record.to_owned(),
         ..notes_address(&h.garden)
     };
-    let kitchen = h.read(&granted, &h.kitchen, "").await;
+    let kitchen = h.read(&granted, &h.kitchen, SHARED).await;
     assert!(document(&kitchen), "within its grant it reads: {kitchen:?}");
-    let kept = reads.read(&granted, &garden_notes("")).await;
+    let kept = reads.read(&granted, &garden_notes(SHARED)).await;
     let made_up = reads.read(&granted, &garden_notes("never")).await;
     assert_eq!(
         format!("{kept:?}"),
@@ -497,17 +497,20 @@ async fn a_program_granted_in_one_workspace_reads_nothing_in_another() {
     );
     assert!(!document(&kept), "{kept:?}");
     assert!(
-        reads.may_read(&granted, &garden_notes("")).await.is_err(),
+        reads
+            .may_read(&granted, &garden_notes(SHARED))
+            .await
+            .is_err(),
         "search finds nothing of that workspace"
     );
     for (who, caller) in [
         ("its person", h.person()),
         ("a program nobody granted", ungranted),
     ] {
-        let read = h.read(&caller, &h.garden, "").await;
+        let read = h.read(&caller, &h.garden, SHARED).await;
         assert!(document(&read), "{who} reads Garden: {read:?}");
         assert!(
-            reads.may_read(&caller, &garden_notes("")).await.is_ok(),
+            reads.may_read(&caller, &garden_notes(SHARED)).await.is_ok(),
             "{who}"
         );
     }
@@ -519,7 +522,7 @@ fn notes_address(workspace: &str) -> ResourceAddress {
     ResourceAddress {
         workspace: workspace.to_owned(),
         app: NOTES.to_owned(),
-        record: String::new(),
+        record: SHARED.to_owned(),
     }
 }
 
