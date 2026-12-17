@@ -83,19 +83,6 @@ fn current_migrate_password_and_review_raster_matrix() {
         for viewport in [(1180, 820), (640, 800), (320, 800)] {
             for text_scale in [1.0, 2.0] {
                 let tag = format!("{tag}-{}x{}-text{text_scale}", viewport.0, viewport.1);
-                if viewport.0 <= 640 {
-                    let mut disk = crate::hosting::testing::TestHost::capture_at(
-                        Some("installer-storage"),
-                        viewport,
-                    );
-                    disk.harness().set_theme(
-                        theme
-                            .clone()
-                            .with_text_scale(text_scale)
-                            .with_reduce_motion(true),
-                    );
-                    evidence(disk.harness(), &format!("storage-{tag}"));
-                }
                 let mut app = Walk::at(
                     Page::Migrate,
                     viewport,

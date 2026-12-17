@@ -4628,9 +4628,10 @@ dispatch_inputs = { screens = "all" }
 run = """
 set -eu
 case "${T_INPUT_SCREENS:-all}" in
-  compact) tests='test(setup::journey::visual_tests::guided_pages_at_compact_width)' ;;
+  storage) tests='test(setup::journey::visual_tests::storage_at_compact_widths)' ;;
+  compact) tests='test(setup::journey::visual_tests::guided_pages_at_compact_width) | test(setup::journey::visual_tests::storage_at_compact_widths)' ;;
   all) tests='test(/setup::journey::(visual_tests|visual_review_tests|tests::existing_backup_recovery)/) | test(usb_images_with_the_same_version_keep_the_target_through_review)' ;;
-  *) echo 'screens must be compact or all' >&2; exit 2 ;;
+  *) echo 'screens must be storage, compact or all' >&2; exit 2 ;;
 esac
 mkdir -p "$TILO_UI_SCREENSHOT_DIR"
 printf '[store]\\ndir = "/var/tmp/nextest"\\n' > /var/tmp/nextest-store.toml

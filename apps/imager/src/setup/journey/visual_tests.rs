@@ -205,27 +205,51 @@ fn paint_guided_pages(viewport: (u32, u32), scale: f32) {
             &["installer.device-name", "installer.next"],
         ),
         (
-            "installer-storage",
-            &[
-                "installer.storage.size",
-                "installer.storage.slider",
-                "installer.storage.details",
-                "installer.next",
-            ],
-        ),
-        (
             "installer-review",
             &["installer.review.destination", "installer.next"],
         ),
     ];
-    for (name, theme) in [
-        ("dark", Theme::dark()),
-        ("light", Theme::light()),
-        ("high-contrast", Theme::high_contrast()),
-    ] {
+    for (name, theme) in themes() {
         let theme = theme.with_ui_scale(scale);
         for (scenario, ids) in screens {
             paint_screen(scenario, ids, viewport, theme.clone(), name);
+        }
+    }
+}
+
+fn themes() -> [(&'static str, Theme); 3] {
+    [
+        ("dark", Theme::dark()),
+        ("light", Theme::light()),
+        ("high-contrast", Theme::high_contrast()),
+    ]
+}
+
+fn paint_storage(viewport: (u32, u32), theme: Theme, tag: &str) {
+    paint_screen(
+        "installer-storage",
+        &[
+            "installer.storage.size",
+            "installer.storage.slider",
+            "installer.storage.details",
+            "installer.next",
+        ],
+        viewport,
+        theme,
+        tag,
+    );
+}
+
+#[test]
+fn storage_at_compact_widths() {
+    for (name, theme) in themes() {
+        for width in [320, 480, 640] {
+            paint_storage((width, 800), theme.clone(), name);
+            paint_storage(
+                (width, 800),
+                theme.clone().with_text_scale(2.0),
+                &format!("{name}-text2"),
+            );
         }
     }
 }
@@ -237,9 +261,12 @@ fn guided_pages_at_compact_width() {
 
 #[test]
 fn guided_pages_at_desktop_sizes_and_scales() {
-    paint_guided_pages((800, 600), 1.0);
-    paint_guided_pages((1180, 820), 1.0);
-    paint_guided_pages((2560, 1440), 2.0);
+    for (viewport, scale) in [((800, 600), 1.0), ((1180, 820), 1.0), ((2560, 1440), 2.0)] {
+        paint_guided_pages(viewport, scale);
+        for (name, theme) in themes() {
+            paint_storage(viewport, theme.with_ui_scale(scale), name);
+        }
+    }
 }
 
 #[test]
