@@ -361,6 +361,7 @@ fn the_devices_own_endpoint_hands_on_no_ticket_ask() {
     let program = running.device_answers(crate::seats::Seat {
         uid: crate::device::services::this_account_uid(),
         pid: None,
+        pin: None,
         admitted: Admitted::Person(person),
         account: Admitted::Person(person),
         app: None,

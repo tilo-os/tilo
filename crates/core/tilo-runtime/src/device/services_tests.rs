@@ -2696,7 +2696,6 @@ fn kept_ask(
 /// nothing.
 #[test]
 fn an_agent_no_seat_handed_over_is_refused_a_ticket_in_words() {
-    use tilo_actions::InvocationUpdate;
     use tilo_actions::remote::ActionProvider as _;
 
     let Some(root) = isolated_root(AGENT_TICKET_TEST) else {
@@ -6918,7 +6917,7 @@ fn revoke_through(
     let receipt = device_action(
         (&daemon.invocations, Some(&daemon.asked)),
         tickets,
-        caller,
+        (caller, true),
         caller,
         revoke_device(device),
         workspace,
@@ -7833,7 +7832,9 @@ fn an_agents_action_frames_call_for_the_recovery_words_waits() {
     tilo_rt::app().handle().block_on(async {
         daemon.asked.serve_at_root(&daemon.workspaces, tickets);
     });
-    let (frames, as_program) = daemon.program_tree(Some(&workspace)).unwrap();
+    let (frames, as_program) = daemon
+        .program_tree(Some(&workspace), "agent-frames")
+        .unwrap();
     let request = invoke_json(PROVIDER, RESOURCE, RECOVERY_WORDS, serde_json::Map::new());
     let invocation = request.invocation;
     let receipt = frames

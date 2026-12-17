@@ -2713,7 +2713,9 @@ fn a_programs_action_frames_are_refused_the_seats_account() {
         tilo_actions::ConfirmationPolicy::default(),
     );
     daemon.provide(SERVER_ACCOUNT_PROVIDER, Arc::clone(&account) as _);
-    let (frames, as_program) = daemon.program_tree(Some(&workspace)).unwrap();
+    let (frames, as_program) = daemon
+        .program_tree(Some(&workspace), "agent-frames")
+        .unwrap();
     let answer = answered(frames.invoke(
         &as_program,
         InvokeRequest::plain(
