@@ -1682,6 +1682,7 @@ view sub_agent_pane(
                     .none,
                     said,
                     unseen,
+                    if typed.is_empty() { turn } else { .none },
                     who,
                     scope,
                     place,
@@ -2081,6 +2082,7 @@ view conversation(
                     thread,
                     said,
                     unseen,
+                    if archived_view or not typed.is_empty() { .none } else { turn },
                     who,
                     scope,
                     place,
@@ -2241,6 +2243,7 @@ view transcript(
     thread: Option<chat.Thread>,
     said: List<chat.Message>,
     unseen: Option<chat.Message>,
+    composer_turn: Option<host.Invoked>,
     who: Actor,
     scope: Text,
     place: State<Text>,
@@ -2277,6 +2280,7 @@ view transcript(
                     prev_model_label,
                     same_prev,
                     same_next,
+                    composer_turn,
                     who,
                     scope,
                     place,
@@ -2367,6 +2371,7 @@ view answer(
     prev_model_label: Text,
     same_prev: Bool,
     same_next: Bool,
+    composer_turn: Option<host.Invoked>,
     who: Actor,
     scope: Text,
     place: State<Text>,
@@ -2419,7 +2424,7 @@ view answer(
     }
     chat.attachments(m)
     if m.turn != "" and not same_next {
-        turn_trace(m, held, thread, place)
+        turn_trace(m, held, thread, place, composer_turn)
         let non_field = linked(m).filter(l -> l.how != .field)
         if not non_field.is_empty() {
             std.linked(m, compact: true)
@@ -2485,6 +2490,7 @@ view turn_trace(
     held: Option<chat.Direct>,
     thread: Option<chat.Thread>,
     place: State<Text>,
+    composer_turn: Option<host.Invoked>,
 ) {
     if let t = invoked(m.turn) {
         let total = t.calls.count()
@@ -2513,18 +2519,17 @@ view turn_trace(
         if show_trace {
             stack(gap: .tight) {
                 if active and total > 0 {
-                    // Live active tool progress: inline spinner, step count, progress bar, and live steps.
+                    // Each running step already animates. Keep the summary still
+                    // until the last one settles or the next one starts.
+                    let progress = turn_progress_label(t, finished, total)
                     row(gap: .tight, align: .center, wrap: true) {
                         if t.state == "waiting" {
                             ui.Icon(.hand, size: .small, tone: .warning)
-                            ui.Text(turn_progress_label(t, finished, total), role: .caption)
-                        } else {
-                            ui.Spinner(
-                                label: turn_progress_label(t, finished, total),
-                                beside: .caption,
-                            )
-                            ui.Text(turn_progress_label(t, finished, total), role: .caption)
+                        } else if not t.calls.any(c -> invoked(c)?.state == .some("running")) {
+                            ui.Spinner(label: progress, beside: .caption)
                         }
+                        ui.Text(progress, role: .caption, secondary: true)
+                        spacer()
                         if t.duration_ms > 0 {
                             ui.Text(
                                 chat.format_duration(t.duration_ms),
@@ -2532,8 +2537,10 @@ view turn_trace(
                                 secondary: true,
                             )
                         }
-                        spacer()
-                        chat.turn_control(t)
+                        // Keep independent turns and archived chats cancellable.
+                        if composer_turn?.record != .some(t.record) {
+                            chat.turn_control(t)
+                        }
                     }
                     if total > 1 {
                         let ratio = finished.to_float() / total.to_float()
