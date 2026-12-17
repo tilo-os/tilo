@@ -480,6 +480,11 @@ impl Scrollable {
         }
     }
 
+    /// A single run of controls, such as a toolbar or dock.
+    pub fn is_strip(&self) -> bool {
+        self.strip
+    }
+
     fn horizontal_strip(&self) -> bool {
         self.strip && self.axis_has_horizontal()
     }
@@ -754,6 +759,10 @@ impl Scrollable {
         let viewport = self.content_viewport_rect();
         if matches!(self.axis, ScrollAxis::Vertical) {
             viewport.inflate(tilo_ui_base::chrome::row_bleed(theme), 0.0)
+        } else if self.strip && matches!(self.axis, ScrollAxis::Horizontal) {
+            // The ring around a lifted tile can reach above the lane.
+            // Keep the scrolling ends clipped, just as for a vertical list.
+            viewport.inflate(0.0, tilo_ui_base::chrome::row_bleed(theme))
         } else {
             viewport
         }
@@ -2052,6 +2061,7 @@ impl Widget for Scrollable {
         self.land_offsets();
         // At the end before this layout: a transcript that follows its end stays there.
         let at_end = self.follow_end && self.max_offset_y() - self.offset_y <= FIT_EPS;
+        let previous_content = (self.content_w, self.content_h);
         self.viewport_w = l.size.width;
         self.viewport_h = l.size.height;
         // Measure the solved content, including descendant overflow, before
@@ -2158,7 +2168,22 @@ impl Widget for Scrollable {
                 )
             });
             let path = focus.as_ref().map(|(path, _)| path.clone());
-            if path != self.last_focus_path {
+            // The first keyboard reveal can precede the dock spring. Follow
+            // the growing run only while it changes the scroll extent, so
+            // paging and pointer scrolling can still leave the tile behind.
+            let growing = self.strip
+                && previous_content != (self.content_w, self.content_h)
+                && tilo_ui_base::focus_visible::navigating()
+                && focus.as_ref().is_some_and(|(_, rect)| {
+                    let clip = self.content_viewport_rect();
+                    (self.axis_has_horizontal()
+                        && rect.width() <= clip.width()
+                        && (rect.x0 < clip.x0 || rect.x1 > clip.x1))
+                        || (self.axis_has_vertical()
+                            && rect.height() <= clip.height()
+                            && (rect.y0 < clip.y0 || rect.y1 > clip.y1))
+                });
+            if path != self.last_focus_path || growing {
                 self.last_focus_path = path;
                 if let Some((_, rect)) = focus {
                     self.scroll_into_view_at_once(

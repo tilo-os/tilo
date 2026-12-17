@@ -267,6 +267,47 @@ impl crate::app::App {
         }
     }
 
+    // Use the same scoped order as Tab, including items outside the viewport.
+    // A nested strip owns its own ends. Give editors and ranges first refusal.
+    fn focus_strip_end(&mut self, key: NamedKey) -> bool {
+        let tree = self.tree();
+        let Some(current) = tree.focused else {
+            return false;
+        };
+        let mut ancestor = tree.taffy.parent(current);
+        while let Some(strip) = ancestor {
+            if self
+                .inspect_node(strip, |widget| {
+                    widget
+                        .as_any()
+                        .and_then(|any| any.downcast_ref::<crate::widget::Scrollable>())
+                        .is_some_and(crate::widget::Scrollable::is_strip)
+                })
+                .unwrap_or(false)
+            {
+                let order = self.keyboard_travel_order();
+                let mut items = order.into_iter().filter(|&node| {
+                    std::iter::successors(tree.taffy.parent(node), |&id| tree.taffy.parent(id))
+                        .any(|id| id == strip)
+                });
+                let target = if key == NamedKey::Home {
+                    items.next()
+                } else {
+                    items.next_back()
+                };
+                if let Some(target) = target {
+                    if target != current {
+                        self.move_focus(Some(target));
+                    }
+                    return true;
+                }
+                return false;
+            }
+            ancestor = tree.taffy.parent(strip);
+        }
+        false
+    }
+
     /// Every fallback, in order, for a key the widgets left unhandled.
     pub(crate) fn handle_unconsumed_key(
         &mut self,
@@ -275,6 +316,13 @@ impl crate::app::App {
         tab_chords: bool,
         handled: &mut bool,
     ) {
+        if !*handled
+            && navigation
+            && let Some(key @ (NamedKey::Home | NamedKey::End)) = pressed_named(event)
+            && self.modifiers().state().is_empty()
+        {
+            *handled = self.focus_strip_end(key);
+        }
         self.handle_unconsumed_directional_key(event, navigation, true, handled);
         self.handle_unconsumed_activation_key(event, handled);
         if !*handled && self.handle_unconsumed_host_key(event) {

@@ -670,8 +670,7 @@ fn a_rows_parts_follow_each_others_widths() {
     check(60);
 }
 
-#[test]
-fn a_wheel_moves_the_dock_under_a_stationary_pointer() {
+fn crowded_shelf() -> Driver {
     let lane = Scrollable::from_props(
         "strip",
         ScrollProps {
@@ -700,6 +699,30 @@ fn a_wheel_moves_the_dock_under_a_stationary_pointer() {
         Theme::dark(),
     );
     driver.relayout();
+    driver
+}
+
+#[test]
+fn home_and_end_reveal_the_outer_tiles_of_a_crowded_dock() {
+    let mut driver = crowded_shelf();
+    driver.tab(false); // scroll pane
+    driver.tab(false); // first tile
+    for (key, index) in [("End", 19), ("Home", 0)] {
+        driver.key(key);
+        assert!(settle(&mut driver, &mut Vec::new()));
+        assert_eq!(
+            driver.focused_access_node().and_then(|node| node.name),
+            Some(format!("Tile {index}"))
+        );
+        let tile = driver.targets()[&format!("t{index}")];
+        assert!(tile.x0 >= 0.0 && tile.x1 <= 300.0, "{tile:?}");
+        assert!(tile.height() > driver.targets()["t10"].height());
+    }
+}
+
+#[test]
+fn a_wheel_moves_the_dock_under_a_stationary_pointer() {
+    let mut driver = crowded_shelf();
     let home = driver.targets()["t2"];
     let point = home.center();
     driver.hover_at(point.x, point.y);
