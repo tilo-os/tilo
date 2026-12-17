@@ -19,7 +19,8 @@ BOARD_FILES = {
     "raspberry-pi-4b": ("start4.elf", "fixup4.dat", "bcm2711-rpi-4-b.dtb"),
     "raspberry-pi-400": ("start4.elf", "fixup4.dat", "bcm2711-rpi-400.dtb"),
     "raspberry-pi-cm4-io": ("start4.elf", "fixup4.dat", "bcm2711-rpi-cm4.dtb"),
-    "raspberry-pi-5": ("bcm2712-rpi-5-b.dtb", "bcm2712-d-rpi-5-b.dtb"),
+    "raspberry-pi-5": ("bcm2712-rpi-5-b.dtb",),
+    "raspberry-pi-5-d0": ("bcm2712-d-rpi-5-b.dtb",),
 }
 # Pin the actual extracted bytes again at the privilege boundary.
 UBOOT = {
@@ -87,6 +88,12 @@ def install(board, stage, esp):
     data, _ = verifier.envelope.normalized_image(loader, require_certificate=False)
     verifier.require_native_application(data, "aarch64")
     existing = {entry.name.casefold() for entry in esp.iterdir()}
+    # A second Pi tree could start U-Boot on a different board from the
+    # one the kernel image was sealed for. Check before writing any files.
+    for names in BOARD_FILES.values():
+        for name in names:
+            if name.endswith(".dtb") and name not in files and name.casefold() in existing:
+                raise ValueError(f"ESP contains a different board's device tree: {name}")
     for name in files:
         if name.casefold() in existing:
             raise ValueError(f"refusing to replace existing ESP file {name}")

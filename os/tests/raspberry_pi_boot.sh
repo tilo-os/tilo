@@ -7,7 +7,7 @@ helper="$repo/os/dev/raspberry-pi-boot.py"
 loader="${1:?supply an ARM64 EFI application}"
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
-for board in raspberry-pi-4b raspberry-pi-400 raspberry-pi-cm4-io raspberry-pi-5; do
+for board in raspberry-pi-4b raspberry-pi-400 raspberry-pi-cm4-io raspberry-pi-5 raspberry-pi-5-d0; do
   dir="$work/$board"
   stage="$dir/stage"
   esp="$dir/esp"
@@ -19,6 +19,7 @@ for board in raspberry-pi-4b raspberry-pi-400 raspberry-pi-cm4-io raspberry-pi-5
   }
   other=raspberry-pi-4b
   if [ "$board" = "$other" ]; then other=raspberry-pi-400; fi
+  if [ "$board" = raspberry-pi-5-d0 ]; then other=raspberry-pi-5; fi
   if profile "$other" aarch64 2>"$dir/log" || profile "$board" x86_64 2>>"$dir/log"; then
     echo "accepted firmware for a different model or architecture" >&2
     exit 1
@@ -52,16 +53,23 @@ PY
   printf 'tampered' >> "$stage/u-boot.bin"
   refuse "checksum mismatch"
   mv "$dir/good" "$stage/u-boot.bin"
-  # Same SoC and U-Boot, different device trees. Reject a renamed 4B tree.
+  # Firmware picks a tree by filename. Check both a stale file on the ESP
+  # and a different tree renamed to the right filename in the staging area.
   case "$board" in
     raspberry-pi-4b) dtb=bcm2711-rpi-4-b.dtb ;;
     raspberry-pi-400) dtb=bcm2711-rpi-400.dtb ;;
     raspberry-pi-cm4-io) dtb=bcm2711-rpi-cm4.dtb ;;
     raspberry-pi-5) dtb=bcm2712-rpi-5-b.dtb ;;
+    raspberry-pi-5-d0) dtb=bcm2712-d-rpi-5-b.dtb ;;
   esac
-  if [[ $board == raspberry-pi-400 || $board == raspberry-pi-cm4-io ]]; then
+  if [ "$board" != raspberry-pi-4b ]; then
+    wrong=("$work/$other/stage"/*.dtb)
+    stale="$esp/$(basename "${wrong[0]}" | tr '[:lower:]' '[:upper:]')"
+    cp "${wrong[0]}" "$stale"
+    refuse "different board's device tree"
+    rm "$stale"
     mv "$stage/$dtb" "$dir/original.dtb"
-    cp "$work/raspberry-pi-4b/stage/bcm2711-rpi-4-b.dtb" "$stage/$dtb"
+    cp "${wrong[0]}" "$stage/$dtb"
     refuse "checksum mismatch for $dtb"
     mv "$dir/original.dtb" "$stage/$dtb"
   fi
@@ -73,16 +81,15 @@ PY
   diff -r "$esp" "$dir/readback"
   cmp "$loader" "$boot"
   grep -Fxq 'kernel=u-boot.bin' "$esp/config.txt"
-  if [ "$board" != raspberry-pi-5 ]; then
-    trees=("$esp"/*.dtb)
-    [[ ${#trees[@]} == 1 && ${trees[0]} == "$esp/$dtb" ]]
-    test -s "$esp/$dtb"
+  trees=("$esp"/*.dtb)
+  [[ ${#trees[@]} == 1 && ${trees[0]} == "$esp/$dtb" ]]
+  test -s "$esp/$dtb"
+  if [[ $dtb == bcm2711-* ]]; then
     test -s "$esp/start4.elf"
     test -s "$esp/fixup4.dat"
   else
-    test -s "$esp/$dtb"
-    test -s "$esp/bcm2712-d-rpi-5-b.dtb"
     test ! -e "$esp/start4.elf"
+    test ! -e "$esp/fixup4.dat"
   fi
   echo "ok    $board boot files survived FAT32 readback"
 done

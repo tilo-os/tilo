@@ -8000,7 +8000,7 @@ git = true
 timeout_secs = 10800
 default = false
 [check.matrix]
-board = ["lenovo-83ed", "orangepi-3b-v2-1", "raspberry-pi-4b", "raspberry-pi-400", "raspberry-pi-cm4-io", "raspberry-pi-5"]
+board = ["lenovo-83ed", "orangepi-3b-v2-1", "raspberry-pi-4b", "raspberry-pi-400", "raspberry-pi-cm4-io", "raspberry-pi-5", "raspberry-pi-5-d0"]
 
 [[check]]
 name = "os-board-size-{board}"
@@ -8013,7 +8013,7 @@ requires = ["arch=x86_64"]
 outputs = ["/target/publish/os-board-size/{board}/**"]
 default = false
 [check.matrix]
-board = ["lenovo-83ed", "orangepi-3b-v2-1", "raspberry-pi-4b", "raspberry-pi-400", "raspberry-pi-cm4-io", "raspberry-pi-5"]
+board = ["lenovo-83ed", "orangepi-3b-v2-1", "raspberry-pi-4b", "raspberry-pi-400", "raspberry-pi-cm4-io", "raspberry-pi-5", "raspberry-pi-5-d0"]
 
 [[check]]
 name = "sign-dev-os-board-{board}"

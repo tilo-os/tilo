@@ -623,7 +623,7 @@ keyboard appearing for a text field, suspend and resume from the power button,
 and the modem and audio paths (which need `pd-mapper`, `rmtfs`,
 `ModemManager` and `callaudiod`, none of which the image installs today).
 
-## Raspberry Pi 4B, 400, Compute Module 4 and 5
+## Raspberry Pi 4B, 400, Compute Module 4 and Pi 5
 
 Choose the exact model for a development SD disk. The firmware loads a tree
 from the EFI system partition for U-Boot. Linux uses the separate device tree
@@ -634,7 +634,8 @@ embedded in the unified kernel image (UKI).
 | Raspberry Pi 4 Model B | `raspberry-pi-4b` | `bcm2711-rpi-4-b.dtb` |
 | Raspberry Pi 400 | `raspberry-pi-400` | `bcm2711-rpi-400.dtb` |
 | Compute Module 4 Lite on the official IO Board | `raspberry-pi-cm4-io` | `bcm2711-rpi-cm4-io.dtb` |
-| Raspberry Pi 5 | `raspberry-pi-5` | `bcm2712-rpi-5-b.dtb` |
+| Raspberry Pi 5 Model B, original BCM2712 | `raspberry-pi-5` | `bcm2712-rpi-5-b.dtb` |
+| Raspberry Pi 5 Model B, BCM2712 D0 | `raspberry-pi-5-d0` | `bcm2712-d-rpi-5-b.dtb` |
 
 The 4B, 400 and CM4 share a BCM2711 and use the same
 [U-Boot build](https://docs.u-boot.org/en/latest/board/broadcom/raspberrypi.html).
@@ -651,8 +652,17 @@ early USB input. Verify keyboard input at unlock, HDMI, Ethernet and SD
 recovery on the board before relying on it.
 The eMMC variants, other carrier boards and Pi 500 remain unqualified.
 
-The Pi 5 tree includes the RP1 nodes. The builder uses the self-contained
-tree so no RP1 overlay is needed at runtime.
+On a Pi 5, check the processor marking before choosing an image. Look for
+**D0** at the end of the marking as shown in [Raspberry Pi’s identification
+guide](https://pip-assets.raspberrypi.com/categories/1129-pcn/documents/RP-006041-PC-2-PCN%20Raspberry%20Pi%205B%20Rev%204.pdf#page=5).
+If the marking is hidden, confirm the stepping with the supplier. RAM size
+alone does not identify it.
+
+Both Pi 5 trees include RP1. The [D0 kernel tree](https://github.com/torvalds/linux/blob/master/arch/arm64/boot/dts/broadcom/bcm2712-d-rpi-5-b.dts)
+changes the GPIO layout and pin controller. Each SD disk carries only the
+matching firmware tree alongside its board-specific UKI. On each stepping
+verify cold boot, SD access, USB keyboard, HDMI, networking and recovery from
+a second card before relying on the disk. Neither profile covers Pi 500 or CM5.
 
 The hardware profile names kernel objects. For example, the Pi 5 RP1
 controller is `rp1_pci` in the kernel's module inventory. The corresponding

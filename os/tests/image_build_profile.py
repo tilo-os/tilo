@@ -639,6 +639,7 @@ esac
                 (False, 10 * gib, "btrfs", "40G", "raspberry-pi-400"),
                 (False, 10 * gib, "btrfs", "40G", "raspberry-pi-cm4-io"),
                 (True, 10 * gib, "ext4", "40G", "raspberry-pi-5"),
+                (True, 10 * gib, "ext4", "40G", "raspberry-pi-5-d0"),
                 (True, 17 * gib + 800 * mib, "ext4", "40G", None),
             ):
                 with self.subTest(compact=compact, image_bytes=image_bytes, board=board):

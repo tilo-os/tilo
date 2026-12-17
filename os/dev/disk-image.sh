@@ -155,8 +155,8 @@ while [ $# -gt 0 ]; do
     --boot-gap) BOOT_GAP="$2"; shift ;;
     --raspberry-pi)
       case "${2:-}" in
-        raspberry-pi-4b|raspberry-pi-400|raspberry-pi-cm4-io|raspberry-pi-5) PI_PROFILE="$2"; shift ;;
-        *) die "--raspberry-pi requires raspberry-pi-4b, raspberry-pi-400, raspberry-pi-cm4-io or raspberry-pi-5" ;;
+        raspberry-pi-4b|raspberry-pi-400|raspberry-pi-cm4-io|raspberry-pi-5|raspberry-pi-5-d0) PI_PROFILE="$2"; shift ;;
+        *) die "--raspberry-pi requires raspberry-pi-4b, raspberry-pi-400, raspberry-pi-cm4-io, raspberry-pi-5 or raspberry-pi-5-d0" ;;
       esac ;;
     --rockchip-loader) ROCKCHIP_LOADER="$2"; shift ;;
     --retain) RETAIN="$2"; shift ;;
