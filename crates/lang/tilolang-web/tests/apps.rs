@@ -1057,6 +1057,36 @@ fn channel_creation_belongs_in_the_group_menu() {
 }
 
 #[test]
+fn files_grid_selects_without_opening_and_keeps_the_other_files_selected() {
+    let files = files_json(&app_files());
+    let initial = open(
+        &files,
+        "apps/tl/files",
+        r#"{"scenario":"a grid of files","width":1280,"height":800}"#,
+    );
+    let page = handle(&initial);
+    let select = |state: &Json, label: &str| {
+        let body = state["body"].as_str().expect("Files grid");
+        let tag = body
+            .split('<')
+            .find(|tag| {
+                tag.starts_with("button ") && tag.contains(&format!("aria-label=\"{label}\""))
+            })
+            .unwrap_or_else(|| panic!("missing {label}"));
+        fire(page, tag)
+    };
+    let one = select(&initial, "Select Draft.pdf");
+    let two = select(&one, "Select Originals");
+    let body = two["body"].as_str().unwrap();
+    assert!(body.contains("2 selected"));
+    assert!(body.contains("Deselect Draft.pdf") && body.contains("Deselect Originals"));
+    let remaining = select(&two, "Deselect Draft.pdf");
+    let body = remaining["body"].as_str().unwrap();
+    assert!(body.contains("1 selected") && body.contains("Deselect Originals"));
+    assert!(tilolang_web::app_close(page));
+}
+
+#[test]
 fn files_marks_the_previewed_row_and_formats_its_modification_time() {
     let files = files_json(&app_files());
     let initial = open(
@@ -1066,6 +1096,7 @@ fn files_marks_the_previewed_row_and_formats_its_modification_time() {
     );
     let page = handle(&initial);
     let body = initial["body"].as_str().expect("Files");
+    assert!(body.contains(r#"<span class="w-path"><span>North inlet</span><span>.csv</span>"#));
     assert!(
         body.contains(r#"data-list-value="~/Field guide/Field notes.txt" aria-current="true""#)
     );

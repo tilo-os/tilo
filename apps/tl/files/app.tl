@@ -3161,7 +3161,7 @@ view selection_preview(f: Files) {
         if let e = place_entry(f, s.selected) {
             stack(gap: .section, padding: .section, fill) {
                 row(gap: .related, align: .center) {
-                    ui.Text(e.name, role: .heading, lines: 1, fill)
+                    ui.Text(e.name, path: true, role: .heading, lines: 1, fill)
                     ui.Button("Open", icon: .external_link, role: .plain) {
                         on press: if e.folder { go(f, e.path) } else { open_entry(f, e.path) }
                     }
@@ -4333,6 +4333,11 @@ view entry_list(
     }
 }
 
+/// The same selection the list reports, toggling the card in place without opening it.
+fn toggled_paths(chosen: List<Text>, path: Text) -> List<Text> {
+    if chosen.contains(path) { chosen.filter(p -> p != path) } else { chosen + [path] }
+}
+
 /// A folder as cards, each opening what it stands for: a picture shows the preview the device
 /// made of it, and everything else its kind's glyph.
 view entry_grid(f: Files, s: Session, entries: List<Entry>, chosen: List<Text>) {
@@ -4345,11 +4350,18 @@ view entry_grid(f: Files, s: Session, entries: List<Entry>, chosen: List<Text>) 
             } else if s.zoom == 2 { 16rem } else if space.compact { 8rem } else { 12rem },
         ) {
             for e in entries {
-                ui.Card(accessible_name: e.name, selected: chosen.contains(e.path)) {
+                let selected = chosen.contains(e.path)
+                ui.Card(accessible_name: e.name, selected: selected) {
                     on activate: if e.folder { go(f, e.path) } else { open_entry(f, e.path) }
                     body: {
                         layers {
                             ui.ContextMenu {
+                                ui.MenuItem(
+                                    if selected { "Deselect" } else { "Select" },
+                                    icon: if selected { .circle_check } else { .circle },
+                                ) {
+                                    on choose: choose(f, toggled_paths(chosen, e.path))
+                                }
                                 ui.MenuItem("Open", icon: .external_link) {
                                     on choose: if e.folder {
                                         go(f, e.path)
@@ -4396,6 +4408,15 @@ view entry_grid(f: Files, s: Session, entries: List<Entry>, chosen: List<Text>) 
                                     entry_card(s, e)
                                 }
                             }
+                        }
+                    }
+                    tools: {
+                        ui.Button(
+                            if selected { "Deselect {e.name}" } else { "Select {e.name}" },
+                            icon: if selected { .circle_check } else { .circle },
+                            icon_only: true,
+                        ) {
+                            on press: choose(f, toggled_paths(chosen, e.path))
                         }
                     }
                 }
@@ -4511,7 +4532,7 @@ view entry_card(s: Session, e: Entry) {
                 entry_art(e, s.zoom == 0)
             }
         }
-        ui.Text(e.name, role: .label, lines: 1, truncate)
+        ui.Text(e.name, path: true, role: .label, lines: 1, truncate)
         row(gap: .related, align: .center) {
             let ext = extension(e.name)
             ui.Text(
@@ -5008,7 +5029,7 @@ view inspected(f: Files, s: Session, picked: Option<Entry>, chosen_entries: List
                                 if entry.folder { .folder } else { .file },
                                 file_name: if not entry.folder { entry.name },
                             )
-                            ui.Text(entry.name, fill, lines: 2, truncate)
+                            ui.Text(entry.name, path: true, fill, lines: 2, truncate)
                         }
                     }
                 }
@@ -5025,7 +5046,7 @@ view inspected(f: Files, s: Session, picked: Option<Entry>, chosen_entries: List
                             size: .large,
                             accent: true,
                         )
-                        ui.Text(e.name, role: .title, fill, lines: 2)
+                        ui.Text(e.name, path: true, role: .title, fill, lines: 4)
                     }
                     if s.previewed == e.path {
                         if let picture = s.preview {

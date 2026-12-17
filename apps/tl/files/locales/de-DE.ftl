@@ -413,6 +413,10 @@ d-4faq5fwx = Zeile der öffnenden Apps
     .w-cancel = Abbrechen
 
 d-jwdlcu14 = Eintragsraster
+    .w-deselect = Auswahl aufheben
+    .w-select = Auswählen
+    .w-deselect-2 = Auswahl von „{ $name }“ aufheben
+    .w-select-2 = „{ $name }“ auswählen
     .w-open = Öffnen
     .w-open-in-terminal = Im Terminal öffnen
     .w-open-with = Öffnen mit…
