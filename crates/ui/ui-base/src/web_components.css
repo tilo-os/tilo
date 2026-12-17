@@ -3326,6 +3326,26 @@ button.w-quote-lines:hover .w-quote-body { color: inherit; }
   --window-controls: 108px;
 }
 .w-window-frame.controls-leading { --window-insets: var(--window-controls) 10px; }
+/* Size shortcuts to the header itself, including a narrow app inside
+   a wide desktop. Keep the command name available to assistive tech. */
+.w-nav-head { container: nav-head / inline-size; }
+@container nav-head (width < 460px) {
+  .w-nav-actions > .w-btn > .w-kbd { display: none; }
+}
+@container nav-head (width < 320px) {
+  .w-nav-actions > .w-btn.primary:has(> .tilo-glyph) {
+    width: 44px; padding-inline: 0;
+    & > span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  }
+}
+@media (pointer: coarse) {
+  .w-nav-head:not(.shares-window, .document-tools) {
+    padding-block: 4px;
+    & > .w-nav-head-lead > .w-sidebar-toggle,
+    & > .w-nav-actions > .w-overflow-menu > summary { width: 44px; height: 44px; }
+    & > .w-nav-actions > .w-btn { min-height: 44px; }
+  }
+}
 .w-nav-head > .w-tool-page { display: none; }
 /* A standalone document has the same scrollable commands as an embedded
    one. Reserve the navigation and action targets before sizing the strip. */
@@ -3491,6 +3511,7 @@ button.w-quote-lines:hover .w-quote-body { color: inherit; }
   position: absolute; left: 0; right: 0; height: 2px; background: var(--tilo-danger); pointer-events: none;
 }
 .w-timeline-month {
+  container: month / inline-size;
   display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 1px;
   background: var(--tilo-border); border: 1px solid var(--tilo-border); border-radius: var(--tilo-radius, 10px); overflow: hidden;
 }
@@ -3500,7 +3521,35 @@ button.w-quote-lines:hover .w-quote-body { color: inherit; }
 .w-timeline-cell.outside .w-timeline-daynum { color: var(--tilo-text-dim); }
 .w-timeline-daynum { display: grid; place-items: center; align-self: start; font-size: 12px; width: 22px; height: 22px; font-variant-numeric: tabular-nums; }
 .w-timeline-daynum[aria-current] { background: var(--tilo-accent); color: var(--tilo-on-accent); border-radius: 50%; font-weight: 600; }
-.w-timeline-cell .w-timeline-chip { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* Month columns share seven ways. Give the event name its own line
+   before dropping to a marker in the phone grid above the agenda. */
+.w-timeline-cell .w-timeline-chip {
+  display: flex; align-items: baseline; gap: 5px;
+  min-width: 0; min-height: 24px; text-align: start;
+  & > span:first-child { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-weight: 600; }
+  & > span + span { flex: none; color: var(--tilo-text-dim); font-variant-numeric: tabular-nums; }
+  @media (prefers-reduced-motion: no-preference) {
+    transition: background-color var(--tilo-fade) ease, scale var(--tilo-fade) ease;
+    &:active { scale: .96; }
+  }
+}
+@container month (width < 960px) {
+  .w-timeline-cell .w-timeline-chip { flex-direction: column; gap: 0; align-items: stretch; }
+}
+@container month (width < 510px) {
+  .w-timeline-cell { min-height: 58px; gap: 1px; padding: 2px; }
+  .w-timeline-cell .w-timeline-daynum { align-self: center; }
+  .w-timeline-cell .w-timeline-chip {
+    display: grid; place-items: center; padding: 0; border: 0; background: transparent;
+    & > span { display: none; }
+    &::before {
+      content: ""; width: 16px; height: 5px; border-radius: 3px;
+      background: var(--event-color, var(--tilo-accent));
+      @media (forced-colors: active) { background: ButtonText; }
+    }
+    &:is(:hover, :focus-visible) { background: var(--tilo-selected); }
+  }
+}
 .w-timeline-chip.tone-success { --event-color: var(--tilo-success); }
 .w-timeline-chip.tone-warning { --event-color: var(--tilo-warning); }
 .w-timeline-chip.tone-danger { --event-color: var(--tilo-danger); }

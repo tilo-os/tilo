@@ -76,18 +76,22 @@ fn render_month(props: &TimelineProps, out: &mut String) {
         );
         for (minute, item) in bucket {
             let title = item.title.as_deref().unwrap_or("Event");
-            let label = if item.all_day {
-                title.to_owned()
-            } else {
-                format!("{} {title}", crate::timeline::minute_text(minute))
-            };
+            let time = (!item.all_day).then(|| crate::timeline::minute_text(minute));
+            let label = time
+                .as_ref()
+                .map_or_else(|| title.to_owned(), |at| format!("{at} {title}"));
             let tone = tone_class(item.tone);
             let _ = write!(
                 out,
-                "<button type=\"button\" class=\"w-timeline-chip {tone}\" data-a=\"fire\" data-ev=\"pressed\" data-k=\"{}\">{}</button>",
+                r#"<button type="button" class="w-timeline-chip {tone}" data-a="fire" data-ev="pressed" data-k="{}" aria-label="{label}" title="{label}"><span>{}</span>"#,
                 escape(&item.key),
-                escape(&label)
+                escape(title),
+                label = escape(&label),
             );
+            if let Some(at) = time {
+                let _ = write!(out, "<span>{}</span>", escape(&at));
+            }
+            out.push_str("</button>");
         }
         out.push_str("</div>");
     }
@@ -323,5 +327,16 @@ mod tests {
                 .contains(&day.to_string())
         );
         assert_eq!(html.matches("data-k=\"meeting\"").count(), 1);
+        let label = html
+            .split_once("aria-label=\"")
+            .unwrap()
+            .1
+            .split('"')
+            .next()
+            .unwrap();
+        assert!(label.ends_with(" Review &lt;draft&gt;"));
+        assert!(label.contains(&crate::timeline::minute_text(
+            crate::timeline::local_day_minute(at).1
+        )));
     }
 }
