@@ -1615,7 +1615,7 @@ function dockMotion(surface) {
     hintFrame = metrics = null;
     hint.remove();
   }
-  function placeHint() {
+  function placeHint(item, offset) {
     if (!target || !surface.contains(target)) return hideHint();
     const host = surface.parentElement;
     if (!metrics) {
@@ -1628,10 +1628,26 @@ function dockMotion(surface) {
     }
     const {edge, width, height, w, h, sx, sy} = metrics;
     const side = edge === 'leading' || edge === 'trailing';
-    const box = target.getBoundingClientRect();
-    const x = box.left - metrics.x, y = box.top - metrics.y;
-    const left = side ? (edge === 'leading' ? x + box.width + 12 : x - w - 12) : x + (box.width - w)/2;
-    const top = side ? y + (box.height - h)/2 : (edge === 'top' ? y + box.height + 12 : y - h - 12);
+    const near = edge === 'leading' || edge === 'top';
+    const face = side ? (near ? 'right' : 'left') : (near ? 'bottom' : 'top');
+    let center, tip;
+    if (item) {
+      // The text already names this frame's tile. Follow the same transform
+      // as its face, without flushing layout to read back each frame's writes.
+      const origin = item.rect[side ? (near ? 'left' : 'right') : (near ? 'top' : 'bottom')];
+      if (item.reach == null) {
+        const scale = 1 + Number(item.layer.style.getPropertyValue('--dock-lift'));
+        item.reach = (target.getBoundingClientRect()[face] - origin) / scale;
+      }
+      center = item.center + offset + item.advance;
+      tip = origin + item.reach * (1 + item.lift);
+    } else {
+      const box = target.getBoundingClientRect();
+      center = side ? box.top + box.height / 2 : box.left + box.width / 2;
+      tip = box[face];
+    }
+    const left = (side ? tip + (near ? 12 : -w - 12) : center - w / 2) - metrics.x;
+    const top = (side ? center - h / 2 : tip + (near ? 12 : -h - 12)) - metrics.y;
     const dx = sx + Math.max(4, Math.min(left, width - w - 4));
     const dy = sy + Math.max(4, Math.min(top, height - h - 4));
     hint.style.translate = dx + 'px ' + dy + 'px';
@@ -1785,7 +1801,7 @@ function dockMotion(surface) {
       // its unzoomed size. Keep two pixels of breathing room per button.
       const inset = button && grow && tile[span]
         ? Math.max(0, extent * (1 - button[span] / tile[span]) - 2) : 0;
-      return {layer, center, extent, grow, beforeGrip, inset};
+      return {layer, button, rect, center, extent, grow, beforeGrip, inset};
     });
     if (items[0].center > items.at(-1).center) items.reverse();
     const body = run.closest('.w-chrome-body');
@@ -1824,7 +1840,6 @@ function dockMotion(surface) {
     axis = follow(axis ?? aim, aim, 9, .05);
     strength = follow(strength, goal, 5, .003);
     if (leaving && !strength) return stop();
-    if (hint.isConnected && !hintFrame) placeHint();
     let requested = 0;
     for (const item of items) {
       const distance = Math.abs(axis - item.center);
@@ -1840,12 +1855,14 @@ function dockMotion(surface) {
     const available = start + end;
     const squeeze = room && slack ? Math.min(1, Math.max(0, (requested - available) / slack)) : 0;
     const gain = room ? Math.min(1, (available + slack) / requested) : 1;
-    let extraSpace = 0, before = 0;
+    let extraSpace = 0, before = 0, tracked;
     for (const item of items) {
       item.lift *= strength * gain;
-      item.extra = item.extent * item.lift - strength * squeeze * item.inset;
-      extraSpace += item.extra;
-      if (item.beforeGrip) before += item.extra;
+      const extra = item.extent * item.lift - strength * squeeze * item.inset;
+      item.advance = extraSpace + extra / 2;
+      if (item.button === target) tracked = item;
+      extraSpace += extra;
+      if (item.beforeGrip) before += extra;
     }
     // At either end grow inward so the first and last targets stay
     // reachable in a scrolling lane. Keep the middle of the run centred.
@@ -1853,7 +1870,8 @@ function dockMotion(surface) {
     const balance = room && extraSpace > 0
       ? Math.min(start / extraSpace, Math.max(0.5, 1 - end / extraSpace))
       : (1 - edge(items[0]) + edge(items.at(-1))) / 2;
-    let offset = -extraSpace * balance;
+    const offset = -extraSpace * balance;
+    if (hint.isConnected && !hintFrame) placeHint(tracked, offset);
     if (body) {
       body.style.setProperty('--grip-shift', (offset + before) + 'px');
       body.style.setProperty('--handle-shift', (room ? offset : 0) + 'px');
@@ -1861,17 +1879,17 @@ function dockMotion(surface) {
       body.style.setProperty('--dock-stretch', room ? 1 + extraSpace / size : 1);
       run.toggleAttribute('data-wave-room', !!room);
     }
-    for (const {layer, lift, extent, extra, center} of items) {
-      const shift = extent ? (offset + extra / 2) / extent * 100 : 0;
-      layer.style.setProperty('--dock-shift', shift.toFixed(3) + '%');
+    for (const {layer, lift, extent, advance, center} of items) {
+      const shift = offset + advance;
+      const percent = extent ? shift / extent * 100 : 0;
+      layer.style.setProperty('--dock-shift', percent.toFixed(3) + '%');
       layer.style.setProperty('--dock-lift', lift.toFixed(4));
       if (lift > 0) {
-        const position = Math.max(-.5, Math.min(.5, (axis - center - offset - extra / 2) / (extent * (1 + lift))));
+        const position = Math.max(-.5, Math.min(.5, (axis - center - shift) / (extent * (1 + lift))));
         layer.style.setProperty('--dock-light', vertical
           ? '16% ' + (38 + 56 * position).toFixed(1) + '%'
           : (50 + 68 * position).toFixed(1) + '% 0%');
       }
-      offset += extra;
     }
     if (strength !== goal || axis !== aim) schedule();
     else {

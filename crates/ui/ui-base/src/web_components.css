@@ -3257,7 +3257,6 @@ button.w-quote-lines:hover .w-quote-body { color: inherit; }
 @media (prefers-reduced-motion: no-preference) {
   .w-dock-label {
     animation: dock-label-in var(--tilo-fade, 130ms) ease-out;
-    transition: translate 75ms ease-out;
   }
   @keyframes dock-label-in { from { opacity: 0; scale: .94; } }
 }

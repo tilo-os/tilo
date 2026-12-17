@@ -1153,7 +1153,9 @@ async function dockFixture(t) {
   await tab.evaluate(`(async () => {
     const {mountTilolangApp} = await import('/shell/tilolang-view.mjs');
     const style = document.createElement('style');
-    style.textContent = ${JSON.stringify(css)} + '.w-chrome-body {width:max-content;margin:36px}';
+    // Leave room above the bottom shelf for a fully lifted icon and its label.
+    style.textContent = ${JSON.stringify(css)} + '.w-chrome-body {width:max-content;margin:36px}' +
+      '.w-chrome-body[data-edge=bottom] {margin-top:96px}';
     document.head.appendChild(style);
     await new Promise(onReady => {
       window.pane = mountTilolangApp({
@@ -1258,11 +1260,22 @@ test('dock hover follows distance on both axes without moving its layout or swal
       over(from,row);
       over(row,to);
       await new Promise(requestAnimationFrame);
-      const result = [label?.isConnected, label?.textContent, from.title, to.title];
+      // Read the moving faces, including the first frame with the new name.
+      // A label easing from the old tile can point to the wrong app for several frames.
+      let drift = 0;
+      for (let frame = 0; frame < 5; ++frame) {
+        const a = label.getBoundingClientRect(), b = to.getBoundingClientRect();
+        const along = ${vertical} ? a.y + a.height/2 - b.y - b.height/2 : a.x + a.width/2 - b.x - b.width/2;
+        const gap = ${vertical} ? a.left - b.right : b.top - a.bottom;
+        drift = Math.max(drift, Math.abs(along), Math.abs(gap - 12));
+        await new Promise(requestAnimationFrame);
+      }
+      const result = [label?.isConnected, label?.textContent, from.title, to.title, drift];
       over(to,from);
       return result;
     })()`);
-    assert.deepEqual(sweep, [true,'App 3','Launch','']);
+    assert.ok(sweep[4] < 1, 'dock label drift in pixels: ' + sweep[4]);
+    assert.deepEqual(sweep.slice(0, 4), [true,'App 3','Launch','']);
     await move(0);
     assert.ok(middle[2] > middle[1] && middle[1] > point.size, JSON.stringify(middle));
     assert.ok(Math.abs(middle[1] - middle[3]) < 0.1);
