@@ -5916,6 +5916,7 @@ impl PersonDispatch {
     /// calls go as: the run's own admission, in that run's execution. The program's host is
     /// handed exactly that run, so the run admits the caller it handed out, its keys and
     /// execution alike, and no other.
+    #[cfg(any(target_os = "linux", test))]
     pub(super) fn programs_provider(
         &self,
         workspace: &str,

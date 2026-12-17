@@ -728,6 +728,7 @@ impl Processes {
     /// Tell `told` of the instances the session whose seat is `session` handed over that must move
     /// to a process of other runtimes ([`Self::reinstalled`]), in place of what it was told on
     /// before. `told` answers whether it still listens.
+    #[cfg(any(target_os = "linux", test))]
     pub(crate) fn follow_moves(&self, session: u64, told: Arc<Moves>) {
         self.moves.lock_recover().insert(session, told);
     }
@@ -2449,6 +2450,7 @@ impl Processes {
     /// it, since what it draws is that session's windows and the connection it reads them
     /// through. What it was running ends too, as it would have with the session; the next session
     /// starts a process of its own, a spare where one waits.
+    #[cfg(any(target_os = "linux", test))]
     pub(crate) fn seat_ended(&self, session: u64) {
         self.moves.lock_recover().remove(&session);
         let closed: Vec<Host> = {

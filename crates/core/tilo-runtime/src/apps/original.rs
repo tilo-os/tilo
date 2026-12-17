@@ -6,6 +6,7 @@ use app_catalogue::apps::InstalledApp;
 pub(super) struct OriginalLaunch {
     pub(super) package_hash: String,
     /// The installed package itself, whose signed record a window's files are read through.
+    #[cfg(target_os = "linux")]
     pub(super) installed: package_store::registry::InstalledPackage,
 }
 
@@ -70,7 +71,11 @@ impl Apps {
             return Err(refuse("package identity changed".to_owned()));
         }
         Ok(OriginalLaunch {
+            #[cfg(not(target_os = "linux"))]
+            package_hash: installed.package_id_hex,
+            #[cfg(target_os = "linux")]
             package_hash: installed.package_id_hex.clone(),
+            #[cfg(target_os = "linux")]
             installed,
         })
     }

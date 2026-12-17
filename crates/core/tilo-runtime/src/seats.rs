@@ -1287,7 +1287,7 @@ impl Seats {
         }
         #[cfg(not(target_os = "linux"))]
         {
-            let _ = (arrival, handed);
+            let _ = (self, arrival, handed);
             Err("a sign-in hands its session a link on Linux alone".to_owned())
         }
     }

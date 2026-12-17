@@ -1406,10 +1406,13 @@ fn serve_the_started(
         .follow_shells(record_shell(session), shell_lines(session));
     native.seats.follow_holdings(holdings(session));
     native.serve_apps(app_take(session));
+    #[cfg(not(target_os = "linux"))]
+    let _ = native_socket;
     #[cfg(unix)]
     session.hand_apps_their_lines();
     native.seats.serve(Arc::new(PersonShells(
         Arc::downgrade(session),
+        #[cfg(target_os = "linux")]
         native_socket.to_path_buf(),
     )));
     // A workspace VM's tenant reaches the same workspace as the person's unnamed agent, at the
@@ -1448,7 +1451,7 @@ fn status_of(session: &Arc<Daemon>) -> Arc<dyn Fn() -> Status + Send + Sync> {
 /// What the daemon does for its person's shells: the link a session root starts at their
 /// sign-in is admitted by, and the shell it starts itself when it runs as their own account. The
 /// path is the native endpoint this daemon binds, which a shell it starts reaches it at again.
-struct PersonShells(std::sync::Weak<Daemon>, PathBuf);
+struct PersonShells(std::sync::Weak<Daemon>, #[cfg(target_os = "linux")] PathBuf);
 
 impl PersonShells {
     fn daemon(&self) -> io::Result<Arc<Daemon>> {
@@ -1996,6 +1999,7 @@ pub(crate) fn serve_for_test(
     native.serve_keys(key_endpoint(session));
     native.seats.serve(Arc::new(PersonShells(
         Arc::downgrade(session),
+        #[cfg(target_os = "linux")]
         socket.to_path_buf(),
     )));
     let listener = tilo_files::native::private::bind_socket(socket)?;

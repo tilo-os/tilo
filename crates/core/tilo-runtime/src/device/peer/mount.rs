@@ -21,45 +21,32 @@ pub(crate) enum Shown {
 /// One workspace's tree, shown at its folder while this lives.
 pub(crate) struct Showing {
     pub(crate) at: PathBuf,
-    pub(crate) shown: Shown,
     /// The requests the folder's filesystem is answering: a holder ending waits on them.
     pub(crate) activity: Arc<tilo_fs::fs::activity::Activity>,
-    view: View,
-}
-
-enum View {
     #[cfg(target_os = "linux")]
-    Mount(Option<fuser::BackgroundSession>),
-    #[cfg(not(target_os = "linux"))]
-    Unsupported,
+    session: Option<fuser::BackgroundSession>,
 }
 
+#[cfg(target_os = "linux")]
 impl Drop for Showing {
     fn drop(&mut self) {
-        match &mut self.view {
-            #[cfg(target_os = "linux")]
-            View::Mount(session) => {
-                if let Some(session) = session.take()
-                    && let Err(error) = tilo_fs::fuse_session::unmount_and_join(session, &self.at)
-                {
-                    tracing::warn!(
-                        %error,
-                        at = %self.at.display(),
-                        "the workspace did not unmount cleanly"
-                    );
-                }
-                // A file written into the folder now would land underneath the next mount: the
-                // folder refuses it until the workspace is shown there again.
-                if let Err(error) = set_mode(&self.at, WHILE_NOT_SHOWN) {
-                    tracing::warn!(
-                        %error,
-                        at = %self.at.display(),
-                        "the folder takes writes while the workspace is not shown there"
-                    );
-                }
-            }
-            #[cfg(not(target_os = "linux"))]
-            View::Unsupported => {}
+        if let Some(session) = self.session.take()
+            && let Err(error) = tilo_fs::fuse_session::unmount_and_join(session, &self.at)
+        {
+            tracing::warn!(
+                %error,
+                at = %self.at.display(),
+                "the workspace did not unmount cleanly"
+            );
+        }
+        // A file written into the folder now would land underneath the next mount: the
+        // folder refuses it until the workspace is shown there again.
+        if let Err(error) = set_mode(&self.at, WHILE_NOT_SHOWN) {
+            tracing::warn!(
+                %error,
+                at = %self.at.display(),
+                "the folder takes writes while the workspace is not shown there"
+            );
         }
     }
 }
@@ -201,9 +188,8 @@ pub(crate) fn show(
         let activity = fs.activity();
         let showing = Showing {
             at: at.to_path_buf(),
-            shown: Shown::Mounted,
             activity,
-            view: View::Mount(Some(mounted(fs, at)?)),
+            session: Some(mounted(fs, at)?),
         };
         // A file written after the take-in looked and before the mount covered the folder is
         // underneath it now: the folder is shown again, which takes it in.

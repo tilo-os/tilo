@@ -507,7 +507,10 @@ impl Peer {
                     workspace: shown.workspace.to_string(),
                     name: shown.name.clone(),
                     at: shown.showing.at.clone(),
-                    shown: shown.showing.shown,
+                    #[cfg(target_os = "linux")]
+                    shown: mount::Shown::Mounted,
+                    #[cfg(not(target_os = "linux"))]
+                    shown: mount::Shown::Folder,
                     read_only: !shown.admission.admits(
                         None,
                         (None, &[]),
