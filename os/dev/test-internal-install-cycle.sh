@@ -533,20 +533,32 @@ wait_screen 09-target-backup 'Back up your Tilo identity' 120 5 "$TILO_PASS" \
   || die "the installed Tilo did not unlock and open identity backup"
 record_step 09-target-boot ok 09-target-backup.txt
 complete_first_login 10
-reclaim=""
-for _ in $(seq 1 "$(( ${TILO_INTERNAL_CYCLE_RECLAIM_SECONDS:-2400} / 10 ))"); do
-  reclaim="$(tr -d '\000' < "$run/serial.log" | sed 's/\r//g' \
-    | grep -aoE 'tilo-staging-reclaim: (done|refused: .*)' | tail -n 1 || true)"
-  [ -z "$reclaim" ] || break
+reclaim_started=$SECONDS
+last_state=""
+while :; do
+  state="$(reclaim_state < "$run/serial.log")"
+  elapsed=$((SECONDS - reclaim_started))
+  if [ "$state" != "$last_state" ]; then
+    cycle_step "reclaim-$state"
+    last_state=$state
+  fi
+  case "$state" in
+    done|refused|failed) break ;;
+    # OnBootSec=3min plus AccuracySec=1min. Allow two more minutes
+    # after login for a slow boot before diagnosing a missing service.
+    silent) [ "$elapsed" -lt 360 ] || break ;;
+  esac
+  [ "$elapsed" -lt "${TILO_INTERNAL_CYCLE_RECLAIM_SECONDS:-2400}" ] || break
   "$vm" status | grep -q '^running' || die "installed Tilo stopped before reclaiming"
   sleep 10
 done
-jq -n --arg marker "$reclaim" '{marker:$marker}' > "$evidence/11-reclaim.json"
-case "$reclaim" in
-  'tilo-staging-reclaim: done') record_step 11-reclaim pass evidence/11-reclaim.json ;;
-  '') die "tilo-staging-reclaim never reported done or refused" ;;
-  *) record_step 11-reclaim fail evidence/11-reclaim.json; die "reclaim refused: $reclaim" ;;
-esac
+jq -n --arg state "$state" --argjson seconds "$elapsed" \
+  '{state:$state,seconds:$seconds}' > "$evidence/11-reclaim.json"
+if [ "$state" != done ]; then
+  record_step 11-reclaim fail evidence/11-reclaim.json
+  die "storage recovery ended in state $state after ${elapsed}s. Check the target serial log."
+fi
+record_step 11-reclaim pass evidence/11-reclaim.json
 "$vm" cmd system_powerdown >/dev/null
 if ! wait_stopped 180; then
   record_step 11-poweroff forced

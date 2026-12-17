@@ -236,6 +236,24 @@ class HarnessTests(unittest.TestCase):
         return subprocess.run([shutil.which('bash'), str(HARNESS)] + list(args), env=env, capture_output=True, text=True,
                               cwd=tempfile.gettempdir())
 
+    def test_reclaim_reports_only_service_states(self):
+        service = 'tilo-staging-reclaim: '
+        for messages, expected in [
+            (['unrelated: done', service + 'done later'], 'silent'),
+            ([service + 'waiting for the first user session before reclaiming installer space'], 'waiting-for-session'),
+            ([service + 'incomplete: private detail'], 'retrying'),
+            ([service + 'refused: private detail'], 'refused'),
+            ([service + 'unexpected failure: private detail'], 'failed'),
+            ([service + 'deleted the staging ESP (private detail)'], 'reclaiming'),
+            ([service + 'incomplete: retry', 'journal: ' + service + 'do\0ne'], 'done'),
+        ]:
+            with self.subTest(expected=expected):
+                result = subprocess.run(
+                    ['bash', '-ec', 'source "$1"; reclaim_state', 'bash', HARNESS.with_name('installer-cycle-lib.sh')],
+                    input='\r\n'.join(messages) + '\r\n', text=True, capture_output=True, check=True)
+                self.assertEqual(result.stdout.strip(), expected)
+                self.assertEqual(result.stderr, '')
+
     def test_interrupt_only_during_an_incomplete_root_write(self):
         observer = HARNESS.with_name('interrupt-staging.py')
         for done in (1, 2):
@@ -315,7 +333,7 @@ if [ {done} = 1 ]; then exec sleep 10; fi
             source = HARNESS.read_text()
             for needle in ('check-staged', 'check-final', 'check-unstaged', 'refused:boot-next-busy',
                            'interrupt-staging.py', '--action remove',
-                           "tilo-staging-reclaim: (done|refused: .*)", '--serial "$disk_serial"',
+                           '--serial "$disk_serial"',
                            'Also[[:space:]]+holds[[:space:]]+the[[:space:]]+running[[:space:]]+installer',
                            'growpart: {mode: \'off\'}', 'gpt-bak-std'):
                 self.assertIn(needle, source)

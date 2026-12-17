@@ -12,6 +12,22 @@ cycle_step() {
   printf '%s\n' "$line" >> "$out/cycle-timing.txt"
 }
 
+# Classify only the reclaim service's markers. Serial lines can also contain
+# credentials. A later timer attempt can finish an incomplete resize.
+reclaim_state() {
+  LC_ALL=C awk '
+    BEGIN { state = "silent" }
+    { gsub(/[\000\r]/, "") }
+    /tilo-staging-reclaim: done$/ { state = "done"; exit }
+    /tilo-staging-reclaim: refused:/ { state = "refused"; exit }
+    /tilo-staging-reclaim: unexpected failure:/ { state = "failed"; exit }
+    /tilo-staging-reclaim: waiting for the first user session/ { state = "waiting-for-session" }
+    /tilo-staging-reclaim: incomplete:/ { state = "retrying" }
+    /tilo-staging-reclaim: (deleted the |grew the |returned the )/ { state = "reclaiming" }
+    END { print state }
+  '
+}
+
 scrub_artifact_secrets() {
   local file leaked=0
   while IFS= read -r -d '' file; do
