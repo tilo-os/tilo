@@ -273,6 +273,39 @@ tilo_test_env::scenario! {
         assert_eq!(report.summary().limited, 1);
     }
 
+    phase board_without_smbios_can_export_an_identifiable_report;
+    {
+        let root = tempfile::tempdir().unwrap();
+        let path = "sys/firmware/devicetree/base/compatible";
+        write(root.path(), "sys/firmware/devicetree/base/serial-number", "PRIVATE");
+        write(root.path(), path, "raspberrypi,5-model-b-d0\0brcm,bcm2712-d0\0");
+        let bytes = linux::probe_root(root.path()).to_json().unwrap();
+        let report = SupportReport::import_json(&bytes).unwrap();
+        assert_eq!(report.identity.label(), "Raspberry Pi 5 Model B (D0)");
+        assert!(!String::from_utf8(bytes).unwrap().contains("PRIVATE"));
+
+        // A generic family or a fallback must never identify a specific model.
+        for invalid in ["unknown,board\0raspberrypi,5-model-b\0", "raspberrypi,400", "brcm,bcm2712\0"] {
+            write(root.path(), path, invalid);
+            assert!(!linux::probe_root(root.path()).identity.is_specific());
+        }
+    }
+
+    phase a_snapdragon_tree_names_the_panel_but_cannot_supply_a_firmware_product_id;
+    {
+        let root = tempfile::tempdir().unwrap();
+        let path = "sys/firmware/devicetree/base/compatible";
+        write(root.path(), path, "lenovo,thinkpad-t14s-oled\0lenovo,thinkpad-t14s\0qcom,x1e78100\0qcom,x1e80100\0");
+        let report = linux::probe_root(root.path());
+        report.validate().unwrap();
+        assert_eq!(report.identity.label(), "Lenovo ThinkPad T14s Gen 6 OLED (Snapdragon X)");
+        write(root.path(), path, "lenovo,yoga-slim7x\0qcom,x1e80100\0");
+        assert_eq!(linux::probe_root(root.path()).identity.model.as_deref(), Some("Yoga Slim 7x"));
+        write(root.path(), "sys/class/dmi/id/sys_vendor", "LENOVO");
+        write(root.path(), "sys/class/dmi/id/product_name", "83ED");
+        assert_eq!(linux::probe_root(root.path()).identity.label(), "LENOVO 83ED (Snapdragon X)");
+    }
+
     phase report_carries_no_device_serial_or_network_address;
     {
         let root = hybrid_laptop();
@@ -487,6 +520,18 @@ tilo_test_env::scenario! {
         let wifi = component(&report, ComponentKind::Wifi);
         assert_eq!(wifi.state, SupportState::Limited);
         assert!(matches!(wifi.reason, SupportReason::DriverMissing { .. }));
+    }
+
+    phase windows_preserves_the_snapdragon_variant_and_the_board;
+    {
+        let raw = windows_json::parse(r#"{
+            "manufacturer":"Dell Inc.","model":"XPS 13 9345","boardProduct":"BOARD",
+            "processor":"Snapdragon(R) X Elite - X1E80100"
+        }"#).unwrap();
+        let report = raw.into_report();
+        let imported = SupportReport::import_json(&report.to_json().unwrap()).unwrap();
+        assert_eq!(imported.identity.variant.as_deref(), Some("Snapdragon(R) X Elite - X1E80100"));
+        assert_eq!(imported.identity.board.as_deref(), Some("BOARD"));
     }
 
     phase windows_observation_parses_actual_model_drivers_and_optional_devices;

@@ -502,10 +502,11 @@ impl NativeSetup {
                 if report.is_some() {
                     self.support_report = report;
                 }
-                let has_release = self
-                    .internal_download_flow
-                    .as_ref()
-                    .is_some_and(|flow| flow.offered_selection().is_some());
+                let has_release = self.internal_media_blocker().is_none()
+                    && self
+                        .internal_download_flow
+                        .as_ref()
+                        .is_some_and(|flow| flow.offered_selection().is_some());
                 self.internal_install
                     .accept_probe(facts, records, has_release);
                 self.apply_install_capability();
@@ -674,7 +675,20 @@ impl NativeSetup {
         }
     }
 
+    // Internal releases are architecture-only. Even an available dedicated
+    // USB image cannot make that generic payload boot on a board.
+    fn internal_media_blocker(&self) -> Option<&'static str> {
+        match super::target::report_profile(self.support_report.as_ref()?) {
+            Ok("generic") => None,
+            Ok(_) => Some("installer-preview-target-dedicated-media"),
+            Err(reason) => Some(reason),
+        }
+    }
+
     pub(super) fn internal_readiness_text(&self) -> String {
+        if let Some(reason) = self.internal_media_blocker() {
+            return t(reason);
+        }
         let host = install_flow::host_arg(self.internal_install.host());
         match self.internal_install.readiness() {
             Readiness::NotEnabled if self.handoff == Handoff::Check => {

@@ -94,14 +94,74 @@ fn identity(sys: &Path) -> RawIdentity {
         .into_iter()
         .flatten()
         .collect::<Vec<_>>();
-    RawIdentity {
+    let mut identity = RawIdentity {
         manufacturer: get("sys_vendor"),
         model: get("product_name"),
         variant,
         board: board_name,
         sku,
         firmware: (!firmware.is_empty()).then(|| firmware.join(" ")),
+    };
+    if let Ok(compatible) = std::fs::read(sys.join("firmware/devicetree/base/compatible")) {
+        identify_platform(&mut identity, &compatible);
     }
+    identity
+}
+
+// Only copy known platform names. A root compatible list starts with the
+// actual board and can end in several less specific family identifiers.
+// It describes the running tree, never the SKU or the image to install.
+fn identify_platform(identity: &mut RawIdentity, compatible: &[u8]) {
+    let Some(list) = compatible.strip_suffix(&[0]) else {
+        return;
+    };
+    let mut entries = list.split(|&byte| byte == 0);
+    let Some(board) = entries
+        .next()
+        .and_then(|bytes| std::str::from_utf8(bytes).ok())
+    else {
+        return;
+    };
+    let snapdragon = entries.any(|entry| matches!(entry, b"qcom,x1e80100" | b"qcom,x1e78100"));
+    if snapdragon {
+        // Keep the SMBIOS product (in particular Lenovo 83ED) and board name.
+        identity.variant = Some("Snapdragon X".into());
+    }
+    if identity.manufacturer.is_some() && identity.model.is_some() {
+        return;
+    }
+    let (vendor, model) = if snapdragon {
+        match board {
+            "lenovo,thinkpad-t14s-lcd" => ("Lenovo", "ThinkPad T14s Gen 6 LCD"),
+            "lenovo,thinkpad-t14s-oled" => ("Lenovo", "ThinkPad T14s Gen 6 OLED"),
+            "lenovo,yoga-slim7x" => ("Lenovo", "Yoga Slim 7x"),
+            "asus,vivobook-s15" => ("ASUS", "Vivobook S 15"),
+            "asus,zenbook-a14-ux3407ra" => ("ASUS", "Zenbook A14 UX3407RA"),
+            "dell,inspiron-14-plus-7441" => ("Dell", "Inspiron 14 Plus 7441"),
+            "dell,latitude-7455" => ("Dell", "Latitude 7455"),
+            "dell,xps13-9345" => ("Dell", "XPS 13 9345"),
+            "hp,elitebook-ultra-g1q" => ("HP", "EliteBook Ultra G1q"),
+            "hp,omnibook-x14" => ("HP", "OmniBook X 14-fe0"),
+            "medion,sprchrgd14s1" => ("Medion", "SPRCHRGD 14 S1"),
+            "microsoft,denali-oled" => ("Microsoft", "Surface Pro 11 OLED"),
+            "microsoft,romulus13" => ("Microsoft", "Surface Laptop 7 13.8-inch"),
+            "microsoft,romulus15" => ("Microsoft", "Surface Laptop 7 15-inch"),
+            _ => return,
+        }
+    } else {
+        match board {
+            "raspberrypi,4-model-b" => ("Raspberry Pi", "4 Model B"),
+            "raspberrypi,400" => ("Raspberry Pi", "400"),
+            "raspberrypi,4-compute-module" => ("Raspberry Pi", "Compute Module 4"),
+            "raspberrypi,5-model-b" => ("Raspberry Pi", "5 Model B"),
+            "raspberrypi,5-model-b-d0" => ("Raspberry Pi", "5 Model B (D0)"),
+            "xunlong,orangepi-3b-v2.1" => ("Orange Pi", "3B v2.1"),
+            _ => return,
+        }
+    };
+    identity.manufacturer = Some(vendor.into());
+    identity.model = Some(model.into());
+    identity.board = Some(board.into());
 }
 
 fn graphics(sys: &Path, out: &mut Vec<RawGraphics>) {

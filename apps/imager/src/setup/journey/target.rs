@@ -29,6 +29,56 @@ const FIELD_IDS: [(&str, &str); 5] = [
     ("sku", "installer.target.sku"),
 ];
 
+/// Local and imported observations narrow the catalog in the same way.
+/// Only the firmware product ID selects the Yoga image.
+pub(super) fn report_profile(report: &SupportReport) -> Result<&'static str, &'static str> {
+    select_profile(
+        report.architecture.as_deref().unwrap_or_default(),
+        report.identity.manufacturer.as_deref().unwrap_or_default(),
+        report.identity.model.as_deref().unwrap_or_default(),
+        report.identity.variant.as_deref().unwrap_or_default(),
+    )
+}
+
+fn select_profile(
+    architecture: &str,
+    vendor: &str,
+    model: &str,
+    variant: &str,
+) -> Result<&'static str, &'static str> {
+    let vendor = vendor.trim();
+    if vendor.eq_ignore_ascii_case("LENOVO") && model.trim().eq_ignore_ascii_case("83ED") {
+        return Ok("lenovo-83ed");
+    }
+    if architecture == "aarch64" {
+        if ["Apple", "Apple Inc.", "Apple Inc"]
+            .iter()
+            .any(|s| vendor.eq_ignore_ascii_case(s))
+        {
+            return Err("installer-preview-target-apple-silicon");
+        }
+        if [
+            "Raspberry Pi",
+            "Raspberry Pi Foundation",
+            "Raspberry Pi Ltd",
+            "Orange Pi",
+            "Xunlong",
+        ]
+        .iter()
+        .any(|s| vendor.eq_ignore_ascii_case(s))
+        {
+            return Err("installer-preview-target-sd-board");
+        }
+        if [model, variant]
+            .iter()
+            .any(|s| s.to_ascii_lowercase().contains("snapdragon"))
+        {
+            return Err("installer-preview-target-snapdragon");
+        }
+    }
+    Ok("generic")
+}
+
 /// The manufacturer and model a report names, when it names both.
 fn model_label(report: &SupportReport) -> Option<String> {
     let manufacturer = report
@@ -141,42 +191,37 @@ impl Target {
         Ok(())
     }
 
-    /// Match the firmware vendor and product for the dedicated image in
-    /// os/image/layers.toml. A declared model only narrows the catalog.
-    fn media_profile(&self) -> &'static str {
-        let is_yoga = |vendor: &str, model: &str| {
-            vendor.trim().eq_ignore_ascii_case("LENOVO")
-                && model.trim().eq_ignore_ascii_case("83ED")
-        };
-        let dedicated = match &self.report {
-            Some(report) => is_yoga(
-                report.identity.manufacturer.as_deref().unwrap_or_default(),
-                report.identity.model.as_deref().unwrap_or_default(),
+    fn media_profile(&self) -> Result<&'static str, &'static str> {
+        match &self.report {
+            Some(report) => report_profile(report),
+            None => select_profile(
+                self.architecture(),
+                &self.manufacturer(),
+                &self.model(),
+                &self.variant(),
             ),
-            None => is_yoga(&self.manufacturer(), &self.model()),
-        };
-        if dedicated { "lenovo-83ed" } else { "generic" }
+        }
     }
 
-    pub(super) fn media_destination(&self) -> super::MediaDestination {
-        super::MediaDestination::Target {
+    pub(super) fn media_destination(&self) -> Result<super::MediaDestination, &'static str> {
+        Ok(super::MediaDestination::Target {
             architecture: self.architecture().to_owned(),
-            profile: self.media_profile(),
-        }
+            profile: self.media_profile()?,
+        })
     }
 
     pub(super) fn check_payload(
         &self,
         delivery: super::machine::Delivery,
     ) -> Result<(), &'static str> {
-        let dedicated = self.media_profile() != "generic";
+        let dedicated = self.media_profile()? != "generic";
         // A local image remains an option for an ordinary native installation.
         if !dedicated && self.architecture() == host_architecture() {
             return Ok(());
         }
         let unsupported = "installer-preview-target-report-unsupported-architecture";
         let media = self
-            .media_destination()
+            .media_destination()?
             .releases()
             .map_err(|_| unsupported)?;
         if !media.is_empty() {
@@ -196,24 +241,9 @@ impl Target {
         self.report.clone().or_else(|| self.declared())
     }
 
-    /// A report from another computer may predate the Mac probe or omit
-    /// its boot result. A manually named Mac has the same boot requirements.
-    fn apple_silicon(&self) -> bool {
-        let apple = |vendor: &str| {
-            ["Apple", "Apple Inc.", "Apple Inc"]
-                .iter()
-                .any(|name| vendor.trim().eq_ignore_ascii_case(name))
-        };
-        self.architecture() == "aarch64"
-            && match &self.report {
-                Some(report) => report.identity.manufacturer.as_deref().is_some_and(apple),
-                None => apple(&self.manufacturer()),
-            }
-    }
-
     pub(super) fn blocking_reason(&self) -> Option<&'static str> {
-        if self.apple_silicon() {
-            return Some("installer-preview-target-apple-silicon");
+        if let Err(reason) = self.media_profile() {
+            return Some(reason);
         }
         self.report
             .as_ref()
@@ -518,10 +548,10 @@ impl Target {
                     .with_live(tilo_ui_base::a11y::Politeness::Assertive),
             ));
         }
-        if self.apple_silicon() {
+        if let Err(reason) = self.media_profile() {
             return body.push(Box::new(
-                Text::new(&t("installer-preview-target-apple-silicon"))
-                    .with_id("installer.target.apple-silicon")
+                Text::new(&t(reason))
+                    .with_id("installer.target.media-unavailable")
                     .with_live(tilo_ui_base::a11y::Politeness::Polite),
             ));
         }

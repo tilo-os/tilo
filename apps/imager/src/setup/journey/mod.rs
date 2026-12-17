@@ -1155,6 +1155,11 @@ impl InstallerPreview {
         let Some(media) = self.media.as_ref().filter(|_| self.live) else {
             return Err("installer-preview-storage-unavailable");
         };
+        let destination = if self.journey.destination == Some(Destination::Another) {
+            self.target.media_destination()?
+        } else {
+            MediaDestination::Host
+        };
         self.port
             .store()
             .edit(
@@ -1164,13 +1169,7 @@ impl InstallerPreview {
                     .replace(self.journey.device_name.clone()),
             )
             .map_err(|_| "installer-preview-storage-unavailable")?;
-        media.set(Some(
-            if self.journey.destination == Some(Destination::Another) {
-                self.target.media_destination()
-            } else {
-                MediaDestination::Host
-            },
-        ));
+        media.set(Some(destination));
         self.error = None;
         self.dirty = true;
         Ok(())

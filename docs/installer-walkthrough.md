@@ -114,8 +114,7 @@ terminal in the folder where you want to save the report, run
 "/Applications/Tilo Imager.app/Contents/MacOS/tilo-imager" --hardware-report hardware.json
 ```
 
-The command runs
-without administrator access. It saves a local file and refuses to replace
+The command runs without administrator access. It saves a local file and refuses to replace
 an existing one. Review the hardware details before sharing the file.
 
 On the preparing computer, choose **Import hardware report** in guided
@@ -124,6 +123,16 @@ still checks its own hardware before installing. A Mac report includes the
 model identifier, chip and native architecture. It does not test peripherals.
 An Apple silicon Mac can prepare media for another computer, but the current
 generic ARM64 image cannot boot that Mac.
+
+On a Snapdragon laptop, check the model and processor together. Only a
+Lenovo firmware product ID of **83ED** selects the Yoga Slim 7x image. A
+device tree that names the Yoga does not establish that ID. If the model
+needs a dedicated image, the guided installer stops before drive selection.
+
+For Raspberry Pi and Orange Pi, use the [board guide](../os/hardware/README.md)
+to identify the exact model and revision. A report can name the board even
+when its firmware supplies no PC model fields. It cannot establish which
+carrier board, processor stepping or boot firmware is physically present.
 
 In **Tilo releases**, choose the image for the computer that will boot the
 USB drive. For example, use the ARM64 build of Imager on an Apple silicon

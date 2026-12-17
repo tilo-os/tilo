@@ -33,6 +33,7 @@ if (-not $firmwareType) {
 $secureBoot = $null
 try { $secureBoot = Confirm-SecureBootUEFI } catch {}
 [PSCustomObject]@{
+  processor = Get-CimInstance Win32_Processor -Property Name | Select-Object -First 1 -ExpandProperty Name
   manufacturer = $cs.Manufacturer
   model = $cs.Model
   family = $cs.SystemFamily

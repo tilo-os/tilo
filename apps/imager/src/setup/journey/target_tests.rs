@@ -566,6 +566,29 @@ tilo_test_env::scenario! {
         assert!(setup.target.ready());
     }
 
+    phase a_board_or_snapdragon_cannot_open_the_generic_writer;
+    {
+        let mut setup = preview();
+        setup.apply(InstallerPreviewEffect::ContinuePreview).unwrap();
+        let media = tilo_ui_base::LocalState::new(None);
+        setup.media = Some(media.clone());
+        for (vendor, model, variant, reason) in [
+            ("Raspberry Pi", "5 Model B", "D0", "installer-preview-target-sd-board"),
+            ("Orange Pi", "3B", "v2.1", "installer-preview-target-sd-board"),
+            ("Dell Inc.", "XPS 13 9345", "Snapdragon(R) X Elite", "installer-preview-target-snapdragon"),
+        ] {
+            let mut scan = report(Some("aarch64"), vec![supported_graphics()]);
+            scan.identity.manufacturer = Some(vendor.into());
+            scan.identity.model = Some(model.into());
+            scan.identity.variant = Some(variant.into());
+            setup.target.import_bytes(None, &scan.to_json().unwrap()).unwrap();
+            assert_eq!(setup.apply(InstallerPreviewEffect::ContinuePreview), Err(reason));
+            assert_eq!(setup.open_media_writer(), Err(reason));
+            assert!(media.get().is_none());
+            setup.apply(InstallerPreviewEffect::ClearTargetHardwareReport).unwrap();
+        }
+    }
+
     phase only_the_exact_firmware_model_selects_the_board_image;
     {
         let mut setup = preview();
@@ -575,7 +598,7 @@ tilo_test_env::scenario! {
             architecture: "aarch64".into(),
             profile: "lenovo-83ed",
         };
-        assert_eq!(setup.target.media_destination(), yoga);
+        assert_eq!(setup.target.media_destination().unwrap(), yoga);
         let mut laptop = report(Some("aarch64"), vec![supported_graphics()]);
         let generic = super::MediaDestination::Target {
             architecture: "aarch64".into(),
@@ -589,7 +612,7 @@ tilo_test_env::scenario! {
             laptop.identity.manufacturer = Some(vendor.into());
             laptop.identity.model = Some(model.into());
             setup.target.import_bytes(None, &laptop.to_json().unwrap()).unwrap();
-            assert_eq!(&setup.target.media_destination(), expected);
+            assert_eq!(&setup.target.media_destination().unwrap(), expected);
         }
     }
 
