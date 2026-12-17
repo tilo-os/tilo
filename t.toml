@@ -4893,6 +4893,7 @@ heavy = true
 
 [[check]]
 name = "windows-arm64-tilo-vm"
+needs = ["build/windows-sdk-aarch64"]
 egress = { to = ["code.tilo.so:443"], pinned = true }
 run = "bash tools/ci/windows/cross-arm64.sh tilo-vm /target/windows-arm64/tilo-vm"
 image = "registry.tilo.so/tilo/tilo-builder@sha256:da7c1556f8a38b33e5e85f8086bbd162194a2377e56898481000cefb4412fa9d"
@@ -4902,6 +4903,7 @@ on = ["dispatch"]
 
 [[check]]
 name = "windows-arm64-imager"
+needs = ["build/windows-sdk-aarch64"]
 egress = { to = ["code.tilo.so:443"], pinned = true }
 run = "bash tools/ci/windows/cross-arm64.sh imager /target/windows-arm64/imager"
 image = "registry.tilo.so/tilo/tilo-builder@sha256:da7c1556f8a38b33e5e85f8086bbd162194a2377e56898481000cefb4412fa9d"

@@ -332,9 +332,11 @@ pub(crate) fn write_layer(
 /// Run `command` with its stdout on our stderr: our stdout is the layer.
 pub(crate) fn run_to_stderr(command: &mut Command) -> Result<(), CliError> {
     let shown = format!("{command:?}");
-    let stderr = std::os::fd::AsFd::as_fd(&std::io::stderr())
-        .try_clone_to_owned()
-        .map_err(CliError::io("duplicate stderr"))?;
+    #[cfg(unix)]
+    let stderr = std::os::fd::AsFd::as_fd(&std::io::stderr()).try_clone_to_owned();
+    #[cfg(windows)]
+    let stderr = std::os::windows::io::AsHandle::as_handle(&std::io::stderr()).try_clone_to_owned();
+    let stderr = stderr.map_err(CliError::io("duplicate stderr"))?;
     let status = command
         .stdout(Stdio::from(stderr))
         .status()

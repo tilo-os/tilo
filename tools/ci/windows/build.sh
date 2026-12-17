@@ -20,31 +20,6 @@ mode="${1:?sdk, imager, tests or runtime}"
 arch="${2:?x86_64 or aarch64}"
 target="$(windows_target "$arch")"
 
-# ring compiles its Windows ARM64 sources with plain `clang` whatever cc-rs
-# is told, but with the target's CFLAGS, which cargo-xwin writes for clang-cl
-# (`/imsvc <dir>` for the CRT and SDK headers). A `clang` ahead on PATH turns
-# those into the GNU driver's `-isystem`, so ring sees the same headers.
-if [ "$arch" = aarch64 ]; then
-  wrappers="${TMPDIR:-/tmp}/xwin-clang-$arch"
-  mkdir -p "$wrappers"
-  real_clang="$(command -v clang)"
-  cat > "$wrappers/clang" <<SH
-#!/usr/bin/env bash
-args=()
-while [ "\$#" -gt 0 ]; do
-  case "\$1" in
-    /imsvc) args+=(-isystem "\$2"); shift 2 ;;
-    /imsvc*) args+=(-isystem "\${1#/imsvc}"); shift ;;
-    /EHsc) shift ;;
-    *) args+=("\$1"); shift ;;
-  esac
-done
-exec "$real_clang" "\${args[@]}"
-SH
-  chmod 0755 "$wrappers/clang"
-  export PATH="$wrappers:$PATH"
-fi
-
 # The tilolang runtime package a Windows daemon carries beside it and installs on its first start
 # (tilo-runtime's apps/carried.rs), as Tilo.app carries a Mac's: tilolang-process.exe with the
 # reviewed GStreamer closure beside it (its DLLs in bin/, its plugins in lib/gstreamer-1.0, the

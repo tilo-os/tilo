@@ -7,7 +7,6 @@
 use std::io::{BufRead, BufReader};
 #[cfg(windows)]
 use std::net::TcpStream;
-#[cfg(unix)]
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 use std::time::Instant;

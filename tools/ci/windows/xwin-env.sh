@@ -74,4 +74,33 @@ use_windows_sdk() {
   mkdir -p "$dir"
   zstd -dc --quiet "$archive" | tar -xf - -C "$dir"
   export XWIN_CACHE_DIR="$dir" XWIN_ARCH="$arch"
+  if [ "$arch" = aarch64 ]; then
+    windows_arm64_clang
+  fi
+}
+
+# ring compiles its Windows ARM64 sources with plain `clang` whatever cc-rs
+# is told, but with the target's CFLAGS, which cargo-xwin writes for clang-cl
+# (`/imsvc <dir>` for the CRT and SDK headers). A `clang` ahead on PATH turns
+# those into the GNU driver's `-isystem`, so ring sees the same headers.
+windows_arm64_clang() {
+  local wrappers real_clang
+  wrappers="${TMPDIR:-/tmp}/xwin-clang-aarch64"
+  mkdir -p "$wrappers"
+  real_clang="$(command -v clang)"
+  cat > "$wrappers/clang" <<SH
+#!/usr/bin/env bash
+args=()
+while [ "\$#" -gt 0 ]; do
+  case "\$1" in
+    /imsvc) args+=(-isystem "\$2"); shift 2 ;;
+    /imsvc*) args+=(-isystem "\${1#/imsvc}"); shift ;;
+    /EHsc) shift ;;
+    *) args+=("\$1"); shift ;;
+  esac
+done
+exec "$real_clang" "\${args[@]}"
+SH
+  chmod 0755 "$wrappers/clang"
+  export PATH="$wrappers:$PATH"
 }
