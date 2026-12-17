@@ -291,16 +291,24 @@ pub(crate) async fn workspace_of(
 
 /// This computer's certificate: its login's, else the one its person's root here signed for it.
 fn this_computer() -> Result<DeviceCert> {
-    if let Some(device) = login::home() {
+    let who = tilo_api::daemon::who::who().map_err(anyhow::Error::msg)?;
+    if let Some(device) = who.home {
         return Ok(device.cert);
     }
-    let person = crate::identity::held()?.ok_or_else(|| {
-        anyhow!("This computer is no device of yours yet: log it in with `tilo login`.")
-    })?;
-    tilo_device_identity::persist::read_device_cert(
-        &crate::identity::paths().device_cert_for_user(&person.public_key()),
-    )
-    .map_err(|error| anyhow!("this computer's certificate does not read: {error}"))
+    // A plain SSH login may see that setup finished without being admitted
+    // to the person's desktop. Another ticket cannot grant that access.
+    if let Some(user) = who.person
+        && let Some(person) = crate::identity::held()?
+        && person.public_key() == user
+    {
+        return Ok(person.cert);
+    }
+    if who.claimed {
+        bail!(
+            "This computer is already set up. Open Settings → Devices and access on the signed-in Tilo desktop."
+        );
+    }
+    bail!(login::NOT_LOGGED_IN)
 }
 
 /// The person's devices: the record of their own workspace, read through the record API of this
@@ -770,4 +778,32 @@ pub fn rollout(cmd: RolloutCmd) -> Result<ExitCode> {
     })?;
     println!("{}", serde_json::to_string(&answer)?);
     Ok(ExitCode::SUCCESS)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::{BufRead as _, BufReader, Write as _};
+
+    #[test]
+    fn a_paired_computer_does_not_ask_an_ssh_login_for_another_ticket() {
+        let mut env = tilo_test_env::ScopedEnv::new();
+        let profile = tempfile::tempdir().unwrap();
+        env.set("TILO_RUNTIME_PROFILE", profile.path());
+        let socket = tilo_api::daemon::this_computer().unwrap().native();
+        let listener = std::os::unix::net::UnixListener::bind(socket).unwrap();
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut line = String::new();
+            BufReader::new(&stream).read_line(&mut line).unwrap();
+            let request: Value = serde_json::from_str(&line).unwrap();
+            assert_eq!(request["native"], "account#who");
+            let answer = json!({"device": hex::encode([1u8; 32]), "claimed": true});
+            writeln!(stream, "{answer}").unwrap();
+        });
+        let error = this_computer().unwrap_err().to_string();
+        server.join().unwrap();
+        assert!(error.contains("Devices and access"), "{error}");
+        assert!(!error.contains("tilo login"), "{error}");
+    }
 }

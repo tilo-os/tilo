@@ -202,8 +202,10 @@ the login, restart Tilo and check the identity before requesting another code.
 
 If you paired a Tilo OS computer over SSH before its first sign-in and saw
 **Device added**, sign in at that computer's welcome screen. The command
-registered the device. Your desktop opens the workspace. Check a recent
-note or file there before retiring the old computer.
+registered the device. An SSH session can confirm setup without access to
+your device list. Open **Settings → Devices and access** on the signed-in
+desktop. Check a recent note there and make sure a new edit reaches the
+other computer before retiring it.
 
 For a **new identity on a headless host**, `tilo login --new-identity --ticket device`
 issues the first ticket while creating the identity. Keep its output out of
