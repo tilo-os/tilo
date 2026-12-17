@@ -238,9 +238,8 @@ server and the API server trust the local Caddy's CA through the fixed bundle pa
 Tilo's programs read, which bwrap (bubblewrap) puts in front of this machine's
 own for those processes alone. No process sees this session's D-Bus or runtime
 directory. TILO_SH_BUNDLE names a built bundle
-(build.sh's output, such as t's web-entry-bundle) instead of building one,
-built from this
-checkout's commit (TILO_SH_BUNDLE_ANY_COMMIT=1 serves one from another).
+(t's web-entry-bundle, including tilolang-web/) instead of building one,
+built from this checkout's commit (TILO_SH_BUNDLE_ANY_COMMIT=1 serves one from another).
 Already-built inputs, which a check hands the stack so its bring-up compiles
 and lays out nothing (see docs/testing-tilo-sh.md):
   TILO_SH_PROGRAMS  a directory of the programs the other services run
@@ -1962,10 +1961,11 @@ stop_tree() {
   kill "$1" 2>/dev/null || true
 }
 
-# Whether DIR holds a finished desktop bundle with the module the page starts
-# from.
+# Admission and the first workspace need both modules in the same bundle.
 bundle_whole() {
-  [[ -f $1/build.json && -s $1/pkg/tilo_browser_runtime.js && -s $1/pkg/tilo_browser_runtime_bg.wasm ]]
+  [[ -f $1/build.json && -s $1/pkg/tilo_browser_runtime.js && -s $1/pkg/tilo_browser_runtime_bg.wasm \
+    && -s $1/tilolang-web/tilolang_web.js && -s $1/tilolang-web/tilolang_web_bg.wasm \
+    && -s $1/tilolang-web/apps-index.json && -s $1/tilolang-web/startup.json ]]
 }
 
 # -- t's builds ---------------------------------------------------------------
@@ -2064,7 +2064,7 @@ lay_out_web() {
     return
   fi
   local bundle=${TILO_SH_BUNDLE:-$native/bundle}
-  bundle_whole "$bundle" || die "no whole desktop bundle at $bundle (build.json and pkg/tilo_browser_runtime{.js,_bg.wasm}); stack.sh restart web builds one"
+  bundle_whole "$bundle" || die "no whole desktop bundle at $bundle (needs build.json, pkg/ and tilolang-web/). Use the outputs of t test web-entry-bundle"
   # The page and the server speak one protocol only when they come from one
   # commit: a page built before a change to setup codes, served beside a server
   # built after it, showed codes the server never knew.

@@ -1,7 +1,7 @@
 // Exercise the shipped shell and its actual WebAssembly event bindings without
 // rebuilding the entry server or starting a workspace for a launcher edit.
 import assert from 'node:assert/strict';
-import {mkdtempSync, rmSync, symlinkSync, writeFileSync} from 'node:fs';
+import {cpSync, mkdtempSync, rmSync, symlinkSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join, resolve} from 'node:path';
 import {launch, serve} from '../../../../tools/web/chrome.mjs';
@@ -10,14 +10,18 @@ import {key, searcher, until} from './shell.mjs';
 const root = mkdtempSync(join(tmpdir(), 'tilo-launcher-'));
 let browser, server;
 try {
-  symlinkSync(resolve(process.argv[2]), join(root, 'tilolang-web'));
+  // Give this tab only its own version, as after a deploy. A request for
+  // the current site's unversioned engine or catalogue must not rescue it.
+  const version = join(root, 'v', 'previous');
+  cpSync('crates/core/tilo-browser-runtime/web', version, {recursive: true});
+  symlinkSync(resolve(process.argv[2]), join(version, 'tilolang-web'));
   writeFileSync(join(root, 'blank.html'), '<!doctype html><body></body>');
-  server = await serve(root, {also: ['crates/core/tilo-browser-runtime/web']});
+  server = await serve(root);
   browser = await launch();
   const tab = await browser.tab();
   await tab.navigate(server.url + '/blank.html');
   await tab.waitFor('location.pathname === "/blank.html" && !!document.body');
-  await tab.evaluate(`import('/shell/host.mjs').then(({mountWebShell}) => {
+  await tab.evaluate(`import('/v/previous/shell/host.mjs').then(({mountWebShell}) => {
     window.allowed = true;
     window.reads = 0;
     mountWebShell({peer: {

@@ -3487,7 +3487,8 @@ default = false
 name = "web-entry-bundle"
 egress = { to = ["code.tilo.so:443"], pinned = true }
 run = "bash tools/ci/publish/web-entry-bundle.sh bundle /target/publish/web-entry/bundle /target/publish/web-entry/wasm"
-needs = ["web-entry-wasm"]
+needs = ["web-entry-wasm", "tilolang-web-page"]
+env = { TILO_WEB_APPS = "/target/publish/tilolang-web" }
 requires = ["arch=x86_64"]
 outputs = ["/target/publish/web-entry/bundle/**"]
 git = true
@@ -3517,7 +3518,8 @@ on = ["dispatch"]
 name = "web-entry-dev-bundle"
 egress = { to = ["code.tilo.so:443"], pinned = true }
 run = "bash tools/ci/publish/web-entry-bundle.sh bundle /target/publish/web-entry-dev/bundle /target/publish/web-entry-dev/wasm check"
-needs = ["web-entry-dev-wasm"]
+needs = ["web-entry-dev-wasm", "tilolang-web-page"]
+env = { TILO_WEB_APPS = "/target/publish/tilolang-web" }
 requires = ["arch=x86_64"]
 outputs = ["/target/publish/web-entry-dev/bundle/**"]
 git = true
@@ -9563,8 +9565,8 @@ default = false
 
 [[check]]
 name = "image-web-entry-context"
-run = "bash tools/ci/publish/web-entry-context.sh /target/publish/web-entry/context /target/publish/web-entry/bundle /target/docs/site /target/publish/tilolang-web"
-needs = ["web-entry-bundle", "docs-site", "tilolang-web-page"]
+run = "bash tools/ci/publish/web-entry-context.sh /target/publish/web-entry/context /target/publish/web-entry/bundle /target/docs/site"
+needs = ["web-entry-bundle", "docs-site"]
 outputs = ["/target/publish/web-entry/context/**"]
 git = true
 requires = ["arch=x86_64"]
@@ -9576,8 +9578,8 @@ on = ["tag:v[0-9]*.[0-9]*.[0-9]*"]
 # dev channel.
 [[check]]
 name = "image-web-entry-dev-context"
-run = "bash tools/ci/publish/web-entry-context.sh /target/publish/web-entry-dev/context /target/publish/web-entry-dev/bundle /target/docs/site /target/publish/tilolang-web"
-needs = ["web-entry-dev-bundle", "docs-site", "tilolang-web-page"]
+run = "bash tools/ci/publish/web-entry-context.sh /target/publish/web-entry-dev/context /target/publish/web-entry-dev/bundle /target/docs/site"
+needs = ["web-entry-dev-bundle", "docs-site"]
 outputs = ["/target/publish/web-entry-dev/context/**"]
 git = true
 requires = ["arch=x86_64"]

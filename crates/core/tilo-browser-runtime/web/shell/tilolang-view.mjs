@@ -428,8 +428,9 @@ async function startupCatalogue(base, mod) {
 
 let enginePromise = null;
 
-/** Load and initialize the tilolang-web WASM engine and lightweight app index once. */
-export function loadTilolangEngine(baseUrl = '/tilolang-web') {
+// Stay with this shell's engine across deployments, including lazy app loads
+// from a tab that was open before the new version arrived.
+export function loadTilolangEngine(baseUrl = new URL('../tilolang-web/', import.meta.url).href) {
   if (enginePromise) return enginePromise;
   enginePromise = (async () => {
     const cleanBase = baseUrl.replace(/\/$/, '');

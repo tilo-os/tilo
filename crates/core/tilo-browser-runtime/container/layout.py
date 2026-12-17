@@ -126,6 +126,10 @@ files = build['files']
 version = hashlib.sha256(json.dumps(files, sort_keys=True).encode()).hexdigest()[:20]
 assets = site / 'v' / version
 shutil.copytree(bundle, assets)
+# Older tabs and absolute /fonts URLs still use the current catalogue.
+# Keep one copy for compression and carry the engine with its version.
+if (assets / 'tilolang-web').is_dir():
+    (site / 'tilolang-web').symlink_to(assets.relative_to(site) / 'tilolang-web')
 
 # Each page starts one module, names it by a path of its own, and preloads it
 # (so a page laid out without this step still starts at once). A bundle built

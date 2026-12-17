@@ -9,6 +9,8 @@
 #   locales/            the entry pages' arrival lines (web/arrival.mjs)
 #   build.json          revision, tools, profile and output hashes
 #
+# TILO_WEB_APPS names tilolang-web-page's output for a complete workspace
+# bundle. It is included in build.json so the engine and shell move together.
 # usage: build.sh OUTPUT_DIR [--profile release|assert|check|local|dev|quick] [--[no-]wasm-opt]
 #                 [--no-split] [--update]
 #                 [--wasm-only | --wasm-from WASM_DIR] [--wasm-steps auto|builder|local]
@@ -145,9 +147,6 @@ esac
 # same linked module (its .made-from), as a build on the builder does: the
 # caller ran that build itself (os/containers/tilo-sh/stack.sh) and hands its
 # output over.
-# The runtime bundle is the web entry's: the pages the site serves, and the
-# module that gets a browser into a workspace. The apps' own code is not in
-# it — the page asks the server for them.
 [[ $profile != local ]] || { echo "--profile $profile is for a bundle built from source" >&2; exit 2; }
 # Cargo writes a profile's output under the profile's own name, but dev's
 # under `debug`.
@@ -460,6 +459,21 @@ open(path, 'w').write(json.dumps(wasm, indent=2) + '\n')
 PY
   echo "wasm: $out ($profile $bundle)"
   exit 0
+fi
+if [[ -n ${TILO_WEB_APPS:-} ]]; then
+  for file in tilolang_web.js tilolang_web_bg.wasm apps-index.json startup.json apps/shell.json apps/assistant.json; do
+    [[ -s $TILO_WEB_APPS/$file ]] || { echo "missing $file in $TILO_WEB_APPS" >&2; exit 1; }
+  done
+  if [[ ! $TILO_WEB_APPS -ef $out/tilolang-web ]]; then
+    # Stage before replacing an earlier catalogue on --update. Files from
+    # removed apps must disappear from the bundle and its manifest.
+    next_apps=$(mktemp -d "$out/.apps.XXXXXX")
+    trap 'rm -rf "$next_apps"' EXIT
+    cp -a "$TILO_WEB_APPS/." "$next_apps/"
+    rm -rf "$out/tilolang-web"
+    mv "$next_apps" "$out/tilolang-web"
+    trap - EXIT
+  fi
 fi
 find "$crate/web" -maxdepth 1 -name '*.mjs' ! -name '*.test.mjs' -exec cp {} "$out/" \;
 cp "$crate/web/index.html" "$out/index.html"

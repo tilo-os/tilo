@@ -279,8 +279,14 @@ builds in `./target` as cargo would. A drop-in that also
 runs a program on its builder and brings files of its target dir back
 (`<command> --fetch PATH exec PROGRAM ARGS…`) builds them in one command there.
 
-`TILO_SH_BUNDLE` names a bundle built elsewhere (`build.sh OUT` or t's
-`web-entry-bundle` outputs) for the native stack to serve. `TILO_SH_PROGRAMS`,
+`TILO_SH_BUNDLE` points the native stack at an existing `web-entry-bundle`.
+The bundle includes the browser engine, shell, Assistant and app catalogue under
+`tilolang-web/`. They share a content version, so a tab opened before a deployment
+can still open apps from its own version. For a manual build, set `TILO_WEB_APPS`
+to the absolute path of the downloaded `tilolang-web-page` directory when running
+`crates/core/tilo-browser-runtime/scripts/build.sh OUT`.
+
+`TILO_SH_PROGRAMS`,
 `TILO_SH_LOUNGE`, `TILO_SH_APPS`, `TILO_SH_SITE`, `TILO_SH_CADDY` and
 `TILO_SH_CLI_DIR` name what a check built already, so the stack compiles and
 lays out nothing. `TILO_SH_APPS` is the app layer the Lounge's pages open

@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # The web entry's bundle (crates/core/tilo-browser-runtime, release), which the web entry's
 # image serves and the browser checks drive: the site's pages and modules, and the module that
-# gets a browser into a workspace. The apps are not in it — a page's app is the server's,
-# rendered as HTML.
+# gets a browser into a workspace. TILO_WEB_APPS supplies the browser engine,
+# startup packages and app catalogue from tilolang-web-page.
 # Built in two checks of their own: `web-entry-wasm` compiles the module, keyed by what that
 # compile reads and not by commit, so a change to the pages alone takes the last one;
 # `web-entry-bundle` assembles the pages around it for this commit (the bundle records it). The
