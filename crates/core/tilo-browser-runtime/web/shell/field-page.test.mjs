@@ -2885,6 +2885,77 @@ test('a channel toolbar keeps the workspace drawer and both sets of actions acro
   assert.deepEqual(result,['team',false,1,'true',['channel','team']]);
 });
 
+test('minimize reveals a clipped destination before landing and respects later manual scroll', async t => {
+  const tab = await fixture(t, `
+    export default function init() {}
+    export function web_open_app() { return JSON.stringify({ok:true, handle:1, body:'<div></div>'}); }
+    export function web_set_reading(_, key, body) { return JSON.stringify({ok:true, body}); }
+    export function web_close_app() {}
+  `);
+  await tab.evaluate(`(async () => {
+    const {mountTilolangApp} = await import('/shell/tilolang-view.mjs');
+    await new Promise(onReady => window.pane = mountTilolangApp({
+      container:document.body, appDir:'apps/tl/shell', appId:'so.tilo.shell', onReady,
+    }));
+  })()`);
+  for (const reduced of [false, true]) {
+    await tab.send('Emulation.setEmulatedMedia', {features:reduced ? [{name:'prefers-reduced-motion',value:'reduce'}] : []});
+    for (const orientation of ['ltr','rtl','vertical']) {
+      const result = await tab.evaluate(`(async () => {
+        const vertical = '${orientation}' === 'vertical';
+        const laneClass = vertical ? 'strip' : 'strip across';
+        const dir = '${orientation}' === 'rtl' ? 'rtl' : 'ltr';
+        const render = (state, keep) => {
+          const win = state === 'min' ? '<section inert data-flight-to="note" data-k="window" ' +
+            'style="position:absolute;left:70px;top:40px;width:260px;height:180px"></section>' : '';
+          const tiles = Array.from({length:8}, (_,i) =>
+            '<div class="w-magnify" style="flex:none;width:44px;height:44px" data-keep="' + i + '" ' +
+            (i === 6 ? 'data-landing="note"' : '') + '></div>').join('');
+          pane.setReading('frame', win + '<div class="w-chrome-body" data-k="dock" dir="' + dir + '">' +
+            '<div class="w-scroll ' + laneClass + '" data-keep="' + keep + '" style="display:flex;overflow:auto;' +
+            'scrollbar-width:none;flex-direction:' + (vertical?'column':'row') + ';width:180px;height:180px">' +
+            tiles + '</div></div><span>' + state + '</span>');
+        };
+        pane.setReading('frame', '<section data-k="front" data-flight-from="note" ' +
+          'style="position:absolute;left:40px;top:25px;width:340px;height:193px"></section>');
+        const original = pane.surface.querySelector('section').getBoundingClientRect();
+        render('min', '0');
+        const lane = pane.surface.querySelector('.strip');
+        const frame = pane.surface.querySelector('section');
+        const motion = frame.getAnimations()[0];
+        const rect = el => el.getBoundingClientRect();
+        if (motion) {
+          motion.pause();
+          motion.currentTime = 0;
+          const first = rect(frame);
+          if (['x','y','width','height'].some(key => Math.abs(original[key] - first[key]) > .01)) {
+            throw Error('Window jumped as its dock changed size');
+          }
+          motion.play();
+          await motion.finished;
+        }
+        const tile = rect(lane.querySelector('[data-landing]'));
+        const destination = rect(frame), bounds = rect(lane);
+        const visible = tile.left >= bounds.left && tile.right <= bounds.right &&
+          tile.top >= bounds.top && tile.bottom <= bounds.bottom;
+        const centered = !motion || (Math.abs(tile.x + tile.width/2 - destination.x - destination.width/2) < 1 &&
+          Math.abs(tile.y + tile.height/2 - destination.y - destination.height/2) < 1);
+        render('done', '0');
+        const manual = dir === 'rtl' ? -37 : 37;
+        lane.scrollTo(vertical ? 0 : manual, vertical ? manual : 0);
+        render('tick', '0');
+        const at = () => Math.abs(lane.scrollLeft) + lane.scrollTop;
+        const stayed = at() === 37;
+        render('activate', '7');
+        for (let i=0; i<60 && at()<170; i++) await new Promise(requestAnimationFrame);
+        return [!!motion, visible, centered, stayed, at() >= 170];
+      })()`);
+      assert.deepEqual(result, [!reduced,true,true,true,true], orientation);
+    }
+  }
+  await tab.evaluate('pane.dispose()');
+});
+
 test('minimize follows its dock tile, reverses in place and respects reduced motion', async t => {
   const tab = await fixture(t, `
     export default function init() {}

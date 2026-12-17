@@ -1733,6 +1733,37 @@ function canvasMotion(surface, send) {
   };
 }
 
+// A new restore button can be entirely outside a crowded dock. Move
+// only its strip and aim at the settled position, clear of the edge fade.
+// scrollIntoView would also move the desktop or the embedding page.
+function revealDockTile(tile, instant) {
+  if (!tile) return;
+  const rect = tile.getBoundingClientRect();
+  const lane = tile.closest('.w-chrome-body .w-scroll.strip');
+  if (!lane) return rect;
+  const across = lane.classList.contains('across');
+  const span = across ? lane.clientWidth : lane.clientHeight;
+  const range = (across ? lane.scrollWidth : lane.scrollHeight) - span;
+  if (!span || range <= 0) return rect;
+  const bounds = lane.getBoundingClientRect();
+  const scale = across ? bounds.width / lane.offsetWidth : bounds.height / lane.offsetHeight;
+  if (!scale) return rect;
+  const position = (across ? rect.left - bounds.left : rect.top - bounds.top) / scale;
+  const length = (across ? rect.width : rect.height) / scale;
+  const fade = Math.min(24, Math.max(0, (span - length) / 2));
+  const delta = position < fade ? position - fade : Math.max(0, position + length + fade - span);
+  const at = across ? lane.scrollLeft : lane.scrollTop;
+  const min = across && lane.matches(':dir(rtl)') ? -range : 0;
+  const to = Math.max(min, Math.min(min + range, at + delta));
+  const shift = to - at;
+  if (Math.abs(shift) < .5) return rect;
+  // Avoid a long tour of the launcher that outlasts the window flight.
+  lane.scrollTo({[across ? 'left' : 'top']:to,
+    behavior:instant || Math.abs(shift) > span ? 'instant' : 'smooth'});
+  return {x:rect.x - (across ? shift * scale : 0), y:rect.y - (across ? 0 : shift * scale),
+    width:rect.width, height:rect.height};
+}
+
 // Only measure at handoff. The compositor can then move the window without
 // running layout on each frame, even when its canvas is zoomed.
 function windowFlights(surface, send) {
@@ -1754,16 +1785,21 @@ function windowFlights(surface, send) {
       const restored = new Set([...next.querySelectorAll('[data-flight-from]')].map(el => el.dataset.flightFrom));
       for (const tile of tiles) {
         const id = tile.dataset.landing;
-        if (restored.has(id)) starts.set(id, {rect: tile.getBoundingClientRect(), opacity: 0});
+        if (restored.has(id)) starts.set(id, {rect: tile.getBoundingClientRect(), opacity: 0, tile:true});
       }
       for (const [frame, flight] of active) {
         if (flight.animation && restored.has(flight.to)) starts.set(flight.to, sample(frame));
       }
     }
-    if (arriving.size) {
-      const leaving = new Set([...next.querySelectorAll('[data-flight-to]')].map(el => el.dataset.flightTo));
-      for (const [frame, flight] of arriving) {
-        if (leaving.has(flight.from)) starts.set(flight.from, sample(frame));
+    // The compact shell replaces the front frame and can resize the
+    // workspace when the dock overflows. Preserve its actual first pose,
+    // including a restore reversed before it finished.
+    const leaving = next.querySelectorAll('[data-flight-to]');
+    if (leaving.length) {
+      const ids = new Set([...leaving].map(el => el.dataset.flightTo));
+      for (const frame of surface.querySelectorAll('[data-flight-from]')) {
+        const id = frame.dataset.flightFrom;
+        if (ids.has(id)) starts.set(id, sample(frame));
       }
     }
   }
@@ -1777,7 +1813,7 @@ function windowFlights(surface, send) {
     if (!box.width || !box.height || !rect.width || !rect.height) return;
     frame.setAttribute('data-restoring','');
     const animation = frame.animate([
-      {transform: pose(box, rect), opacity},
+      {transform: pose(box, rect, 1, !start.tile), opacity},
       {opacity: 1, offset: 0.32},
       {transform: 'none', opacity: 1},
     ], {duration: 270, easing: 'cubic-bezier(.2,.75,.22,1)'});
@@ -1788,11 +1824,14 @@ function windowFlights(surface, send) {
       frame.removeAttribute('data-restoring');
     };
   }
-  function pose(box, rect, fallbackScale = 1) {
+  function pose(box, rect, fallbackScale = 1, matchFrame = false) {
     const x = rect && box.width ? (rect.x + rect.width / 2 - box.x) / box.width * 100 - 50 : 0;
     const y = rect && box.height ? (rect.y + rect.height / 2 - box.y) / box.height * 100 - 50 : 0;
-    const scale = rect?.width && rect.height && box.width && box.height
-      ? Math.min(1, rect.width / box.width, rect.height / box.height) : fallbackScale;
+    let scale = fallbackScale;
+    if (rect?.width && rect.height && box.width && box.height) {
+      const sx = rect.width / box.width, sy = rect.height / box.height;
+      scale = matchFrame ? sx + ', ' + sy : Math.min(1, sx, sy);
+    }
     return 'translate(' + x + '%, ' + y + '%) scale(' + scale + ')';
   }
   function refresh() {
@@ -1824,19 +1863,20 @@ function windowFlights(surface, send) {
         if (active.get(frame) !== flight || !surface.contains(frame)) return;
         if (frame.hasAttribute('data-departed')) send({kind: 'fire', key, event: 'departed'});
       }
-      if (reduced.matches || doc.hidden || !frame.animate) {
+      const instant = reduced.matches || doc.hidden || !frame.animate;
+      const tile = revealDockTile(targets.get(to), instant);
+      if (instant) {
         // Keep this out of the current render. The acknowledgement can morph the tree.
         queueMicrotask(finish);
         continue;
       }
       const from = frame.getBoundingClientRect();
-      const tile = targets.get(to)?.getBoundingClientRect();
       const point = controlPoint?.split(',').map(Number);
       const root = point && !tile ? surface.getBoundingClientRect() : null;
       const landing = tile ?? (root && {x: root.x + point[0], y: root.y + point[1], width: 0, height: 0});
       const start = starts.get(to);
       flight.animation = frame.animate([
-        {transform: pose(from, start?.rect), opacity: start?.opacity ?? 1},
+        {transform: pose(from, start?.rect, 1, true), opacity: start?.opacity ?? 1},
         {opacity: Math.min(0.96, start?.opacity ?? 1), offset: 0.68},
         {transform: pose(from, landing, to ? 0.06 : 0.92), opacity: 0},
       ], {duration: to ? 270 : 160, easing: 'cubic-bezier(.32,0,.18,1)', fill: 'forwards'});
@@ -2259,7 +2299,24 @@ function dockMotion(surface) {
       if (hint.isConnected) hintFrame ??= win.requestAnimationFrame(showHint);
     }
   }
-  function refresh() {
+  // A live view can redraw for an unread count or a clock tick. Respect
+  // manual scrolling until a different item becomes the requested one.
+  const kept = new WeakMap();
+  function refresh(hasDeparture) {
+    const destinations = hasDeparture && new Set([...surface.querySelectorAll('[data-flight-to]')]
+      .map(frame => frame.dataset.flightTo));
+    for (const lane of surface.querySelectorAll('.w-chrome-body .w-scroll.strip[data-keep]')) {
+      const name = lane.dataset.keep;
+      const previous = kept.get(lane);
+      if (previous?.name === name && previous.tile.dataset.keep === name && lane.contains(previous.tile)) continue;
+      const tile = [...lane.querySelectorAll('.w-magnify[data-keep]')].find(item => item.dataset.keep === name);
+      if (!tile) { kept.delete(lane); continue; }
+      kept.set(lane, {name, tile});
+      // Minimize also activates the window underneath. Its shortcut must
+      // not pull the shelf away from the window that's landing there.
+      if (destinations && [...lane.querySelectorAll('[data-landing]')].some(el => destinations.has(el.dataset.landing))) continue;
+      revealDockTile(tile, reduced.matches || win.document.hidden);
+    }
     if (target && !surface.contains(target)) hideHint();
     if (target?.title) {
       restoreTitle = target.title;
@@ -2895,6 +2952,11 @@ export function mountTilolangApp({
   const surface = doc.createElement('div');
   let dock, runs, flights, canvases, drawings, edges, audio, tools;
   surface.style.cssText = 'flex:1;min-height:0;width:100%;height:100%;position:relative;display:flex;flex-direction:column;';
+
+  // The desktop scrolls its canvas, documents and docks independently.
+  // A shrinking window must never create or remove an outer scrollbar:
+  // that shifts the destination after the flight has measured it.
+  if (resolvedAppId === 'so.tilo.shell') surface.style.overflow = 'clip';
 
   function renderSkeleton() {
     host.textContent = '';
@@ -3873,6 +3935,7 @@ export function mountTilolangApp({
       ? firstDraft.getBoundingClientRect().top : null;
     lastRenderedHtml = html;
     const active = doc.activeElement;
+    if (!flights && (html.includes('data-flight-to') || html.includes('data-landing'))) flights = windowFlights(surface, sendWebCmd);
     if (wasEmpty && !isBrowser()) {
       surface.innerHTML = html;
       if (html.includes('w-block-editor')) prepareProse(surface);
@@ -3908,7 +3971,7 @@ export function mountTilolangApp({
     if (!tools && html.includes('w-toolbar') && surface.querySelector('.w-tool-page')) tools = documentTools(surface);
     tools?.refresh();
     if (!dock && html.includes('w-magnify')) dock = dockMotion(surface);
-    dock?.refresh();
+    dock?.refresh(html.includes('data-flight-to'));
     if (reorder) {
       runs ??= runGestures(surface,sendWebCmd,() => dock?.rest());
       runs.refresh();
@@ -3918,7 +3981,6 @@ export function mountTilolangApp({
     }
     if (!canvases && html.includes('w-map canvas')) canvases = canvasMotion(surface, sendWebCmd);
     canvases?.refresh();
-    if (!flights && (html.includes('data-flight-to') || html.includes('data-landing'))) flights = windowFlights(surface, sendWebCmd);
     flights?.refresh();
     if (!drawings && html.includes('w-drawing')) drawings = drawingGestures(surface, sendWebCmd);
     drawings?.refresh();

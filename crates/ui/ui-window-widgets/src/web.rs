@@ -156,6 +156,9 @@ impl WebRender for Magnify {
         }
         out.push('"');
         ctx.write_key_attr(out);
+        if let Some(name) = props.keep.as_deref().filter(|s| !s.is_empty()) {
+            let _ = write!(out, r#" data-keep="{}""#, escape(name));
+        }
         if props.active {
             out.push_str(" data-active");
         }

@@ -1125,6 +1125,15 @@ fn minimize_and_restore(width: u32, height: u32) {
         .0;
     assert!(!target.is_empty());
     assert!(body(&held).contains(&format!("data-landing=\"{target}\"")));
+    if width == 390 {
+        for part in ["w-scroll", "w-magnify"] {
+            assert!(
+                body(&held)
+                    .split('<')
+                    .any(|tag| { tag.contains(part) && tag.contains(r#"data-keep="restore""#) })
+            );
+        }
+    }
     let landed = fire(shell, &format!("{frame} data-ev=\"departed\""));
     assert!(!body(&landed).contains("data-departed"));
     let restore = body(&landed)

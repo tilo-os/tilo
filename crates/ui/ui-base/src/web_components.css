@@ -4053,6 +4053,12 @@ button.w-quote-lines:hover .w-quote-body { color: inherit; }
 .w-layer > [data-at="trailing"], .w-layer > :nth-child(2):not([data-at]) { top: 12px; right: 12px; }
 .w-layer > :last-child:not(:first-child):not([data-at]) { bottom: 8px; left: 12px; right: 12px; display: flex; justify-content: space-between; align-items: center; }
 
+/* The outgoing compact window overlays the next one. Its content still
+   fills the same frame while the dock takes its new size. */
+.w-layer > .w-window-frame[data-flight-to]:not(:first-child):not([data-at]) {
+  inset: 0; height: 100%; width: 100%; align-items: stretch; justify-content: start;
+}
+
 /* A layer may start with invisible drop lanes. The workspace behind the
    inspector still owns the full surface, including while moving a handle. */
 .w-layer:has(> [data-at] > .w-col > [data-guide-for]) {

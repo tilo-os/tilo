@@ -334,6 +334,9 @@ impl WebRender for Scrollable {
         }
         let _ = write!(out, "<div class=\"{cls}\"");
         ctx.write_key_attr(out);
+        if let Some(name) = props.keep.as_deref().filter(|s| !s.is_empty()) {
+            let _ = write!(out, r#" data-keep="{}""#, escape(name));
+        }
         if let Some(l) = props.label.as_deref() {
             let _ = write!(out, " aria-label=\"{}\"", escape(l));
         }
