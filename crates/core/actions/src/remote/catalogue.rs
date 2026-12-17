@@ -298,8 +298,8 @@ pub struct Offered {
     /// The resource's semantic identity, as each of its actions carries it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub semantic_identity: Option<crate::ResourceSemanticIdentity>,
-    /// Its actions whole that no row before it on the page described for a
-    /// resource of its kind: the rows of that kind after it name them by id.
+    /// The descriptions introduced or changed here. Later resources of the
+    /// same kind can refer to these actions by id until they change again.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub described: Vec<ActionDescriptor>,
 }
@@ -387,13 +387,13 @@ pub fn truncate_bytes(rows: &mut Vec<CatalogueRow>, budget: usize) -> bool {
 }
 
 /// `rows` with each resource's consecutive action rows sent as one row
-/// ([`CatalogueRow::offered`]): an action is described whole the first time a
-/// resource of its kind offers it on the page, and by its id after that. A row
+/// ([`CatalogueRow::offered`]): an action is described whole when first offered
+/// or when its description changes, and otherwise by id. A row
 /// naming no action is kept as it is. [`expand`] undoes it.
 #[must_use]
 pub fn compact(rows: Vec<CatalogueRow>) -> Vec<CatalogueRow> {
-    let mut described: std::collections::HashSet<(String, String, String)> =
-        std::collections::HashSet::new();
+    let mut described: std::collections::HashMap<(String, String, String), ActionDescriptor> =
+        std::collections::HashMap::new();
     let mut out: Vec<CatalogueRow> = Vec::new();
     for mut row in rows {
         let Some(action) = row.action.take() else {
@@ -402,7 +402,22 @@ pub fn compact(rows: Vec<CatalogueRow>) -> Vec<CatalogueRow> {
         };
         let first = (action.resource_kind.clone(), action.address.action.clone());
         let named = (row.provider.clone(), first.0, first.1);
-        let fresh = described.insert(named);
+        // Workspace children share a kind and verbs like "add" but take different
+        // arguments. Reuse only what the reader would reconstruct on this resource.
+        let fresh = match described.get_mut(&named) {
+            Some(previous) => {
+                previous.address.clone_from(&action.address);
+                previous.resource_label.clone_from(&action.resource_label);
+                previous
+                    .semantic_identity
+                    .clone_from(&action.semantic_identity);
+                *previous != action
+            }
+            None => true,
+        };
+        if fresh {
+            described.insert(named, action.clone());
+        }
         if let Some(last) = out.last_mut()
             && let Some(offered) = last.offered.as_mut()
             && last.resource.id == row.resource.id
@@ -428,7 +443,7 @@ pub fn compact(rows: Vec<CatalogueRow>) -> Vec<CatalogueRow> {
 }
 
 /// The rows [`compact`] sent as one, a row per action again, each action
-/// described as the page first described it for a resource of its kind and
+/// described as the page most recently described it for a resource of its kind and
 /// placed on this one. A row whose action the page never described is kept
 /// as one row with no action, so nothing it lists is lost.
 #[must_use]
@@ -934,6 +949,22 @@ mod tests {
             visibility: None,
             surface: None,
         }
+    }
+
+    #[test]
+    fn a_shared_verb_keeps_each_resources_parameters_and_label() {
+        let first = row("a", Some("add"), "");
+        let mut second = row("b", Some("add"), "");
+        second
+            .action
+            .as_mut()
+            .unwrap()
+            .params
+            .push(crate::remote::item_param("password", "A vault item"));
+        let mut third = row("c", Some("add"), "");
+        third.action.as_mut().unwrap().action_label = "Add a mail account".into();
+        let rows = vec![first.clone(), second, first.clone(), third, first];
+        assert_eq!(expand(compact(rows.clone())), rows);
     }
 
     /// A page bounded in resources ends after the last row of the last one
