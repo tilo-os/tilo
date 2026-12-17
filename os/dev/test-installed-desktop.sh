@@ -11,7 +11,7 @@
 # Usage: os/dev/test-installed-desktop.sh DISK_QCOW2 [--out DIR] [--display gl|2d]
 #                                         [--base-digest sha256:...] [--admin-only|--notes-only]
 # --admin-only stops after first use and the device admin actions.
-# --notes-only also creates a note and verifies its text and save state.
+# --notes-only also creates a note and checks saving, nesting and pasting an image.
 #
 # DISK_QCOW2 is never booted or modified. --base-digest is the OS image the dev
 # image was built on, which the device's status step must report. The live system update is
@@ -337,6 +337,25 @@ create_and_save_note() {
   "$vm" type "$typed_sentence"
   "$vm" test installed-atspi-apps.sh "typed '$typed_sentence' --state /tmp/notes-typing --status Saved"
 }
+edit_notes() {
+  at "nesting the second paragraph in Notes"
+  # Tab in a note nests the line under the one above instead of moving focus.
+  "$vm" test installed-atspi-apps.sh 'type-into Notes "New note" --field "Block text" --state /tmp/notes-nesting'
+  "$vm" type one
+  "$vm" keys ret
+  "$vm" type two
+  "$vm" keys tab
+  "$vm" test installed-atspi-apps.sh 'described "two" "Level 2" --state /tmp/notes-nesting'
+
+  at "pasting an image into Notes"
+  # A screenshot copied elsewhere pastes into a note as an image with Ctrl+V,
+  # kept by the document media service.
+  "$vm" test installed-atspi-apps.sh 'type-into Notes "New note" --field "Block text" --state /tmp/notes-image'
+  "$vm" test native-atspi-smoke.sh copy-image
+  "$vm" keys ctrl-v
+  "$vm" test installed-atspi-apps.sh 'present Notes "Picture" --state /tmp/notes-image'
+}
+
 if [[ -n $focus ]]; then
   # A cancelled password prompt must leave the next confirmation usable.
   if [[ $focus == --notes-only ]]; then
@@ -345,6 +364,7 @@ if [[ -n $focus ]]; then
   admin_actions
   if [[ $focus == --notes-only ]]; then
     create_and_save_note
+    edit_notes
   fi
   note "the installed desktop check passed ($focus)"
   exit 0
@@ -476,25 +496,9 @@ at "the session's context"
 admin_actions
 
 create_and_save_note
+edit_notes
 
-# Tab in a note nests the line under the one above instead of moving focus.
-"$vm" test installed-atspi-apps.sh 'type-into Notes "New note" --field "Block text" --state /tmp/notes-nesting'
-"$vm" type one
-"$vm" keys ret
-"$vm" type two
-"$vm" keys tab
-"$vm" test installed-atspi-apps.sh 'described "Paragraph block 2" "Level 2" --state /tmp/notes-nesting'
-
-# A screenshot copied elsewhere pastes into a note as an image with Ctrl+V,
-# kept by the document media service.
-"$vm" test installed-atspi-apps.sh 'type-into Notes "New note" --field "Block text" --state /tmp/notes-image'
-"$vm" test native-atspi-smoke.sh copy-image
-# The copy reaches Notes as a selection event; give it a moment to read the
-# image before pasting.
-sleep 2
-"$vm" keys ctrl-v
-"$vm" test installed-atspi-apps.sh 'present Notes "Pasted image" --state /tmp/notes-image'
-
+at "reopening a long note and its history"
 # A note typed for minutes keeps thousands of changes in its history. It still
 # reopens and opens its History within budget: the reopened launch's
 # APP-STARTUP line and History's HISTORY-OPEN line are judged below.

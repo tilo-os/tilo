@@ -1234,7 +1234,7 @@ def prepare_typing(
             break
         except CheckError:
             if time.monotonic() >= deadline:
-                close_app(pid)
+                close_window(client, pid)
                 raise
             time.sleep(POLL_SECONDS * 4)
     # An existing note can already expose a block behind the prompt. Do
@@ -1243,7 +1243,7 @@ def prepare_typing(
         try:
             confirm_shell_action(shell_client(address), client, create)
         except CheckError:
-            close_app(pid)
+            close_window(client, pid)
             raise
     deadline = time.monotonic() + START_TIMEOUT_SECONDS
     document = None
@@ -1261,7 +1261,7 @@ def prepare_typing(
             seen.append(f"role {client.role(path)} {name.strip()}")
         else:
             if time.monotonic() >= deadline:
-                close_app(pid)
+                close_window(client, pid)
                 # What the app shows instead says why: the empty state still
                 # up means the action created nothing.
                 raise CheckError(
@@ -1278,7 +1278,7 @@ def prepare_typing(
         if word and int(word.group(1)) & FOCUSED_STATE_BIT:
             break
         if time.monotonic() >= deadline:
-            close_app(pid)
+            close_window(client, pid)
             raise CheckError(f"{app_name}: the document never took keyboard focus")
         time.sleep(POLL_SECONDS)
     state.write_text(f"{bus_name} {pid}\n")
@@ -1299,19 +1299,26 @@ def check_present(address: str, state: Path, app_name: str, name: str) -> None:
     try:
         while time.monotonic() < deadline:
             try:
-                if client.named(client.tree(TYPING_TREE_NODE_LIMIT), name):
+                pictures = client.named(client.tree(TYPING_TREE_NODE_LIMIT), name)
+                if any(
+                    re.fullmatch(
+                        r"tilo-blob://[0-9a-f]{64}",
+                        property_text(client.property(path, "Description")) or "",
+                    )
+                    for path in pictures
+                ):
                     break
             except CheckError:
                 pass
             time.sleep(POLL_SECONDS * 4)
         else:
-            raise CheckError(f"the document never showed a node named {name!r}")
+            raise CheckError(f"the document never showed {name!r} with a stored picture address")
         log = app_log(app_name)
         if MEDIA_UNREACHABLE in log:
             raise CheckError(f"the app could not reach the document media service: {log}")
         print(f"the document shows {name!r}, kept by the document media service")
     finally:
-        close_app(pid)
+        close_window(client, pid)
         state.unlink(missing_ok=True)
 
 
@@ -1353,7 +1360,7 @@ def check_typed(
         seen = sorted({text[:200] for text in texts.values() if text})
         raise CheckError(f"typed {expected[:200]!r}, but the document's text nodes hold {seen!r}")
     finally:
-        close_app(pid)
+        close_window(client, pid)
         state.unlink(missing_ok=True)
 
 
@@ -1415,7 +1422,7 @@ def reopen_history(address: str, app_name: str, package: str, expect_text: str) 
             start, f"[app {package} stderr] HISTORY-OPEN ", f"{app_name} History",
             START_TIMEOUT_SECONDS))
     finally:
-        close_app(pid)
+        close_window(client, pid)
 
 
 SAVE_STATES = ("Saved", "Saving…", "Save failed", "Not saved")
@@ -1470,7 +1477,7 @@ def check_described(address: str, state: Path, name: str, expected: str) -> None
             time.sleep(POLL_SECONDS * 4)
         raise CheckError(f"no node named {name!r} reads {expected!r}; saw {sorted(seen)}")
     finally:
-        close_app(pid)
+        close_window(client, pid)
         state.unlink(missing_ok=True)
 
 
@@ -1704,7 +1711,7 @@ def main() -> int:
     described.add_argument("--state", type=Path, required=True)
     present = sub.add_parser(
         "present",
-        help="check APP_NAME's document `type-into` opened shows a node named NAME, its media service reached",
+        help="check APP_NAME's document `type-into` opened shows NAME with a stored picture address",
     )
     present.add_argument("app_name")
     present.add_argument("name")

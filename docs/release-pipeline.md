@@ -430,7 +430,9 @@ sign-in, first use and device admin actions. To check the first edit, run
 `t test os-acceptance-lean-aarch64 --input tracks=notes`. It cancels a password
 prompt, runs the admin actions, creates a note, checks the app host’s account and
 types through the VM keyboard. It reads back the sentence and checks that
-Notes reports it saved. Run either focused track alone. The full desktop
+Notes reports it saved. It then opens fresh notes to check that Tab nests
+a paragraph and that pasting a PNG from another app creates an image with
+a stored content address. Run either focused track alone. The full desktop
 track includes both and also exercises the other installed apps.
 The same checks run on x86 with `os-acceptance-lean-x86_64`. Each run
 boots fresh overlays. The underlying disk can be reused across commits
