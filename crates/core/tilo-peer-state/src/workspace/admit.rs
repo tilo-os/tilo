@@ -327,7 +327,7 @@ pub fn admit_workspace_changes(
             // ([`super::membership`]), and a governance change is the row its
             // operation names, judged by its author's role. The owner's
             // devices write theirs the same way.
-            let grown = crate::members::growth(input.before, &candidate)
+            let grown = crate::members::growth(input.before, &candidate, input.workspace)
                 .map_err(WorkspaceRefusal::Membership)?;
             // Read where the batch wrote, never every row: a record's checkpoint costs what it
             // wrote however many records the workspace covers.
@@ -391,7 +391,7 @@ pub fn admit_workspace_changes(
             // it changes, each its author's to make, as in a batch.
             let maker = super::compaction::compacted_by(&candidate, input.workspace, input.owner)
                 .map_err(WorkspaceRefusal::Compaction)?;
-            crate::members::growth(input.before, &candidate)
+            crate::members::growth(input.before, &candidate, input.workspace)
                 .map_err(WorkspaceRefusal::Membership)?;
             if maker != *input.owner
                 && let Some(before) = input.before
@@ -444,7 +444,8 @@ fn first_member_list(
     // and nowhere else: whoever carried it cannot hand this replica a history of its own making.
     super::compaction::verified_start(&candidate, input.workspace)
         .map_err(WorkspaceRefusal::Compaction)?;
-    crate::members::growth(None, &candidate).map_err(WorkspaceRefusal::Membership)?;
+    crate::members::growth(None, &candidate, input.workspace)
+        .map_err(WorkspaceRefusal::Membership)?;
     let policy = super::policy_of(&candidate, input.workspace);
     if policy.owner().is_none() {
         return Err(WorkspaceRefusal::RulesMissing.into());
@@ -453,7 +454,7 @@ fn first_member_list(
     // operation it signed on top of this history's founding, or that founding itself, only it
     // signs, and only on the history it holds.
     let founder = super::governance_of(Some(&candidate)).owner;
-    let ops = crate::members::ops(&candidate);
+    let ops = crate::members::ops(&candidate, input.workspace);
     let signed_on_founding = |device: &[u8; 32]| {
         let mut next: Vec<_> = ops
             .values()
@@ -574,10 +575,10 @@ fn enrolling_writes(
             checkpoints_only: None,
         });
     }
-    let author = own_operations((before, &candidate), &touched, sender)?;
+    let author = own_operations((before, &candidate), &touched, (sender, input.workspace))?;
     only_own_rows((before, &candidate), &touched, sender, &author)?;
-    let grown =
-        crate::members::growth(Some(before), &candidate).map_err(WorkspaceRefusal::Membership)?;
+    let grown = crate::members::growth(Some(before), &candidate, input.workspace)
+        .map_err(WorkspaceRefusal::Membership)?;
     if grown == 0 {
         return Err(WorkspaceRefusal::WriteForbidden.into());
     }
@@ -603,7 +604,7 @@ fn enrolling_writes(
 fn own_operations(
     (before, candidate): (&AutoCommit, &AutoCommit),
     touched: &std::collections::BTreeMap<String, super::rows::Wrote>,
-    sender: [u8; 32],
+    (sender, workspace): ([u8; 32], &str),
 ) -> Result<tilo_user_identity::DeviceCert, AdmissionFailure> {
     let added: Vec<_> = touched
         .keys()
@@ -613,7 +614,7 @@ fn own_operations(
         .filter_map(|bytes| {
             tilo_failure::ignored!(
                 "an operation that does not prove its author changes nothing",
-                crate::members::SignedMembershipOp::verified_stored(&bytes).ok()
+                crate::members::SignedMembershipOp::verified_stored(&bytes, workspace).ok()
             )
             .map(|(_, op)| op)
         })

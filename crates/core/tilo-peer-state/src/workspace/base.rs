@@ -129,6 +129,10 @@ fn kept(doc: &AutoCommit) -> Vec<KeptChange> {
 /// rebase changes none of them.
 #[must_use]
 pub fn named_changes(doc: &AutoCommit) -> Vec<KeptChange> {
+    let workspace = match doc.get(ROOT, "workspace") {
+        Ok(Some((value, _))) => value.into_string().unwrap_or_default(),
+        _ => String::new(),
+    };
     let mut named = kept(doc);
     let mut seen: std::collections::HashSet<ChangeHash> =
         named.iter().map(|kept| kept.change).collect();
@@ -139,7 +143,7 @@ pub fn named_changes(doc: &AutoCommit) -> Vec<KeptChange> {
         .flat_map(|kept| kept.ops.iter().copied())
         .collect();
     for change in doc.clone().get_changes(&[]) {
-        let ops: Vec<crate::members::OpId> = ops_written(&change)
+        let ops: Vec<crate::members::OpId> = ops_written(&change, &workspace)
             .into_iter()
             .filter(|id| written.insert(*id))
             .collect();
@@ -159,10 +163,6 @@ pub fn named_changes(doc: &AutoCommit) -> Vec<KeptChange> {
             });
         }
     }
-    let workspace = match doc.get(ROOT, "workspace") {
-        Ok(Some((value, _))) => value.into_string().unwrap_or_default(),
-        _ => String::new(),
-    };
     let applied = crate::members::subjects(doc, &workspace);
     for kept in &mut named {
         let verb = collab_types::Stamp::of_message(&kept.message)
@@ -178,9 +178,9 @@ pub fn named_changes(doc: &AutoCommit) -> Vec<KeptChange> {
 }
 
 /// The membership operations `change` writes, by id: each a signed operation put under its
-/// own key at the document's root. A value there that is no operation proving its author is
-/// none.
-fn ops_written(change: &automerge::Change) -> Vec<crate::members::OpId> {
+/// own key at the document's root. A value there that is no operation proving its author in
+/// `workspace` is none.
+fn ops_written(change: &automerge::Change, workspace: &str) -> Vec<crate::members::OpId> {
     change
         .decode()
         .operations
@@ -192,7 +192,7 @@ fn ops_written(change: &automerge::Change) -> Vec<crate::members::OpId> {
         })
         .filter_map(|op| match op.action {
             automerge::legacy::OpType::Put(ScalarValue::Bytes(bytes)) => {
-                crate::members::SignedMembershipOp::verified_stored(&bytes)
+                crate::members::SignedMembershipOp::verified_stored(&bytes, workspace)
                     .ok()
                     .map(|(id, _)| id)
             }

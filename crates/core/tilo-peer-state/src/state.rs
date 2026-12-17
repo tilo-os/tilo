@@ -720,3 +720,6 @@ mod sealed_compaction_tests;
 #[cfg(test)]
 #[path = "state/superseded_checkpoint_tests.rs"]
 mod superseded_checkpoint_tests;
+#[cfg(test)]
+#[path = "state/workspace_bound_ops_tests.rs"]
+mod workspace_bound_ops_tests;

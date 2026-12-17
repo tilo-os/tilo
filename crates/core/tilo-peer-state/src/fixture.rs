@@ -400,8 +400,10 @@ pub fn written_apart(
     let mut doc = peer.admitted_workspace().unwrap().clone();
     doc.put(ROOT, "name", name).unwrap();
     doc.commit();
-    let parents = crate::members::heads(&crate::members::ops(&doc));
+    let workspace = peer.workspace_id().to_owned();
+    let parents = crate::members::heads(&crate::members::ops(&doc, &workspace));
     let signed = SignedMembershipOp::signed_writing(
+        &workspace,
         &writer.1,
         &writer.0,
         (parents, at_ns),

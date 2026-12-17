@@ -667,7 +667,7 @@ impl CachedDocument {
         if self.workspace_policy(workspace).is_member(person) {
             return None;
         }
-        crate::members::replay::ops(self.doc.get())
+        crate::members::replay::ops(self.doc.get(), workspace)
             .into_values()
             .filter(|op| removes(op, person))
             .max_by_key(|op| op.at_ns)
@@ -684,12 +684,12 @@ impl CachedDocument {
         operation: &[u8],
         person: &str,
     ) -> Result<(), String> {
-        let op = crate::members::SignedMembershipOp::verified(operation)?;
+        let op = crate::members::SignedMembershipOp::verified(operation, workspace)?;
         if !removes(&op, person) {
             return Err("the operation does not remove this person".into());
         }
         let doc = self.doc.get();
-        if crate::members::replay::ops(doc).contains_key(&op.id()?) {
+        if crate::members::replay::ops(doc, workspace).contains_key(&op.id()?) {
             return if self.workspace_policy(workspace).is_member(person) {
                 Err("the removal did not take: they are still a member here".into())
             } else {

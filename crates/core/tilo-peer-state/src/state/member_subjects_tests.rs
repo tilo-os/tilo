@@ -70,7 +70,11 @@ fn a_member_change_is_about_the_person_its_signed_operation_names_and_no_one_els
     let (key, bytes) = crate::members::replay::raw(&doc)
         .into_iter()
         .find(|(_, bytes)| {
-            crate::members::SignedMembershipOp::verified(bytes).is_ok_and(|op| {
+            crate::members::SignedMembershipOp::verified(
+                bytes,
+                &crate::members::op::tests_support::workspace_of(&doc),
+            )
+            .is_ok_and(|op| {
                 matches!(&op.command, crate::members::MembershipOpCommand::Project { changes }
                     if changes.iter().any(|change| matches!(change,
                         tilo_action_policy::Change::Ban { person } if *person == ada)))

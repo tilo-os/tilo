@@ -125,7 +125,8 @@ impl StatePeer {
     #[must_use]
     pub fn holds_unsigned_member_writes(&self) -> bool {
         self.core.workspace_doc.as_deref().is_some_and(|doc| {
-            workspace::membership::holds_unsigned(&mut automerge::AutoCommit::clone(doc))
+            let mut doc = automerge::AutoCommit::clone(doc);
+            workspace::membership::holds_unsigned(&mut doc, &self.core.workspace)
         })
     }
 

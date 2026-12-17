@@ -473,9 +473,10 @@ tilo_test_env::scenario! {
             // With the operation naming what it changes, as the owner's
             // devices write governance.
             let op = crate::members::SignedMembershipOp::signed(
+                &story.owner_copy.core.workspace,
                 &certificate_of(&story.owner_copy, &story.a),
                 &story.a,
-                crate::members::heads(&crate::members::ops(&doc)),
+                crate::members::heads(&crate::members::op::tests_support::held_ops(&doc)),
                 tilo_clock::unix_now_ns(),
                 crate::members::MembershipOpCommand::Governance {
                     rows: vec![crate::workspace::GovernanceRow::Removals],

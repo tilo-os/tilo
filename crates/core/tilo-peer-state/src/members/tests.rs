@@ -51,6 +51,7 @@ fn op(
     changes: Vec<Change>,
 ) -> SignedMembershipOp {
     SignedMembershipOp::signed(
+        WORKSPACE,
         &by.1,
         &by.0,
         parents,
@@ -143,7 +144,7 @@ tilo_test_env::scenario! {
         }
         assert_eq!(reached.role_of(&person(&ada.1)), Some(Role::Editor));
         assert_eq!(reached.role_of(&person(&cy.1)), Some(Role::Viewer));
-        assert_eq!(heads(&ops(&holding(&doc, &all))), {
+        assert_eq!(heads(&ops(&holding(&doc, &all), WORKSPACE)), {
             let mut heads = vec![id(&remove), id(&add)];
             heads.sort();
             heads
@@ -252,12 +253,12 @@ tilo_test_env::scenario! {
             2,
             vec![adding(&device(5).1, Role::Viewer)],
         );
-        assert_eq!(growth(Some(&before), &holding(&before, &[&second])), Ok(1));
+        assert_eq!(growth(Some(&before), &holding(&before, &[&second]), WORKSPACE), Ok(1));
         let mut removed = before.clone();
         removed
             .delete(ROOT, op::op_key(id(&first)).as_str())
             .unwrap();
-        assert!(growth(Some(&before), &removed).is_err());
+        assert!(growth(Some(&before), &removed, WORKSPACE).is_err());
         let mut forged = before.clone();
         let mut bytes = second.to_bytes().unwrap();
         let last = bytes.len() - 1;
@@ -269,7 +270,7 @@ tilo_test_env::scenario! {
                 automerge::ScalarValue::Bytes(bytes),
             )
             .unwrap();
-        assert!(growth(Some(&before), &forged).is_err());
+        assert!(growth(Some(&before), &forged, WORKSPACE).is_err());
     }
 
     phase an_operation_on_every_head_is_carried_onto_the_remembered_membership;

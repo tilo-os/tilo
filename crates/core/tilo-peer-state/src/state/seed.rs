@@ -25,7 +25,7 @@ pub fn workspace_seed(
     name: &str,
     now: SystemTime,
 ) -> Result<SeedState, String> {
-    uuid::Uuid::parse_str(workspace).map_err(err)?;
+    let workspace = &uuid::Uuid::parse_str(workspace).map_err(err)?.to_string();
     let mut doc = AutoCommit::new().with_actor(automerge::ActorId::from(
         authority.device_public_key.to_vec(),
     ));
@@ -40,7 +40,7 @@ pub fn workspace_seed(
         roster,
     )?;
     doc.put(ROOT, "desktop_counter_v1", 1_u64).map_err(err)?;
-    founded_by(&mut doc, (authority, key), super::now_ns(now))?;
+    founded_by(&mut doc, workspace, (authority, key), super::now_ns(now))?;
     super::commit_governance(&mut doc, super::now_secs(now), None);
     Ok(SeedState {
         workspace_changes: changes_of(&mut doc),
@@ -78,7 +78,7 @@ pub fn seed_workspace_at(
     roster: &[DeviceCert],
     unix_secs: i64,
 ) -> Result<Vec<Vec<u8>>, String> {
-    uuid::Uuid::parse_str(workspace).map_err(err)?;
+    let workspace = &uuid::Uuid::parse_str(workspace).map_err(err)?.to_string();
     let mut doc = AutoCommit::new().with_actor(automerge::ActorId::from(
         authority.device_public_key.to_vec(),
     ));
@@ -93,7 +93,7 @@ pub fn seed_workspace_at(
     let at_ns = u64::try_from(unix_secs)
         .unwrap_or_default()
         .saturating_mul(1_000_000_000);
-    founded_by(&mut doc, (authority, key), at_ns)?;
+    founded_by(&mut doc, workspace, (authority, key), at_ns)?;
     super::commit_governance(&mut doc, unix_secs, None);
     Ok(changes_of(&mut doc))
 }
@@ -104,11 +104,13 @@ pub fn seed_workspace_at(
 /// signed ([`crate::workspace::compaction::verified_start`]).
 fn founded_by(
     doc: &mut AutoCommit,
+    workspace: &str,
     (authority, key): (&DeviceCert, &dyn DeviceSigner),
     at_ns: u64,
 ) -> Result<(), String> {
     use crate::members::{MembershipOpCommand, SignedMembershipOp};
     let op = SignedMembershipOp::signed_writing(
+        workspace,
         authority,
         key,
         (Vec::new(), at_ns),

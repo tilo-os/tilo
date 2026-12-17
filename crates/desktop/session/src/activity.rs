@@ -32,8 +32,9 @@ use tilo_session_core::desktop::state::HistorySource;
 use crate::activity_provider::ActivityWire;
 
 /// The workspace engine's reading of the signed values a workspace's governance keeps, for its
-/// history: what each membership operation did, and what each device row names its device.
-pub struct GovernanceValues;
+/// history: what each membership operation did, and what each device row names its device. It
+/// reads the governance of the workspace it holds the id of: an operation counts only there.
+pub struct GovernanceValues(pub WorkspaceId);
 
 impl tilo_session_core::desktop::activity::GovernanceReader for GovernanceValues {
     fn membership(
@@ -42,7 +43,7 @@ impl tilo_session_core::desktop::activity::GovernanceReader for GovernanceValues
     ) -> Option<tilo_session_core::desktop::activity::MembershipWrite> {
         use tilo_peer_state::members::{MembershipOpCommand, SignedMembershipOp};
         use tilo_session_core::desktop::activity::MembershipWrite;
-        let (_, op) = SignedMembershipOp::verified_stored(op).ok()?;
+        let (_, op) = SignedMembershipOp::verified_stored(op, &self.0.to_string()).ok()?;
         Some(match &op.command {
             MembershipOpCommand::Project { changes } => MembershipWrite::Changes(changes.clone()),
             // A person admitted by an invitation they redeemed, or by the workspace's open entry.
@@ -1608,7 +1609,7 @@ mod tests {
             Some(
                 ActivitySnapshot::of_layout(tree.clone(), workspace_id, kept.layout)
                     .governing(kept.governance)
-                    .reading_governance(Rc::new(GovernanceValues)),
+                    .reading_governance(Rc::new(GovernanceValues(workspace_id))),
             )
         }
 

@@ -84,11 +84,9 @@ impl PeerGovernance<'_> {
     /// one more.
     #[must_use]
     pub fn generation(self) -> u64 {
-        self.peer
-            .core
-            .workspace_doc
-            .as_deref()
-            .map_or(0, |doc| crate::members::ops(doc).len() as u64)
+        self.peer.core.workspace_doc.as_deref().map_or(0, |doc| {
+            crate::members::ops(doc, &self.peer.core.workspace).len() as u64
+        })
     }
     /// When the workspace was made, ms since the epoch: the time of the
     /// earliest change its governance holds, its founder's seed. A later
@@ -261,7 +259,8 @@ impl PeerGovernance<'_> {
     pub fn removal_verifies(self, operation: &[u8], person: &[u8; 32]) -> Result<(), String> {
         // A revoked device's removal is refused whenever it says it was made: a device that was
         // stolen signs whatever time it likes.
-        let op = crate::members::SignedMembershipOp::verified(operation)?;
+        let workspace = &self.peer.core.workspace;
+        let op = crate::members::SignedMembershipOp::verified(operation, workspace)?;
         if self.signer_revoked(&op.author) {
             return Err("its author's device was revoked".into());
         }
@@ -275,7 +274,7 @@ impl PeerGovernance<'_> {
             .workspace_doc
             .as_ref()
             .ok_or("workspace governance missing")?
-            .removal_verifies(&self.peer.core.workspace, operation, &hex::encode(person))
+            .removal_verifies(workspace, operation, &hex::encode(person))
     }
 
     /// Whether this copy holds `signer` revoked, at any time: by its root, in the revocations the
@@ -547,7 +546,7 @@ impl PeerGovernance<'_> {
             .as_ref()
             .ok_or("workspace governance missing")?;
         let workspace = &self.peer.core.workspace;
-        let held = crate::members::ops(doc);
+        let held = crate::members::ops(doc, workspace);
         let mut said = vec![format!(
             "{} membership operations; owner {:?}",
             held.len(),

@@ -482,9 +482,10 @@ mod tests {
         doc.put(ROOT, field, value).unwrap();
         if named {
             let op = crate::members::SignedMembershipOp::signed(
+                peer.workspace_id(),
                 cert,
                 key,
-                crate::members::heads(&crate::members::ops(&doc)),
+                crate::members::heads(&crate::members::op::tests_support::held_ops(&doc)),
                 tilo_clock::unix_now_ns(),
                 crate::members::MembershipOpCommand::Governance {
                     rows: vec![crate::workspace::GovernanceRow::Settings],

@@ -176,7 +176,7 @@ async fn keeping_signed_by(hosted: &Site, workspace: &str) -> Vec<[u8; 32]> {
     let doc = state
         .admitted_workspace()
         .expect("the workspace's governance is admitted");
-    tilo_peer_state::members::ops(doc)
+    tilo_peer_state::members::ops(doc, state.workspace_id())
         .values()
         .filter(|op| {
             matches!(

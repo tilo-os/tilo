@@ -72,8 +72,8 @@ fn from_author(
 
 /// The authors of the membership operations `peer` holds that `before` did not.
 fn new_authors(before: &StatePeer, peer: &StatePeer) -> Vec<[u8; 32]> {
-    let held = crate::members::ops(before.admitted_workspace().unwrap());
-    crate::members::ops(peer.admitted_workspace().unwrap())
+    let held = crate::members::op::tests_support::held_ops(before.admitted_workspace().unwrap());
+    crate::members::op::tests_support::held_ops(peer.admitted_workspace().unwrap())
         .into_iter()
         .filter(|(id, _)| !held.contains_key(id))
         .map(|(_, op)| op.author.device_public_key)
@@ -282,6 +282,7 @@ fn a_holder_that_is_no_member_writes_nothing_of_its_own() {
     let mut doc = peer.admitted_workspace().unwrap().clone();
     doc.set_actor(automerge::ActorId::from(holder.device_public_key.to_vec()));
     let op = crate::members::SignedMembershipOp::signed(
+        &workspace,
         &holder,
         &holder_key,
         crate::members::heads_of(&doc, &workspace),
@@ -366,6 +367,7 @@ fn an_admission_naming_an_entry_the_workspace_never_had_admits_nobody() {
     let workspace = peer.workspace_id().to_owned();
     let now_ns = crate::fixture::ns(now);
     let op = crate::members::SignedMembershipOp::signed(
+        &workspace,
         &guest,
         &guest_key,
         Vec::new(),
@@ -430,7 +432,7 @@ fn many_entry_admissions_replay_by_the_entry_their_place_held() {
     let mut doc = peer.admitted_workspace().unwrap().clone();
     let digest = crate::state::entry_digest(&entry).unwrap();
     // The entry the owner settled last is the one it just wrote.
-    let entry_op = crate::members::ops(&doc)
+    let entry_op = crate::members::op::tests_support::held_ops(&doc)
         .into_iter()
         .filter(|(_, op)| {
             matches!(&op.command, MembershipOpCommand::Governance { rows }
@@ -449,6 +451,7 @@ fn many_entry_admissions_replay_by_the_entry_their_place_held() {
         let key = SigningKey::from_bytes(&device_seed);
         let cert = crate::fixture::cert(&root, &key, DeviceCapabilities::member());
         let op = SignedMembershipOp::signed(
+            &workspace,
             &cert,
             &key,
             vec![entry_op],
@@ -548,6 +551,7 @@ fn a_server_signing_a_guests_admission_admits_nobody() {
     let workspace = peer.workspace_id().to_owned();
     let now_ns = crate::fixture::ns(now);
     let op = SignedMembershipOp::signed(
+        &workspace,
         &holder,
         &holder_key,
         Vec::new(),
@@ -591,6 +595,7 @@ fn a_receipt_naming_a_role_above_the_entry_admits_nobody() {
     let workspace = peer.workspace_id().to_owned();
     let now_ns = crate::fixture::ns(now);
     let op = crate::members::SignedMembershipOp::signed(
+        &workspace,
         &guest,
         &guest_key,
         Vec::new(),

@@ -3528,7 +3528,9 @@ impl crate::activity::History for LayoutHistory {
         Some(match self.layouts.governance(workspace_id) {
             Some(document) => snapshot
                 .governing(document)
-                .reading_governance(std::rc::Rc::new(crate::activity::GovernanceValues)),
+                .reading_governance(std::rc::Rc::new(crate::activity::GovernanceValues(
+                    workspace_id,
+                ))),
             None => snapshot,
         })
     }

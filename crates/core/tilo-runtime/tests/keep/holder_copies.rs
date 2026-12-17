@@ -70,7 +70,7 @@ async fn membership_signed_by(
     let doc = state
         .admitted_workspace()
         .expect("the workspace's member list is admitted");
-    tilo_peer_state::members::ops(doc)
+    tilo_peer_state::members::ops(doc, state.workspace_id())
         .into_iter()
         .filter(|(_, op)| devices.contains(&op.author.device_public_key))
         .filter(|(_, op)| match &op.command {

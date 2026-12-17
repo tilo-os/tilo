@@ -9,6 +9,8 @@
 //! workspace's first operation at once write two keys, where two maps to
 //! merge would be two objects only one device's history could keep.
 
+use std::collections::HashMap;
+
 use collab_types::signer::DeviceSigner;
 use serde::{Deserialize, Serialize};
 use tilo_action_policy::Change;
@@ -34,7 +36,7 @@ pub fn keyed(key: &str) -> Option<&str> {
 
 /// What an operation signs over, before anything else: a device that signs
 /// this domain string for some other purpose signs no operation.
-const SIGNING_DOMAIN: &[u8] = b"tilo.workspace.membership/1";
+const SIGNING_DOMAIN: &[u8] = b"tilo.workspace.membership/2";
 
 /// The id of one membership operation: the BLAKE3 of its signed bytes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -130,9 +132,12 @@ pub struct SignedMembershipOp {
     pub writes: Option<[u8; 32]>,
 }
 
-/// The fields an operation signs over, in the order they are signed.
+/// The fields an operation signs over, in the order they are signed. The workspace it is
+/// written in comes first, and is not stored: each reader judges it as its own workspace's, so
+/// an operation never counts in a workspace it was not written in.
 #[derive(Serialize)]
 struct Signed<'a> {
+    workspace: &'a str,
     author: &'a DeviceCert,
     parents: &'a [OpId],
     at_ns: u64,
@@ -140,20 +145,22 @@ struct Signed<'a> {
 }
 
 impl SignedMembershipOp {
-    /// Write `command` as `device`, on top of the operations `parents`.
+    /// Write `command` in `workspace` as `device`, on top of the operations `parents`.
     pub fn signed(
+        workspace: &str,
         device: &DeviceCert,
         key: &dyn DeviceSigner,
         parents: Vec<OpId>,
         at_ns: u64,
         command: MembershipOpCommand,
     ) -> Result<Self, String> {
-        Self::signed_writing(device, key, (parents, at_ns), command, None)
+        Self::signed_writing(workspace, device, key, (parents, at_ns), command, None)
     }
 
     /// [`Self::signed`], signing too `writes`, what the change it joins writes beside it
     /// ([`writes_of`]).
     pub fn signed_writing(
+        workspace: &str,
         device: &DeviceCert,
         key: &dyn DeviceSigner,
         (parents, at_ns): (Vec<OpId>, u64),
@@ -168,17 +175,18 @@ impl SignedMembershipOp {
             sig: [0; 64],
             writes,
         };
-        let sig = collab_types::signer::sign_now(key, unsigned.signing_bytes()?)
+        let sig = collab_types::signer::sign_now(key, unsigned.signing_bytes(workspace)?)
             .map_err(|error| error.to_string())?;
         Ok(Self { sig, ..unsigned })
     }
 
-    /// The bytes the author device signs: the domain, then the operation
-    /// without its signature.
-    pub fn signing_bytes(&self) -> Result<Vec<u8>, String> {
+    /// The bytes the author device signs in `workspace`: the domain, then the
+    /// workspace and the operation without its signature.
+    pub fn signing_bytes(&self, workspace: &str) -> Result<Vec<u8>, String> {
         let mut bytes = SIGNING_DOMAIN.to_vec();
         bytes.extend(
             postcard::to_stdvec(&Signed {
+                workspace,
                 author: &self.author,
                 parents: &self.parents,
                 at_ns: self.at_ns,
@@ -217,52 +225,61 @@ impl SignedMembershipOp {
     }
 
     /// Read the operation `bytes` hold, when they hold one that proves its
-    /// writer: its device certificate chain verifies and the signature over
-    /// its own bytes is the author device's.
-    pub fn verified(bytes: &[u8]) -> Result<Self, String> {
+    /// writer in `workspace`: its device certificate chain verifies and the
+    /// signature over its own bytes in `workspace` is the author device's.
+    pub fn verified(bytes: &[u8], workspace: &str) -> Result<Self, String> {
         let op = Self::from_bytes(bytes)?;
-        op.verify()?;
+        op.verify(workspace)?;
         Ok(op)
     }
 
     /// [`Self::verified`] and the operation's id, remembered by the stored
     /// bytes: every read of the workspace's membership reads every operation
     /// its log holds (one more with each admission), and an operation's
-    /// bytes prove the same writer whenever they are read. Only operations
-    /// that prove their writer are remembered.
+    /// bytes prove the same writer whenever they are read in the same
+    /// workspace. Only operations that prove their writer are remembered, each
+    /// with the workspace it proved it in, and only for that workspace.
     ///
     /// # Errors
     ///
     /// As [`Self::verified`], or the operation has no id.
-    pub fn verified_stored(bytes: &[u8]) -> Result<(OpId, std::sync::Arc<Self>), String> {
+    pub fn verified_stored(
+        bytes: &[u8],
+        workspace: &str,
+    ) -> Result<(OpId, std::sync::Arc<Self>), String> {
         use std::sync::Arc;
         /// Room for the logs of every workspace a host holds, kept from
         /// growing without bound.
         const LIMIT: usize = 65_536;
         let seen = verified_ops();
-        if let Some(known) = seen.lock().ok().and_then(|seen| seen.get(bytes).cloned()) {
+        let known = seen
+            .lock()
+            .ok()
+            .and_then(|seen| seen.get(workspace)?.get(bytes).cloned());
+        if let Some(known) = known {
             return Ok(known);
         }
-        let op = Self::verified(bytes)?;
+        let op = Self::verified(bytes, workspace)?;
         let id = op.id()?;
         let known = (id, Arc::new(op));
         if let Ok(mut seen) = seen.lock() {
-            if seen.len() >= LIMIT {
+            if seen.values().map(HashMap::len).sum::<usize>() >= LIMIT {
                 seen.clear();
             }
-            seen.insert(bytes.to_vec(), known.clone());
+            let ops = seen.entry(workspace.to_owned()).or_default();
+            ops.insert(bytes.to_vec(), known.clone());
         }
         Ok(known)
     }
 
-    /// Whether the operation proves its writer.
-    pub fn verify(&self) -> Result<(), String> {
+    /// Whether the operation proves its writer in `workspace`.
+    pub fn verify(&self, workspace: &str) -> Result<(), String> {
         tilo_user_identity::verify_device_cert(&self.author).map_err(|error| error.to_string())?;
         // Every replay of the workspace's membership reads every operation
         // its log holds: one that verified before is remembered.
         tilo_user_identity::verify_remembered(
             &self.author.device_public_key,
-            &self.signing_bytes()?,
+            &self.signing_bytes(workspace)?,
             &self.sig,
             true,
         )
@@ -283,15 +300,13 @@ impl SignedMembershipOp {
     }
 }
 
-type VerifiedOps = std::sync::Mutex<
-    std::collections::HashMap<Vec<u8>, (OpId, std::sync::Arc<SignedMembershipOp>)>,
->;
+type VerifiedOps = HashMap<String, HashMap<Vec<u8>, (OpId, std::sync::Arc<SignedMembershipOp>)>>;
 
-/// The operations [`SignedMembershipOp::verified_stored`] remembers, by
-/// their stored bytes.
-fn verified_ops() -> &'static VerifiedOps {
-    static SEEN: std::sync::OnceLock<VerifiedOps> = std::sync::OnceLock::new();
-    SEEN.get_or_init(VerifiedOps::default)
+/// The operations [`SignedMembershipOp::verified_stored`] remembers, by the
+/// workspace they proved their writer in and their stored bytes.
+fn verified_ops() -> &'static std::sync::Mutex<VerifiedOps> {
+    static SEEN: std::sync::OnceLock<std::sync::Mutex<VerifiedOps>> = std::sync::OnceLock::new();
+    SEEN.get_or_init(Default::default)
 }
 
 pub(crate) fn clear_verified_ops() {
@@ -325,6 +340,22 @@ pub(crate) mod tests_support {
         (key, cert)
     }
 
+    /// The workspace `doc` names itself, which every operation written into it signs: empty for
+    /// a document that names none.
+    pub(crate) fn workspace_of(doc: &automerge::AutoCommit) -> String {
+        use automerge::ReadDoc as _;
+        doc.get(automerge::ROOT, "workspace")
+            .ok()
+            .flatten()
+            .and_then(|(value, _)| value.into_string().ok())
+            .unwrap_or_default()
+    }
+
+    /// Every operation `doc` holds that proves its author in the workspace `doc` names.
+    pub(crate) fn held_ops(doc: &automerge::AutoCommit) -> crate::members::HeldOps {
+        crate::members::ops(doc, &workspace_of(doc))
+    }
+
     /// Sign `changes` as `by`, `at_ns` in, on top of every operation `doc`
     /// holds, with what `doc`'s open change writes, and write the operation into `doc`.
     pub(crate) fn sign_into(
@@ -333,8 +364,10 @@ pub(crate) mod tests_support {
         at_ns: u64,
         changes: Vec<Change>,
     ) -> OpId {
-        let parents = crate::members::heads(&crate::members::ops(doc));
+        let workspace = workspace_of(doc);
+        let parents = crate::members::heads(&crate::members::ops(doc, &workspace));
         let op = SignedMembershipOp::signed_writing(
+            &workspace,
             &by.1,
             &by.0,
             (parents, at_ns),
@@ -353,6 +386,7 @@ pub(crate) mod tests_support {
         key: &SigningKey,
     ) -> OpId {
         let op = SignedMembershipOp::signed_writing(
+            &workspace_of(doc),
             &op.author,
             key,
             (op.parents.clone(), op.at_ns),
@@ -383,9 +417,13 @@ pub(crate) mod tests_support {
         sign_into(doc, by, 1_000, vec![change])
     }
 
+    /// The workspace [`an_op`] is written in.
+    pub(crate) const AN_OP_WORKSPACE: &str = "6b3f9a10-0000-4000-8000-00000000000a";
+
     pub(crate) fn an_op() -> (SigningKey, SignedMembershipOp) {
         let (key, cert) = device(9);
         let op = SignedMembershipOp::signed(
+            AN_OP_WORKSPACE,
             &cert,
             &key,
             Vec::new(),
@@ -404,7 +442,7 @@ pub(crate) mod tests_support {
 
 #[cfg(test)]
 mod tests {
-    use super::tests_support::{an_op, device};
+    use super::tests_support::{AN_OP_WORKSPACE, an_op, device};
     use super::*;
     use tilo_action_policy::Role;
 
@@ -423,7 +461,7 @@ mod tests {
                 op.id().unwrap().to_string(),
                 "the id is the hash of the stored bytes"
             );
-            assert_eq!(SignedMembershipOp::verified(&bytes).unwrap(), op);
+            assert_eq!(SignedMembershipOp::verified(&bytes, AN_OP_WORKSPACE).unwrap(), op);
             // The stored bytes are the operation itself: its author's person key
             // starts them, so a store reads who wrote it without decoding the
             // command.
@@ -433,16 +471,16 @@ mod tests {
         phase an_operation_that_is_not_its_authors_is_refused;
         {
             let (_, mut op) = an_op();
-            assert!(op.verify().is_ok());
+            assert!(op.verify(AN_OP_WORKSPACE).is_ok());
             let (other, other_cert) = device(11);
             // Signed by another device, but naming its original author.
-            op.sig = ed25519_dalek::Signer::sign(&other, &op.signing_bytes().unwrap()).to_bytes();
-            assert!(op.verify().is_err(), "another device signed it");
+            op.sig = ed25519_dalek::Signer::sign(&other, &op.signing_bytes(AN_OP_WORKSPACE).unwrap()).to_bytes();
+            assert!(op.verify(AN_OP_WORKSPACE).is_err(), "another device signed it");
             // Signed by the device it names: the author was rewritten, and so was
             // the signature.
             op.author = other_cert;
-            op.sig = ed25519_dalek::Signer::sign(&other, &op.signing_bytes().unwrap()).to_bytes();
-            op.verify().expect("signed by the device it names");
+            op.sig = ed25519_dalek::Signer::sign(&other, &op.signing_bytes(AN_OP_WORKSPACE).unwrap()).to_bytes();
+            op.verify(AN_OP_WORKSPACE).expect("signed by the device it names");
             let (_, mut tampered) = an_op();
             if let MembershipOpCommand::Project { changes } = &mut tampered.command {
                 changes.push(Change::SetRole {
@@ -450,13 +488,49 @@ mod tests {
                     role: Role::Owner,
                 });
             }
-            assert!(tampered.verify().is_err(), "the command was changed");
+            assert!(tampered.verify(AN_OP_WORKSPACE).is_err(), "the command was changed");
             let (_, mut forged) = an_op();
             forged.author.device_label = "someone else's".into();
             assert!(
-                forged.verify().is_err(),
+                forged.verify(AN_OP_WORKSPACE).is_err(),
                 "the certificate chain no longer verifies"
             );
+        }
+
+        phase an_operation_counts_only_in_the_workspace_it_was_written_in;
+        // The workspace is signed and not stored: the same bytes read in another workspace
+        // prove nothing there, however often they proved their writer in their own, and a
+        // reading remembered for one workspace is never handed to another.
+        {
+            let (key, op) = an_op();
+            let bytes = op.to_bytes().unwrap();
+            let other = "6b3f9a10-0000-4000-8000-00000000000b";
+            SignedMembershipOp::verified_stored(&bytes, AN_OP_WORKSPACE)
+                .expect("it proves its writer where it was written");
+            assert_eq!(
+                SignedMembershipOp::verified_stored(&bytes, other).err().as_deref(),
+                Some("membership operation is not signed by its author's device"),
+                "the reading remembered for its own workspace does not count in another"
+            );
+            assert!(SignedMembershipOp::verified(&bytes, other).is_err());
+            assert!(op.verify(other).is_err());
+            let again = SignedMembershipOp::signed(
+                other,
+                &op.author,
+                &key,
+                op.parents.clone(),
+                op.at_ns,
+                op.command.clone(),
+            )
+            .unwrap();
+            assert_eq!(
+                again.to_bytes().unwrap().len(),
+                bytes.len(),
+                "the workspace is not stored"
+            );
+            assert_ne!(again.sig, op.sig, "it is signed");
+            again.verify(other).expect("signed for the other workspace, it counts there");
+            assert!(again.verify(AN_OP_WORKSPACE).is_err());
         }
 
         phase the_key_is_the_id_in_hex;

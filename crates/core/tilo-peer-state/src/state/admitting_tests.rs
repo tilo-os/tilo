@@ -285,6 +285,7 @@ fn refusal_of_tampered_admission(signed: bool, tamper: Tamper) -> String {
     tamper(&mut doc, &key, receipt, &other);
     if signed {
         let op = crate::members::SignedMembershipOp::signed(
+            peer.workspace_id(),
             &editor,
             &editor_key,
             crate::members::heads_of(&doc, peer.workspace_id()),

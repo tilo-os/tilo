@@ -35,19 +35,19 @@ use crate::workspace::GovernanceRow;
 /// The operations a workspace document holds, by id.
 pub type HeldOps = BTreeMap<OpId, std::sync::Arc<SignedMembershipOp>>;
 
-/// Every operation `doc` holds, by id, that proves its author. A blob that
+/// Every operation `doc` holds, by id, that proves its author in `workspace`. A blob that
 /// does not decode, or whose signature is not its author device's, is kept in
 /// the document and ignored here: admission refuses such a blob, and one sent
 /// another way still never counts.
 #[must_use]
-pub fn ops(doc: &AutoCommit) -> HeldOps {
+pub fn ops(doc: &AutoCommit, workspace: &str) -> HeldOps {
     raw(doc)
         .into_values()
         .filter_map(|bytes| {
             tilo_failure::ignored!(
                 "an operation that does not prove its author, or cannot be keyed by its own id, \
                  counts for nothing",
-                SignedMembershipOp::verified_stored(&bytes).ok()
+                SignedMembershipOp::verified_stored(&bytes, workspace).ok()
             )
         })
         .collect()
@@ -287,7 +287,7 @@ pub(crate) fn carry(
         };
         if let Ok((id, op)) = tilo_failure::ignored!(
             "an operation that does not prove its writer is never applied, so it moves nothing",
-            SignedMembershipOp::verified_stored(bytes)
+            SignedMembershipOp::verified_stored(bytes, workspace)
         ) {
             added.insert(id, op);
         }
@@ -370,7 +370,7 @@ fn read_replay(doc: &AutoCommit, workspace: &str) -> Replayed {
             tilo_failure::ignored!(
                 "an operation that does not prove its author, or cannot be keyed by its own id, \
                  counts for nothing",
-                SignedMembershipOp::verified_stored(&bytes).ok()
+                SignedMembershipOp::verified_stored(&bytes, workspace).ok()
             )
         })
         .collect();
@@ -434,12 +434,12 @@ pub fn heads_of(doc: &AutoCommit, workspace: &str) -> Vec<OpId> {
         #[cfg(test)]
         assert_eq!(
             found.heads,
-            heads(&ops(doc)).into_iter().collect(),
+            heads(&ops(doc, workspace)).into_iter().collect(),
             "remembered membership heads are the state's"
         );
         return found.heads.iter().copied().collect();
     }
-    heads(&ops(doc))
+    heads(&ops(doc, workspace))
 }
 
 /// The membership a workspace starts from: its owner's, as the `owner` row
@@ -832,7 +832,7 @@ impl<'a> Log<'a> {
                 let automerge::ScalarValue::Bytes(bytes) = value.as_ref() else {
                     continue;
                 };
-                let Ok((_, op)) = SignedMembershipOp::verified_stored(bytes) else {
+                let Ok((_, op)) = SignedMembershipOp::verified_stored(bytes, self.workspace) else {
                     continue;
                 };
                 if let MembershipOpCommand::Governance { rows } = &op.command
@@ -1135,12 +1135,16 @@ pub fn refused(
 }
 
 /// Whether `candidate` keeps every operation `before` holds and adds only
-/// operations that prove their writer, and how many it adds.
+/// operations that prove their writer in `workspace`, and how many it adds.
 ///
 /// Admission refuses a batch that changes or removes a held operation: an
 /// operation is immutable, and a device that cannot drop one cannot drop the
 /// change it made.
-pub fn growth(before: Option<&AutoCommit>, candidate: &AutoCommit) -> Result<usize, String> {
+pub fn growth(
+    before: Option<&AutoCommit>,
+    candidate: &AutoCommit,
+    workspace: &str,
+) -> Result<usize, String> {
     let held = raw(candidate);
     let before = before.map(raw).unwrap_or_default();
     for (key, bytes) in &before {
@@ -1159,7 +1163,7 @@ pub fn growth(before: Option<&AutoCommit>, candidate: &AutoCommit) -> Result<usi
         }
         // An operation that does not prove its writer is refused, and one stored
         // under a key that is not its own id with it.
-        let (id, _) = SignedMembershipOp::verified_stored(&bytes)?;
+        let (id, _) = SignedMembershipOp::verified_stored(&bytes, workspace)?;
         if id.to_key() != key {
             return Err("a membership operation is stored under another operation's id".into());
         }

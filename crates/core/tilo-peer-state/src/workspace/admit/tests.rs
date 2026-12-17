@@ -1096,7 +1096,7 @@ tilo_test_env::scenario! {
     {
         let workspace = started();
         let before = &workspace.doc;
-        let reached = crate::members::heads(&crate::members::ops(before));
+        let reached = crate::members::heads(&crate::members::op::tests_support::held_ops(before));
         let op = governing(
             &workspace.admin,
             &workspace.admin_key,
@@ -1117,7 +1117,7 @@ tilo_test_env::scenario! {
         .expect("an administrator holds the settings action");
         assert_eq!(name_of(&admitted.candidate).as_deref(), Some("Renamed"));
 
-        let reached = crate::members::heads(&crate::members::ops(&admitted.candidate));
+        let reached = crate::members::heads(&crate::members::op::tests_support::held_ops(&admitted.candidate));
         let op = governing(
             &workspace.admin,
             &workspace.admin_key,
@@ -1148,7 +1148,7 @@ tilo_test_env::scenario! {
     {
         let workspace = started();
         let before = &workspace.doc;
-        let reached = crate::members::heads(&crate::members::ops(before));
+        let reached = crate::members::heads(&crate::members::op::tests_support::held_ops(before));
         let op = governing(
             &workspace.editor,
             &workspace.editor_key,
@@ -1185,7 +1185,7 @@ tilo_test_env::scenario! {
     {
         let workspace = started();
         let before = &workspace.doc;
-        let reached = crate::members::heads(&crate::members::ops(before));
+        let reached = crate::members::heads(&crate::members::op::tests_support::held_ops(before));
         let admin = hex::encode(workspace.admin.device_public_key);
         let unnamed = governing(&workspace.admin, &workspace.admin_key, reached.clone(), &[]);
         let batch = changes_after(before, |doc| {
@@ -1226,7 +1226,7 @@ tilo_test_env::scenario! {
         );
         // A batch that writes a row and puts it back as it was, as a server
         // detached and named again among the holders, still names it.
-        let reached = crate::members::heads(&crate::members::ops(before));
+        let reached = crate::members::heads(&crate::members::op::tests_support::held_ops(before));
         let put_back = governing(
             &workspace.admin,
             &workspace.admin_key,
@@ -1255,7 +1255,7 @@ tilo_test_env::scenario! {
         let workspace = started();
         let before = &workspace.doc;
         let guest = rooted(0x53).1;
-        let reached = crate::members::heads(&crate::members::ops(before));
+        let reached = crate::members::heads(&crate::members::op::tests_support::held_ops(before));
         let op = admitting(&workspace.admin, &workspace.admin_key, reached, &guest);
         let batch = changes_after(before, |doc| {
             crate::members::op::tests_support::put_signed(doc, &op, &workspace.admin_key);
@@ -1334,6 +1334,7 @@ fn admitting(
     who: &DeviceCert,
 ) -> crate::members::SignedMembershipOp {
     crate::members::SignedMembershipOp::signed(
+        WORKSPACE,
         cert,
         key,
         parents,
@@ -1406,6 +1407,7 @@ fn governing(
     rows: &[GovernanceRow],
 ) -> crate::members::SignedMembershipOp {
     crate::members::SignedMembershipOp::signed(
+        WORKSPACE,
         cert,
         key,
         parents,
@@ -1690,7 +1692,7 @@ fn refuses_a_base_whose_changes_its_author_may_not_make(
     adopted: impl Fn(&[Vec<u8>]) -> Result<AdmittedWorkspace, AdmissionFailure>,
 ) {
     let (stranger_key, stranger) = rooted(0x71);
-    let reached = crate::members::heads(&crate::members::ops(held));
+    let reached = crate::members::heads(&crate::members::op::tests_support::held_ops(held));
     let renamed_by_stranger = rebased_after(&|made: &mut AutoCommit| {
         made.put(ROOT, "name", "Renamed").unwrap();
         let op = governing(

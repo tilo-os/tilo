@@ -80,6 +80,7 @@ fn owner_row_op(
     writes: [u8; 32],
 ) -> crate::members::SignedMembershipOp {
     crate::members::SignedMembershipOp::signed_writing(
+        WORKSPACE,
         device,
         key,
         (parents, 1),
@@ -291,7 +292,7 @@ tilo_test_env::scenario! {
             }),
         );
         assert!(
-            crate::members::ops(&without_a_root)
+            crate::members::op::tests_support::held_ops(&without_a_root)
                 .values()
                 .all(|op| !op.parents.is_empty()),
             "the member list starts from no root"
@@ -437,9 +438,10 @@ tilo_test_env::scenario! {
             )
             .unwrap();
         let op = crate::members::SignedMembershipOp::signed_writing(
+            WORKSPACE,
             &stranger,
             &stranger_key,
-            (crate::members::heads(&crate::members::ops(&forged)), 2),
+            (crate::members::heads(&crate::members::op::tests_support::held_ops(&forged)), 2),
             crate::members::MembershipOpCommand::Governance {
                 rows: vec![crate::workspace::GovernanceRow::Identities],
             },
@@ -511,6 +513,62 @@ tilo_test_env::scenario! {
         }
         assert!(taken.is_empty(), "a newcomer takes a stranger's workspace: {taken:?}");
 
+    }
+
+    phase a_strangers_real_workspace_relabelled_as_this_one_is_refused;
+    // A stranger owns a real workspace Y, and the newcomer's person is a member of it: their
+    // device signed its own admission there, on top of Y's founding. The stranger relabels Y's
+    // history as this workspace, by a later change naming it or by a base they sign naming it,
+    // and hands it to a newcomer that joined this workspace. What the newcomer's device signed
+    // in Y it signed for Y: none of it counts here, and the copy is refused.
+    {
+        const Y: &str = "c4e1a7b2-5d3f-4e8a-9b0c-1d2e3f4a5b6c";
+        let (_, owner) = owner();
+        let (newcomer_key, newcomer_device) = crate::fixture::device(81, 82);
+        let stranger_key = SigningKey::from_bytes(&[62; 32]);
+        let stranger = primary_cert(&SigningKey::from_bytes(&[61; 32]), &stranger_key, "stranger");
+        let mut y = StatePeer::new(Y, stranger.clone(), vec![stranger.clone()], RevocationList::new(), at())
+            .unwrap();
+        crate::fixture::found(
+            &mut y,
+            (&stranger_key, &stranger),
+            std::slice::from_ref(&stranger),
+            Vec::new(),
+            at(),
+        );
+        assert!(crate::fixture::join(
+            &mut y,
+            &stranger_key,
+            (&newcomer_key, &newcomer_device),
+            83,
+            at()
+        ));
+        let mut relabelled = document_of(&y);
+        relabelled.set_actor(automerge::ActorId::from(stranger.device_public_key.to_vec()));
+        relabelled.put(ROOT, "workspace", WORKSPACE).unwrap();
+        relabelled.commit();
+        let compacted = compaction::compact(
+            &relabelled,
+            automerge::ActorId::from(stranger.device_public_key.to_vec()),
+            (&stranger, &stranger_key),
+            WORKSPACE,
+            3,
+        )
+        .unwrap();
+        let mut taken = Vec::new();
+        for (history, doc) in [("plain", &relabelled), ("compacted", &compacted)] {
+            for from in [stranger.device_public_key, owner.device_public_key] {
+                let mut copy =
+                    StatePeer::joined(WORKSPACE, owner.clone(), vec![], RevocationList::new(), at())
+                        .unwrap();
+                copy.write_as_device(newcomer_device.device_public_key);
+                copy.set_surfaces(Surfaces::from_source(Arc::new(Source(true))));
+                if handed(&mut copy, from, sent(doc)).is_ok() {
+                    taken.push((history, hex::encode(&from[..4]), hex::encode(copy.owner())));
+                }
+            }
+        }
+        assert!(taken.is_empty(), "a newcomer takes a stranger's relabelled workspace: {taken:?}");
     }
 
     phase a_newcomer_replays_from_an_administrators_compaction_without_what_was_withdrawn;

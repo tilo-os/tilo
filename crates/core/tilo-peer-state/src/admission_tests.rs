@@ -273,7 +273,7 @@ tilo_test_env::scenario! {
             &editor_key,
         )
         .unwrap();
-        let held = crate::members::ops(peer.admitted_workspace().unwrap()).len();
+        let held = crate::members::op::tests_support::held_ops(peer.admitted_workspace().unwrap()).len();
         assert!(
             peer.governance_mut()
                 .author_keeping_device(&hint, &editor_key, now)
@@ -282,7 +282,7 @@ tilo_test_env::scenario! {
         );
         assert!(peer.governance().keeping_devices().is_empty());
         assert_eq!(
-            crate::members::ops(peer.admitted_workspace().unwrap()).len(),
+            crate::members::op::tests_support::held_ops(peer.admitted_workspace().unwrap()).len(),
             held,
             "a refused change lands nowhere"
         );
@@ -308,7 +308,7 @@ tilo_test_env::scenario! {
                 .author_keeping_device(&hint, &editor_key, now)
                 .unwrap()
         );
-        let named = crate::members::ops(peer.admitted_workspace().unwrap())
+        let named = crate::members::op::tests_support::held_ops(peer.admitted_workspace().unwrap())
             .into_values()
             .find_map(|op| match &op.command {
                 MembershipOpCommand::Governance { rows } if rows == &[GovernanceRow::Hosts] => {
@@ -392,9 +392,10 @@ tilo_test_env::scenario! {
         };
         let mut workspace_doc = crate::workspace::candidate(None, &changes).unwrap();
         let op = crate::members::SignedMembershipOp::signed(
+            &workspace,
             &guest,
             &guest_key,
-            crate::members::heads(&crate::members::ops(&workspace_doc)),
+            crate::members::heads(&crate::members::op::tests_support::held_ops(&workspace_doc)),
             crate::fixture::ns(later),
             crate::members::MembershipOpCommand::Project {
                 changes: vec![tilo_action_policy::Change::AddMember {
@@ -425,7 +426,7 @@ tilo_test_env::scenario! {
         };
         let held = crate::workspace::candidate(None, &changes).unwrap();
         assert!(
-            crate::members::ops(&held)
+            crate::members::op::tests_support::held_ops(&held)
                 .values()
                 .any(|held| held.id().unwrap() == id),
             "the operation is kept"

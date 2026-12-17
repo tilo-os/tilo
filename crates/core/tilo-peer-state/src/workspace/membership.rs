@@ -179,7 +179,7 @@ pub fn admit_operations(
         .iter()
         .filter_map(|bytes| automerge::Change::try_from(bytes.as_slice()).ok())
         .collect();
-    writes_signed((before, &after), &written, keeps_checkpoints)?;
+    writes_signed((before, &after), &written, (workspace, keeps_checkpoints))?;
     operations_name_rows(
         (before, candidate),
         (&at, &after),
@@ -239,7 +239,7 @@ fn operations_name_rows(
         .unwrap_or_else(|| (governance_of(Some(at)), governance_of(Some(after))));
     let mut declared: Vec<GovernanceRow> = Vec::new();
     let mut admitted = false;
-    let ops = added_ops(before, candidate, written);
+    let ops = added_ops((before, candidate), written, workspace);
     let readmitted = readmissions(workspace, (at, after), &governance, &ops)?;
     let writers = own_row_writers(&ops, after, written);
     // The member list rows each operation was judged on, as its own author wrote them.
@@ -513,7 +513,7 @@ fn keeps(after: &AutoCommit, change: &automerge::Change, op: &SignedMembershipOp
 fn writes_signed(
     (before, after): (&AutoCommit, &AutoCommit),
     written: &[automerge::Change],
-    keeps_checkpoints: bool,
+    (workspace, keeps_checkpoints): (&str, bool),
 ) -> Result<(), MembershipRefusal> {
     let known = before.committed_document();
     for change in written
@@ -537,7 +537,7 @@ fn writes_signed(
             || writes.ops.iter().any(|(op, before)| {
                 op.writes != Some(*before)
                     || op.author.device_public_key != device
-                    || op.verify().is_err()
+                    || op.verify(workspace).is_err()
             })
         {
             return Err(MembershipRefusal::Unsigned);
@@ -551,7 +551,7 @@ fn writes_signed(
 /// workspace. They are judged as the device holding them sends them, one keeping the workspace's
 /// checkpoints; history that cannot be read is judged refused. A history no base started over
 /// starts from its founding, which a member holds from its first answer and never judges.
-pub(crate) fn holds_unsigned(doc: &mut AutoCommit) -> bool {
+pub(crate) fn holds_unsigned(doc: &mut AutoCommit, workspace: &str) -> bool {
     let base = doc
         .get_changes_meta(&[])
         .into_iter()
@@ -561,7 +561,7 @@ pub(crate) fn holds_unsigned(doc: &mut AutoCommit) -> bool {
         return true;
     };
     let past = doc.get_changes(base.as_slice());
-    writes_signed((&before, &*doc), &past, true).is_err()
+    writes_signed((&before, &*doc), &past, (workspace, true)).is_err()
 }
 
 /// Whether the member list row of `op`'s author, as `after` holds it, was last written by the
@@ -617,13 +617,13 @@ fn judged_elsewhere(
 /// `before` does not hold, or with nothing written, every one `before` does
 /// not hold.
 fn added_ops(
-    before: &AutoCommit,
-    candidate: &AutoCommit,
+    (before, candidate): (&AutoCommit, &AutoCommit),
     written: Option<&[automerge::Change]>,
+    workspace: &str,
 ) -> Vec<SignedMembershipOp> {
     let Some(touched) = written.and_then(|written| super::rows::touched(candidate, written)) else {
-        let held = crate::members::ops(before);
-        return crate::members::ops(candidate)
+        let held = crate::members::ops(before, workspace);
+        return crate::members::ops(candidate, workspace)
             .into_iter()
             .filter(|(id, _)| !held.contains_key(id))
             .map(|(_, op)| std::sync::Arc::unwrap_or_clone(op))
@@ -638,7 +638,7 @@ fn added_ops(
             tilo_failure::ignored!(
                 "an operation that does not prove its author, or cannot be keyed by its own \
                  id, changes nothing",
-                SignedMembershipOp::verified_stored(&bytes).ok()
+                SignedMembershipOp::verified_stored(&bytes, workspace).ok()
             )
         })
         .map(|(_, op)| std::sync::Arc::unwrap_or_clone(op))

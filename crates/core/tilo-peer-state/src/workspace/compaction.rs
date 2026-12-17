@@ -88,7 +88,7 @@ pub fn compact(
         generation: super::base::generation(&based),
         base: base.0,
     };
-    let signed = SignedMembershipOp::signed(device, key, Vec::new(), at_ns, command)?;
+    let signed = SignedMembershipOp::signed(workspace, device, key, Vec::new(), at_ns, command)?;
     based
         .put(ROOT, COMPACTION_KEY, ScalarValue::Bytes(signed.to_bytes()?))
         .map_err(|error| error.to_string())?;
@@ -179,7 +179,9 @@ fn compacted_under(
             "the signature is of another base".into(),
         ));
     }
-    signed.verify().map_err(CompactionRefusal::Unproven)?;
+    signed
+        .verify(workspace)
+        .map_err(CompactionRefusal::Unproven)?;
     let at_base = doc
         .fork_at(&[base])
         .map_err(|error| CompactionRefusal::Unproven(error.to_string()))?;
@@ -248,7 +250,7 @@ pub fn verified_start(doc: &AutoCommit, workspace: &str) -> Result<(), Compactio
     let Some(founder) = super::governance_of(Some(doc)).owner else {
         return Err(CompactionRefusal::NotFounded);
     };
-    let ops = crate::members::ops(doc);
+    let ops = crate::members::ops(doc, workspace);
     let roots: Vec<_> = ops.values().filter(|op| op.parents.is_empty()).collect();
     let admits = |op: &crate::members::SignedMembershipOp| {
         matches!(
@@ -276,7 +278,7 @@ pub fn verified_start(doc: &AutoCommit, workspace: &str) -> Result<(), Compactio
                 op.parents.is_empty()
                     && op.writes == Some(*before)
                     && op.person() == founder
-                    && op.verify().is_ok()
+                    && op.verify(workspace).is_ok()
             })
     });
     let at_founding = whole

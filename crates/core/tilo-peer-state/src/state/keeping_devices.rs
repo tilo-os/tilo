@@ -369,10 +369,11 @@ mod tests {
             // The operation naming the hosts it changes, as every writer of
             // governance records one.
             let op = crate::members::SignedMembershipOp::signed_writing(
+                &crate::members::op::tests_support::workspace_of(&doc),
                 &member,
                 &member_key,
                 (
-                    crate::members::heads(&crate::members::ops(&doc)),
+                    crate::members::heads(&crate::members::op::tests_support::held_ops(&doc)),
                     tilo_clock::unix_now_ns(),
                 ),
                 crate::members::MembershipOpCommand::Governance {

@@ -465,6 +465,7 @@ impl StatePeer {
         let workspace = self.core.workspace.clone();
         let cert = self.signing_certificate(doc, &key.device_public_key(), now)?;
         let op = SignedMembershipOp::signed_writing(
+            &workspace,
             &cert,
             key,
             (members::heads_of(doc, &workspace), now_ns(now)),
@@ -521,6 +522,7 @@ impl StatePeer {
         rows.sort_unstable();
         let cert = self.signing_certificate(doc, &key.device_public_key(), now)?;
         let op = SignedMembershipOp::signed_writing(
+            &workspace,
             &cert,
             key,
             (members::heads_of(doc, &workspace), now_ns(now)),
