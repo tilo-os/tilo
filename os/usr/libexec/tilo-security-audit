@@ -186,21 +186,20 @@ fi
 # same account. Every other program of the computer signs through the daemon.
 device_key_dir=/var/lib/tilo/device-private
 device_key="$device_key_dir/keypair.bin"
-device_key_owner="$(stat -c '%u' "$device_key" 2>/dev/null || echo invalid)"
+daemon_uid="$(id -u tilo 2>/dev/null || echo invalid)"
 device_dir_meta="$(stat -c '%u:%a' "$device_key_dir" 2>/dev/null || echo invalid)"
-device_key_meta="$(stat -c '%u:%a:%h:%s' "$device_key" 2>/dev/null || echo invalid)"
-daemon_uids=" $(id -u tilo 2>/dev/null || true) "
-case "$daemon_uids" in
-  *" $device_key_owner "*) daemon_key=1 ;;
-  *) daemon_key=0 ;;
-esac
-if [ "$daemon_key" -eq 1 ] && [ "$device_dir_meta" = "$device_key_owner:700" ] \
-   && [ ! -L "$device_key_dir" ] \
-   && [ "$device_key_meta" = "$device_key_owner:600:1:32" ] \
-   && [ -f "$device_key" ] && [ ! -L "$device_key" ]; then
+if [ "${1:-}" = --snapshot ]; then
+  device_key_meta="$(cat /run/tilo-security-audit.key-meta || echo invalid)"
+else
+  device_key_meta="$(stat -c '%u:%f:%h:%s' "$device_key" 2>/dev/null || echo invalid)"
+fi
+# stat does not follow symlinks. Its raw mode 0x8180 is a regular file (0x8000)
+# with mode 0600. A FIFO, link or device with the same permissions fails.
+if [ "$device_dir_meta" = "$daemon_uid:700" ] && [ -d "$device_key_dir" ] \
+   && [ ! -L "$device_key_dir" ] && [ "$device_key_meta" = "$daemon_uid:8180:1:32" ]; then
   ok "device identity seed is the daemon's, owner-only, private, and unaliased"
 else
-  warn "device identity storage is unsafe (directory=$device_dir_meta key=$device_key_meta daemon uids:$daemon_uids)"
+  warn "device identity storage is unsafe (directory=$device_dir_meta key=$device_key_meta daemon uid=$daemon_uid)"
 fi
 
 # The kargs above are what we ASKED for. This is what the kernel actually did:

@@ -314,11 +314,10 @@ grep -Fq 'unused privileged kernel interface $interface' "$audit" \
   || bad 'installed audit does not fail when a removed privileged kernel interface returns'
 
 for required in \
-  "device_key_dir=/var/lib/tilo/device-private" \
-  "device_key_meta=\"\$(stat -c '%u:%a:%h:%s' \"\$device_key\" 2>/dev/null || echo invalid)\"" \
-  "[ \"\$device_key_meta\" = \"\$device_key_owner:600:1:32\" ]" \
-  "[ \"\$device_dir_meta\" = \"\$device_key_owner:700\" ]" \
-  "daemon_uids=\" \$(id -u tilo 2>/dev/null || true) \""; do
+  'device_key_dir=/var/lib/tilo/device-private' \
+  'daemon_uid="$(id -u tilo 2>/dev/null || echo invalid)"' \
+  '[ "$device_dir_meta" = "$daemon_uid:700" ]' \
+  '[ "$device_key_meta" = "$daemon_uid:8180:1:32" ]'; do
   grep -Fq "$required" "$audit" \
     || bad "installed audit does not prove device-key storage: $required"
 done

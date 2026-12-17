@@ -11,8 +11,11 @@ Type=oneshot
 # snapshot: net.core.bpf_jit_harden reads back only with CAP_SYS_ADMIN, and
 # rpm cannot run under NoNewPrivileges= (SELinux refuses its rpm_t transition).
 ExecStartPre=+/usr/bin/sh -c 'umask 077 && sysctl -n net.core.bpf_jit_harden > /run/tilo-security-audit.net.core.bpf_jit_harden && rpm -qa --qf "%%{NAME}\n" > /run/tilo-security-audit.packages'
-ExecStopPost=+/usr/bin/rm -f /run/tilo-security-audit.net.core.bpf_jit_harden /run/tilo-security-audit.packages
-ExecStart=/usr/libexec/tilo-security-audit
+# The sandbox cannot traverse the daemon's 0700 directory. Record only
+# lstat metadata. Keep auditing the rest of the device if the key is absent.
+ExecStartPre=+/usr/bin/sh -c 'umask 077; (stat -c "%%u:%%f:%%h:%%s" /var/lib/tilo/device-private/keypair.bin || echo invalid) > /run/tilo-security-audit.key-meta'
+ExecStopPost=+/usr/bin/rm -f /run/tilo-security-audit.net.core.bpf_jit_harden /run/tilo-security-audit.packages /run/tilo-security-audit.key-meta
+ExecStart=/usr/libexec/tilo-security-audit --snapshot
 TimeoutStartSec=2min
 # The audit is important but not latency-sensitive; its result remains loud
 # in the journal and failed-unit state while recurring successful runs return
