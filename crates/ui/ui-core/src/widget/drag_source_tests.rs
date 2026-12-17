@@ -543,18 +543,43 @@ fn a_press_that_stays_put_still_reaches_what_the_source_wraps() {
     let counted = Rc::clone(&pressed);
     let button = tilo_ui_controls::widget::Button::new("go", "Go")
         .on_click(move || counted.set(counted.get() + 1));
-    let mut laid = Laid::of(
-        DragSource::new("source", Box::new(button), "thing", "the thing"),
-        300.0,
-        400.0,
-    );
+    let queue = tilo_ui_base::Intents::default();
+    let mut source = DragSource::new("source", Box::new(button), "thing", "the thing");
+    source.activate = tilo_ui_base::component::Event::View(tilo_ui_base::component::Intent::new(
+        &queue, "source", "activate",
+    ));
+    let mut laid = Laid::of(source, 300.0, 400.0);
     let at = laid.source_centre();
     laid.send(&tilo_ui_base::synthetic_input::cursor_moved(at.x, at.y));
     laid.send(&tilo_ui_base::synthetic_input::mouse_press());
     laid.release();
+    assert!(queue.take().is_empty(), "the button consumed the click");
     assert_eq!(
         pressed.get(),
         1,
         "the press stayed put: it is the child's click"
     );
+}
+
+#[test]
+fn a_handle_activates_once_only_for_a_stationary_click() {
+    use tilo_ui_base::component::{Described, Event, Intent};
+
+    let queue = tilo_ui_base::Intents::default();
+    let source = DragSource::from_props(
+        "handle",
+        DragSourceProps {
+            content: Some(Box::new(Spacer::fixed(40.))),
+            resource: "dock".into(),
+            activate: Event::View(Intent::new(&queue, "handle", "activate")),
+            ..Default::default()
+        },
+    );
+    let mut laid = Laid::of(source, 300., 400.);
+    let at = laid.source_centre();
+    laid.drag((at.x, at.y), (at.x + 30., at.y));
+    drag_bus::end(None);
+    assert!(queue.take().is_empty(), "dragging does not also activate");
+    laid.drag((at.x, at.y), (at.x, at.y));
+    assert_eq!(queue.take().len(), 1);
 }

@@ -46,20 +46,22 @@ impl Described for DragSource {
             title,
             files,
             content,
-            ..
+            activate,
         } = props;
         let empty = || {
             Box::new(tilo_ui_base::widget::Spacer::token(
                 tilo_ui_base::tokens::SpacingStep::S0,
             )) as Element
         };
-        Self::new(
+        let mut source = Self::new(
             key,
             content.unwrap_or_else(empty),
             resource,
             title.unwrap_or_default(),
         )
-        .with_files(files.into_iter().map(std::path::PathBuf::from).collect())
+        .with_files(files.into_iter().map(std::path::PathBuf::from).collect());
+        source.activate = activate;
+        source
     }
 
     fn set_props(&mut self, props: DragSourceProps) -> bool {
@@ -68,8 +70,9 @@ impl Described for DragSource {
             title,
             files,
             content,
-            ..
+            activate,
         } = props;
+        self.activate = activate;
         self.set_content(
             content,
             resource,

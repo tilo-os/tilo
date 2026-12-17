@@ -53,6 +53,7 @@ pub use component::DragSourceProps;
 #[derive(Clone, Copy, Debug)]
 struct Lift {
     start: Point,
+    child_pressed: bool,
     /// The press travelled past the threshold: the drag is live.
     active: bool,
     /// The desktop carries it: the files went out as a real file drag, so nothing goes on the
@@ -78,6 +79,7 @@ pub struct DragSource {
     key: String,
     rect: Rect,
     lift: Option<Lift>,
+    activate: tilo_ui_base::component::Event,
     /// Where the pointer last was, in this widget's logical coordinates.
     cursor: Point,
     dirty: bool,
@@ -103,6 +105,7 @@ impl DragSource {
             key: key.into(),
             rect: Rect::ZERO,
             lift: None,
+            activate: tilo_ui_base::component::Event::None,
             cursor: Point::ZERO,
             dirty: true,
         }
@@ -173,12 +176,13 @@ impl DragSource {
 
     /// The press took the widget at `point`, when it is one of this source's to take: a drag
     /// may follow. Whether it did.
-    fn press(&mut self, point: Point) -> bool {
+    fn press(&mut self, point: Point, child_pressed: bool) -> bool {
         if !self.takes(point) {
             return false;
         }
         self.lift = Some(Lift {
             start: point,
+            child_pressed,
             active: false,
             offered: false,
         });
@@ -336,22 +340,35 @@ impl Decorator for DragSource {
                 self.column.handle_event(event, ctx);
                 // The source is the view it wraps, and only that view: a press elsewhere is not
                 // its to lift, nor to hold the pointer for.
-                if self.press(self.cursor) {
+                if self.press(self.cursor, *ctx.handled) {
                     *ctx.focus_target = Some(ctx.node_id);
                 }
+                return;
             }
             WindowEvent::MouseInput {
                 state: ElementState::Released,
                 button: MouseButton::Left,
                 ..
             } => {
-                if self.lift.is_some() && self.release() == Some(true) {
+                let child_pressed = self.lift.is_some_and(|lift| lift.child_pressed);
+                let dragged = self.release();
+                if dragged == Some(true) {
                     *ctx.handled = true;
                     return;
                 }
                 // The press stayed put: its release is the child's own click, as though this
                 // wrapper were not there, so a row still opens and a card still activates.
                 self.column.handle_event(event, ctx);
+                if dragged == Some(false)
+                    && !child_pressed
+                    && !*ctx.handled
+                    && !self.activate.is_none()
+                    && self.takes(self.cursor)
+                {
+                    self.activate.fire(None);
+                    *ctx.handled = true;
+                }
+                return;
             }
             WindowEvent::KeyboardInput { event, .. }
                 if event.state == ElementState::Pressed
