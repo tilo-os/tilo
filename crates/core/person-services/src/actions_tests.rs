@@ -94,6 +94,31 @@ async fn the_persons_vault_models_and_mail_are_paths_of_the_workspace() {
             tilo_workspace_records::accounts::ADD_MAIL
         ))
     );
+    // The CLI and SDK walk the compact page. Other workspace children also
+    // offer "list" and "add", with their own labels and arguments.
+    let compact = tilo_actions::remote::compact(page.rows.clone());
+    let level = tilo_actions::tree::level_of(
+        &compact,
+        &tilo_actions::remote::workspace_governance_resource(&workspace),
+    );
+    let mail = level
+        .children
+        .iter()
+        .find(|node| node.id == add.resource)
+        .expect("Mail accounts");
+    for verb in ["list", "add"] {
+        let original = page
+            .rows
+            .iter()
+            .filter_map(|row| row.action.as_ref())
+            .find(|action| action.address.resource == add.resource && action.address.action == verb)
+            .expect("the workspace offers the mail action");
+        assert_eq!(
+            mail.listed_actions()
+                .find(|action| action.address.action == verb),
+            Some(original)
+        );
+    }
     // Asking one is handed to its provider, never refused as unknown here.
     for address in [listed, add_provider, add] {
         let request = InvokeRequest {

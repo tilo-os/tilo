@@ -29,8 +29,8 @@ use tilo_workspace_records::accounts::{
 use tilo_workspace_records::vault as workspace_vault;
 
 use crate::fixtures::TestHost as TestHolder;
+use crate::fixtures::{TestGroupKeys, host_dispatch, hosting_device, test_host_holding};
 use crate::fixtures::{admit, caller, hosted, settled};
-use crate::fixtures::{hosting_device, test_host as test_holder};
 use crate::person_settings::cloud_control::{Mount, Request};
 
 /// The domain whose settings document the discovery fake answers for, as a
@@ -46,20 +46,31 @@ struct Setup {
     /// account in again reads.
     owner: DeviceCert,
     workspace: WorkspaceId,
-    _holder: TestHolder,
-    _dir: tempfile::TempDir,
+    server: TestHolder,
+    dir: tempfile::TempDir,
 }
 
 impl Setup {
     async fn new() -> Self {
-        let dir = tempfile::tempdir().unwrap();
         let (key, owner) = hosting_device();
-        let server = test_holder(dir.path(), &key, &owner).await;
+        let setup = Self::holding(&key, owner, Arc::default()).await;
+        setup
+            .workspaces
+            .sign_in_accounts_through(|_address, _password| Ok("signed in".into()));
+        setup
+    }
+
+    async fn holding(
+        key: &ed25519_dalek::SigningKey,
+        owner: DeviceCert,
+        keys: Arc<TestGroupKeys>,
+    ) -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        let server = test_host_holding(dir.path(), key, &owner, keys).await;
         let workspaces = &crate::PersonServices::of(server.workspaces());
         // The stand-in calendar server is this machine: the holder may call
         // its own network.
         workspaces.call_private_model_addresses(true);
-        workspaces.sign_in_accounts_through(|_address, _password| Ok("signed in".into()));
         let (workspace, workspace_id, holder) = hosted(workspaces).await;
         let device = admit(workspaces, &workspace, &owner, 1).await;
         Self {
@@ -68,8 +79,8 @@ impl Setup {
             device,
             owner,
             workspace: workspace_id,
-            _holder: server,
-            _dir: dir,
+            server,
+            dir,
         }
     }
 
@@ -478,7 +489,9 @@ async fn an_account_added_in_settings_is_kept_for_mail_and_removed_with_it() {
         .await
         .unwrap(),
     );
-    let setup = Setup::new().await;
+    let (key, owner) = hosting_device();
+    let keys = Arc::new(TestGroupKeys::default());
+    let mut setup = Setup::holding(&key, owner, Arc::clone(&keys)).await;
     setup
         .workspaces
         .trust_mail_servers(vec![started.certificate.clone()]);
@@ -489,8 +502,10 @@ async fn an_account_added_in_settings_is_kept_for_mail_and_removed_with_it() {
         .add_mail(json!({
             "address": ADDRESS,
             "password": PASSWORD,
-            "incomingHost": format!("localhost:{}", started.imap.port()),
-            "outgoingHost": format!("localhost:{}", started.smtp.port()),
+            "incomingHost": "localhost",
+            "incomingPort": started.imap.port(),
+            "outgoingHost": "localhost",
+            "outgoingPort": started.smtp.port(),
         }))
         .await
         .expect("its server took the sign-in");
@@ -505,6 +520,27 @@ async fn an_account_added_in_settings_is_kept_for_mail_and_removed_with_it() {
         !serde_json::to_string(&listed).unwrap().contains(PASSWORD),
         "a listing carries no password"
     );
+
+    // Reopen the same workspace with its device keys. Only the fixture CA is
+    // supplied again: checking the account has to use the saved sign-in.
+    setup.server.shutdown().await;
+    setup.server = test_host_holding(setup.dir.path(), &key, &setup.owner, keys).await;
+    setup.workspaces = crate::PersonServices::of(setup.server.workspaces());
+    setup.holder = host_dispatch(&setup.workspaces);
+    setup.workspaces.call_private_model_addresses(true);
+    setup
+        .workspaces
+        .trust_mail_servers(vec![started.certificate.clone()]);
+    assert_eq!(setup.listed().await.accounts, listed.accounts);
+    setup
+        .ask_as(
+            &setup.owner,
+            workspace_accounts::RESOURCE,
+            workspace_accounts::CHECK,
+            json!({"account": ADDRESS}),
+        )
+        .await
+        .expect("the saved sign-in still reaches both servers");
 
     // Removing it in Settings takes it from Mail: its listing no longer has it.
     setup
