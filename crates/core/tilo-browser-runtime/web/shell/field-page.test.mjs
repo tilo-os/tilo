@@ -3346,6 +3346,16 @@ test('conversation history keeps the reading position and offers unread and late
       const moved = box(undo);
       const separate = box(unread).top >= box(pane).bottom &&
         document.elementFromPoint(moved.right - 12, moved.top + 6) === undo;
+      const latest = app.surface.querySelector('[data-jump=latest]');
+      const paired = jump() === 'unread latest' && box(latest).height >= 44 &&
+        box(unread).right <= box(latest).left && box(latest).right <= box(pane).right &&
+        box(latest).top >= box(pane).bottom;
+      latest.focus({preventScroll:true});
+      latest.click();
+      await wait();
+      const pinned = jump() === 'unread' && visible(row(99)) && document.activeElement === unread;
+      pane.scrollTop -= 24;
+      await wait();
       unread.focus({preventScroll:true});
       unread.click();
       await wait();
@@ -3358,7 +3368,6 @@ test('conversation history keeps the reading position and offers unread and late
       pane.scrollTop = 0;
       await wait();
       const earliest = visible(row(0)) && !row(99);
-      const latest = app.surface.querySelector('[data-jump=latest]');
       const target = box(latest);
       const clickable = document.elementFromPoint(target.x + target.width/2, target.y + target.height/2) === latest;
       latest.click();
@@ -3370,11 +3379,11 @@ test('conversation history keeps the reading position and offers unread and late
         Math.abs(offset(pane.querySelector('[data-unread]')) - 12) <= 1 && jump() === 'latest';
       latest.click();
       await wait();
-      return {first, clear, separate, focus, reached, held, earliest, clickable, returned, direct, back:visible(row(99)),
+      return {first, clear, separate, paired, pinned, focus, reached, held, earliest, clickable, returned, direct, back:visible(row(99)),
         pages:requests.length, still:latest.getAnimations().length === 0};
     } finally { app.dispose(); }
   })()`);
-  assert.deepEqual(result, {first:true, clear:true, separate:true, focus:"latest", reached:true, held:true, earliest:true, clickable:true, returned:true, direct:true, back:true, pages:5, still:true});
+  assert.deepEqual(result, {first:true, clear:true, separate:true, paired:true, pinned:true, focus:"latest", reached:true, held:true, earliest:true, clickable:true, returned:true, direct:true, back:true, pages:5, still:true});
 });
 
 async function assistantReadingFixture(t) {

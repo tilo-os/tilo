@@ -1206,6 +1206,17 @@ fn rich_turn_trace_shows_plan_progress_action_details_output_and_undo() {
     assert_shows(&mut open, "Stop");
 
     assert_failed_step(&ada, &mut open);
+    let final_trees = drawn_all(&mut open);
+    let same_history = final_trees
+        .iter()
+        .flat_map(|tree| tree.of_kind("ui.DisclosureRow"))
+        .find(|row| row.key == history.key)
+        .expect("the open step history survives the end of the turn");
+    assert!(
+        crate::fixtures::text_words(same_history)
+            .iter()
+            .any(|text| text == "Created task #42")
+    );
 }
 
 /// A turn can propagate the same failure as the step that stopped it.

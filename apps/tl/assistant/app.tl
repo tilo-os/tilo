@@ -2570,26 +2570,41 @@ view turn_trace(
             or recovery
         if show_trace {
             stack(gap: .tight) {
+                // Keep the same disclosure and call positions through completion.
+                // A reader inspecting a finished step can stay there as others finish.
+                let live_steps = active and total > 0
+                let finished = if live_steps {
+                    t.calls.count(c -> if let s = invoked(c) { is_step_done(s) } else { false })
+                } else { total }
+                let inline_approval = live_steps
+                    and t.state == "waiting"
+                    and t.calls.any(c -> invoked(c)?.state == .some("waiting"))
+                let running = live_steps and t.calls.any(c -> invoked(c)?.state == .some("running"))
+                let title = if live_steps {
+                    turn_progress_label(t, finished, total, inline_approval)
+                } else { turn_header(t, total) }
+                let has_history = finished > 0
+                    or not live_steps
+                        and (t.output != ""
+                            or recovery
+                                and (turn_tokens(t) > 0
+                                    or t.cost > 0.0
+                                    or t.failure != "" and not never_started))
                 if separate_stop and total == 0 {
                     chat.turn_control(t)
-                } else if active and total > 0 {
-                    let history = t.calls.filter(
-                        c -> if let s = invoked(c) { is_step_done(s) } else { false },
-                    )
-                    // The disclosure opens finished steps. A pending decision lives
-                    // with its own step below, even while history stays collapsed.
-                    let inline_approval = t.state == "waiting"
-                        and t.calls.any(c -> invoked(c)?.state == .some("waiting"))
-                    let progress = turn_progress_label(t, history.count(), total, inline_approval)
-                    let running = t.calls.any(c -> invoked(c)?.state == .some("running"))
-                    if not history.is_empty() {
-                        ui.DisclosureRow(progress, dense: true) {
-                            trailing: {
+                } else if has_history {
+                    ui.DisclosureRow(
+                        title,
+                        dense: true,
+                        expanded: if t.state == "failed" { .some(true) } else { .none },
+                    ) {
+                        trailing: {
+                            if live_steps {
                                 row(gap: .tight, align: .center) {
                                     if t.state == "waiting" and not inline_approval {
                                         ui.Icon(.hand, size: .small, tone: .warning)
                                     } else if t.state == "running" and not running {
-                                        ui.Spinner(label: progress, beside: .caption)
+                                        ui.Spinner(label: title, beside: .caption)
                                     }
                                     if t.duration_ms > 0 {
                                         ui.Text(
@@ -2603,53 +2618,15 @@ view turn_trace(
                                     }
                                 }
                             }
-                            for c in history {
-                                if let s = invoked(c) {
+                        }
+                        for c in t.calls {
+                            if let s = invoked(c) {
+                                if not live_steps or is_step_done(s) {
                                     chat.turn_step(c, s, t.undoable)
                                 }
                             }
                         }
-                    } else if separate_stop
-                        or not inline_approval
-                            and (total > 1 or not running or t.state == "waiting") {
-                        row(gap: .tight, align: .center, wrap: true) {
-                            if t.state == "waiting" {
-                                ui.Icon(.hand, size: .small, tone: .warning)
-                            } else if not running {
-                                ui.Spinner(label: progress, beside: .caption)
-                            }
-                            ui.Text(progress, role: .caption, secondary: true)
-                            spacer()
-                            if separate_stop {
-                                chat.turn_control(t)
-                            }
-                        }
-                    }
-                    // A waiting, failed or cancelled call can still need attention.
-                    for c in t.calls {
-                        if let s = invoked(c) {
-                            if not is_step_done(s) {
-                                chat.turn_step(c, s, t.undoable)
-                            }
-                        }
-                    }
-                } else if total > 0
-                    or t.output != ""
-                    or recovery
-                        and (turn_tokens(t) > 0
-                            or t.cost > 0.0
-                            or t.failure != "" and not never_started) {
-                    ui.DisclosureRow(
-                        turn_header(t, total),
-                        dense: true,
-                        expanded: if t.state == "failed" { .some(true) } else { .none },
-                    ) {
-                        stack(gap: .tight) {
-                            for c in t.calls {
-                                if let s = invoked(c) {
-                                    chat.turn_step(c, s, t.undoable)
-                                }
-                            }
+                        if not live_steps {
                             let usage = turn_tokens(t)
                             if usage > 0 or t.cost > 0.0 {
                                 usage_facts(usage, t.input_tokens, t.output_tokens, t.cost)
@@ -2670,6 +2647,32 @@ view turn_trace(
                                         fill: 1.0,
                                     )
                                 }
+                            }
+                        }
+                    }
+                } else if live_steps
+                    and (separate_stop
+                        or not inline_approval
+                            and (total > 1 or not running or t.state == "waiting")) {
+                    row(gap: .tight, align: .center, wrap: true) {
+                        if t.state == "waiting" {
+                            ui.Icon(.hand, size: .small, tone: .warning)
+                        } else if not running {
+                            ui.Spinner(label: title, beside: .caption)
+                        }
+                        ui.Text(title, role: .caption, secondary: true)
+                        spacer()
+                        if separate_stop {
+                            chat.turn_control(t)
+                        }
+                    }
+                }
+                if live_steps {
+                    // A waiting, failed or cancelled call can still need attention.
+                    for c in t.calls {
+                        if let s = invoked(c) {
+                            if not is_step_done(s) {
+                                chat.turn_step(c, s, t.undoable)
                             }
                         }
                     }

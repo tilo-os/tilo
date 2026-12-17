@@ -1930,8 +1930,8 @@ textarea.w-input { resize: vertical; min-height: 64px; }
   border: 1px solid var(--tilo-border);
   box-shadow: 0 2px 8px rgb(0 0 0 / 12%);
 }
-.w-history-jump[data-show="latest"] > [data-jump="latest"],
-.w-history-jump[data-show="unread"] > [data-jump="unread"] { display: inline-flex; }
+.w-history-jump[data-show~="latest"] > [data-jump="latest"],
+.w-history-jump[data-show~="unread"] > [data-jump="unread"] { display: inline-flex; }
 /* Keep the localized name available to screen readers without placing a
    wide label over the last visible reply. */
 .w-history-jump > [data-jump="latest"]:has(.tilo-glyph) {
@@ -1963,7 +1963,13 @@ textarea.w-input { resize: vertical; min-height: 64px; }
     max-width: 760px;
     width: 100%;
     margin-inline: auto;
-    &:not([data-show="latest"], [data-show="unread"]) { display: none; }
+    &:not([data-show~="latest"], [data-show~="unread"]) { display: none; }
+    &[data-show="unread latest"] {
+      gap: 4px;
+      & > .w-btn { min-width: 0; padding-inline: 8px; text-wrap: balance; }
+      & > [data-jump="latest"] { color: var(--tilo-focus); }
+      & > .w-btn .tilo-glyph { flex-shrink: 0; }
+    }
     &::before, &::after {
       content: "";
       height: 1px;
@@ -2393,7 +2399,44 @@ textarea.w-input { resize: vertical; min-height: 64px; }
     & .w-disclosure.dense > .w-disclosure-body { margin-inline-start: 8px; }
     & .w-row > .w-text.role-caption { font-size: 13px; }
     & .w-spinner.inline { width: 16px; }
-    & .w-spinner.inline + .w-text.role-caption { font-size: 14px; }
+    & .w-spinner.inline + .w-text.role-caption { font-size: 14px; overflow-wrap: anywhere; }
+    /* Group a turn's steps down one line. The status icon leads each
+       entry and the opposite edge opens the optional action details. */
+    & > .w-col > .w-disclosure.dense > .w-disclosure-body:has(.w-disclosure.dense > summary > .w-row-icon) {
+      margin-inline-start: 0;
+      border: 0;
+      padding: 0 0 4px;
+      gap: 0;
+      background: linear-gradient(var(--tilo-border), var(--tilo-border)) 8px 0 / 1px 100% no-repeat;
+      &:dir(rtl) { background-position: right 8px top; }
+      & .w-disclosure-header:has(> .w-row-icon) {
+        min-height: 36px;
+        gap: 8px;
+        padding-inline-end: 6px;
+        @media (pointer: coarse) { min-height: 44px; }
+        & > .w-row-icon {
+          width: 16px;
+          height: 16px;
+          background: var(--tilo-ground);
+          border-radius: 50%;
+          box-shadow: 0 0 0 3px var(--tilo-ground);
+        }
+        & > .w-disclosure-chevron { order: 1; }
+        & .role-caption { font-variant-numeric: tabular-nums; }
+      }
+      & .w-disclosure-body { margin-inline-start: 0; border: 0; padding-inline-start: 24px; }
+    }
+    & .w-row:has(> .w-spinner.inline + .role-caption.fill) {
+      padding: 7px 10px;
+      border-radius: var(--tilo-item-radius, 8px);
+      background: color-mix(in srgb, var(--tilo-accent) 7%, transparent);
+      & > .role-caption.fill { font-weight: 500; line-height: 1.45; }
+      & > .w-row:empty { display: none; }
+      @media (prefers-reduced-motion: no-preference) {
+        transition: opacity var(--tilo-fade, 120ms) ease, translate var(--tilo-move, 160ms) var(--tilo-settle, ease-out);
+        @starting-style { opacity: 0; translate: 0 3px; }
+      }
+    }
   }
   & > .w-msg:not([data-agent]) > .w-reading {
     align-self: flex-end;

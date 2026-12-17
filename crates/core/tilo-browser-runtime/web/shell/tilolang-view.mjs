@@ -811,6 +811,12 @@ function composeHistory(root) {
     pane.replaceWith(history);
     history.append(pane, jump);
     pane.tabIndex = -1;
+    // A step's title names the work. Announce that text once, leaving
+    // the rotating ring decorative even as the elapsed time updates.
+    for (const title of pane.querySelectorAll('.w-msg[data-agent] .w-spinner.inline + .w-text.role-caption')) {
+      title.parentElement.querySelector(':scope > .w-spinner.inline').setAttribute('aria-hidden', 'true');
+      title.setAttribute('role', 'status');
+    }
   }
 }
 
@@ -3806,11 +3812,15 @@ export function mountTilolangApp({
           if (jump) {
             const above = state.marker && state.marker.getBoundingClientRect().bottom <= pane.getBoundingClientRect().top;
             const beforePage = !state.marker && state.earlier && !state.later && list.hasAttribute('data-has-unread');
-            const target = above || beforePage ? 'unread' : state.pinned ? '' : 'latest';
+            // A reader can have unread messages above and new work below.
+            // Offer both directions in the reserved row above the composer.
+            const unread = above || beforePage;
+            const both = unread && !state.pinned && jump.parentElement === pane.parentElement;
+            const target = both ? 'unread latest' : unread ? 'unread' : state.pinned ? '' : 'latest';
             if (jump.dataset.show === target) return;
             const focused = jump.contains(doc.activeElement);
             jump.dataset.show = target;
-            if (focused) {
+            if (focused && !both) {
               const button = target && jump.querySelector('[data-jump="' + target + '"]');
               (button || pane).focus({preventScroll:true});
             }
@@ -3820,7 +3830,8 @@ export function mountTilolangApp({
           // A scroll event from pin() can arrive after another chunk has
           // grown the reply, before ResizeObserver sees the new height.
           // Only leave the end if the reader moved off the last pinned offset.
-          const atPin = state.pinned && pane.scrollTop === state.pinTop;
+          // Font and viewport rounding can adjust a native scroll by one pixel.
+          const atPin = state.pinned && Math.abs(pane.scrollTop - state.pinTop) <= 1;
           // The latest button gives its row back to the transcript at
           // the end. Count that space when a disclosure collapses too.
           const released = jump?.dataset.show === 'latest' && jump.parentElement === pane.parentElement
@@ -3850,7 +3861,7 @@ export function mountTilolangApp({
         };
         const go = event => {
           const action = event.target.closest('[data-jump]')?.dataset.jump;
-          if (!action || action !== jump.dataset.show) return;
+          if (!action || !jump.dataset.show?.split(' ').includes(action)) return;
           cancelJump();
           if (action === 'latest' && state.later) {
             sendWebCmd({kind:'history', key:list.dataset.k, start:Number(list.dataset.rowTotal)});
