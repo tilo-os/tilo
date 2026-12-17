@@ -3359,22 +3359,68 @@ export function mountTilolangApp({
   /** Cursor anchor for right-click `.w-ctx-popup` menus, cleared on close/toggle. */
   let ctxMenuAnchor = null;
 
-  /** Render new semantic HTML body from `WebUiPage`, preserving focus, caret, scroll, and floating menu placement. */
+  // Only open panels need geometry tracking. A draft can wrap or a reply
+  // can scroll under the header without another app render.
+  const panels = new Map();
+  function watchPanel(popover, pane, row) {
+    const draft = !!popover.closest('.w-docked-foot');
+    const place = () => {
+      const area = pane.getBoundingClientRect();
+      const anchor = row.getBoundingClientRect();
+      const top = Math.max(0, area.top);
+      const bottom = Math.min(doc.defaultView.innerHeight, area.bottom);
+      const outside = anchor.bottom <= top || anchor.top >= bottom;
+      if (outside) {
+        popover.style.visibility = 'hidden';
+        return;
+      }
+      const above = anchor.top - top - 6;
+      const below = bottom - anchor.bottom - 6;
+      const needed = Math.min(360, popover.scrollHeight + 2);
+      // Keep a reply panel on its current side while it fits. Prefer to
+      // leave the typed text visible when a draft picker can fit below.
+      const flipped = popover.hasAttribute('data-flipped');
+      const flip = draft ? below >= needed
+        : above >= needed && below >= needed ? flipped : below > above;
+      const room = Math.max(0, flip ? below : above);
+      popover.style.visibility = '';
+      popover.toggleAttribute('data-flipped', flip);
+      // Avoid changing layout on every pixel of scroll when the panel fits.
+      popover.style.maxHeight = room >= needed ? '' : room + 'px';
+    };
+    const observer = new ResizeObserver(place);
+    observer.observe(pane);
+    observer.observe(row);
+    observer.observe(popover);
+    const content = draft ? row.closest('.w-docked-foot') : row.closest('.w-vlist');
+    if (content) observer.observe(content);
+    pane.addEventListener('scroll', place, {passive:true});
+    return {pane, row, place, dispose() {
+      observer.disconnect();
+      pane.removeEventListener('scroll', place);
+    }};
+  }
+
   function positionOpenMenus() {
     const vw = globalThis.innerWidth || 1280;
     const vh = globalThis.innerHeight || 800;
-    // Both a reply and a centered draft can open a picker near the
-    // top of the pane. Use whichever side has room without scrolling.
-    for (const popover of surface.querySelectorAll(':is(.w-msg, .w-docked-foot) .w-row > .w-menu-wrap.open > .w-popover-body[data-side="above"]')) {
-      const pane = popover.closest('.w-docked-content, .w-scroll, .w-docked, .w-nav-content')?.getBoundingClientRect();
-      const row = popover.closest('.w-row').getBoundingClientRect();
-      const above = row.top - Math.max(0, pane?.top ?? 0) - 6;
-      const below = Math.min(vh, pane?.bottom ?? vh) - row.bottom - 6;
-      const needed = popover.scrollHeight + 2;
-      // Prefer to leave the draft visible when the picker fits below.
-      const flip = popover.closest('.w-docked-foot') ? below >= needed : above < needed && below > above;
-      popover.toggleAttribute('data-flipped', flip);
-      popover.style.maxHeight = Math.max(0, Math.min(360, flip ? below : above)) + 'px';
+    const open = new Set(surface.querySelectorAll(
+      ':is(.w-msg, .w-docked-foot) .w-row > .w-menu-wrap.open > .w-popover-body[data-side="above"]'));
+    for (const [popover, panel] of panels) {
+      if (!open.has(popover)) {
+        panel.dispose();
+        panels.delete(popover);
+      }
+    }
+    for (const popover of open) {
+      const pane = popover.closest('.w-docked-content, .w-scroll, .w-docked, .w-nav-content') ?? surface;
+      const row = popover.closest('.w-row');
+      const panel = panels.get(popover);
+      if (panel?.pane !== pane || panel.row !== row) {
+        panel?.dispose();
+        panels.set(popover, watchPanel(popover, pane, row));
+      }
+      panels.get(popover).place();
     }
     for (const menu of surface.querySelectorAll('.w-menu-popup[data-menu-for], .w-menu-wrap.open > .w-menu-popup')) {
       const key = menu.dataset?.menuFor;
@@ -5057,6 +5103,8 @@ export function mountTilolangApp({
       closeDrawer(false);
       for (const state of following.values()) state.dispose();
       following.clear();
+      for (const panel of panels.values()) panel.dispose();
+      panels.clear();
       flights?.dispose();
       dock?.dispose();
       canvases?.dispose();
