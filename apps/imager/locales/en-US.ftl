@@ -313,6 +313,7 @@ installer-preview-target-incomplete-detail = A manufacturer and model, plus a va
 installer-preview-target-blocking = A component needed for the desktop is unsupported on that computer. Resolve it there, import a new report, or name the model and continue without checked hardware.
 installer-preview-target-dedicated-media = This computer needs a model-specific image. Direct installation is unavailable for this model.
 installer-preview-target-sd-board = This board needs an SD image for its exact model and revision. There’s no public image for it yet.
+installer-preview-target-yoga-architecture = The Yoga Slim 7x (83ED) needs ARM64. Check the selected architecture or import a new report from the Yoga.
 installer-preview-target-snapdragon = This Snapdragon computer needs its own boot files. No installer matches that model yet.
 installer-preview-target-apple-silicon = This Mac needs an Apple silicon installer. The ARM64 USB image won’t start it. You can still use Imager on a Mac to prepare a drive for another computer.
 

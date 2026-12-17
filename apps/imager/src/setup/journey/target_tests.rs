@@ -566,6 +566,26 @@ tilo_test_env::scenario! {
         assert!(setup.target.ready());
     }
 
+    phase the_writers_architecture_cannot_override_the_named_machine;
+    {
+        let mut setup = preview();
+        setup.apply(InstallerPreviewEffect::ContinuePreview).unwrap();
+        setup.target.set_architecture("x86_64".into()).unwrap();
+        for (vendor, model, variant, reason) in [
+            ("Apple", "Mac mini", "Apple M4 Pro", "installer-preview-target-apple-silicon"),
+            ("Raspberry Pi", "5 Model B", "D0", "installer-preview-target-sd-board"),
+            ("Dell", "XPS 13 9345", "OLED", "installer-preview-target-snapdragon"),
+            ("Lenovo", "21N1", "LCD", "installer-preview-target-snapdragon"),
+            ("Lenovo", "83ED", "Yoga Slim 7x", "installer-preview-target-yoga-architecture"),
+        ] {
+            setup.target.set_fields(vendor, model, variant, "", "");
+            assert_eq!(setup.apply(InstallerPreviewEffect::ContinuePreview), Err(reason));
+            assert_eq!(setup.journey.page, Page::Target);
+        }
+        setup.target.set_fields("Dell", "XPS 13 9340", "Intel", "", "");
+        assert!(setup.target.ready());
+    }
+
     phase a_board_or_snapdragon_cannot_open_the_generic_writer;
     {
         let mut setup = preview();
@@ -575,7 +595,8 @@ tilo_test_env::scenario! {
         for (vendor, model, variant, reason) in [
             ("Raspberry Pi", "5 Model B", "D0", "installer-preview-target-sd-board"),
             ("Orange Pi", "3B", "v2.1", "installer-preview-target-sd-board"),
-            ("Dell Inc.", "XPS 13 9345", "Snapdragon(R) X Elite", "installer-preview-target-snapdragon"),
+            ("Dell Inc.", "XPS 13 9345", "OLED", "installer-preview-target-snapdragon"),
+            ("Dell Inc.", "Latitude 7455", "Snapdragon(R) X Elite", "installer-preview-target-snapdragon"),
         ] {
             let mut scan = report(Some("aarch64"), vec![supported_graphics()]);
             scan.identity.manufacturer = Some(vendor.into());

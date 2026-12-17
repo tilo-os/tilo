@@ -251,6 +251,7 @@ installer-preview-target-incomplete-detail = Nötig sind ein Hersteller und ein 
 installer-preview-target-blocking = Eine für den Desktop nötige Komponente wird auf diesem Computer nicht unterstützt. Behebe das dort, importiere einen neuen Bericht oder benenne das Modell und fahre ohne geprüfte Hardware fort.
 installer-preview-target-dedicated-media = Dieser Computer benötigt ein eigenes Abbild. Eine direkte Installation ist für dieses Modell nicht verfügbar.
 installer-preview-target-sd-board = Dieses Board braucht ein SD-Abbild für das genaue Modell und die Revision. Dafür gibt es noch kein öffentliches Abbild.
+installer-preview-target-yoga-architecture = Das Yoga Slim 7x (83ED) benötigt ARM64. Prüfe die gewählte Architektur oder importiere einen neuen Bericht vom Yoga.
 installer-preview-target-snapdragon = Dieser Snapdragon-Computer benötigt eigene Startdateien. Für dieses Modell gibt es noch kein passendes Installationsprogramm.
 installer-preview-target-apple-silicon = Dieser Mac braucht ein Installationsprogramm für Apple Chips. Er startet nicht vom ARM64-USB-Abbild. Mit Imager kannst du auf dem Mac weiterhin ein Laufwerk für einen anderen Computer vorbereiten.
 installer-preview-target-review-named = { $model }. Seine Laufwerke, sein Start und sein Schutz werden bei der Installation geprüft, bevor sich etwas ändert.

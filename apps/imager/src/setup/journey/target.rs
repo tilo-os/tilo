@@ -47,34 +47,65 @@ fn select_profile(
     variant: &str,
 ) -> Result<&'static str, &'static str> {
     let vendor = vendor.trim();
-    if vendor.eq_ignore_ascii_case("LENOVO") && model.trim().eq_ignore_ascii_case("83ED") {
-        return Ok("lenovo-83ed");
+    let model = model.trim();
+    let lenovo = vendor.eq_ignore_ascii_case("Lenovo");
+    if lenovo && model.eq_ignore_ascii_case("83ED") {
+        return if architecture == "aarch64" {
+            Ok("lenovo-83ed")
+        } else {
+            Err("installer-preview-target-yoga-architecture")
+        };
     }
-    if architecture == "aarch64" {
-        if ["Apple", "Apple Inc.", "Apple Inc"]
-            .iter()
-            .any(|s| vendor.eq_ignore_ascii_case(s))
-        {
-            return Err("installer-preview-target-apple-silicon");
-        }
-        if [
-            "Raspberry Pi",
-            "Raspberry Pi Foundation",
-            "Raspberry Pi Ltd",
-            "Orange Pi",
-            "Xunlong",
-        ]
+
+    // The architecture can still default to the host that writes the drive.
+    // A known board must not fall through to that host's generic image.
+    if [
+        "Raspberry Pi",
+        "Raspberry Pi Foundation",
+        "Raspberry Pi Ltd",
+        "Orange Pi",
+        "Xunlong",
+    ]
+    .iter()
+    .any(|s| vendor.eq_ignore_ascii_case(s))
+    {
+        return Err("installer-preview-target-sd-board");
+    }
+    let apple = ["Apple", "Apple Inc.", "Apple Inc"]
         .iter()
-        .any(|s| vendor.eq_ignore_ascii_case(s))
-        {
-            return Err("installer-preview-target-sd-board");
-        }
-        if [model, variant]
+        .any(|s| vendor.eq_ignore_ascii_case(s));
+    let names_apple_chip = |word: &str| {
+        ["M1", "M2", "M3", "M4"]
             .iter()
-            .any(|s| s.to_ascii_lowercase().contains("snapdragon"))
-        {
-            return Err("installer-preview-target-snapdragon");
-        }
+            .any(|chip| word.eq_ignore_ascii_case(chip))
+    };
+    if apple
+        && (architecture == "aarch64"
+            || model
+                .split_whitespace()
+                .chain(variant.split_whitespace())
+                .any(names_apple_chip))
+    {
+        return Err("installer-preview-target-apple-silicon");
+    }
+
+    // A board-only report may have no processor name. The product can
+    // rule out generic media without identifying a panel or authorizing a write.
+    let dell = vendor.eq_ignore_ascii_case("Dell") || vendor.eq_ignore_ascii_case("Dell Inc.");
+    if (dell && model.eq_ignore_ascii_case("XPS 13 9345"))
+        || (lenovo
+            && (model.eq_ignore_ascii_case("21N1") || model.eq_ignore_ascii_case("Yoga Slim 7x")))
+        || [model, variant].iter().any(|s| {
+            let name = s.to_ascii_lowercase();
+            if architecture == "aarch64" {
+                name.contains("snapdragon")
+            } else {
+                // An Intel laptop can also name a Snapdragon modem.
+                name.contains("snapdragon x ") || name.contains("snapdragon(r) x ")
+            }
+        })
+    {
+        return Err("installer-preview-target-snapdragon");
     }
     Ok("generic")
 }
