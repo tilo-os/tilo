@@ -354,6 +354,7 @@ pub fn list_identities(doc: &mut AutoCommit, certs: &[&DeviceCert]) {
             delegate: None,
             workspace_delegations: Vec::new(),
             removed: false,
+            backup_runner: None,
             entry: None,
         };
         doc.put(

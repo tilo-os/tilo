@@ -61,10 +61,11 @@ fn a_relayed_members_change_is_admitted_by_its_operations_author() {
     let mut written = owner.admitted_workspace().unwrap().clone();
     written.set_actor(owner.workspace_actor_in(&member_cert.device_public_key, 0));
     let signed = SignedMembershipOp::signed_writing(
+        WORKSPACE,
         &member_cert,
         &member_key,
         (
-            heads(&ops(&written)),
+            heads(&ops(&written, WORKSPACE)),
             u64::try_from(
                 at().duration_since(web_time::UNIX_EPOCH)
                     .unwrap()
@@ -116,12 +117,14 @@ fn an_operation_a_copy_holds_is_not_written_again_by_a_replay() {
         .peer();
 
     // The owner's own operation, in a change of its own, taken in from its other device.
+    let before_ops = ops(owner.admitted_workspace().unwrap(), WORKSPACE).len();
     let mut signed = owner.admitted_workspace().unwrap().clone();
     signed.set_actor(owner.workspace_actor_in(&owner_cert.device_public_key, 0));
     let op = SignedMembershipOp::signed_writing(
+        WORKSPACE,
         &owner_cert,
         &owner_key,
-        (heads(&ops(&signed)), now_ns()),
+        (heads(&ops(&signed, WORKSPACE)), now_ns()),
         MembershipOpCommand::Project {
             changes: Vec::new(),
         },
@@ -146,9 +149,10 @@ fn an_operation_a_copy_holds_is_not_written_again_by_a_replay() {
             at(),
         )
         .expect("the owner's own signed change is taken in");
-    let operations = ops(owner.admitted_workspace().unwrap()).len();
+    let operations = ops(owner.admitted_workspace().unwrap(), WORKSPACE).len();
     assert_eq!(
-        operations, 1,
+        operations,
+        before_ops + 1,
         "the workspace holds the signed operation once"
     );
 
@@ -166,7 +170,7 @@ fn an_operation_a_copy_holds_is_not_written_again_by_a_replay() {
             .is_empty()
     );
     assert_eq!(
-        ops(owner.admitted_workspace().unwrap()).len(),
+        ops(owner.admitted_workspace().unwrap(), WORKSPACE).len(),
         operations,
         "the copy holds the owner's operation once"
     );
@@ -194,9 +198,10 @@ fn a_hosts_change_is_admitted_under_its_host_actor() {
     host.set_actor(workspace_host_actor_at(&host_cert.device_public_key, 0));
     host.put(ROOT, "scratch", "from-the-host").unwrap();
     let op = SignedMembershipOp::signed_writing(
+        WORKSPACE,
         &host_cert,
         &host_key,
-        (heads(&ops(&host)), now_ns()),
+        (heads(&ops(&host, WORKSPACE)), now_ns()),
         MembershipOpCommand::Project {
             changes: Vec::new(),
         },
@@ -244,9 +249,10 @@ fn a_change_of_an_older_generation_waits_rather_than_being_refused() {
     let previous = old.get_heads();
     old.put(ROOT, "presets_v1", "from-before-the-base").unwrap();
     let op = SignedMembershipOp::signed_writing(
+        WORKSPACE,
         &owner_cert,
         &owner_key,
-        (heads(&ops(&old)), now_ns()),
+        (heads(&ops(&old, WORKSPACE)), now_ns()),
         MembershipOpCommand::Governance {
             rows: vec![GovernanceRow::Settings],
         },

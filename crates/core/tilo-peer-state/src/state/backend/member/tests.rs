@@ -879,7 +879,8 @@ fn the_owner_s_backup_runner_is_known_on_every_copy() {
         owner
             .governance_mut()
             .admit_member_device(&runner, &key, now)
-            .unwrap()
+            .is_err(),
+        "a runner taken out cannot admit itself back in"
     );
     assert!(
         !owner.governance().lists_backup_runner(&source),

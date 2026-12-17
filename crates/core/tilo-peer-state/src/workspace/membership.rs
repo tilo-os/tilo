@@ -955,9 +955,11 @@ fn persons_own(policy: &WorkspacePolicy, workspace: &str) -> bool {
 /// certificate its root signed: its own row, or its signed address among the workspace's holders.
 pub(crate) fn person_of_device(doc: &AutoCommit, device: &str) -> Option<String> {
     let row = match winner(doc, "peer_identities_v1", device) {
-        Some(automerge::ScalarValue::Bytes(bytes)) => {
-            crate::state::DeviceRow::certificate_of(&bytes).ok()
-        }
+        Some(automerge::ScalarValue::Bytes(bytes)) => tilo_failure::ignored!(
+            "a malformed identity row names no device certificate",
+            crate::state::DeviceRow::decode(&bytes).ok()
+        )
+        .map(|row| row.device_cert),
         _ => None,
     };
     let held = crate::state::keeping_devices_of(doc)
@@ -1249,7 +1251,7 @@ fn rows_permitted(
                     (before, written),
                     (elsewhere, &touched),
                 )?;
-                removals_marked((at, after), &touched, &op.author.device_public_key)?;
+                removals_marked((at, after), &touched)?;
             }
             _ => {
                 return Err(MembershipRefusal::Refused(format!(
@@ -1926,19 +1928,17 @@ fn readmits(
     Ok(())
 }
 
-/// Whether every stored row the change writes anew, `touched`, of a device other than `author`
-/// keeps the removal it stored at `at`. Another device's removal is a mark beside the row
-/// ([`crate::marks`]), which a readmission answers: one written into the row itself no readmission
-/// could, and the device could never come back. A device's own row is its own to write.
+/// Whether every stored row the change writes anew, `touched`, keeps the removal it stored at
+/// `at`. A removal is a mark beside the row ([`crate::marks`]), which a readmission answers: one
+/// written into the row itself no readmission could, and the device could never come back, its own
+/// row's writer included.
 ///
 /// # Errors
-/// Another device's row that stores a removal `at` did not, or drops one it did.
+/// A row that stores a removal `at` did not, or drops one it did.
 fn removals_marked(
     (at, after): (&AutoCommit, &AutoCommit),
     touched: &[&String],
-    author: &[u8; 32],
 ) -> Result<(), MembershipRefusal> {
-    let author = hex::encode(author);
     let stored = |doc: &AutoCommit, device: &str| match crate::workspace::winner_at(
         doc,
         "peer_identities_v1",
@@ -1952,7 +1952,6 @@ fn removals_marked(
     };
     match touched
         .iter()
-        .filter(|device| ***device != author)
         .find(|device| stored(at, device) != stored(after, device))
     {
         Some(device) => Err(MembershipRefusal::Refused(format!(

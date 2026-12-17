@@ -583,6 +583,7 @@ tilo_test_env::scenario! {
         );
         doc.delete(&rows, row.as_str()).unwrap();
         let op = crate::members::SignedMembershipOp::signed_writing(
+            peer.workspace_id(),
             &member_cert,
             &member_key,
             (

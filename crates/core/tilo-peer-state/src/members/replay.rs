@@ -1154,8 +1154,11 @@ fn effect(
         }
         // A key acting as an agent writes no answer: what an agent may do is its person's say.
         let caps = &op.author.capabilities;
-        let agent = matches!(&caps.agent, Some(s) if s.agent_grant().is_some() || !caps.server_key);
-        if agent && matches!(change, Change::Grant(grant) if is_answer(grant)) {
+        let is_agent_key =
+            matches!(&caps.agent, Some(s) if s.agent_grant().is_some() || !caps.server_key);
+        if (agent.is_some() || is_agent_key)
+            && matches!(change, Change::Grant(grant) if is_answer(grant))
+        {
             return Err(Box::new((
                 change.clone(),
                 "an agent answers for no one".into(),

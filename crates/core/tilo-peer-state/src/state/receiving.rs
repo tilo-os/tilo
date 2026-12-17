@@ -974,16 +974,20 @@ impl StatePeer {
         source: [u8; 32],
         now: SystemTime,
     ) -> Result<workspace::SenderAccess, String> {
+        let marked_removed = self.core.workspace_doc.as_ref().is_some_and(|doc| {
+            matches!(
+                doc.identities().get(&hex::encode(source)),
+                Some(Ok(row)) if row.removed
+            )
+        });
+        if marked_removed {
+            return Err(super::MembershipError::Absent.to_string());
+        }
         let held = self
             .certificate(&source, now)
             .and_then(|cert| self.role(&source, now).map(|_| cert));
         if let Err(revoked @ super::MembershipError::Revoked) = &held {
             return Err(revoked.to_string());
-        }
-        if let Ok(cert) = &held
-            && self.governance().removed_from_member_list(cert)
-        {
-            return Err(super::MembershipError::Absent.to_string());
         }
         let member = tilo_failure::ignored!(
             "a sender the workspace does not list with a role yet writes only its own admission",

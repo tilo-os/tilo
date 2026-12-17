@@ -351,6 +351,7 @@ pub fn admit_workspace_changes(
                 judged,
                 &candidate,
                 applied,
+                input.workspace,
                 (input.before, input.signed_here),
             )?;
             // Where the changes it applied write, as their signers' checks read them. Governance
@@ -363,23 +364,9 @@ pub fn admit_workspace_changes(
             // What a device whose person holds `SETTINGS` may publish without an operation naming
             // the rows: checkpoints, and only its own. Asked only of a batch that writes one.
             let held = super::Held::new(judged, input.workspace);
-            // An import step says which of a person's writes that name no one are theirs, and
-            // every receiver admits those as the person's: it decides what the workspace's
-            // history is, so the workspace's administrators alone write one, whatever else the
-            // batch carries.
-            let imported_writers =
-                super::signers_writing_prefix(&signers, crate::IMPORTED_HISTORY_PREFIX);
-            if !imported_writers.is_empty() {
-                let settings = held.checkpoint_publishers(input.now_ns, &signers);
-                if imported_writers
-                    .iter()
-                    .any(|signer| !settings.contains(signer))
-                {
-                    return Err(WorkspaceRefusal::GovernanceWriter.into());
-                }
-            }
+            imported_history_allowed(&held, &signers, input.now_ns)?;
             if let Some(before) = input.before {
-                super::marks_kept(before, &candidate, &touched)?;
+                super::marks_kept(before, &candidate, &touched, input.workspace)?;
                 super::marks_judged(&held, (before, &candidate), &touched, input.now_ns, false)?;
             }
             let keeps = if grown > 0
@@ -439,6 +426,7 @@ pub fn admit_workspace_changes(
                 judged,
                 &candidate,
                 authored,
+                input.workspace,
                 (input.before, input.signed_here),
             )?;
             let held = super::Held::new(judged, input.workspace);
@@ -456,6 +444,28 @@ pub fn admit_workspace_changes(
         }
         super::base::Lineage::Refounded => Err(WorkspaceRefusal::Refounded.into()),
     }
+}
+
+/// An import step says which of a person's writes that name no one are theirs, and every receiver
+/// admits those as the person's: it decides what the workspace's history is, so the workspace's
+/// administrators alone write one, whatever else the batch carries.
+fn imported_history_allowed(
+    held: &super::Held<'_>,
+    signers: &BTreeMap<[u8; 32], Vec<super::SignedChange>>,
+    now_ns: u64,
+) -> Result<(), WorkspaceRefusal> {
+    let imported_writers = super::signers_writing_prefix(signers, crate::IMPORTED_HISTORY_PREFIX);
+    if imported_writers.is_empty() {
+        return Ok(());
+    }
+    let settings = held.checkpoint_publishers(now_ns, signers);
+    if imported_writers
+        .iter()
+        .any(|signer| !settings.contains(signer))
+    {
+        return Err(WorkspaceRefusal::GovernanceWriter);
+    }
+    Ok(())
 }
 
 /// Whether `candidate`, a newer base `signers` signed, is taken in over `held`: its maker is one
@@ -509,7 +519,7 @@ fn base_keeps_marks(
             .map(|key| (key.to_owned(), super::rows::Wrote::Whole))
             .into_iter()
             .collect();
-    super::marks_kept(before, candidate, &whole)?;
+    super::marks_kept(before, candidate, &whole, held.workspace)?;
     super::marks_judged(held, (before, candidate), &whole, now_ns, true)
 }
 
@@ -547,7 +557,13 @@ fn first_member_list(
         .map_err(WorkspaceRefusal::Membership)?;
     // The changes this first copy newly applied, never the batch's unfiltered bytes.
     let applied = applied_changes(&mut candidate, None);
-    let signers = super::signed_actors(&candidate, &candidate, applied, (None, input.signed_here))?;
+    let signers = super::signed_actors(
+        &candidate,
+        &candidate,
+        applied,
+        input.workspace,
+        (None, input.signed_here),
+    )?;
     // With no rules held yet, no role is judged here: each signer stood when it wrote, as its
     // change's own past says, and each change writes its own device's rows, never another's. The
     // founding change trusts its own signer's signature, under the row it founds the workspace
@@ -700,7 +716,7 @@ fn enrolling_writes(
     let applied = applied_changes(&mut candidate, Some(before));
     let touched =
         super::rows::touched(&candidate, &applied).ok_or(WorkspaceRefusal::WriteForbidden)?;
-    super::marks_kept(before, &candidate, &touched)?;
+    super::marks_kept(before, &candidate, &touched, input.workspace)?;
     crate::marks::founded_kept(before, &candidate, false)?;
     // A key its person made, listed already, records the grant it is admitted under beside
     // the row it wrote: that grant alone, and only its own. Such a batch adds no operation, and
@@ -728,6 +744,7 @@ fn enrolling_writes(
         before,
         &candidate,
         applied,
+        input.workspace,
         (Some(before), input.signed_here),
     )?;
     if signers.keys().any(|signer| *signer != sender) {

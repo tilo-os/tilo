@@ -357,6 +357,13 @@ pub fn carried(
         return Ok(false);
     };
     let mut before = before.clone();
+    let workspace = match before.get(ROOT, "workspace").ok().flatten() {
+        Some((Value::Scalar(s), _)) => match s.as_ref() {
+            ScalarValue::Str(value) => value.to_string(),
+            _ => String::new(),
+        },
+        _ => String::new(),
+    };
     let was_generation = generation(&before);
     let recorded = held_hashes(adopted, held_as);
     let changes = before.get_changes(&[]);
@@ -370,7 +377,7 @@ pub fn carried(
             // The base covers the number with a change of somebody else's making, so this one,
             // the device's own, is not held; past what it covers, the device's own is signed by
             // it, or carries no operation to sign.
-            let signed = signed_as(change, held_as, was_generation);
+            let signed = signed_as(change, held_as, was_generation, &workspace);
             match recorded.as_ref().and_then(|held| held.get(&change.seq())) {
                 Some(held) => *held != change.hash().0 && signed,
                 None => change.seq() > covered && signed,
@@ -466,7 +473,12 @@ fn held_hashes(
 
 /// Whether `change` is one whose signed operation names a device writing as `held_as` in
 /// `generation`: an operation's author device, or its host copy, is that actor.
-fn signed_as(change: &automerge::Change, held_as: &ActorId, generation: u64) -> bool {
+fn signed_as(
+    change: &automerge::Change,
+    held_as: &ActorId,
+    generation: u64,
+    workspace: &str,
+) -> bool {
     let Ok(writes) = crate::members::op::writes_of(change) else {
         return false;
     };
@@ -480,7 +492,7 @@ fn signed_as(change: &automerge::Change, held_as: &ActorId, generation: u64) -> 
         && writes.ops.iter().all(|(op, before)| {
             op.writes == Some(*before)
                 && op.author.device_public_key == device
-                && op.verify().is_ok()
+                && op.verify(workspace).is_ok()
                 && (*held_as == crate::workspace_device_actor_at(&device, generation)
                     || *held_as == crate::workspace_host_actor_at(&device, generation))
         })

@@ -341,8 +341,12 @@ tilo_test_env::scenario! {
                 "a device {what}, which signed nothing on the workspace, anchors nothing"
             );
         }
+        listed.set_actor(crate::workspace_device_actor_at(
+            &editor.device_public_key,
+            0,
+        ));
         sign(&mut listed, &editor_device(), Vec::new());
-        listed.commit();
+        crate::fixture::sign_pending(&mut listed, &editor_device().0);
         through(&editor, &listed).expect("the editor's device signed on the owner's founding");
     }
 
@@ -1445,7 +1449,6 @@ fn list_device(doc: &mut AutoCommit, cert: &DeviceCert) {
         delegate: None,
         workspace_delegations: Vec::new(),
         removed: false,
-        backup_runner: None,
         entry: None,
         backup_runner: None,
     };
@@ -2081,12 +2084,36 @@ fn signed_base(doc: &AutoCommit) -> AutoCommit {
 
 const BASE_WRITER: Result<(), WorkspaceRefusal> = Err(WorkspaceRefusal::GovernanceWriter);
 
+/// A change on `next`'s base alone writing `value` as its compaction signature, signed by `signer`.
+fn signed_compaction_copy(
+    next: &AutoCommit,
+    signer: &(ed25519_dalek::SigningKey, DeviceCert),
+    value: Vec<u8>,
+) -> Vec<u8> {
+    let base = super::super::base::root(&mut next.clone()).unwrap();
+    let mut signing = next.clone().fork_at(&[base]).unwrap();
+    let generation = super::super::base::generation(next);
+    signing.set_actor(crate::workspace_device_actor_at(
+        &signer.1.device_public_key,
+        generation,
+    ));
+    signing
+        .put(ROOT, super::super::compaction::COMPACTION_KEY, value)
+        .unwrap();
+    crate::fixture::sign_pending(&mut signing, &signer.0);
+    signing
+        .get_last_local_change()
+        .unwrap()
+        .raw_bytes()
+        .to_vec()
+}
+
 /// What a base says of itself is the state its maker signed, so no change after it rewrites it,
 /// the owner's included: its generation, which every device signs its governance under, its
 /// coverage, the heads it replaced, which `lineage` drops waiting changes by, the history it kept
 /// and its signature. That holds in a batch on the base, beside a newer base and in a newcomer's
-/// first copy. A signed compaction enters as before, and so does another device's copy of its
-/// signature, which changes nothing: the real signature still enters after it.
+/// first copy. A signed compaction enters as before, and another device's copy of its signature
+/// does not stand for the maker's own.
 #[test]
 fn what_a_base_says_of_itself_is_written_by_its_maker_alone() {
     use super::super::{base::*, compaction::COMPACTION_KEY};
@@ -2127,45 +2154,32 @@ fn what_a_base_says_of_itself_is_written_by_its_maker_alone() {
     // The editor's delete or overwrite of the signature, its dependencies pointed at the base
     // alone: its op still names the signature it takes the place of.
     let repointed = |edit: fn(&mut AutoCommit)| {
-        let change = changes_after(&based, edit).pop().unwrap();
+        let change = changes_after_by(&based, (&editor_device().1, &editor_device().0), edit)
+            .pop()
+            .unwrap();
         let mut change = automerge::Change::try_from(&change[..]).unwrap().decode();
         change.deps = vec![root(&mut based.clone()).unwrap()];
         change.hash = None;
         automerge::Change::from(change).raw_bytes().to_vec()
     };
-    let delete = repointed(|doc| doc.delete(ROOT, COMPACTION_KEY).unwrap());
-    let overwrite = repointed(|doc| doc.put(ROOT, COMPACTION_KEY, vec![1_u8, 2, 3]).unwrap());
-    let nested = changes_after(&based, |doc| {
-        let (_, covers) = doc.get(ROOT, COVERS_KEY).unwrap().unwrap();
-        doc.put(&covers, "ff", 99_u64).unwrap();
-    });
-    let earlier_gone = changes_after(&based, |doc| doc.delete(ROOT, EARLIER_KEY).unwrap());
-    let replaced_gone = changes_after(&based, |doc| doc.delete(ROOT, REPLACED_KEY).unwrap());
-    for batch in [
-        vec![delete],
-        vec![overwrite],
-        nested,
-        earlier_gone,
-        replaced_gone,
-    ] {
+    let batches = [
+        vec![repointed(|doc| doc.delete(ROOT, COMPACTION_KEY).unwrap())],
+        vec![repointed(|doc| {
+            doc.put(ROOT, COMPACTION_KEY, vec![1_u8, 2, 3]).unwrap();
+        })],
+        changes_after(&based, |doc| {
+            let (_, covers) = doc.get(ROOT, COVERS_KEY).unwrap().unwrap();
+            doc.put(&covers, "ff", 99_u64).unwrap();
+        }),
+        changes_after(&based, |doc| doc.delete(ROOT, EARLIER_KEY).unwrap()),
+        changes_after(&based, |doc| doc.delete(ROOT, REPLACED_KEY).unwrap()),
+    ];
+    for batch in batches {
         assert_eq!(
             admitted(Some(&based), editor, &batch).map(|_| ()),
             BASE_WRITER
         );
     }
-    // A change on the newer base alone writing `value` as its signature, under `actor`.
-    let signing = |actor: u8, value: Vec<u8>| {
-        let base = root(&mut next.clone()).unwrap();
-        let mut signing = next.clone().fork_at(&[base]).unwrap();
-        signing.set_actor(automerge::ActorId::from([actor; 16]));
-        signing.put(ROOT, COMPACTION_KEY, value).unwrap();
-        signing.commit();
-        signing
-            .get_last_local_change()
-            .unwrap()
-            .raw_bytes()
-            .to_vec()
-    };
     let Some((automerge::Value::Scalar(real), _)) = next.get(ROOT, COMPACTION_KEY).unwrap() else {
         panic!("the newer base is signed")
     };
@@ -2173,17 +2187,19 @@ fn what_a_base_says_of_itself_is_written_by_its_maker_alone() {
         panic!("a signature is bytes")
     };
     let base_alone: Vec<Vec<u8>> = all_changes(&next).into_iter().take(1).collect();
-    let later = changes_after(&next, |doc| hold_document(doc, "file:/plan.md"));
+    let bad_copy = signed_compaction_copy(&next, &viewer_device(), vec![1, 2, 3]);
+    let real_copy = signed_compaction_copy(&next, &editor_device(), real);
     for before in [Some(&based), None] {
         admitted(before, owner, &all_changes(&next)).expect("the newer base and its signature");
-        let unsigned = [all_changes(&next), vec![signing(0, vec![1, 2, 3])]].concat();
+        let unsigned = [all_changes(&next), vec![bad_copy.clone()]].concat();
         assert_eq!(admitted(before, editor, &unsigned).map(|_| ()), BASE_WRITER);
-        let copied = [base_alone.clone(), vec![signing(0xee, real.clone())]].concat();
-        let copy = admitted(before, editor, &copied)
-            .expect("a copy of the signature")
-            .candidate;
-        let real = [all_changes(&next), later.clone()].concat();
-        admitted(Some(&copy), owner, &real).expect("the real signature after a copy of it");
+        let copied = [base_alone.clone(), vec![real_copy.clone()]].concat();
+        assert!(matches!(
+            admitted(before, editor, &copied),
+            Err(WorkspaceRefusal::Compaction(
+                super::super::compaction::CompactionRefusal::Unproven(_)
+            ))
+        ));
     }
 }
 
@@ -2474,9 +2490,10 @@ fn projecting(
     let before = doc.get_heads();
     doc.set_actor(peer.workspace_actor_in(&actor.device_public_key, 0));
     let signed = SignedMembershipOp::signed_writing(
+        peer.workspace_id(),
         cert,
         key,
-        (heads(&ops(&doc)), at_ns),
+        (heads(&ops(&doc, peer.workspace_id())), at_ns),
         MembershipOpCommand::Project { changes },
         Some(pending_writes(&doc).unwrap()),
     )
@@ -2969,9 +2986,10 @@ tilo_test_env::scenario! {
         forged.set_actor(owner.workspace_actor_in(&member_cert.device_public_key, 0));
         forged.put(automerge::ROOT, "scratch", "carried").unwrap();
         let signed = SignedMembershipOp::signed_writing(
+            owner.workspace_id(),
             &owner_cert,
             &owner_key,
-            (heads(&ops(&forged)), now_ns()),
+            (heads(&ops(&forged, owner.workspace_id())), now_ns()),
             MembershipOpCommand::Project {
                 changes: Vec::new(),
             },
@@ -3432,7 +3450,7 @@ phase a_first_member_list_judges_each_devices_rows;
                 None,
                 member(&key(0xB0), editor_root()),
                 &owner_root(),
-                &[editor_device().1.device_public_key],
+                &[owner_device().1.device_public_key],
                 &whole,
             )
             .is_ok(),
@@ -3974,7 +3992,7 @@ fn holds_change(peer: &StatePeer, bytes: &[u8]) -> bool {
 
 /// The operation `changes` add to what `peer` holds.
 fn added_op(peer: &StatePeer, changes: &[Vec<u8>]) -> SignedMembershipOp {
-    let held = ops(peer.admitted_workspace().unwrap());
+    let held = ops(peer.admitted_workspace().unwrap(), peer.workspace_id());
     let mut with = peer.admitted_workspace().unwrap().clone();
     tilo_automerge::ApplyIncoming::apply_incoming(
         &mut with,
@@ -3983,7 +4001,7 @@ fn added_op(peer: &StatePeer, changes: &[Vec<u8>]) -> SignedMembershipOp {
             .map(|bytes| automerge::Change::from_bytes(bytes.clone()).unwrap()),
     )
     .unwrap();
-    ops(&with)
+    ops(&with, peer.workspace_id())
         .into_iter()
         .find(|(id, _)| !held.contains_key(id))
         .map(|(_, op)| std::sync::Arc::unwrap_or_clone(op))

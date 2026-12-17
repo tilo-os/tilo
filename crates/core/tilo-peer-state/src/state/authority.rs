@@ -1326,7 +1326,7 @@ impl StatePeer {
     /// [`workspace_device_actor_at`] for a member copy's.
     #[must_use]
     pub fn workspace_actor_in(&self, device: &[u8; 32], generation: u64) -> automerge::ActorId {
-        if self.workspace_host {
+        if self.workspace_host && self.own_device.is_none_or(|own| own == *device) {
             crate::workspace_host_actor_at(device, generation)
         } else {
             crate::workspace_device_actor_at(device, generation)

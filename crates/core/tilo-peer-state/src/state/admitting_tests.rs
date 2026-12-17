@@ -596,18 +596,8 @@ fn removal_mark(
 ) -> Vec<Vec<u8>> {
     let mut doc = peer.core.workspace_doc.clone().unwrap();
     let before = doc.get_heads();
-    let key = hex::encode(device);
-    let mut row =
-        DeviceRow::decode(&crate::workspace::governance_of(Some(&doc)).identities[&key]).unwrap();
-    row.removed = true;
     doc.set_actor(peer.workspace_actor_of(writer));
-    let identities = doc.get(ROOT, "peer_identities_v1").unwrap().unwrap().1;
-    doc.put(
-        &identities,
-        key,
-        automerge::ScalarValue::Bytes(row.encode().unwrap()),
-    )
-    .unwrap();
+    crate::marks::remove(&mut doc, &device).unwrap();
     if apart {
         super::governance_writes::commit_governance(&mut doc, super::now_secs(now), None, writer)
             .unwrap();
@@ -675,7 +665,7 @@ fn every_receiver_refuses_a_forged_removal_mark() {
     assert!(
         refusal
             .to_string()
-            .contains("is not the writer's to remove"),
+            .contains("is removed only by one who may take it out"),
         "{refusal:?}"
     );
 

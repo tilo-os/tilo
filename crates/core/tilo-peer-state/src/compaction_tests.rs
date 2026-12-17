@@ -52,9 +52,11 @@ fn sent(doc: &AutoCommit) -> NeighbourMsg {
 /// unsigned, or carrying the membership operation `sign` makes of the founding's writes.
 fn founding_naming(
     owner: &DeviceCert,
+    signer: Option<&SigningKey>,
     sign: Option<&dyn Fn(&AutoCommit) -> crate::members::SignedMembershipOp>,
 ) -> AutoCommit {
     let mut doc = AutoCommit::new();
+    doc.set_actor(automerge::ActorId::from(owner.device_public_key.to_vec()));
     crate::state::seed::founding_rows(
         &mut doc,
         WORKSPACE,
@@ -68,7 +70,11 @@ fn founding_naming(
         let op = sign(&doc);
         crate::members::put_op(&mut doc, &op).unwrap();
     }
-    doc.commit();
+    if let Some(key) = signer {
+        crate::fixture::sign_pending(&mut doc, key);
+    } else {
+        doc.commit();
+    }
     doc
 }
 
@@ -267,6 +273,7 @@ tilo_test_env::scenario! {
 
         let signed = founding_naming(
             &owner,
+            Some(&owner_key),
             Some(&|doc| owner_row_op((&owner, &owner_key), Vec::new(), pending(doc))),
         );
         let mut copy = newcomer();
@@ -274,17 +281,20 @@ tilo_test_env::scenario! {
             .expect("a founding the owner's device signed whole");
         assert_eq!(compaction::verified_start(&signed, WORKSPACE), Ok(()));
 
-        let unsigned = founding_naming(&owner, None);
+        let unsigned = founding_naming(&owner, Some(&owner_key), None);
         let by_another_key = founding_naming(
             &owner,
+            Some(&owner_key),
             Some(&|doc| owner_row_op((&owner, &stranger_key), Vec::new(), pending(doc))),
         );
         let over_something_else = founding_naming(
             &owner,
+            Some(&owner_key),
             Some(&|_| owner_row_op((&owner, &owner_key), Vec::new(), [7; 32])),
         );
         let without_a_root = founding_naming(
             &owner,
+            Some(&owner_key),
             Some(&|doc| {
                 owner_row_op(
                     (&owner, &owner_key),
@@ -321,8 +331,8 @@ tilo_test_env::scenario! {
     // A first change naming the owner and listing their device, which no device signed: the
     // newcomer takes no owner from it, nor does its start check alone.
     {
-        let (_, owner) = owner();
-        let (taken, start) = first_copy_of(&founding_naming(&owner, None));
+        let (owner_key, owner) = owner();
+        let (taken, start) = first_copy_of(&founding_naming(&owner, Some(&owner_key), None));
         assert!(
             taken.as_ref().is_err_and(
                 |refusal| refusal.contains(&CompactionRefusal::NotFounded.to_string())
@@ -336,10 +346,11 @@ tilo_test_env::scenario! {
     // The founding's operation carries the owner's device certificate, but another key signed
     // it: the newcomer takes no owner from it, nor does its start check alone.
     {
-        let (_, owner) = owner();
+        let (owner_key, owner) = owner();
         let stranger_key = SigningKey::from_bytes(&[62; 32]);
         let founding = founding_naming(
             &owner,
+            Some(&owner_key),
             Some(&|doc| {
                 owner_row_op(
                     (&owner, &stranger_key),
@@ -452,11 +463,11 @@ tilo_test_env::scenario! {
         )
         .unwrap();
         crate::members::put_op(&mut forged, &op).unwrap();
-        forged.commit();
+        crate::fixture::sign_pending(&mut forged, &stranger_key);
         assert_eq!(compaction::verified_start(&forged, WORKSPACE), Ok(()));
         let compacted = compaction::compact(
             &forged,
-            automerge::ActorId::from(stranger.device_public_key.to_vec()),
+            crate::workspace_device_actor_at(&stranger.device_public_key, 1),
             (&stranger, &stranger_key),
             WORKSPACE,
             3,
@@ -1044,7 +1055,8 @@ fn a_base_from_before_whole_hashes_holds_an_admission_by_its_number() {
     let earlier = peer.own_admissions(&guest.device_public_key);
     // The base as a build of before made it: what it replaced under the key that build wrote.
     let actor = peer.workspace_actor_in(&owner.device_public_key, 1);
-    let mut made = crate::workspace::base::rebase(&document_of(&peer), actor).unwrap();
+    let mut made =
+        crate::workspace::base::rebase(&document_of(&peer), actor.clone(), &owner_key).unwrap();
     let mut change = made.get_last_local_change().unwrap().decode();
     for op in &mut change.operations {
         if op.key == automerge::legacy::Key::Map(crate::workspace::base::REPLACED_KEY.into()) {
@@ -1052,7 +1064,9 @@ fn a_base_from_before_whole_hashes_holds_an_admission_by_its_number() {
         }
     }
     change.hash = None;
-    let change = automerge::Change::from(change);
+    let change =
+        crate::workspace::signature::sign_stored(&automerge::Change::from(change), &owner_key)
+            .unwrap();
     let mut old = crate::workspace::candidate(None, &[change.raw_bytes().to_vec()]).unwrap();
     let command = crate::members::MembershipOpCommand::Compact {
         workspace: WORKSPACE.into(),
@@ -1067,13 +1081,19 @@ fn a_base_from_before_whole_hashes_holds_an_admission_by_its_number() {
         1,
         command,
     );
+    old.set_actor(actor);
     old.put(
         ROOT,
         compaction::COMPACTION_KEY,
         signed.unwrap().to_bytes().unwrap(),
     )
     .unwrap();
-    old.commit();
+    crate::workspace::signature::commit(
+        &mut old,
+        &owner_key,
+        &automerge::transaction::CommitOptions::default(),
+    )
+    .unwrap();
     let governance = vec![postcard::to_stdvec(&sent(&old)).unwrap()];
     let row = crate::own_admission::further_device_row_turn(
         WORKSPACE,

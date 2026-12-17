@@ -344,9 +344,10 @@ fn edited(
     doc.set_actor(peer.workspace_actor_in(&cert.device_public_key, 0));
     edit(&mut doc);
     let signed = SignedMembershipOp::signed_writing(
+        peer.workspace_id(),
         cert,
         key,
-        (heads(&ops(&doc)), 0),
+        (heads(&ops(&doc, peer.workspace_id())), 0),
         MembershipOpCommand::Project {
             changes: Vec::new(),
         },
@@ -1462,9 +1463,13 @@ fn a_base_readmission_answers_only_removals_the_base_holds() {
     )
     .unwrap();
     let signed = SignedMembershipOp::signed_writing(
+        crate::fixture::WORKSPACE,
         &owner.1,
         &owner.0,
-        (heads(&ops(&doc)), crate::fixture::ns(f.now)),
+        (
+            heads(&ops(&doc, crate::fixture::WORKSPACE)),
+            crate::fixture::ns(f.now),
+        ),
         MembershipOpCommand::Readmit {
             device,
             root: root_kept(&f),
@@ -1486,7 +1491,7 @@ fn a_base_readmission_answers_only_removals_the_base_holds() {
 }
 
 /// No device writes another device's row removed: a removal is a mark, which a readmission
-/// answers, so the device can always be taken back. A device still writes its own row removed.
+/// answers, so the device can always be taken back.
 #[test]
 fn a_removal_is_written_as_a_mark_never_into_the_row() {
     let f = renewed();
@@ -1500,6 +1505,13 @@ fn a_removal_is_written_as_a_mark_never_into_the_row() {
     let why = refused(&f.peer, &f, written, "another device's row written removed");
     assert!(why.contains("by a mark beside its row"), "{why}");
     assert!(!f.peer.governance().removed_from_member_list(&f.held));
+}
+
+/// A device writes no removal into its own row either: a removal stored in the row is one no
+/// readmission answers, so once a copy took it in, the owner could never take the device back.
+#[test]
+fn a_device_writes_no_removal_into_its_own_row() {
+    let f = renewed();
     let own = renewal_written(
         &f.peer,
         (&f.held, &f.device),
@@ -1507,8 +1519,15 @@ fn a_removal_is_written_as_a_mark_never_into_the_row() {
         None,
         f.now,
     );
-    let taken = carried(&f.peer, &f, own).expect("a device's own row written removed");
-    assert!(taken.governance().removed_from_member_list(&f.held));
+    let why = refused(&f.peer, &f, own, "a device's own row written removed");
+    assert!(
+        why.contains(&format!(
+            "device {} is removed by a mark beside its row, never in it",
+            hex::encode(f.device.verifying_key().to_bytes())
+        )),
+        "{why}"
+    );
+    assert!(!f.peer.governance().removed_from_member_list(&f.held));
 }
 
 /// A member who may not remove anyone writes a removed device's row removed, where a mark already
@@ -1601,6 +1620,7 @@ fn a_readmission_written_without_its_answers_is_refused_by_name() {
     let owner = crate::fixture::device(1, 2);
     let root = root_kept(&f);
     let op = SignedMembershipOp::signed(
+        crate::fixture::WORKSPACE,
         &owner.1,
         &owner.0,
         Vec::new(),

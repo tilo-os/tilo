@@ -1693,9 +1693,38 @@ impl PeerGovernanceMut<'_> {
         key: &dyn DeviceSigner,
         now: SystemTime,
     ) -> Result<bool, String> {
-        self.rewrite_row(device, key, now, |row| {
-            !std::mem::replace(&mut row.removed, true)
-        })
+        let mut doc = self
+            .peer
+            .core
+            .workspace_doc
+            .clone()
+            .ok_or("workspace governance missing")?;
+        let id = hex::encode(device);
+        let bytes = workspace::governance_of(Some(&doc))
+            .identities
+            .get(&id)
+            .cloned()
+            .ok_or("member identity missing")?;
+        let row = DeviceRow::decode(&bytes).map_err(err)?;
+        if row.removed {
+            return Ok(false);
+        }
+        let before = doc.get_heads();
+        doc.set_actor(self.peer.workspace_actor_of(key));
+        // A removed device's verdicts on others' writes and the checks it gave go with it, in
+        // the removal's own change: its person took them out of the workspace's life, and no
+        // one else keeps or clears them.
+        clear_slice_rows(&mut doc, &row.device_cert.user_public_key, &device).map_err(err)?;
+        crate::marks::remove(&mut doc, &device)?;
+        // A backup runner taken out is listed by no device from then on.
+        let mut listing = super::identity_rows::identity_rows(&doc).map_err(err)?;
+        listing.retain_mut(|(_, _, row)| {
+            row.backup_runner
+                .take_if(|runner| *runner == device)
+                .is_some()
+        });
+        super::identity_rows::put_identity_rows(&mut doc, &listing).map_err(err)?;
+        self.peer.write_governance(doc, &before, key, now)
     }
 
     /// List `runner` as the backup runner of `key`'s device, in that device's own row, or no
@@ -1739,17 +1768,23 @@ impl PeerGovernanceMut<'_> {
             .get(&id)
             .cloned()
             .ok_or("member identity missing")?;
-        let row = DeviceRow::decode(&bytes).map_err(err)?;
-        if row.removed {
+        let mut row = DeviceRow::decode(&bytes).map_err(err)?;
+        if !edit(&mut row) {
             return Ok(false);
         }
+        let identities = doc
+            .get(ROOT, "peer_identities_v1")
+            .map_err(err)?
+            .ok_or("member identities missing")?
+            .1;
         let before = doc.get_heads();
         doc.set_actor(self.peer.workspace_actor_of(key));
-        // A removed device's verdicts on others' writes and the checks it gave go with it, in
-        // the removal's own change: its person took them out of the workspace's life, and no
-        // one else keeps or clears them.
-        clear_slice_rows(&mut doc, &row.device_cert.user_public_key, &device).map_err(err)?;
-        crate::marks::remove(&mut doc, &device)?;
+        doc.put(
+            &identities,
+            id,
+            automerge::ScalarValue::Bytes(row.encode().map_err(err)?),
+        )
+        .map_err(err)?;
         self.peer.write_governance(doc, &before, key, now)
     }
 

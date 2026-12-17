@@ -1352,7 +1352,7 @@ fn import_step_frame(
         hex::encode(&step.signature[..16])
     );
     doc.put(ROOT, key.as_str(), json.as_str()).unwrap();
-    doc.commit();
+    crate::fixture::sign_pending(&mut doc, signer);
     NeighbourMsg::SyncResp {
         changes: doc
             .get_changes(&heads)

@@ -130,6 +130,9 @@ fn standing(
         });
     }
     if let Some(identity) = identity {
+        if identity.removed && removal == Removal::Refuses && ends_at.is_none() {
+            return Err(MembershipError::Absent);
+        }
         let mut revoked = false;
         for entry in &identity.revocations {
             if entry.user_public_key != cert.user_public_key {

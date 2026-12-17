@@ -291,6 +291,7 @@ fn signed_actors(
     judged: &AutoCommit,
     candidate: &AutoCommit,
     applied: Vec<automerge::Change>,
+    workspace: &str,
     (before, signed_here): (Option<&AutoCommit>, &[automerge::ChangeHash]),
 ) -> Result<std::collections::BTreeMap<[u8; 32], Vec<SignedChange>>, AdmissionFailure> {
     let generation = base::generation(candidate);
@@ -323,15 +324,7 @@ fn signed_actors(
         let operations = change.decode().operations;
         // What a base says of itself is the base's alone: a change that writes it otherwise
         // would move the generation every other change is read at.
-        if !change.deps().is_empty()
-            && operations.iter().any(|op| {
-                matches!(
-                    (&op.obj, &op.key),
-                    (automerge::legacy::ObjectId::Root, automerge::legacy::Key::Map(key))
-                        if base::written_by_base(key)
-                )
-            })
-        {
+        if !change.deps().is_empty() && writes_base_key(&operations) {
             return Err(WorkspaceRefusal::GovernanceWriter.into());
         }
         // Every change is its device's, whichever device relayed it: the signature names the
@@ -341,16 +334,7 @@ fn signed_actors(
         // copies holding that history took its changes in: one a later change took off the list
         // still wrote its earlier changes as the host it was.
         hosts.extend(hosts_named(&operations));
-        let mut covered = std::collections::BTreeSet::new();
-        let mut moved = false;
-        for dep in change.deps() {
-            if let Some((heads, moves)) = pasts.get(dep) {
-                covered.extend(heads.iter().copied());
-                moved |= *moves;
-            } else if held.contains(dep) {
-                covered.insert(*dep);
-            }
-        }
+        let (covered, moved) = change_past(change.deps(), &pasts, &held);
         let held_past = before.is_some() && !moved && covered.len() == held.len();
         // A base's own change holds the history's operations as its state, not as writes of
         // its own: the compaction's signature holds the base, and [`super::compaction`] judges
@@ -365,42 +349,7 @@ fn signed_actors(
             });
             continue;
         }
-        // A change that carries no operation signs nothing for one: its writes are not digested.
-        let writes = crate::members::op::carries_ops(&operations)
-            .then(|| crate::members::op::writes_of_ops(&operations))
-            .transpose()
-            .map_err(|error| {
-                crate::members::op::logged(error, crate::members::op::kept(&operations))
-            })
-            .map_err(|error| AdmissionFailure::Refused(WorkspaceRefusal::Malformed(error)))?;
-        let author = writes
-            .as_ref()
-            .and_then(|writes| writes.ops.first())
-            .map(|(op, _)| op.author.clone());
-        if let Some(writes) = writes.filter(|_| author.is_some()) {
-            // The operations sign the writes before them in their own change, and nothing after:
-            // one digest, no trailing write.
-            if writes.trailing
-                || writes
-                    .ops
-                    .iter()
-                    .any(|(op, before)| op.writes != Some(*before))
-            {
-                return Err(WorkspaceRefusal::Unsigned.into());
-            }
-            // And they are the change signer's own: a change is its writer's, and another
-            // device's operation in it is the writer vouching for what it did not sign.
-            if writes
-                .ops
-                .iter()
-                .any(|(op, _)| op.author.device_public_key != signed_by)
-            {
-                return Err(WorkspaceRefusal::ForeignActor.into());
-            }
-            for (op, _) in &writes.ops {
-                op.verify().map_err(|_| WorkspaceRefusal::Unsigned)?;
-            }
-        }
+        let author = verify_change_ops(&operations, signed_by, workspace)?;
         // Where the change's writes lie, read once against the document that holds them.
         let written = rows::written_ops(candidate, &mut places, &operations).ok_or_else(|| {
             WorkspaceRefusal::Malformed("a change writes an object no key holds".into())
@@ -417,6 +366,80 @@ fn signed_actors(
         });
     }
     Ok(signed)
+}
+
+fn writes_base_key(operations: &[automerge::legacy::Op]) -> bool {
+    operations.iter().any(|op| {
+        matches!(
+            (&op.obj, &op.key),
+            (automerge::legacy::ObjectId::Root, automerge::legacy::Key::Map(key))
+                if base::written_by_base(key)
+        )
+    })
+}
+
+fn change_past(
+    deps: &[automerge::ChangeHash],
+    pasts: &BTreeMap<
+        automerge::ChangeHash,
+        (std::collections::BTreeSet<automerge::ChangeHash>, bool),
+    >,
+    held: &std::collections::BTreeSet<automerge::ChangeHash>,
+) -> (std::collections::BTreeSet<automerge::ChangeHash>, bool) {
+    let mut covered = std::collections::BTreeSet::new();
+    let mut moved = false;
+    for dep in deps {
+        if let Some((heads, moves)) = pasts.get(dep) {
+            covered.extend(heads.iter().copied());
+            moved |= *moves;
+        } else if held.contains(dep) {
+            covered.insert(*dep);
+        }
+    }
+    (covered, moved)
+}
+
+fn verify_change_ops(
+    operations: &[automerge::legacy::Op],
+    signed_by: [u8; 32],
+    workspace: &str,
+) -> Result<Option<tilo_user_identity::DeviceCert>, AdmissionFailure> {
+    // A change that carries no operation signs nothing for one: its writes are not digested.
+    let writes = crate::members::op::carries_ops(operations)
+        .then(|| crate::members::op::writes_of_ops(operations))
+        .transpose()
+        .map_err(|error| crate::members::op::logged(error, crate::members::op::kept(operations)))
+        .map_err(|error| AdmissionFailure::Refused(WorkspaceRefusal::Malformed(error)))?;
+    let author = writes
+        .as_ref()
+        .and_then(|writes| writes.ops.first())
+        .map(|(op, _)| op.author.clone());
+    if let Some(writes) = writes.filter(|_| author.is_some()) {
+        // The operations sign the writes before them in their own change, and nothing after:
+        // one digest, no trailing write.
+        if writes.trailing
+            || writes
+                .ops
+                .iter()
+                .any(|(op, before)| op.writes != Some(*before))
+        {
+            return Err(WorkspaceRefusal::Unsigned.into());
+        }
+        // And they are the change signer's own: a change is its writer's, and another
+        // device's operation in it is the writer vouching for what it did not sign.
+        if writes
+            .ops
+            .iter()
+            .any(|(op, _)| op.author.device_public_key != signed_by)
+        {
+            return Err(WorkspaceRefusal::ForeignActor.into());
+        }
+        for (op, _) in &writes.ops {
+            op.verify(workspace)
+                .map_err(|_| WorkspaceRefusal::Unsigned)?;
+        }
+    }
+    Ok(author)
 }
 
 /// The document keys whose writes move a device's standing: its row, its key's grant, and the
@@ -1559,6 +1582,7 @@ pub(crate) fn marks_kept(
     before: &AutoCommit,
     candidate: &AutoCommit,
     touched: &BTreeMap<String, rows::Wrote>,
+    workspace: &str,
 ) -> Result<(), WorkspaceRefusal> {
     crate::marks::kept(before, candidate, touched)?;
     // Only the rows the batch wrote are read, never the whole member list.
@@ -1598,7 +1622,8 @@ pub(crate) fn marks_kept(
             return Err(kept("a revocation the workspace carries stays"));
         }
         if was.removed && !is.removed {
-            let readmitted = readmitted.get_or_insert_with(|| readmissions(before, candidate));
+            let readmitted =
+                readmitted.get_or_insert_with(|| readmissions(before, candidate, workspace));
             if !readmitted.iter().any(|(by, _)| by == device) {
                 return Err(kept("a removed device comes back only by a readmission"));
             }
@@ -1623,7 +1648,7 @@ pub(crate) fn marks_judged(
     if !touched.contains_key(crate::marks::FIELD_V1) {
         return Ok(());
     }
-    let readmitted = readmissions(before, candidate);
+    let readmitted = readmissions(before, candidate, held.workspace);
     let may_remove = |change: &automerge::Change, person: &[u8; 32]| {
         held.may_remove(candidate, change, person, now_ns)
     };
@@ -1644,9 +1669,10 @@ pub(crate) fn marks_judged(
 fn readmissions(
     before: &AutoCommit,
     candidate: &AutoCommit,
+    workspace: &str,
 ) -> std::collections::BTreeSet<(String, Vec<String>)> {
-    let held = crate::members::ops(before);
-    crate::members::ops(candidate)
+    let held = crate::members::ops(before, workspace);
+    crate::members::ops(candidate, workspace)
         .into_iter()
         .filter(|(id, _)| !held.contains_key(id))
         .filter_map(|(_, op)| match &op.command {

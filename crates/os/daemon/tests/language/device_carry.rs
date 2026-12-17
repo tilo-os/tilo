@@ -193,7 +193,7 @@ fn the_daemon_carries_a_programs_steps_to_another_device_as_its_own() {
         let entered = runtime.enter();
         let endpoint =
             runtime.block_on(tilo_workspace_service::workspaces::fixtures::loopback_endpoint(&key));
-        let service = ActionService::new(key.clone(), Arc::new(steps.clone()));
+        let service = ActionService::new(key, Arc::new(steps.clone()));
         service.hold(Replica::new(peer));
         let router = iroh::protocol::Router::builder(endpoint.clone())
             .accept(ACTIONS_ALPN, service)

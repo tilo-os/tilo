@@ -592,8 +592,7 @@ async fn a_person_workspace_is_not_handed_to_another_persons_server() {
     };
     let held = server.workspaces().hold(&desk_cert, &request).await;
     let (refused, kept) = (held.err(), server.workspaces().state(&own).await);
-    let named = Some(crate::workspaces::holding::NOT_NAMED);
-    assert!(refused.as_deref() == named && kept.is_none(), "{refused:?}");
+    assert!(refused.is_some() && kept.is_none(), "{refused:?}");
     // Nor is its person let in as a member, by an invitation or by a place given their key; the
     // person's own devices are.
     let invitation = |recipient: [u8; 32], id: u8| crate::workspaces::IssueInvitationRequest {

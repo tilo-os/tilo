@@ -121,6 +121,7 @@ impl DeviceRow {
             delegate: None,
             workspace_delegations: Vec::new(),
             removed: false,
+            backup_runner: None,
             entry: None,
         }
     }
