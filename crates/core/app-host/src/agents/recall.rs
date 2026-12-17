@@ -259,6 +259,27 @@ mod tests {
         }
     }
 
+    #[derive(Clone, Copy)]
+    enum SecondPage {
+        Complete,
+        Refused,
+        OtherConversation,
+        ExistingReply,
+    }
+
+    fn first_page(retry: bool) -> serde_json::Value {
+        let rows = (0..RECALLED)
+            .map(|i| {
+                json!({
+                    "id": if retry && i == 39 { "root/ask".to_owned() } else { format!("root/{i}") },
+                    "item": format!("tl:so.tilo.chat:root/{i}"),
+                    "fields": {"body": format!("line {i}")}
+                })
+            })
+            .collect::<Vec<_>>();
+        json!({"items": rows, "next": "tl:so.tilo.chat:root/39"})
+    }
+
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn a_direct_read_is_scoped_bounded_and_discards_partial_history_on_refusal() {
         use super::super::{EngineActions, FixedKeys, WorkspaceActionProvider};
@@ -271,7 +292,13 @@ mod tests {
             .in_workspace(workspace.to_string());
         let agent = MemberId::agent("scout", hex::encode([7; 32]));
         let place = direct_question();
-        for (refuse, retry) in [(false, false), (true, false), (false, true)] {
+        for second in [
+            SecondPage::Complete,
+            SecondPage::Refused,
+            SecondPage::OtherConversation,
+            SecondPage::ExistingReply,
+        ] {
+            let retry = matches!(second, SecondPage::ExistingReply);
             let responder = TestProvider::new().answering(move |who, request| {
                 assert_eq!(who.acting().agent_id(), Some("scout"));
                 assert_eq!(request.target.provider, CHAT);
@@ -285,7 +312,7 @@ mod tests {
                 assert_eq!(args.get("limit"), Some(&json!(RECALLED)));
                 let page = if let Some(after) = args.get("after") {
                     assert_eq!(after, "tl:so.tilo.chat:root/39");
-                    if refuse {
+                    if matches!(second, SecondPage::Refused) {
                         return Pending::ready(Err(ActionCallError::Refused {
                             reason: "read withdrawn".into(),
                         }));
@@ -296,27 +323,25 @@ mod tests {
                              "fields":{"reply_to":"root/ask","body":"existing reply"}}
                         ]})
                     } else {
-                    json!({"items": [
-                        {"id": "root/40", "fields": {"body": "last"}},
-                        {"id": "root/ask", "fields": {"body": "question"}},
-                        {"id": "root/later", "fields": {"body": "future"}}
-                    ]})
+                        json!({"items": [
+                            {"id": "root/40", "fields": {"body": "last"}},
+                            {"id": "root/ask", "fields": {"body": "question"}},
+                            {"id": "root/later", "fields": {"body": "future"}}
+                        ]})
                     }
                 } else {
-                    let rows = (0..RECALLED)
-                        .map(|i| {
-                            json!({
-                                "id": if retry && i == 39 { "root/ask".to_owned() } else { format!("root/{i}") },
-                                "item": format!("tl:so.tilo.chat:root/{i}"),
-                                "fields": {"body": format!("line {i}")}
-                            })
-                        })
-                        .collect::<Vec<_>>();
-                    json!({"items": rows, "next": "tl:so.tilo.chat:root/39"})
+                    first_page(retry)
+                };
+                let item = if args.contains_key("after")
+                    && matches!(second, SecondPage::OtherConversation)
+                {
+                    "tl:so.tilo.chat:root/other"
+                } else {
+                    "tl:so.tilo.chat:root/direct"
                 };
                 let output = tilo_actions::ActionOutput {
                     value: Some(json!({
-                        "item": "tl:so.tilo.chat:root/direct",
+                        "item": item,
                         "fields": {"messages": page}
                     })),
                     resources: Vec::new(),
@@ -340,7 +365,7 @@ mod tests {
             )
             .await;
             assert_eq!(calls.asked().len(), 2);
-            if refuse {
+            if matches!(second, SecondPage::Refused | SecondPage::OtherConversation) {
                 assert!(got.is_none());
             } else {
                 let (lines, reply) = got.expect("readable history");
