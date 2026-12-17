@@ -368,6 +368,7 @@ impl PartCheck {
 /// A `state` declaration in scope, for `bind:` and `set(...)`.
 #[derive(Clone, Debug)]
 pub(crate) struct StateRef {
+    pub scope: Option<LocalId>,
     pub id: String,
     pub ty: Ty,
     pub local: LocalId,
@@ -2057,6 +2058,18 @@ impl Checker<'_> {
             });
             captures.push(arg);
         }
+        for key in self.state_scopes(&names) {
+            params.push(ParamInfo {
+                name: format!("$scope.{key}"),
+                ty: Ty::Text,
+                default: None,
+                place: false,
+                label: None,
+                entry: false,
+                secret: false,
+            });
+            captures.push(Ex::local(key, Ty::Text));
+        }
         let n = self.answer_n;
         self.answer_n = self.answer_n.saturating_add(1);
         let id = format!("{}~answer{n}", self.st.view_id);
@@ -2081,6 +2094,7 @@ impl Checker<'_> {
                     ty,
                     local,
                     kept: declared.kept,
+                    scope: self.captured_scope(declared),
                 },
             );
         }

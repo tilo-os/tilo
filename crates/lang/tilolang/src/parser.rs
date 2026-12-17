@@ -3271,7 +3271,15 @@ impl<'a> Parser<'a> {
                 if kept {
                     self.bump();
                 }
+                let scope = if kept && self.eat(&Tok::LParen) {
+                    let key = self.ident("a Text key")?;
+                    self.expect(&Tok::RParen)?;
+                    Some(key)
+                } else {
+                    None
+                };
                 UiKind::State(StateDecl {
+                    scope,
                     node,
                     name,
                     ty,

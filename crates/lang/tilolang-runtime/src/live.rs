@@ -1593,6 +1593,11 @@ impl Live {
 
     /// Release everything the view holds.
     pub fn release_all(&mut self, core: &Core) {
+        core.view_states.borrow_mut().release_scoped(
+            &self.window,
+            &self.viewer,
+            std::iter::empty(),
+        );
         for b in self.bounds.iter_mut().flatten() {
             self.to_release.append(&mut b.retained);
         }
@@ -1736,6 +1741,14 @@ impl Live {
             core.release_links();
         }
         self.mine_items.clear();
+        let reads = self
+            .bounds
+            .iter()
+            .flatten()
+            .flat_map(|b| b.state_reads.iter().map(|(key, _)| key));
+        core.view_states
+            .borrow_mut()
+            .release_scoped(&self.window, &self.viewer, reads);
         Ok(patches)
     }
 

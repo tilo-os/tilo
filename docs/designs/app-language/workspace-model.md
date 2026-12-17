@@ -138,6 +138,9 @@ default view note_editor for Note
   should share is a field of the resource. Scroll, focus, cursor and selection are kept by the
   platform without being declared; an app whose place the platform cannot read declares it with
   `state … kept`, which the window keeps and the person's record never holds.
+  Use a Text key for a temporary draft that belongs to one item within that window.
+  For example, `state draft: Text = "" kept(question_id)` gives each question its own
+  answer. The window discards it when the last view showing that question closes.
 - An app whose data is each person's own (mail) says so in its header:
   `app so.tilo.mail "Mail" (resources: .own)`. Each member then keeps the app's resources in
   their own document of the workspace (of the package kind `tl.<app>`, `collab_types::OwnResource`),

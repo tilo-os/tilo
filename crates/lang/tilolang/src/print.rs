@@ -1620,7 +1620,11 @@ impl Printer<'_> {
                 self.line(&format!("{head}{v}"));
             }
             UiKind::State(d) => {
-                let kept = if d.kept { " kept" } else { "" };
+                let kept = match &d.scope {
+                    Some(key) => format!(" kept({})", key.name),
+                    None if d.kept => " kept".to_owned(),
+                    None => String::new(),
+                };
                 let head = format!("state {}: {}", d.name.name, print_type(&d.ty));
                 let default = match &d.default {
                     Some(e) => {

@@ -293,16 +293,21 @@ impl Core {
     /// in the view's package, so a `kept` input edits the very slot that `kept_state` reads.
     fn referenced_state(&self, id: i32) -> HResult<(StateKey, crate::meta::StateMeta)> {
         let mut key = self.state_key(id)?;
+        let scoped = key.state.split_once(tilolang::abi::KEPT_SCOPE);
+        let declaration = scoped.map_or(key.state.as_str(), |(id, _)| id);
         let state = self.with_view(|view| {
             Ok(self
                 .registry
                 .borrow()
                 .package(&view.declarations)
-                .and_then(|package| package.state(&key.state).cloned()))
+                .and_then(|package| package.state(declaration).cloned()))
         })?;
         let Some(state) = state else {
             return trap(format!("no view declares the state `{}`", key.state));
         };
+        if scoped.is_some() && !state.kept {
+            return trap("only kept state can have a scope");
+        }
         key.declared = !state.kept;
         Ok((key, state))
     }

@@ -53,6 +53,7 @@ impl Checker<'_> {
         let mut names = BTreeSet::new();
         names_in_ui(body, &mut names);
         names.remove(var);
+        let scopes = self.state_scopes(&names);
         let targets = self.set_only(&mut names, |reads| reads_in_ui(body, reads));
         if let Some(direct) = self
             .direct_row(var, elem, body)
@@ -80,7 +81,7 @@ impl Checker<'_> {
         }
         read.sort_unstable();
         read.dedup();
-        let Some(mut captures) = self.captures(names) else {
+        let Some(mut captures) = self.captures(names, scopes) else {
             return Some(list);
         };
         let mut remap: Vec<(LocalId, String)> = Vec::new();
@@ -191,11 +192,12 @@ impl Checker<'_> {
         let mut names = BTreeSet::new();
         names_in_ui(block, &mut names);
         names.remove(var);
+        let scopes = self.state_scopes(&names);
         let targets = self.set_only(&mut names, |reads| reads_in_ui(block, reads));
         if names.iter().any(|name| self.st.macros.contains_key(name)) {
             return Some(list);
         }
-        let Some(captures) = self.captures(names) else {
+        let Some(captures) = self.captures(names, scopes) else {
             return Some(list);
         };
         let id = format!("{}~row{}", self.st.view_id, self.st.row_views);
@@ -273,9 +275,27 @@ impl Checker<'_> {
         targets
     }
 
+    /// A row or continuation that sets or binds a keyed draft needs its original
+    /// key even when it does not use the key (or read the draft) explicitly.
+    pub(super) fn state_scopes(&self, names: &BTreeSet<String>) -> BTreeSet<LocalId> {
+        names
+            .iter()
+            .filter_map(|name| self.state_named(name)?.scope)
+            .collect()
+    }
+
+    pub(super) fn captured_scope(&self, state: &StateRef) -> Option<LocalId> {
+        let key = state.scope?;
+        self.lookup(&format!("$scope.{key}")).map(|(id, _)| id)
+    }
+
     /// The values a row body uses from around its loop, by name; `None` when one of them cannot be
     /// passed to a view.
-    fn captures(&self, names: BTreeSet<String>) -> Option<Vec<(String, LocalId, Ty)>> {
+    fn captures(
+        &self,
+        names: BTreeSet<String>,
+        scopes: BTreeSet<LocalId>,
+    ) -> Option<Vec<(String, LocalId, Ty)>> {
         let mut captures = Vec::new();
         for name in names {
             if let Some((local, ty)) = self.lookup(&name) {
@@ -285,6 +305,11 @@ impl Checker<'_> {
                 captures.push((name, local, ty));
             }
         }
+        captures.extend(
+            scopes
+                .into_iter()
+                .map(|key| (format!("$scope.{key}"), key, Ty::Text)),
+        );
         Some(captures)
     }
 
@@ -468,6 +493,7 @@ impl Checker<'_> {
                     name.clone(),
                     StateRef {
                         local,
+                        scope: self.captured_scope(state),
                         ..state.clone()
                     },
                 );
@@ -479,6 +505,7 @@ impl Checker<'_> {
                 name.clone(),
                 StateRef {
                     local,
+                    scope: self.captured_scope(state),
                     ..state.clone()
                 },
             );
@@ -588,7 +615,10 @@ struct Inherited {
 /// Every local a lambda or block of a template's caller reads, its nested ones included.
 fn macro_reads(m: &Macro, out: &mut Vec<LocalId>) {
     match m {
-        Macro::State(state) => out.push(state.local),
+        Macro::State(state) => {
+            out.push(state.local);
+            out.extend(state.scope);
+        }
         Macro::Lambda(closure) => {
             let mut names = BTreeSet::new();
             names_in(&closure.body, &mut names);
@@ -618,6 +648,7 @@ fn scope_reads(scope: &Scope, names: &BTreeSet<String>, out: &mut Vec<LocalId>) 
         }
         if let Some(state) = scope.states.get(name) {
             out.push(state.local);
+            out.extend(state.scope);
         }
         if let Some(m) = scope.macros.get(name) {
             macro_reads(m, out);
@@ -630,6 +661,7 @@ fn remap_macro(m: &Macro, map: &HashMap<LocalId, LocalId>) -> Macro {
     match m {
         Macro::State(state) => Macro::State(StateRef {
             local: map.get(&state.local).copied().unwrap_or(state.local),
+            scope: state.scope.and_then(|id| map.get(&id).copied()),
             ..state.clone()
         }),
         Macro::Lambda(closure) => Macro::Lambda(Rc::new(Closure {
@@ -665,6 +697,7 @@ fn remap_scope(scope: &Scope, map: &HashMap<LocalId, LocalId>) -> Scope {
                     name.clone(),
                     StateRef {
                         local: *map.get(&state.local)?,
+                        scope: state.scope.and_then(|id| map.get(&id).copied()),
                         ..state.clone()
                     },
                 ))

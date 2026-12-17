@@ -12,7 +12,38 @@ use crate::prims::{self, Prim};
 use crate::resolve::{CKind, Callable, TypeInfo};
 use crate::types::Ty;
 
+impl StateRef {
+    pub(super) fn slot(id: &str, scope: Option<LocalId>) -> Ex {
+        match scope {
+            None => Ex::str(id),
+            Some(key) => Ex::host(
+                Imp::StrConcat,
+                vec![
+                    Ex::str(&format!("{id}{}", crate::abi::KEPT_SCOPE)),
+                    Ex::local(key, Ty::Text),
+                ],
+                Ty::Text,
+            ),
+        }
+    }
+
+    pub(super) fn slot_id(&self) -> Ex {
+        Self::slot(&self.id, self.scope)
+    }
+}
+
 impl Checker<'_> {
+    pub(super) fn state_scope(&mut self, d: &ast::StateDecl) -> Option<LocalId> {
+        let key = d.scope.as_ref()?;
+        match self.lookup(&key.name) {
+            Some((local, Ty::Text)) => Some(local),
+            _ => {
+                self.err("E062", key.span, "a kept state needs a Text key in scope");
+                None
+            }
+        }
+    }
+
     /// Lowers the `state` declarations at the top of a view body: each reads its part, or its default
     /// while the part is empty, into a local of its name. Returns the rest of the body.
     pub(super) fn view_state(&mut self, view: &str, body: &[UiStmt]) -> Vec<UiStmt> {
@@ -54,7 +85,8 @@ impl Checker<'_> {
             // The part's value, or the default while it is empty; scalars travel boxed. A kept
             // state is the window's, never the person's record.
             let read = if d.kept { Imp::KeptGet } else { Imp::StateGet };
-            let args = vec![Ex::str(&info.id), Self::handle_of(fallback)];
+            let scope = self.state_scope(d);
+            let args = vec![StateRef::slot(&info.id, scope), Self::handle_of(fallback)];
             let value = if info.ty.is_scalar() {
                 let boxed = Ty::Option(Box::new(info.ty.clone()));
                 Self::unwrap_opt(Ex::host(read, args, boxed), &info.ty)
@@ -70,6 +102,7 @@ impl Checker<'_> {
                     ty: info.ty.clone(),
                     local,
                     kept: d.kept,
+                    scope,
                 },
             );
         }
@@ -1476,7 +1509,7 @@ impl Checker<'_> {
             let at = self.expr(at, Some(&Ty::Int));
             self.emit(Stmt::Eval(Ex::host(
                 Imp::UiBindStateAt,
-                vec![node.clone(), Ex::str(&state.id), at],
+                vec![node.clone(), state.slot_id(), at],
                 Ty::Unit,
             )));
             return Some(Ty::Text);
@@ -1491,7 +1524,7 @@ impl Checker<'_> {
             }
             self.emit(Stmt::Eval(Ex::host(
                 Imp::UiBindState,
-                vec![node.clone(), Ex::str(&state.id)],
+                vec![node.clone(), state.slot_id()],
                 Ty::Unit,
             )));
             return Some(state.ty);

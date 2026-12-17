@@ -10,6 +10,10 @@
 
 use crate::types::Vt;
 
+/// Separates a kept declaration's stable id from its arbitrary Text key. Declaration
+/// ids cannot contain this character. Only split at the first separator.
+pub const KEPT_SCOPE: char = '\u{1f}';
+
 macro_rules! imports {
     ($($v:ident = $n:literal ([$($p:ident),*] -> [$($r:ident),*]);)*) => {
         #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]

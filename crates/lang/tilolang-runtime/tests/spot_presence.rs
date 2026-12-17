@@ -283,5 +283,56 @@ view entry(typed: State<Text>) {
             assert_eq!(writes.len(), 1);
             assert_eq!(writes[0].1, Value::text("ordinary"));
         }
+
+        phase simultaneous_questions_keep_their_own_answers_only_while_open;
+        {
+            let app = App::compile(r#"app so.tilo.questions "Questions"
+type Board {
+    title: Text
+}
+view board(b: Board) {
+    state first: Bool = true kept
+    ui.Button("Toggle") {
+        on press: set(first, not first)
+    }
+    if first {
+        question("first")
+    }
+    question("second")
+}
+view question(key: Text) {
+    state typed: List<Text> = [""] kept(key)
+    state picked: Bool = false kept(key)
+    for field in [0] {
+        ui.TextInput(bind: typed.at(field), placeholder: key, secret: true)
+    }
+    ui.Button("Pick") {
+        on press: set(picked, true)
+    }
+    ui.Text(if (typed.at(0) ?? "") == "" { "empty" } else { "filled" })
+    ui.Text(if picked { "picked" } else { "unset" })
+}
+"#, &[]);
+            let rt = Runtime::new(ResourceStore::in_memory(), TestAuthority::new()).unwrap();
+            app.load(&rt);
+            let board = rt.create("Board").unwrap();
+            let mut view = rt.open_window(
+                &me(), "one", &app.view("board"), vec![Value::resource(&board)]
+            ).unwrap();
+            let input = of_kind(view.tree(), "ui.TextInput")[0].key.clone();
+            let toggle = of_kind(view.tree(), "ui.Button")[0].key.clone();
+            let pick = of_kind(view.tree(), "ui.Button")[1].key.clone();
+            view.edit(&input, &Value::text("example")).unwrap();
+            view.press(&pick).unwrap();
+            let _ = view.poll_patches().unwrap();
+            assert_eq!(texts(view.tree()), ["filled", "picked", "empty", "unset"]);
+            view.press(&toggle).unwrap();
+            let _ = view.poll_patches().unwrap();
+            assert_eq!(texts(view.tree()), ["empty", "unset"]);
+            view.press(&toggle).unwrap();
+            let _ = view.poll_patches().unwrap();
+            assert_eq!(texts(view.tree()), ["empty", "unset", "empty", "unset"]);
+            assert!(rt.take_view_writes().is_empty());
+        }
     }
 }

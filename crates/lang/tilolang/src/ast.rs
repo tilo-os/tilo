@@ -1039,6 +1039,8 @@ pub struct StateDecl {
     /// `state pointer: List<Float> = [] kept`: where the person is (a pointer, a selection),
     /// which the platform keeps in the window and never in their record.
     pub kept: bool,
+    /// A window-local draft for one key, discarded when its last view goes away.
+    pub scope: Option<Ident>,
     pub span: Span,
 }
 

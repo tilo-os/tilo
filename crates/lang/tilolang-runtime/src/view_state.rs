@@ -119,6 +119,7 @@ pub(crate) fn stream_key(window: &str, job: &str) -> StateKey {
 #[derive(Default)]
 pub struct ViewStates {
     slots: HashMap<StateKey, (Value, u64)>,
+    scoped: std::collections::HashSet<StateKey>,
     /// The value a run stages a declaration at (`layout-check --state place=Task.today`), by
     /// the declaration's id: what a window that reads it shows until its person sets the slot.
     seeds: HashMap<String, (Value, u64)>,
@@ -216,7 +217,32 @@ impl ViewStates {
     /// Change a slot the platform keeps here: a reading the host fills, not the person's state.
     pub fn set(&mut self, key: StateKey, value: Value) {
         self.clock = self.clock.saturating_add(1);
+        if !key.declared && key.state.contains(tilolang::abi::KEPT_SCOPE) {
+            self.scoped.insert(key.clone());
+        }
         self.slots.insert(key, (value, self.clock));
+    }
+
+    /// Only after the entire frame settles can we tell whether another boundary
+    /// still shows the same draft. Look only at slots written with a scope.
+    pub(crate) fn release_scoped<'a>(
+        &mut self,
+        window: &str,
+        viewer: &Actor,
+        reads: impl Iterator<Item = &'a StateKey>,
+    ) {
+        if self.scoped.is_empty() {
+            return;
+        }
+        let shown: std::collections::HashSet<_> =
+            reads.filter(|key| self.scoped.contains(*key)).collect();
+        self.scoped.retain(|key| {
+            if key.window == window && key.actor.as_ref() == Some(viewer) && !shown.contains(key) {
+                self.slots.remove(key);
+                return false;
+            }
+            true
+        });
     }
 
     /// Update a slot the person edited in a view. A `kept` declaration changes only in this

@@ -896,7 +896,7 @@ impl Checker<'_> {
         } else {
             state.ty.clone()
         };
-        Ex::host(Imp::StateAt, vec![Ex::str(&state.id), boxed], ty)
+        Ex::host(Imp::StateAt, vec![state.slot_id(), boxed], ty)
     }
 
     fn action_ref(c: &Callable) -> ActionRef {
@@ -2022,7 +2022,7 @@ impl Checker<'_> {
             } else {
                 Imp::ActSet
             },
-            vec![Ex::str(&state.id), Self::handle_of(v)],
+            vec![state.slot_id(), Self::handle_of(v)],
             Ty::Action,
         )
     }

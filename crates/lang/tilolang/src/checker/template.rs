@@ -891,7 +891,8 @@ impl Checker<'_> {
                 Some(e) => self.expr_as(e, &ty),
                 None => self.zero_of(&ty, d.name.span),
             };
-            let args = vec![Ex::str(&id), Self::handle_of(fallback)];
+            let scope = self.state_scope(d);
+            let args = vec![StateRef::slot(&id, scope), Self::handle_of(fallback)];
             let read = if d.kept { Imp::KeptGet } else { Imp::StateGet };
             let value = if ty.is_scalar() {
                 let boxed = Ty::Option(Box::new(ty.clone()));
@@ -908,6 +909,7 @@ impl Checker<'_> {
                     ty: ty.clone(),
                     local,
                     kept: d.kept,
+                    scope,
                 },
             );
             self.states.push((
