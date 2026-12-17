@@ -1030,9 +1030,16 @@ test('dock hover follows distance on both axes without moving its layout or swal
       return {x: r.x + r.width / 2, y: r.y + r.height / 2, size: sizes(${vertical})[2]};
     })()`);
     const settled = () => tab.evaluate(`(async () => {
-      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
-      await Promise.all(document.getAnimations().map(a => a.finished));
-      return sizes(${vertical});
+      // The entire shelf moves together, independent of CSS transitions.
+      let last, stable = 0;
+      for (let i = 0; i < 90; i++) {
+        await new Promise(requestAnimationFrame);
+        const current = sizes(${vertical});
+        stable = last && current.every((width, j) => width === last[j]) ? stable + 1 : 0;
+        if (stable >= 3) return current;
+        last = current;
+      }
+      throw Error('dock did not settle');
     })()`);
     const move = async delta => {
       await tab.send('Input.dispatchMouseEvent', {type: 'mouseMoved',
@@ -1066,6 +1073,34 @@ test('dock hover follows distance on both axes without moving its layout or swal
     assert.ok(between[2] < middle[2] && between[3] > middle[3]);
     const back = await move(0);
     assert.deepEqual(back, middle);
+    const tracking = await tab.evaluate(`(async () => {
+      const run = document.querySelectorAll('.w-drag-run')[+${vertical}];
+      const item = run.children[2];
+      const button = item.querySelector('button');
+      const rect = item.getBoundingClientRect;
+      let reads = 0;
+      item.getBoundingClientRect = function() { reads++; return rect.call(this); };
+      const tick = () => new Promise(requestAnimationFrame);
+      const move = (name, delta) => button.dispatchEvent(new PointerEvent(name, {
+        bubbles:true, pointerType:'mouse',
+        clientX:${point.x} + (${vertical} ? 0 : delta), clientY:${point.y} + (${vertical} ? delta : 0)
+      }));
+      try {
+        for (const delta of [4,8,12,8,4,0]) { move('pointermove', delta); await tick(); }
+        const sweepReads = reads;
+        move('pointerout', 0);
+        await tick();
+        const returning = sizes(${vertical})[2];
+        move('pointerover', 0);
+        await tick();
+        const resumed = sizes(${vertical})[2];
+        return {sweepReads, returning, resumed};
+      } finally { delete item.getBoundingClientRect; }
+    })()`);
+    assert.equal(tracking.sweepReads, 0, 'moving across a stable shelf reuses resting geometry');
+    assert.ok(tracking.returning > point.size && tracking.resumed > tracking.returning &&
+      tracking.resumed < middle[2], 'reversing a return keeps the partial lift');
+    assert.deepEqual(await settled(), middle);
     for (const direction of [-1, 1]) {
       const delta = direction * (point.size + 4) * 2;
       const edge = await move(delta);
@@ -1099,6 +1134,42 @@ test('dock hover follows distance on both axes without moving its layout or swal
     assert.deepEqual(await settled(), Array(5).fill(point.size));
     assert.equal(await tab.evaluate("document.querySelector('.w-dock-label') === null"), true);
     assert.equal(await tab.evaluate("document.querySelectorAll('.w-magnify button[title=Launch]').length"), 10);
+    if (!vertical) {
+      // Zoom the icons and shrink the available width under a stationary
+      // pointer. Buttons at both ends must remain visible and clickable.
+      const narrow = await tab.evaluate(`(() => {
+        const body = document.querySelector('.w-chrome-body');
+        body.style.marginInline = '0';
+        for (const tile of body.querySelectorAll('.w-magnify')) tile.style.zoom = '1.25';
+        const centre = body.querySelectorAll('.w-layer')[2].getBoundingClientRect();
+        return {width:body.offsetWidth, x:centre.left + centre.width / 2, y:centre.top + centre.height / 2};
+      })()`);
+      await tab.send('Input.dispatchMouseEvent', {type:'mouseMoved', x:narrow.x, y:narrow.y});
+      const wide = await settled();
+      await tab.evaluate(`pane.surface.style.maxWidth = '${narrow.width}px'`);
+      const tight = await settled();
+      assert.ok(tight[2] < wide[2] && tight[2] > point.size * 1.25, JSON.stringify({wide,tight}));
+      assert.ok(await tab.evaluate(`(() => {
+        const host = pane.surface.getBoundingClientRect();
+        const buttons = document.querySelector('.w-chrome-body').querySelectorAll('.w-magnify button');
+        let end = host.left;
+        return [...buttons].every(button => {
+          const r = button.getBoundingClientRect();
+          const clear = r.left >= end && r.right <= host.right;
+          end = r.right;
+          return clear && [.1,.9].every(f => document.elementFromPoint(
+            r.x + r.width * f, r.y + r.height / 2)?.closest('button') === button);
+        });
+      })()`), 'a narrow shelf keeps every app on screen at the chosen icon size');
+      await tab.send('Input.dispatchMouseEvent', {type:'mouseMoved', x:2, y:2});
+      await settled();
+      await tab.evaluate(`(() => {
+        pane.surface.style.maxWidth = '';
+        const body = document.querySelector('.w-chrome-body');
+        body.style.marginInline = '';
+        for (const tile of body.querySelectorAll('.w-magnify')) tile.style.zoom = '';
+      })()`);
+    }
     await tab.send('Emulation.setEmulatedMedia', {features: [{name: 'prefers-reduced-motion', value: 'reduce'}]});
     assert.deepEqual(await move(0), Array(5).fill(point.size));
     await tab.send('Emulation.setEmulatedMedia', {features: []});

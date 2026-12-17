@@ -1180,78 +1180,137 @@ function dockMotion(surface) {
     if (target && !target.contains(event.relatedTarget)) hideHint();
   });
   surface.addEventListener('keydown', event => { if (event.key === 'Escape') hideHint(); });
-  surface.addEventListener('transitionend', event => {
-    if (hint.isConnected && event.target === target?.parentElement && event.propertyName === 'transform') placeHint();
-  });
   win.addEventListener('blur', hideHint);
   win.addEventListener('resize', hideHint);
   let run = null, pointer, frame, fixed = false;
-  let previous = [];
-  const clear = () => {
-    const body = run?.closest('.w-chrome-body');
-    if (body && previous.length) {
-      body.style.removeProperty('--dock-stretch');
-      body.style.removeProperty('--dock-offset');
-      body.style.removeProperty('--grip-shift');
-      const lane = run;
-      // Clip again only when the returning icons have settled.
-      win.setTimeout(() => {
-        if (run !== lane) lane.removeAttribute('data-wave-room');
-      }, 300);
-    }
-    for (const layer of previous) {
-      layer.style.removeProperty('--dock-light');
-      layer.style.removeProperty('--dock-lift');
-      layer.style.removeProperty('--dock-shift');
-    }
-    previous = [];
-  };
-  function stop() {
-    if (frame) win.cancelAnimationFrame(frame);
-    clear();
-    frame = run = pointer = null;
+  let geometry, lastTime, axis, strength = 0, leaving = false;
+  // The wave transforms the children. The resting layers never move with it.
+  // Remeasure only when layout, scroll or a shell update changes their anchors.
+  const observer = new win.ResizeObserver(invalidate);
+  function schedule() {
+    if (frame) return;
+    lastTime ??= win.performance.now();
+    frame = win.requestAnimationFrame(paint);
   }
-  function paint() {
-    frame = null;
-    if (!surface.contains(run) || reduced.matches) return stop();
+  function invalidate() {
+    geometry = null;
+    if (run && pointer && !fixed) schedule();
+  }
+  function resetWave() {
+    if (frame) win.cancelAnimationFrame(frame);
+    observer.disconnect();
+    const body = run?.closest('.w-chrome-body');
+    if (run && !fixed) {
+      body?.style.removeProperty('--dock-stretch');
+      body?.style.removeProperty('--dock-offset');
+      body?.style.removeProperty('--grip-shift');
+      run.removeAttribute('data-wave-room');
+      for (const layer of run.querySelectorAll('.w-layer:has(> .w-magnify)')) {
+        layer.style.removeProperty('--dock-light');
+        layer.style.removeProperty('--dock-lift');
+        layer.style.removeProperty('--dock-shift');
+      }
+    }
+    strength = 0;
+    leaving = false;
+    axis = lastTime = geometry = frame = null;
+  }
+  function stop() {
+    resetWave();
+    run = pointer = null;
+    fixed = false;
+  }
+  function leave() {
+    if (!run || !strength) return stop();
+    leaving = true;
+    schedule();
+  }
+  function measure() {
     const tiles = run.querySelectorAll('.w-layer > .w-magnify');
-    if (!tiles.length) return stop();
+    if (!tiles.length) return null;
     const vertical = tiles[0].classList.contains('vertical');
-    const axis = vertical ? pointer.y : pointer.x;
+    const grip = run.querySelector('.w-drawing[data-drag-start]');
+    const span = vertical ? 'offsetHeight' : 'offsetWidth';
     const items = Array.from(tiles, tile => {
       const layer = tile.parentElement;
       const rect = layer.getBoundingClientRect();
       const extent = vertical ? rect.height : rect.width;
-      const center = vertical ? rect.top + extent / 2 : rect.left + extent / 2;
-      const distance = Math.abs(axis - center);
-      // Same compact, twice-differentiable curve as Magnify::target.
-      const t = extent ? Math.max(0, 1 - distance / (2.25 * extent)) : 0;
-      const lift = Number(tile.style.getPropertyValue('--grow')) * t ** 3 * (10 + t * (6 * t - 15));
-      return {layer, center, lift, extent, extra: extent * lift};
+      const center = (vertical ? rect.top : rect.left) + extent / 2;
+      const grow = Number(tile.style.getPropertyValue('--grow'));
+      const beforeGrip = grip && (layer.compareDocumentPosition(grip) & win.Node.DOCUMENT_POSITION_FOLLOWING);
+      const button = tile.querySelector(':scope > button');
+      // The size slider zooms each tile, while offsetWidth/Height report
+      // its unzoomed size. Keep two pixels of breathing room per button.
+      const inset = button && grow && tile[span]
+        ? Math.max(0, extent * (1 - button[span] / tile[span]) - 2) : 0;
+      return {layer, center, extent, grow, beforeGrip, inset};
     });
     if (items[0].center > items.at(-1).center) items.reverse();
+    const body = run.closest('.w-chrome-body');
+    const bounds = body?.getBoundingClientRect();
+    const host = surface.getBoundingClientRect();
+    const start = bounds ? (vertical ? bounds.top - host.top : bounds.left - host.left) : 0;
+    const end = bounds ? (vertical ? host.bottom - bounds.bottom : host.right - bounds.right) : 0;
+    const stretch = body?.classList.contains('rounded') && run.firstElementChild?.[span] <= run[span];
+    const fade = win.getComputedStyle(run).getPropertyValue('--tilo-fade').trim() || '130ms';
+    const duration = parseFloat(fade) * (fade.endsWith('ms') ? 1 : 1000);
+    const slack = items.reduce((sum, item) => sum + item.inset, 0);
+    return {vertical, items, body, start: Math.max(0, start - 4), end: Math.max(0, end - 4),
+      stretch, slack, size: body?.[span], duration};
+  }
+  function paint(now) {
+    frame = null;
+    if (!surface.contains(run) || reduced.matches) return stop();
+    geometry ??= measure();
+    if (!geometry) return stop();
+    const {vertical, items, body, start, end, stretch, slack, size, duration} = geometry;
+    // One time-based response for the shelf, grip, running marks and icons.
+    // Tracking is faster than the initial lift. Reverse in place on re-entry.
+    // Input can arrive after the timestamp of the upcoming frame.
+    const dt = Math.max(1, now - lastTime);
+    lastTime = now;
+    const goal = leaving ? 0 : 1;
+    const aim = pointer ? (vertical ? pointer.y : pointer.x) : axis;
+    const follow = (from, to, rate, epsilon) => {
+      const delta = (from - to) * Math.exp(-dt * rate / duration);
+      return !duration || Math.abs(delta) < epsilon ? to : to + delta;
+    };
+    axis = follow(axis ?? aim, aim, 9, .05);
+    strength = follow(strength, goal, 5, .003);
+    if (leaving && !strength) return stop();
+    let requested = 0;
+    for (const item of items) {
+      const distance = Math.abs(axis - item.center);
+      // Same compact, twice-differentiable curve as Magnify::target.
+      const t = item.extent ? Math.max(0, 1 - distance / (2.25 * item.extent)) : 0;
+      item.lift = item.grow * t ** 3 * (10 + t * (6 * t - 15));
+      requested += item.extent * item.lift;
+    }
+    // A shelf that fits at rest must still fit at full lift. Spend the
+    // empty inset around buttons before limiting growth. Never shrink a
+    // button or take space from the grip or a live preview.
+    const room = stretch && size && requested > 0;
+    const available = start + end;
+    const squeeze = room && slack ? Math.min(1, Math.max(0, (requested - available) / slack)) : 0;
+    const gain = room ? Math.min(1, (available + slack) / requested) : 1;
+    let extraSpace = 0, before = 0;
+    for (const item of items) {
+      item.lift *= strength * gain;
+      item.extra = item.extent * item.lift - strength * squeeze * item.inset;
+      extraSpace += item.extra;
+      if (item.beforeGrip) before += item.extra;
+    }
     // At either end grow inward so the first and last targets stay
     // reachable in a scrolling lane. Keep the middle of the run centred.
     const edge = item => Math.max(0, 1 - Math.abs(axis - item.center) / Math.max(1, item.extent));
-    const body = run.closest('.w-chrome-body');
-    const extraSpace = items.reduce((sum, item) => sum + item.extra, 0);
-    const span = vertical ? 'offsetHeight' : 'offsetWidth';
-    const bounds = body?.getBoundingClientRect();
-    const host = surface.getBoundingClientRect();
-    const start = bounds ? Math.max(0, vertical ? bounds.top - host.top : bounds.left - host.left) : 0;
-    const end = bounds ? Math.max(0, vertical ? host.bottom - bounds.bottom : host.right - bounds.right) : 0;
-    const room = body?.classList.contains('rounded') && run.firstElementChild?.[span] <= run[span]
-      && start + end >= extraSpace && extraSpace > 0;
-    const balance = room ? Math.min(start / extraSpace, Math.max(0.5, 1 - end / extraSpace))
+    const balance = room && extraSpace > 0
+      ? Math.min(start / extraSpace, Math.max(0.5, 1 - end / extraSpace))
       : (1 - edge(items[0]) + edge(items.at(-1))) / 2;
     let offset = -extraSpace * balance;
-    const grip = run.querySelector('.w-drawing[data-drag-start]');
     if (body) {
-      const before = grip ? items.reduce((n, item) =>
-        n + (item.layer.compareDocumentPosition(grip) & win.Node.DOCUMENT_POSITION_FOLLOWING ? item.extra : 0), 0) : 0;
       body.style.setProperty('--grip-shift', (offset + before) + 'px');
       body.style.setProperty('--dock-offset', (room ? extraSpace * (0.5 - balance) : 0) + 'px');
-      body.style.setProperty('--dock-stretch', room ? 1 + extraSpace / body[span] : 1);
+      body.style.setProperty('--dock-stretch', room ? 1 + extraSpace / size : 1);
       run.toggleAttribute('data-wave-room', !!room);
     }
     for (const {layer, lift, extent, extra, center} of items) {
@@ -1259,14 +1318,18 @@ function dockMotion(surface) {
       layer.style.setProperty('--dock-shift', shift.toFixed(3) + '%');
       layer.style.setProperty('--dock-lift', lift.toFixed(4));
       if (lift > 0) {
-        const position = Math.max(-.5, Math.min(.5, (axis - center - offset - extra / 2) / (extent + extra)));
+        const position = Math.max(-.5, Math.min(.5, (axis - center - offset - extra / 2) / (extent * (1 + lift))));
         layer.style.setProperty('--dock-light', vertical
           ? '16% ' + (38 + 56 * position).toFixed(1) + '%'
           : (50 + 68 * position).toFixed(1) + '% 0%');
       }
       offset += extra;
     }
-    previous = items.map(item => item.layer);
+    if (strength !== goal || axis !== aim) schedule();
+    else {
+      lastTime = null;
+      if (hint.isConnected) placeHint();
+    }
   }
   function refresh() {
     if (target && !surface.contains(target)) hideHint();
@@ -1280,17 +1343,17 @@ function dockMotion(surface) {
     }
     // Recheck after a live editor change. Fixed taskbars need no geometry
     // reads or animation frame on pointer moves.
-    fixed = run && !run.querySelector('.w-magnify:not([data-fixed])');
-    if (fixed) {
-      if (frame) win.cancelAnimationFrame(frame);
-      frame = null;
-      if (previous.length) {
-        clear();
-        run.removeAttribute('data-wave-room');
-      }
-      return;
+    if (!run) return;
+    if (!surface.contains(run)) return stop();
+    const nowFixed = !run.querySelector('.w-magnify:not([data-fixed])');
+    if (nowFixed && !fixed) resetWave();
+    fixed = nowFixed;
+    if (!fixed) {
+      observer.observe(run);
+      observer.observe(surface);
+      if (run.firstElementChild) observer.observe(run.firstElementChild);
+      invalidate();
     }
-    if (run && pointer && !frame) frame = win.requestAnimationFrame(paint);
   }
   function move(event) {
     const next = event.target.closest?.('.w-chrome-body .w-scroll:has(.w-magnify)')
@@ -1300,10 +1363,11 @@ function dockMotion(surface) {
       // under the hand until it leaves the lane or moves back to a tile.
       if (next !== run) return stop();
       if (frame) win.cancelAnimationFrame(frame);
-      frame = pointer = null;
+      frame = pointer = lastTime = null;
+      leaving = false;
       return;
     }
-    if (!next) return run && stop();
+    if (!next) return run && leave();
     const entered = next !== run;
     if (entered) {
       stop();
@@ -1312,8 +1376,9 @@ function dockMotion(surface) {
     }
     if (event.pointerType === 'touch' || reduced.matches) return stop();
     pointer = {x: event.clientX, y: event.clientY};
+    leaving = false;
     if (entered) refresh();
-    else if (!fixed && !frame) frame = win.requestAnimationFrame(paint);
+    else if (!fixed) schedule();
   }
   // Use individual scale so the release composes with the pointer wave.
   surface.addEventListener('click', event => {
@@ -1326,10 +1391,10 @@ function dockMotion(surface) {
   surface.addEventListener('pointerover', move);
   surface.addEventListener('pointermove', event => { if (run) move(event); });
   surface.addEventListener('pointerout', event => {
-    if (run && !run.contains(event.relatedTarget)) stop();
+    if (run && !run.contains(event.relatedTarget)) leave();
   });
   surface.addEventListener('pointercancel', stop);
-  surface.addEventListener('scroll', refresh, true);
+  surface.addEventListener('scroll', invalidate, true);
   reduced.addEventListener('change', stop);
   win.addEventListener('blur', stop);
   return {

@@ -2608,6 +2608,9 @@ button.w-quote-lines:hover .w-quote-body { color: inherit; }
 }
 /* Keep a common baseline as the dock grows into the workspace. */
 .w-chrome-body, .w-drag-run { --dock-follow: calc(var(--tilo-fade, 130ms) * .65); }
+/* The mounted shell advances the whole dock once per frame. A second CSS
+   interpolation would restart for every pointer sample and lag the hand. */
+.ts-tl-host :is(.w-chrome-body, .w-drag-run):has(.w-magnify:not([data-fixed])) { --dock-follow: 0ms; }
 @media (prefers-reduced-motion: reduce) {
   .w-chrome-body, .w-drag-run { --dock-follow: 0ms; }
 }
