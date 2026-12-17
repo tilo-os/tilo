@@ -644,16 +644,9 @@ fn the_visual_editor_drags_the_dock_to_the_left_edge() {
             && desktop_frame(session, &notes[0]).is_some_and(|(_, _, w, _)| w > 300.)
     });
     let (x, y, _, h) = widest_named(&session, "Dock").expect("dock");
-    let (left, top, w, height) = session
-        .shell_controls("Left")
-        .into_iter()
-        .min_by(|a, b| a.0.total_cmp(&b.0))
-        .expect("edge target");
-    drag(
-        &mut session,
-        (x + 22., y + h / 2.),
-        (left + w / 2., top + height / 2.),
-    );
+    // "Left" is the inspector's segment. The drop lane runs along
+    // the screen boundary, between the two corner exclusions.
+    drag(&mut session, (x + 22., y + h / 2.), (1., y / 2.));
     until(&mut session, "the dock at the left edge", |session| {
         widest_named(session, "Dock").is_some_and(|(x, _, w, h)| x < 40. && h > w)
     });
