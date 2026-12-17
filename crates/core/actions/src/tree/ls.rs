@@ -833,9 +833,22 @@ impl<P: ActionProvider + Sync + Clone + Send + 'static> Walk<P> {
             // A path names a type the way a listing does (`tasks.Task`), so an action is found
             // on the resource a listing showed: such a segment is read by the program form
             // first, and a form no app declares is read plainly, as a title may be.
-            let mut resolved = self
+            // Creating the first record can replace a placeholder parent. Looking
+            // again under its old id will never find the newly listed child.
+            // Rewalk from the same provider once, before selecting or invoking
+            // any action. A refusal or an ambiguous name stays conclusive.
+            let kept_parent = !levels.is_empty() && below_app(parsed).len() > 1;
+            let mut resolved = match self
                 .resolve_at(parsed, (&app_id, &provider), pinned, ask.forms, &mut levels)
-                .await?;
+                .await
+            {
+                Err(Unresolved::NoSuch { .. }) if kept_parent => {
+                    levels.clear();
+                    self.resolve_at(parsed, (&app_id, &provider), pinned, ask.forms, &mut levels)
+                        .await?
+                }
+                result => result?,
+            };
             if ask.forms.is_some() && resolved.chain.is_empty() {
                 resolved = self
                     .resolve_at(parsed, (&app_id, &provider), pinned, None, &mut levels)

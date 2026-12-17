@@ -87,6 +87,26 @@ suite("a daemon", () => {
     expect(apps.some((row) => row.path !== "")).toBe(true);
   });
 
+  for (const route of ["ordinary", "generated"]) {
+    test(`edits a newly listed task in the same session with the ${route} client`, async () => {
+      const workspace = tilo.workspace();
+      const title = `task-${route}-${once}`;
+      if (route === "generated") await tasks(workspace, TASK_LIST).new_task({ title });
+      else await act(workspace, `${TASK_LIST}#new_task`, { title });
+
+      for await (const row of rows(workspace, { path: TASK_LIST })) {
+        if (row.name !== title) continue;
+        const edit = { title: `${title}-edited` };
+        if (route === "generated") await task(workspace, row.path).retitle(edit);
+        else await act(workspace, `${row.path}#retitle`, edit);
+        const list = await workspace.resource(TASK_LIST).load();
+        expect(JSON.stringify(list.fields)).toContain(edit.title);
+        return;
+      }
+      throw new Error("Tasks did not list the new task");
+    });
+  }
+
   test("runs an action, and reads the record it changed", async () => {
     const workspace = tilo.workspace();
     const title = `task ${once}`;
