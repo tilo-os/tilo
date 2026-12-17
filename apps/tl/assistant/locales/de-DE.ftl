@@ -93,29 +93,11 @@ d-6nlhiyyc = Durchlauf-Status
     .w-undone = Rückgängig gemacht
     .w-done = Fertig
 
-d-7wpxobct = Dauer
-    .w-ms = { $ms } ms
-    .w-s = { $secs } s
-    .w-s-2 = { $secs },{ $tenths } s
-    .w-m = { $mins } Min.
-    .w-m-s = { $mins } Min. { $rem_secs } s
-
 d-gua2ghc2 = Token-Zähler
     .w-m = { $whole }M
     .w-m-2 = { $whole },{ $tenths }M
     .w-k = { $whole }k
     .w-k-2 = { $whole },{ $tenths }k
-
-d-iyttr7wy = Fehlermeldung
-    .w-this-action-needed-your-confirmation-before = Diese Aktion erforderte vor der Ausführung deine Bestätigung.
-    .w-the-workspace-s-permissions-did-not = Die Berechtigungen des Arbeitsbereichs haben diese Aktion nicht erlaubt.
-    .w-this-step-was-stopped-before-it = Dieser Schritt wurde vor dem Abschluss angehalten.
-    .w-this-step-timed-out-before-answering = Dieser Schritt hat das Zeitlimit vor einer Antwort überschritten.
-    .w-the-model-provider-rate-limited-this = Der Modellanbieter hat diese Anfrage begrenzt. Versuche es gleich erneut oder wechsle das Modell.
-    .w-the-provider-rejected-your-credentials-check = Der Anbieter hat deine Zugangsdaten abgelehnt. Prüfe deinen API-Schlüssel oder melde dich erneut an.
-    .w-the-selected-model-is-currently-unavailable = Das gewählte Modell ist derzeit nicht verfügbar. Wechsle zu einem anderen Modell.
-    .w-could-not-reach-the-model-provider = Der Modellanbieter konnte nicht erreicht werden. Prüfe deine Verbindung und versuche es erneut.
-    .w-the-assistant-reached-its-daily-spend = Der Assistent hat sein tägliches Ausgabenlimit erreicht.
 
 d-6nibwphv = Fragen
 
@@ -318,19 +300,12 @@ d-zdupooaz = Einrichten
     .w-try-again = Erneut versuchen
 
 d-sjvcshki = Durchlauf-Protokoll
-    .w-of-steps = { $finished } von { $total } Schritten
     .w-turn-output = Ausgabe des Durchlaufs
     .w-1-workspace-change = 1 Änderung im Arbeitsbereich
     .w-workspace-changes = { $edited_count } Änderungen im Arbeitsbereich
     .w-workspace-updated = Arbeitsbereich aktualisiert
     .w-open-item = Element öffnen
     .w-undo = Rückgängig
-
-d-5bgkdcjd = Schritt-Karte
-    .w-open-item = Element öffnen
-    .w-undo = Rückgängig
-    .w-failed = Fehlgeschlagen
-    .w-details = Details
 
 d-ulgil2l5 = Status-Abzeichen
 

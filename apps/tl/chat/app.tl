@@ -4419,11 +4419,11 @@ view turn_steps(m: Message) {
                 }
                 for c in t.calls {
                     if let s = invoked(c) {
-                        turn_step(c, s)
+                        turn_step(c, s, false)
                     }
                 }
-                if t.failure != "" {
-                    ui.Text(t.failure, role: .caption)
+                if t.failure != "" and not t.calls.any(c -> invoked(c)?.failure == .some(t.failure)) {
+                    ui.Text(human_failure(t.failure), role: .caption)
                 }
             }
         }
@@ -4532,55 +4532,140 @@ view pending_status(status: Text) {
     }
 }
 
-/// One step of an agent's turn: what it did, with the app it acted in as a chip that opens what
-/// the step made there, or the app where it made nothing, and, for one that asks the person,
-/// the shared host-offer approval UI.
-view turn_step(call_id: Text, s: host.Invoked) {
+/// Keep the step's name and its controls together. Only technical output folds away.
+view turn_step(call_id: Text, s: host.Invoked, turn_undoable: Bool) {
     let place = acted_in(s)
+    let title = step_said(s, place)
+    let details = s.output != "" or s.action != "" or s.undoable and turn_undoable
     stack(gap: .tight) {
-        row(gap: .tight, align: .center) {
-            if s.state == "running" {
-                ui.Spinner(label: "", beside: .caption)
-            } else {
-                ui.Icon(
-                    if s.state == "failed" {
-                        .triangle_alert
-                    } else if s.state == "waiting" {
-                        .hand
-                    } else if s.state == "cancelled" { .circle_x } else { .circle_check },
-                    size: .small,
-                    tone: if s.state == "failed" {
-                        .danger
-                    } else if s.state == "waiting" { .warning } else { .neutral },
-                )
-            }
-            ui.Text(
-                step_said(s, place),
-                role: .caption,
-                secondary: s.state != "waiting" and s.state != "running",
-                fill: 1.0,
-                truncate: s.state == "ended" or s.state == "undone",
-            )
-            if let a = place {
-                // What the step made opens in its app; a step that made nothing opens the app.
-                if let made = s.made.first() {
-                    ui.Chip(a.name, icon: a.icon) {
-                        on press: session.open(made)
+        if details and s.state != "running" {
+            ui.DisclosureRow(
+                title,
+                dense: true,
+                icon: if s.state == "failed" {
+                    .triangle_alert
+                } else if s.state == "waiting" {
+                    .hand
+                } else if s.state == "cancelled" { .circle_x } else { .circle_check },
+            ) {
+                trailing: {
+                    step_controls(s, place, turn_undoable)
+                }
+                stack(gap: .tight) {
+                    if s.action != "" {
+                        ui.Text(s.action, role: .code)
                     }
-                } else {
-                    ui.Chip(a.name, icon: a.icon) {
-                        on press: session.open_app(app: a.key)
+                    if s.output != "" {
+                        ui.Text(s.output, role: .code)
+                    }
+                    if s.undoable and turn_undoable {
+                        ui.Button("Undo", icon: .undo_2, size: .small, role: .plain) {
+                            on press: host.undo(s.record)
+                        }
                     }
                 }
             }
-            if s.state == "failed" {
-                ui.Text("Failed", role: .caption)
+        } else {
+            row(gap: .tight, align: .center) {
+                if s.state == "running" {
+                    ui.Spinner(label: "", beside: .caption)
+                } else {
+                    ui.Icon(
+                        if s.state == "failed" {
+                            .triangle_alert
+                        } else if s.state == "waiting" {
+                            .hand
+                        } else if s.state == "cancelled" { .circle_x } else { .circle_check },
+                        size: .small,
+                    )
+                }
+                ui.Text(title, role: .caption, fill: 1.0)
+                step_controls(s, place, turn_undoable)
             }
         }
         if s.state == "waiting" {
             step_approval(call_id, s)
         }
+        if s.failure != "" {
+            ui.Text(human_failure(s.failure), role: .caption)
+        }
     }
+}
+
+view step_controls(s: host.Invoked, place: Option<device.App>, turn_undoable: Bool) {
+    row(gap: .tight, align: .center, wrap: true) {
+        if s.duration_ms > 0 {
+            ui.Text(format_duration(s.duration_ms), role: .caption, secondary: true)
+        }
+        if let a = place {
+            if let made = s.made.first() {
+                ui.Chip(a.name, icon: a.icon) {
+                    on press: session.open(made)
+                }
+            } else {
+                ui.Chip(a.name, icon: a.icon) {
+                    on press: session.open_app(app: a.key)
+                }
+            }
+        } else if let made = s.made.first() {
+            let info = meta(made)
+            ui.Chip(
+                if info.title != "" { info.title } else { std.say("Open item") },
+                icon: .arrow_up_right,
+            ) {
+                on press: session.open(made)
+            }
+        }
+        if s.undoable and not turn_undoable {
+            ui.Button("Undo", icon: .undo_2, size: .small, role: .plain) {
+                on press: host.undo(s.record)
+            }
+        }
+        if s.state == "failed" {
+            ui.Badge("Failed", tone: .danger)
+        }
+    }
+}
+
+/// Human-readable duration from milliseconds.
+fn format_duration(ms: Int) -> Text {
+    if ms < 1000 {
+        "{ms} ms"
+    } else if ms < 60000 {
+        let secs = ms / 1000
+        let tenths = (ms - secs * 1000) / 100
+        if tenths == 0 { "{secs}s" } else { "{secs}.{tenths}s" }
+    } else {
+        let total_secs = ms / 1000
+        let mins = total_secs / 60
+        let rem_secs = total_secs - mins * 60
+        if rem_secs == 0 { "{mins}m" } else { "{mins}m {rem_secs}s" }
+    }
+}
+
+/// Legible failure copy for typed failure codes, never raw identifiers.
+fn human_failure(code: Text) -> Text {
+    if code == "confirmation_required" {
+        std.say("This action needed your confirmation before running.")
+    } else if code == "denied" or code == "permission_denied" {
+        std.say("The workspace's permissions did not allow this action.")
+    } else if code == "cancelled" {
+        std.say("This step was stopped before it finished.")
+    } else if code == "timeout" {
+        std.say("This step timed out before answering.")
+    } else if code == "rate_limited" {
+        std.say(
+            "The model provider rate-limited this request. Try again in a moment or switch models.",
+        )
+    } else if code == "auth_failed" or code == "unauthorized" {
+        std.say("The provider rejected your credentials. Check your API key or sign in again.")
+    } else if code == "model_unavailable" {
+        std.say("The selected model is currently unavailable. Try switching to another model.")
+    } else if code == "network_error" {
+        std.say("Could not reach the model provider. Check your connection and retry.")
+    } else if code == "budget_exceeded" {
+        std.say("The assistant reached its daily spend limit.")
+    } else { code }
 }
 
 /// What a step did, in a line: what it was called, else what its change did, else the app and

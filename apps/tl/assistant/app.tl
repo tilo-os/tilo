@@ -444,7 +444,7 @@ view workspace_view(a: Assistant, ag: workspace.Agent, who: Actor) {
     state renaming_thread: Option<chat.Thread> = .none
     state rename_draft: Text = ""
     state show_archived: Bool = false
-    state inspector_open: Bool = true
+    state inspector_open: Bool = false
     state quick_task: Text = ""
     on show work "Assigned work": set(place, "/work")
     on show main_chat "Main chat": set(place, "/chat")
@@ -2510,9 +2510,12 @@ view turn_trace(m: chat.Message, held: Option<chat.Direct>, thread: Option<chat.
                             )
                             ui.Text(turn_progress_label(t, finished, total), role: .caption)
                         }
-                        ui.Text("{finished} of {total} steps", role: .caption, secondary: true)
                         if t.duration_ms > 0 {
-                            ui.Text(format_duration(t.duration_ms), role: .caption, secondary: true)
+                            ui.Text(
+                                chat.format_duration(t.duration_ms),
+                                role: .caption,
+                                secondary: true,
+                            )
                         }
                         spacer()
                         chat.turn_control(t)
@@ -2526,7 +2529,7 @@ view turn_trace(m: chat.Message, held: Option<chat.Direct>, thread: Option<chat.
                     }
                     for c in t.calls {
                         if let s = invoked(c) {
-                            step_trace_card(c, s, t.undoable)
+                            chat.turn_step(c, s, t.undoable)
                         }
                     }
                 } else if total > 0
@@ -2559,7 +2562,7 @@ view turn_trace(m: chat.Message, held: Option<chat.Direct>, thread: Option<chat.
                         stack(gap: .tight) {
                             for c in t.calls {
                                 if let s = invoked(c) {
-                                    step_trace_card(c, s, t.undoable)
+                                    chat.turn_step(c, s, t.undoable)
                                 }
                             }
                             if t.output != "" {
@@ -2571,7 +2574,11 @@ view turn_trace(m: chat.Message, held: Option<chat.Direct>, thread: Option<chat.
                                 and not t.calls.any(c -> invoked(c)?.failure == .some(t.failure)) {
                                 row(gap: .tight, align: .center) {
                                     ui.Icon(.triangle_alert, size: .small, tone: .danger)
-                                    ui.Text(human_failure(t.failure), role: .caption, fill: 1.0)
+                                    ui.Text(
+                                        chat.human_failure(t.failure),
+                                        role: .caption,
+                                        fill: 1.0,
+                                    )
                                 }
                             }
                         }
@@ -2616,94 +2623,11 @@ view turn_trace(m: chat.Message, held: Option<chat.Direct>, thread: Option<chat.
                     }
                 } else if active and total == 0 and t.duration_ms >= 1000 {
                     row(gap: .tight, align: .center, wrap: true) {
-                        ui.Text(format_duration(t.duration_ms), role: .caption, secondary: true)
-                    }
-                }
-            }
-        }
-    }
-}
-
-/// One typed action call inside a turn trace: clean human summary, duration, clickable app chip,
-/// shared host-offer approval controls, and collapsible technical details/output.
-view step_trace_card(call_id: Text, s: host.Invoked, turn_undoable: Bool) {
-    let place = chat.acted_in(s)
-    stack(gap: .tight) {
-        row(gap: .tight, align: .center, wrap: true) {
-            if s.state == "running" {
-                ui.Spinner(label: "", beside: .caption)
-            } else {
-                ui.Icon(
-                    if s.state == "failed" {
-                        .triangle_alert
-                    } else if s.state == "waiting" {
-                        .hand
-                    } else if s.state == "cancelled" { .circle_x } else { .circle_check },
-                    size: .small,
-                    tone: if s.state == "failed" {
-                        .danger
-                    } else if s.state == "waiting" {
-                        .warning
-                    } else if s.state == "ended" { .success } else { .neutral },
-                )
-            }
-            ui.Text(
-                chat.step_said(s, place),
-                role: .caption,
-                secondary: s.state != "waiting" and s.state != "running",
-                fill: 1.0,
-                truncate: s.state == "ended" or s.state == "undone",
-            )
-            if s.duration_ms > 0 {
-                ui.Text(format_duration(s.duration_ms), role: .caption, secondary: true)
-            }
-            if let a = place {
-                if let made = s.made.first() {
-                    ui.Chip(a.name, icon: a.icon) {
-                        on press: session.open(made)
-                    }
-                } else {
-                    ui.Chip(a.name, icon: a.icon) {
-                        on press: session.open_app(app: a.key)
-                    }
-                }
-            } else if let made = s.made.first() {
-                let info = meta(made)
-                ui.Chip(
-                    if info.title != "" { info.title } else { std.say("Open item") },
-                    icon: .arrow_up_right,
-                ) {
-                    on press: session.open(made)
-                }
-            }
-            if s.undoable and not turn_undoable {
-                ui.Button("Undo", icon: .undo_2, size: .small, role: .plain) {
-                    on press: host.undo(s.record)
-                }
-            }
-            if s.state == "failed" {
-                ui.Badge("Failed", tone: .danger)
-            }
-        }
-        if s.state == "waiting" {
-            chat.step_approval(call_id, s)
-        }
-        if s.failure != "" {
-            ui.Text(human_failure(s.failure), role: .caption)
-        }
-        if s.output != "" or s.action != "" or s.undoable and turn_undoable {
-            ui.DisclosureRow(std.say("Details"), dense: true) {
-                stack(gap: .tight) {
-                    if s.action != "" {
-                        ui.Text(s.action, role: .code)
-                    }
-                    if s.output != "" {
-                        ui.Text(s.output, role: .code)
-                    }
-                    if s.undoable and turn_undoable {
-                        ui.Button("Undo", icon: .undo_2, size: .small, role: .plain) {
-                            on press: host.undo(s.record)
-                        }
+                        ui.Text(
+                            chat.format_duration(t.duration_ms),
+                            role: .caption,
+                            secondary: true,
+                        )
                     }
                 }
             }
@@ -2736,7 +2660,7 @@ view working_hint(
                 ui.Icon(.hand, size: .small, tone: .warning)
                 ui.Text("Waiting for your answer", role: .caption, secondary: true)
                 if t.duration_ms >= 1000 {
-                    ui.Text(format_duration(t.duration_ms), role: .caption, secondary: true)
+                    ui.Text(chat.format_duration(t.duration_ms), role: .caption, secondary: true)
                 }
             }
         } else if t.state == "running"
@@ -2758,7 +2682,7 @@ view working_hint(
             row(gap: .tight, align: .center, padding: .related) {
                 chat.pending_status(status_copy)
                 if live_ms >= 2000 {
-                    ui.Text(format_duration(live_ms), role: .caption, secondary: true)
+                    ui.Text(chat.format_duration(live_ms), role: .caption, secondary: true)
                 }
                 spacer()
                 ui.Button("Stop", icon: .square, role: .plain, size: .small) {
@@ -2771,7 +2695,7 @@ view working_hint(
         }
     } else if let ft = failed_turn {
         let reason = if ft.failure != "" {
-            human_failure(ft.failure)
+            chat.human_failure(ft.failure)
         } else if ft.state == "cancelled" {
             std.say("This reply was stopped before finishing.")
         } else {
@@ -2899,7 +2823,7 @@ view working_hint(
                         chat.pending_status(status_copy)
                         if wait_secs >= 2 {
                             ui.Text(
-                                format_duration(wait_secs * 1000),
+                                chat.format_duration(wait_secs * 1000),
                                 role: .caption,
                                 secondary: true,
                             )
@@ -3919,7 +3843,7 @@ fn turn_header(t: host.Invoked, steps: Int) -> Text {
 /// Compact metadata line for a completed turn: model name, working duration, used tokens, and cost.
 fn turn_meta_caption(t: host.Invoked) -> Text {
     let model_name = friendly_model_name(t.provider, t.model)
-    let dur = if t.duration_ms > 0 { format_duration(t.duration_ms) } else { "" }
+    let dur = if t.duration_ms > 0 { chat.format_duration(t.duration_ms) } else { "" }
     let tok = format_turn_tokens(t.tokens, t.input_tokens, t.output_tokens)
     let cost = if t.cost > 0.0 { "${t.cost.round(4)}" } else { "" }
     let out = model_name
@@ -3960,12 +3884,10 @@ fn format_turn_tokens(total: Int, input: Int, output: Int) -> Text {
 
 /// Progress bar label for a turn's plan card.
 fn turn_progress_label(t: host.Invoked, finished: Int, total: Int) -> Text {
-    if t.state == "running" {
-        if finished >= total {
-            std.say("Finishing up…")
-        } else {
-            std.say("Running step {finished + 1} of {total}")
-        }
+    if t.state == "running" and finished >= total {
+        std.say("Finishing up…")
+    } else if t.state == "running" and finished == 0 {
+        std.say("Running step {finished + 1} of {total}")
     } else if t.state == "waiting" {
         std.say("Waiting for your approval")
     } else if t.state == "failed" {
@@ -3988,45 +3910,4 @@ fn turn_state_label(state: Text) -> Text {
     } else if state == "cancelled" {
         std.say("Stopped")
     } else if state == "undone" { std.say("Undone") } else { std.say("Done") }
-}
-
-/// Human-readable duration from milliseconds.
-fn format_duration(ms: Int) -> Text {
-    if ms < 1000 {
-        "{ms} ms"
-    } else if ms < 60000 {
-        let secs = ms / 1000
-        let tenths = (ms - secs * 1000) / 100
-        if tenths == 0 { "{secs}s" } else { "{secs}.{tenths}s" }
-    } else {
-        let total_secs = ms / 1000
-        let mins = total_secs / 60
-        let rem_secs = total_secs - mins * 60
-        if rem_secs == 0 { "{mins}m" } else { "{mins}m {rem_secs}s" }
-    }
-}
-
-/// Legible failure copy for typed failure codes, never raw identifiers.
-fn human_failure(code: Text) -> Text {
-    if code == "confirmation_required" {
-        std.say("This action needed your confirmation before running.")
-    } else if code == "denied" or code == "permission_denied" {
-        std.say("The workspace's permissions did not allow this action.")
-    } else if code == "cancelled" {
-        std.say("This step was stopped before it finished.")
-    } else if code == "timeout" {
-        std.say("This step timed out before answering.")
-    } else if code == "rate_limited" {
-        std.say(
-            "The model provider rate-limited this request. Try again in a moment or switch models.",
-        )
-    } else if code == "auth_failed" or code == "unauthorized" {
-        std.say("The provider rejected your credentials. Check your API key or sign in again.")
-    } else if code == "model_unavailable" {
-        std.say("The selected model is currently unavailable. Try switching to another model.")
-    } else if code == "network_error" {
-        std.say("Could not reach the model provider. Check your connection and retry.")
-    } else if code == "budget_exceeded" {
-        std.say("The assistant reached its daily spend limit.")
-    } else { code }
 }

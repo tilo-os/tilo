@@ -1367,6 +1367,17 @@ textarea.w-input { resize: vertical; min-height: 64px; }
   gap: 2px;
 }
 .w-disclosure-title { font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* A step name can contain the destination or object of an action. Keep
+   that text readable next to independent controls in narrow conversations. */
+.w-disclosure.dense > .w-disclosure-header > .w-disclosure-main > .w-disclosure-title {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  line-height: 1.4;
+}
+.w-disclosure.dense > .w-disclosure-header > .w-disclosure-trail {
+  max-width: 50%;
+  min-width: 0;
+}
 .w-disclosure-sub { font-size: 12px; color: var(--tilo-text-dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .w-disclosure-trail {
   display: inline-flex;

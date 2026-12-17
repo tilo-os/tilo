@@ -1892,7 +1892,7 @@ test('Assistant keeps message actions clear of both authors when a mouse pane na
 test('activity details follow the reader, trailing actions and explicit app toggles independently', async t => {
   const css = readFileSync(new URL('../../../../ui/ui-base/src/web_components.css', import.meta.url), 'utf8');
   const body = `<details class="w-disclosure dense" data-k="activity">
-    <summary class="w-disclosure-header">Two steps<span class="w-disclosure-trail" data-stop-prop="true">
+    <summary class="w-disclosure-header"><span class="w-disclosure-main"><span class="w-disclosure-title">Checking the new release date against the team calendar</span></span><span class="w-disclosure-trail" data-stop-prop="true">
       <button data-ev="press" data-k="undo">Undo</button></span></summary>
     <div class="w-disclosure-body">Reading tasks</div></details>
     <details class="w-disclosure" data-k="panel" data-expanded>
@@ -1918,6 +1918,10 @@ test('activity details follow the reader, trailing actions and explicit app togg
     await new Promise(onReady=>app=mountTilolangApp({container:document.body,appDir:'apps/tl/assistant',
       appId:'so.tilo.assistant',client:{onChanges(){return ()=>{};}},onReady}));
     const [activity, panel]=app.surface.querySelectorAll('details');
+    activity.style.width='230px';
+    const title=activity.querySelector('.w-disclosure-title');
+    const readable=title.scrollWidth<=title.clientWidth && title.clientHeight>24 &&
+      title.getBoundingClientRect().right<=activity.querySelector('button').getBoundingClientRect().left;
     activity.querySelector('summary').click();
     app.setReading('thread', ${JSON.stringify(body.replace('Reading tasks','Read three tasks'))});
     const updated=activity.open && activity.textContent.includes('Read three tasks');
@@ -1928,9 +1932,9 @@ test('activity details follow the reader, trailing actions and explicit app togg
     panel.querySelector('summary').click();
     const collapsed=!panel.open;
     app.setReading('thread', ${JSON.stringify(body.replace('data-k="activity"','data-k="activity" data-expanded'))});
-    return {updated,stillOpen,expanded,collapsed,reset:!activity.open,calls:window.calls};
+    return {readable,updated,stillOpen,expanded,collapsed,reset:!activity.open,calls:window.calls};
   })()`);
-  assert.deepEqual(result, {updated:true,stillOpen:true,expanded:true,collapsed:true,reset:true,
+  assert.deepEqual(result, {readable:true,updated:true,stillOpen:true,expanded:true,collapsed:true,reset:true,
     calls:[['undo','press',null],['panel','toggle',true],['panel','toggle',false]]});
 });
 

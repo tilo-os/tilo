@@ -974,7 +974,7 @@ d-46c4dzpl = Durchlauf steuern
 d-lzqy37mf = Zugschritte
 
 d-wysicvmq = Zugschritt
-    .w-failed = Fehlgeschlagen
+    .w-undo = Rückgängig
 
 d-klarcdoz = Schritt-Freigabe
     .w-allow = Erlauben
@@ -1658,3 +1658,26 @@ d-rx7uj6fj-source = Quelle
 d-rx7uj6fj-up_to = Bis Nachricht
 
 d-rx7uj6fj-name = Name
+
+d-tr6gzaw4 = Dauer
+    .w-ms = { $ms } ms
+    .w-s = { $secs } s
+    .w-s-2 = { $secs },{ $tenths } s
+    .w-m = { $mins } Min.
+    .w-m-s = { $mins } Min. { $rem_secs } s
+
+d-3jfpkhiq = Fehlermeldung
+    .w-this-action-needed-your-confirmation-before = Diese Aktion erforderte vor der Ausführung deine Bestätigung.
+    .w-the-workspace-s-permissions-did-not = Die Berechtigungen des Arbeitsbereichs haben diese Aktion nicht erlaubt.
+    .w-this-step-was-stopped-before-it = Dieser Schritt wurde vor dem Abschluss angehalten.
+    .w-this-step-timed-out-before-answering = Dieser Schritt hat das Zeitlimit vor einer Antwort überschritten.
+    .w-the-model-provider-rate-limited-this = Der Modellanbieter hat diese Anfrage begrenzt. Versuche es gleich erneut oder wechsle das Modell.
+    .w-the-provider-rejected-your-credentials-check = Der Anbieter hat deine Zugangsdaten abgelehnt. Prüfe deinen API-Schlüssel oder melde dich erneut an.
+    .w-the-selected-model-is-currently-unavailable = Das gewählte Modell ist derzeit nicht verfügbar. Wechsle zu einem anderen Modell.
+    .w-could-not-reach-the-model-provider = Der Modellanbieter konnte nicht erreicht werden. Prüfe deine Verbindung und versuche es erneut.
+    .w-the-assistant-reached-its-daily-spend = Der Assistent hat sein tägliches Ausgabenlimit erreicht.
+
+d-ipuzqapx = Schritt-Karte
+    .w-open-item = Element öffnen
+    .w-undo = Rückgängig
+    .w-failed = Fehlgeschlagen
