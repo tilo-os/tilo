@@ -50,12 +50,17 @@ impl RefusalReason {
         match self {
             Self::Revoked
             | Self::Expired
-            | Self::NotCertified
             | Self::Forbidden
             | Self::Malformed
             | Self::Unsigned
             | Self::NotYourStep => true,
-            Self::MissingDependency | Self::Conflict | Self::Full | Self::Other => false,
+            // A write may reach a device before the roster certifying its author.
+            // The receiver decides it again once it has that roster.
+            Self::NotCertified
+            | Self::MissingDependency
+            | Self::Conflict
+            | Self::Full
+            | Self::Other => false,
         }
     }
 
@@ -65,7 +70,9 @@ impl RefusalReason {
         match self {
             Self::Revoked => "the person revoked the device",
             Self::Expired => "the device's certificate expired",
-            Self::NotCertified => "the device is not a member here",
+            Self::NotCertified => {
+                "the receiving device hasn’t verified the writer’s certificate yet"
+            }
             Self::Forbidden => "no permission",
             Self::Malformed => "the write is malformed",
             Self::MissingDependency => "it waits for earlier writes",

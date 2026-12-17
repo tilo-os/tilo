@@ -152,7 +152,7 @@ collab-unavailable-body = Was du hier tust, bleibt auf diesem Rechner: es erreic
 ## als Fortsetzung des Satzes davor.
 refusal-reason-revoked = dem Gerät wurde der Zugang entzogen
 refusal-reason-expired = die Bescheinigung des Geräts ist abgelaufen
-refusal-reason-not-certified = das Gerät gehört nicht dazu
+refusal-reason-not-certified = das empfangende Gerät hat das Zertifikat des Absenders noch nicht bestätigt
 refusal-reason-forbidden = das darf es nicht ändern
 refusal-reason-malformed = die Änderung war nicht lesbar
 refusal-reason-waiting = sie wartet auf frühere Änderungen

@@ -71,11 +71,14 @@ impl MembershipError {
                 RefusalReason::Expired
             }
             Self::UnknownDevice
-            | Self::Certificate(_)
             | Self::Absent
-            | Self::CertificateMismatch => RefusalReason::NotCertified,
+            | Self::Certificate(tilo_user_identity::DeviceCertError::NotYetValid) => {
+                RefusalReason::NotCertified
+            }
             Self::RulesMissing => RefusalReason::MissingDependency,
-            Self::RevocationRoot
+            Self::Certificate(_)
+            | Self::CertificateMismatch
+            | Self::RevocationRoot
             | Self::Revocation(_)
             | Self::UnreadableAccess
             | Self::MalformedIdentity(_) => RefusalReason::Malformed,

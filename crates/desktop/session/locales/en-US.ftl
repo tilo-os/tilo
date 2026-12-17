@@ -145,7 +145,7 @@ collab-unavailable-body = What you do here stays on this computer: it does not r
 ## sentence before it.
 refusal-reason-revoked = the device's access was revoked
 refusal-reason-expired = the device's certificate expired
-refusal-reason-not-certified = the device is not a member here
+refusal-reason-not-certified = the receiving device hasn’t verified the writer’s certificate yet
 refusal-reason-forbidden = it may not change this
 refusal-reason-malformed = the change could not be read
 refusal-reason-waiting = it waits for earlier changes

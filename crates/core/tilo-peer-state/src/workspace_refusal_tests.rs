@@ -262,6 +262,48 @@ tilo_test_env::scenario! {
     }
 }
 
+/// A copy can receive the same signed write before and after it learns
+/// who wrote it. The first verdict must neither settle the write nor mask
+/// the result of checking the writer's permissions.
+#[test]
+fn a_missing_certificate_does_not_hide_the_decision_on_replay() {
+    let (mut peer, a_key, b_key, _, now) = seeded();
+    let cert = certificate(&peer, &a_key);
+    let message = write(&mut peer.clone(), &b_key, now, "value");
+    let missing = crate::AdmissionError::from(crate::MembershipError::UnknownDevice);
+    let file = |peer: &mut StatePeer, error: &crate::AdmissionError| {
+        peer.workspace_mut()
+            .refuse_write(&cert, &message, error, &a_key, now)
+            .unwrap()
+    };
+
+    assert!(file(&mut peer, &missing));
+    let waiting = peer.workspace().write_refusals();
+    assert_eq!(waiting.len(), 1);
+    assert!(!waiting[0].reason.permanent());
+    assert!(!peer.workspace().refused_for_good(&cert, &message));
+
+    let mut allowed = peer.clone();
+    assert!(
+        allowed
+            .workspace_mut()
+            .clear_landed_write(&cert, &message, &a_key, now)
+            .unwrap()
+    );
+    assert!(allowed.workspace().write_refusals().is_empty());
+
+    assert!(file(&mut peer, &forbidden()));
+    assert!(
+        !file(&mut peer, &missing),
+        "a late copy cannot undo a denial"
+    );
+    let final_verdict = peer.workspace().write_refusals();
+    assert_eq!(final_verdict.len(), 1);
+    assert_eq!(final_verdict[0].seq, waiting[0].seq);
+    assert_eq!(final_verdict[0].reason, crate::RefusalReason::Forbidden);
+    assert!(peer.workspace().refused_for_good(&cert, &message));
+}
+
 /// Two devices of one person, each filing its first verdict without seeing the
 /// other's, keep both after a merge: the verdicts sit in rows of the map the
 /// workspace is founded with, not in a map the first of them made.

@@ -88,11 +88,10 @@ impl ChangeRefused {
             Refusal::NotGranted(_)
             | Refusal::NotAllowed(_)
             | Refusal::WorkspaceDeleted
-            | Refusal::Deleted(_) => RefusalReason::Forbidden,
-            Refusal::NotAMember(_)
-            | Refusal::Revoked(_)
-            | Refusal::DeviceRevoked
-            | Refusal::NotAdmitted => RefusalReason::NotCertified,
+            | Refusal::Deleted(_)
+            | Refusal::NotAMember(_)
+            | Refusal::NotAdmitted => RefusalReason::Forbidden,
+            Refusal::Revoked(_) | Refusal::DeviceRevoked => RefusalReason::Revoked,
             Refusal::NotReady | Refusal::Offline => RefusalReason::MissingDependency,
             Refusal::Full => RefusalReason::Full,
             Refusal::Invalid(_) => RefusalReason::Malformed,
@@ -283,11 +282,8 @@ impl PeerWorkspace<'_> {
             .ok()
             .flatten()
             .is_some_and(|filed| {
-                // A writer this device held no certificate of may be enrolled here after: its
-                // write is judged again then.
                 filed.by == caller.device_public_key
                     && filed.reason.permanent()
-                    && filed.reason != RefusalReason::NotCertified
                     && filed.seq >= envelope.seq
             })
     }
@@ -327,7 +323,12 @@ impl PeerWorkspaceMut<'_> {
         )?;
         let entry = entry_key(&refusal.app, &refusal.record, &refusal.author);
         if let Some(held) = held_refusal(&candidate, &entries, &entry)? {
-            if held.seq >= refusal.seq {
+            // Replay can decide a write that previously waited for the author's
+            // certificate. Keep the final decision even for that same sequence.
+            if held.seq > refusal.seq
+                || (held.seq == refusal.seq
+                    && (held.reason.permanent() || !refusal.reason.permanent()))
+            {
                 return Ok(false);
             }
             // The same words about the same changes is the verdict already here: a write a device
