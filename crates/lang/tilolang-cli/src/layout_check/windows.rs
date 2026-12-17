@@ -1575,6 +1575,10 @@ fn a_notebook_is_a_tree_beside_the_note_it_opens() {
     // One control starts a note: the window's bar offers it as the window's own action, and the
     // sidebar's header keeps the file commands, never a second button for what the bar has.
     let tree = staged.composed().expect("the window composes");
+    check_notebook_commands(&tree);
+}
+
+fn check_notebook_commands(tree: &tilo_app_window::UiNode) {
     let shells = tree.of_kind("ui.NavShell");
     let shell = shells.first().expect("the window is a shell");
     let part = |name: &str| {
@@ -2152,33 +2156,7 @@ fn chats_header_offers_one_named_way_to_make_a_channel() {
             Some("New channel"),
             "the one control says what it makes: {new_channel:?}"
         );
-        let action = packages
-            .compiled
-            .last()
-            .expect("Chat")
-            .meta
-            .actions
-            .iter()
-            .find(|action| action.name == "new_channel")
-            .expect("the published action");
-        assert_eq!(
-            action.role.as_deref(),
-            Some("primary"),
-            "the primary channel action"
-        );
-        let inspection = chat.harness().inspection();
-        let buttons: Vec<_> = inspection
-            .root
-            .nodes()
-            .into_iter()
-            .filter(|node| {
-                node.semantics.as_ref().is_some_and(|access| {
-                    access.role == tilo_ui_base::a11y::Role::Button
-                        && access.answers_to("New channel")
-                })
-            })
-            .collect();
-        assert_eq!(buttons.len(), 1, "one named button across both headers");
+        check_channel_action(&packages, &chat);
         for control in &controls {
             let named = ["label", "accessible_name"].iter().any(|key| {
                 matches!(
@@ -2192,6 +2170,35 @@ fn chats_header_offers_one_named_way_to_make_a_channel() {
             );
         }
     }
+}
+
+fn check_channel_action(packages: &stage::Packages, chat: &stage::Staged) {
+    let action = packages
+        .compiled
+        .last()
+        .expect("Chat")
+        .meta
+        .actions
+        .iter()
+        .find(|action| action.name == "new_channel")
+        .expect("the published action");
+    assert_eq!(
+        action.role.as_deref(),
+        Some("primary"),
+        "the primary channel action"
+    );
+    let inspection = chat.harness().inspection();
+    let buttons = inspection
+        .root
+        .nodes()
+        .into_iter()
+        .filter(|node| {
+            node.semantics.as_ref().is_some_and(|access| {
+                access.role == tilo_ui_base::a11y::Role::Button && access.answers_to("New channel")
+            })
+        })
+        .count();
+    assert_eq!(buttons, 1, "one named button across both headers");
 }
 
 /// What a channel says of the messages the person has not seen, from one build of chat and one
