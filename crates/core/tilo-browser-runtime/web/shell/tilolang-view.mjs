@@ -1877,7 +1877,11 @@ function dockMotion(surface) {
     placeHint();
   }
   function offerHint(event) {
-    const button = event.target.closest?.(shortcut);
+    // A jump can land on a tile's padding just before its face grows
+    // under the pointer. Transfer an existing label on that first frame.
+    const button = event.target.closest?.(shortcut) ??
+      (hint.isConnected && event.target.matches?.('.w-magnify')
+        ? event.target.querySelector(shortcut) : null);
     const focus = event.type === 'focusin';
     if (event.pointerType === 'touch' || event.buttons) return hideHint();
     if (!button || (focus && !button.matches(':focus-visible'))) return;
@@ -1950,7 +1954,7 @@ function dockMotion(surface) {
     frame = win.requestAnimationFrame(paint);
   }
   function invalidate() {
-    geometry = null;
+    if (geometry) geometry.stale = true;
     if (run && pointer && !fixed) schedule();
   }
   function resetWave() {
@@ -2005,6 +2009,14 @@ function dockMotion(surface) {
       return {layer, button, rect, center, extent, grow, beforeGrip, inset};
     });
     if (items[0].center > items.at(-1).center) items.reverse();
+    // Live app updates can invalidate the resting measurements mid-flight.
+    // Carry motion only for the same tiles still occupying the same slots.
+    if (geometry?.vertical === vertical) {
+      items.forEach((item, i) => {
+        const previous = geometry.items[i];
+        if (previous?.layer === item.layer) item.weight = previous.weight;
+      });
+    }
     const body = run.closest('.w-chrome-body');
     const bounds = body?.getBoundingClientRect();
     const host = surface.getBoundingClientRect();
@@ -2020,7 +2032,7 @@ function dockMotion(surface) {
   function paint(now) {
     frame = null;
     if (!surface.contains(run) || reduced.matches) return stop();
-    geometry ??= measure();
+    if (!geometry || geometry.stale) geometry = measure();
     if (!geometry) return stop();
     const {vertical, items, body, start, end, stretch, slack, size, duration} = geometry;
     // One time-based response for the shelf, grip, running marks and icons.
@@ -2034,20 +2046,25 @@ function dockMotion(surface) {
     const aim = pointer?.layer ? items.find(item => item.layer === pointer.layer)?.center
       : pointer ? (vertical ? pointer.y : pointer.x) : axis;
     if (aim == null) return stop();
-    const follow = (from, to, rate, epsilon) => {
-      const delta = (from - to) * Math.exp(-dt * rate / duration);
-      return !duration || Math.abs(delta) < epsilon ? to : to + delta;
-    };
-    axis = follow(axis ?? aim, aim, 9, .05);
-    strength = follow(strength, goal, 5, .003);
+    // Ease each face independently on the way to its new size.
+    // An End key or a fast reversal must never lift all the apps in between.
+    // Sample once per frame irrespective of the number of tiles.
+    const tracking = duration ? Math.exp(-dt * 9 / duration) : 0;
+    const fade = duration ? Math.exp(-dt * 5 / duration) : 0;
+    axis = aim;
+    strength = goal + (strength - goal) * fade;
+    if (Math.abs(strength - goal) < .003) strength = goal;
     if (leaving && !strength) return stop();
-    let requested = 0;
+    let requested = 0, moving = false;
     for (const item of items) {
       const distance = Math.abs(axis - item.center);
       // Same compact, twice-differentiable curve as Magnify::target.
       const t = item.extent ? Math.max(0, 1 - distance / (2.25 * item.extent)) : 0;
-      item.lift = item.grow * t ** 3 * (10 + t * (6 * t - 15));
-      requested += item.extent * item.lift;
+      const wanted = item.grow * t ** 3 * (10 + t * (6 * t - 15));
+      const remaining = ((item.weight ?? wanted) - wanted) * tracking;
+      item.weight = Math.abs(remaining) < .0003 ? wanted : wanted + remaining;
+      if (item.weight !== wanted) moving = true;
+      requested += item.extent * item.weight;
     }
     // A shelf that fits at rest must still fit at full lift. Spend the
     // empty inset around buttons before limiting growth. Never shrink a
@@ -2058,7 +2075,7 @@ function dockMotion(surface) {
     const gain = room ? Math.min(1, (available + slack) / requested) : 1;
     let extraSpace = 0, before = 0, tracked;
     for (const item of items) {
-      item.lift *= strength * gain;
+      item.lift = item.weight * strength * gain;
       const extra = item.extent * item.lift - strength * squeeze * item.inset;
       item.advance = extraSpace + extra / 2;
       if (item.button === target) tracked = item;
@@ -2068,9 +2085,13 @@ function dockMotion(surface) {
     // At either end grow inward so the first and last targets stay
     // reachable in a scrolling lane. Keep the middle of the run centred.
     const edge = item => Math.max(0, 1 - Math.abs(axis - item.center) / Math.max(1, item.extent));
+    const desired = (1 - edge(items[0]) + edge(items.at(-1))) / 2;
+    const drift = ((geometry.balance ?? desired) - desired) * tracking;
+    geometry.balance = Math.abs(drift) < .0003 ? desired : desired + drift;
+    if (!room && geometry.balance !== desired) moving = true;
     const balance = room && extraSpace > 0
       ? Math.min(start / extraSpace, Math.max(0.5, 1 - end / extraSpace))
-      : (1 - edge(items[0]) + edge(items.at(-1))) / 2;
+      : geometry.balance;
     const offset = -extraSpace * balance;
     if (hint.isConnected && !hintFrame) placeHint(tracked, offset);
     if (body) {
@@ -2092,7 +2113,7 @@ function dockMotion(surface) {
           : (50 + 68 * position).toFixed(1) + '% 0%');
       }
     }
-    if (strength !== goal || axis !== aim) schedule();
+    if (strength !== goal || moving) schedule();
     else {
       lastTime = null;
       // Keyboard focus can shift the tile away from the pointer. A move
@@ -2147,6 +2168,10 @@ function dockMotion(surface) {
       run = next;
     }
     if (event.pointerType === 'touch' || reduced.matches) return stop();
+    // Crossing the thickness of a stationary dock changes the hit label
+    // but not the wave. Leave the settled transforms alone.
+    if (event.type === 'pointermove' && pointer && !pointer.layer && !frame &&
+        geometry && !geometry.stale && (geometry.vertical ? event.clientY : event.clientX) === axis) return;
     pointer = event.type === 'focusin'
       ? {layer:event.target.closest('.w-layer')}
       : {x:event.clientX, y:event.clientY, handoff:pointer?.handoff};

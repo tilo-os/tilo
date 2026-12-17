@@ -1617,6 +1617,10 @@ async function dockFixture(t) {
     }
     export function web_close_app() {}
   `);
+  // The vertical lane below the horizontal one needs room to grow at
+  // both ends, including on a headless browser with a short default page.
+  await tab.send('Emulation.setDeviceMetricsOverride', {width:800,height:640,deviceScaleFactor:1,mobile:false});
+  await tab.evaluate("new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true))))");
   await tab.evaluate(`(async () => {
     const {mountTilolangApp} = await import('/shell/tilolang-view.mjs');
     const style = document.createElement('style');
@@ -1702,6 +1706,65 @@ test('dock marks stay outside the buttons and animate a change of focus in place
   }
 });
 
+test('a jump across the dock transfers lift directly and reverses without a flash in the middle', async t => {
+  const tab = await dockFixture(t);
+  for (const vertical of [false, true]) {
+    const point = await tab.evaluate(`(() => {
+      const lane = document.querySelectorAll('.w-drag-run')[+${vertical}];
+      const r = lane.children[0].getBoundingClientRect();
+      return {x:r.x+r.width/2, y:r.y+r.height/2};
+    })()`);
+    await tab.send('Input.dispatchMouseEvent', {type:'mouseMoved', ...point});
+    const start = await settledDock(tab, vertical);
+    const samples = await tab.evaluate(`(() => {
+      const lane = document.querySelectorAll('.w-drag-run')[+${vertical}];
+      const request = window.requestAnimationFrame, cancel = window.cancelAnimationFrame;
+      const frames = new Map();
+      let id = 0, now = performance.now();
+      window.requestAnimationFrame = fn => { frames.set(++id,fn); return id; };
+      window.cancelAnimationFrame = key => frames.delete(key);
+      const move = (index, delta = 0) => {
+        const layer = lane.children[index], box = layer.getBoundingClientRect();
+        layer.querySelector('button').dispatchEvent(new PointerEvent('pointermove', {
+          bubbles:true, pointerType:'mouse', clientX:box.x+box.width/2+(${vertical}?delta:0),
+          clientY:box.y+box.height/2+(${vertical}?0:delta),
+        }));
+      };
+      const tick = ms => {
+        now += ms;
+        const batch = [...frames.values()];
+        frames.clear();
+        for (const frame of batch) frame(now);
+        return sizes(${vertical});
+      };
+      try {
+        move(4);
+        const jump = tick(10);
+        // A scroll invalidates the cached geometry without changing the tiles.
+        lane.parentElement.dispatchEvent(new Event('scroll'));
+        const next = tick(8);
+        move(0);
+        const reverse = tick(8);
+        const rest = tick(1000);
+        move(0,2);
+        return {jump, next, reverse, rest, pending:frames.size};
+      } finally {
+        window.requestAnimationFrame = request;
+        window.cancelAnimationFrame = cancel;
+      }
+    })()`);
+    const {jump, next, reverse, rest, pending} = samples;
+    assert.ok(jump[4] > start[4] && next[4] > jump[4] && next[4] < start[0], JSON.stringify(samples));
+    assert.ok(reverse[0] > next[0] && reverse[4] < next[4]);
+    for (const widths of [jump, next, reverse]) {
+      assert.ok(Math.abs(widths[2] - start[2]) < .1, 'an unvisited icon stays at rest');
+    }
+    assert.deepEqual(rest, start);
+    assert.equal(pending, 0, 'motion perpendicular to a settled dock needs no frame');
+  }
+  await tab.evaluate('pane.dispose()');
+});
+
 test('a press during a dock sweep keeps the same target until release', async t => {
   const tab = await dockFixture(t);
   const mouse = (type, point, buttons) => tab.send('Input.dispatchMouseEvent',
@@ -1784,7 +1847,9 @@ test('dock hover follows distance on both axes without moving its layout or swal
         b.dispatchEvent(new PointerEvent('pointerover',{...init,relatedTarget:a}));
       };
       over(from,row);
-      over(row,to);
+      // The destination may still be moving. Its outer padding can
+      // receive the first hit before the actual button reaches it.
+      over(row,to.parentElement);
       await new Promise(requestAnimationFrame);
       // Read the moving faces, including the first frame with the new name.
       // A label easing from the old tile can point to the wrong app for several frames.
