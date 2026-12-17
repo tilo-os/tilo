@@ -493,10 +493,8 @@ fn uid_of(user: &str) -> Option<u32> {
     line.split(':').nth(2)?.trim().parse().ok()
 }
 
-/// What the machine's identity tree at `paths` holds. Its device key is certified by any
-/// certificate a person's root signed for it: the one a person founded here files beside their
-/// key, and the one a ticket spent at boot files alone, for a person whom no account of the
-/// machine made.
+/// A login names the owner by public key. Only the certificate filed for that owner
+/// counts, including when a ticket joined the machine without the owner's private key.
 fn machine_identity_in(
     paths: &tilo_device_identity::IdentityPaths,
 ) -> crate::apply::MachineIdentity {
@@ -1820,9 +1818,8 @@ fn cohort_view_name(account: &str, prior: bool) -> String {
 
 #[cfg(test)]
 mod tests {
-    /// A machine a ticket joined at boot holds its person's certificate and no key of theirs: it
-    /// is certified, so its person's account is said to the daemon before it signs in (and is
-    /// never walked through onboarding as a machine nobody's yet). One with nothing is neither.
+    /// A ticket files the certificate before naming its owner. Until then the machine
+    /// is unclaimed. The owner's private key never needs to be present.
     #[test]
     fn a_machine_a_ticket_joined_is_certified_for_its_person() {
         let dir = tempfile::tempdir().unwrap();
@@ -1846,7 +1843,6 @@ mod tests {
             issuer: None,
         };
         tilo_user_identity::sign_device_cert(&mut cert, &root).unwrap();
-        // As a ticket files it: the certificate under its person, and no person's key beside it.
         tilo_device_identity::persist::write_device_cert(
             &paths.device_cert_for_user(&cert.user_public_key),
             &cert,
@@ -1854,8 +1850,20 @@ mod tests {
         .unwrap();
         assert_eq!(
             super::machine_identity_in(&paths),
+            crate::apply::MachineIdentity::default()
+        );
+
+        assert!(
+            tilo_device_identity::persist::create_public_key(
+                &paths.user_pubkey,
+                &cert.user_public_key,
+            )
+            .unwrap()
+        );
+        assert_eq!(
+            super::machine_identity_in(&paths),
             crate::apply::MachineIdentity {
-                person: false,
+                person: true,
                 certified: true
             }
         );
