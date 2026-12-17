@@ -3866,6 +3866,20 @@ button.w-quote-lines:hover .w-quote-body { color: inherit; }
   --dock-shift: 0%;
   --dock-lift: 0;
 }
+/* Above the resting shelf, crossing the 4px gap must not send a
+   pointerleave to the whole dock. Extend the layer, never the button.
+   Use the original content box for the percentage shift on both axes. */
+.w-scroll[data-wave-room] .w-layer:has(> .w-magnify)::before {
+  content: ""; position: absolute; z-index: -1; pointer-events: auto;
+  inset: 0 -2px; padding-inline: 2px;
+  transform-box: content-box;
+  transform-origin: var(--dock-origin, center bottom);
+  transform: translateX(var(--dock-shift)) scale(calc(1 + var(--dock-lift)));
+}
+.w-scroll[data-wave-room] .w-layer:has(> .w-magnify.vertical)::before {
+  inset: -2px 0; padding: 2px 0;
+  transform: translateY(var(--dock-shift)) scale(calc(1 + var(--dock-lift)));
+}
 .ts-tl-host :is(.w-drag-run, .w-chrome-body) .w-layer > .w-magnify {
   pointer-events: auto;
   margin: 0;

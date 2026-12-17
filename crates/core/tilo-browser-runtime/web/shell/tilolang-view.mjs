@@ -1951,7 +1951,15 @@ function dockMotion(surface) {
     const lane = laneOf(target);
     if (hint.isConnected && lane && lane.contains(event.relatedTarget)) {
       win.clearTimeout(delay);
-      delay = win.setTimeout(hideHint, 90);
+      delay = win.setTimeout(() => {
+        // A lifted face can reach the pointer before the browser dispatches
+        // pointerover. Check once when the gutter grace period expires.
+        if (lane === run && pointer && !pointer.layer && !fixed && !keyboard) {
+          const hit = surface.ownerDocument.elementFromPoint(pointer.x, pointer.y);
+          if (hit && lane.contains(hit) && hit.closest(shortcut)) return offerHint({target:hit});
+        }
+        hideHint();
+      }, 90);
     } else hideHint();
   }
   // Transforming a tile can generate pointer boundary events even though the
@@ -2141,6 +2149,15 @@ function dockMotion(surface) {
       ? Math.min(start / extraSpace, Math.max(0.5, 1 - end / extraSpace))
       : geometry.balance;
     const offset = -extraSpace * balance;
+    // The previous button can slide clear of the pointer before another
+    // boundary event arrives. Transfer its label with the moving faces.
+    if (tracked && pointer && !pointer.layer && hint.isConnected) {
+      const covers = item => Math.abs(axis - item.center - offset - item.advance) <= item.extent * (1 + item.lift) / 2;
+      if (!covers(tracked)) {
+        const next = items.find(covers);
+        if (next?.button) offerHint({target:next.button});
+      }
+    }
     if (hint.isConnected && !hintFrame) placeHint(tracked, offset);
     if (body) {
       body.style.setProperty('--grip-shift', (offset + before) + 'px');
@@ -2164,13 +2181,14 @@ function dockMotion(surface) {
     if (strength !== goal || moving) schedule();
     else {
       lastTime = null;
-      // Keyboard focus can shift the tile away from the pointer. A move
-      // through the gap starts the wave, but the button that settles under
-      // it need not receive another pointerover. Check that final hit once.
-      if (pointer?.handoff) {
+      // A jump or keyboard handoff can move a different app under a
+      // stationary pointer without another pointerover. Resolve once at
+      // rest, never on every frame, and respect a dismissed label.
+      if (pointer && !pointer.layer && (pointer.handoff || target)) {
         pointer.handoff = false;
         const hit = surface.ownerDocument.elementFromPoint(pointer.x, pointer.y);
         if (hit && run.contains(hit)) offerHint({target:hit});
+        else hideHint();
       }
       if (hint.isConnected) hintFrame ??= win.requestAnimationFrame(showHint);
     }

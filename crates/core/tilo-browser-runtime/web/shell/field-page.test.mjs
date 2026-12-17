@@ -1783,6 +1783,51 @@ test('a jump across the dock transfers lift directly and reverses without a flas
   await tab.evaluate('pane.dispose()');
 });
 
+test('crossing the gap above the shelf keeps the next raised app reachable', async t => {
+  const tab = await dockFixture(t);
+  for (const vertical of [false, true]) {
+    const point = await tab.evaluate(`(() => {
+      window.row = document.querySelectorAll('.w-drag-run')[+${vertical}];
+      const box = row.children[1].getBoundingClientRect();
+      return {x:box.x + box.width/2, y:box.y + box.height/2};
+    })()`);
+    const move = async at => {
+      await tab.send('Input.dispatchMouseEvent', {type:'mouseMoved', ...at});
+      return settledDock(tab, vertical);
+    };
+    const other = await tab.evaluate(`(() => {
+      const box = row.children[3].getBoundingClientRect();
+      return {x:box.x+box.width/2, y:box.y+box.height/2};
+    })()`);
+    await move(other);
+    await tab.waitFor("document.querySelector('.w-dock-label')?.textContent === 'App 3'");
+    // The previous wave pushes a different face into the destination.
+    // Leave the pointer still until the correct app comes to rest there.
+    await move(point);
+    await tab.waitFor("document.querySelector('.w-dock-label')?.textContent === 'App 1'");
+    const gap = await tab.evaluate(`(() => {
+      const face = i => row.children[i].querySelector('.w-magnify').getBoundingClientRect();
+      const a = face(1), b = face(2), rest = row.children[1].getBoundingClientRect();
+      return ${vertical}
+        ? {x:(rest.right + Math.min(a.right,b.right))/2, y:(a.bottom+b.top)/2}
+        : {x:(a.right+b.left)/2, y:(rest.top + Math.max(a.top,b.top))/2};
+    })()`);
+    assert.equal(await tab.evaluate(`document.elementFromPoint(${gap.x},${gap.y}).closest('button') === null`),
+      true, 'the gutter must not launch an app');
+    const across = await move(gap);
+    assert.ok(across[2] > across[4], 'the shelf collapsed on the way to the next app');
+    const next = await tab.evaluate(`(() => {
+      const box = row.children[2].getBoundingClientRect();
+      return ${vertical} ? {x:${gap.x}, y:box.y+box.height/2} : {x:box.x+box.width/2, y:${gap.y}};
+    })()`);
+    await move(next);
+    assert.equal(await tab.evaluate(`document.elementFromPoint(${next.x},${next.y}).closest('button')?.ariaLabel`), 'App 2');
+    const rest = await move({x:2,y:2});
+    assert.equal(new Set(rest).size, 1, 'leaving the raised row releases every icon');
+  }
+  await tab.evaluate('pane.dispose()');
+});
+
 test('a press during a dock sweep keeps the same target until release', async t => {
   const tab = await dockFixture(t);
   const mouse = (type, point, buttons) => tab.send('Input.dispatchMouseEvent',
