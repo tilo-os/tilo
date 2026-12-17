@@ -244,12 +244,11 @@ impl SealedChunk {
         else {
             return None;
         };
-        let encoding = match encoded.get() {
-            Some(encoding) => encoding,
-            None => {
-                let made = Encoding::of(ops).ok()?;
-                encoded.get_or_init(|| made)
-            }
+        let encoding = if let Some(encoding) = encoded.get() {
+            encoding
+        } else {
+            let made = Encoding::of(ops).ok()?;
+            encoded.get_or_init(|| made)
         };
         Some(Self::Settled {
             digest: digest
@@ -618,7 +617,7 @@ mod tests {
     #[test]
     fn settled_descriptions_match_every_envelope() {
         let artifact = collab_types::ArtifactId::new();
-        let mut ops: Vec<_> = (1..=SEALED_CHUNK as u8 + 1)
+        let mut ops: Vec<_> = (1..=u8::try_from(SEALED_CHUNK + 1).expect("fixture fits one byte"))
             .map(|n| {
                 let mut write = op(u64::from(n) * 3);
                 write.artifact = artifact;
