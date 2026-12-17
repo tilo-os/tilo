@@ -288,7 +288,6 @@ d-t6uhjun5 = Arbeitsbereich
     .w-the-model-may-be-unreachable-or = Das Modell ist möglicherweise nicht erreichbar oder ausgelastet. Du kannst es erneut versuchen oder das Modell wechseln.
     .w-dismiss = Schließen
     .w-undo = Rückgängig
-    .w-open-item = Element öffnen
     .w-workspace-updated = Arbeitsbereich aktualisiert
     .w-workspace-changes = { $edited_count } Änderungen im Arbeitsbereich
     .w-1-workspace-change = 1 Änderung im Arbeitsbereich

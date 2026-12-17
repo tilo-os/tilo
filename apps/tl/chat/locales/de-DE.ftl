@@ -971,6 +971,12 @@ d-46c4dzpl = Durchlauf steuern
     .w-stop = Anhalten
     .w-try-again = Erneut versuchen
 
+d-ibyonbaf = Ergebniszeilen
+    .w-more-results = { $remaining } weitere Ergebnisse
+
+d-bcn5mtra = Ergebniszeile
+    .w-open-item = Element öffnen
+
 d-lzqy37mf = Zugschritte
 
 d-wysicvmq = Zugschritt
@@ -1678,7 +1684,6 @@ d-3jfpkhiq = Fehlermeldung
     .w-the-assistant-reached-its-daily-spend = Der Assistent hat sein tägliches Ausgabenlimit erreicht.
 
 d-ipuzqapx = Schritt-Karte
-    .w-open-item = Element öffnen
     .w-undo = Rückgängig
     .w-failed = Fehlgeschlagen
 

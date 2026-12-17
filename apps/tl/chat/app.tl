@@ -4420,6 +4420,67 @@ view attachments(m: Message) {
     }
 }
 
+/// A step may report a resource before the turn does. Keep each result once,
+/// including those only a step reported, in the order the turn presents them.
+fn turn_results(t: host.Invoked) -> List<host.Resource> {
+    let results: List<host.Resource> = []
+    let steps = t.calls.flat_map(
+        c -> match invoked(c) {
+            .some(s) => s.made,
+            .none => [],
+        },
+    )
+    for item in t.made + steps {
+        if not results.contains(item) {
+            results = results + [item]
+        }
+    }
+    results
+}
+
+/// Leave room for the reply and its actions even after a batch of edits.
+view result_rows(results: List<host.Resource>) {
+    let first = if results.count() > 3 { results.take(2) } else { results }
+    for item in first {
+        result_row(item, results)
+    }
+    if results.count() > first.count() {
+        let remaining = results.count() - first.count()
+        ui.DisclosureRow("{remaining} more results", dense: true) {
+            for item in results.filter(r -> not first.contains(r)) {
+                result_row(item, results)
+            }
+        }
+    }
+}
+
+/// A result's reference is an address, not the resource's typed reading.
+/// Open the original address even before its reading arrives.
+view result_row(item: host.Resource, results: List<host.Resource>) {
+    let target = resource(item.id())
+    let app_key = item.id().split(":").at(1) ?? ""
+    let owner = device.apps.installed.find(a -> a.key == app_key)
+    let title = if let r = target {
+        meta(r).title
+    } else {
+        let name = if let a = owner { a.name } else { std.say("Open item") }
+        if results.count() > 1 {
+            let number = (results.index_of(item) ?? 0) + 1
+            "{name} {number}"
+        } else { name }
+    }
+    let kind = if let r = target { meta(r).noun } else { "" }
+    if let a = owner {
+        ui.ListRow(title, value: kind, icon: a.icon, dense: true) {
+            on activate: session.open(item)
+        }
+    } else {
+        ui.ListRow(title, value: kind, icon: .arrow_up_right, dense: true) {
+            on activate: session.open(item)
+        }
+    }
+}
+
 /// The agent's turn a reply is, as the invocation that wrote it stands on the system's dispatch:
 /// each step it took, what it asks the person, and what its model calls cost. Stop while it runs,
 /// which cancels the invocation; Retry once it ended, which runs it again into this message.
@@ -4450,6 +4511,7 @@ view turn_steps(m: Message) {
                 }
             }
         }
+        result_rows(turn_results(t))
     }
 }
 
@@ -4620,23 +4682,11 @@ view step_controls(s: host.Invoked, place: Option<device.App>, turn_undoable: Bo
         if s.duration_ms > 0 {
             ui.Text(format_duration(s.duration_ms), role: .caption, secondary: true)
         }
-        if let a = place {
-            if let made = s.made.first() {
-                ui.Chip(a.name, icon: a.icon) {
-                    on press: session.open(made)
-                }
-            } else {
+        if s.made.is_empty() {
+            if let a = place {
                 ui.Chip(a.name, icon: a.icon) {
                     on press: session.open_app(app: a.key)
                 }
-            }
-        } else if let made = s.made.first() {
-            let info = meta(made)
-            ui.Chip(
-                if info.title != "" { info.title } else { std.say("Open item") },
-                icon: .arrow_up_right,
-            ) {
-                on press: session.open(made)
             }
         }
         if s.undoable and not turn_undoable {

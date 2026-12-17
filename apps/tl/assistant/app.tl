@@ -2531,17 +2531,9 @@ view turn_trace(
         let total = t.calls.count()
         let active = t.state == "running" or t.state == "waiting"
         let edited_count = turn_change_count(t)
-        let made_items = if not t.made.is_empty() {
-            t.made
-        } else {
-            t.calls.flat_map(
-                c -> match invoked(c) {
-                    .some(s) => s.made,
-                    .none => [],
-                },
-            )
-        }
-        let has_changes = edited_count > 0 or not made_items.is_empty()
+        let made_items = chat.turn_results(t)
+        // A search can reveal results without editing the workspace.
+        let has_changes = edited_count > 0 or t.undoable
         let meta_line = if not active { turn_meta_caption(t) } else { "" }
         // Archived chats have no composer. An older concurrent run needs
         // its own control too, even when it streams text without a tool.
@@ -2551,6 +2543,7 @@ view turn_trace(
             or t.failure != ""
             or t.output != ""
             or has_changes
+            or not made_items.is_empty()
             or t.state == "failed"
             or t.state == "cancelled"
             or meta_line != ""
@@ -2631,11 +2624,6 @@ view turn_trace(
                     ) {
                         trailing: {
                             row(gap: .tight, align: .center) {
-                                if t.undoable and not has_changes {
-                                    ui.Button("Undo", icon: .undo_2, size: .small, role: .plain) {
-                                        on press: host.undo(t.record)
-                                    }
-                                }
                                 if t.state == "failed" or t.state == "cancelled" {
                                     chat.turn_control(t)
                                     if let th = thread {
@@ -2694,15 +2682,6 @@ view turn_trace(
                             role: .caption,
                             secondary: true,
                         )
-                        for res in made_items {
-                            let info = meta(res)
-                            ui.Chip(
-                                if info.title != "" { info.title } else { std.say("Open item") },
-                                icon: .arrow_up_right,
-                            ) {
-                                on press: session.open(res)
-                            }
-                        }
                         spacer()
                         if t.undoable {
                             ui.Button("Undo", icon: .undo_2, size: .small, role: .plain) {
@@ -2711,6 +2690,7 @@ view turn_trace(
                         }
                     }
                 }
+                chat.result_rows(made_items)
                 if meta_line != ""
                     and total == 0
                     and t.output == ""

@@ -532,17 +532,6 @@ fn answer(ada: &Replica, answering: &AtomicBool, words: &str, turn: &str) {
     );
 }
 
-/// The key of the chip labelled `label` the window or its rows draw.
-fn chip_of(view: &mut ViewInstance, label: &str) -> String {
-    let all = drawn_all(view);
-    all.iter()
-        .flat_map(|tree| nodes(tree))
-        .find(|node| node.kind == "ui.Chip" && node.props.get("label") == Some(&Value::text(label)))
-        .unwrap_or_else(|| panic!("a chip {label:?}: {all:#?}"))
-        .key
-        .clone()
-}
-
 /// The menu of the conversation's first row, as the window asks for it when the person opens
 /// it: each item's group and label.
 fn menu_of_first_row(view: &mut ViewInstance) -> Vec<(Option<String>, String)> {
@@ -564,6 +553,61 @@ fn menu_of_first_row(view: &mut ViewInstance) -> Vec<(Option<String>, String)> {
             ))
         })
         .collect()
+}
+
+/// The turn publishes one result, then a step reports it and another.
+fn open_second_result(ada: &Replica, open: &mut ViewInstance) {
+    let runtime = ada.host.runtime();
+    let first = "tl:so.tilo.tasks:root-tasks/bread";
+    runtime.set_invoked(
+        "turn-1",
+        Some(&Invoked {
+            made: vec![first.to_owned()],
+            ..invoked(
+                "turn-1",
+                "ended",
+                "agents.agent:assistant#answer",
+                "",
+                &["step-1"],
+            )
+        }),
+    );
+    open.poll_patches().expect("the turn reaches the window");
+    runtime.set_invoked(
+        "step-1",
+        Some(&Invoked {
+            made: vec![first.to_owned(), MILK.to_owned()],
+            ..invoked(
+                "step-1",
+                "ended",
+                "so.tilo.tasks#new_task",
+                "Added Buy milk",
+                &[],
+            )
+        }),
+    );
+    open.poll_patches().expect("the step reaches the window");
+    assert_shows(open, "I added the task.");
+    assert_shows(open, "Added Buy milk");
+    assert!(!shown(open).iter().any(|text| text == "Workspace updated"));
+    // The first result was reported twice. Both addresses must be reachable
+    // from the reply even before the Tasks reading arrives.
+    let messages = rows(open);
+    let results: Vec<_> = messages
+        .iter()
+        .flat_map(|tree| tree.of_kind("ui.ListRow"))
+        .filter(|node| {
+            matches!(node.props.get("title"), Some(Value::Text(label)) if label.starts_with("Tasks "))
+        })
+        .collect();
+    assert_eq!(results.len(), 2, "{results:#?}");
+    let milk = results
+        .iter()
+        .find(|row| row.props.get("title") == Some(&Value::text("Tasks 2")))
+        .expect("the additional result from the step");
+    open.fire(&milk.key, "activate")
+        .expect("open the second result");
+    open.poll_patches().expect("the press runs");
 }
 
 #[test]
@@ -619,43 +663,12 @@ fn the_assistant_asks_for_a_model_makes_itself_and_shows_what_its_answer_did() {
     );
 
     answer(&ada, &answering, "I added the task.", "turn-1");
-    let runtime = ada.host.runtime();
-    runtime.set_invoked(
-        "turn-1",
-        Some(&invoked(
-            "turn-1",
-            "ended",
-            "agents.agent:assistant#answer",
-            "",
-            &["step-1"],
-        )),
-    );
-    open.poll_patches().expect("the turn reaches the window");
-    runtime.set_invoked(
-        "step-1",
-        Some(&Invoked {
-            made: vec![MILK.to_owned()],
-            ..invoked(
-                "step-1",
-                "ended",
-                "so.tilo.tasks#new_task",
-                "Added Buy milk",
-                &[],
-            )
-        }),
-    );
-    open.poll_patches().expect("the step reaches the window");
-    assert_shows(&mut open, "I added the task.");
-    assert_shows(&mut open, "Added Buy milk");
-    // The step names the app it acted in, as a chip that opens the task it made there.
-    let chip = chip_of(&mut open, "Tasks");
-    open.fire(&chip, "press").expect("the chip is pressed");
-    open.poll_patches().expect("the press runs");
+    open_second_result(&ada, &mut open);
     let opened = sent.last_args("open");
     assert!(
         opened.iter().any(|(key, value)| key == "resource"
             && matches!(value, Value::Ref(r) if r.target.id_string() == MILK)),
-        "the chip opens the task the step made: {opened:?} of {:?}",
+        "the result opens the task the step made: {opened:?} of {:?}",
         sent.names()
     );
     // The session is handed the task's address whole, its app with it.
