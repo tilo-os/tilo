@@ -18,7 +18,8 @@
 #   4. An authored app (Notes) opens, and its launch leaves the identity
 #      directory byte-for-byte as it was: the public record gains no secret it
 #      does not have, and nothing else there is written.
-#   5. B sees a note made on A. A note typed on B is saved, and Notes says "Saved".
+#   5. Each computer sees a note the other made. A note typed on B is saved,
+#      and Notes says "Saved".
 #
 # Usage: os/dev/test-joined-device-startup.sh DISK_QCOW2 [--out DIR] [--display gl|2d]
 #
@@ -264,13 +265,18 @@ vm_b test installed-atspi-apps.sh 'open Notes' > "$out/notes-open.txt" 2>&1 || {
 }
 vm_b shot joined-notes >/dev/null 2>&1 \
   && cp -f "$run_b/joined-notes.png" "$out/" 2>/dev/null || true
-at "finding A's note on B"
-vm_b test installed-admin-actions.sh --find-note "$shared_note" \
-  || die "B did not see the note from A's workspace"
+at "finding A's note and creating a reply on B"
+reply_note="Reply-$(cat /proc/sys/kernel/random/uuid)"
+vm_b test installed-admin-actions.sh --reply-to "$shared_note" "$reply_note" \
+  || die "B could not find A's note and create a reply"
 vm_b ssh "$identity_manifest" > "$out/identity-after-notes.txt" \
   || die "could not record the identity directory"
 diff -u "$out/identity-before-notes.txt" "$out/identity-after-notes.txt" >&2 \
   || die "opening Notes wrote the identity directory"
+# A local save on B can succeed even if A refuses the change.
+at "finding B's reply on A"
+vm_a test installed-admin-actions.sh --find-note "$reply_note" \
+  || die "A did not receive the note created on B"
 # A note written on the joined device is durable, and Notes says so: the
 # keyboard types it, and the save state reads "Saved", never "Not saved".
 at "creating a note on B"

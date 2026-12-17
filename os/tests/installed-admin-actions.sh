@@ -98,34 +98,43 @@ cleanup() {
 }
 trap cleanup EXIT
 
-# The joined desktop opened Notes through the launcher. Check that same
-# window and let the normal cleanup close it before the keyboard check.
-if [[ ${1:-} == --find-note ]]; then
-  opened=$(notes_windows) || fail "windows read failed"
-  [[ -n $opened ]] || fail "no Notes window on the joined desktop"
-  find_note "${2:?missing note title}"
-  exit 0
-fi
+open_notes() {
+  local opened=""
+  tilo open notes || fail "tilo open notes failed"
+  for _ in $(seq 1 60); do
+    opened=$(notes_windows) || fail "windows read failed"
+    [[ -n $opened ]] && break
+    sleep 1
+  done
+  if [[ -z $opened ]]; then
+    tilo-control windows >&2 || true
+    fail "no Notes window 60 s after it opened"
+  fi
+  tilo-control windows
+  echo "admin actions: Notes opened through the action model"
+}
 
-# Earlier checks may have left Notes open, and opening an open app only
-# focuses it. Close those windows first, so the open below must produce a
-# new one.
-close_notes || fail "Notes was open before the check and did not close"
-
-tilo open notes || fail "tilo open notes failed"
-
-opened=""
-for _ in $(seq 1 60); do
-  opened=$(notes_windows) || fail "windows read failed"
-  [[ -n $opened ]] && break
-  sleep 1
-done
-if [[ -z $opened ]]; then
-  tilo-control windows >&2 || true
-  fail "no Notes window 60 s after it opened"
-fi
-tilo-control windows
-echo "admin actions: Notes opened through the action model"
+case ${1:-} in
+  --reply-to)
+    # Use the same window the joined desktop opened through the launcher.
+    [[ $# == 3 ]] || fail "expected --reply-to NOTE REPLY"
+    opened=$(notes_windows) || fail "windows read failed"
+    [[ -n $opened ]] || fail "no Notes window on the joined desktop"
+    find_note "${2:?missing note title}"
+    title=${3:?missing reply title}
+    ;;
+  --find-note)
+    # The issuer can already have a window through the shared desktop.
+    open_notes
+    find_note "${2:?missing note title}"
+    exit 0
+    ;;
+  *)
+    close_notes || fail "Notes was open before the check and did not close"
+    open_notes
+    title="${1:-Admin check $(date +%s)}"
+    ;;
+esac
 
 listed=""
 for _ in $(seq 1 30); do
@@ -140,7 +149,6 @@ done
 
 # Write through Notes' own action: its answer is typed data, and the note it
 # made is then offered under its title, never read from a screenshot.
-title="${1:-Admin check $(date +%s)}"
 made=$(tilo do notes#new-note "title=$title" --json) \
   || fail "making a note through notes#new-note failed"
 python3 -c 'import json,sys
