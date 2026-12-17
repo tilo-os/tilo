@@ -295,15 +295,19 @@ mounts that ESP read-only, and publishes `/EFI/tilo-staging/handoff.json` to
 the installer only if the handoff names that same ESP. The live root grows to
 its partition first, so the download is only the used size of the installer.
 
-The installer then treats the disk it runs from as a destination, but only for
-guided alongside in the space the Imager left unallocated. Erase disk and the
-prepared-partition path stay unavailable there, and the privileged backend
-refuses them even if a caller asks. The UI shows the one plan, the Imager's
-setup choices, and a review line stating that the disk also holds the running
-installer and that Windows or Linux stays untouched. **Return to Windows** (or
-Linux) restarts into the retained system at any point before installation
-starts or after it fails; Imager then offers to try again or remove the
-installer.
+After the restart, **Install Tilo alongside Windows** or **Install Tilo
+alongside Linux** shows the selected drive. Check the space against the
+amount you set aside. For example, a 64 GiB plan gives you 61 GiB of
+encrypted storage and uses 3 GiB for the boot partitions. If any saved
+settings need your attention, the installer tells you which ones.
+
+**Return to Windows** or **Return to Linux** restarts into your existing
+system. You can do this before installation starts or after a failure.
+Open Imager there to try again or remove the temporary installer.
+
+The disk running the installer is eligible only for the guided plan in
+the space Imager left unallocated. The backend refuses requests to erase
+that disk or use prepared partitions on it.
 
 `tilo-install --internal-handoff` re-derives every fact itself instead of
 trusting the UI copy: the live ESP and root are exactly the staged partitions

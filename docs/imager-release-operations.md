@@ -306,13 +306,21 @@ full install followed by a cold boot of the retained Fedora system. Compare
 `package.sha256` and each scenario’s `evidence/01-inputs.json` with the
 candidate tarball, executable and manifest.
 
-For a change to the space picker or review page, run
-`t test imager-journey-screenshots --input screens=compact`. This checks the
-disk plan and renders the guided pages from the same test build. Use
-`t outputs imager-journey-screenshots --run RUN_ID --to target/preview`
-with the run ID printed by t. Compare the total on the picker with the
-review, and look at the narrow version with enlarged text. The position
-checks alone cannot tell you whether the disk change is easy to understand.
+To inspect the installer without a disk build, choose a screen set.
+
+| What changed | Command | What to look for |
+| --- | --- | --- |
+| Space picker | `t test imager-journey-screenshots --input screens=storage` | The maximum should be reachable and the size readable with enlarged text. |
+| Disk page after reboot | `t test imager-journey-screenshots --input screens=destination` | In both themes, check which system stays, how the selected space is divided and how to return to the existing system. |
+| The whole handoff | `t test imager-journey-screenshots --input screens=compact` | Compare the picker, review and destination. Check that each screen explains the next decision. |
+
+Run `t outputs imager-journey-screenshots --run RUN_ID --to target/preview`
+with the run ID printed by t. The destination pictures use a simulated
+Windows disk at two window widths. They exercise the live installer's UI.
+The Linux boot test below checks that the real handoff reaches that UI.
+If it stops at the disk step, compare `evidence/05-disk.json` with the
+captured frame and OCR transcript. The console reports the selected disk,
+installation method and saved settings even if OCR misreads the screen.
 
 For a full installation, run `t test internal-install-cycle-aarch64` or
 `t test internal-install-cycle-x86_64`. These use development media and the
