@@ -669,10 +669,7 @@ esac
                         self.assertNotIn("--raspberry-pi", arguments)
                     self.assertEqual(arguments[arguments.index("--root-min") + 1], expected_root)
                     self.assertEqual(arguments[arguments.index("--rootfs") + 1], expected_fs)
-                    if compact:
-                        self.assertEqual(arguments[arguments.index("--root-max") + 1], "40G")
-                    else:
-                        self.assertNotIn("--root-max", arguments)
+                    self.assertEqual(arguments[arguments.index("--root-max") + 1], expected_root)
                     self.assertFalse(sentinel.exists())
             sentinel.parent.mkdir(parents=True, exist_ok=True)
             sentinel.write_text("preserve this image")

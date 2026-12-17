@@ -311,14 +311,16 @@ else
   msg "   live root ${root_gib}G (OCI image $(numfmt --to=iec-i --suffix=B "$image_bytes"), 3x + 40G floor)"
 fi
 rm -rf "$TILO_INSTALLER_OUTPUT/qcow2" "$TILO_INSTALLER_OUTPUT"/manifest* 2>/dev/null || true
+# The internal bundle records the source partition's full size as its minimum.
+# Keep repart from adding the disk's GPT and alignment allowance to that size.
 DISK_ARGS=(
   "$TILO_INSTALLER_IMAGE"
   "$(dirname "$TILO_INSTALLER_DISK")"
   --root-min "${root_gib}G"
+  --root-max "${root_gib}G"
   --rootfs "$rootfs"
 )
 [ -z "$OFFLINE_TARGET_DIR" ] || DISK_ARGS+=(--offline-target-dir "$OFFLINE_TARGET_DIR")
-[ "$COMPACT_EXT4" = 0 ] || DISK_ARGS+=(--root-max 40G)
 if [ "$DEV_LOGIN" = 1 ]; then
   DISK_ARGS+=(--user "tester:${TILO_INSTALLER_DEV_PASSWORD}:wheel")
 fi
