@@ -428,6 +428,7 @@ tilo_test_env::scenario! {
             delegate: None,
             workspace_delegations: Vec::new(),
             removed: false,
+            backup_runner: None,
             entry: None,
         };
         forged
@@ -822,7 +823,8 @@ fn a_device_whose_admission_a_newer_base_holds_enters_on_that_base() {
     let row = enter(&earlier).expect("the base holds what the device signed before");
     assert!(row.is_empty(), "the base lists the device already: {row:?}");
     let refused = enter(&[earlier, vec![elsewhere]].concat())
-        .expect_err("a change of another history under a covered number is not held");
+        .expect_err("a change of another history under a covered number is not held")
+        .to_string();
     assert!(refused.contains("does not build on"), "{refused}");
 }
 
@@ -858,7 +860,8 @@ fn a_live_write_of_what_a_base_replaced_holds_nothing() {
         &key,
         at(),
     )
-    .expect_err("the base never replaced the change of another history");
+    .expect_err("the base never replaced the change of another history")
+    .to_string();
     assert!(refused.contains("does not build on"), "{refused}");
 }
 
@@ -886,7 +889,8 @@ fn a_device_taken_off_the_member_list_after_a_base_is_refused_by_that_removal() 
         &key,
         at(),
     )
-    .expect_err("a device off the member list signs nothing new");
+    .expect_err("a device off the member list signs nothing new")
+    .to_string();
     assert!(
         refused.contains("took this device off its member list"),
         "{refused}"
@@ -918,7 +922,8 @@ fn a_device_taken_off_the_member_list_before_a_base_is_refused_the_same_way() {
         &key,
         at(),
     )
-    .expect_err("a device off the member list signs nothing new");
+    .expect_err("a device off the member list signs nothing new")
+    .to_string();
     assert!(
         refused.contains("took this device off its member list"),
         "{refused}"
@@ -1052,8 +1057,14 @@ fn a_base_from_before_whole_hashes_holds_an_admission_by_its_number() {
         generation: 1,
         base: change.hash().0,
     };
-    let signed =
-        crate::members::SignedMembershipOp::signed(&owner, &owner_key, Vec::new(), 1, command);
+    let signed = crate::members::SignedMembershipOp::signed(
+        WORKSPACE,
+        &owner,
+        &owner_key,
+        Vec::new(),
+        1,
+        command,
+    );
     old.put(
         ROOT,
         compaction::COMPACTION_KEY,
