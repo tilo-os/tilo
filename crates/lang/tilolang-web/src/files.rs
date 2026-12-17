@@ -69,6 +69,9 @@ impl Failure {
     }
 }
 
+mod startup;
+pub use startup::{build_startup_package, merge_startup_packages};
+
 impl Tree {
     /// The packages and native apps among `files`, `(path, text)`, paths `/`-separated.
     ///
@@ -151,6 +154,11 @@ impl Tree {
         Ok(Self { packages, natives })
     }
 
+    fn published(&self) -> Result<Vec<PackageMeta>, Failure> {
+        tilolang_tilo::platform::published_packages_with(self.natives.iter().cloned())
+            .map_err(Failure::read)
+    }
+
     /// The package in `root` and what it uses, compiled in dependency order against what the
     /// platform and the tree's native apps publish, as `tilolang build` compiles a directory
     /// (`tilolang_cli::compile`); and that published metadata.
@@ -159,9 +167,7 @@ impl Tree {
     /// No package stands in `root`, an import no package declares, or a package with errors.
     pub fn compile(&self, root: &str) -> Result<(Vec<BuiltPackage>, Vec<PackageMeta>), Failure> {
         let root = Path::new(root.trim_start_matches("./").trim_end_matches('/'));
-        let published =
-            tilolang_tilo::platform::published_packages_with(self.natives.iter().cloned())
-                .map_err(Failure::read)?;
+        let published = self.published()?;
         let Some(first) = self.packages.iter().find(|(dir, ..)| dir == root) else {
             return Err(Failure::read(format!(
                 "{}: no .tl files; a package is a directory of .tl files",

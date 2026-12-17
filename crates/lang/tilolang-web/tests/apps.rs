@@ -412,6 +412,45 @@ fn the_shells_canvas_stands_its_places_where_the_layout_puts_them() {
 }
 
 #[test]
+fn startup_packages_survive_a_failed_load_and_yield_to_source_edits() {
+    use tilolang_web::files::{build_startup_package, merge_startup_packages};
+
+    let root = "apps/tl/counter";
+    let path = "apps/tl/counter/app.tl";
+    let source = app_files().remove(path).expect("counter source");
+    let files = serde_json::json!({path: source});
+    let mut bundle: Json = serde_json::from_str(&build_startup_package(&files.to_string(), root))
+        .expect("build result");
+    assert_eq!(bundle["ok"], true, "{}", bundle["message"]);
+    bundle["files"] = files;
+    let install = |bundle: &Json| {
+        serde_json::from_str::<Json>(&merge_startup_packages(&bundle.to_string()))
+            .expect("load result")["ok"]
+            == true
+    };
+    bundle["roots"] = serde_json::json!({"apps/tl/shell": [root]});
+    assert!(!install(&bundle));
+    bundle["roots"] = serde_json::json!({root: [root]});
+    assert!(install(&bundle));
+    bundle["modules"][0]["wasm"] = "invalid".into();
+    bundle["files"][path] = "not a package".into();
+    assert!(!install(&bundle));
+    let first = open("", root, r#"{"scenario":""}"#);
+    assert_eq!(first["ok"], true, "{}", first["message"]);
+    tilolang_web::app_close(handle(&first));
+
+    let edit = serde_json::json!({path: source.replace(r#""Count""#, r#""New total""#)});
+    tilolang_web::merge_files(&edit.to_string());
+    let next = open("", root, r#"{"scenario":""}"#);
+    assert!(
+        next["body"]
+            .as_str()
+            .is_some_and(|html| html.contains("New total"))
+    );
+    tilolang_web::app_close(handle(&next));
+}
+
+#[test]
 fn an_edit_that_breaks_a_file_is_reported_in_that_file() {
     let mut files = app_files();
     let scenarios = "apps/tl/tasks/0003-today.scenario.tl";

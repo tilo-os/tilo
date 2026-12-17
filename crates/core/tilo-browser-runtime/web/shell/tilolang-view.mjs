@@ -410,6 +410,22 @@ function referencesFailedProvisionalArgs(arg, resourceParams, failedProvisionals
   return false;
 }
 
+// Fetch the built-in packages while the browser instantiates the engine.
+// Older deployments have only apps.json, or an index of source packages.
+async function startupCatalogue(base, mod) {
+  if (typeof mod.merge_files !== 'function') return null;
+  const index = await fetch(`${base}/apps-index.json`);
+  if (index.status === 404) return null;
+  if (!index.ok) throw new Error(`apps-index.json: HTTP ${index.status}`);
+  const apps = await index.json();
+  if (typeof mod.merge_startup_packages !== 'function' || !apps.some(app => app.startup)) {
+    return {apps};
+  }
+  const res = await fetch(`${base}/startup.json`);
+  if (!res.ok) throw new Error(`startup.json: HTTP ${res.status}`);
+  return {apps, bundle: await res.text()};
+}
+
 let enginePromise = null;
 
 /** Load and initialize the tilolang-web WASM engine and lightweight app index once. */
@@ -418,25 +434,21 @@ export function loadTilolangEngine(baseUrl = '/tilolang-web') {
   enginePromise = (async () => {
     const cleanBase = baseUrl.replace(/\/$/, '');
     const mod = await import(`${cleanBase}/tilolang_web.js`);
-    await mod.default({module_or_path: `${cleanBase}/tilolang_web_bg.wasm`});
+    const [, catalogue] = await Promise.all([
+      mod.default({module_or_path: `${cleanBase}/tilolang_web_bg.wasm`}),
+      startupCatalogue(cleanBase, mod),
+    ]);
 
     const loadedApps = new Set();
     const loadingApps = new Map();
     let filesJson = '';
-    let filesCached = false;
-    let apps = [];
-    let lazyMode = false;
-
-    // Fast path: load tiny apps-index.json (~6 KB) and lazy-fetch per-app bundles on demand
-    if (typeof mod.merge_files === 'function') {
-      try {
-        const idxRes = await fetch(`${cleanBase}/apps-index.json`);
-        if (idxRes.ok) {
-          apps = await idxRes.json();
-          lazyMode = true;
-          filesCached = true;
-        }
-      } catch {}
+    const apps = catalogue?.apps ?? [];
+    const lazyMode = catalogue !== null;
+    let filesCached = lazyMode;
+    if (catalogue?.bundle !== undefined) {
+      const merged = JSON.parse(mod.merge_startup_packages(catalogue.bundle));
+      if (!merged.ok) throw new Error(merged.message);
+      for (const dir of merged.roots) loadedApps.add(dir.replace(/^apps\/tl\//, ''));
     }
 
     if (!lazyMode) {

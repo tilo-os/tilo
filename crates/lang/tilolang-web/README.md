@@ -8,10 +8,11 @@ and renders semantic HTML.
 
 Run `t test tilolang-web-page` to build the bundle. The `tilolang-web-module` dependency
 compiles Rust for `wasm32-unknown-unknown`, runs wasm-bindgen and optimizes the module.
-The page check adds app sources and fonts. Editing a launcher view in `apps/tl/shell`
-can reuse the compiled module.
+The page check adds app sources and fonts, then uses that same engine under Node to
+compile the shell, Assistant and the apps that supply embedded views. Editing a launcher
+view in `apps/tl/shell` can reuse the compiled engine.
 
-For a standalone build, `crates/lang/tilolang-web/build-page.sh OUT` runs both steps.
+For a standalone build, `crates/lang/tilolang-web/build-page.sh OUT` builds the engine and source bundles.
 It defaults to `target/tilolang-web` and the `wasm-release` profile. Set `PROFILE=wasm-dev`
 for a faster development build.
 
@@ -19,11 +20,18 @@ for a faster development build.
 | --- | --- |
 | `tilolang_web.js`, `tilolang_web.d.ts`, `tilolang_web_bg.wasm`, `snippets/` | The module. `snippets/` holds JS that some toolkit crates import; keep it next to the `.js` file. |
 | `apps-index.json`, `apps/<slug>.json` | The app catalogue and individual packages with their transitive dependencies. The shell loads these as needed. |
+| `startup.json` | The site’s built-in startup packages. One response carries sources, media, compiled modules and ID locks. Shared imports appear once. |
 | `apps.json` | Every file of `apps/tl/**` (`.tl`, `locales/*.ftl`, `app.ids`, `tilo-app.toml`, `surface.toml`) and the `tilo-app.toml` and `surface.toml` of every native app in `apps/*/` that has both, by its repo path, which is what `open_app` and `compile_package` take. |
 | `fonts/` | The two startup fonts (Tilo Sans, Onest Cyrillic, about 400 KB) the page hands over before it opens an app. |
 
 Every export takes and returns JSON **strings**, except `add_font` (bytes) and `app_close` (bool).
 Panics print `tilolang-web: panicked at …` to `console.error` before the module traps.
+
+The site loader reads the `startup` flag in `apps-index.json`. Only those built-in
+packages load through `merge_startup_packages`. Use `merge_files` for workspace edits
+and source packages. A changed source invalidates the cached apps that use it.
+Standalone builds keep the source path unless you also run
+`node crates/core/tilo-browser-runtime/scripts/compile-startup.mjs OUT`.
 
 ## Loading
 

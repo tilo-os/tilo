@@ -64,32 +64,34 @@ pub fn set_files(files_json: &str) -> String {
 #[wasm_bindgen]
 pub fn merge_files(files_json: &str) -> String {
     match parse_files(files_json) {
-        Ok(files) => {
-            let added = files.len();
-            let touched_prefixes: Vec<String> = files
-                .keys()
-                .filter_map(|path| path.rsplit_once('/').map(|(dir, _)| dir.to_owned()))
-                .collect();
-            let total = FILES_CACHE.with(|cache| {
-                let mut guard = cache.borrow_mut();
-                let map = guard.get_or_insert_with(BTreeMap::new);
-                map.extend(files);
-                map.len()
-            });
-            // Invalidate cached builds whose directory was updated by the merge.
-            if !touched_prefixes.is_empty() {
-                COMPILED_CACHE.with(|cache| {
-                    cache.borrow_mut().retain(|root, _| {
-                        !touched_prefixes
-                            .iter()
-                            .any(|dir| root == dir || dir.starts_with(&format!("{root}/")))
-                    });
-                });
-            }
-            json!({ "ok": true, "added": added, "files": total }).to_string()
-        }
+        Ok(files) => merge(files),
         Err(failure) => failed(&failure),
     }
+}
+
+fn merge(files: BTreeMap<String, String>) -> String {
+    let added = files.len();
+    let total = FILES_CACHE.with(|cache| {
+        let mut guard = cache.borrow_mut();
+        let map = guard.get_or_insert_with(BTreeMap::new);
+        // Overlapping bundles include identical dependencies. Only a changed
+        // file invalidates an app, including changes in one of its imports.
+        let changed: Vec<_> = files
+            .iter()
+            .filter(|(path, text)| map.get(*path) != Some(*text))
+            .map(|(path, _)| std::path::Path::new(path))
+            .collect();
+        COMPILED_CACHE.with(|cache| {
+            cache.borrow_mut().retain(|_, (built, _)| {
+                !built
+                    .iter()
+                    .any(|package| changed.iter().any(|path| path.starts_with(&package.dir)))
+            });
+        });
+        map.extend(files);
+        map.len()
+    });
+    json!({ "ok": true, "added": added, "files": total }).to_string()
 }
 
 fn next_handle() -> u32 {

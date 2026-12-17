@@ -9539,7 +9539,12 @@ default = false
 # A launcher or app edit only repacks the page. Reuse the optimized engine.
 [[check]]
 name = "tilolang-web-page"
-run = "bash crates/lang/tilolang-web/build-page.sh /target/publish/tilolang-web /target/publish/tilolang-web-module"
+run = """
+set -eu
+out=/target/publish/tilolang-web
+bash crates/lang/tilolang-web/build-page.sh "$out" /target/publish/tilolang-web-module
+node crates/core/tilo-browser-runtime/scripts/compile-startup.mjs "$out"
+"""
 needs = ["tilolang-web-module", "font-seed"]
 env = { TILO_FONT_ASSET_CACHE = "/target/font-seed", TILO_FONT_ASSETS_OFFLINE = "1" }
 requires = ["arch=x86_64"]
