@@ -17372,6 +17372,7 @@ dependencies = [
  "block2 0.6.2",
  "cap-std 3.4.6",
  "dispatch2",
+ "errno",
  "js-sys",
  "libc",
  "mime_guess",

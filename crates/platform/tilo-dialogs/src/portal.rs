@@ -997,15 +997,8 @@ pub fn chosen_folder_entries(fd: std::os::fd::RawFd) -> Result<Vec<ChosenEntry>,
     let dir = Dir(raw);
     let mut entries = Vec::new();
     loop {
-        // errno tells a stream's end from its failure; `readdir` leaves it set on failure only.
-        // SAFETY: the location is this thread's errno, which the call below reads and writes.
-        unsafe {
-            #[cfg(target_vendor = "apple")]
-            let location = libc::__error();
-            #[cfg(not(target_vendor = "apple"))]
-            let location = libc::__errno_location();
-            *location = 0;
-        }
+        // At end of directory, readdir returns null and leaves errno unchanged.
+        errno::set_errno(errno::Errno(0));
         // SAFETY: `readdir` reads the stream; the entry it answers is valid until the next call,
         // and is copied out before one.
         let entry = unsafe { libc::readdir(dir.0) };
