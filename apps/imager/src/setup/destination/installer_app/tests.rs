@@ -907,10 +907,8 @@ tilo_test_env::scenario! {
             assert_eq!(app.install_method, InstallMethod::Alongside);
             assert_eq!(local_text(&app.username), "ada");
             assert_eq!(local_text(&app.hostname), "studio");
-            assert!(
-                app.status
-                    .starts_with("Tilo Imager prepared space for Tilo next to Windows.")
-            );
+            assert!(app.status.is_empty(), "{}", app.status);
+            assert!(app.selected_disk_hosts_installer());
             assert!(app.uses_guided_alongside());
             let opts = app.install_options();
             assert_eq!(opts.guided_free_start_bytes, TARGET.0 * 512);
@@ -962,6 +960,15 @@ tilo_test_env::scenario! {
                 )
                 .is_some()
             );
+        }
+        {
+            // A partial handoff still needs a visible request to complete the missing fields.
+            let mut app = staged_app();
+            app.apply_internal_handoff(crate::backend::destination::internal_handoff::tests::handoff());
+            app.step = Step::Disk;
+            let _ = build(&mut app);
+            assert!(has_test_id(&app, "installer.validation"));
+            assert!(app.status.contains("time zone"));
         }
         {
             let mut json = crate::backend::destination::internal_handoff::tests::lsblk_json();
@@ -2024,12 +2031,43 @@ tilo_test_env::scenario! {
     }
 }
 
+#[test]
+fn prepared_disk_offers_continue_and_return_to_host() {
+    use crate::hosting::{Store, testing::TestHost};
+    for (name, theme) in [("dark", Theme::dark()), ("light", Theme::light())] {
+        for width in [480, 1280] {
+            let mut app = staged_app();
+            app.step = Step::Disk;
+            let mut host = TestHost::run(Store::in_memory(), Box::new(app), (width, 800));
+            host.harness()
+                .set_theme(theme.clone().with_reduce_motion(true));
+            host.settle();
+            host.with_widget::<InstallerApp, _>(|app| {
+                assert!(has_test_id(app, "installer.next"));
+                assert!(has_test_id(app, "return_to_host"));
+                assert!(!has_test_id(app, "installer.validation"));
+            })
+            .expect("live installer");
+            if let Some(directory) = std::env::var_os("TILO_UI_SCREENSHOT_DIR") {
+                host.harness().render_png(
+                    &std::path::PathBuf::from(directory).join(format!("disk-{width}-{name}.png")),
+                );
+            }
+        }
+    }
+}
+
 fn staged_app() -> InstallerApp {
     let disk = crate::backend::destination::disks::parse_lsblk(
         &crate::backend::destination::internal_handoff::tests::lsblk_json().to_string(),
     );
     let mut app = InstallerApp::with_disks(disk);
-    app.apply_internal_handoff(crate::backend::destination::internal_handoff::tests::handoff());
+    let mut handoff = crate::backend::destination::internal_handoff::tests::handoff();
+    handoff
+        .profile
+        .insert("timezone".into(), "Europe/Berlin".into());
+    handoff.profile.insert("filesystem".into(), "btrfs".into());
+    app.apply_internal_handoff(handoff);
     app
 }
 

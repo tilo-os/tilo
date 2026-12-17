@@ -470,15 +470,12 @@ ic() { python3 "$dev_dir/installer-console.py" --socket "$console" "$@"; }
 field() { python3 "$dev_dir/installer-console.py" field "$@"; }
 ic wait installer --timeout 600 --save "$evidence/05-disk.json" \
   || die "BootNext did not start the staged installer"
-jq -e '.step == "disk" and .storage.method == "alongside" and .storage.selected == "/dev/vda"
-  and .options.hostname == "cycle-tilo"' "$evidence/05-disk.json" >/dev/null \
+jq -e --arg username "$TILO_USER" '.step == "disk" and .storage.method == "alongside"
+  and .storage.staged and .storage.selected == "/dev/vda" and .status == ""
+  and .options.hostname == "cycle-tilo" and .account.username == $username' "$evidence/05-disk.json" >/dev/null \
   || die "the staged disk or handoff profile was not selected"
-wait_screen 05-disk 'prepared[[:space:]]+space[[:space:]]+for[[:space:]]+Tilo[[:space:]]+next[[:space:]]+to[[:space:]]+Linux' 30 2 \
-  || die "the staged installer did not show the prepared space"
-ocr_flat "$out/05-disk.txt" | grep -Eqi 'setup[[:space:]]+choices[[:space:]]+are[[:space:]]+ready' \
-  || die "the staged installer did not apply the handoff profile"
-ocr_flat "$out/05-disk.txt" | grep -Eqi 'installed[[:space:]]+alongside[[:space:]]+Linux[[:space:]]+in[[:space:]]+the[[:space:]]+space[[:space:]]+Tilo[[:space:]]+Imager[[:space:]]+prepared' \
-  || die "the Disk step did not preselect the staged plan"
+wait_screen 05-disk 'Tilo[[:space:]]+alongside[[:space:]]+Linux' 30 2 \
+  || die "the staged installer did not show the alongside destination"
 record_step 05-staged-installer ok 05-disk.txt
 ic invoke next@installer || die "installer rejected the staged disk"
 ic wait-step account --save "$evidence/06-account.json" || die "installer did not reach Account"

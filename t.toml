@@ -4629,11 +4629,14 @@ run = """
 set -eu
 # Reuse the same test archive to check the disk plan behind the rendered sizes.
 storage='test(setup::journey::visual_tests::storage_at_compact_widths) | test(setup::journey::direct::)'
+destination='test(setup::destination::installer_app::tests::prepared_disk_offers_continue_and_return_to_host)'
 case "${T_INPUT_SCREENS:-all}" in
+  destination) tests='test(setup::destination::)' ;;
   storage) tests="$storage" ;;
-  compact) tests="$storage | test(setup::journey::visual_tests::guided_pages_at_compact_width)" ;;
-  all) tests='test(/setup::journey::(direct::|visual_tests|visual_review_tests|tests::existing_backup_recovery)/) | test(usb_images_with_the_same_version_keep_the_target_through_review)' ;;
-  *) echo 'screens must be storage, compact or all' >&2; exit 2 ;;
+  compact) tests="$destination | $storage | test(setup::journey::visual_tests::guided_pages_at_compact_width)" ;;
+  all) tests='test(/setup::journey::(direct::|visual_tests|visual_review_tests|tests::existing_backup_recovery)/) | test(usb_images_with_the_same_version_keep_the_target_through_review)'
+       tests="$destination | $tests" ;;
+  *) echo 'screens must be destination, storage, compact or all' >&2; exit 2 ;;
 esac
 mkdir -p "$TILO_UI_SCREENSHOT_DIR"
 printf '[store]\\ndir = "/var/tmp/nextest"\\n' > /var/tmp/nextest-store.toml
@@ -4642,7 +4645,13 @@ bash tools/test-env.sh cargo nextest run --profile ci --no-fail-fast \\
   --archive-file /target/vm/imager-tests-x86_64.tar.zst --workspace-remap /src \\
   -E "$tests"
 for theme in light dark; do
-  test -s "$TILO_UI_SCREENSHOT_DIR/installer-journey/installer-storage-$theme-480x800.png"
+  if [ "${T_INPUT_SCREENS:-all}" != storage ]; then
+    test -s "$TILO_UI_SCREENSHOT_DIR/disk-480-$theme.png"
+    test -s "$TILO_UI_SCREENSHOT_DIR/disk-1280-$theme.png"
+  fi
+  if [ "${T_INPUT_SCREENS:-all}" != destination ]; then
+    test -s "$TILO_UI_SCREENSHOT_DIR/installer-journey/installer-storage-$theme-480x800.png"
+  fi
   if [ "${T_INPUT_SCREENS:-all}" = all ]; then
     test -s "$TILO_UI_SCREENSHOT_DIR/usb-target-$theme.png"
     test -s "$TILO_UI_SCREENSHOT_DIR/installer-journey/installer-migrate-$theme-logical-size-1-1180x820.png"

@@ -137,6 +137,7 @@ impl InstallerApp {
                 "method": if self.install_method == InstallMethod::Alongside { "alongside" } else { "erase" },
                 "disks": disks,
                 "selected": self.selected_dev(),
+                "staged": self.selected_disk_hosts_installer(),
                 "confirmation_target": self.destructive_confirmation_target(),
                 "selected_region": self.selected_guided_extent,
                 "preflight": preflight,

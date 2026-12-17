@@ -36,9 +36,7 @@ fn unavailable(disk: &Disk) -> bool {
 fn notes(disk: &Disk) -> Vec<String> {
     let mut notes = Vec::new();
     if disk.hosts_staged_installer() {
-        notes.push(
-            "This disk also holds the running installer and your existing system. Tilo is added only in the space prepared for it.".to_owned(),
-        );
+        notes.push(crate::setup::strings::t("installer-prepared-drive"));
     } else if disk.is_system {
         notes.push(
             "Unavailable because this is the disk the live system is running from.".to_owned(),
@@ -69,11 +67,15 @@ pub fn disk_row(disk: &Disk, control: &Control, selected: bool) -> Bound {
         model.to_string()
     };
     let notes = notes(disk);
-    let mut secondary = crate::contents::drive_line(
-        disk.name.trim(),
-        disk.partitions.len(),
-        &disk.partition_filesystems(),
-    );
+    let mut secondary = if disk.hosts_staged_installer() {
+        disk.name.trim().to_owned()
+    } else {
+        crate::contents::drive_line(
+            disk.name.trim(),
+            disk.partitions.len(),
+            &disk.partition_filesystems(),
+        )
+    };
     for note in &notes {
         secondary.push_str(". ");
         secondary.push_str(note.trim_end_matches('.'));
@@ -284,7 +286,7 @@ mod tests {
             assert!(!node.state.disabled);
             assert!(row.is_focusable());
             let description = node.description.as_deref().expect("staged description");
-            assert!(description.contains("also holds the running installer"));
+            assert!(description.contains(&crate::setup::strings::t("installer-prepared-drive")));
             assert!(!description.contains("Unavailable"));
         }
     }

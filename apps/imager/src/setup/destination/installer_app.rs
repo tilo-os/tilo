@@ -593,17 +593,6 @@ impl InstallerApp {
             Ok(profile) => self.apply_media_profile(profile),
             Err(message) => self.status = message,
         }
-        if let Some(host) = self.internal_host() {
-            let prefix = format!(
-                "Tilo Imager prepared space for Tilo next to {}.",
-                host.display_name()
-            );
-            self.status = if self.status.is_empty() {
-                prefix
-            } else {
-                format!("{prefix} {}", self.status)
-            };
-        }
     }
 
     fn bind_internal_handoff(&mut self) -> bool {
@@ -862,7 +851,11 @@ impl InstallerApp {
     ) {
         self.purpose.clone_from(&profile.purpose);
         self.device_label.clone_from(&profile.device_label);
-        let status = profile.repair_summary();
+        let status = if self.internal_handoff.is_some() && profile.repairs.is_empty() {
+            String::new()
+        } else {
+            profile.repair_summary()
+        };
         let keyboard_display = profile.keyboard_display_name().map(str::to_string);
         let completion = ProfileCompletion {
             hostname: profile.hostname.is_some().into(),
@@ -2138,18 +2131,24 @@ impl InstallerApp {
     ) {
         let danger = theme.tokens.colors.semantic.danger;
 
-        children.push(Box::new(
-            Text::new(&crate::setup::strings::t("installer-install-tilo"))
-                .with_role(TextRole::Title),
-        ));
-        self.compose_install_method(theme, children);
-        children.push(Box::new(
-            ActionButton::new(
-                "installer-action-refresh-disks",
-                self.control(DestinationEffect::RefreshDisks),
-            )
-            .with_test_id("disk_refresh"),
-        ));
+        let prepared = self
+            .internal_host()
+            .filter(|_| self.selected_disk_hosts_installer());
+        if let Some(host) = prepared {
+            let title = CATALOG.t_args(
+                "installer-install-alongside",
+                &[("host", ArgValue::Text(host.display_name().to_owned()))],
+            );
+            children.push(Box::new(Text::new(&title).with_role(TextRole::Title)));
+            children.push(Box::new(
+                Text::new(&CATALOG.t("installer-prepared-space")).with_role(TextRole::Body),
+            ));
+        } else {
+            children.push(Box::new(
+                Text::new(&CATALOG.t("installer-install-tilo")).with_role(TextRole::Title),
+            ));
+            self.compose_install_method(theme, children);
+        }
         if self.disks.is_empty() {
             children.push(Box::new(
                 Text::new(&crate::setup::strings::t("installer-storage-no-drives"))
@@ -2173,18 +2172,20 @@ impl InstallerApp {
                 .collect();
             children.push(Box::new(ui::widget::Section::new(rows)));
         }
-        children.extend(self.windows_alongside_preparation(theme));
-        if self.install_method == InstallMethod::Alongside
-            && self
-                .selected_disk_ref()
-                .is_some_and(Disk::has_linux_storage)
-            && !self.guided_alongside_plans().is_empty()
-        {
-            children.push(Box::new(
-                Text::new(&crate::setup::strings::t(LINUX_ALONGSIDE_READY))
-                    .with_role(TextRole::Caption)
-                    .with_color(theme.text_dim),
-            ));
+        if prepared.is_none() {
+            children.extend(self.windows_alongside_preparation(theme));
+            if self.install_method == InstallMethod::Alongside
+                && self
+                    .selected_disk_ref()
+                    .is_some_and(Disk::has_linux_storage)
+                && !self.guided_alongside_plans().is_empty()
+            {
+                children.push(Box::new(
+                    Text::new(&crate::setup::strings::t(LINUX_ALONGSIDE_READY))
+                        .with_role(TextRole::Caption)
+                        .with_color(theme.text_dim),
+                ));
+            }
         }
         let read_only = self.selected_disk_ref().is_some_and(|disk| disk.read_only);
         let guided_plans = self.guided_alongside_plans();
@@ -2217,12 +2218,39 @@ impl InstallerApp {
             && self.uses_guided_alongside()
             && let Some(plan) = self.guided_alongside_plan()
         {
-            children.push(Box::new(
-                Text::new(&self.alongside_allocation_summary(&plan))
-                    .with_role(TextRole::Caption)
-                    .with_color(theme.status_success),
-            ));
+            if prepared.is_some() {
+                children.push(Box::new(PropertyList::new(vec![
+                    Property::new(
+                        CATALOG.t("installer-prepared-total"),
+                        sized(plan.free_size_bytes, Units::Binary),
+                    ),
+                    Property::new(
+                        CATALOG.t("installer-prepared-encrypted"),
+                        sized(plan.root_size_bytes, Units::Binary),
+                    ),
+                    Property::new(
+                        CATALOG.t("installer-prepared-boot"),
+                        sized(
+                            plan.efi_size_bytes.saturating_add(plan.boot_size_bytes),
+                            Units::Binary,
+                        ),
+                    ),
+                ])));
+            } else {
+                children.push(Box::new(
+                    Text::new(&self.alongside_allocation_summary(&plan))
+                        .with_role(TextRole::Caption)
+                        .with_color(theme.status_success),
+                ));
+            }
         }
+        children.push(Box::new(
+            ActionButton::new(
+                "installer-action-refresh-disks",
+                self.control(DestinationEffect::RefreshDisks),
+            )
+            .with_test_id("disk_refresh"),
+        ));
         actions.push(self.nav_row(
             Step::Disk,
             Some((self.next_control(), NEXT_KEY)),
@@ -2233,33 +2261,19 @@ impl InstallerApp {
     fn compose_install_method(&self, theme: &Theme, children: &mut Vec<Box<dyn Widget>>) {
         let dim = theme.text_dim;
         let danger = theme.tokens.colors.semantic.danger;
-        if let Some(host) = self
-            .internal_host()
-            .filter(|_| self.selected_disk_hosts_installer())
-        {
-            children.push(Box::new(
-                Text::new(&CATALOG.t_args(
-                    "installer-install-alongside",
-                    &[("host", ArgValue::Text(host.display_name().to_owned()))],
-                ))
-                .with_role(TextRole::Caption)
-                .with_color(dim),
-            ));
-        } else {
-            children.push(Box::new(seg_choice(
-                captions(&INSTALL_METHOD_KEYS),
-                ["erase", "alongside"]
-                    .iter()
-                    .map(|method| {
-                        self.control(DestinationEffect::SetMethod {
-                            method: (*method).to_owned(),
-                        })
+        children.push(Box::new(seg_choice(
+            captions(&INSTALL_METHOD_KEYS),
+            ["erase", "alongside"]
+                .iter()
+                .map(|method| {
+                    self.control(DestinationEffect::SetMethod {
+                        method: (*method).to_owned(),
                     })
-                    .collect(),
-                usize::from(self.install_method == InstallMethod::Alongside),
-                "install_method",
-            )));
-        }
+                })
+                .collect(),
+            usize::from(self.install_method == InstallMethod::Alongside),
+            "install_method",
+        )));
         let guidance = storage_text(if self.install_method == InstallMethod::Erase {
             "installer-storage-erase-warning"
         } else {
