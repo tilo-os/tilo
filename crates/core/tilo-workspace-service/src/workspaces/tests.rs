@@ -2873,7 +2873,6 @@ fn preflight_leaves_every_copy_intact_on_failure_and_retry() {
         )
         .unwrap()
         .path
-        .clone()
     };
     let first = create("Orchids");
     let second = create("Lilies");
