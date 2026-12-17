@@ -76,11 +76,16 @@ if [ -n "${CFS_DIGEST:-}" ]; then
   # argument — grepping for quotes once put the words "table stakes" on the kernel
   # command line, which is the kind of mistake that boots.
   cmdline="$(python3 - "$target" <<'EOPY'
-import glob, sys, tomllib
+import glob, platform, sys, tomllib
+arch = platform.machine()
 args = []
 for path in sorted(glob.glob(f"{sys.argv[1]}/usr/lib/bootc/kargs.d/*.toml")):
     with open(path, "rb") as fh:
-        args += tomllib.load(fh).get("kargs", [])
+        dropin = tomllib.load(fh)
+        # Match bootc. A second, absent serial port can take /dev/console
+        # away from the VM UART and swallow journal+console service output.
+        if arch in dropin.get("match-architectures", [arch]):
+            args += dropin.get("kargs", [])
 print(" ".join(args))
 EOPY
 )"

@@ -1,0 +1,2 @@
+match-architectures = ["aarch64"]
+kargs = ["console=ttyAMA0,115200"]

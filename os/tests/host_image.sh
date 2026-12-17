@@ -311,8 +311,13 @@ leftover=$(cd "$root" && find usr/lib/modules -maxdepth 2 \( -name vmlinuz -o -n
 cmdline=$(inside /usr/libexec/tilo-uki-cmdline show "/boot/EFI/Linux/${ukis[0]##*/}")
 generation=$(cat "$root/usr/lib/tilo/generation")
 [[ $generation =~ ^[1-9][0-9]*$ ]] || die "the image carries no generation: '$generation'"
+case "$(uname -m)" in
+  aarch64) serial=ttyAMA0 ;;
+  x86_64) serial=ttyS0 ;;
+  *) die "unsupported host architecture" ;;
+esac
 for karg in "tilo.generation=$generation" root=tilo-auto lockdown=integrity init_on_alloc=1 \
-  slab_nomerge vsyscall=none systemd.import_credentials=no console=ttyS0,115200; do
+  slab_nomerge vsyscall=none systemd.import_credentials=no "console=$serial,115200"; do
   grep -qw -- "$karg" <<<"$cmdline" || die "the sealed command line does not carry $karg: $cmdline"
 done
 grep -Eq '(^| )composefs=[0-9a-f]{128}( |$)' <<<"$cmdline" \

@@ -514,6 +514,8 @@ COPY \
     os/usr/lib/bootc/kargs.d/00-root.toml \
     os/usr/lib/bootc/kargs.d/03-boot.toml \
     os/usr/lib/bootc/kargs.d/04-mode.toml \
+    os/usr/lib/bootc/kargs.d/03-serial-aarch64.toml \
+    os/usr/lib/bootc/kargs.d/03-serial-x86_64.toml \
     os/usr/lib/bootc/kargs.d/05-credentials.toml \
     /usr/lib/bootc/kargs.d/
 # Which mode the sealed command line boots into. `tilo.mode=repair` is what the

@@ -13,9 +13,7 @@ kargs = [
   # only way a boot that never reaches userspace can be diagnosed. tty0 keeps the
   # framebuffer console so a screendump still shows the boot.
   "console=tty0",
-  # ARM virt exposes its PL011 serial port as ttyAMA0; x86 QEMU uses ttyS0.
-  "console=ttyAMA0,115200",
-  "console=ttyS0,115200",
+  # The architecture-specific serial console follows in 03-serial-*.toml.
   # Keep the local display on the UKI's signed Tilo splash. Fatal boot errors
   # still replace it; the serial console remains complete for diagnostics.
   "quiet",

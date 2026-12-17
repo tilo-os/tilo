@@ -396,6 +396,8 @@ COPY os/usr/lib/bootc/install/40-tilo.toml /usr/lib/bootc/install/40-tilo.toml
 # is written further down.
 COPY os/usr/lib/bootc/kargs.d/00-root.toml os/usr/lib/bootc/kargs.d/01-hardening.toml \
     os/usr/lib/bootc/kargs.d/03-boot.toml os/usr/lib/bootc/kargs.d/04-mode.toml \
+    os/usr/lib/bootc/kargs.d/03-serial-aarch64.toml \
+    os/usr/lib/bootc/kargs.d/03-serial-x86_64.toml \
     os/usr/lib/bootc/kargs.d/05-credentials.toml \
     /usr/lib/bootc/kargs.d/
 # Nor do the consoles' gettys ask for credentials: there are none, and asking

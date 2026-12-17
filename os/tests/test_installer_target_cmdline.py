@@ -146,10 +146,13 @@ class TargetCmdlineTests(unittest.TestCase):
         self.live.parent.mkdir(parents=True)
         self.target = self.directory / TARGET.lstrip("/")
         self.prepare, self.project = projection_commands(CONTAINERFILE.read_text())
+        arch = os.uname().machine
         self.base = []
         for path in sorted((ROOT / "os/usr/lib/bootc/kargs.d").glob("*.toml")):
             with path.open("rb") as stream:
-                self.base.extend(tomllib.load(stream)["kargs"])
+                entry = tomllib.load(stream)
+                if arch in entry.get("match-architectures", [arch]):
+                    self.base.extend(entry["kargs"])
         # Generation is generated at build time; the digest comes from bootc.
         self.base += ["tilo.generation=42", "composefs=" + "a" * 128]
 

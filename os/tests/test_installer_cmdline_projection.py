@@ -14,10 +14,12 @@ COMMAND = re.compile(
 )
 
 
-def base_tokens():
+def base_tokens(arch):
     tokens = []
     for path in sorted(KARGS.glob("*.toml")):
-        tokens.extend(tomllib.loads(path.read_text(encoding="utf-8"))["kargs"])
+        entry = tomllib.loads(path.read_text(encoding="utf-8"))
+        if arch in entry.get("match-architectures", [arch]):
+            tokens.extend(entry["kargs"])
     tokens.append("composefs=" + "0" * 128)
     return tokens
 
@@ -36,7 +38,16 @@ def apply(tokens, action, argument):
 
 class InstallerCmdlineProjectionTest(unittest.TestCase):
     def test_live_and_target_projections_are_unique_and_fit_ukify_section(self):
-        source = base_tokens()
+        for arch, port in (("x86_64", "ttyS0"), ("aarch64", "ttyAMA0")):
+            with self.subTest(arch=arch):
+                source = base_tokens(arch)
+                self.assertEqual(
+                    [arg for arg in source if arg.startswith("console=")],
+                    ["console=tty0", f"console={port},115200"],
+                )
+                self.check_projection(source)
+
+    def check_projection(self, source):
         live = list(source)
         target_operations = []
         for action, argument, target_path in COMMAND.findall(
