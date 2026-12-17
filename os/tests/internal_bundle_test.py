@@ -40,11 +40,14 @@ COMMAND = re.compile(
 
 # --- the live command line, derived from the files that produce it ------------
 
-def kargs_tokens(generation):
+def kargs_tokens(generation, arch):
     """kargs.d in bootc's lexical order, including the build-generated generation file."""
     import tomllib
-    files = {path.name: tomllib.loads(path.read_text(encoding='utf-8'))['kargs']
-             for path in KARGS.glob('*.toml')}
+    files = {}
+    for path in KARGS.glob('*.toml'):
+        drop_in = tomllib.loads(path.read_text(encoding='utf-8'))
+        if 'match-architectures' not in drop_in or arch in drop_in['match-architectures']:
+            files[path.name] = drop_in['kargs']
     files['02-generation.toml'] = ['tilo.generation=%d' % generation]
     return [token for name in sorted(files) for token in files[name]]
 
@@ -61,17 +64,17 @@ def apply(tokens, action, argument):
     return [*tokens, argument]
 
 
-def live_tokens(digest=DIGEST, generation=7):
+def live_tokens(digest=DIGEST, generation=7, *, arch='x86_64'):
     """What os/Containerfile.installer leaves on the live UKI."""
-    live = kargs_tokens(generation) + ['composefs=' + digest]
+    live = kargs_tokens(generation, arch) + ['composefs=' + digest]
     for action, argument, target in COMMAND.findall(INSTALLER_CONTAINERFILE.read_text(encoding='utf-8')):
         if not target:
             live = apply(live, action, argument)
     return live
 
 
-def live_cmdline(digest=DIGEST, generation=7):
-    return ' '.join(live_tokens(digest, generation))
+def live_cmdline(digest=DIGEST, generation=7, *, arch='x86_64'):
+    return ' '.join(live_tokens(digest, generation, arch=arch))
 
 
 def shared_fixture():
@@ -101,9 +104,16 @@ class LiveCmdlineTests(unittest.TestCase):
             self.assertIn('''printf 'kargs = ["tilo.install"]\\n' ''', installer)
             self.assertIn('tilo.install', live_tokens())
         with self.subTest(phase="shared_fixture_carries_the_derived_live_cmdline"):
-            fixture = shared_fixture()['boot_binding']['uki_cmdline']
-            self.assertEqual(fixture, live_cmdline())
+            manifest = shared_fixture()
+            fixture = manifest['boot_binding']['uki_cmdline']
+            self.assertEqual(fixture, live_cmdline(arch=manifest['architecture']))
             self.assertIn('root=tilo-auto', fixture.split())
+        for arch, serial in [('x86_64', 'ttyS0,115200'), ('aarch64', 'ttyAMA0,115200')]:
+            with self.subTest(arch=arch):
+                tokens = live_tokens(arch=arch)
+                self.assertEqual([t for t in tokens if t.startswith('console=')],
+                                 ['console=tty0', 'console=' + serial])
+                bundle.validate_cmdline(' '.join(tokens), DIGEST)
         with self.subTest(phase="validator_accepts_exactly_the_live_projection"):
             for generation in (1, 7, 4294967295):
                 with self.subTest(generation=generation):
@@ -345,6 +355,7 @@ class ManifestTests(unittest.TestCase):
             manifest = valid_fixture()
             manifest['architecture'] = manifest['boot_binding']['uki_architecture'] = 'aarch64'
             with self.assertRaises(ValueError): bundle.validate_manifest(manifest)
+            manifest['boot_binding']['uki_cmdline'] = live_cmdline(arch='aarch64')
             manifest['boot_binding']['efi_path'] = '/EFI/BOOT/BOOTAA64.EFI'
             bundle.validate_manifest(manifest)
         with self.subTest(phase="strict_bounded_json"):

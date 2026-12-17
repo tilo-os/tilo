@@ -515,6 +515,8 @@ pub(crate) mod tests {
                     "tilo.mode=normal",
                     "tilo.generation=7",
                     "preempt=full",
+                    "console=tty0",
+                    "console=ttyS0,115200",
                     "rw",
                 ] {
                     assert!(tokens.contains(&token), "fixture lacks {token}");
@@ -594,11 +596,12 @@ pub(crate) mod tests {
                     base.clone(),
                     base.replacen("tilo.generation=7", "tilo.generation=4294967295", 1),
                     base.replacen(" tilo.generation=7", "", 1),
-                    base.replacen(
-                        " console=tty0 console=ttyAMA0,115200 console=ttyS0,115200",
-                        "",
-                        1,
-                    ),
+                    format!("{base} console=ttyAMA0,115200"),
+                    base.replace("console=ttyS0,115200", "console=ttyAMA0,115200"),
+                    base.split_ascii_whitespace()
+                        .filter(|token| !token.starts_with("console="))
+                        .collect::<Vec<_>>()
+                        .join(" "),
                 ] {
                     assert!(with_cmdline(&accepted).is_ok(), "rejected {accepted}");
                 }

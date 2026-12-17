@@ -37,6 +37,9 @@ data = json.load(open(fixture, encoding='utf-8'))
 data['release_id'] = tag
 data['architecture'] = data['boot_binding']['uki_architecture'] = arch
 data['boot_binding']['efi_path'] = {'x86_64': '/EFI/BOOT/BOOTX64.EFI', 'aarch64': '/EFI/BOOT/BOOTAA64.EFI'}[arch]
+if arch == 'aarch64':
+    boot = data['boot_binding']
+    boot['uki_cmdline'] = boot['uki_cmdline'].replace('console=ttyS0,115200', 'console=ttyAMA0,115200')
 raw = (json.dumps(data, indent=2, sort_keys=True) + '\n').encode()
 open(manifest, 'wb').write(raw)
 name = manifest.rsplit('/', 1)[1]
