@@ -11,6 +11,18 @@ d-diz5denw = Assistent
        *[other] Assistenten
     }
 
+d-dhiu4nu3 = Art des Vorschlags
+
+d-h2f4k2ch = Zuletzt
+
+d-czvhxvhy = Fähigkeit
+
+d-ztt2ppok = Aufgaben
+
+d-uridm6z6 = Notiz
+
+d-ggt342gl = E-Mail
+
 d-dfa355zv = Den Assistenten fragen
     .doc = Schreibt `body` an den Assistenten des Arbeitsbereichs in der Direktunterhaltung mit ihm.
     .w-type-a-message-first = Schreib zuerst eine Nachricht
@@ -66,6 +78,8 @@ d-hjrrt35d = Arbeitsbereichs-Berechtigungen öffnen
     .doc = Öffnet die Berechtigungen und Freigaben des Arbeitsbereichs in den Einstellungen.
 
 d-aiozyv63 = Ideen
+    .w-catch-me-up-on = Bring mich zu { $title } auf den neuesten Stand
+    .w-use-the-skill = Nutze die Fähigkeit { $name }
     .w-what-s-on-my-plate-today = Was steht heute bei mir an?
     .w-write-a-note-with-my-ideas = Schreib eine Notiz mit meinen Ideen für diese Woche
     .w-what-changed-in-the-workspace-lately = Was hat sich im Arbeitsbereich zuletzt geändert?
@@ -269,7 +283,6 @@ d-t6uhjun5 = Arbeitsbereich
     .w-review = { $task } prüfen
     .w-catch-me-up-on = Bring mich zu { $title } auf den neuesten Stand
     .w-use-the-skill = Nutze die Fähigkeit { $name }
-    .w-use-the-skill-2 = Nutze die Fähigkeit { $name }
     .w-chat = /chat
     .w-sub = /sub/{ $started_by }
     .w-is-paused-resume-it-to-start = { $name } ist pausiert. Setze ihn fort, um neue Unterassistenten zu starten.

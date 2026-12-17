@@ -2091,7 +2091,14 @@ view conversation(
                 }
             }
             if said.is_empty() {
-                welcome(a, thread, subs, place)
+                welcome(
+                    a,
+                    thread,
+                    subs,
+                    place,
+                    not archived_view and ag.state != .paused,
+                    set(pending_timed_out, "").then(set(pending_scope, scope)),
+                )
             } else {
                 transcript(
                     held,
@@ -2923,8 +2930,9 @@ view welcome(
     thread: Option<chat.Thread>,
     subs: List<workspace.Agent>,
     place: State<Text>,
+    can_send: Bool,
+    sent: Action,
 ) {
-    let skills = chat.conversations.skills.filter(s -> s.name.trim() != "").take(2)
     stack(gap: .group, padding: .group, align: .center, fill) {
         spacer()
         ui.EmptyState(
@@ -2937,44 +2945,62 @@ view welcome(
             for s in subs.filter(s -> s.sub?.stands == .some(.needs_person)).take(2) {
                 if let sub = s.sub {
                     let task = sub.job
-                    ui.Button("Review {task}", icon: .hand, size: .small) {
+                    ui.Button("Review {task}", icon: .hand, size: .large, fill) {
                         on press: set(place, "/sub/{s.id}")
                     }
                 }
             }
-            if let summary = history.history.summary {
-                for brief in summary.briefs.filter(b -> b.title.trim() != "").take(1) {
-                    let prompt = std.say("Catch me up on {brief.title}")
-                    suggestion(a, thread, prompt)
-                }
-            }
-            for skill in skills.take(1) {
-                suggestion(a, thread, std.say("Use the {skill.name} skill"))
-            }
-            for idea in ideas() {
-                suggestion(a, thread, idea)
+            if can_send {
+                ideas(a, thread, sent)
             }
         }
         spacer()
     }
 }
 
-view suggestion(a: Assistant, thread: Option<chat.Thread>, prompt: Text) {
-    ui.Button(prompt, icon: .arrow_up_right, size: .large, fill) {
+enum SuggestionKind {
+    recent (icon: .clock)
+    skill (icon: .book_open)
+    tasks (icon: .list_checks)
+    note (icon: .notebook)
+    mail (icon: .mail)
+}
+
+view suggestion(
+    a: Assistant,
+    thread: Option<chat.Thread>,
+    prompt: Text,
+    kind: SuggestionKind,
+    sent: Action,
+) {
+    ui.Button(prompt, icon: kind.icon(), size: .large, fill) {
         on press: if let t = thread {
-            ask_in_thread(a, t, RichText(prompt))
-        } else { ask(a, RichText(prompt)) }
+            ask_in_thread(a, t, RichText(prompt)).then(sent)
+        } else { ask(a, RichText(prompt)).then(sent) }
     }
 }
 
-/// What the welcome offers to ask first.
-fn ideas() -> List<Text> {
-    [
-        std.say("What's on my plate today?"),
-        std.say("Write a note with my ideas for this week"),
-        std.say("What changed in the workspace lately?"),
-        std.say("Summarize my unread mail and messages"),
-    ]
+/// Keep four starts even when a workspace offers both a brief and a skill.
+/// The specific catch-up replaces the general one. Reviews stay above them.
+view ideas(a: Assistant, thread: Option<chat.Thread>, sent: Action) {
+    let brief = if let summary = history.history.summary {
+        summary.briefs.find(b -> b.title.trim() != "")
+    } else { .none }
+    let skill = chat.conversations.skills.find(s -> s.name.trim() != "")
+    if let b = brief {
+        suggestion(a, thread, std.say("Catch me up on {b.title}"), .recent, sent)
+    }
+    if let s = skill {
+        suggestion(a, thread, std.say("Use the {s.name} skill"), .skill, sent)
+    }
+    suggestion(a, thread, std.say("What's on my plate today?"), .tasks, sent)
+    if skill == .none {
+        suggestion(a, thread, std.say("Write a note with my ideas for this week"), .note, sent)
+    }
+    if brief == .none {
+        suggestion(a, thread, std.say("What changed in the workspace lately?"), .recent, sent)
+    }
+    suggestion(a, thread, std.say("Summarize my unread mail and messages"), .mail, sent)
 }
 
 /// Formats a model's subtitle cleanly: context window + real capabilities, without echoing

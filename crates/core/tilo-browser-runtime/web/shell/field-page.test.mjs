@@ -3200,6 +3200,10 @@ test('a shorter Assistant pane keeps suggested actions above the focused compose
     const input = pane.querySelector('textarea');
     const actions = [...pane.querySelectorAll('button')];
     const single = actions[1].offsetTop > actions[0].offsetTop;
+    pane.style.width = '790px';
+    const paired = actions[0].offsetTop === actions[1].offsetTop &&
+      actions[2].offsetTop > actions[0].offsetTop && actions[2].offsetLeft === actions[0].offsetLeft;
+    pane.style.width = '600px';
     input.focus();
     pane.style.height = '250px';
     const bounds = pane.firstElementChild.getBoundingClientRect();
@@ -3207,9 +3211,9 @@ test('a shorter Assistant pane keeps suggested actions above the focused compose
       const r = action.getBoundingClientRect();
       return r.top >= bounds.top && r.bottom <= bounds.bottom && r.height >= 44;
     });
-    return {single, visible, focused: document.activeElement === input};
+    return {single, paired, visible, focused: document.activeElement === input};
   })()`);
-  assert.deepEqual(result, {single:true, visible:true, focused:true});
+  assert.deepEqual(result, {single:true, paired:true, visible:true, focused:true});
 });
 
 test('Assistant keeps message actions clear of both authors when a mouse pane narrows', async t => {

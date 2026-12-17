@@ -273,6 +273,39 @@ fn select(view: &mut ViewInstance, label: &str) {
 }
 
 #[test]
+fn a_workspace_skill_starts_the_selected_chat_and_tracks_the_reply() {
+    let ada = workspace(Arc::new(AtomicBool::new(false)));
+    models(&ada, true);
+    agents(&ada, true);
+    let _ = ada.call(
+        CHAT_APP,
+        "new_skill",
+        vec![
+            Value::resource(&ada.root(CHAT_APP)),
+            Value::text("Release Notes"),
+        ],
+    );
+    let mut open = window(&ada);
+    select(&mut open, "New chat");
+    let prompt = "Use the Release Notes skill";
+    let start = button_in(&mut open, prompt);
+    assert!(
+        !shown(&mut open)
+            .iter()
+            .any(|s| s == "Write a note with my ideas for this week")
+    );
+    open.fire(&start, "press").unwrap();
+    open.poll_patches().unwrap();
+    let Value::List(threads) = ada.read(&conversation(&ada), "threads") else {
+        panic!("the assistant has a thread list");
+    };
+    let thread = target(threads.first().unwrap());
+    assert_eq!(ada.read(&thread, "name"), Value::text(prompt));
+    assert!(matches!(ada.read(&thread, "messages"), Value::List(messages) if messages.len() == 1));
+    assert_shows(&mut open, "Thinking");
+}
+
+#[test]
 fn an_agent_missing_from_membership_is_not_an_invitation_to_create_another() {
     let ada = workspace(Arc::new(AtomicBool::new(false)));
     models(&ada, true);
