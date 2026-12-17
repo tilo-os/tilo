@@ -1153,13 +1153,8 @@ mod tests {
         dir
     }
 
-    /// Every action of every tilolang app in the fleet publishes, in its committed catalogue
-    /// offer, whether a person's plain press of it waits for their yes in the runtime
-    /// ([`tilolang::meta::ActionMeta::confirms`]): what leaves the system always confirms, a
-    /// destructive action Undo cannot take back asks unless Shift is held, and the rest acts on
-    /// a click. Its contract confirms every call of what leaves, and nothing of what acts on a
-    /// click; and a press decided from its contract, as a window or the shell decides one, waits
-    /// as its runtime does: the rule is the one every app shares.
+    /// The published contract and catalogue offer agree with the runtime about whether
+    /// a plain press asks for confirmation.
     #[test]
     fn every_fleet_actions_published_confirmation_is_what_its_press_waits_for() {
         use std::sync::Arc;
@@ -1241,10 +1236,7 @@ mod tests {
         );
     }
 
-    /// A copy, a pause, a new event, running a command again and the API tester's Send act on a
-    /// click; a send and a purge from the server always confirm; deleting a branch on the device
-    /// confirms unless Shift is held, and deleting a table row acts on a click, undo taking it
-    /// back.
+    /// Shift skips confirmation only for destructive actions that Undo can reverse.
     #[test]
     fn a_press_confirms_by_what_the_action_does() {
         use tilolang::meta::Confirms;
@@ -1297,14 +1289,17 @@ mod tests {
              effect"
         );
         assert_eq!(
-            of("git-client.delete_branch").0,
-            Confirms::UnlessShift,
-            "deleting a branch on the device is not Undo's to take back, so Shift is the person's yes"
+            of("git-client.delete_branch"),
+            (Confirms::Always, tilolang::types::EffectClass::Outside),
+            "Undo cannot restore a local branch, so even Shift must confirm"
         );
         assert_eq!(
             of("word-processor.delete_row"),
-            (Confirms::Never, tilolang::types::EffectClass::Undoable),
-            "deleting a table row acts on the click, and undo takes it back"
+            (
+                Confirms::UnlessShift,
+                tilolang::types::EffectClass::Undoable
+            ),
+            "Undo can restore a table row, so Shift skips confirmation"
         );
     }
 
