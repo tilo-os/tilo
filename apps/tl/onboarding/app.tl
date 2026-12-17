@@ -455,8 +455,8 @@ template view restore_page(
     picked: State<Int>,
 ) {
     stack(gap: .section) {
-        page_title("Restore from a backup")
-        paragraph("Choose the encrypted backup you saved from Tilo and enter its passphrase.")
+        page_title("Restore a backup")
+        paragraph("Choose your Tilo backup or enter its path.")
         if s.error != "" {
             ui.Banner("That identity could not be connected", message: s.error, kind: .error)
         }
@@ -465,13 +465,12 @@ template view restore_page(
             row(gap: .related, align: .center) {
                 // Typed by hand or chosen in the system's picker. A pick replaces what is typed
                 // once; the ceremony's path never overwrites the field while the person types.
-                ui.TextInput(
-                    bind: path,
-                    placeholder: "Choose an encrypted backup or legacy identity JSON",
-                    verbatim: true,
-                    fill: 1.0,
-                ) {
-                    on changed(typed): session.enter(s, field: "backup-file", value: typed)
+                stack(fill) {
+                    ui.Labelled("Backup file") {
+                        ui.TextInput(bind: path, placeholder: "File path", verbatim: true) {
+                            on changed(typed): session.enter(s, field: "backup-file", value: typed)
+                        }
+                    }
                 }
                 if s.connect_picked != picked {
                     ui.Timer(after: 0.01, restart: "{s.connect_picked}") {
@@ -485,13 +484,16 @@ template view restore_page(
         }
         stack(gap: .tight) {
             ui.Text("Backup passphrase", role: .label)
-            ui.TextInput(
-                bind: backup_passphrase,
-                placeholder: "Passphrase (leave empty for legacy JSON)",
-                secret: true,
-            ) {
-                on changed(typed): session.enter_secret(s, field: "backup-passphrase", value: typed)
+            ui.Labelled("Backup passphrase") {
+                ui.TextInput(bind: backup_passphrase, secret: true) {
+                    on changed(typed): session.enter_secret(
+                        s,
+                        field: "backup-passphrase",
+                        value: typed,
+                    )
+                }
             }
+            paragraph("For older JSON backups, leave this blank.")
         }
     }
 }

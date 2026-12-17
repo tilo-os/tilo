@@ -118,6 +118,13 @@ collect_tree() {
     done < <(children "$path" \
       | grep -Eo '/org/a11y/atspi/accessible/[0-9/]+' || true)
   done
+  # A terminal startup error needs a new login. Retrying the tree for
+  # hundreds of walks obscures the cause behind a missing field.
+  if [[ $mode == oobe* && $names == *"Tilo didn't start"* ]] &&
+      node_named "Restart" >/dev/null && node_named "Log out" >/dev/null; then
+    echo "AT-SPI $mode: Tilo didn't start. Check the session log for the sign-in failure." >&2
+    exit 1
+  fi
   ((${#node_names[@]} > 0))
 }
 
@@ -420,15 +427,15 @@ oobe_to_plain_field() {
       set_text_named "Code from your other device" "tilo-atspi-edit-probe"
       return 0
     fi
-    if node_named "Identity backup file" >/dev/null; then
-      focus_named "Identity backup file"
-      set_text_named "Identity backup file" "tilo-atspi-edit-probe"
+    if node_named "Backup file" >/dev/null; then
+      focus_named "Backup file"
+      set_text_named "Backup file" "tilo-atspi-edit-probe"
       return 0
     fi
     if node_named "Restore from a backup" >/dev/null; then
       click_named "Restore from a backup"
-    elif node_named "I already use Tilo on another device" >/dev/null; then
-      click_named "I already use Tilo on another device"
+    elif node_named "Already use Tilo?" >/dev/null; then
+      click_named "Already use Tilo?"
     elif node_named "Use my existing Tilo identity" >/dev/null; then
       click_named "Use my existing Tilo identity"
     fi
@@ -442,7 +449,7 @@ oobe_to_plain_field() {
 # Clear the plain field `oobe_to_plain_field` wrote, whichever page it was on.
 oobe_clear_plain_field() {
   local name
-  for name in "Code from your other device" "Identity backup file"; do
+  for name in "Code from your other device" "Backup file"; do
     if node_named "$name" >/dev/null; then
       set_text_named "$name" ""
     fi
@@ -454,8 +461,9 @@ oobe_clear_plain_field() {
 # org.a11y.atspi.Action, then observed back through the live AT-SPI tree. It catches a provider
 # that advertises controls but drops ActionRequest messages before the compositor's widget
 # dispatcher.
-# The backup step is the one with the new passphrase field; its way on while no backup is saved
-# leaves the offer open (in setup's app, apps/tl/onboarding/app.tl).
+# The backup choice and the file form are separate pages. Only the file
+# form has a password field, and only the choice offers to come back later.
+backup_file="Save an encrypted file"
 backup_field="New backup passphrase"
 backup_later="Later"
 oobe_to_backup() {
@@ -466,7 +474,7 @@ oobe_to_backup() {
   if node_named "Code from your other device" >/dev/null; then
     click_named "Back"
   fi
-  if node_named "Back" >/dev/null && node_named "Identity backup file" >/dev/null; then
+  if node_named "Back" >/dev/null && node_named "Backup file" >/dev/null; then
     click_named "Back"
     wait_for_names "Restore from a backup" "Back"
     click_named "Back"
@@ -475,7 +483,7 @@ oobe_to_backup() {
   # intro whose create step makes it.
   for attempt in $(seq 1 400); do
     collect_tree || { sleep 0.05; continue; }
-    if node_named "$backup_field" >/dev/null; then
+    if node_named "$backup_file" >/dev/null; then
       return 0
     fi
     if node_named "Create a new identity" >/dev/null; then
@@ -486,7 +494,7 @@ oobe_to_backup() {
       click_named "I understand that losing this device without a backup means losing this identity."
       wait_for_names "Create local identity"
       click_named "Create local identity"
-      wait_for_names "$backup_field"
+      wait_for_names "$backup_file"
       return 0
     fi
     sleep 0.05
@@ -526,7 +534,9 @@ case "$mode" in
     ;;
   oobe-copy-secret)
     oobe_to_backup
-    focus_named "New backup passphrase"
+    click_named "$backup_file"
+    wait_for_names "$backup_field" "Back"
+    focus_named "$backup_field"
     clipboard_seed "$clipboard_sentinel"
     ;;
   clipboard-is)
@@ -568,7 +578,10 @@ sys.stdout.buffer.write(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBB
     ;;
   oobe|oobe-actions)
     collect_settled_tree
-    if [[ $mode == oobe-actions ]] && ! node_named "$backup_field" >/dev/null; then
+    if [[ $mode == oobe-actions ]] && node_named "$backup_field" >/dev/null; then
+      # The clipboard probe left the encrypted file form open.
+      click_named "Back"
+    elif [[ $mode == oobe-actions ]] && ! node_named "$backup_file" >/dev/null; then
       oobe_to_plain_field
       oobe_clear_plain_field
       oobe_to_backup

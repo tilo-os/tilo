@@ -496,7 +496,7 @@ fn escape_goes_back_only_where_setup_can_go_back() {
         ),
         (
             "Restore from a backup",
-            "Choose the encrypted backup you saved from Tilo",
+            "Choose your Tilo backup or enter its path.",
         ),
     ] {
         press(&mut session, way);
@@ -571,11 +571,22 @@ fn a_backup_path_typed_by_hand_is_restored_from() {
     let mut session = session_with(ceremony);
     press(&mut session, USE_EXISTING);
     press(&mut session, "Restore from a backup");
-    shows(
-        &mut session,
-        "Choose the encrypted backup you saved from Tilo",
-    );
+    shows(&mut session, "Choose your Tilo backup or enter its path.");
     dimmed(&mut session, "Restore identity");
+
+    for (label, role) in [
+        ("Backup file", ui::accesskit::Role::TextInput),
+        ("Backup passphrase", ui::accesskit::Role::PasswordInput),
+    ] {
+        assert!(
+            session.a11y_windows().iter().any(|(_, _, tree)| {
+                tree.nodes
+                    .iter()
+                    .any(|(_, node)| node.role() == role && node.label() == Some(label))
+            }),
+            "the editable field must be named {label}, even when empty"
+        );
+    }
 
     // The path field stands just before Browse on its row.
     let (x, y, _, h) = rect_of(&mut session, "Browse");
