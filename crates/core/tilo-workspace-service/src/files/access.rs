@@ -953,6 +953,10 @@ pub struct FilesView {
     /// Each node a grant shares, with the path it stood at when the view was read (`None`: it
     /// was in no place of the tree).
     shared: Vec<(String, Option<String>)>,
+    /// The earliest instant (Unix milliseconds) a grant the view was read under lapses at, from
+    /// [`list`]: the view is read again once it passes, so a role read then is read as it stands
+    /// afterwards. `None` while no grant of the workspace lapses.
+    refresh_at: Option<u64>,
 }
 
 impl FilesView {
@@ -989,6 +993,7 @@ impl FilesView {
                 &[],
                 None,
             ),
+            refresh_at: listed.refresh_at,
             person,
             layout,
             workspace,
@@ -1004,15 +1009,19 @@ impl FilesView {
             .visible(&self.person, &self.layout.device_path(&format!("/{path}")))
     }
 
-    /// This view as `tree` stands now: itself while every shared node stands where it did, and
-    /// read again from `tree` once one was renamed, moved or taken away.
+    /// This view as `tree` stands now: itself while every shared node stands where it did and no
+    /// grant the view was read under has lapsed, and read again from `tree` once one was renamed,
+    /// moved or taken away, or [`Self::refresh_at`] passed.
     #[must_use]
     pub fn follow(&self, tree: &tilo_fs::namespace::Namespace) -> Option<Self> {
         let stands = self
             .shared
             .iter()
             .all(|(node, was)| item_path(tree, node).as_ref() == was.as_ref());
-        (!stands).then(|| {
+        let lapsed = self
+            .refresh_at
+            .is_some_and(|at| tilo_clock::unix_now_ms() >= at);
+        (lapsed || !stands).then(|| {
             Self::read(
                 self.workspace.clone(),
                 self.member.clone(),
@@ -1871,6 +1880,61 @@ mod tests {
         ] {
             assert_eq!(at(outside.clone()), None, "{outside}");
         }
+    }
+
+    /// A grant that lapses narrows the list every role in the workspace is read from, so the view
+    /// is made again once it does: a member's lasting role is still shown what it may read, where
+    /// the list read while the grant was live would have lapsed with it.
+    #[test]
+    fn a_view_is_read_again_once_a_time_limited_grant_of_the_workspace_lapses() {
+        use tilo_clock::testing::with_wall;
+        use tilo_clock::time::{Duration, UNIX_EPOCH};
+
+        const MEMBER: &str = "4444444444444444444444444444444444444444444444444444444444444444";
+        const VISITOR: &str = "5555555555555555555555555555555555555555555555555555555555555555";
+        let at_ms = 1_800_000_000_000;
+        let until_ms = at_ms + 60_000;
+        let later_ms = at_ms + 120_000;
+        let wall = |ms| UNIX_EPOCH + Duration::from_millis(ms);
+
+        let mut workspace = Workspace::new(tilo_desktop_model::WorkspaceId::new(), "Home");
+        let id = workspace.id().to_string();
+        let mut policy = tilo_action_policy::WorkspacePolicy::new(id.clone(), "owner");
+        policy.add_member(MEMBER, Role::Viewer);
+        // A visitor let into the workspace until a moment: the list is read again then, and the
+        // member's own role lasts past it.
+        policy.grants.push(
+            tilo_action_policy::Grant::new(
+                "visit",
+                Grantee::person(VISITOR),
+                tilo_action_policy::TreePath::workspace(&id),
+                tilo_action_types::KindSet::READ,
+                Answer::Allow,
+                Grantee::person("owner"),
+            )
+            .with_lifetime(Lifetime::Until(until_ms)),
+        );
+        workspace.policy = policy;
+        let items = vec![("record:plan".to_owned(), "plan.md".to_owned(), false)];
+        let layout = tilo_fs::fs::layout::Layout::default();
+        layout.serve(&id).expect("the view serves the workspace");
+        let key = person_key(MEMBER).expect("a person's key");
+
+        let view = with_wall(wall(at_ms), || {
+            FilesView::read(workspace, MEMBER.to_owned(), key, layout, &items)
+        });
+        assert!(
+            view.shows("plan.md"),
+            "the member reads while the grant is live"
+        );
+
+        let tree = tilo_fs::namespace::Namespace::new("view-refresh").expect("a tree");
+        let again = with_wall(wall(later_ms), || view.follow(&tree));
+        let again = again.expect("the view is read again once the grant it was read under lapses");
+        assert!(
+            again.shows("plan.md"),
+            "the member's role lasts, so what it lets them read is still shown"
+        );
     }
 
     /// The list the mounts of the device `device` are told for `tree`'s workspaces, as `person`.
