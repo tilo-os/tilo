@@ -541,3 +541,51 @@ fn card_tools_reveal_in_place_and_take_their_own_clicks() {
     assert!(opened.get());
     assert_eq!(driver.targets()["open"], bounds);
 }
+
+#[test]
+fn a_file_card_exposes_selection_before_the_first_tap() {
+    for theme in [Theme::light(), Theme::dark()] {
+        let chosen = Rc::new(Cell::new(false));
+        let opened = Rc::new(Cell::new(false));
+        let changed = Rc::clone(&chosen);
+        let pressed = Rc::clone(&opened);
+        let card = Card::from_props(
+            "file",
+            CardProps {
+                body: vec![Box::new(Spacer::fixed(80.0))],
+                tools: vec![Box::new(
+                    Button::icon_only("select", Icon::Check, "Select Draft.pdf")
+                        .on_click(move || changed.set(true)),
+                )],
+                ..Default::default()
+            },
+        )
+        .on_activate("open", move || pressed.set(true));
+        let mut driver = Driver::for_root(tilo_ui_app::State::new(), card, (132, 140), theme);
+        driver.set_interaction_environment(InteractionEnvironment::TOUCH);
+        driver.relayout();
+        let bounds = driver.targets()["open"];
+        let select = driver.targets()["select"];
+        assert_eq!(bounds.intersect(select), select);
+        let minimum = f64::from(InteractionEnvironment::TOUCH.minimum_target());
+        assert!(
+            select.width() >= minimum && select.height() >= minimum,
+            "{select:?}"
+        );
+        assert!(
+            bounds.x1 - select.x1 <= 1. && select.y0 - bounds.y0 <= 1.,
+            "{bounds:?} {select:?}"
+        );
+        assert!(
+            driver
+                .with_widget_mut(|bar: &mut HoverToolbar| bar.is_shown())
+                .unwrap()
+        );
+        let tap = select.center();
+        driver.tap_at(tap.x, tap.y);
+        assert!(chosen.get() && !opened.get());
+        driver.tap_at(bounds.center().x, bounds.center().y);
+        assert!(opened.get());
+        assert_eq!(driver.targets()["open"], bounds);
+    }
+}

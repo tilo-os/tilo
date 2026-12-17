@@ -817,7 +817,11 @@ impl Widget for Card {
         if self.has_footer {
             tracks.push(min_content());
         }
-        let pad = tilo_ui_base::num::f32_of_f64(m.padding);
+        // A card with corner tools pads the content column inside the layers.
+        // The toolbar can then reach the edges without covering the artwork
+        // or making the card taller. Keep any header and footer inset.
+        let inset = tilo_ui_base::num::f32_of_f64(m.padding);
+        let pad = if self.has_tools { 0.0 } else { inset };
         let stripe_pad = if self.stripe.is_some() {
             tilo_ui_base::num::f32_of_f64(m.stripe)
         } else {
@@ -853,6 +857,24 @@ impl Widget for Card {
             theme,
             map,
         );
+        if self.has_tools && (self.has_header || self.has_footer) {
+            for (index, &part) in self.parts.nodes.iter().enumerate() {
+                if index == usize::from(self.has_header) {
+                    continue;
+                }
+                if let Ok(style) = taffy.style(part) {
+                    let mut style = style.clone();
+                    style.margin.left = length(inset);
+                    style.margin.right = length(inset);
+                    if index == 0 {
+                        style.margin.top = length(inset);
+                    } else {
+                        style.margin.bottom = length(inset);
+                    }
+                    let _ = taffy.set_style(part, style);
+                }
+            }
+        }
         // The body stands in past the icon the header leads with, so the
         // card reads as icon, then name and detail on one leading edge.
         let body_at = usize::from(self.media_first) + usize::from(self.has_header);
@@ -880,8 +902,9 @@ impl Widget for Card {
             return;
         }
         let state = self.activation.state;
+        let reveal = self.selected || state.focused;
         if let Some(tools) = self.tool_layer() {
-            tools.set_owner_focus(state.focused);
+            tools.set_card_revealed(reveal);
         }
         let fill = self
             .lift

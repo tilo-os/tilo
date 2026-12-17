@@ -33,8 +33,8 @@ pub struct CardProps {
     /// What the card shows, in order.
     #[component(part(default))]
     pub body: Vec<Element>,
-    /// Actions inside the upper trailing corner revealed on hover or keyboard focus.
-    /// Offer the same actions in the context menu for touch.
+    /// Actions inside the upper trailing corner. Visible on touch and selected
+    /// cards, otherwise revealed on hover or keyboard focus.
     #[component(part)]
     pub tools: Vec<Element>,
     /// The card was pressed: open what it stands for.
@@ -111,7 +111,7 @@ impl Described for Card {
         let has_tools = !tools.is_empty();
         let body: Element = if has_tools {
             Box::new(crate::widget::HoverToolbar::in_card(
-                Box::new(column),
+                Box::new(column.padding(Rhythm::Section)),
                 tools,
             ))
         } else {

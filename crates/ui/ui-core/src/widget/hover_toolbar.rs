@@ -46,9 +46,9 @@ pub struct HoverToolbar {
     motion: EffectiveMotion,
     hovered: bool,
     focused: bool,
-    owner_focused: bool,
-    /// The person uses a touchscreen: nothing hovers, so only focus shows the toolbar (a long
-    /// press offers the same on the row's menu).
+    owner_reveals: bool,
+    /// A coarse pointer cannot reveal a control before pressing it.
+    /// Cards keep their corner tools visible. Rows still use focus and long press.
     touch: bool,
     /// Where its controls stand, which says what focus shows them.
     stands: Stands,
@@ -75,8 +75,8 @@ impl HoverToolbar {
         )
     }
 
-    pub(super) fn set_owner_focus(&mut self, focused: bool) {
-        self.owner_focused = focused;
+    pub(super) fn set_card_revealed(&mut self, revealed: bool) {
+        self.owner_reveals = revealed;
     }
 
     pub(super) fn card_tools(&mut self) -> Option<&mut dyn tilo_ui_base::component::PartViews> {
@@ -228,7 +228,7 @@ impl HoverToolbar {
             motion: EffectiveMotion::default(),
             hovered: false,
             focused: false,
-            owner_focused: false,
+            owner_reveals: false,
             touch: false,
             stands,
         }
@@ -241,7 +241,7 @@ impl HoverToolbar {
     /// shows them, and Tab reaches them, which shows them too.
     fn focus_shows(&self) -> bool {
         match self.stands {
-            Stands::Corner => self.owner_focused || focus_within(&self.layers),
+            Stands::Corner => self.touch || self.owner_reveals || focus_within(&self.layers),
             Stands::Straddling | Stands::Trailing => focus_within(&self.layers),
             Stands::Above(_) => self
                 .layers
@@ -365,11 +365,22 @@ impl Decorator for HoverToolbar {
         &mut self,
         environment: tilo_ui_base::interaction::InteractionEnvironment,
     ) {
-        self.touch = environment.modality == tilo_ui_base::interaction::InputModality::Touch;
+        let corner = matches!(self.stands, Stands::Corner);
+        let was_touch = self.touch;
+        self.touch = if corner {
+            !environment.supports_hover()
+        } else {
+            environment.modality == tilo_ui_base::interaction::InputModality::Touch
+        };
         if self.touch {
             self.hovered = false;
         }
         self.layers.set_interaction_environment(environment);
+        if corner && self.touch != was_touch {
+            // The first tap can arrive before the host paints the new modality.
+            self.focused = self.focus_shows();
+            self.follow();
+        }
     }
 }
 

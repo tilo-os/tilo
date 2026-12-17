@@ -443,7 +443,7 @@
         },
         {
           "name": "tools",
-          "doc": "Actions inside the upper trailing corner revealed on hover or keyboard focus. Offer the same actions in the context menu for touch.",
+          "doc": "Actions inside the upper trailing corner. Visible on touch and selected cards, otherwise revealed on hover or keyboard focus.",
           "accepts": "view",
           "many": true
         }
