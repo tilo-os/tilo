@@ -1264,7 +1264,7 @@ fn a_count_stands_on_its_icons_corner_and_over_no_other_control(
         .filter(|(n, _)| matches!(n.as_str(), "Button" | "MenuButton" | "Avatar"))
         .map(|(_, r)| *r)
         .collect();
-    let counts: Vec<(Rect, Rect)> = controls
+    let mut counts: Vec<(Rect, Rect)> = controls
         .windows(2)
         .filter_map(|pair| match pair {
             [(count, c), (icon, i)] if count.ends_with(" count") && icon.ends_with(" icon") => {
@@ -1278,26 +1278,41 @@ fn a_count_stands_on_its_icons_corner_and_over_no_other_control(
         2,
         "the bell's count and the dock's at {at}: {controls:?}"
     );
-    for (count, icon) in counts {
+    // The bell is in the top bar and Mail is in the dock at the foot of the screen.
+    counts.sort_by(|(_, a), (_, b)| a.y0.total_cmp(&b.y0));
+    for (index, (count, icon)) in counts.into_iter().enumerate() {
         let own = pressed
             .iter()
             .find(|r| r.contains(icon.center()))
             .expect("the control the icon is on");
-        // Centred on the icon's top trailing corner, as an app icon's count stands, and held
-        // inside its own face where that corner would take it past the face's edge.
-        let corner = ui::kurbo::Point::new(icon.x1, icon.y0);
-        let wanted = Rect::from_center_size(corner, count.size());
-        let left = wanted
-            .x0
-            .clamp(own.x0, (own.x1 - wanted.width()).max(own.x0));
-        let top = wanted
-            .y0
-            .clamp(own.y0, (own.y1 - wanted.height()).max(own.y0));
-        let expected = Rect::new(left, top, left + wanted.width(), top + wanted.height());
         assert!(
-            (count.center() - expected.center()).hypot() < 1.0,
-            "the count {count:?} stands on the corner of its icon {icon:?} inside its face {own:?} at {at}"
+            own.contains_rect(count),
+            "the badge stays inside its control at {at}"
         );
+        if index == 0 {
+            // The bell wears its count on the glyph, constrained by its hit target.
+            let corner = ui::kurbo::Point::new(icon.x1, icon.y0);
+            let wanted = Rect::from_center_size(corner, count.size());
+            let left = wanted.x0.clamp(own.x0, own.x1 - count.width());
+            let top = wanted.y0.clamp(own.y0, own.y1 - count.height());
+            let expected = wanted.with_origin((left, top));
+            assert!(
+                (count.center() - expected.center()).hypot() < 1.0,
+                "the bell count {count:?} stands on the corner of {icon:?} inside {own:?} at {at}"
+            );
+        } else {
+            // Dock artwork shifts inside the tile. Its count keeps the same clearance
+            // from the top and trailing edges, out of the running indicator's way.
+            let top = count.y0 - own.y0;
+            let trailing = own.x1 - count.x1;
+            assert!(
+                (2.0..=5.0).contains(&top)
+                    && (top - trailing).abs() < 0.5
+                    && count.center().x > own.center().x
+                    && count.center().y < own.center().y,
+                "the dock count {count:?} sits inside the top trailing corner of {own:?} at {at}"
+            );
+        }
         assert!(
             count.x0 >= 0.0 && count.x1 <= f64::from(width) && count.y0 >= 0.0,
             "the count {count:?} stays on the output at {at}"

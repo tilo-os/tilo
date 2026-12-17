@@ -2260,7 +2260,9 @@ mod tests {
                 (width, height),
                 tilo_ui_base::Theme::light(),
                 None,
-                &[],
+                // Today excludes the July 2 step at capture time. The project groups
+                // both dates and keeps the later step beside its own day's heading.
+                &["home.chosen=project:Move flat".to_owned()],
             )
             .expect("the scenario stages");
             staged.window.harness.relayout();
