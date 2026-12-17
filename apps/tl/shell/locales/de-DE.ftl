@@ -789,7 +789,6 @@ d-pnctuol4 = Dockinhalt
     .w-running-apps = Laufende Apps
     .w-launcher-entry = Launcher-Eintrag
     .w-pinned-items = Angeheftete Einträge
-    .w-remove = Entfernen
 
 d-clgbrhsn = Hinweise
 
@@ -3204,8 +3203,10 @@ d-b6r7cfr6 = Weitere Optionen
     .w-dock-material = Dock-Material
     .w-add-shortcut = Verknüpfung hinzufügen
     .w-launcher = Launcher
-    .w-remove = Entfernen
     .w-remove-dock = Dock entfernen
+
+d-lx24rjc7 = Verknüpfung
+    .w-remove = Entfernen
 
 d-p5kvyqun = Dock bearbeiten
     .w-when-it-shows = Sichtbarkeit

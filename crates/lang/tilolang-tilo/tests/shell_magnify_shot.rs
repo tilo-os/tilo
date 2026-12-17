@@ -1129,7 +1129,7 @@ fn check_inspector(pixels: &[u8]) {
         .flat_map(|row| {
             // Compare the green channel of horizontally adjacent pixels.
             row.array_windows::<5>()
-                .skip(995 * 4 + 1)
+                .skip(911 * 4 + 1)
                 .step_by(4)
                 .take(215)
         })
@@ -1138,8 +1138,8 @@ fn check_inspector(pixels: &[u8]) {
     assert!(edges < 20, "{edges} sharp edges behind the inspector");
 }
 
-/// The inspector is on the right. A destination must be visible even over
-/// the inspector, and Escape must clear it without moving the selected dock.
+/// The inspector leaves the right edge free for drop destinations.
+/// Escape clears the guides without moving the selected dock.
 #[test]
 fn dragging_a_handle_reveals_only_the_edges_it_can_take() {
     for (name, theme) in [
@@ -1192,7 +1192,19 @@ fn dragging_a_handle_reveals_only_the_edges_it_can_take() {
             assert!(changes(&cancelled, 1248, 400) < 120);
             assert!(editor_grip(shell.harness.root_widget(), true).is_some());
         }
-        // Done lies in the right-hand drop lane. It must still take clicks.
+        let done = shell
+            .accessible()
+            .into_iter()
+            .find_map(|node| {
+                (node.name.as_deref() == Some("Done"))
+                    .then_some(node.bounds)
+                    .flatten()
+            })
+            .expect("editor Done button");
+        assert!(
+            done.x1 <= 1280.0 - 84.0,
+            "Done overlaps the drop lane: {done:?}"
+        );
         shell.press("Done");
         settle(&mut shell);
         assert!(editor_grip(shell.harness.root_widget(), true).is_none());

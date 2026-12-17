@@ -89,6 +89,11 @@ view editor_handle(s: Shell, element: Text, address: Text, title: Text) {
     }
 }
 
+/// Depth of each drop target, also kept clear at the corners and beside the inspector.
+fn edge_lane() -> Float {
+    84.0
+}
+
 view edge_target(s: Shell, edge: Edge, span: Float) {
     // A handle can be picked up without selecting it in the inspector first.
     // Guide the actual resource being carried, including swaps between docks.
@@ -98,8 +103,8 @@ view edge_target(s: Shell, edge: Edge, span: Float) {
     let sources = main + bar + s.docks.filter(d -> d.edge != edge).map(d -> d.id())
     if not sources.is_empty() {
         stack(
-            min: if side { 84dp } else { span * 1dp },
-            height: if side { span * 1dp } else { 84dp },
+            min: if side { edge_lane() * 1dp } else { span * 1dp },
+            height: if side { span * 1dp } else { edge_lane() * 1dp },
         ) {
             ui.DropTarget(
                 fill_height: true,
@@ -110,8 +115,8 @@ view edge_target(s: Shell, edge: Edge, span: Float) {
                 ui.Drawing(
                     [],
                     meaning: .decoration,
-                    width: .some(if side { 84.0 } else { span }),
-                    height: .some(if side { span } else { 84.0 }),
+                    width: .some(if side { edge_lane() } else { span }),
+                    height: .some(if side { span } else { edge_lane() }),
                 )
             }
         }
@@ -235,21 +240,37 @@ view extra_options(s: Shell, d: ExtraDock, page: Int) {
         ui.DragRun(axis: .vertical, align: .stretch) {
             on drop(item: DockItem, at: Int): arrange_shortcut(d, item, at)
             for item in d.items {
-                ui.DragItem(item, title: dock_item_name(item)) {
-                    ui.ListRow(dock_item_name(item), icon: item.icon) {
-                        trailing: {
-                            ui.Button("Remove", icon: .x, icon_only: true, role: .plain) {
-                                on press: remove_shortcut(d, item)
-                            }
-                        }
-                    }
-                }
+                shortcut_row(s, item, .some(d))
             }
         }
     }
     if page == 2 {
         ui.Button("Remove dock", icon: .trash_2) {
             on press: remove_dock(s, d)
+        }
+    }
+}
+
+/// Show the same app artwork and style in the inspector and the live dock.
+/// The drag handle belongs to the list, so this preview never launches the app.
+view shortcut_row(s: Shell, item: DockItem, extra: Option<ExtraDock>) {
+    let look = extra?.look ?? s.dock_look
+    let title = dock_item_name(item)
+    ui.DragItem(item, title: title) {
+        row(align: .center, gap: .related, padding: .tight) {
+            ui.Icon(
+                if item.icon == "" { .app_window } else { item.icon },
+                size: if look == .tiles {
+                    .large
+                } else if look == .compact { .small } else { .regular },
+                tile: look == .tiles,
+            )
+            ui.Text(title, lines: 1, truncate, fill)
+            if extra != .none or item.key != "launcher" {
+                ui.Button("Remove", icon: .x, icon_only: true, role: .plain) {
+                    on press: if let d = extra { remove_shortcut(d, item) } else { unpin(s, item) }
+                }
+            }
         }
     }
 }
@@ -324,13 +345,22 @@ view desktop_editor(s: Shell, compact: Bool, room: Float, height_px: Float) {
         stack(at: .center) {
             edit_panel(s, compact, viewport, width)
         }
-    } else if current == .right {
-        stack(at: .leading, padding: .related) {
-            edit_panel(s, compact, viewport, width)
-        }
     } else {
-        stack(at: .trailing, padding: .related) {
-            edit_panel(s, compact, viewport, width)
+        // Leave the edge drop lane clear, including when a handle other
+        // than the selected one is picked up. Keep the panel still on drag.
+        let left = current == .right or trailing and not leading
+        stack(at: if left { .leading } else { .trailing }, padding: .related) {
+            row(fill: 0, align: .center, gap: .none) {
+                if left {
+                    stack(min: edge_lane() * 1dp) {
+                    }
+                }
+                edit_panel(s, compact, viewport, width)
+                if not left {
+                    stack(min: edge_lane() * 1dp) {
+                    }
+                }
+            }
         }
     }
 }

@@ -384,17 +384,7 @@ view dock_contents(s: Shell) {
             ui.DragRun(axis: .vertical, align: .stretch) {
                 on drop(moved: DockItem, at: Int): place_item(s, moved, at)
                 for item in s.dock_items {
-                    ui.DragItem(item, title: dock_item_name(item)) {
-                        ui.ListRow(dock_item_name(item), icon: item.icon) {
-                            trailing: {
-                                if item.key != "launcher" {
-                                    ui.Button("Remove", icon: .x, icon_only: true, role: .plain) {
-                                        on press: unpin(s, item)
-                                    }
-                                }
-                            }
-                        }
-                    }
+                    shortcut_row(s, item, .none)
                 }
             }
         }

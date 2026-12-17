@@ -85,8 +85,8 @@ view shell_view(a: Layout) screen "Desktop shell" {
             // Keep the drop lanes behind every control. Only their animated
             // guides belong above the dock, windows and inspector.
             if not space.compact {
-                let across = (space.width * space.rem - 168.0).max(48.0)
-                let along = (space.height * space.rem - 168.0).max(48.0)
+                let across = (space.width * space.rem - 2.0 * edge_lane()).max(48.0)
+                let along = (space.height * space.rem - 2.0 * edge_lane()).max(48.0)
                 stack(at: .top) {
                     edge_target(shell, .top, across)
                 }
