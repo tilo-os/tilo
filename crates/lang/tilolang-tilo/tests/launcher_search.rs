@@ -114,6 +114,24 @@ tilo_test_env::scenario! {
         let mut overlays = reading("desktop:overlays", "so.tilo.device#Overlays");
         overlays["spotlight"] = json!("Term");
         set_reading(&host, "desktop:overlays", &overlays);
+        set_reading(
+            &host,
+            "session:apps",
+            &json!({"installed": [{
+                "key": "so.tilo.terminal", "name": "Terminal", "icon": "terminal", "category": ""
+            }]}),
+        );
+        view.poll_patches().expect("the installed app shows immediately");
+        let terminal = |view: &tilolang_runtime::ViewInstance| {
+            view.tree()
+                .of_kind("ui.Suggestion")
+                .into_iter()
+                .find(|row| given(row.props.get("label")) == Some(&Value::text("Terminal")))
+                .and_then(|row| given(row.props.get("value")))
+                .expect("the Terminal suggestion is actionable")
+                .clone()
+        };
+        let pressed = terminal(&view);
         let mut search = reading("session:search", "so.tilo.device#Search");
         search["query"] = json!("Term");
         search["kinds"] = json!(["Apps"]);
@@ -121,7 +139,7 @@ tilo_test_env::scenario! {
         group["kind"] = json!("Apps");
         group["icon"] = json!("app-window");
         let row = &mut group["rows"][0];
-        row["key"] = json!("apps:terminal");
+        row["key"] = json!("applications:so.tilo.terminal");
         row["title"] = json!("Terminal");
         row["subtitle"] = json!("so.tilo.terminal");
         search["groups"] = json!([group]);
@@ -132,6 +150,11 @@ tilo_test_env::scenario! {
             shows(&view),
             "Term",
             "the field shows the query the search action set, not the one typed before"
+        );
+        assert_eq!(
+            terminal(&view),
+            pressed,
+            "a press begun on the local result still reaches it when search answers"
         );
         let shown = rows(&view);
         assert!(

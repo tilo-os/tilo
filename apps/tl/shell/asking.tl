@@ -521,9 +521,15 @@ view question_body(key: Text, here: Bool, a: invocations.Asked, headline: Text) 
             // Answering for good is its own line under the answers: the card is as wide as what
             // the call does and its answers, never padded out to this longer sentence.
             if here and can_always and (a.choices.is_empty() or a.many) {
+                // A published action can supply its button label as the verb.
+                // Keep that label intact instead of conjugating a command.
                 row {
                     ui.Button(
-                        "Always let {asker_name(a)} {a.verb} {a.plural ?? ""}",
+                        if a.name == a.verb and a.plural == a.on {
+                            "Always allow “{a.name}” for {asker_name(a)}"
+                        } else {
+                            "Always let {asker_name(a)} {a.verb} {a.plural ?? ""}"
+                        },
                         size: .small,
                         role: .plain,
                     ) {

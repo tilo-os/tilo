@@ -88,9 +88,11 @@ view launcher() {
                             label: if typed { "Apps" } else { "All apps" },
                             header: true,
                         )
+                        // The applications provider publishes this same key. A press
+                        // that started before its answer must still reach this app.
                         for a in apps_matching(query).take(12) {
                             ui.Suggestion(
-                                "app:{a.key}",
+                                "row:applications:{a.key}",
                                 label: a.name,
                                 subtitle: a.key,
                                 icon: a.icon,
@@ -297,7 +299,7 @@ action choose_launcher_row_as(packed: Text, current: Bool) {
     let way = packed.split("\t").at(0) ?? ""
     let choice = packed.split("\t").at(1) ?? ""
     let kind = choice.split(":").at(0) ?? ""
-    if way != "" and kind == "row" {
+    if way != "" and kind == "row" and current {
         let at = search_row_at(choice.slice(4, choice.len()))
         if at >= 0 {
             session.choose_search_row(row: at, way: way)
@@ -335,9 +337,11 @@ action choose_launcher_row(choice: Text, current: Bool) {
     let argument = if choice.contains(":") {
         choice.slice(kind.len() + 1, choice.len())
     } else { "" }
-    if kind == "app" {
-        session.open_app(app: argument)
-        close_launcher()
+    if kind == "row" and (not current or device.search.groups.is_empty()) {
+        if let a = device.apps.installed.find(a -> "applications:{a.key}" == argument) {
+            session.open_app(app: a.key)
+            close_launcher()
+        }
     } else if kind == "win" {
         if let w = device.windows.all.find(w -> w.key == argument) {
             session.focus(window(w))

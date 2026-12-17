@@ -1999,6 +1999,7 @@ d-d4a7v5zp = Fragetext
     .w-this-is-answered-on-the-device = Das wird auf dem Gerät beantwortet, das gefragt hat
     .w-fill-in-what-it-asks-for = Fülle zuerst aus, wonach es fragt
     .w-don-t-answer = Nicht beantworten
+    .w-always-allow-for = „{ $name }“ für { $asker_name } immer erlauben
     .w-always-let = { $asker_name } immer { $verb } lassen: { $value }
     .w-change = Ändern
     .w-don-t-allow = Nicht erlauben
