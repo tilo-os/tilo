@@ -1715,7 +1715,15 @@ test('dock hover follows distance on both axes without moving its layout or swal
       const rect = item.getBoundingClientRect;
       let reads = 0;
       item.getBoundingClientRect = function() { reads++; return rect.call(this); };
-      const tick = () => new Promise(requestAnimationFrame);
+      // Use real browser frames, but sample the wave at a known interval.
+      // Under load a single frame can span the entire return.
+      const request = window.requestAnimationFrame;
+      let now = performance.now();
+      window.requestAnimationFrame = callback => request.call(window, () => callback(now));
+      const tick = (step = 1000 / 60) => {
+        now += step;
+        return new Promise(requestAnimationFrame);
+      };
       const move = (name, delta) => button.dispatchEvent(new PointerEvent(name, {
         bubbles:true, pointerType:'mouse',
         clientX:${point.x} + (${vertical} ? 0 : delta), clientY:${point.y} + (${vertical} ? delta : 0)
@@ -1729,9 +1737,20 @@ test('dock hover follows distance on both axes without moving its layout or swal
         move('pointerover', 0);
         await tick();
         const resumed = sizes(${vertical})[2];
-        return {sweepReads, returning, resumed};
-      } finally { delete item.getBoundingClientRect; }
+        await tick(1000);
+        const peak = sizes(${vertical})[2];
+        move('pointerout', 0);
+        await tick(1000);
+        const rested = sizes(${vertical})[2];
+        return {sweepReads, returning, resumed, peak, rested};
+      } finally {
+        window.requestAnimationFrame = request;
+        delete item.getBoundingClientRect;
+        move('pointerover', 0);
+      }
     })()`);
+    assert.equal(tracking.peak, middle[2], 're-entry completes the lift');
+    assert.equal(tracking.rested, point.size, 'a long frame completes the return');
     assert.equal(tracking.sweepReads, 0, 'moving across a stable shelf reuses resting geometry');
     assert.ok(tracking.returning > point.size && tracking.resumed > tracking.returning &&
       tracking.resumed < middle[2], 'reversing a return keeps the partial lift');
