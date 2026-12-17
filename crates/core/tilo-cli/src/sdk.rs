@@ -356,7 +356,7 @@ impl Types {
         let mut names = Names::new();
         let mut fresh: Vec<(String, NamedType)> = Vec::new();
         for named in &surface.types {
-            let name = match names_of(declared, named) {
+            let mut name = match names_of(declared, named) {
                 Some((name, true)) => {
                     names.insert(named.name.clone(), name);
                     continue;
@@ -364,6 +364,19 @@ impl Types {
                 Some((_, false)) => format!("{own}{}", named.name),
                 None => named.name.clone(),
             };
+            // A resource may have exhausted every segment of its kind. Keep its public
+            // factory and class name, and resolve references to the record separately.
+            let taken =
+                |name: &str| kinds.values().any(|kind| kind == name) || declared.contains_key(name);
+            if taken(&name) {
+                let base = format!("{name}Data");
+                name.clone_from(&base);
+                let mut count = 2_u32;
+                while taken(&name) {
+                    name = format!("{base}{count}");
+                    count = count.saturating_add(1);
+                }
+            }
             names.insert(named.name.clone(), name.clone());
             declared.insert(name.clone(), named.clone());
             fresh.push((name, named.clone()));
@@ -515,8 +528,7 @@ fn class_names(surfaces: &[&Surface]) -> BTreeMap<String, String> {
                 break;
             }
         }
-        // Every name of the kind is one the app declares: the last resort is its whole kind,
-        // which no record is named.
+        // When even the whole kind is declared, declare() disambiguates the record.
         let name = written.unwrap_or_else(|| camel(&surface.kind.replace('.', "-")));
         if !taken.contains(&name) {
             taken.push(name.clone());
@@ -2672,6 +2684,25 @@ fn typescript_doc(out: &mut String, schema: &serde_json::Value, indent: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn workspace_emoji_record_is_distinct_from_the_resource() {
+        let workspace = fleet()
+            .expect("the fleet's surfaces read")
+            .into_iter()
+            .find(|app| app.id == "tilo.workspace")
+            .expect("the fleet ships the workspace surface");
+        let types = types_of(&workspace).expect("workspace types generate");
+        let ts = typescript_module(&workspace, &types);
+        assert!(ts.contains("export interface WorkspaceEmoji extends tilo.Resource"));
+        assert!(ts.contains("export function workspaceEmoji("));
+        assert!(ts.contains("readonly emoji: WorkspaceEmojiData | null"));
+        assert!(ts.contains("export interface WorkspaceEmojiData {"));
+        let py = python_module(&workspace, &types);
+        assert!(py.contains("class WorkspaceEmoji(Resource)"));
+        assert!(py.contains("class WorkspaceEmojiData(TypedDict)"));
+        assert!(py.contains("def emoji(self) -> WorkspaceEmojiData | None"));
+    }
 
     /// Two apps whose ids end in the same word would write one module file: the shorter id keeps
     /// the plain name, the longer one takes the segment before it, and either alone has the plain
