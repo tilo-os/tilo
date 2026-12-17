@@ -728,12 +728,24 @@ impl WebUiPage {
                 let Some((_, _, total)) = self.window.row_window(level, &list) else {
                     return Ok(self.render());
                 };
-                let Some(start) = cmd
-                    .get("start")
-                    .and_then(Json::as_u64)
-                    .and_then(|n| u32::try_from(n).ok())
-                else {
-                    return Err("missing history offset".into());
+                let start = if cmd.get("target").and_then(Json::as_str) == Some("unread") {
+                    // Resolve at activation so a moved read cursor never targets a stale offset.
+                    let Some(index) = self
+                        .protocol
+                        .instance
+                        .view(level)
+                        .and_then(|view| view.borrow().unseen_row(&list))
+                        .and_then(|n| u32::try_from(n).ok())
+                        .filter(|&n| n < total)
+                    else {
+                        return Ok(self.render());
+                    };
+                    index.saturating_sub(VIRTUAL_WINDOW / 2)
+                } else {
+                    cmd.get("start")
+                        .and_then(Json::as_u64)
+                        .and_then(|n| u32::try_from(n).ok())
+                        .ok_or("missing history offset")?
                 };
                 let id = (level, list);
                 if start >= total.saturating_sub(VIRTUAL_WINDOW) {
@@ -1164,6 +1176,73 @@ view window(r: Root) {{
         assert!(page(0).contains("Message 0<"));
         let latest = page(680);
         assert!(latest.contains("Message 679<") && !latest.contains("Message 0<"));
+        crate::web_close_app(handle);
+    }
+
+    #[test]
+    fn history_finds_the_first_unread_resource_outside_the_rendered_page() {
+        let numbers = (0..260).collect::<Vec<_>>();
+        let source = format!(
+            r#"app so.tilo.history "History" ()
+type Message {{ number: Int }}
+type Root {{ messages: Collection<Message> }}
+root r: Root
+action fill(r: Root) {{
+    for i in {numbers:?} {{
+        r.messages.insert(Message(number: i))
+    }}
+}}
+default view window for Root
+view window(r: Root) {{
+    ui.Button("Load") {{ on press: fill(r) }}
+    let said = r.messages
+    ui.VirtualList(follow_end: true, page_column: true, unseen_from: said.at(17)) {{
+        for m in said {{
+            ui.ListItem(item: m) {{ ui.Text("Message {{m.number}}") }}
+        }}
+    }}
+}}
+"#
+        );
+        let files = serde_json::json!({"apps/tl/history/app.tl": source});
+        let opened: Json = serde_json::from_str(&crate::web_open_app(
+            &files.to_string(),
+            "apps/tl/history",
+            "{}",
+        ))
+        .unwrap();
+        let handle = u32::try_from(opened["handle"].as_u64().unwrap()).unwrap();
+        let body = opened["body"].as_str().unwrap();
+        assert!(!body.contains("data-has-unread"));
+        let key = body
+            .split_once("data-k=\"")
+            .unwrap()
+            .1
+            .split('"')
+            .next()
+            .unwrap();
+        let act = |cmd: Json| {
+            let result: Json =
+                serde_json::from_str(&crate::web_act(handle, &cmd.to_string())).unwrap();
+            result["body"].as_str().unwrap().to_owned()
+        };
+        let tail = act(serde_json::json!({"kind":"fire","key":key,"event":"press"}));
+        assert!(tail.contains("data-has-unread") && !tail.contains("data-unread"));
+        assert!(tail.contains("Message 259<") && !tail.contains("Message 17<"));
+        let key = tail
+            .split_once("w-vlist")
+            .unwrap()
+            .1
+            .split_once("data-k=\"")
+            .unwrap()
+            .1
+            .split('"')
+            .next()
+            .unwrap();
+        let page = act(serde_json::json!({"kind":"history","key":key,"target":"unread"}));
+        let (before, after) = page.split_once("data-unread").unwrap();
+        assert!(before.contains("Message 16<") && after.contains("Message 17<"));
+        assert!(!after.contains("Message 259<"));
         crate::web_close_app(handle);
     }
 

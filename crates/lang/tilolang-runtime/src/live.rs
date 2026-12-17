@@ -1654,6 +1654,19 @@ impl Live {
         self.dirty.extend(ahead);
     }
 
+    fn unseen_at(&self, list: &UiNode) -> Option<usize> {
+        let Value::Ref(unseen) = list.props.get(crate::render::UNSEEN_FROM)? else {
+            return None;
+        };
+        self.lists
+            .get(&list.key)?
+            .place(unseen.target.item.as_deref()?)
+    }
+
+    pub(crate) fn unseen_row(&self, list: &str) -> Option<usize> {
+        self.unseen_at(self.list_node(list)?)
+    }
+
     /// Whether the row at `path` stands in the unseen part of its list, under the divider where
     /// that part starts: the divider says which rows are new, so a row there says it no further.
     ///
@@ -1669,16 +1682,10 @@ impl Live {
         if !crate::view::is_virtual(&list.kind) {
             return false;
         }
-        let Some(Value::Ref(unseen)) = list.props.get(crate::render::UNSEEN_FROM) else {
+        let Some(start) = self.unseen_at(list) else {
             return false;
         };
-        let Some(item) = unseen.target.item.as_deref() else {
-            return false;
-        };
-        let Some(rows) = self.lists.get(&list.key) else {
-            return false;
-        };
-        let (Some(start), Some(index)) = (rows.place(item), rows.row(place)) else {
+        let Some(index) = self.lists.get(&list.key).and_then(|rows| rows.row(place)) else {
             return false;
         };
         index >= start

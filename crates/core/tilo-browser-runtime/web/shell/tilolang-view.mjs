@@ -2943,7 +2943,8 @@ export function mountTilolangApp({
         const showJump = () => {
           if (jump) {
             const above = state.marker && state.marker.getBoundingClientRect().bottom <= pane.getBoundingClientRect().top;
-            const target = above ? 'unread' : state.pinned ? '' : 'latest';
+            const beforePage = !state.marker && state.earlier && !state.later && list.hasAttribute('data-has-unread');
+            const target = above || beforePage ? 'unread' : state.pinned ? '' : 'latest';
             if (jump.dataset.show !== target) jump.dataset.show = target;
           }
         };
@@ -2966,11 +2967,22 @@ export function mountTilolangApp({
             track();
             return;
           }
+          const acrossPages = action === 'unread' && !state.marker;
+          if (acrossPages) {
+            sendWebCmd({kind:'history', key:list.dataset.k, target:'unread'});
+            if (!list.isConnected || !state.marker) return;
+          }
           const top = action === 'unread' && state.marker
-            ? pane.scrollTop + state.marker.getBoundingClientRect().top - pane.getBoundingClientRect().top
+            ? pane.scrollTop + state.marker.getBoundingClientRect().top - pane.getBoundingClientRect().top - 12
             : pane.scrollHeight;
           const reduce = doc.defaultView.matchMedia('(prefers-reduced-motion: reduce)').matches;
-          pane.scrollTo({top, behavior:reduce ? 'instant' : 'smooth'});
+          // Avoid scrolling through virtual spacers and triggering extra page requests.
+          pane.scrollTo({top, behavior:reduce || acrossPages ? 'instant' : 'smooth'});
+          if (acrossPages) {
+            track();
+            if (!reduce) state.marker.animate([{opacity:0.35, transform:'translateY(-4px)'}, {opacity:1, transform:'none'}],
+              {duration:170, easing:'cubic-bezier(.2,.8,.2,1)'});
+          }
         };
         // Opening history is a request to read here. Keep its heading in
         // place as the disclosure grows, even when motion is disabled.

@@ -597,6 +597,9 @@ impl WebRender for DescribedList {
         }
         if props.follow_end {
             out.push_str(r#" data-follow-end="true""#);
+            if props.unseen_from.is_some() {
+                out.push_str(" data-has-unread");
+            }
         }
         if props.page_column {
             out.push_str(" data-page-column");

@@ -2134,16 +2134,17 @@ test('conversation history keeps the reading position and offers unread and late
   const css = readFileSync(new URL('../../../../ui/ui-base/src/web_components.css', import.meta.url), 'utf8');
   const tab = await fixture(t, `
     export default function init() { window.requests = []; }
+    let unreadAt = 70;
     function page(start) {
       const spacer = (edge, count) => count ? '<div data-vlist-spacer="' + edge +
         '" class="w-vlist-spacer" style="height:' + (count * 88) + 'px"></div>' : '';
       const rows = Array.from({length:40}, (_, i) => i + start).map(n =>
-        (n === 70 ? '<div data-unread>New messages</div>' : '') +
+        (n === unreadAt ? '<div data-unread>New messages</div>' : '') +
         '<div class="w-list-item w-msg" data-k="m' + n + '" style="flex:none;height:' +
         (n % 2 ? 60 : 90) + 'px">Message ' + n + '</div>').join('');
       const body = '<div class="w-docked" style="width:340px;height:360px;flex:none">' +
         '<div class="w-docked-content"><div class="w-col" style="flex:1 1 0%;gap:0">' +
-        '<div class="w-vlist" data-page-column data-follow-end="true" data-k="conversation" ' +
+        '<div class="w-vlist" data-page-column data-has-unread data-follow-end="true" data-k="conversation" ' +
         'data-row-count="40" data-row-total="100" data-row-start="' + start + '">' +
         spacer("top",start) + rows + spacer("bottom",60-start) + '</div>' +
         '<div class="w-history-jump"><button class="w-btn" data-jump="unread">Jump to unread</button>' +
@@ -2153,9 +2154,11 @@ test('conversation history keeps the reading position and offers unread and late
     }
     export function web_open_app() { return page(60); }
     export function web_act(handle, raw) {
-      const {kind, key, start} = JSON.parse(raw);
+      const {kind, key, start, target} = JSON.parse(raw);
       if (kind !== 'history' || key !== 'conversation') throw Error(raw);
-      requests.push(start);
+      requests.push(target ?? start);
+      if (target === 'unread') return page(0);
+      if (start === 100) unreadAt = 12;
       return page(Math.min(start,60));
     }
     export function web_close_app() {}
@@ -2197,11 +2200,18 @@ test('conversation history keeps the reading position and offers unread and late
       const clickable = document.elementFromPoint(target.x + target.width/2, target.y + target.height/2) === latest;
       latest.click();
       await wait();
-      return {first, reached, held, earliest, clickable, returned:visible(row(99)) && !row(0),
+      const returned = visible(row(99)) && !row(0) && jump() === 'unread' && requests.length === 3;
+      unread.click();
+      await wait();
+      const direct = requests.length === 4 && requests.at(-1) === 'unread' && visible(row(12)) &&
+        Math.abs(offset(pane.querySelector('[data-unread]')) - 12) <= 1 && jump() === 'latest';
+      latest.click();
+      await wait();
+      return {first, reached, held, earliest, clickable, returned, direct, back:visible(row(99)),
         pages:requests.length, still:latest.getAnimations().length === 0};
     } finally { app.dispose(); }
   })()`);
-  assert.deepEqual(result, {first:true, reached:true, held:true, earliest:true, clickable:true, returned:true, pages:3, still:true});
+  assert.deepEqual(result, {first:true, reached:true, held:true, earliest:true, clickable:true, returned:true, direct:true, back:true, pages:5, still:true});
 });
 
 test('Assistant follows replies and a growing draft until the reader scrolls up', async t => {

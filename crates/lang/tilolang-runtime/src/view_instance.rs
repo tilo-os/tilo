@@ -550,6 +550,11 @@ impl ViewInstance {
         self.live.list_len(list)
     }
 
+    /// Position of the unread divider, including rows outside the rendered window.
+    pub fn unseen_row(&self, list: &str) -> Option<usize> {
+        self.live.unseen_row(list)
+    }
+
     /// The list's length as reading its rows left it: a listing that sizes itself before its
     /// pages are read holds what it holds once a row past its end is read
     /// ([`Live::settle_len`]).

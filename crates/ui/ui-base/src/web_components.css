@@ -1658,7 +1658,6 @@ textarea.w-input { resize: vertical; min-height: 64px; }
   background: color-mix(in srgb, currentColor 34%, transparent);
 }
 .w-history-jump {
-  container: history / inline-size;
   height: 0;
   flex: none;
   position: sticky;
@@ -1686,28 +1685,25 @@ textarea.w-input { resize: vertical; min-height: 64px; }
 }
 .w-history-jump[data-show="latest"] > [data-jump="latest"],
 .w-history-jump[data-show="unread"] > [data-jump="unread"] { display: inline-flex; }
-/* On a phone the long label covers the message being read. Leave the
-   button's text available to screen readers and use the down arrow. */
-@container history (width < 480px) {
-  .w-history-jump > [data-jump="latest"] {
-    width: 44px;
-    height: 44px;
-    padding: 0;
-    gap: 0;
-    font-size: 0;
-  }
-  .w-history-jump > [data-jump="latest"] .tilo-glyph {
-    width: 20px;
-    height: 20px;
-    flex-basis: 20px;
-    stroke-width: 1.8;
-  }
+/* Keep the localized name available to screen readers without placing a
+   wide label over the last visible reply. */
+.w-history-jump > [data-jump="latest"]:has(.tilo-glyph) {
+  width: 36px;
+  padding: 0;
+  gap: 0;
+  font-size: 0;
+}
+.w-history-jump > [data-jump="latest"] .tilo-glyph {
+  width: 20px;
+  height: 20px;
+  flex-basis: 20px;
+  stroke-width: 1.8;
 }
 .w-history-jump > .w-btn:hover {
   background: color-mix(in srgb, var(--tilo-text) 5%, var(--tilo-ground));
 }
 @media (pointer: coarse) {
-  .w-history-jump > .w-btn { height: 44px; }
+  .w-history-jump > .w-btn { height: 44px; min-width: 44px; }
 }
 @media (prefers-reduced-motion: no-preference) {
   .w-history-jump > .w-btn {
@@ -1984,7 +1980,10 @@ textarea.w-input { resize: vertical; min-height: 64px; }
 /* Direct questions and answers share their byline with Chat. Keep the
    full column for prose, code and the workspace views an agent returns. */
 [data-tl-app="so.tilo.assistant"] .w-vlist[data-page-column] {
-  padding-inline: clamp(12px, 3%, 20px);
+  /* Grow the reading gutters on wider panes to leave room for the return
+     arrow without reflow when it appears. */
+  padding-inline: clamp(12px, 20% - 88px, 60px);
+  & + .w-history-jump { padding-inline: 8px; }
   container: conversation / inline-size;
   gap: 16px;
   & > .w-msg {
