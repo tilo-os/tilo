@@ -769,7 +769,8 @@ async fn each_workspace_links_a_provider_and_chooses_its_own_models() {
         .iter()
         .filter_map(|model| model["id"].as_str())
         .collect();
-    assert_eq!(offered, ["ada-large", "ada-small"]);
+    // The listing puts the chosen default first, ahead of the provider’s order.
+    assert_eq!(offered, ["ada-small", "ada-large"]);
     assert_eq!(model_for(&ada_reads, "request"), Some(json!("ada-large")));
     assert_eq!(model_for(&ada_reads, "task"), Some(json!("ada-large")));
     assert_eq!(model_for(&ada_reads, "subtask"), Some(json!("ada-small")));
