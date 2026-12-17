@@ -321,6 +321,20 @@ html, body {
     & > .w-btn.icon-only { width: 44px; }
   }
 }
+/* Preserve the model label when controls compete with session usage.
+   Additional tools keep their icons, accessible names and touch area. */
+@container draft-pane (width < 500px) {
+  .w-docked-foot .w-row:has(> textarea.w-rich-input) + .w-row:is(
+    :has(> .w-text), :has(> .w-menu-wrap ~ .w-menu-wrap ~ .w-menu-wrap)
+  ) {
+    & > .w-menu-wrap:has(> .w-btn > .tilo-glyph) { flex-basis: 100px; }
+    & > .w-menu-wrap ~ .w-menu-wrap:has(> .w-btn > .tilo-glyph) {
+      flex: none;
+      & > .w-btn { width: 44px; padding: 0; }
+      & > .w-btn > span { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; }
+    }
+  }
+}
 .w-docked-content .w-col:has(> .w-empty.inline + .w-col > .w-btn[data-fill]) {
   min-height: min-content;
 }
@@ -2141,6 +2155,33 @@ textarea.w-input { resize: vertical; min-height: 64px; }
       transition: translate var(--tilo-move, 160ms) var(--tilo-settle, ease-out), opacity var(--tilo-fade, 110ms) ease;
       @starting-style { translate: 0 12px; opacity: 0; }
     }
+  }
+}
+/* A change of model belongs to the byline. Keep it with the author
+   even if a model's name needs a second line on a phone. */
+[data-tl-app="so.tilo.assistant"] {
+  & .w-msg[data-agent] > .w-msg-head + .w-section-divider {
+    margin: -10px 0 5px;
+    padding-inline-start: 36px;
+    overflow-wrap: anywhere;
+    &::before, &::after { display: none; }
+  }
+  & .w-history-jump + .w-section-divider {
+    margin: 8px 12px 4px;
+    padding-inline: 8px;
+    gap: 8px;
+    overflow-wrap: anywhere;
+    &::before {
+      flex: none;
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: var(--tilo-accent);
+    }
+    &::after { display: none; }
+  }
+  @media (pointer: coarse) {
+    & .w-msg .w-row > .w-menu-wrap > .w-btn.icon-only { width: 44px; height: 44px; }
   }
 }
 /* Direct questions and answers share their byline with Chat. Keep the

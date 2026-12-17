@@ -3282,7 +3282,7 @@ test('long drafts and picker popovers fit a short Assistant split pane', async t
       '<button class="w-btn primary icon-only" data-icon="square" aria-label="Stop"><svg class="tilo-glyph"></svg></button></div>' +
       '<div class="w-row" style="gap:6px;flex-wrap:wrap"><button class="w-btn icon-only small">+</button>' +
       ['local-'.repeat(12), 'Effort: Medium', 'Skills'].map(label =>
-        '<div class="w-menu-wrap"><button class="w-btn secondary"><svg width="14" height="14"></svg><span>' +
+        '<div class="w-menu-wrap"><button class="w-btn secondary"><svg class="tilo-glyph" width="14" height="14"></svg><span>' +
         label + '</span></button></div>').join('') + '<div class="w-spacer"></div></div></div></div></div></main>';
     const field = document.querySelector('textarea');
     const bounds = el => el.getBoundingClientRect();
@@ -3332,11 +3332,15 @@ test('long drafts and picker popovers fit a short Assistant split pane', async t
     wrap.classList.add('open');
     wrap.append(popup);
     const still = popup.getAnimations().length === 0;
+    const model = tools[1].querySelector('span');
+    const effort = tools[2].querySelector('span');
+    const priority = bounds(model).width > 50 && bounds(effort).width <= 1 &&
+      tools.every(tool => bounds(tool).width >= 44) && effort.textContent === 'Effort: Medium';
     pane.parentElement.style.width = '740px';
     pane.parentElement.style.height = '700px';
-    return {compact, readable, touch, bottom, still, actions, fitsQueue, reachable, wide:fits(), focused:document.activeElement === field};
+    return {compact, readable, touch, bottom, still, actions, fitsQueue, reachable, priority, wide:fits() && bounds(effort).width > 50, focused:document.activeElement === field};
   })()`);
-  assert.deepEqual(result, {compact:true, readable:true, touch:true, bottom:true, still:true, actions:true, fitsQueue:true, reachable:true, wide:true, focused:true});
+  assert.deepEqual(result, {compact:true, readable:true, touch:true, bottom:true, still:true, actions:true, fitsQueue:true, reachable:true, priority:true, wide:true, focused:true});
 });
 
 test('a shorter Assistant pane keeps suggested actions above the focused composer', async t => {
