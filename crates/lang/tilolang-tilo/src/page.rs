@@ -774,7 +774,7 @@ impl SharedPage {
                     .as_ref()
                     .is_some_and(|by| by.access == PageAccess::Operate)
                 && serde_json::from_str::<serde_json::Value>(&request)
-                    .is_ok_and(|value| value["op"] == "navigate")
+                    .is_ok_and(|value| value.get("op").is_some_and(|op| op == "navigate"))
             {
                 return Ok(serde_json::json!({
                     "code": "web_view_only",
