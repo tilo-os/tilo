@@ -54,8 +54,8 @@ fn long_document_app() -> (App, Region) {
     (app, region)
 }
 
-/// One host frame, as `EmbeddedApp::draw` runs it: app frames until the app
-/// is at rest, then the accessibility walk the host reads.
+/// A native frame already refreshes the tree when keeping its controls for
+/// the shell. A second refresh reports only changes since that publication.
 fn host_frame(app: &mut App, region: &Region) -> tilo_ui_model::a11y_tree::TreeDelta {
     let mut scene = Scene::new();
     for _ in 0..3 {
@@ -125,10 +125,16 @@ fn settled_with_first_block_focused() -> (App, Region) {
 fn unchanged_frames_walk_no_widgets() {
     let (mut app, region) = settled_with_first_block_focused();
     let nodes = app.semantic_tree().len();
+    let walks = app.semantic_tree_builds();
     for _ in 0..20 {
         let delta = host_frame(&mut app, &region);
         assert!(delta.is_empty(), "an unchanged frame publishes {delta:?}");
     }
+    assert_eq!(
+        app.semantic_tree_builds(),
+        walks,
+        "idle frames walked the widgets"
+    );
     assert_eq!(app.semantic_tree().len(), nodes, "nothing changed the tree");
 }
 
@@ -136,13 +142,14 @@ fn unchanged_frames_walk_no_widgets() {
 fn a_keystroke_publishes_its_block_on_its_own_frame() {
     let (mut app, region) = settled_with_first_block_focused();
     let id = block_text(app.semantic_tree(), "Paragraph 0:").id.clone();
+    let before: Vec<_> = app.semantic_tree().iter().cloned().collect();
     let key = winit::keyboard::Key::Character("Z".into());
     app.surface_input(
         &region,
         tilo_ui_base::synthetic_input::key_input(&key, ElementState::Pressed),
         false,
     );
-    let delta = host_frame(&mut app, &region);
+    host_frame(&mut app, &region);
     let typed = app
         .semantic_tree()
         .node(&id)
@@ -152,14 +159,23 @@ fn a_keystroke_publishes_its_block_on_its_own_frame() {
         typed.contains('Z'),
         "the frame that shows the key publishes it: {typed:?}"
     );
+    // Compare the published frames directly, including changes the native
+    // host already observed. A keystroke must keep every node's identity.
+    assert_eq!(app.semantic_tree().len(), before.len());
+    let mut changed = Vec::new();
+    for old in &before {
+        let current = app
+            .semantic_tree()
+            .node(&old.id)
+            .expect("a node disappeared");
+        if current != old {
+            changed.push(old.id.clone());
+        }
+    }
+    assert!(changed.contains(&id));
     assert!(
-        delta.updated.contains(&id),
-        "the edited block is in the frame's delta: {delta:?}"
-    );
-    // The key changed one block: its row is published, not the document.
-    assert!(
-        delta.added.is_empty() && delta.removed.is_empty() && delta.updated.len() <= 4,
-        "a keystroke republished more than its block: {delta:?}"
+        changed.len() <= 4,
+        "a keystroke changed more than its block: {changed:?}"
     );
     // Released, and at rest again: nothing more to publish or walk.
     app.surface_input(
@@ -196,7 +212,7 @@ fn a_scroll_publishes_the_bounds_it_moved_on_its_own_frame() {
         tilo_ui_base::synthetic_input::mouse_wheel(0.0, -2.0),
         false
     ));
-    let delta = host_frame(&mut app, &region);
+    host_frame(&mut app, &region);
     let after = app
         .semantic_tree()
         .node(&id)
@@ -205,10 +221,6 @@ fn a_scroll_publishes_the_bounds_it_moved_on_its_own_frame() {
     assert!(
         after.y0 < before.y0,
         "the frame that shows the scroll publishes where the block went: {before:?} -> {after:?}"
-    );
-    assert!(
-        delta.updated.contains(&id),
-        "the moved block is in the frame's delta: {delta:?}"
     );
 }
 
@@ -228,7 +240,7 @@ fn a_focus_move_publishes_on_its_own_frame() {
     ] {
         app.surface_input(&region, event, false);
     }
-    let delta = host_frame(&mut app, &region);
+    host_frame(&mut app, &region);
     let focused = |id: &tilo_ui_base::a11y::SemanticId| {
         app.semantic_tree()
             .node(id)
@@ -238,8 +250,39 @@ fn a_focus_move_publishes_on_its_own_frame() {
         focused(&second) && !focused(&first),
         "the frame that moves focus publishes where it went"
     );
+}
+
+#[test]
+fn assistive_focus_reaches_the_block_that_receives_the_next_key() {
+    let (mut app, region) = long_document_app();
+    host_frame(&mut app, &region);
+    let field = app
+        .build_a11y_tree_update(1.0)
+        .nodes
+        .into_iter()
+        .find(|(_, node)| {
+            node.label() == Some("Block text")
+                && node
+                    .value()
+                    .is_some_and(|text| text.starts_with("Paragraph 1:"))
+        })
+        .expect("the second paragraph has an editable field")
+        .0;
+    app.dispatch_a11y_action_checked(field, &tilo_ui_base::a11y::Action::Focus)
+        .expect("the editor accepts focus");
+    host_frame(&mut app, &region);
+    assert_eq!(app.build_a11y_tree_update(1.0).focus, field);
+    let key = winit::keyboard::Key::Character("Z".into());
+    app.surface_input(
+        &region,
+        tilo_ui_base::synthetic_input::key_input(&key, ElementState::Pressed),
+        false,
+    );
+    host_frame(&mut app, &region);
+    let edited = app.build_a11y_tree_update(1.0);
     assert!(
-        delta.updated.contains(&first) && delta.updated.contains(&second),
-        "both blocks are in the frame's delta: {delta:?}"
+        edited.nodes.iter().any(|(id, node)| {
+            *id == field && node.value().is_some_and(|text| text.contains('Z'))
+        })
     );
 }
