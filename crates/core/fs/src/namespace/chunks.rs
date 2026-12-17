@@ -896,6 +896,44 @@ impl Chunks {
         self.located.keys()
     }
 
+    /// List chunk `to` for `wanted` in the tree's own record, when it is not listed yet, and
+    /// place node `id` there: one change of the record, named as listing the node's chunk.
+    fn place_in_index(
+        &mut self,
+        id: &str,
+        to: TreeChunk,
+        wanted: &collab_types::tree_placement::ChunkReaders,
+    ) -> Result<(), AutomergeError> {
+        self.index.commit_named();
+        let listing = match wanted {
+            collab_types::tree_placement::ChunkReaders::Set(readers) => {
+                automerge::ScalarValue::Str(readers.as_str().into())
+            }
+            _ => automerge::ScalarValue::Boolean(true),
+        };
+        let chunks = fs_protocol::tree::root_map(&mut self.index, fs_protocol::tree::CHUNKS_KEY)?;
+        if self.index.get(&chunks, to.to_string())?.is_none() {
+            self.index.put(&chunks, to.to_string(), listing)?;
+        }
+        let placements = fs_protocol::tree::root_map(
+            &mut self.index,
+            collab_types::tree_placement::FILES_TREE_PLACEMENTS,
+        )?;
+        self.index.put(&placements, id, u64::from(to))?;
+        let list_chunk = tilo_actions::Did::Verb(tilo_actions::VerbCall::new(
+            tilo_actions::ActionKey::new(
+                fs_protocol::tree::FILES_APP,
+                fs_protocol::tree::TREE_KIND,
+                fs_protocol::file_action::verbs::LIST_CHUNK,
+            ),
+            [],
+        ));
+        self.index
+            .name_as(&fs_protocol::tree::document_id(), list_chunk, id, None);
+        self.index.commit_named();
+        Ok(())
+    }
+
     /// How many nodes chunk `chunk` holds. Counting it in the document walks every node, so the
     /// answer is kept: placing a node asks the newest chunk's count before every create.
     pub(super) fn nodes_in(&self, chunk: TreeChunk) -> usize {
@@ -1034,42 +1072,7 @@ impl Chunks {
             .map_err(|error| tilo_actions::ActionError::Refused(error.to_string()))?;
         target.doc.name_as(&record, moved.clone(), id, None);
         target.doc.commit_named();
-        self.index.commit_named();
-        let listing = match &wanted {
-            ChunkReaders::Set(readers) => automerge::ScalarValue::Str(readers.as_str().into()),
-            _ => automerge::ScalarValue::Boolean(true),
-        };
-        let chunks = fs_protocol::tree::root_map(&mut *self.index, fs_protocol::tree::CHUNKS_KEY)
-            .map_err(refused)?;
-        if self
-            .index
-            .get(&chunks, to.to_string())
-            .map_err(refused)?
-            .is_none()
-        {
-            self.index
-                .put(&chunks, to.to_string(), listing)
-                .map_err(refused)?;
-        }
-        let placements = fs_protocol::tree::root_map(
-            &mut *self.index,
-            collab_types::tree_placement::FILES_TREE_PLACEMENTS,
-        )
-        .map_err(refused)?;
-        self.index
-            .put(&placements, id, u64::from(to))
-            .map_err(refused)?;
-        let list_chunk = tilo_actions::Did::Verb(tilo_actions::VerbCall::new(
-            tilo_actions::ActionKey::new(
-                fs_protocol::tree::FILES_APP,
-                fs_protocol::tree::TREE_KIND,
-                fs_protocol::file_action::verbs::LIST_CHUNK,
-            ),
-            [],
-        ));
-        self.index
-            .name_as(&fs_protocol::tree::document_id(), list_chunk, id, None);
-        self.index.commit_named();
+        self.place_in_index(id, to, &wanted).map_err(refused)?;
         let from_record = self.record_of(from);
         if let Some(left) = self.held.get_mut(&from) {
             let nodes = left.nodes.clone();
