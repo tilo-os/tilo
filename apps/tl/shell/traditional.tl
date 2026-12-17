@@ -54,6 +54,7 @@ view minimized_windows(places: List<LayoutPlace>, scale: Float) {
         let icon = window?.icon ?? p.shows
         layers(fill: 0) {
             ui.Magnify(
+                keep: "restore",
                 destination: held?.id() ?? "",
                 tile: icon,
                 preview: if window?.preview == .some("live")

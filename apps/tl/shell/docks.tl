@@ -145,6 +145,11 @@ view dock_run(s: Shell, compact_width: Float, span: Float) {
     let held = if s.editing == "" and shown_style() == "so.tilo.shell:desktop" {
         minimized_here(layout)
     } else { [] }
+    // An app selected from the desktop can be beyond the visible pins.
+    // On a phone, keep the restore group reachable while windows are down.
+    let reveal = if s.editing != "" {
+        ""
+    } else if compact_width > 0.0 and not held.is_empty() { "restore" } else { front }
     let loose = running.len() + held.len()
     let count = s.dock_items.count(i -> i.pinned or s.dock_running) + loose
     // Without a boundary between pins and windows, keep the icons centred.
@@ -162,7 +167,7 @@ view dock_run(s: Shell, compact_width: Float, span: Float) {
         let fitting = compact_width > 0.0
         let limit = ((compact_width - 272.0) / 48.0).max(1.0)
         let shown = if fitting { s.dock_scale.min(limit) } else { preferred }
-        ui.Scroll(strip: true) {
+        ui.Scroll(strip: true, keep: reveal) {
             stack(
                 gap: if caps { .none } else { .sibling },
                 align: if s.dock_edge == .left { .start } else { .end },
@@ -233,6 +238,7 @@ view dock_run(s: Shell, compact_width: Float, span: Float) {
             }
             ui.Scroll(
                 strip: true,
+                keep: reveal,
                 across: true,
                 fill: if centered { 0 } else { 1 },
                 height: extent,
@@ -301,7 +307,7 @@ view dock_run(s: Shell, compact_width: Float, span: Float) {
         let room = compact_width - 36.0
         let limit = ((room / count.max(1).to_float() - 6.0) / 48.0).max(1.0)
         let shown = if fitting { s.dock_scale.min(limit) } else { preferred }
-        ui.Scroll(strip: true, across: true) {
+        ui.Scroll(strip: true, across: true, keep: reveal) {
             row(
                 gap: if tight or caps { .none } else { .sibling },
                 align: if s.dock_edge == .top { .start } else { .end },
@@ -510,6 +516,7 @@ view dock_tile(
             }
         }
         ui.Magnify(
+            keep: if focused { front },
             scale: scale,
             tile: if look == .tiles {
                 if item.icon == "" { item.key } else { item.icon }
@@ -587,7 +594,7 @@ view extra_run(s: Shell, d: ExtraDock, compact: Bool) {
             on press: edit_desktop(s, d.id())
         }
     } else {
-        ui.Scroll(strip: true, across: not side) {
+        ui.Scroll(strip: true, across: not side, keep: if s.editing == "" { front } else { "" }) {
             ui.DragRun(
                 fill: 0,
                 gap: if d.look == .tiles { .tight } else { .sibling },

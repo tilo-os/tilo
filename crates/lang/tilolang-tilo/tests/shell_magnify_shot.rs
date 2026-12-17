@@ -768,6 +768,61 @@ fn hovering_a_fixed_taskbar_lifts_only_the_artwork() {
     }
 }
 
+/// Moving between windows also moves the taskbar when the next app is
+/// outside its viewport. Minimizing there must bring the restore tile back.
+#[test]
+fn a_crowded_taskbar_follows_the_front_place_and_reveals_restore() {
+    use crate::shell_staged::{SHELL, ada};
+    use tilolang_runtime::store::Scalar;
+    let mut shell = StagedWindow::staged(
+        "the windows preset",
+        (320, 568),
+        tilo_ui_base::Theme::dark().with_reduce_motion(false),
+    );
+    let visible = |shell: &StagedWindow, name: &str| {
+        let nodes = shell.accessible();
+        let control = |label: &str| {
+            nodes.iter().find_map(|node| {
+                let rect = node.bounds?;
+                (node.name.as_deref() == Some(label) && rect.y0 > 480.).then_some(rect)
+            })
+        };
+        let clock = control("4:28 PM").expect("the compact clock");
+        control(name)
+            .is_some_and(|rect| rect.x0 >= 0. && rect.x1 <= clock.x0 && rect.x1 - rect.x0 >= 40.)
+    };
+    assert!(visible(&shell, "Notes"));
+    assert!(!visible(&shell, "Tasks"));
+    // The layout change a window switch publishes, without touching the dock.
+    let host = shell.instance.host().expect("the shell's host");
+    let package = host.package(SHELL).unwrap();
+    let meta = &package.meta;
+    let layout = meta.types.iter().find(|ty| ty.name == "Layout").unwrap();
+    let root = host.root_resource(SHELL, &layout.id).unwrap();
+    host.store()
+        .set_register(
+            &root,
+            &crate::fixtures::field_id(meta, "Layout", "front"),
+            Scalar::Text("s-r-Main-Tasks".into()),
+            "switch",
+            &ada(),
+        )
+        .unwrap();
+    shell.exchange();
+    let out = captures();
+    std::fs::create_dir_all(&out).unwrap();
+    shell
+        .harness
+        .render_png(&out.join("taskbar-active-dark.png"));
+    assert!(visible(&shell, "Tasks"), "{:?}", shell.said());
+    shell.press("Minimize");
+    shell.exchange();
+    assert!(visible(&shell, "Restore Tasks"), "{:?}", shell.said());
+    shell.press("Restore Tasks");
+    shell.exchange();
+    assert!(visible(&shell, "Tasks"));
+}
+
 #[test]
 fn a_compact_taskbar_keeps_the_last_app_beside_the_clock_menu() {
     let mut shell = StagedWindow::staged(
