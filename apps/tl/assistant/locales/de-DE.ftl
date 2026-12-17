@@ -332,7 +332,6 @@ d-hvjkch3s = Neuer Chat
 
 d-b7madbju = Im Chat fragen
     .w-new-chat = Neuer Chat
-    .w-type-a-message-first = Schreib zuerst eine Nachricht
     .w-your-assistant-isn-t-set-up = Dein Assistent ist noch nicht eingerichtet
     .w-your-assistant-is-unavailable = Dein Assistent ist nicht verfügbar
     .w-that-chat-doesn-t-belong-to = Dieser Chat gehört nicht zu deiner Unterhaltung mit dem Assistenten

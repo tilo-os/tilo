@@ -2331,15 +2331,27 @@ test('long drafts and picker popovers fit a short Assistant split pane', async t
     document.body.innerHTML = '<main class="w-nav-main" style="width:320px;height:300px;flex:none">' +
       '<div class="w-docked"><div class="w-docked-content">Latest message</div>' +
       '<div class="w-docked-foot"><div class="w-col"><div class="w-row" style="align-items:center">' +
-      '<textarea class="w-input w-rich-input" rows="1"></textarea><button class="w-btn icon-only">Send</button></div>' +
+      '<textarea class="w-input w-rich-input" rows="1"></textarea>' +
+      '<button class="w-btn primary icon-only" data-icon="square" aria-label="Stop"><svg class="tilo-glyph"></svg></button></div>' +
       '<div class="w-row" style="gap:6px;flex-wrap:wrap"><button class="w-btn icon-only small">+</button>' +
       ['local-'.repeat(12), 'Effort: Medium', 'Skills'].map(label =>
         '<div class="w-menu-wrap"><button class="w-btn secondary"><svg width="14" height="14"></svg><span>' +
         label + '</span></button></div>').join('') + '<div class="w-spacer"></div></div></div></div></div></main>';
     const field = document.querySelector('textarea');
+    const bounds = el => el.getBoundingClientRect();
+    const stop = field.parentElement.querySelector('[aria-label="Stop"]');
+    const edge = bounds(stop).right;
     field.focus();
     field.value = 'A long draft '.repeat(120);
-    const bounds = el => el.getBoundingClientRect();
+    stop.classList.replace('primary', 'secondary');
+    stop.insertAdjacentHTML('beforebegin', '<button class="w-btn primary icon-only" aria-label="Send"></button>');
+    const send = field.parentElement.querySelector('[aria-label="Send"]');
+    const actions = bounds(stop).right === edge && bounds(send).right < bounds(stop).left &&
+      bounds(field).right < bounds(send).left && [send, stop].every(button => {
+        const r = bounds(button);
+        return r.width >= 44 && r.height >= 44 &&
+          document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2).closest('button') === button;
+      });
     const pane = document.querySelector('.w-docked');
     const toolbar = pane.querySelector('.w-row + .w-row');
     const tools = [...toolbar.querySelectorAll('button')];
@@ -2356,9 +2368,9 @@ test('long drafts and picker popovers fit a short Assistant split pane', async t
     const still = popup.getAnimations().length === 0;
     pane.parentElement.style.width = '740px';
     pane.parentElement.style.height = '700px';
-    return {compact, readable, touch, bottom, still, wide:fits(), focused:document.activeElement === field};
+    return {compact, readable, touch, bottom, still, actions, wide:fits(), focused:document.activeElement === field};
   })()`);
-  assert.deepEqual(result, {compact:true, readable:true, touch:true, bottom:true, still:true, wide:true, focused:true});
+  assert.deepEqual(result, {compact:true, readable:true, touch:true, bottom:true, still:true, actions:true, wide:true, focused:true});
 });
 
 test('a shorter Assistant pane keeps suggested actions above the focused composer', async t => {

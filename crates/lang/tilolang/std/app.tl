@@ -1001,32 +1001,39 @@ view reply_banner<T>(to: T, cancel: Action) {
 /// a view that shows the conversation's items says so with `speakers(items)`, and a mention in
 /// it reads as the person it names wherever it lands.
 ///
-/// `stop` names what is working in the conversation, as [`composer_draft`] takes it: while the
-/// field is empty, the button that would send stops that instead.
+/// Keep Stop at the edge while the person drafts the next message. Send appears beside
+/// it when there is text or the app has something else ready, such as a queued file.
 view composer(
     draft: State<RichText>,
     placeholder: Text,
     send: Action,
     speakers: List<Actor> = [],
     stop: Option<Action> = .none,
+    ready: Bool = false,
 ) {
-    let halt: Option<Action> = if draft.is_empty() { stop } else { .none }
+    let writing = ready or not draft.is_empty()
     row(gap: .related, align: .center) {
         rich_input(bind: draft, placeholder: placeholder, speakers: speakers, fill) {
             on submit: send.then(set(draft, RichText("")))
         }
-        if let h = halt {
-            ui.Button(phrase("tilolang-stop"), icon: .square, icon_only: true) {
-                on press: h
-            }
-        } else {
+        if writing or stop == .none {
             ui.Button(
                 "Send",
                 icon: .send,
                 icon_only: true,
-                role: if not draft.is_empty() { .primary } else { .plain },
+                role: if writing { .primary } else { .plain },
             ) {
                 on press: send.then(set(draft, RichText("")))
+            }
+        }
+        if let h = stop {
+            ui.Button(
+                phrase("tilolang-stop"),
+                icon: .square,
+                icon_only: true,
+                role: if writing { .secondary } else { .primary },
+            ) {
+                on press: h
             }
         }
     }
@@ -1073,7 +1080,7 @@ template view composer_draft<D>(
             on submit: send
         }
         if let h = halt {
-            ui.Button(phrase("tilolang-stop"), icon: .square, icon_only: true) {
+            ui.Button(phrase("tilolang-stop"), icon: .square, icon_only: true, role: .primary) {
                 on press: h
             }
         } else {

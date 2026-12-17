@@ -922,6 +922,116 @@ fn separate_chats_keep_their_messages_in_their_own_threads() {
     assert_shows(&mut open, "What can I do for you?");
 }
 
+#[test]
+fn a_thread_accepts_a_queued_file_alone_but_never_an_empty_message() {
+    let ada = workspace(Arc::new(AtomicBool::new(false)));
+    models(&ada, true);
+    agents(&ada, true);
+    let root = Value::resource(&ada.root(ASSISTANT_APP));
+    let thread = ada.call(
+        ASSISTANT_APP,
+        "new_chat",
+        vec![root.clone(), Value::text("Review")],
+    );
+    let ask = || {
+        invoke_as_ada(
+            &ada,
+            ASSISTANT_APP,
+            "ask_in_thread",
+            vec![
+                root.clone(),
+                thread.clone(),
+                Value::Rich(RichValue::from_text("")),
+            ],
+        )
+    };
+    assert!(format!("{:?}", ask()).contains("Type a message first"));
+    let file = Value::file(tilolang_runtime::blob::FileValue::new(
+        "review.pdf",
+        "application/pdf",
+        1200,
+        "ab".repeat(32),
+    ));
+    ada.call(
+        CHAT_APP,
+        "attach_to",
+        vec![
+            Value::resource(&ada.root(CHAT_APP)),
+            thread.clone(),
+            Value::List(vec![file]),
+        ],
+    );
+    assert!(matches!(ask(), Ok(InvokeOutcome::Done(_))));
+    assert!(
+        format!("{:?}", ask()).contains("Type a message first"),
+        "send consumes the queued file"
+    );
+    assert!(matches!(ada.read(&target(&thread), "messages"), Value::List(rows) if rows.len() == 1));
+}
+
+/// A reply may stream text without ever calling a tool. Its Stop button
+/// must remain usable while writing the next question.
+#[test]
+fn drafting_during_a_stream_keeps_one_stop_and_the_next_message() {
+    let answering = Arc::new(AtomicBool::new(false));
+    let ada = workspace(answering.clone());
+    models(&ada, true);
+    agents(&ada, true);
+    let mut open = window(&ada);
+    select(&mut open, "Ask a question");
+    let input = key_of(&open, "ui.RichInput");
+    open.edit(&input, &Value::Rich(RichValue::from_text("Plan tomorrow")))
+        .unwrap();
+    open.poll_patches().unwrap();
+    open.fire(&input, "submit").unwrap();
+    open.poll_patches().unwrap();
+    answer(&ada, &answering, "Tomorrow starts with", "stream");
+    let runtime = ada.host.runtime();
+    let update = |state| {
+        runtime.set_invoked(
+            "stream",
+            Some(&invoked(
+                "stream",
+                state,
+                "agents.agent:assistant#answer",
+                "",
+                &[],
+            )),
+        );
+    };
+    update("running");
+    open.poll_patches().unwrap();
+    let stops = |view: &mut ViewInstance| {
+        drawn_all(view)
+            .iter()
+            .flat_map(nodes)
+            .filter(|button| button.kind == "ui.Button")
+            // The test host returns the shared composer's phrase key.
+            // An inline tool control uses the app's translated label.
+            .filter(|button| {
+                matches!(button.props.get("label"), Some(Value::Text(label))
+                    if matches!(label.as_str(), "tilolang-stop" | "Stop"))
+            })
+            .map(|button| button.key.clone())
+            .collect::<Vec<_>>()
+    };
+    let before = stops(&mut open);
+    assert_eq!(before.len(), 1);
+    let next = "Leave the afternoon free";
+    open.edit(&input, &Value::Rich(RichValue::from_text(next)))
+        .unwrap();
+    open.poll_patches().unwrap();
+    assert_eq!(stops(&mut open), before);
+    let send = button_in(&mut open, "Send");
+    update("cancelled");
+    open.poll_patches().unwrap();
+    assert!(stops(&mut open).is_empty());
+    // Submit the untouched draft with the same button after the stream ends.
+    open.fire(&send, "press").unwrap();
+    open.poll_patches().unwrap();
+    assert_shows(&mut open, next);
+}
+
 /// Finished steps stay inspectable without pushing the live action out of the reply.
 #[test]
 fn rich_turn_trace_shows_plan_progress_action_details_output_and_undo() {

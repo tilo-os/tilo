@@ -132,6 +132,12 @@ impl WebRender for Button {
             "<button type=\"button\" class=\"w-btn {role}{size}{toggled}{icon_only_cls}{light}\"{disabled_attr}"
         );
         ctx.write_key_attr(out);
+        // Style the symbol independently of the translated accessible name.
+        if props.icon_only
+            && let Some(icon) = props.icon
+        {
+            let _ = write!(out, " data-icon=\"{}\"", icon.name());
+        }
         if let Some(weight) = fill_weight(ctx) {
             let _ = write!(out, " style=\"--button-fill:{weight}\" data-fill");
         }

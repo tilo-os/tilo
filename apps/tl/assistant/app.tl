@@ -57,7 +57,6 @@ action ask_in_thread(
     body: RichText,
     reply_to: Option<chat.Message> = .none,
 ) (icon: .send, label: "Ask in chat") {
-    require not body.is_empty() "Type a message first"
     require main_assistant(workspace.agents) != .none "Your assistant isn't set up yet"
     require main_assistant_member() != .none "Your assistant is unavailable"
     require is_own_assistant_thread(invoker.principal(), thread) "That chat doesn't belong to your assistant conversation"
@@ -1563,7 +1562,9 @@ view sub_agent_pane(
     let failed_turn = last_failed_turn(said)
     let cost = recent_cost(said)
     let tokens = recent_tokens(said)
-    let stop: Option<Action> = if let t = turn { .some(host.cancel(t.record)) } else { .none }
+    let stop: Option<Action> = if let t = turn {
+        .some(host.cancel(t.record).then(set(pending_scope, "")))
+    } else { .none }
     let children = all_subs.filter(
         c -> match c.sub {
             .some(cs) => cs.started_by == s.id,
@@ -1685,7 +1686,7 @@ view sub_agent_pane(
                     .none,
                     said,
                     unseen,
-                    if typed.is_empty() { turn } else { .none },
+                    turn,
                     who,
                     scope,
                     place,
@@ -1971,7 +1972,9 @@ view conversation(
     let failed_turn = last_failed_turn(said)
     let cost = recent_cost(said)
     let tokens = recent_tokens(said)
-    let stop: Option<Action> = if let t = turn { .some(host.cancel(t.record)) } else { .none }
+    let stop: Option<Action> = if let t = turn {
+        .some(host.cancel(t.record).then(set(pending_scope, "")))
+    } else { .none }
     ui.Docked {
         foot: {
             if archived_view {
@@ -2087,7 +2090,7 @@ view conversation(
                     thread,
                     said,
                     unseen,
-                    if archived_view or not typed.is_empty() { .none } else { turn },
+                    if archived_view { .none } else { turn },
                     who,
                     scope,
                     place,
@@ -2176,6 +2179,7 @@ view composer_bar(
                 send_action.then(set(pending_timed_out, "")).then(set(pending_scope, place)),
                 speakers: [who],
                 stop: stop,
+                ready: if let d = draft { not d.files.is_empty() } else { false },
             )
             row(gap: .tight, align: .center, wrap: true) {
                 ui.Button(
@@ -2514,7 +2518,11 @@ view turn_trace(
         }
         let has_changes = edited_count > 0 or not made_items.is_empty()
         let meta_line = if not active { turn_meta_caption(t) } else { "" }
-        let show_trace = total > 0
+        // Archived chats have no composer. An older concurrent run needs
+        // its own control too, even when it streams text without a tool.
+        let separate_stop = active and composer_turn?.record != .some(t.record)
+        let show_trace = separate_stop
+            or total > 0
             or t.failure != ""
             or t.output != ""
             or has_changes
@@ -2523,13 +2531,14 @@ view turn_trace(
             or meta_line != ""
         if show_trace {
             stack(gap: .tight) {
-                if active and total > 0 {
+                if separate_stop and total == 0 {
+                    chat.turn_control(t)
+                } else if active and total > 0 {
                     let history = t.calls.filter(
                         c -> if let s = invoked(c) { is_step_done(s) } else { false },
                     )
                     let progress = turn_progress_label(t, history.count(), total)
                     let running = t.calls.any(c -> invoked(c)?.state == .some("running"))
-                    let separate_stop = composer_turn?.record != .some(t.record)
                     if not history.is_empty() {
                         ui.DisclosureRow(progress, dense: true) {
                             trailing: {
@@ -2741,13 +2750,6 @@ view working_hint(
                 chat.pending_status(status_copy)
                 if live_ms >= 2000 {
                     ui.Text(chat.format_duration(live_ms), role: .caption, secondary: true)
-                }
-                spacer()
-                ui.Button("Stop", icon: .square, role: .plain, size: .small) {
-                    on press: host
-                        .cancel(t.record)
-                        .then(set(pending_scope, ""))
-                        .then(set(wait_secs, 0))
                 }
             }
         }

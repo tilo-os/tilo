@@ -336,12 +336,34 @@ html, body {
   box-shadow: none;
 }
 .w-docked-foot .w-row:has(> textarea.w-input) > .w-btn.icon-only {
+  flex: none;
   align-self: flex-end;
   width: 36px;
   height: 36px;
   min-width: 36px;
   padding: 0;
   border-radius: 50%;
+}
+/* Keep the trailing actions distinct from attachment tools before the field. */
+.w-docked-foot textarea.w-rich-input ~ .w-btn.icon-only {
+  &.plain:not(:hover, :active) {
+    color: var(--tilo-text-dim);
+    background: var(--tilo-raised);
+  }
+  & > .tilo-glyph {
+    width: 18px;
+    height: 18px;
+    flex-basis: 18px;
+    stroke-width: 1.8;
+  }
+  &[data-icon="square"] > .tilo-glyph {
+    fill: currentColor;
+    scale: .8;
+  }
+}
+.w-docked-foot textarea.w-rich-input::placeholder {
+  color: var(--tilo-text-dim);
+  opacity: 1;
 }
 .w-docked-foot .w-row:has(> textarea.w-input) > .w-btn:is(.primary, .destructive) {
   background: var(--tilo-text);
@@ -359,12 +381,20 @@ html, body {
 }
 @media (prefers-reduced-motion: no-preference) {
   .w-docked-foot .w-row:has(> textarea.w-input) > .w-btn.icon-only {
-    transition: scale var(--tilo-move, 160ms) var(--tilo-settle, ease),
-                background-color var(--tilo-fade, 120ms) ease, color var(--tilo-fade, 120ms) ease;
+    transition: background-color var(--tilo-fade, 120ms) ease, color var(--tilo-fade, 120ms) ease;
   }
-  .w-docked-foot .w-row:has(> textarea.w-input) > .w-btn.icon-only:active:enabled {
-    scale: .92;
+  /* Animate the glyph while keeping the full button under the pointer. */
+  .w-docked-foot .w-row:has(> textarea.w-input) > .w-btn.icon-only > .tilo-glyph {
+    transition: transform var(--tilo-move, 160ms) var(--tilo-settle, ease);
+  }
+  .w-docked-foot .w-row:has(> textarea.w-input) > .w-btn.icon-only:active:enabled > .tilo-glyph {
+    transform: scale(.82);
     transition-duration: 60ms;
+  }
+  @starting-style {
+    .w-docked-foot textarea.w-rich-input ~ .w-btn.icon-only > .tilo-glyph {
+      transform: translateY(2px) scale(.72);
+    }
   }
 }
 
