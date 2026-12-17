@@ -92,8 +92,9 @@ pub(crate) fn serve(
             }
         });
     }
-    // The shown workspace's policy, which the mount decides the apps the device hosts by.
-    let (told_policy, policy) = watch::channel(None);
+    // The policy of each workspace the session showed, which a mount of it decides the apps
+    // the device hosts by.
+    let (told_policy, policy) = watch::channel(std::collections::BTreeMap::new());
     let policies = tilo_rt::part().spawn(follow_policy(
         workspaces.copies().clone(),
         shown.clone(),
@@ -220,13 +221,15 @@ async fn tree_written(
     }
 }
 
-/// Tell the mounts the policy of the workspace the session shows, with its id, each time
-/// either changes, as long as they listen.
+/// Tell the mounts the policy of each workspace the session showed, by its id, each time one
+/// changes, as long as they listen: a mount keeps the workspace it served first after the
+/// session shows another, and is decided by that one's policy still.
 async fn follow_policy(
     copies: tilo_workspace_service::workspaces::Workspaces,
     mut shown: watch::Receiver<Option<String>>,
-    told: watch::Sender<Option<String>>,
+    told: watch::Sender<std::collections::BTreeMap<String, String>>,
 ) {
+    let mut showed = std::collections::BTreeSet::new();
     let changed = Arc::new(Notify::new());
     let watch = tilo_identity::policy_change::Watch::new({
         let changed = Arc::clone(&changed);
@@ -234,23 +237,28 @@ async fn follow_policy(
     });
     loop {
         let seen = watch.arm();
-        let workspace = shown.borrow_and_update().clone();
-        if let Some(workspace) = workspace
-            && let Some(policy) = copies.policy_of(&workspace).await
-        {
-            match serde_json::to_string(&(&workspace, &policy)) {
+        showed.extend(shown.borrow_and_update().clone());
+        let mut policies = std::collections::BTreeMap::new();
+        for workspace in &showed {
+            // A workspace the device holds no more has no policy to tell: its mount refuses
+            // the apps it hosts once nothing decides them.
+            let Some(policy) = copies.policy_of(workspace).await else {
+                continue;
+            };
+            match serde_json::to_string(&(workspace, &policy)) {
                 Ok(json) => {
-                    told.send_if_modified(|was| {
-                        let new = was.as_deref() != Some(json.as_str());
-                        if new {
-                            *was = Some(json);
-                        }
-                        new
-                    });
+                    policies.insert(workspace.clone(), json);
                 }
-                Err(error) => tracing::warn!(%error, "the shown workspace's policy is not JSON"),
+                Err(error) => tracing::warn!(%error, "a workspace's policy is not JSON"),
             }
         }
+        told.send_if_modified(|was| {
+            let new = *was != policies;
+            if new {
+                *was = policies;
+            }
+            new
+        });
         if told.is_closed() {
             return;
         }

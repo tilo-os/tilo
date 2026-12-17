@@ -51,9 +51,9 @@ pub struct Offers {
     /// The capability list (JSON) the mounts enforce, as the workspaces' member lists and the
     /// shell's grants decide it now; `None` until decided.
     pub access: watch::Receiver<Option<String>>,
-    /// The policy of the workspace this device's session shows, with its id (JSON): what the
-    /// apps the device hosts are decided by on the mount. `None` until one is shown.
-    pub policy: watch::Receiver<Option<String>>,
+    /// The policy of each workspace this device's session showed, with its id (JSON), by that
+    /// id: what the apps the device hosts are decided by on a mount of it.
+    pub policy: watch::Receiver<std::collections::BTreeMap<String, String>>,
     /// The workspace this device's session shows, as its device keeps it: the mount serves this
     /// one's files. `None` until a session shows one.
     pub shown: watch::Receiver<Option<String>>,
@@ -519,7 +519,7 @@ impl Connection {
         mut wakes: mpsc::UnboundedReceiver<tilo_fs::tree_sync::Wake>,
         (mut access, mut policy): (
             watch::Receiver<Option<String>>,
-            watch::Receiver<Option<String>>,
+            watch::Receiver<std::collections::BTreeMap<String, String>>,
         ),
     ) -> Result<Ended, String> {
         let mut look = tokio::time::interval(PEER_EVERY);
@@ -549,7 +549,12 @@ impl Connection {
                         policed = false;
                         continue;
                     }
-                    let now = policy.borrow_and_update().clone();
+                    // This connection's own workspace's, whichever the session shows now.
+                    let now = policy
+                        .borrow_and_update()
+                        .iter()
+                        .find(|(id, _)| WorkspaceId::parse(id) == Some(self.workspace))
+                        .map(|(_, policy)| policy.clone());
                     if let Some(now) = now
                         && self.tell.send(Told::Policy(now)).is_err()
                     {
