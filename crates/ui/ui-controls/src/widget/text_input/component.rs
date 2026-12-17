@@ -26,6 +26,8 @@ pub struct TextInputProps {
     pub read_only: bool,
     /// What to type, shown while it is empty.
     pub placeholder: Option<String>,
+    /// A hint beside a single-line placeholder when it fits. Hidden while typing.
+    pub placeholder_icon: Option<Icon>,
     /// What a reader hears the field is, where its hint is not its name: a window's search says
     /// what it searches in the hint, and is `Search` to a reader, an agent and a walk.
     pub name: Option<String>,
@@ -138,6 +140,7 @@ impl Default for TextInputProps {
             text: None,
             read_only: false,
             placeholder: None,
+            placeholder_icon: None,
             name: None,
             lines: None,
             title: false,
@@ -220,6 +223,7 @@ impl Described for TextInput {
             text,
             read_only,
             placeholder,
+            placeholder_icon,
             name: named,
             lines,
             title,
@@ -274,6 +278,7 @@ impl Described for TextInput {
             .with_change(change)
             .disabled(!enabled)
             .with_read_only(read_only);
+        input.placeholder_icon = placeholder_icon;
         input.set_edits(written_at(&value));
         if let Some(text) = text {
             input = input
@@ -340,6 +345,7 @@ impl Described for TextInput {
             text,
             read_only,
             placeholder,
+            placeholder_icon,
             name: named,
             lines,
             title,
@@ -395,6 +401,7 @@ impl Described for TextInput {
         };
         self.set_found_accessible_name(name);
         self.set_placeholder(&placeholder);
+        self.placeholder_icon = placeholder_icon;
         self.set_disabled(!enabled);
         if autofocus {
             self.focus_wanted = true;

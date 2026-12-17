@@ -204,7 +204,7 @@ template view add_entry(placeholder: Text, create: Action) {
                 }
             }
         }
-        ui.TextInput(bind: typed, placeholder: placeholder, entry: true) {
+        ui.TextInput(bind: typed, placeholder: placeholder, placeholder_icon: .plus, entry: true) {
             on submit: create.then(set(typed, ""))
             // Escape leaves none: the field clears, the state it stands in too, so the next
             // words are the whole of the item they make, and the keyboard leaves the field so

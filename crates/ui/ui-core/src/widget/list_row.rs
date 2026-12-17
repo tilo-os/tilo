@@ -1295,6 +1295,7 @@ pub struct ListRow {
     check_pose: Option<tilo_ui_controls::widget::checkbox::CheckPose>,
     hand_on: tilo_ui_base::motion::HandOn<KeptRow>,
     card: bool,
+    card_lift: Option<Box<super::card::CardLift>>,
     measured_title_lines: u8,
     dense: bool,
     /// Stands as a row of an outline ([`Self::outline`]).
@@ -1421,6 +1422,7 @@ impl ListRow {
             check_pose: None,
             hand_on: tilo_ui_base::motion::HandOn::default(),
             card: false,
+            card_lift: None,
             measured_title_lines: 1,
             dense: false,
             outline: false,
@@ -3298,6 +3300,7 @@ impl Widget for ListRow {
         )]
         let (scene, transform, text_renderer, theme, mut env) = ctx.parts();
         if env.should_cull(self.outer()) {
+            self.card_lift = None;
             return;
         }
         self.follow_portraits();
@@ -3322,13 +3325,28 @@ impl Widget for ListRow {
             );
             self.check_pose = Some(self.check.pose(now));
         }
+        // Only allocate motion for a card the pointer actually visits.
+        let mut lift = self.card_lift.take();
         self.title_elided = self.with_face(|face| {
-            face.paint(
+            let state = face.interaction;
+            let fill = if face.card && (state.hovered || state.pressed || lift.is_some()) {
+                let motion = lift.get_or_insert_with(Default::default);
+                let fill = motion.fill(theme, state, true, self.feel.over(theme.motion()));
+                if !motion.pending && !state.pressed && !state.hovered {
+                    lift = None;
+                }
+                Some(fill)
+            } else {
+                None
+            };
+            face.paint_with_fill(
                 &mut PaintCtx::new(scene, transform, text_renderer, theme),
                 band,
+                fill,
             );
             face.title_elided(band, text_renderer, theme)
         });
+        self.card_lift = lift;
         tilo_ui_base::widget::draw_over(
             self,
             &mut tilo_ui_base::draw::DrawCtx::new(
@@ -3625,6 +3643,7 @@ impl Widget for ListRow {
         // where the check comes to rest is past its motion, and still paints the last pose.
         let now = tilo_ui_base::motion::frame_now();
         self.dirty
+            || self.card_lift.as_ref().is_some_and(|lift| lift.pending)
             || self.check.is_moving(now)
             || self
                 .check_pose
@@ -3643,9 +3662,10 @@ impl Widget for ListRow {
                 .is_some_and(|line| line.under && line.text.needs_redraw())
     }
 
-    /// Frames only while its leading checkbox is on its way.
+    /// Animate the surface and the leading checkbox independently.
     fn needs_animation_frame(&self) -> bool {
-        self.check.is_moving(tilo_ui_base::motion::frame_now())
+        self.card_lift.as_ref().is_some_and(|lift| lift.pending)
+            || self.check.is_moving(tilo_ui_base::motion::frame_now())
             || tilo_ui_base::widget::defaults::needs_animation_frame(&|visit| {
                 self.for_each_child(visit)
             })

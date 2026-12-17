@@ -362,3 +362,19 @@ fn where_cards_take_no_drops_the_list_reports_the_place_among_its_other_cards() 
         ]
     );
 }
+
+#[test]
+fn column_tools_answer_independently_of_the_cards() {
+    let queue = Intents::default();
+    let mut board = props(&queue);
+    let clicked = Rc::new(Cell::new(false));
+    let seen = Rc::clone(&clicked);
+    board.lists[0].title = Some("A long list of ideas to revisit after the release".into());
+    board.lists[0].tools = Some(Box::new(
+        Button::new("options", "Options").on_click(move || seen.set(true)),
+    ));
+    let mut host = laid_out(board);
+    host.click_named("options").unwrap();
+    assert!(clicked.get());
+    assert!(queue.take().is_empty());
+}

@@ -46,6 +46,9 @@ pub struct BoardListProps {
     /// The cards, in order.
     #[component(part(default))]
     pub cards: Vec<BoardCardProps>,
+    /// Controls kept beside the title while the cards scroll.
+    #[component(part)]
+    pub tools: Option<Element>,
     /// What stands at the list's foot, under its cards: the entry that adds to the list.
     #[component(part)]
     pub foot: Option<Element>,
@@ -278,7 +281,9 @@ fn lists_of(lists: Vec<BoardListProps>) -> Lists {
     // keeps a heading's height while a list beside it has one, so the lists' cards line up.
     // On a board no list heads, no list keeps it, and the cards start where a list's first
     // row stands.
-    let headed = lists.iter().any(|list| list.title.is_some());
+    let headed = lists
+        .iter()
+        .any(|list| list.title.is_some() || list.tools.is_some());
     let mut built = Lists {
         columns: Vec::with_capacity(lists.len()),
         items: HashMap::new(),
@@ -293,15 +298,19 @@ fn lists_of(lists: Vec<BoardListProps>) -> Lists {
             count,
             action,
             cards,
+            tools,
             foot,
             act,
             drop,
         } = list;
-        let named = title.is_some();
-        let heading = (named || headed).then(|| {
+        let heading = headed.then(|| {
             let heading = SectionHeader::group(title.unwrap_or_default());
-            match count {
+            let heading = match count {
                 Some(count) => heading.count(usize::try_from(count).unwrap_or(0)),
+                None => heading,
+            };
+            match tools {
+                Some(tools) => heading.trailing(tools),
                 None => heading,
             }
             .into_element()

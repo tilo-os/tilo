@@ -473,3 +473,31 @@ fn card_hover_settles_without_moving_the_target() {
         assert_eq!(rect(find(&driver.inspection().root, "open")), start);
     }
 }
+
+#[test]
+fn row_card_hover_enters_and_leaves_without_moving_content() {
+    for reduced in [false, true] {
+        let row = ListRow::new("open", "Release notes")
+            .card()
+            .on_activate(|| {});
+        let mut driver = Driver::new_with_theme(
+            tilo_ui_app::State::new(),
+            Box::new(Column::new().with_no_padding().push(Box::new(row))),
+            (400, 300),
+            Theme::dark().with_reduce_motion(reduced),
+        );
+        let start = rect(find(&driver.inspection().root, "open"));
+        for point in [start.center(), Point::new(200.0, 295.0)] {
+            driver.hover_at(point.x, point.y);
+            driver.relayout();
+            assert_eq!(
+                driver.with_widget_mut(|row: &mut ListRow| Widget::needs_animation_frame(row)),
+                Some(!reduced)
+            );
+            assert!(driver.wait_until(Duration::from_secs(3), |driver| {
+                driver.next_frame().is_none()
+            }));
+            assert_eq!(rect(find(&driver.inspection().root, "open")), start);
+        }
+    }
+}

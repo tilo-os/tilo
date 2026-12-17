@@ -348,6 +348,15 @@ impl WebRender for TextInput {
             }
             let _ = write!(out, ">{}</textarea>", escape(&val));
         } else {
+            let hint = props
+                .placeholder_icon
+                .filter(|_| props.placeholder.as_deref().is_some_and(|s| !s.is_empty()));
+            if hint.is_some() && props.entry {
+                cls.push_str(" entry");
+            }
+            if hint.is_some() {
+                out.push_str("<div class=\"w-input-hint\">");
+            }
             let input_type = if props.secret { "password" } else { "text" };
             let _ = write!(out, "<input type=\"{input_type}\" class=\"{cls}\"");
             ctx.write_key_attr(out);
@@ -372,6 +381,10 @@ impl WebRender for TextInput {
                 out.push_str(" autofocus");
             }
             out.push('>');
+            if let Some(icon) = hint {
+                out.push_str(&ctx.icon_svg(icon));
+                out.push_str("</div>");
+            }
         }
         if let Some(msg) = props.message.as_deref() {
             let tone = match props.message_tone {

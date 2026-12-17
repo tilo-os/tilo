@@ -468,6 +468,7 @@ pub struct TextInput {
     /// ([`crate::widget::Labelled`]) names it instead.
     accessible_name_found: bool,
     placeholder: String,
+    placeholder_icon: Option<Icon>,
     /// A sentence under the field: what is wrong with it, or a hint. It stands on the field's
     /// own text inset, and the line it takes is reserved, so showing it never moves the field:
     /// `Some("")` keeps the room and says nothing.
@@ -839,6 +840,7 @@ impl TextInput {
             accessible_name: String::new(),
             accessible_name_found: false,
             placeholder: String::new(),
+            placeholder_icon: None,
             message: None,
             message_tone: MessageTone::Neutral,
             message_icon: None,
@@ -4408,6 +4410,33 @@ impl TextInput {
         if self.multiline && (self.plain || self.rect.height() > self.band() + 0.5) {
             tr.draw_style(scene, &placeholder, ink, origin, Some(limit), &style);
             return;
+        }
+        // Never trade a word for a decorative glyph. Keep the editing origin
+        // unchanged so the caret and the first keystroke always line up.
+        let mut origin = origin;
+        let mut limit = limit;
+        if let Some(icon) = self.placeholder_icon
+            && !self.multiline
+            && !self.is_focused
+            && !placeholder.is_empty()
+        {
+            let edge = theme.tokens.metrics.icon_sm;
+            let inset = edge + theme.tokens.spacing.rhythm.related;
+            let (width, height) = tr.measure_style(&placeholder, None, &style);
+            if width + inset <= limit {
+                let side = f64::from(edge);
+                let center = Point::new(side / 2.0, f64::from(height) / 2.0);
+                tilo_ui_base::icons::draw_icon(
+                    scene,
+                    origin,
+                    Rect::from_center_size(center, (side, side)),
+                    icon,
+                    ink,
+                    tilo_ui_base::icons::LUCIDE_DEFAULT_STROKE_PX,
+                );
+                origin = origin.pre_translate((f64::from(inset), 0.0).into());
+                limit -= inset;
+            }
         }
         let shown = tr.elide_to_width_style(&placeholder, limit, &style);
         let (width, _) = tr.measure_style(&shown, None, &style);

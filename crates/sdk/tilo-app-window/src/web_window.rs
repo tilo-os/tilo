@@ -1115,12 +1115,22 @@ impl WebWindow {
                 {
                     let _ = write!(out, "<span class=\"w-badge tone-neutral\">{cnt}</span>");
                 }
+                let part = |child: &Node, name: &str| {
+                    matches!(child.kind.as_str(), "part" | "slot")
+                        && child.props.get("name").and_then(wire_text) == Some(name)
+                };
+                for tools in node.children.iter().filter(|child| part(child, "tools")) {
+                    for tool in &tools.children {
+                        self.render_node(level, tool, out);
+                    }
+                }
                 out.push_str("</header><div class=\"w-board-col-body\">");
                 let mut foot_nodes = Vec::new();
                 for child in &node.children {
-                    if matches!(child.kind.as_str(), "part" | "slot")
-                        && child.props.get("name").and_then(wire_text) == Some("foot")
-                    {
+                    if part(child, "tools") {
+                        continue;
+                    }
+                    if part(child, "foot") {
                         foot_nodes.extend(child.children.iter());
                         continue;
                     }

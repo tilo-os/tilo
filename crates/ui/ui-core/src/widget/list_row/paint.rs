@@ -92,6 +92,10 @@ pub(crate) fn paint_code_badge(
 
 impl ListRowFace<'_> {
     pub fn paint(&self, ctx: &mut PaintCtx<'_>, rect: Rect) {
+        self.paint_with_fill(ctx, rect, None);
+    }
+
+    pub(super) fn paint_with_fill(&self, ctx: &mut PaintCtx<'_>, rect: Rect, fill: Option<Color>) {
         if rect.width() <= 0.0 || rect.height() <= 0.0 {
             return;
         }
@@ -106,7 +110,7 @@ impl ListRowFace<'_> {
                 &frame,
             );
         }
-        self.paint_enabled(ctx, rect, frame);
+        self.paint_enabled(ctx, rect, frame, fill);
         if disabled {
             ctx.scene.pop_layer();
         }
@@ -116,7 +120,7 @@ impl ListRowFace<'_> {
         clippy::too_many_lines,
         reason = "one pass over the row's columns in paint order keeps their geometry in one place"
     )]
-    fn paint_enabled(&self, ctx: &mut PaintCtx<'_>, rect: Rect, frame: Rect) {
+    fn paint_enabled(&self, ctx: &mut PaintCtx<'_>, rect: Rect, frame: Rect, fill: Option<Color>) {
         let theme = ctx.theme;
         let m = self.metrics(theme);
         let colors = &theme.tokens.colors;
@@ -139,7 +143,9 @@ impl ListRowFace<'_> {
         }
 
         let (ground, under) = if self.card {
-            let under = crate::widget::card::surface_fill(theme, self.interaction, true);
+            let under = fill.unwrap_or_else(|| {
+                crate::widget::card::surface_fill(theme, self.interaction, true)
+            });
             crate::widget::card::paint_surface(
                 ctx,
                 frame_row,

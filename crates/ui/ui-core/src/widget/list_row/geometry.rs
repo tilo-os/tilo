@@ -40,6 +40,10 @@ impl ListRowFace<'_> {
     pub(super) fn title_style(&self, m: &RowMetrics) -> TextStyle {
         let style = if self.emphasized {
             m.title_strong.clone()
+        } else if self.card {
+            m.title
+                .clone()
+                .with_weight(tilo_ui_base::text_render::TextWeight::Medium)
         } else {
             m.title.clone()
         };

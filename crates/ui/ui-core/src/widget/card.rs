@@ -115,6 +115,40 @@ fn lifted(theme: &Theme, level: f64) -> Color {
     }
 }
 
+/// Retained cards and rows presented as cards share the same surface motion.
+#[derive(Default)]
+pub(super) struct CardLift {
+    level: Thumb,
+    pub(super) pending: bool,
+}
+
+impl CardLift {
+    pub(super) fn fill(
+        &mut self,
+        theme: &Theme,
+        state: Interaction,
+        pressable: bool,
+        motion: tilo_ui_base::tokens::EffectiveMotion,
+    ) -> Color {
+        // A press answers immediately. Ease into hover and back from
+        // release in paint so the contents and hit target never move.
+        let target = surface_lift(state, pressable);
+        let now = frame_now();
+        if state.pressed
+            || state.disabled
+            || theme.colors_are_forced()
+            || theme.tokens.colors.palette.high_contrast
+            || motion.reduced()
+        {
+            self.level.snap(target);
+        } else if (self.level.target() - target).abs() > f64::EPSILON {
+            self.level.go(target, motion, MotionSource::Pointer, now);
+        }
+        self.pending = self.level.is_moving(now);
+        lifted(theme, self.level.get(now))
+    }
+}
+
 pub(crate) fn surface_fill(theme: &Theme, interaction: Interaction, pressable: bool) -> Color {
     lifted(theme, surface_lift(interaction, pressable))
 }
@@ -475,8 +509,7 @@ pub struct Card {
     has_footer: bool,
     stripe: Option<Tone>,
     activation: Activation,
-    lift: Thumb,
-    lift_pending: bool,
+    lift: CardLift,
     /// What the pointer coming over the card does (`hover`): a view of what is under it, reported
     /// once each time it arrives.
     hover: tilo_ui_base::component::Event,
@@ -502,8 +535,7 @@ impl Card {
             has_footer: false,
             stripe: None,
             activation: Activation::new("card"),
-            lift: Thumb::default(),
-            lift_pending: false,
+            lift: CardLift::default(),
             hover: tilo_ui_base::component::Event::None,
             hovering: false,
             middle: tilo_ui_base::component::Event::None,
@@ -830,32 +862,19 @@ impl Widget for Card {
         )]
         let (scene, transform, text, theme, mut env) = ctx.parts();
         if env.should_cull(self.parts.rect) {
-            self.lift_pending = false;
+            self.lift.pending = false;
             return;
         }
-        // A press answers immediately. Ease into hover and back from
-        // release in paint so the contents and hit target never move.
         let state = self.activation.state;
-        let target = surface_lift(state, self.activation.is_bound());
-        let now = frame_now();
-        if state.pressed
-            || state.disabled
-            || theme.colors_are_forced()
-            || theme.tokens.colors.palette.high_contrast
-            || theme.motion().reduced()
-        {
-            self.lift.snap(target);
-        } else if (self.lift.target() - target).abs() > f64::EPSILON {
-            self.lift
-                .go(target, theme.motion(), MotionSource::Pointer, now);
-        }
-        self.lift_pending = self.lift.is_moving(now);
+        let fill = self
+            .lift
+            .fill(theme, state, self.activation.is_bound(), theme.motion());
         paint_surface(
             &mut PaintCtx::new(scene, transform, text, theme),
             self.parts.rect,
             self.stripe,
             state,
-            lifted(theme, self.lift.get(now)),
+            fill,
             self.selected,
         );
         let inner = CardFace::content_theme(theme);
@@ -955,7 +974,7 @@ impl Widget for Card {
     }
 
     fn needs_animation_frame(&self) -> bool {
-        self.lift_pending
+        self.lift.pending
             || tilo_ui_base::widget::defaults::needs_animation_frame(&|visit| {
                 self.for_each_child(visit)
             })
@@ -963,7 +982,7 @@ impl Widget for Card {
 
     fn needs_redraw(&self) -> bool {
         self.dirty
-            || self.lift_pending
+            || self.lift.pending
             || self
                 .parts
                 .children

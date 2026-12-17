@@ -21,6 +21,22 @@ impl TextInput {
             focused: self.is_focused,
             disabled: self.effectively_disabled(),
         });
+        // A list's empty add action sits directly on the list. Once engaged,
+        // it wears the regular field edge without changing its hit area.
+        if self.entry
+            && self.placeholder_icon.is_some()
+            && self.shows_placeholder()
+            && !self.multiline
+            && !self.invalid
+            && !self.read_only
+            && !shown.disabled
+            && !shown.focused
+            && !shown.hovered
+            && !theme.colors_are_forced()
+            && !theme.tokens.colors.palette.high_contrast
+        {
+            return;
+        }
         paint_field_chrome(
             scene,
             transform,
