@@ -4530,7 +4530,7 @@ view page_body(
         and origin_of(submitted) != ""
         and not submitted.contains("@") {
         ui.Text(
-            "Embedded page · The address stays at the starting page. Use your browser’s Back and Forward buttons for links.",
+            "Embedded page. The address stays at the starting page. Use your browser’s Back and Forward buttons for links.",
             role: .caption,
             secondary: true,
         )
