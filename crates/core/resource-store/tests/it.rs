@@ -7566,3 +7566,179 @@ fn the_apps_read_after_each_install_are_what_one_read_at_the_end_finds() {
         "every release notes ran"
     );
 }
+
+/// Each change of an app's record is judged by the device that signed it, against the record
+/// before and after it, whether the change came in from another holder or is drafted here: only
+/// the device that built a development build writes its record, nobody takes its mark away, a
+/// package file another key signed does not go under an installed app's id, and an undo that
+/// would bring another device's build back is refused as its install is. An ordinary update by
+/// the app's own key, and the builder's own undo, are taken.
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one app record's changes by its builder and by another device are one story"
+)]
+fn an_apps_record_is_judged_by_the_device_that_signed_each_change() {
+    use collab_types::store::Resource;
+    use collab_types::store::wire::Command;
+    use tilo_resource_store::{Proposal, Received, Stamp, Store, apps, wire};
+    const NOTES: &str = "so.tilo.notes";
+    const NONE: [String; 0] = [];
+    let hex = |key: &[u8]| {
+        key.iter().fold(String::new(), |mut out, byte| {
+            use std::fmt::Write as _;
+            let _ = write!(out, "{byte:02x}");
+            out
+        })
+    };
+    let (builder, other) = ([7_u8; 32], [8_u8; 32]);
+    let dev_id = format!("{NOTES}.dev.{}", hex(&builder[..8]));
+    let record = |app: &str, publisher: &str, file: &str, dev: bool| {
+        let text = |value: &str| Cell::One(Value::Text(value.to_owned()));
+        Resource {
+            readers: "*".to_owned(),
+            parent: None,
+            order: None,
+            fields: BTreeMap::from([
+                (apps::ID.to_owned(), text(app)),
+                (apps::VERSION.to_owned(), text("1.0.0")),
+                (apps::INSTALLED_BY.to_owned(), text("ada")),
+                (apps::PUBLISHER.to_owned(), text(publisher)),
+                (apps::FILE.to_owned(), text(file)),
+                (apps::DEV.to_owned(), Cell::One(Value::Bool(dev))),
+            ]),
+            read: None,
+        }
+    };
+    let stamp = |verb: &str, invocation: &str| Stamp {
+        verb: verb.to_owned(),
+        invocation: invocation.to_owned(),
+        ..Stamp::default()
+    };
+    let put = |resource: Resource, invocation: &str| Command::Put {
+        kind: apps::KIND.to_owned(),
+        id: apps::id_of(&apps::text(&resource.fields, apps::ID)),
+        resource,
+        stamp: stamp(apps::INSTALL, invocation),
+    };
+    // A change drafted against what `holder` holds, received from the device `author`: why it
+    // refused it, if it did.
+    let offer = |holder: &mut Store, command: Command, author: [u8; 32]| -> Vec<String> {
+        let written = wire::draft(holder, command).expect("the change drafts");
+        written
+            .into_iter()
+            .flat_map(|write| {
+                let received = Received {
+                    change: write.change,
+                    author,
+                    claimed: None,
+                };
+                holder
+                    .receive(
+                        &write.doc,
+                        &write.readers,
+                        vec![received],
+                        &|_: &Proposal<'_>| true,
+                    )
+                    .expect("the store takes the change in or refuses it")
+            })
+            .map(|(_, refusal)| refusal.to_string())
+            .collect()
+    };
+    let held = |holder: &Store, app: &str| {
+        holder
+            .get(apps::KIND, &apps::id_of(app), &|_| true)
+            .map(|held| held.fields.clone())
+    };
+    let mut holder = Store::new(WORKSPACE);
+    holder.declare(apps::schema()).unwrap();
+    let (key_a, key_c) = ("aa".repeat(32), "cc".repeat(32));
+    let build = record(&dev_id, &hex(&builder), "f0", true);
+    assert_eq!(offer(&mut holder, put(build.clone(), "i1"), builder), NONE);
+    assert_eq!(
+        offer(
+            &mut holder,
+            put(record(NOTES, &key_a, "f1", false), "i2"),
+            other
+        ),
+        NONE
+    );
+    let refused_build = format!(
+        "only the device {} that built the development build {dev_id} writes its record",
+        hex(&builder)
+    );
+    // Another device writes the build's record: refused, pinned or not.
+    let mut pinned = build;
+    pinned
+        .fields
+        .insert(apps::PINNED.to_owned(), Cell::One(Value::Bool(true)));
+    assert_eq!(
+        offer(&mut holder, put(pinned.clone(), "i3"), other),
+        std::slice::from_ref(&refused_build)
+    );
+    // Nobody clears its mark, its own device neither.
+    let cleared = record(&dev_id, &hex(&builder), "f0", false);
+    for (author, invocation) in [(other, "i4"), (builder, "i4b")] {
+        assert_eq!(
+            offer(&mut holder, put(cleared.clone(), invocation), author),
+            std::slice::from_ref(&refused_build)
+        );
+    }
+    // A build marked as one under an installed app's id, by a device that built nothing there.
+    assert_eq!(
+        offer(
+            &mut holder,
+            put(record(NOTES, &key_c, "f2", true), "i5"),
+            other
+        ),
+        [format!(
+            "only the device {key_c} that built the development build {NOTES} writes its record"
+        )]
+    );
+    // Another key's file under Notes' id, with no mark at all.
+    assert_eq!(
+        offer(
+            &mut holder,
+            put(record(NOTES, &key_c, "f2", false), "i6"),
+            other
+        ),
+        [format!(
+            "a package file {key_c} signed, under an app {key_a} signed"
+        )]
+    );
+    let notes = held(&holder, NOTES).expect("Notes is installed");
+    assert_eq!(apps::text(&notes, apps::PUBLISHER), key_a);
+    assert_eq!(apps::text(&notes, apps::FILE), "f1");
+    let kept = held(&holder, &dev_id).expect("the build is installed");
+    assert!(apps::flag(&kept, apps::DEV) && !apps::flag(&kept, apps::PINNED));
+    // An update of Notes by its own key, and its builder pinning the build, are taken.
+    assert_eq!(
+        offer(
+            &mut holder,
+            put(record(NOTES, &key_a, "f3", false), "i7"),
+            other
+        ),
+        NONE
+    );
+    assert_eq!(offer(&mut holder, put(pinned, "i8"), builder), NONE);
+
+    // Another device uninstalls the build; its undo would bring another device's build back.
+    let uninstall = Command::Remove {
+        kind: apps::KIND.to_owned(),
+        id: apps::id_of(&dev_id),
+        stamp: stamp(apps::UNINSTALL, "u1"),
+    };
+    assert_eq!(offer(&mut holder, uninstall, other), NONE);
+    assert_eq!(held(&holder, &dev_id), None);
+    let undo = |invocation: &str| Command::Undo {
+        invocation: "u1".to_owned(),
+        stamp: Stamp {
+            undoes: Some("u1".to_owned()),
+            ..stamp(apps::INSTALL, invocation)
+        },
+    };
+    assert_eq!(offer(&mut holder, undo("u2"), other), [refused_build]);
+    assert_eq!(held(&holder, &dev_id), None);
+    assert_eq!(offer(&mut holder, undo("u3"), builder), NONE);
+    assert!(held(&holder, &dev_id).is_some_and(|fields| apps::flag(&fields, apps::DEV)));
+}

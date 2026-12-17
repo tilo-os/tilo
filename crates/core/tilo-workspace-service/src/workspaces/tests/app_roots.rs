@@ -69,7 +69,6 @@ async fn install(
         "version": version,
         "package": "00".repeat(32),
         "publisher": "00".repeat(32),
-        "dev": true,
     });
     if let Some(surface) = surface {
         release["surface"] = blake3::hash(surface).to_hex().to_string().into();

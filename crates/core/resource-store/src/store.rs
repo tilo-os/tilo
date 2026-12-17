@@ -4094,6 +4094,7 @@ impl Store {
             }
         }
         self.judge_readers(doc_id, readers, &touched, &received.change)?;
+        self.judge_apps(doc_id, &touched, received)?;
         let taken_back = self.taken_back(doc_id, stamp.as_ref());
         admit.admit(&Proposal {
             doc: doc_id,
@@ -4116,6 +4117,38 @@ impl Store {
     ) -> Result<(), Refusal> {
         let schemas: Vec<&Schema> = std::iter::once(&*self.schema).chain(schema).collect();
         crate::admit::owned_by_its_app(&schemas, touched, stamp).map_err(Refusal::Undeclared)
+    }
+
+    /// Refuses a change of an app's record its author's device may not make: each record it
+    /// touches, as the document holds it before the change and after it ([`crate::apps::judge`]).
+    fn judge_apps(
+        &self,
+        doc_id: &str,
+        touched: &collab_types::touch::Touched,
+        received: &Received,
+    ) -> Result<(), Refusal> {
+        let ids: Vec<&String> = touched
+            .resources
+            .iter()
+            .filter(|(_, touch)| touch.kind.as_deref() == Some(crate::apps::KIND))
+            .map(|(id, _)| id)
+            .collect();
+        if ids.is_empty() {
+            return Ok(());
+        }
+        let doc = self.docs.get(doc_id).ok_or(Refusal::Unplaced)?;
+        let mut after = doc.fork();
+        after
+            .apply_changes([received.change.clone()])
+            .map_err(|_| Refusal::Unplaced)?;
+        let fields = |doc: &Automerge, id: &str| read(doc, id).map(|(_, held)| held.fields);
+        ids.into_iter().try_for_each(|id| {
+            crate::apps::judge(
+                fields(doc, id).as_ref(),
+                fields(&after, id).as_ref(),
+                &received.author,
+            )
+        })
     }
 
     pub(crate) fn apply_writes(&mut self, writes: &[Written]) -> Result<(), StoreError> {

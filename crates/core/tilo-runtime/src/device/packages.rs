@@ -2086,7 +2086,9 @@ mod tests {
     )]
     fn a_development_build_installed_before_the_workspace_is_served_reaches_it() {
         let directory = tempfile::tempdir().unwrap();
-        let key = SigningKey::from_bytes(&[5; 32]);
+        // The key of the device `test_hosting` serves the workspace on: a device installs only
+        // the development builds it signed itself.
+        let key = SigningKey::from_bytes(&[93; 32]);
         let cache = PackageCache::new(
             &key,
             true,

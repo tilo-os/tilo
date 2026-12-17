@@ -293,7 +293,7 @@ async fn typed_text(workspaces: &Workspaces, workspace: &str, id: &str) -> Optio
 
 /// Ada's home device, which made her workspace and wrote a note of her own there, and the
 /// workspace.
-async fn home(dir: &std::path::Path, keys: Arc<TestGroupKeys>) -> (TestHost, String) {
+pub(crate) async fn home(dir: &std::path::Path, keys: Arc<TestGroupKeys>) -> (TestHost, String) {
     let (key, cert) = hosting_device();
     let home = test_host_holding(dir, &key, &cert, keys).await;
     let created = home
@@ -311,7 +311,7 @@ async fn home(dir: &std::path::Path, keys: Arc<TestGroupKeys>) -> (TestHost, Str
 
 /// Ada's desk, another device of hers, holding `workspace` as a copy `home` serves, once that
 /// copy runs the app.
-async fn desk_joins(
+pub(crate) async fn desk_joins(
     dir: &std::path::Path,
     home: &TestHost,
     workspace: &str,
@@ -2384,6 +2384,111 @@ async fn a_joined_copy_answers_a_read_while_its_workspace_keeps_moving() {
     stop.send_replace(true);
     writing.await.expect("the writes end");
     replaying.await.expect("the replays end");
+    desk.shutdown().await;
+    home.shutdown().await;
+}
+
+/// A member device's own copy writes the workspace's installed-apps records straight into its
+/// store, as a device that skips the `install-app` action would: Notes swapped for another key's
+/// package with no `dev`, and the home device's development build with its mark cleared, in one
+/// write. The store's rule on an app's record before and after the change refuses it, so neither
+/// reaches the home device, which every member follows.
+#[tokio::test]
+async fn a_synced_apps_record_cannot_swap_a_key_or_clear_a_development_build() {
+    use tilo_peer_state::InstalledApp;
+    const NOTES: &str = "so.tilo.notes";
+    let (home_dir, desk_dir) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let home_keys = Arc::new(TestGroupKeys::of_reader_sets());
+    let (home, workspace) = home(home_dir.path(), Arc::clone(&home_keys)).await;
+    let original = |publisher: &str, app: &str, dev: bool| InstalledApp {
+        release: tilo_peer_state::workspace_membership::AppRelease {
+            app: app.into(),
+            version: "1.0.0".into(),
+            package: "11".repeat(32),
+            publisher: publisher.into(),
+            file: Some("22".repeat(32)),
+            dev,
+            ..Default::default()
+        },
+        installed_by: hex::encode(home.workspaces().signing_device().cert.user_public_key),
+        installed_at_ns: tilo_clock::unix_now_ns(),
+    };
+    let real = "aa".repeat(32);
+    let home_device = home.workspaces().signing_device().cert.device_public_key;
+    let dev_device = hex::encode(home_device);
+    let dev_id = tilo_app_package::dev_app_id(NOTES, &home_device);
+    home.workspaces()
+        .write_app_records(
+            &workspace,
+            vec![
+                (NOTES.to_owned(), Some(original(&real, NOTES, false))),
+                (dev_id.clone(), Some(original(&dev_device, &dev_id, true))),
+            ],
+            false,
+        )
+        .await
+        .expect("the home device records Notes and a development build");
+    let desk_keys = Arc::new(TestGroupKeys::of_reader_sets());
+    desk_keys.hand_every_member_of(&home_keys, &workspace);
+    let desk = desk_joins(desk_dir.path(), &home, &workspace, desk_keys).await;
+    tilo_test_env::within("the desk reads the apps", async {
+        while !desk
+            .workspaces()
+            .app_versions(&workspace)
+            .await
+            .unwrap_or_default()
+            .iter()
+            .any(|installed| installed.release.app == dev_id)
+        {
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+    })
+    .await;
+    let mallory = "cc".repeat(32);
+    let mut swapped = original(&mallory, NOTES, false);
+    swapped.release.package = "33".repeat(32);
+    swapped.release.file = Some("44".repeat(32));
+    let cleared = original(&dev_device, &dev_id, false);
+    let written = desk
+        .workspaces()
+        .write_app_records(
+            &workspace,
+            vec![
+                (NOTES.to_owned(), Some(swapped)),
+                (dev_id.clone(), Some(cleared)),
+            ],
+            false,
+        )
+        .await;
+    // Give the host time to take the synced record in, then read what every member follows.
+    let mut taken = None;
+    for _ in 0..150 {
+        let versions = home
+            .workspaces()
+            .app_versions(&workspace)
+            .await
+            .unwrap_or_default();
+        let notes = versions.iter().find(|i| i.release.app == NOTES).cloned();
+        let dev = versions.iter().find(|i| i.release.app == dev_id).cloned();
+        if notes
+            .as_ref()
+            .is_some_and(|n| n.release.publisher == mallory)
+            || dev.as_ref().is_some_and(|d| !d.release.dev)
+        {
+            taken = Some((notes, dev));
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    assert!(
+        taken.is_none(),
+        "the home device took in a member's synced apps record that swaps a key or clears a \
+         development build: {taken:#?}"
+    );
+    assert!(
+        written.is_err(),
+        "the desk's own store took the write: {written:?}"
+    );
     desk.shutdown().await;
     home.shutdown().await;
 }

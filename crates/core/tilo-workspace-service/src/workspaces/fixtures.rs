@@ -934,17 +934,6 @@ pub fn declare_built_in_app(host: &TestHost, app: &str) {
 /// [`install_app`] records, and what the workspace gives an app's own records for.
 #[must_use]
 pub fn release(app: &str) -> Option<tilo_peer_state::workspace_membership::AppRelease> {
-    let mut release = dev_release(app)?;
-    release.dev = false;
-    Some(release)
-}
-
-/// A development build of `app`: what a device signs for itself, at the surface this device
-/// declares for it. Installing one gives it no records of its own, so a test that installs an app
-/// whose records it writes uses [`release`]; this is for the tests that prove what a development
-/// build reaches.
-#[must_use]
-pub fn dev_release(app: &str) -> Option<tilo_peer_state::workspace_membership::AppRelease> {
     let surface = collab_types::app_surface::hash_of(app)
         .map(hex::encode)
         .unwrap_or_default();
@@ -954,10 +943,26 @@ pub fn dev_release(app: &str) -> Option<tilo_peer_state::workspace_membership::A
         surface,
         package: "00".repeat(32),
         publisher: "00".repeat(32),
-        dev: true,
         payload: tilo_peer_state::workspace_membership::AppPayload::Tapp,
         ..tilo_peer_state::workspace_membership::AppRelease::default()
     })
+}
+
+/// The development build of `of` the device whose key is `device` signs for itself, under the id
+/// its builds run under. Installing one gives it no records of its own, so a test that installs
+/// an app whose records it writes uses [`release`]; this is for the tests that prove what a
+/// development build reaches. Only `device` installs it.
+#[must_use]
+pub fn dev_release(
+    of: &str,
+    device: &[u8; 32],
+) -> tilo_peer_state::workspace_membership::AppRelease {
+    let app = tilo_app_package::dev_app_id(of, device);
+    tilo_peer_state::workspace_membership::AppRelease {
+        publisher: hex::encode(device),
+        dev: true,
+        ..release(&app).expect("a release of any app")
+    }
 }
 
 /// Wait until the apps `workspace` was founded with are in its store: a make answers with the
@@ -1428,9 +1433,9 @@ async fn host_on_with(
         // A test's host founds with no registry: its workspaces start from what its cache or
         // its own fixtures hold, and no test reaches the real catalogue.
         founding_registries: crate::service::RegistriesFile::default(),
-        // A test's host keeps no signed packages: it installs an app at a development release.
+        // A test's host keeps no signed packages: it installs an app at a test release.
         #[cfg(all(feature = "apps", not(target_arch = "wasm32")))]
-        app_releases: dev_release,
+        app_releases: release,
         // A server of other people's workspaces takes their work in them.
         ..ServiceConfig::new(
             state_root.to_owned(),

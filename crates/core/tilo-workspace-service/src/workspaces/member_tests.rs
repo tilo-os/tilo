@@ -3295,7 +3295,6 @@ async fn every_copy_admits_by_the_apps_its_own_store_holds() {
             surface: hex::encode([5; 32]),
             package: "00".repeat(32),
             publisher: "00".repeat(32),
-            dev: true,
             payload: tilo_peer_state::workspace_membership::AppPayload::Tapp,
             ..tilo_peer_state::workspace_membership::AppRelease::default()
         },

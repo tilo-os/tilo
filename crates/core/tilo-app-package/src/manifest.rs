@@ -375,13 +375,7 @@ impl DevBuild {
     }
 }
 
-/// The id a development build of `app` runs under on the device whose key is `device`: a name of
-/// its own, marked as that device's build, so a dev build never takes an installed app's id or
-/// the grants given to it.
-#[must_use]
-pub fn dev_app_id(app: &str, device: &[u8; 32]) -> String {
-    format!("{app}.dev.{}", hex::encode(&device[..8]))
-}
+pub use collab_types::dev_app_id;
 
 impl Package {
     /// Whether this package is a development build.

@@ -163,6 +163,51 @@ pub fn number(fields: &Fields, field: &str) -> i64 {
     }
 }
 
+/// Whether the device whose key is `author` may change an app's record from `before` to `after`
+/// (`None` where there is none), as every holder judges each change of it, its own and those it
+/// receives alike: a development build's record is written only by the device that built it
+/// ([`collab_types::dev_built_by`]), and no record loses that mark. A package file handed over
+/// under an installed app's id that another key signed is another app with the same name, and is
+/// refused as the install refuses it.
+///
+/// # Errors
+/// The change is one only the build's own device may make, or puts another key's file under an
+/// installed app's id.
+pub fn judge(
+    before: Option<&Fields>,
+    after: Option<&Fields>,
+    author: &[u8; 32],
+) -> Result<(), crate::Refusal> {
+    let Some(after) = after else {
+        return Ok(());
+    };
+    let dev = flag(after, DEV);
+    let built = match before.filter(|before| flag(before, DEV)) {
+        Some(before) if !dev => Some(before),
+        _ => Some(after).filter(|after| {
+            dev && !collab_types::dev_built_by(&text(after, ID), &text(after, PUBLISHER), author)
+        }),
+    };
+    if let Some(built) = built {
+        return Err(crate::Refusal::DevBuild {
+            app: text(built, ID),
+            builder: text(built, PUBLISHER),
+        });
+    }
+    let installed = before.map_or_else(String::new, |before| text(before, PUBLISHER));
+    let publisher = text(after, PUBLISHER);
+    if !dev
+        && !text(after, FILE).is_empty()
+        && !installed.is_empty()
+        && !installed.eq_ignore_ascii_case(&publisher)
+    {
+        return Err(crate::Refusal::NotPermitted(format!(
+            "a package file {publisher} signed, under an app {installed} signed"
+        )));
+    }
+    Ok(())
+}
+
 /// The app kind and its verbs, as every workspace's store declares them.
 #[must_use]
 pub fn schema() -> Schema {

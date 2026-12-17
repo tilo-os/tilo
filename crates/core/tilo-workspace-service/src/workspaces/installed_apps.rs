@@ -344,9 +344,7 @@ impl Workspaces {
         let Some(device) = package_store::system_settings::dev_device() else {
             return Ok(InstallDefaults::default());
         };
-        let signed_here = release.publisher.eq_ignore_ascii_case(&hex::encode(device))
-            && app.ends_with(&format!(".dev.{}", hex::encode(&device[..8])));
-        if !signed_here || release.file.is_none() {
+        if !collab_types::dev_built_by(app, &release.publisher, &device) || release.file.is_none() {
             return Ok(InstallDefaults::default());
         }
         self.package_defaults(workspace, release)
@@ -544,6 +542,7 @@ impl Workspaces {
             .governance()
             .app_version(&app)
             .filter(|installed| installed.release.pending.is_none());
+        let was = running_now.clone().map(|running| running.release);
         let release = match action {
             PIN_APP | UNPIN_APP => {
                 let mut release = running_now
@@ -560,6 +559,7 @@ impl Workspaces {
             }
             _ => Some(self.release_asked(workspace, &app, flatpak, args, running_now)?),
         };
+        judged_for_caller(was, release.as_ref(), &device.device_public_key)?;
         let command = match &release {
             Some(release) => Command::InstallApp(release.clone()),
             None => Command::UninstallApp { app: app.clone() },
@@ -970,6 +970,33 @@ impl Workspaces {
         .await?;
         Ok(invocation)
     }
+}
+
+/// Whether the device whose key is `caller` may change an app's record from `was` to `release`:
+/// a development build is its own device's to install or change, as every holder judges its
+/// record by the device that writes it ([`apps::judge`]); the same rule, asked of the device that
+/// called.
+fn judged_for_caller(
+    was: Option<AppRelease>,
+    release: Option<&AppRelease>,
+    caller: &[u8; 32],
+) -> Result<(), ActionCallError> {
+    let Some(release) = release else {
+        return Ok(());
+    };
+    let record = |release: AppRelease| {
+        fields_of(&InstalledApp {
+            release,
+            installed_by: String::new(),
+            installed_at_ns: 0,
+        })
+    };
+    apps::judge(
+        was.map(record).as_ref(),
+        Some(&record(release.clone())),
+        caller,
+    )
+    .map_err(|refusal| ActionCallError::refused(super::resources::refused_words(&refusal)))
 }
 
 /// The one command that writes `apps` into `store`'s app records, each verb `stamp` notes, or

@@ -1115,14 +1115,13 @@ async fn a_host_without_apps_answers_only_its_workspaces_governance() {
 
 /// A dev release of `so.tilo.notes` that `publisher` (its public key in hex)
 /// built and signed.
-fn dev_release(publisher: &str, version: &str, surface: u8) -> Value {
+fn notes_release(publisher: &str, version: &str, surface: u8) -> Value {
     json!({
         "app": "so.tilo.notes",
         "version": version,
         "surface": hex::encode([surface; 32]),
         "package": hex::encode([surface ^ 0xff; 32]),
         "publisher": publisher,
-        "dev": true,
     })
 }
 
@@ -1153,7 +1152,7 @@ async fn a_developer_chooses_the_version_of_an_app_the_whole_workspace_runs() {
         let request = request(&workspace, verb, argument);
         invoke(&host, workspace_id, &caller(device), request).await
     };
-    let install = |version: &str, surface: u8| dev_release(&publisher, version, surface);
+    let install = |version: &str, surface: u8| notes_release(&publisher, version, surface);
     let notes = json!({ "app": "so.tilo.notes" });
     let versions = async || workspaces.app_versions(&workspace).await.unwrap();
     // The workspace names its default apps pending at its founding: this test reads Notes.
@@ -1222,7 +1221,6 @@ async fn a_developer_chooses_the_version_of_an_app_the_whole_workspace_runs() {
         .await
         .unwrap();
     assert_eq!(answer["running"]["release"]["version"], "1.5.0-dev.1");
-    assert_eq!(answer["running"]["release"]["dev"], true);
     assert_eq!(answer["running"]["installed_by"], publisher);
 
     ask(&ada, governance::INSTALL_APP, install("1.5.0-dev.2", 2))

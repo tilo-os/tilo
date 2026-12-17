@@ -233,13 +233,13 @@ async fn a_development_build_of_settings_gets_settings_grant_in_a_development_st
     package_store::system_settings::keep_the_device_stores();
     let mut env = tilo_test_env::ScopedEnv::new();
     env.set("TILO_APPS_SYSTEM_DIR", &system);
-    let (serving, _device, created, _invitation) =
-        fixtures::shared(state.path(), "Settings dev", 63).await;
-    let workspace = created.workspace.clone();
+    // This development state's device, as its daemon lists it when it starts serving: the
+    // device its workspace's service runs on, which signs its own builds.
+    let (device, cert) = fixtures::hosting_device();
+    let serving = fixtures::test_host(state.path(), &device, &cert).await;
     let workspaces = serving.workspaces().clone();
+    let workspace = workspaces.create("Settings dev").await.unwrap().workspace;
     let caller = fixtures::caller(workspaces.device_cert()).in_workspace(workspace.as_str());
-    // This development state's device, as its daemon lists it when it starts serving.
-    let device = ed25519_dalek::SigningKey::from_bytes(&[10; 32]);
     let device_key = device.verifying_key().to_bytes();
     assert!(
         package_store::system_settings::list_dev_device(device_key),
@@ -298,15 +298,20 @@ async fn a_development_build_of_settings_gets_settings_grant_in_a_development_st
         "a development build holds none of its own records"
     );
 
-    // A development build another device signed gets nothing.
+    // A development build another device signed is not this device's to install, and gets
+    // nothing.
     let stranger = ed25519_dalek::SigningKey::from_bytes(&[11; 32]);
     let (theirs, request) = install(&stranger);
-    let _answered = workspaces
+    let answered = workspaces
         .providers()
         .invoke(&caller, request)
         .expect("the device answers its workspace's install")
         .await
         .expect("the install answers");
+    assert!(
+        answered.is_err(),
+        "another device's build installed: {answered:?}"
+    );
     let kept = policy(&workspaces, workspace.as_str()).await;
     assert!(
         grants(&kept, &theirs).is_empty(),

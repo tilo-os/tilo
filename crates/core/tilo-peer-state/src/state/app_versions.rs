@@ -604,10 +604,9 @@ fn dev_build_signers() -> Vec<[u8; 32]> {
 /// Whether the development build `release`, run as `app`, is one of `signers`': signed by one of
 /// their keys, and run under the id a development build of that key runs under.
 fn signed_here(release: &AppRelease, app: &str, signers: &[[u8; 32]]) -> bool {
-    signers.iter().any(|device| {
-        release.publisher.eq_ignore_ascii_case(&hex::encode(device))
-            && app.ends_with(&format!(".dev.{}", hex::encode(&device[..8])))
-    })
+    signers
+        .iter()
+        .any(|device| collab_types::dev_built_by(app, &release.publisher, device))
 }
 
 impl PeerGovernance<'_> {

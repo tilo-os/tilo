@@ -110,14 +110,16 @@ fn a_development_build_is_installed_with_no_grant_until_its_person_consents() {
     let other = WorkspaceId::new();
     // A person's own device, its key service running: the workspace's apps are records of its
     // store, sealed with the workspace's keys.
-    let (workspaces, _directory, _key, _cert, _lock) = tilo_rt::app()
+    let (workspaces, _directory, key, _cert, _lock) = tilo_rt::app()
         .block_on(ServiceWorkspaces::test_hosting_person(placed))
         .unwrap();
     tilo_rt::app()
         .block_on(workspaces.found(other, "Elsewhere"))
         .unwrap()
         .unwrap();
-    let device = SigningIdentity::from_seed(&[0x42; 32]);
+    // The build is signed by the device the workspace's service runs on, as a device signs its
+    // own builds: only that device installs or changes a build's record.
+    let device = SigningIdentity::from_signing_key(key);
     let dev = tilo_app_package::dev_app_id(OF, &device.public_key_bytes());
     // This process stands in for the daemon that runs the build's device: it says the development
     // builds that device signs are its own, as a development state's start does.
@@ -217,10 +219,12 @@ fn a_development_build_is_installed_with_no_grant_until_its_person_consents() {
 )]
 fn a_grant_carried_over_from_another_key_gives_a_development_build_nothing() {
     let placed = WorkspaceId::new();
-    let (workspaces, _directory, _key, _cert, _lock) = tilo_rt::app()
+    let (workspaces, _directory, key, _cert, _lock) = tilo_rt::app()
         .block_on(ServiceWorkspaces::test_hosting_person(placed))
         .unwrap();
-    let device = SigningIdentity::from_seed(&[0x42; 32]);
+    // The build is signed by the device the workspace's service runs on, as a device signs its
+    // own builds: only that device installs or changes a build's record.
+    let device = SigningIdentity::from_signing_key(key);
     let dev = tilo_app_package::dev_app_id(OF, &device.public_key_bytes());
     let workspace = placed.to_string();
     DevBuilds::new(Arc::clone(&workspaces), workspace.clone())
@@ -268,10 +272,12 @@ fn a_grant_carried_over_from_another_key_gives_a_development_build_nothing() {
 )]
 fn uninstalling_a_development_build_takes_back_its_persons_consent() {
     let placed = WorkspaceId::new();
-    let (workspaces, _directory, _key, _cert, _lock) = tilo_rt::app()
+    let (workspaces, _directory, key, _cert, _lock) = tilo_rt::app()
         .block_on(ServiceWorkspaces::test_hosting_person(placed))
         .unwrap();
-    let device = SigningIdentity::from_seed(&[0x42; 32]);
+    // The build is signed by the device the workspace's service runs on, as a device signs its
+    // own builds: only that device installs or changes a build's record.
+    let device = SigningIdentity::from_signing_key(key);
     let dev = tilo_app_package::dev_app_id(OF, &device.public_key_bytes());
     let workspace = placed.to_string();
     let builds = DevBuilds::new(Arc::clone(&workspaces), workspace.clone());

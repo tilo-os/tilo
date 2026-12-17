@@ -95,6 +95,22 @@ pub mod workspace_id;
 /// in the app's own store and grants nothing.
 pub const DOCUMENT_URI_SCHEME: &str = "tilo-document";
 
+/// The id a development build of `app` runs under on the device whose key is `device`: a name of
+/// its own, marked as that device's build, so a dev build never takes an installed app's id or
+/// the grants given to it.
+#[must_use]
+pub fn dev_app_id(app: &str, device: &[u8; 32]) -> String {
+    format!("{app}.dev.{}", hex::encode(&device[..8]))
+}
+
+/// Whether `app`, signed by `publisher`, is a development build the device whose key is `device`
+/// built: signed by that key, and run under the id its development builds run under
+/// ([`dev_app_id`]). Only that device installs, changes or brings back such a build's record.
+#[must_use]
+pub fn dev_built_by(app: &str, publisher: &str, device: &[u8; 32]) -> bool {
+    publisher.eq_ignore_ascii_case(&hex::encode(device)) && app.ends_with(&dev_app_id("", device))
+}
+
 // Convenience re-exports so downstream callers can do
 // `use collab_types::{SignedOp, Role, OpKind, ArtifactKind, ...}`
 // without reaching into individual modules.

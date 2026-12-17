@@ -160,7 +160,6 @@ async fn a_declared_kind_is_written_after_a_restart_before_any_app_runs() {
         "version": "1.0.0",
         "package": "00".repeat(32),
         "publisher": "00".repeat(32),
-        "dev": true,
         "surface": blake3::hash(declared.as_bytes()).to_hex().to_string(),
     });
     let receipt = workspaces

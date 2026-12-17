@@ -106,6 +106,10 @@ pub enum Refusal {
     Misclaimed(String),
     /// The call it names by digest is not kept by its document, or is not the one it keeps.
     Uncalled(tilo_actions::stamp::CallUnresolved),
+    /// It writes the record of a development build of `app` that the device whose key is
+    /// `builder` built, from another device, or takes the record's mark away
+    /// ([`crate::apps::judge`]).
+    DevBuild { app: String, builder: String },
 }
 
 impl std::fmt::Display for Refusal {
@@ -119,6 +123,10 @@ impl std::fmt::Display for Refusal {
             | Self::Misclaimed(why) => f.write_str(why),
             Self::Uncalled(why) => write!(f, "{why}"),
             Self::NotYourStep => f.write_str("the step it moves is another member's"),
+            Self::DevBuild { app, builder } => write!(
+                f,
+                "only the device {builder} that built the development build {app} writes its record"
+            ),
         }
     }
 }

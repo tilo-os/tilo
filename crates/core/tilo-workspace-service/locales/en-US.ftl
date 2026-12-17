@@ -346,6 +346,9 @@ store-refused-not-permitted = You don't have permission to make this change here
 store-refused-not-your-step = You can only undo your own changes here.
 store-refused-uncalled = This change names an action its record doesn't hold, so it wasn't kept. Try again.
 store-refused-unplaced = This change didn't fit the record it was for, so it wasn't kept. Try again.
+# A change of a development build another device made: $app is the app's name, $device the
+# fingerprint of the key of the device that built it.
+store-refused-dev-build = This { $app } is a development build made on the device { $device }. Only that device can install, change or restore it.
 
 # Validation and admission messages for assistant profiles and workspace switching.
 profile-name-empty = Give the profile a name.

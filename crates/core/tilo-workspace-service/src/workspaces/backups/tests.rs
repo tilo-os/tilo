@@ -224,10 +224,19 @@ impl Setup {
     async fn new(dir: &std::path::Path, slow: Option<std::time::Duration>) -> Self {
         let (key, cert) = hosting_device();
         let host = test_host(dir, &key, &cert).await;
+        let workspace = host.workspaces().create("Studio").await.unwrap().workspace;
+        Self::on(host, workspace, slow).await
+    }
+
+    /// The plan, its account and its notes on `host`'s `workspace`.
+    async fn on(
+        host: crate::workspaces::fixtures::TestHost,
+        workspace: String,
+        slow: Option<std::time::Duration>,
+    ) -> Self {
         let workspaces = host.workspaces().clone();
         let content = Arc::new(Content::default());
         workspaces.branch_content(Arc::clone(&content) as Arc<dyn BranchContent>);
-        let workspace = workspaces.create("Studio").await.unwrap().workspace;
         let kind = declare_naming_kind(&workspaces, APP);
         let account = Arc::new(Account {
             place: Memory::new(),
@@ -1263,5 +1272,88 @@ async fn a_whole_restore_brings_back_its_members_roles_and_grants() {
     };
     let after = governance(&setup, &restored).await;
     assert_eq!(after, before, "before: {before:#}\nafter: {after:#}");
+    setup.host.shutdown().await;
+}
+
+/// A whole restore made on a device that did not build a development build the run kept is
+/// refused, as that build's install there is: only the device that built it brings its record
+/// back. The refusal names that device by its key, in English and in German.
+#[cfg(feature = "apps")]
+#[tokio::test(flavor = "multi_thread")]
+async fn a_restore_does_not_bring_back_another_devices_development_build() {
+    use crate::workspaces::tests::joined_copy::{desk_joins, home};
+    let (home_dir, desk_dir) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let home_keys = Arc::new(crate::workspaces::fixtures::TestGroupKeys::of_reader_sets());
+    let (home, workspace) = home(home_dir.path(), Arc::clone(&home_keys)).await;
+    let desk_keys = Arc::new(crate::workspaces::fixtures::TestGroupKeys::of_reader_sets());
+    desk_keys.hand_every_member_of(&home_keys, &workspace);
+    let desk = desk_joins(desk_dir.path(), &home, &workspace, desk_keys).await;
+    // The desk builds Notes and installs the build on its own copy.
+    let desk_device = desk.workspaces().signing_device().cert.device_public_key;
+    let dev_id = tilo_app_package::dev_app_id("so.tilo.notes", &desk_device);
+    let build = tilo_peer_state::InstalledApp {
+        release: tilo_peer_state::workspace_membership::AppRelease {
+            app: dev_id.clone(),
+            version: "0.1.0".into(),
+            package: "11".repeat(32),
+            publisher: hex::encode(desk_device),
+            dev: true,
+            ..Default::default()
+        },
+        installed_by: hex::encode(desk.workspaces().signing_device().cert.user_public_key),
+        installed_at_ns: tilo_clock::unix_now_ns(),
+    };
+    desk.workspaces()
+        .write_app_records(&workspace, vec![(dev_id.clone(), Some(build))], false)
+        .await
+        .expect("the desk installs its own build");
+    tilo_test_env::within("the home device takes the desk's build in", async {
+        while !home
+            .workspaces()
+            .app_versions(&workspace)
+            .await
+            .unwrap_or_default()
+            .iter()
+            .any(|installed| installed.release.app == dev_id)
+        {
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+    })
+    .await;
+
+    let setup = Setup::on(home, workspace, None).await;
+    let run = Setup::kept(setup.tick(night(0)).await).remove(0);
+    setup
+        .apply(BackupPlans::RESTORE_RUN.with((
+            Id::from_raw(PLAN.to_owned()),
+            run,
+            "Studio, as it was".to_owned(),
+            Vec::new(),
+            night(0).saturating_add(20),
+        )))
+        .await;
+    let ran = setup.tick(night(0).saturating_add(21)).await;
+    let Ran::Failed(why) = ran else {
+        panic!("another device's development build was restored: {ran:?}");
+    };
+    let device = tilo_app_package::trust::short_fingerprint(&hex::encode(desk_device));
+    assert!(
+        why.contains(&format!(
+            "This Notes is a development build made on the device {device}. Only that device \
+             can install, change or restore it."
+        )),
+        "{why}"
+    );
+    let mut words = tilo_history::FluentArgs::new();
+    words.set("app", "Notes");
+    words.set("device", device.clone());
+    assert_eq!(
+        crate::i18n::message(Some("de-DE"), "store-refused-dev-build", &words),
+        format!(
+            "Dieses Notes ist ein Entwicklungs-Build vom Gerät {device}. Nur dieses Gerät kann es \
+             installieren, ändern oder wiederherstellen."
+        )
+    );
+    desk.shutdown().await;
     setup.host.shutdown().await;
 }

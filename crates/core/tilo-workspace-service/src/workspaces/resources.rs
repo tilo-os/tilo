@@ -1860,8 +1860,26 @@ pub(crate) fn refused_words(refusal: &tilo_resource_store::Refusal) -> String {
         Refusal::Underived(_) | Refusal::Misclaimed(_) => {
             return format!("the change was refused: {refusal}");
         }
+        Refusal::DevBuild { app, builder } => return dev_build_words(None, app, builder),
     };
     crate::i18n::message(None, key, &tilo_history::FluentArgs::new())
+}
+
+/// What a person reads, in `language`, when a change of the development build `app` that the
+/// device whose key is `builder` built is refused: only that device installs, changes or brings
+/// it back, and the device is named by its key's fingerprint.
+pub(crate) fn dev_build_words(language: Option<&str>, app: &str, builder: &str) -> String {
+    let name = app.split(".dev.").next().unwrap_or(app);
+    let mut words = tilo_history::FluentArgs::new();
+    words.set(
+        "app",
+        tilo_actions::field_type::label_of(name.rsplit('.').next().unwrap_or(name)),
+    );
+    words.set(
+        "device",
+        tilo_app_package::trust::short_fingerprint(builder),
+    );
+    crate::i18n::message(language, "store-refused-dev-build", &words)
 }
 
 impl HostedWorkspace {

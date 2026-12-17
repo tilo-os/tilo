@@ -35,7 +35,7 @@ mod invitation_read;
 // The writes a joined copy keeps are driven through an app's command, which an apps build
 // carries and a device that serves none does not.
 #[cfg(feature = "apps")]
-mod joined_copy;
+pub(crate) mod joined_copy;
 #[cfg(all(feature = "apps", feature = "test-support"))]
 mod keys_outside_the_lock;
 pub(crate) mod large_document;

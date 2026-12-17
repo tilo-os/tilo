@@ -339,6 +339,7 @@ store-refused-not-permitted = Du darfst diese Änderung hier nicht vornehmen. Bi
 store-refused-not-your-step = Du kannst hier nur deine eigenen Änderungen rückgängig machen.
 store-refused-uncalled = Diese Änderung nennt eine Aktion, die ihr Eintrag nicht kennt, und wurde nicht behalten. Versuche es erneut.
 store-refused-unplaced = Diese Änderung passte nicht zu ihrem Eintrag und wurde nicht behalten. Versuche es erneut.
+store-refused-dev-build = Dieses { $app } ist ein Entwicklungs-Build vom Gerät { $device }. Nur dieses Gerät kann es installieren, ändern oder wiederherstellen.
 
 # Validierungs- und Zugangs-Meldungen für Assistenten-Profile und Arbeitsbereichswechsel.
 profile-name-empty = Gib dem Profil einen Namen.

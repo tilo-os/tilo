@@ -4881,6 +4881,8 @@ impl AppActionServer for HostActionServer {
 }
 
 #[cfg(test)]
+mod dev_build_tests;
+#[cfg(test)]
 mod share_tests;
 #[cfg(test)]
 pub(crate) mod tests;

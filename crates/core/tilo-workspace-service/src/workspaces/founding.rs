@@ -314,9 +314,10 @@ mod tests {
     /// own, so the grant its install records is withheld and the workspace lets it change none.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn a_development_build_installed_keeps_no_records_of_its_own() {
-        const APP: &str = "test.founded-dev";
         let dir = tempfile::tempdir().unwrap();
         let (key, cert) = hosting_device();
+        let release = fixtures::dev_release("test.founded", &cert.device_public_key);
+        let app = release.app.clone();
         let server = fixtures::test_host(dir.path(), &key, &cert).await;
         let workspaces = server.workspaces().clone();
         workspaces.set_member_device(Arc::new(MemberDevice {
@@ -332,19 +333,19 @@ mod tests {
             &workspace,
             tilo_action_policy::Change::Grant(tilo_action_policy::roles::app_records_grant(
                 &workspace,
-                APP,
+                &app,
                 &installed_by,
             )),
         )
         .await
         .expect("the install records the grant it names");
         let installed = InstalledApp {
-            release: fixtures::dev_release(APP).expect("this build carries a release of the app"),
+            release,
             installed_by,
             installed_at_ns: 1,
         };
         workspaces
-            .write_app_records(&workspace, vec![(APP.to_owned(), Some(installed))], false)
+            .write_app_records(&workspace, vec![(app.clone(), Some(installed))], false)
             .await
             .expect("the development build is installed");
         let state = workspaces.workspace(&workspace).await.unwrap();
@@ -362,13 +363,13 @@ mod tests {
             !policy
                 .grants
                 .iter()
-                .any(|grant| grant.id == tilo_action_policy::roles::app_records_grant_id(APP)),
+                .any(|grant| grant.id == tilo_action_policy::roles::app_records_grant_id(&app)),
             "a development build's install gives it no records of its own"
         );
         assert!(
             !tilo_action_policy::roles::app_keeps_its_records(
                 &policy,
-                APP,
+                &app,
                 &tilo_action_policy::Context::at_time(tilo_clock::wall()),
             ),
             "a write of its own records is refused, as the rule says"
