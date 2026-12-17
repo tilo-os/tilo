@@ -105,6 +105,7 @@ mod learned;
 mod moderation_history;
 #[cfg(test)]
 mod moderation_turn_tests;
+mod recall;
 mod shares;
 mod steps;
 mod sub_agents;
@@ -3151,16 +3152,43 @@ impl TurnScope {
         let Some(reads) = self.provider.resource_reads() else {
             return (Vec::new(), None);
         };
+        let member = turn.agent.member();
         let caller = self.agent.clone();
         let address = tilo_actions::remote::ResourceAddress {
             workspace: self.workspace.clone(),
             app: CHAT.to_owned(),
             record: triggered::published(CHAT, &place.record),
         };
+        if turn.private && turn.typed && turn.saved_by.is_none() {
+            // Chat projects a page only after the ordinary record grant and
+            // the app's own membership checks both admit this agent.
+            if reads.may_read(&caller, &address).await.is_err() {
+                return (Vec::new(), None);
+            }
+            let received = tokio::time::timeout(
+                WRITE_WAIT,
+                recall::direct(
+                    Arc::new(self.provider.clone()),
+                    &self.agent,
+                    &self.workspace,
+                    place,
+                    &member,
+                ),
+            )
+            .await;
+            return match received {
+                Ok(Some(history)) => history,
+                Ok(None) => (Vec::new(), None),
+                Err(_) => {
+                    tracing::warn!("the agent's Chat history read timed out");
+                    (Vec::new(), None)
+                }
+            };
+        }
         match reads.read(&caller, &address).await {
             Ok(tilo_actions::remote::ResourceCopy::Read(read)) => (
-                recalled(&read, &place.item, &turn.agent.id.0),
-                existing_reply(&read, &place.item, &turn.agent.id.0),
+                recall::recalled(&read, &place.item, &member),
+                recall::existing_reply(&read, &place.item, &member),
             ),
             Ok(_) => (Vec::new(), None),
             Err(error) => {
@@ -3169,103 +3197,6 @@ impl TurnScope {
             }
         }
     }
-}
-
-/// Find the latest non-view reply message written by `agent` in response to `asked` so retries
-/// update that single message in place instead of posting duplicates.
-fn existing_reply(read: &Value, asked: &str, agent: &str) -> Option<String> {
-    let messages = field(read, "messages")
-        .map(|messages| messages.get("items").unwrap_or(messages))
-        .and_then(Value::as_array)?;
-    let matches_id = |value: &Value| {
-        let id = value.as_str().or_else(|| {
-            ["$id", "id"]
-                .iter()
-                .find_map(|key| value.get(*key).and_then(Value::as_str))
-        });
-        id.is_some_and(|id| id == asked || id.ends_with(&format!(":{asked}")))
-    };
-    messages.iter().rev().find_map(|message| {
-        let sent_view = message
-            .get("sent_view")
-            .and_then(Value::as_str)
-            .unwrap_or_default();
-        if !sent_view.trim().is_empty() {
-            return None;
-        }
-        let reply_to = message.get("reply_to")?;
-        if !matches_id(reply_to) {
-            return None;
-        }
-        let who = message.pointer("/created/who")?;
-        let by_agent =
-            who.get("agent").and_then(Value::as_str) == Some(agent) || who.as_str() == Some(agent);
-        if !by_agent {
-            return None;
-        }
-        let id = ["$id", "id"]
-            .iter()
-            .find_map(|key| message.get(*key).and_then(Value::as_str))?;
-        if id.starts_with("tl:") {
-            Some(id.to_owned())
-        } else {
-            Some(triggered::published(CHAT, id))
-        }
-    })
-}
-
-/// What `read`, a conversation of Chat as its core read answers it, says before the message
-/// `asked`: its summary first, then the messages before that one, the last [`RECALLED`].
-fn recalled(read: &Value, asked: &str, agent: &str) -> Vec<Recalled> {
-    let mut out = Vec::new();
-    if let Some(summary) = field(read, "summary")
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .filter(|summary| !summary.is_empty())
-    {
-        out.push(Recalled {
-            by_agent: false,
-            by: "What came before, in short".to_owned(),
-            text: summary.to_owned(),
-        });
-    }
-    let messages = field(read, "messages")
-        .map(|messages| messages.get("items").unwrap_or(messages))
-        .and_then(Value::as_array)
-        .cloned()
-        .unwrap_or_default();
-    let named = |message: &Value| {
-        ["$id", "id"]
-            .iter()
-            .filter_map(|key| message.get(*key).and_then(Value::as_str))
-            .any(|id| id == asked || id.ends_with(&format!(":{asked}")))
-    };
-    let before = messages.iter().position(named).unwrap_or(messages.len());
-    let from = before.saturating_sub(RECALLED);
-    for message in messages.get(from..before).unwrap_or_default() {
-        let mut words = Vec::new();
-        if let Some(body) = message.get("body") {
-            triggered::collect_text(body, &mut words);
-        }
-        let text = words.join("\n").trim().to_owned();
-        if text.is_empty() {
-            continue;
-        }
-        let who = message
-            .pointer("/created/who")
-            .cloned()
-            .unwrap_or(Value::Null);
-        let by_agent =
-            who.get("agent").and_then(Value::as_str) == Some(agent) || who.as_str() == Some(agent);
-        let by = who
-            .get("name")
-            .and_then(Value::as_str)
-            .or_else(|| who.as_str())
-            .unwrap_or("Someone")
-            .to_owned();
-        out.push(Recalled { by_agent, by, text });
-    }
-    out
 }
 
 /// The field `name` of `read` or of the first object within it that has one.
