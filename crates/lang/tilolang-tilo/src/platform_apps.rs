@@ -477,7 +477,7 @@ impl Roots {
             {
                 continue;
             }
-            if reads(&target) {
+            if !host.reads_in_workspace(&target) && reads(&target) {
                 self.follow(&target, wake.clone());
             }
         }
@@ -499,8 +499,10 @@ impl Roots {
             let Some(target) = crate::runtime::ResourceRef::parse_id(&id, ty.clone()) else {
                 continue;
             };
-            self.follow(&target, wake.clone());
-            Self::seed(host, &target);
+            if !host.reads_in_workspace(&target) {
+                self.follow(&target, wake.clone());
+                Self::seed(host, &target);
+            }
         }
         // A reading followed because a view read it goes once no view of this window reads it:
         // a detail beside another change, a range another window shows. The session stops
@@ -589,6 +591,40 @@ mod tests {
                 .swap(false, std::sync::atomic::Ordering::Relaxed)
                 .then_some(Seen::Pending)
         }
+    }
+
+    #[test]
+    fn a_late_session_watch_cannot_replace_the_workspaces_members() {
+        let host = Host::open(
+            ResourceStore::in_memory(),
+            Actor::from(MemberId::person("ada")),
+            None,
+            || None,
+        )
+        .expect("a host over the in-memory store");
+        let members = crate::platform::workspace_members();
+        let target =
+            crate::runtime::ResourceRef::parse_id(&members.id_string(), members.ty.clone())
+                .expect("a published root");
+        host.runtime()
+            .set_reading(&members, r#"{"people":[{"name":"Ada"}]}"#)
+            .expect("the workspace supplies its members");
+        let since = tilo_clock::now()
+            .checked_sub(PENDING_WAIT * 2)
+            .expect("in the past");
+        let mut roots = Roots {
+            pending_since: [(target.id_string(), since)].into(),
+            followed: vec![(
+                target,
+                Box::new(Nothing(std::sync::Arc::new(
+                    std::sync::atomic::AtomicBool::new(true),
+                ))),
+            )],
+            ..Roots::default()
+        };
+        assert!(!roots.read(&host, |_| true));
+        let (reading, _) = host.runtime().reading(&members).expect("still readable");
+        assert_eq!(reading["people"][0]["name"], "Ada");
     }
 
     /// A root no service answers is not a wait that never ends: past the wait it is said

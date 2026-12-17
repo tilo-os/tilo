@@ -84,7 +84,12 @@ impl ResourceRef {
     pub fn parse_id(text: &str, ty: impl Into<TypeId>) -> Option<Self> {
         let ty = ty.into();
         let (doc, item) = if crate::foreign::is_foreign_type(&ty) {
-            split_path(text)?
+            // These published addresses are whole roots. Splitting off the last step
+            // makes a window ask the session for members it already reads from its store.
+            match text {
+                "workspace/members" | "workspace/content" | "workspace/access" => (text, None),
+                _ => split_path(text)?,
+            }
         } else {
             split_id(text)?
         };
