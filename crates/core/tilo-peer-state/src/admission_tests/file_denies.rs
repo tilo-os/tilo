@@ -8,6 +8,7 @@ use automerge::{ObjType, ScalarValue};
 use tilo_action_policy::{Answer, Grant, Grantee, TreePath};
 use tilo_actions::{ActionContext, ActionInvoker, ActionKey, Described, Did, VerbCall};
 
+mod placements;
 mod whole_records;
 
 const WORKSPACE: &str = crate::fixture::WORKSPACE;
