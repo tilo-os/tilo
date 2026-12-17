@@ -744,6 +744,7 @@ impl Reservation {
                         ),
                         surface,
                         chooser: chooser_for(app, workspace),
+                        clipboard: launcher::services::window_clipboard(app),
                         content: launcher::services::resolve_blob_bind(app, Some(workspace), false)
                             .inspect_err(|error| tracing::warn!(app, %error, "document media is unavailable"))
                             .ok()
@@ -1667,6 +1668,10 @@ mod tests {
             const WORKSPACE: &str = "7a110d00-0000-4000-8000-00000000000a";
             let _home = tilo_test_env::TestHome::new().unwrap();
             launcher::services::ensure_services_root().unwrap();
+            let clipboard = std::os::unix::net::UnixListener::bind(launcher::services::socket_for(
+                launcher::services::CLIPBOARD_SERVICE,
+            ))
+            .unwrap();
             let chooser = std::os::unix::net::UnixListener::bind(launcher::services::socket_for(
                 launcher::services::CHOOSER_SERVICE,
             ))
@@ -1690,12 +1695,24 @@ mod tests {
             let Some(ToProcess::Patch { .. }) = ToProcess::receive(&launcher_end).unwrap() else {
                 panic!("the window's patch connection comes first");
             };
-            let Some(ToProcess::Bind { chooser: handed, .. }) =
-                ToProcess::receive(&launcher_end).unwrap()
+            let Some(ToProcess::Bind {
+                chooser: handed,
+                clipboard: Some(connection),
+                ..
+            }) = ToProcess::receive(&launcher_end).unwrap()
             else {
                 panic!("the spare is bound");
             };
             assert!(handed.is_some(), "the bound spare is handed a chooser");
+            clipboard.set_nonblocking(true).unwrap();
+            assert!(launcher::services::window_clipboard("so.tilo.browser").is_none());
+            let (mut service, _) = clipboard.accept().unwrap();
+            use std::io::Write as _;
+            let mut window = std::os::unix::net::UnixStream::from(connection);
+            window.write_all(b"paste").unwrap();
+            let mut request = [0; 5];
+            service.read_exact(&mut request).unwrap();
+            assert_eq!(&request, b"paste");
             let (mut asked, _) = chooser.accept().unwrap();
             let mut named = [0_u8; 512];
             let read = asked.read(&mut named).unwrap();

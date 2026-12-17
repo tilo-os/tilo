@@ -280,6 +280,7 @@ pub(super) fn window(
             // Nor a session's chooser: what a control asks for is answered as nobody there.
             chooser: None,
             content: apps.instances.content(&app.app_id, workspace),
+            clipboard: None,
         },
     ]
     .into_iter()

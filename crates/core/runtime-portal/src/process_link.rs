@@ -215,6 +215,10 @@ pub enum ToProcess {
         /// Decoding a cover must never race the instance for a reply on its connection.
         #[serde(default, with = "crate::packet::optional_fd")]
         content: Option<Descriptor>,
+        /// The bound window's controls read and write the session selection independently
+        /// of the instance. A spare has no clipboard before it is assigned an app.
+        #[serde(default, with = "crate::packet::optional_fd")]
+        clipboard: Option<Descriptor>,
     },
     /// The workspace's members moved: someone joined, left or was renamed, an agent's grant was
     /// made or one was installed. The processes running windows of `workspace` read them again

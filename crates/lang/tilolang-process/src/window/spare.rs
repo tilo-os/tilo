@@ -24,7 +24,12 @@ use std::os::unix::fs::FileExt as _;
 use runtime_portal::process_link::{Binding, Descriptor, Packet as _, ToProcess};
 
 /// Install the services that apply to the entire window once the session has bound it.
-fn install_window_services(app: &str, chooser: Option<Descriptor>, content: Option<Descriptor>) {
+fn install_window_services(
+    app: &str,
+    chooser: Option<Descriptor>,
+    content: Option<Descriptor>,
+    clipboard: Option<Descriptor>,
+) {
     // A bound spare serves exactly one app in one workspace for its lifetime.
     ui_core::content::bind_window_store(crate::store_of(content));
     if let Some(chooser) = crate::chooser_of(chooser) {
@@ -35,13 +40,19 @@ fn install_window_services(app: &str, chooser: Option<Descriptor>, content: Opti
             tilo_process_services::process::current().with_files(chooser),
         );
     }
-    // Only a field handling a user key can borrow the session clipboard.
-    // A refused cut must leave the text intact.
-    if app == tilo_app_id::apps::BROWSER {
-        tilo_process_services::process::install_default(
-            tilo_process_services::process::current().with_clipboard(tilo_clipboard::unavailable()),
-        );
-    }
+    // Browser only borrows its launcher connection for an explicit user shortcut.
+    // A window without a session connection must refuse a cut without deleting text.
+    let clipboard = if app == tilo_app_id::apps::BROWSER {
+        None
+    } else {
+        crate::clipboard_of(clipboard)
+    };
+    let backend = clipboard.map_or_else(tilo_clipboard::unavailable, |connection| {
+        std::sync::Arc::new(tilo_clipboard::service::ServiceClipboard::over(connection))
+    });
+    tilo_process_services::process::install_default(
+        tilo_process_services::process::current().with_clipboard(backend),
+    );
 }
 
 /// Run the spare the session started, on the link the launcher handed it: wait for its display,
@@ -94,6 +105,7 @@ pub fn run() -> std::process::ExitCode {
         surface,
         chooser,
         content,
+        clipboard,
     } = match bound(&link) {
         Ok(Some(bound)) => bound,
         Ok(None) => return std::process::ExitCode::SUCCESS,
@@ -134,7 +146,7 @@ pub fn run() -> std::process::ExitCode {
         return std::process::ExitCode::from(2);
     }
     let bind_took = bind_at.elapsed();
-    install_window_services(&app, chooser, content);
+    install_window_services(&app, chooser, content, clipboard);
     // A window bound with no shell beside it is one the daemon opened on a desktop that is not
     // Tilo's: no compositor of ours says when its first frame was shown, so it says so itself.
     if shell_ui.is_none() {
@@ -202,6 +214,7 @@ struct Bind {
     surface: Option<Descriptor>,
     chooser: Option<Descriptor>,
     content: Option<Descriptor>,
+    clipboard: Option<Descriptor>,
 }
 
 /// What the session bound the spare to, with its first window's connections: the patch
@@ -225,6 +238,7 @@ fn bound(link: &Descriptor) -> Result<Option<Bind>, String> {
                 surface,
                 chooser,
                 content,
+                clipboard,
             }) => {
                 return Ok(Some(Bind {
                     binding,
@@ -233,6 +247,7 @@ fn bound(link: &Descriptor) -> Result<Option<Bind>, String> {
                     surface,
                     chooser,
                     content,
+                    clipboard,
                 }));
             }
             Some(other) => return Err(format!("it was sent {other:?} before it was bound")),

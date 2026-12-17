@@ -560,8 +560,17 @@ pub fn resolve_clipboard_bind(no_services: bool) -> Option<ResolvedService> {
     tilo_clipboard::service::for_app(&socket_for(CLIPBOARD_SERVICE)).map(clipboard_bind)
 }
 
+/// Connect controls in a newly bound window to this session only. Browser has
+/// its own launcher connection restricted to explicit clipboard shortcuts.
+#[must_use]
+pub fn window_clipboard(app: &str) -> Option<Descriptor> {
+    if app == tilo_app_id::apps::BROWSER {
+        return None;
+    }
+    resolve_clipboard_bind_at(&socket_for(CLIPBOARD_SERVICE), false).map(|bind| bind.host)
+}
+
 /// The session's clipboard at `path`, never this process's own.
-#[cfg(any(target_os = "linux", test))]
 pub(crate) fn resolve_clipboard_bind_at(path: &Path, no_services: bool) -> Option<ResolvedService> {
     if no_services {
         return None;
