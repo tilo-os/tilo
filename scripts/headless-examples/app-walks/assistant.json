@@ -142,6 +142,8 @@
         {"click_any": [{"prefix": "Assign checklist in this workspace"}]},
         {"must_not": {"see": ["Assign checklist in this workspace"], "within": 30}},
         {"click_any": [{"prefix": "Ask a question"}]},
+        {"must": {"see": ["Ask your assistant"], "within": 20}},
+        {"scroll": {"dy": 300, "at": "Switched to fake-model-pro"}},
         {"must": {"see": ["Live Task Board", "Draft a Tilo setup checklist", {"prefix": "Show me how to back up"}], "within": 30}}
       ],
       "budget_ms": 90000
