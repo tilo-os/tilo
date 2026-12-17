@@ -225,6 +225,63 @@ html, body {
   border-radius: 999px;
   font-size: 12px;
 }
+/* Keep room for the latest reply in short split panes and above the keyboard. */
+.w-nav-main .w-docked:has(> .w-docked-foot textarea.w-rich-input) {
+  container: draft-pane / size;
+}
+@container draft-pane (height < 410px) {
+  .w-docked-foot textarea.w-rich-input.w-input {
+    max-height: clamp(44px, 100cqh - 222px, 32cqh);
+  }
+}
+
+/* Let tool labels share the remaining line. Keep popovers outside the
+   clipping span so an open picker can still extend beyond its trigger. */
+.w-docked-foot .w-row:has(> textarea.w-rich-input) + .w-row {
+  position: relative;
+  anchor-scope: --active-tool;
+  & > .w-menu-wrap {
+    position: static;
+    flex: 1 1 66px;
+    min-width: 0;
+    max-width: max-content;
+  }
+  & > .w-menu-wrap > .w-btn {
+    min-width: 0;
+    padding-inline: 10px;
+  }
+  & > .w-menu-wrap > .w-btn > span {
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  & > .w-menu-wrap.open > .w-btn { anchor-name: --active-tool; }
+  & > .w-menu-wrap > .w-popover-body[data-side="above"] {
+    position-anchor: --active-tool;
+    width: min(320px, 100%);
+    min-width: 0;
+    max-width: 100%;
+    left: 0;
+    right: auto;
+    left: clamp(0px, anchor(center) - min(160px, 50%), 100% - 320px);
+    max-height: min(360px, 65dvh, max(96px, 100cqh - 88px));
+    overflow-wrap: anywhere;
+    @media (pointer: coarse) {
+      & :is(.w-btn, .w-list-row.interactive) { min-height: 44px; }
+    }
+    @media (prefers-reduced-motion: no-preference) {
+      transform-origin: bottom;
+      transition: opacity var(--tilo-fade, 120ms) ease, transform var(--tilo-move, 160ms) var(--tilo-settle, ease);
+      @starting-style { opacity: 0; transform: translateY(4px) scale(.985); }
+    }
+  }
+  & > .w-btn.icon-only { width: 32px; height: 32px; }
+  & > .w-spacer:last-child { display: none; }
+  & > .w-text { min-width: 0; overflow-wrap: anywhere; }
+  @media (pointer: coarse) {
+    & > .w-menu-wrap > .w-btn, & > .w-btn.icon-only { height: 44px; }
+    & > .w-btn.icon-only { width: 44px; }
+  }
+}
 .w-docked-content .w-empty.inline + .w-col > .w-btn[data-fill] {
   justify-content: space-between;
   flex-direction: row-reverse;
@@ -279,6 +336,7 @@ html, body {
   box-shadow: none;
 }
 .w-docked-foot .w-row:has(> textarea.w-input) > .w-btn.icon-only {
+  align-self: flex-end;
   width: 36px;
   height: 36px;
   min-width: 36px;

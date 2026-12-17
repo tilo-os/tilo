@@ -1405,13 +1405,12 @@ impl WebRender for DeclaredPopoverButton {
             "<button type=\"button\" class=\"w-btn {role}{icon_only_cls}\" data-a=\"menu_toggle\" data-k=\"{}\" aria-haspopup=\"dialog\" aria-expanded=\"{open}\"",
             escape(&key)
         );
-        if props.icon_only && !props.label.is_empty() {
-            let _ = write!(
-                out,
-                " aria-label=\"{}\" title=\"{}\"",
-                escape(&props.label),
-                escape(&props.label)
-            );
+        if !props.label.is_empty() {
+            let label = escape(&props.label);
+            if props.icon_only {
+                let _ = write!(out, " aria-label=\"{label}\"");
+            }
+            let _ = write!(out, " title=\"{label}\"");
         }
         out.push('>');
         if let Some(icon) = props.icon {

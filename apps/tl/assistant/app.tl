@@ -3078,26 +3078,27 @@ view model_controls(ag: workspace.Agent, place: State<Text>) {
                 }
             }
             ui.Rule()
-            row(gap: .tight, align: .center) {
+            row(gap: .tight, align: .center, wrap: true) {
                 if let provider = active_provider {
-                    ui.Button(
-                        std.say("Refresh models"),
-                        icon: .refresh,
-                        role: .plain,
-                        size: .small,
-                    ) {
-                        on press: {
-                            let listed = models.refresh_models(provider: provider.id)
-                            set(
-                                refresh_note,
-                                if listed.problem != .none {
-                                    std.say("Couldn't refresh models for {provider.name}")
-                                } else { "" },
-                            )
+                    if not provider.models.is_empty() {
+                        ui.Button(
+                            std.say("Refresh models"),
+                            icon: .refresh,
+                            role: .plain,
+                            size: .small,
+                        ) {
+                            on press: {
+                                let listed = models.refresh_models(provider: provider.id)
+                                set(
+                                    refresh_note,
+                                    if listed.problem != .none {
+                                        std.say("Couldn't refresh models for {provider.name}")
+                                    } else { "" },
+                                )
+                            }
                         }
                     }
                 }
-                spacer()
                 ui.Button("Models & API keys", icon: .key, role: .plain, size: .small) {
                     on press: set(place, "/models")
                 }

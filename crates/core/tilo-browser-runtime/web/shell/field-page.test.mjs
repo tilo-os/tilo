@@ -1862,6 +1862,46 @@ test('a narrow pane opens its own sidebar, keeps focus inside and releases it on
   await tab.evaluate('pane.dispose()');
 });
 
+test('long drafts and picker popovers fit a short Assistant split pane', async t => {
+  const tab = await fixture(t);
+  const css = readFileSync(new URL('../../../../ui/ui-base/src/web_components.css', import.meta.url), 'utf8');
+  await tab.send('Emulation.setTouchEmulationEnabled', {enabled:true});
+  await tab.send('Emulation.setEmulatedMedia', {features:[{name:'prefers-reduced-motion', value:'reduce'}]});
+  const result = await tab.evaluate(`(() => {
+    document.head.appendChild(document.createElement('style')).textContent = ${JSON.stringify(css)};
+    document.body.innerHTML = '<main class="w-nav-main" style="width:320px;height:300px;flex:none">' +
+      '<div class="w-docked"><div class="w-docked-content">Latest message</div>' +
+      '<div class="w-docked-foot"><div class="w-col"><div class="w-row" style="align-items:center">' +
+      '<textarea class="w-input w-rich-input" rows="1"></textarea><button class="w-btn icon-only">Send</button></div>' +
+      '<div class="w-row" style="gap:6px;flex-wrap:wrap"><button class="w-btn icon-only small">+</button>' +
+      ['local-'.repeat(12), 'Effort: Medium', 'Skills'].map(label =>
+        '<div class="w-menu-wrap"><button class="w-btn secondary"><svg width="14" height="14"></svg><span>' +
+        label + '</span></button></div>').join('') + '<div class="w-spacer"></div></div></div></div></div></main>';
+    const field = document.querySelector('textarea');
+    field.focus();
+    field.value = 'A long draft '.repeat(120);
+    const bounds = el => el.getBoundingClientRect();
+    const pane = document.querySelector('.w-docked');
+    const toolbar = pane.querySelector('.w-row + .w-row');
+    const tools = [...toolbar.querySelectorAll('button')];
+    const wrap = tools.at(-1).parentElement;
+    wrap.classList.add('open');
+    wrap.insertAdjacentHTML('beforeend', '<div class="w-popover-body" data-side="above"><div style="flex:none;height:480px">Options</div></div>');
+    const popup = wrap.lastElementChild;
+    const fits = () => bounds(popup).left >= bounds(pane).left && bounds(popup).right <= bounds(pane).right &&
+      bounds(popup).top >= bounds(pane).top && bounds(popup).bottom <= bounds(toolbar).top;
+    const compact = fits() && popup.scrollHeight > popup.clientHeight && pane.scrollWidth === pane.clientWidth;
+    const readable = bounds(pane.firstElementChild).height >= 100 && field.scrollHeight > field.clientHeight;
+    const touch = tools.every(tool => bounds(tool).height >= 44 && bounds(tool).top === bounds(toolbar).top);
+    const bottom = bounds(field).bottom === bounds(field.parentElement.lastElementChild).bottom;
+    const still = popup.getAnimations().length === 0;
+    pane.parentElement.style.width = '740px';
+    pane.parentElement.style.height = '700px';
+    return {compact, readable, touch, bottom, still, wide:fits(), focused:document.activeElement === field};
+  })()`);
+  assert.deepEqual(result, {compact:true, readable:true, touch:true, bottom:true, still:true, wide:true, focused:true});
+});
+
 test('a shorter Assistant pane keeps suggested actions above the focused composer', async t => {
   const tab = await fixture(t);
   const css = readFileSync(new URL('../../../../ui/ui-base/src/web_components.css', import.meta.url), 'utf8');
