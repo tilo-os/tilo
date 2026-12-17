@@ -219,11 +219,31 @@ impl AppTree<'_> {
         self.node_map
             .keys()
             .filter_map(|&node| {
-                self.inspect_node(node, |widget| {
-                    crate::widget::tooltip::placed_target_at(widget, point)
-                })
-                .ok()
-                .flatten()
+                use tilo_ui_base::widget::TooltipSide;
+                let (rect, label, mut side) = self
+                    .inspect_node(node, |widget| {
+                        crate::widget::tooltip::placed_target_at(widget, point)
+                    })
+                    .ok()??;
+                // A button can be wrapped in a drag handle or a badge.
+                // Only walk ancestors for controls that offered a tooltip.
+                let mut parent = self.taffy.parent(node);
+                while let Some(id) = parent {
+                    if self.node_map.contains_key(&id)
+                        && let Ok((clip, placement)) = self.inspect_node(id, |widget| {
+                            (widget.child_clip_rect(), widget.tooltip_side())
+                        })
+                    {
+                        if clip.is_some_and(|clip| !clip.contains(point)) {
+                            return None;
+                        }
+                        if placement == TooltipSide::Beside {
+                            side = placement;
+                        }
+                    }
+                    parent = self.taffy.parent(id);
+                }
+                Some((rect, label, side))
             })
             .collect()
     }

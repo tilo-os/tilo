@@ -176,6 +176,10 @@ pub struct Scrollable {
     strip: bool,
     /// Magnified controls can extend across a strip's resting band.
     strip_span: Option<(f64, f64)>,
+    /// Resting length and the part of the magnification placed before the pointer.
+    strip_rest: f32,
+    strip_balance: f64,
+    strip_shift: f64,
     /// Lets `MouseInput::Pressed` hit-test the thumb/track without a prior
     /// hover edge.
     last_cursor: Point,
@@ -392,6 +396,9 @@ impl Scrollable {
             show_scrollbar: true,
             strip: false,
             strip_span: None,
+            strip_rest: 0.0,
+            strip_balance: 0.5,
+            strip_shift: 0.0,
             last_cursor: Point::ZERO,
             cursor_initialized: false,
             vbar: Scrollbar::vertical(),
@@ -718,6 +725,73 @@ impl Scrollable {
             right,
             (self.rect.y1 - f64::from(self.active_bottom_content_inset())).max(self.rect.y0),
         )
+    }
+
+    // A fitting shelf grows about its centre. An overflowing strip has a
+    // fixed viewport, so flex layout would push every enlarged icon toward
+    // the far end. Share that expansion without scrolling the rest anchors.
+    fn balance_strip(&mut self) {
+        self.strip_shift = 0.0;
+        if !self.strip {
+            self.strip_rest = 0.0;
+            return;
+        }
+        let horizontal = self.horizontal_strip();
+        let (length, room) = if horizontal {
+            (self.content_w, self.viewport_w)
+        } else {
+            (self.content_h, self.viewport_h)
+        };
+        if self.magnification() <= 1.0 + 1e-4 {
+            self.strip_rest = length;
+            self.strip_balance = 0.5;
+            return;
+        }
+        if self.strip_rest <= room + FIT_EPS || tilo_ui_base::focus_visible::navigating() {
+            return;
+        }
+        // Keep the last balance through a press and while the wave settles
+        // after leaving. Only a pointer on the shelf steers it.
+        if let Some(p) = tilo_ui_base::motion::last_pointer()
+            && self.rect.contains(p)
+            && !self.has_held_press()
+        {
+            // Grow the outermost tiles inward. Blend into the centred
+            // wave over one tile so the end never snaps as we sweep.
+            let (at, pitch) = if horizontal {
+                (p.x - self.rect.x0, self.rect.height())
+            } else {
+                (p.y - self.rect.y0, self.rect.width())
+            };
+            let start = at + f64::from(self.offset_along_axis());
+            let end = f64::from(self.strip_rest) - start;
+            let edge = |gap: f64| (1.5 - gap / pitch.max(1.0)).clamp(0.0, 1.0);
+            self.strip_balance = (1.0 - edge(start) + edge(end)) * 0.5;
+        }
+        self.strip_shift = f64::from((length - self.strip_rest).max(0.0)) * self.strip_balance;
+    }
+
+    // Only actual scrolling moves the anchors used to measure hover.
+    // Place the expanded row separately, including on focus and reveal passes.
+    fn place_content(&mut self, tree: &TaffyTree<()>) -> Point {
+        let clip = self.content_viewport_rect();
+        let scroll = self.content_origin();
+        let mut origin = scroll;
+        if self.strip_shift > 0.0 {
+            let remaining = self.clamp_along_axis(f32::MAX) - self.offset_along_axis();
+            let shift = self.strip_shift.min(f64::from(remaining.max(0.0)));
+            if self.horizontal_strip() {
+                origin.x -= shift;
+            } else {
+                origin.y -= shift;
+            }
+        }
+        if let (Some(child), Some(node)) = (&mut self.child, self.child_node) {
+            tilo_ui_base::widget::layout::with_scrolled_content(clip, scroll, || {
+                child.apply_layout(tree, node, origin);
+            });
+        }
+        origin
     }
 
     // A side dock holds its resting width while the controls grow
@@ -1350,13 +1424,7 @@ impl Scrollable {
         self.move_by(tx - self.offset_x, ty - self.offset_y);
         self.scroll_to
             .land(vello::kurbo::Vec2::new(f64::from(tx), f64::from(ty)));
-        let clip = self.content_viewport_rect();
-        let origin = self.content_origin();
-        if let (Some(child), Some(node)) = (&mut self.child, self.child_node) {
-            tilo_ui_base::widget::layout::with_scrolled_content(clip, origin, || {
-                child.apply_layout(taffy, node, origin);
-            });
-        }
+        self.place_content(taffy);
     }
 
     /// Show the descendant that names itself the one to keep in view, when that name changed:
@@ -1469,13 +1537,7 @@ impl Scrollable {
             f32_of_f64(rect.height())
         };
         self.scroll_into_view(x, y, f32_of_f64(rect.width()), height);
-        let clip = self.content_viewport_rect();
-        let origin = self.content_origin();
-        if let (Some(child), Some(node)) = (&mut self.child, self.child_node) {
-            tilo_ui_base::widget::layout::with_scrolled_content(clip, origin, || {
-                child.apply_layout(taffy, node, origin);
-            });
-        }
+        self.place_content(taffy);
     }
 
     /// [`Self::scroll_into_view`] that lands at once: keyboard focus moving
@@ -1766,6 +1828,15 @@ impl Widget for Scrollable {
         })
     }
 
+    fn tooltip_side(&self) -> tilo_ui_base::widget::TooltipSide {
+        use tilo_ui_base::widget::TooltipSide;
+        if self.strip && self.axis_has_vertical() {
+            TooltipSide::Beside
+        } else {
+            TooltipSide::Below
+        }
+    }
+
     fn child_clip_rect(&self) -> Option<Rect> {
         Some(self.content_viewport_rect())
     }
@@ -1921,7 +1992,7 @@ impl Widget for Scrollable {
             // minimum, or a long page would push its parent taller.
             min_size: Size {
                 width: Dimension::auto(),
-                height: if self.fill_parent_height {
+                height: if self.fill_parent_height || (self.strip && self.axis_has_vertical()) {
                     Dimension::length(0.0)
                 } else {
                     Dimension::auto()
@@ -1951,10 +2022,16 @@ impl Widget for Scrollable {
                 .then_some(taffy::AlignItems::FlexStart),
             max_size: Size {
                 width: Dimension::auto(),
-                height: self
-                    .max_height
-                    .filter(|px| px.is_finite())
-                    .map_or(Dimension::auto(), Dimension::length),
+                height: if self.strip
+                    && self.axis_has_vertical()
+                    && self.max_height == Some(f32::INFINITY)
+                {
+                    Dimension::percent(1.0)
+                } else {
+                    self.max_height
+                        .filter(|px| px.is_finite())
+                        .map_or(Dimension::auto(), Dimension::length)
+                },
             },
             flex_grow: if self.fill_parent_height { 1.0 } else { 0.0 },
             overflow: taffy::Point {
@@ -2102,16 +2179,13 @@ impl Widget for Scrollable {
         }
         let previous_offset = (self.offset_x, self.offset_y);
         let placing_again = tilo_ui_base::widget::placing_again(taffy);
+        self.balance_strip();
         self.strip_span = self.magnified_span(taffy);
         // Content placed below knows what this view shows of it
         // (`widget::layout_clip`), so a long collection lays out only that.
-        let clip = self.content_viewport_rect();
-        let origin = self.content_origin();
+        let origin = self.place_content(taffy);
         if let Some(c) = &mut self.child {
             if let Some(child_node) = self.child_node {
-                tilo_ui_base::widget::layout::with_scrolled_content(clip, origin, || {
-                    c.apply_layout(taffy, child_node, origin);
-                });
                 let cl = taffy.layout(child_node).copied().unwrap_or_default();
                 if c.child_clip_rect().is_some() {
                     self.content_w = cl.size.width;
@@ -2151,15 +2225,10 @@ impl Widget for Scrollable {
             self.offset_y = self.max_offset_y();
         }
         self.clamp();
-        let origin = self.content_origin();
-        if previous_offset != (self.offset_x, self.offset_y)
-            && let (Some(c), Some(child_node)) = (&mut self.child, self.child_node)
-        {
+        if previous_offset != (self.offset_x, self.offset_y) {
             // A restored offset or a resize may need clamping. Publish
             // geometry at the final offset in this same layout pass.
-            tilo_ui_base::widget::layout::with_scrolled_content(clip, origin, || {
-                c.apply_layout(taffy, child_node, origin);
-            });
+            self.place_content(taffy);
         }
         // Where the content's detents stand at this layout's offsets, for the
         // release, the key and the reveal that settle on one.
@@ -2216,13 +2285,7 @@ impl Widget for Scrollable {
                 self.last_focus_path = path;
                 if let Some((_, rect)) = focus {
                     self.reveal_focus_rect(rect);
-                    let clip = self.content_viewport_rect();
-                    let origin = self.content_origin();
-                    if let (Some(child), Some(node)) = (&mut self.child, self.child_node) {
-                        tilo_ui_base::widget::layout::with_scrolled_content(clip, origin, || {
-                            child.apply_layout(taffy, node, origin);
-                        });
-                    }
+                    self.place_content(taffy);
                 }
             }
         }

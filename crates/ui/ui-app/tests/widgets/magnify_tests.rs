@@ -826,6 +826,112 @@ fn home_and_end_reveal_the_outer_tiles_of_a_crowded_dock() {
     }
 }
 
+fn crowded_side_shelf() -> Driver {
+    use tilo_ui_window_widgets::magnify::MagnifyAxis;
+    let mut column = Column::new().with_no_padding();
+    for index in 0..20 {
+        let tile = Button::icon_only(
+            &format!("t{index}"),
+            tilo_ui_base::icons::Icon::X,
+            &format!("Tile {index}"),
+        );
+        column = column.push(Box::new(Magnify::from_props(
+            &format!("m{index}"),
+            MagnifyProps {
+                axis: Some(MagnifyAxis::Vertical),
+                tile: Some(format!("app-{index}")),
+                zoom: 0.5,
+                body: Some(Box::new(tile)),
+                ..Default::default()
+            },
+        )));
+    }
+    let lane = Scrollable::from_props(
+        "strip",
+        ScrollProps {
+            strip: true,
+            content: Some(Box::new(column)),
+            ..Default::default()
+        },
+    );
+    let chrome = ChromeBody::from_props(
+        "dock",
+        ChromeProps {
+            name: Some("Dock".to_owned()),
+            shape: Some(ChromeShape::Rounded),
+            edge: Some(ChromeEdge::Leading),
+            material: None,
+            over: None,
+            reserve: true,
+            body: Some(Box::new(lane)),
+        },
+    );
+    Driver::new_with_theme(
+        tilo_ui_app::State::new(),
+        Box::new(
+            Row::new()
+                .with_align_items(taffy::AlignItems::Center)
+                .push(Box::new(chrome)),
+        ),
+        (120, 300),
+        Theme::light(),
+    )
+}
+
+#[test]
+fn a_crowded_dock_opens_around_the_hovered_tile_without_scrolling() {
+    for side in [false, true] {
+        let mut driver = if side {
+            crowded_side_shelf()
+        } else {
+            crowded_shelf()
+        };
+        driver.relayout();
+        driver.hover_at(4.0, 4.0);
+        assert!(settle(&mut driver, &mut Vec::new()));
+        let rest = driver.targets()["t2"];
+        let point = rest.center();
+        driver.hover_at(point.x, point.y);
+        assert!(settle(&mut driver, &mut Vec::new()));
+        let grown = driver.targets()["t2"];
+        let along = |rect: Rect| {
+            if side {
+                rect.center().y
+            } else {
+                rect.center().x
+            }
+        };
+        assert!(
+            grown.height() > rest.height() + 2.0,
+            "{rest:?} -> {grown:?}"
+        );
+        assert!(
+            (along(grown) - along(rest)).abs() <= 2.0,
+            "drift: {rest:?} -> {grown:?}"
+        );
+        assert!(grown.contains(point));
+        let (label, chip) = driver.drawn_tooltip().expect("settled tile label");
+        assert_eq!(label, "Tile 2");
+        if side {
+            assert!(
+                chip.x0 >= grown.x1,
+                "label over the next shortcut: {chip:?}"
+            );
+        } else {
+            assert!(chip.y1 <= grown.y0, "label over the shelf: {chip:?}");
+        }
+        let lane = driver.widget_mut::<Scrollable>().unwrap();
+        assert_eq!((lane.offset_x(), lane.offset_y()), (0.0, 0.0));
+        if side {
+            assert!(lane.content_viewport_rect().y1 <= 300.0);
+            assert!(lane.max_offset_y() > 0.0);
+        }
+        driver.hover_at(4.0, 4.0);
+        assert!(settle(&mut driver, &mut Vec::new()));
+        assert_eq!(driver.targets()["t2"], rest);
+    }
+}
+
 #[test]
 fn a_wheel_moves_the_dock_under_a_stationary_pointer() {
     let mut driver = crowded_shelf();

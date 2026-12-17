@@ -21,10 +21,22 @@ pub(super) fn targets_under(
         return;
     };
     out.extend(crate::widget::tooltip::placed_target_at(widget, point));
+    if widget
+        .child_clip_rect()
+        .is_some_and(|clip| !clip.contains(point))
+    {
+        return;
+    }
+    let first = out.len();
     for child in widget.children() {
         let rect = child.get_rect();
         if rect.contains(point) || rect.area() <= 0.0 {
             targets_under(child, point, out);
+        }
+    }
+    if widget.tooltip_side() == TooltipSide::Beside {
+        for (_, _, side) in out.iter_mut().skip(first) {
+            *side = TooltipSide::Beside;
         }
     }
 }

@@ -227,10 +227,14 @@ fn overflows(tree: &TaffyTree<()>, node: NodeId, edge: ChromeEdge, room: f32) ->
         let Ok(layout) = tree.layout(child) else {
             return false;
         };
+        // A constrained column can fit the box while its last tile
+        // extends beyond it. Use the same extent as the scroll viewport.
         let size = layout.size;
         let length = match edge {
-            ChromeEdge::Top | ChromeEdge::Bottom => size.width,
-            ChromeEdge::Leading | ChromeEdge::Trailing => size.height,
+            ChromeEdge::Top | ChromeEdge::Bottom => size.width.max(layout.content_size.width),
+            ChromeEdge::Leading | ChromeEdge::Trailing => {
+                size.height.max(layout.content_size.height)
+            }
         };
         length > room + 1.0 || overflows(tree, child, edge, room)
     })
@@ -480,6 +484,17 @@ impl Decorator for ChromeBody {
             crate::magnify::RunLayout::input(&self.container, self.reserve),
             || self.container.build_layout(taffy, theme, node_map),
         );
+        // A side dock hugs a short list but must yield to its parent's
+        // height. Otherwise a long column can put its last buttons below
+        // the screen while reporting that the entire strip fits.
+        if self.reserve
+            && matches!(self.edge, ChromeEdge::Leading | ChromeEdge::Trailing)
+            && let Ok(mut style) = taffy.style(node).cloned()
+        {
+            style.min_size.height = taffy::Dimension::length(0.0);
+            style.max_size.height = taffy::Dimension::percent(1.0);
+            let _ = taffy.set_style(node, style);
+        }
         // Content-sized scrollers opt out of stretch with an explicit
         // start alignment. Let the shelf choose the cross-axis anchor so
         // a magnified bottom row grows up, away from the screen edge.
