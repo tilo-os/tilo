@@ -1493,6 +1493,58 @@ fn the_rows_menu_never_stands_over_its_primary() {
     }
 }
 
+/// A phone can fit the primary below its window controls. It must be
+/// painted there, reachable by touch, and absent from the overflow menu.
+#[test]
+fn a_wrapped_primary_runs_where_it_is_drawn() {
+    let opened = SharedRc::new(Cell::new(false));
+    let record = SharedRc::clone(&opened);
+    let actions = vec![
+        icon("search", Icon::Search, "Search"),
+        Box::new(
+            Button::new("open", "Open a picture")
+                .with_icon(Icon::Plus)
+                .role(tilo_ui_app::widget::ButtonRole::Primary)
+                .on_open(move || record.set(true)),
+        ) as Element,
+        labelled("albums", "Albums", Icon::Folder),
+        labelled("select", "Select", Icon::Check),
+        labelled("archive", "Archive", Icon::Archive),
+    ];
+    let shell = NavShell::new()
+        .content(TestLeaf::fill("content").boxed().0)
+        .content_header("Library", actions);
+    let mut h = harness(shell, 320, 568, Theme::light());
+    h.root_mut::<NavShell>()
+        .set_window_bar(Some(tilo_ui_app::widget::WindowBar {
+            controls_leading: false,
+            controls_width: 120.0,
+            lists_actions: false,
+        }));
+    settle(&mut h, 320, 568);
+    let primary = Part::Action(Column::Content, 1);
+    let button = part_rect(&h, primary);
+    let more = part_rect(&h, Part::More(Column::Content));
+    assert!(
+        button.width() > 0. && button.y0 >= more.y1,
+        "{button:?} {more:?}"
+    );
+    assert!(!h.root::<NavShell>().test_part_hidden(primary));
+    h.click_at(button.center().x, button.center().y);
+    assert!(opened.get());
+    h.click_at(more.center().x, more.center().y);
+    settle(&mut h, 320, 568);
+    let doc = automerge::AutoCommit::new();
+    h.root_mut::<NavShell>().sync(&doc, &automerge::ROOT);
+    let labels = at(h.root::<NavShell>().test_headers(), Column::Content)
+        .more
+        .menu_labels();
+    assert!(
+        !labels.is_empty() && !labels.iter().any(|label| label == "Open a picture"),
+        "{labels:?}"
+    );
+}
+
 // A wider row never shows less than a narrower one: where the primary action and the column's
 // whole title do not fit beside each other, the primary takes the line under the row and the
 // title keeps the row. The title goes only where the row cannot hold it whole even alone.

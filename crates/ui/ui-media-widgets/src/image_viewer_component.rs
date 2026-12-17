@@ -36,6 +36,7 @@ pub struct ImageViewerProps {
 #[derive(Default)]
 pub struct ZoomableImage {
     shown: Shown,
+    alt: Option<String>,
     viewer: Option<ImageViewer>,
     /// The width over the height the box stands at before the picture's shape is known: the
     /// picture's own once it is here.
@@ -54,6 +55,7 @@ impl ZoomableImage {
         shown.set(pictures, picture);
         Self {
             shown,
+            alt: None,
             viewer: None,
             aspect: None,
             zoom: None,
@@ -72,7 +74,11 @@ impl ZoomableImage {
     /// Put the view's zoom on the viewer, once the picture is here.
     fn apply_zoom(&mut self) {
         if let (Some(viewer), Some(zoom)) = (&mut self.viewer, self.zoom) {
-            viewer.set_zoom(tilo_ui_base::num::f32_of_f64(zoom));
+            if (zoom - 1.0).abs() < f64::EPSILON {
+                viewer.fit_to_viewport();
+            } else {
+                viewer.set_zoom(tilo_ui_base::num::f32_of_f64(zoom));
+            }
         }
     }
 
@@ -91,7 +97,9 @@ impl ZoomableImage {
         let Some(image) = self.shown.image() else {
             return false;
         };
-        self.viewer = Some(ImageViewer::new(image.clone()));
+        let mut viewer = ImageViewer::new(image.clone());
+        viewer.rect = self.rect;
+        self.viewer = Some(viewer);
         self.apply_zoom();
         true
     }
@@ -137,7 +145,25 @@ impl Widget for ZoomableImage {
     }
 
     fn needs_redraw(&self) -> bool {
-        self.shown.waiting()
+        self.shown.waiting() || self.viewer.as_ref().is_some_and(Widget::needs_redraw)
+    }
+
+    fn mark_drawn(&mut self) {
+        if let Some(viewer) = &mut self.viewer {
+            viewer.mark_drawn();
+        }
+    }
+
+    fn wants_pointer_capture(&self) -> bool {
+        self.viewer
+            .as_ref()
+            .is_some_and(Widget::wants_pointer_capture)
+    }
+
+    fn needs_animation_frame(&self) -> bool {
+        self.viewer
+            .as_ref()
+            .is_some_and(Widget::needs_animation_frame)
     }
 
     /// One box at the aspect it was built at: placed once, it asks for no layout.
@@ -218,7 +244,8 @@ impl Widget for ZoomableImage {
     }
 
     fn accessibility(&self) -> Option<tilo_ui_base::a11y::AccessNode> {
-        self.viewer.as_ref().and_then(Widget::accessibility)
+        use tilo_ui_base::a11y::{AccessNode, Role};
+        Some(AccessNode::new(Role::Image).with_optional_name(self.alt.clone()))
     }
 }
 
@@ -228,13 +255,14 @@ impl Described for ZoomableImage {
     fn from_props(_key: &str, props: ImageViewerProps) -> Self {
         let ImageViewerProps {
             image,
-            alt: _,
+            alt,
             pictures,
             aspect,
             zoom,
         } = props;
         let pictures = pictures.unwrap_or_else(Pictures::window);
         let mut zoomable = Self::of(pictures, image);
+        zoomable.alt = alt;
         if let Some(aspect) = aspect {
             zoomable = zoomable.with_aspect(aspect);
         }
@@ -247,12 +275,13 @@ impl Described for ZoomableImage {
     fn set_props(&mut self, props: ImageViewerProps) -> bool {
         let ImageViewerProps {
             image,
-            alt: _,
+            alt,
             pictures,
             aspect,
             zoom,
         } = props;
         let pictures = pictures.unwrap_or_else(Pictures::window);
+        self.alt = alt;
         self.aspect = aspect;
         if self.shown.set(pictures, image) {
             self.viewer = None;

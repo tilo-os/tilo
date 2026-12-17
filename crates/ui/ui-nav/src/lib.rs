@@ -2193,24 +2193,10 @@ impl NavShell {
             .count()
     }
 
-    /// What a column's row decides it stands: how many of its actions it keeps from the start
-    /// (`None` until the first layout decides), and the one control it stands alone.
-    fn row_actions(&self, column: Column) -> (usize, Option<usize>) {
-        let count = at(&self.headers, column).actions.len();
-        let inputs = self.inputs.borrow();
-        let fit = inputs.fit.borrow();
-        let part = at(&fit, column);
-        (part.shown.unwrap_or(count).min(count), part.control_only)
-    }
-
-    /// Whether the action at `index` waits in the column's menu rather than standing in its row.
     fn action_in_menu(&self, column: Column, index: usize) -> bool {
-        let count = at(&self.headers, column).actions.len();
         let inputs = self.inputs.borrow();
         let fit = inputs.fit.borrow();
-        let part = at(&fit, column);
-        let shown = part.shown.unwrap_or(count).min(count);
-        action_in_menu(shown, part.control_only, &part.controls, count, index)
+        at(&fit, column).action_in_menu(index)
     }
 
     fn part_hidden(&self, part: Part) -> bool {
@@ -2321,8 +2307,6 @@ impl NavShell {
         let viewport = self.rect;
         let app = self.app_menu_items();
         for column in Column::ALL {
-            let count = at(&self.headers, column).actions.len();
-            let (shown, control_only) = self.row_actions(column);
             let hidden: Vec<(usize, String, Option<bool>)> = {
                 let inputs = self.inputs.borrow();
                 let fit = inputs.fit.borrow();
@@ -2347,11 +2331,6 @@ impl NavShell {
                     _ => Vec::new(),
                 }
             };
-            let controls = {
-                let inputs = self.inputs.borrow();
-                let fit = inputs.fit.borrow();
-                at(&fit, column).controls.clone()
-            };
             let header = at_mut(&mut self.headers, column);
             if !header.more.take_open_request() {
                 continue;
@@ -2372,14 +2351,15 @@ impl NavShell {
                     )
                 })
                 .collect();
+            let inputs = self.inputs.borrow();
+            let fit = inputs.fit.borrow();
+            let part = at(&fit, column);
             rows.extend(
                 header
                     .actions
                     .iter()
                     .enumerate()
-                    .filter(|(index, _)| {
-                        action_in_menu(shown, control_only, &controls, count, *index)
-                    })
+                    .filter(|(index, _)| part.action_in_menu(*index))
                     .map(|(index, action)| {
                         let node = action_node(&**action);
                         let name = node
@@ -4026,23 +4006,17 @@ struct HeaderFit {
     controls: Vec<usize>,
 }
 
-/// Whether action `index` of a row of `count` action waits in its menu: a row that stands its
-/// control alone names every button there, and one that keeps `shown` actions names those after
-/// them. A control the app hosts in the row (a toolbar of its commands, a fill) is never named in
-/// the menu, which could not run it: it stands where the row gives it room, or nowhere.
-fn action_in_menu(
-    shown: usize,
-    control_only: Option<usize>,
-    controls: &[usize],
-    count: usize,
-    index: usize,
-) -> bool {
-    if controls.contains(&index) {
-        return false;
-    }
-    match control_only {
-        Some(control) => index != control,
-        None => index >= shown.min(count),
+impl ColumnFit {
+    /// A primary that wrapped onto its own line is still visible and operable.
+    /// Painting, the overflow menu and assistive actions share this decision.
+    fn action_in_menu(&self, index: usize) -> bool {
+        if self.controls.contains(&index) || (self.primary_line && self.words == Some(index)) {
+            return false;
+        }
+        match self.control_only {
+            Some(control) => index != control,
+            None => self.shown.is_some_and(|shown| index >= shown),
+        }
     }
 }
 
@@ -4525,15 +4499,8 @@ impl NavShell {
             {
                 continue;
             }
-            let count = header.actions.len();
-            let (shown, control_only) = self.row_actions(column);
-            let controls = {
-                let inputs = self.inputs.borrow();
-                let fit = inputs.fit.borrow();
-                at(&fit, column).controls.clone()
-            };
             for (index, action) in header.actions.iter().enumerate() {
-                if !action_in_menu(shown, control_only, &controls, count, index) {
+                if !self.action_in_menu(column, index) {
                     continue;
                 }
                 let Some(node) = action_node(&**action) else {
@@ -4545,7 +4512,7 @@ impl NavShell {
                 let mut item = AccessNode::new(Role::MenuItem)
                     .with_name(name)
                     .with_action_target(format!("{MORE_TARGET}{}:{index}", column.key()))
-                    .with_position(index.saturating_add(1), count)
+                    .with_position(index.saturating_add(1), header.actions.len())
                     .with_state(AccessState {
                         // It is drawn nowhere until the menu opens, so it takes the keyboard
                         // nowhere; a reader, an agent and a press by name reach it all the same.
@@ -4576,14 +4543,7 @@ impl NavShell {
             .into_iter()
             .find(|known| known.key() == column)?;
         let index = index.parse::<usize>().ok()?;
-        let count = at(&self.headers, column).actions.len();
-        let (shown, control_only) = self.row_actions(column);
-        let controls = {
-            let inputs = self.inputs.borrow();
-            let fit = inputs.fit.borrow();
-            at(&fit, column).controls.clone()
-        };
-        if !action_in_menu(shown, control_only, &controls, count, index) {
+        if !self.action_in_menu(column, index) {
             return None;
         }
         let header = self.headers.get_mut(column.index())?;

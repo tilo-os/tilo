@@ -4,7 +4,9 @@
 //! directly; CRDT reflection is out of scope.
 
 use std::collections::HashMap;
+use tilo_ui_base::motion::{self, Animatable, Channels, Direction, MotionValue, Reading, Timing};
 use tilo_ui_base::num::f32_of_f64;
+use tilo_ui_base::tokens::{EffectiveMotion, MotionSource};
 
 use taffy::{NodeId, Size, Style, TaffyTree};
 use vello::Scene;
@@ -74,16 +76,29 @@ impl ImageViewport {
         transform: Affine,
         theme: &Theme,
     ) {
+        let Some(image_transform) = self.image_transform(image.width, image.height) else {
+            return;
+        };
+        // Paint the matte behind transparent pixels only. Leave the rest
+        // of the fitted viewport on the surrounding page's own material.
+        let pixels = image_transform
+            .transform_rect_bbox(Rect::new(
+                0.0,
+                0.0,
+                f64::from(image.width),
+                f64::from(image.height),
+            ))
+            .intersect(self.rect);
+        if pixels.is_zero_area() {
+            return;
+        }
         scene.fill(
             Fill::NonZero,
             transform,
             theme.tokens.colors.media.letterbox,
             None,
-            &self.rect,
+            &pixels,
         );
-        let Some(image_transform) = self.image_transform(image.width, image.height) else {
-            return;
-        };
         scene.push_layer(
             Fill::NonZero,
             BlendMode::default(),
@@ -96,17 +111,54 @@ impl ImageViewport {
     }
 }
 
+/// Move scale and translation on the same spring. Interpolating the
+/// image-space pan directly would make the point under the cursor drift
+/// between frames because its screen displacement is pan times scale.
+#[derive(Clone, Copy, Debug)]
+struct Camera {
+    zoom: f64,
+    pan: Vec2,
+}
+
+impl Camera {
+    const FIT: Self = Self {
+        zoom: 1.0,
+        pan: Vec2::ZERO,
+    };
+}
+
+impl Animatable for Camera {
+    const TOLERANCE: f64 = 0.0001;
+
+    fn to_channels(self) -> Channels {
+        [
+            self.zoom,
+            self.pan.x * self.zoom,
+            self.pan.y * self.zoom,
+            0.,
+        ]
+    }
+
+    fn from_channels([zoom, x, y, _]: Channels) -> Self {
+        let zoom = zoom.clamp(f64::from(ZOOM_MIN), f64::from(ZOOM_MAX));
+        Self {
+            zoom,
+            pan: Vec2::new(x / zoom, y / zoom),
+        }
+    }
+}
+
 #[tilo_ui_base::component::not_a_component(
     part,
     "the pan-and-zoom surface `ui.ImageViewer` shows its picture in"
 )]
 pub struct ImageViewer {
     image: peniko::ImageData,
-    zoom: f32,
-    pan: Vec2,
+    camera: MotionValue<Camera>,
+    motion: Option<EffectiveMotion>,
     drag_origin: Option<Vec2>,
     cursor: Option<Vec2>,
-    rect: Rect,
+    pub(crate) rect: Rect,
 
     dirty: bool,
 }
@@ -118,8 +170,8 @@ impl ImageViewer {
         Self {
             dirty: true,
             image,
-            zoom: 1.0,
-            pan: Vec2::ZERO,
+            camera: MotionValue::new(Camera::FIT),
+            motion: None,
             drag_origin: None,
             cursor: None,
             rect: Rect::ZERO,
@@ -127,54 +179,91 @@ impl ImageViewer {
     }
 
     pub fn fit_to_viewport(&mut self) {
-        self.zoom = 1.0;
-        self.pan = Vec2::ZERO;
+        self.move_to(Camera::FIT, false);
     }
 
     pub fn zoom(&self) -> f32 {
-        self.zoom
+        f32_of_f64(self.camera.target().zoom)
     }
 
-    /// Image-space pixels (i.e. measured at `zoom == 1.0`).
+    /// Image-space pixels relative to the centre of the picture.
     pub fn pan(&self) -> Vec2 {
-        self.pan
+        self.camera.target().pan
     }
 
-    /// Zoom to `z`, within the zoom's limits, about the viewport's centre,
-    /// as the wheel turned with the cursor there does: the screen-to-image
-    /// mapping is the same there at every zoom, so the pan stays.
     pub fn set_zoom(&mut self, z: f32) {
-        self.dirty = true;
-        self.zoom = z.clamp(ZOOM_MIN, ZOOM_MAX);
-    }
-
-    #[cfg(test)]
-    pub fn set_pan(&mut self, p: Vec2) {
-        self.dirty = true;
-        self.pan = p;
-    }
-
-    fn viewport(&self) -> ImageViewport {
-        ImageViewport {
-            rect: self.rect,
-            zoom: f64::from(self.zoom),
-            pan: self.pan,
+        if z.is_finite() {
+            self.move_to(
+                Camera {
+                    zoom: f64::from(z.clamp(ZOOM_MIN, ZOOM_MAX)),
+                    pan: self.pan(),
+                },
+                false,
+            );
         }
     }
 
-    /// Returns `0.0` if either the image or the viewport has a zero
-    /// dimension — callers must check before using the result.
-    fn base_scale(&self) -> f64 {
-        self.viewport()
-            .base_scale(self.image.width, self.image.height)
+    #[cfg(test)]
+    pub fn set_pan(&mut self, pan: Vec2) {
+        self.move_to(
+            Camera {
+                pan,
+                ..self.camera.target()
+            },
+            true,
+        );
     }
 
-    /// Inverse of the destination-quad transform built in `draw`.
-    /// `None` when the effective scale is zero (degenerate image or
-    /// viewport).
-    fn screen_to_image(&self, screen: Vec2) -> Option<Vec2> {
-        self.viewport()
-            .screen_to_image(self.image.width, self.image.height, screen)
+    fn move_to(&mut self, target: Camera, direct: bool) {
+        let now = motion::frame_now();
+        let timing = match self.motion {
+            Some(policy) if !direct && self.drag_origin.is_none() => Reading::CHANGE.timing(
+                Direction::Enter,
+                policy,
+                motion::recent_input(now).unwrap_or(MotionSource::Pointer),
+            ),
+            _ => Timing::Instant,
+        };
+        self.camera.set(target, timing, now);
+        self.dirty = true;
+    }
+
+    fn viewport(&self) -> ImageViewport {
+        let camera = self.camera.get(motion::frame_now());
+        ImageViewport {
+            rect: self.rect,
+            zoom: camera.zoom,
+            pan: camera.pan,
+        }
+    }
+
+    /// Accumulate wheel steps at the destination, but anchor each new
+    /// gesture to the pixels visible under the pointer right now.
+    fn zoom_at(&mut self, cursor: Vec2, factor: f64, direct: bool) {
+        if !factor.is_finite() || factor <= 0.0 {
+            return;
+        }
+        let view = self.viewport();
+        let zoom =
+            (self.camera.target().zoom * factor).clamp(f64::from(ZOOM_MIN), f64::from(ZOOM_MAX));
+        let (w, h) = (self.image.width, self.image.height);
+        let Some(anchor) = view.screen_to_image(w, h, cursor) else {
+            return;
+        };
+        let dest = ImageViewport {
+            zoom,
+            pan: Vec2::ZERO,
+            ..view
+        };
+        if let Some(at) = dest.screen_to_image(w, h, cursor) {
+            self.move_to(
+                Camera {
+                    zoom,
+                    pan: Vec2::new(at.x - anchor.x, at.y - anchor.y),
+                },
+                direct,
+            );
+        }
     }
 }
 
@@ -209,6 +298,10 @@ impl Widget for ImageViewer {
             reason = "a draw binds only the parts it uses"
         )]
         let (scene, transform, _text_renderer, theme, mut env) = ctx.parts();
+        self.motion = Some(theme.motion());
+        if theme.motion().reduced() && self.needs_animation_frame() {
+            self.camera.snap(self.camera.target());
+        }
         self.viewport().draw(&self.image, scene, transform, theme);
     }
 
@@ -217,20 +310,26 @@ impl Widget for ImageViewer {
         reason = "kurbo::Vec2 arithmetic is f64 component-wise math; it never panics or overflows, unlike integer +/-/*"
     )]
     fn handle_event(&mut self, event: &WindowEvent, ctx: &mut tilo_ui_base::widget::EventCtx<'_>) {
-        self.dirty = true;
         match event {
             WindowEvent::CursorMoved { position, .. } => {
                 let logical =
                     Vec2::new(position.x / ctx.scale_factor, position.y / ctx.scale_factor);
                 let prev = self.cursor;
                 self.cursor = Some(logical);
-                if let (Some(start), Some(prev_pos)) = (self.drag_origin, prev) {
-                    let _ = start;
-                    let base = self.base_scale();
-                    if base > 0.0 {
-                        let total_scale = base * f64::from(self.zoom);
+                if let (Some(_), Some(prev_pos)) = (self.drag_origin, prev) {
+                    let view = self.viewport();
+                    let total_scale =
+                        view.base_scale(self.image.width, self.image.height) * view.zoom;
+                    if total_scale > 0.0 {
                         let delta = logical - prev_pos;
-                        self.pan += Vec2::new(delta.x / total_scale, delta.y / total_scale);
+                        self.move_to(
+                            Camera {
+                                pan: view.pan
+                                    + Vec2::new(delta.x / total_scale, delta.y / total_scale),
+                                zoom: view.zoom,
+                            },
+                            true,
+                        );
                         *ctx.handled = true;
                     }
                 }
@@ -244,6 +343,7 @@ impl Widget for ImageViewer {
                     if let Some(c) = self.cursor {
                         let p = Point::new(c.x, c.y);
                         if self.rect.contains(p) {
+                            self.camera.snap(self.camera.get(motion::frame_now()));
                             self.drag_origin = Some(c);
                             *ctx.handled = true;
                         }
@@ -271,21 +371,35 @@ impl Widget for ImageViewer {
                     return;
                 }
 
-                let before = self.screen_to_image(cursor);
-                let factor = ZOOM_STEP.powf(scroll_y);
-                let new_zoom = (self.zoom * factor).clamp(ZOOM_MIN, ZOOM_MAX);
-                if (new_zoom - self.zoom).abs() < f32::EPSILON {
-                    *ctx.handled = true;
-                    return;
-                }
-                self.zoom = new_zoom;
-                if let (Some(before), Some(after)) = (before, self.screen_to_image(cursor)) {
-                    self.pan += after - before;
-                }
+                self.zoom_at(
+                    cursor,
+                    f64::from(ZOOM_STEP.powf(scroll_y)),
+                    matches!(delta, MouseScrollDelta::PixelDelta(_)),
+                );
                 *ctx.handled = true;
             }
+            WindowEvent::PinchGesture { delta, .. } if *delta != 0.0 => {
+                let cursor = self.cursor.unwrap_or_else(|| self.rect.center().to_vec2());
+                if self.rect.contains(cursor.to_point()) {
+                    self.zoom_at(cursor, 1.0 + *delta, true);
+                    *ctx.handled = true;
+                }
+            }
+            WindowEvent::Focused(false) => {
+                self.drag_origin = None;
+                self.cursor = None;
+            }
+            WindowEvent::CursorLeft { .. } if self.drag_origin.is_none() => self.cursor = None,
             _ => {}
         }
+    }
+
+    fn wants_pointer_capture(&self) -> bool {
+        self.drag_origin.is_some()
+    }
+
+    fn needs_animation_frame(&self) -> bool {
+        self.camera.is_moving(motion::frame_now())
     }
 
     fn needs_redraw(&self) -> bool {
@@ -319,6 +433,44 @@ mod tests {
         let pixels = vec![255u8; 4 * 16 * 16];
         let blob = Blob::new(Arc::new(pixels));
         tilo_ui::raster::rgba8(blob, 16, 16)
+    }
+
+    #[test]
+    fn zoom_keeps_the_point_under_the_pointer_and_stops_at_rest() {
+        let mut viewer = ImageViewer::new(make_image());
+        viewer.rect = Rect::new(100., 10., 420., 250.);
+        viewer.motion = Some(Theme::light().with_reduce_motion(false).motion());
+        let cursor = Vec2::new(323., 80.);
+        let before = viewer.viewport().screen_to_image(16, 16, cursor).unwrap();
+        viewer.zoom_at(cursor, 2., false);
+        assert!(viewer.needs_animation_frame());
+        let (partway, _) = viewer
+            .camera
+            .sampled_after(tilo_clock::time::Duration::from_millis(32));
+        assert!(partway.zoom > 1. && partway.zoom < 2.);
+        let frame = ImageViewport {
+            rect: viewer.rect,
+            zoom: partway.zoom,
+            pan: partway.pan,
+        };
+        let at = frame.screen_to_image(16, 16, cursor).unwrap();
+        assert!((before.x - at.x).abs() < 1e-6 && (before.y - at.y).abs() < 1e-6);
+        viewer.motion = Some(Theme::light().with_reduce_motion(true).motion());
+        viewer.fit_to_viewport();
+        assert!(!viewer.needs_animation_frame());
+        assert_eq!(viewer.viewport().pan, Vec2::ZERO);
+        viewer.mark_drawn();
+        dispatch(
+            &mut viewer,
+            &WindowEvent::CursorMoved {
+                device_id: winit::event::DeviceId::dummy(),
+                position: PhysicalPosition::new(320., 50.),
+            },
+        );
+        assert!(
+            !viewer.needs_redraw(),
+            "idle pointer travel leaves the picture alone"
+        );
     }
 
     #[test]
