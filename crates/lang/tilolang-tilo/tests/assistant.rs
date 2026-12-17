@@ -2265,7 +2265,14 @@ fn model_picker_effort_picker_model_switches_live_reasoning_and_no_plain_reply_s
     assert_shows(&mut open, "Answered by gpt-5");
     assert_shows(&mut open, "Usage");
     assert_shows(&mut open, "350 ms");
-    assert_shows(&mut open, "1.5k tokens (1.2k in / 300 out) · $0.0123");
+    let reply = rows(&mut open)
+        .iter()
+        .map(crate::fixtures::text_words)
+        .find(|words| words.iter().any(|word| word == "Answered by gpt-5"))
+        .expect("the answer carries its receipt");
+    for fact in ["1.5k tokens", "1.2k input", "300 output", "$0.0123"] {
+        assert!(reply.iter().any(|word| word == fact), "{fact}: {reply:?}");
+    }
     assert!(
         !shown(&mut open).iter().any(|s| s.starts_with("GPT-5 ·")),
         "duration and usage must not repeat the model caption"
@@ -2287,7 +2294,11 @@ fn model_picker_effort_picker_model_switches_live_reasoning_and_no_plain_reply_s
     answer(&ada, &answering, "One more detail.", "turn-plain");
     open.poll_patches().unwrap();
     assert_shows(&mut open, "One more detail.");
-    assert_shows(&mut open, "1.5k tokens · $0.0123");
+    // The composer totals count a multi-part answer once. Its receipt
+    // also appears in the message, alongside the input and output counts.
+    assert!(nodes(open.tree()).iter().any(|node| {
+        node.children.len() == 2 && crate::fixtures::text_words(node) == ["1.5k tokens", "$0.0123"]
+    }));
     let parts: Vec<_> = rows(&mut open)
         .iter()
         .map(crate::fixtures::text_words)
