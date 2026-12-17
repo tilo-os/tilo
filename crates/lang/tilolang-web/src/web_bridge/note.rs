@@ -115,7 +115,7 @@ fn paragraph_edit(
     if old.len() != base.blocks.len().max(1) {
         return Err(CHANGED);
     }
-    let room = old.len().min(next.len()) - 1;
+    let room = old.len().min(next.len()).checked_sub(1).ok_or(CHANGED)?;
     let place = old
         .iter()
         .zip(&next)
@@ -126,13 +126,23 @@ fn paragraph_edit(
         .iter()
         .rev()
         .zip(next.iter().rev())
-        .take(room - place)
+        .take(room.checked_sub(place).ok_or(CHANGED)?)
         .take_while(|(a, b)| a == b)
         .count();
-    let was = old[place..old.len() - tail].join("\n");
-    let written = next[place..next.len() - tail].join("\n");
-    let end = base.blocks.len() - tail;
-    let blocks = tilolang_tilo::paragraph::splice(&base.blocks[place..end], &was, &written)?;
+    let was = old
+        .get(place..old.len().checked_sub(tail).ok_or(CHANGED)?)
+        .ok_or(CHANGED)?
+        .join("\n");
+    let written = next
+        .get(place..next.len().checked_sub(tail).ok_or(CHANGED)?)
+        .ok_or(CHANGED)?
+        .join("\n");
+    let end = base.blocks.len().checked_sub(tail).ok_or(CHANGED)?;
+    let blocks = tilolang_tilo::paragraph::splice(
+        base.blocks.get(place..end).ok_or(CHANGED)?,
+        &was,
+        &written,
+    )?;
     let mut now = base.clone();
     now.blocks.splice(place..end, blocks);
     Ok((
