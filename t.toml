@@ -9529,9 +9529,19 @@ on = ["idle:120m", "stable"]
 # The shell and Assistant load this module on demand. Build it once for
 # both sites, independently of the docs and the browser runtime.
 [[check]]
-name = "tilolang-web-page"
-run = "bash crates/lang/tilolang-web/build-page.sh /target/publish/tilolang-web"
+name = "tilolang-web-module"
+run = "bash crates/lang/tilolang-web/build-module.sh /target/publish/tilolang-web-module"
 egress = { to = ["code.tilo.so:443"], pinned = true }
+requires = ["arch=x86_64"]
+outputs = ["/target/publish/tilolang-web-module/**"]
+default = false
+
+# A launcher or app edit only repacks the page. Reuse the optimized engine.
+[[check]]
+name = "tilolang-web-page"
+run = "bash crates/lang/tilolang-web/build-page.sh /target/publish/tilolang-web /target/publish/tilolang-web-module"
+needs = ["tilolang-web-module", "font-seed"]
+env = { TILO_FONT_ASSET_CACHE = "/target/font-seed", TILO_FONT_ASSETS_OFFLINE = "1" }
 requires = ["arch=x86_64"]
 outputs = ["/target/publish/tilolang-web/**"]
 default = false

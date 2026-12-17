@@ -1,23 +1,24 @@
 # tilolang-web
 
-Tilolang in a browser page: compile a tree of package files, run an app over one of its
-scenarios with its window laid out by the toolkit and written as semantic HTML, and the
-two-person playground over one source text. It is the engine of the tilolang.dev playground and
-gallery, and nothing else: Tilo's own web pages are drawn on the server.
+The browser engine runs the Tilo web shell, its apps and the tilolang.dev playground
+and gallery. It compiles app sources, lays out their views with the shared UI toolkit
+and renders semantic HTML.
 
 ## Building the bundle
 
-```sh
-crates/lang/tilolang-web/build-page.sh OUT     # default OUT: target/tilolang-web
-```
+Run `t test tilolang-web-page` to build the bundle. The `tilolang-web-module` dependency
+compiles Rust for `wasm32-unknown-unknown`, runs wasm-bindgen and optimizes the module.
+The page check adds app sources and fonts. Editing a launcher view in `apps/tl/shell`
+can reuse the compiled module.
 
-It needs the `wasm32-unknown-unknown` target and `wasm-bindgen` 0.2.108, and builds with
-profile `wasm-release` (`PROFILE=wasm-dev` builds faster). In the tilo repo, build on the build
-server: `t exec -- crates/lang/tilolang-web/build-page.sh OUT`, fetched back with `--fetch`.
+For a standalone build, `crates/lang/tilolang-web/build-page.sh OUT` runs both steps.
+It defaults to `target/tilolang-web` and the `wasm-release` profile. Set `PROFILE=wasm-dev`
+for a faster development build.
 
 | File | What it is |
 | --- | --- |
 | `tilolang_web.js`, `tilolang_web.d.ts`, `tilolang_web_bg.wasm`, `snippets/` | The module. `snippets/` holds JS that some toolkit crates import; keep it next to the `.js` file. |
+| `apps-index.json`, `apps/<slug>.json` | The app catalogue and individual packages with their transitive dependencies. The shell loads these as needed. |
 | `apps.json` | Every file of `apps/tl/**` (`.tl`, `locales/*.ftl`, `app.ids`, `tilo-app.toml`, `surface.toml`) and the `tilo-app.toml` and `surface.toml` of every native app in `apps/*/` that has both, by its repo path, which is what `open_app` and `compile_package` take. |
 | `fonts/` | The two startup fonts (Tilo Sans, Onest Cyrillic, about 400 KB) the page hands over before it opens an app. |
 

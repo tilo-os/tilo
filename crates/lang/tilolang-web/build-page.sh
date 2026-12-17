@@ -7,37 +7,20 @@
 # the product catalog's startup fonts a page hands over (`add_font`) before it opens an app and
 # the web cuts of Tilo Sans the page's stylesheet names (`/fonts/*.woff2`).
 #
-#   crates/lang/tilolang-web/build-page.sh [OUT]     (default: target/tilolang-web)
+#   crates/lang/tilolang-web/build-page.sh [OUT [BUILT_MODULE_DIR]]     (default: target/tilolang-web)
 #
 # PROFILE picks the cargo profile (default `wasm-release`; `wasm-dev` builds faster).
 set -euo pipefail
 
 cd "$(dirname "${BASH_SOURCE[0]}")/../../.."
-profile="${PROFILE:-wasm-release}"
 out="${1:-target/tilolang-web}"
-
-cargo build --locked --target wasm32-unknown-unknown --profile "$profile" -p tilolang-web
-mkdir -p "$out/fonts"
-wasm-bindgen --target web --out-dir "$out" \
-  "${CARGO_TARGET_DIR:-target}/wasm32-unknown-unknown/$profile/tilolang_web.wasm"
-
-if command -v node >/dev/null 2>&1; then
-  node --check "$out/tilolang_web.js"
+mkdir -p "$out/fonts" "$out/apps"
+if [[ -n ${2:-} ]]; then
+  cp -a "$2/." "$out/"
+else
+  bash crates/lang/tilolang-web/build-module.sh "$out"
 fi
 
-if [[ ("$profile" == "wasm-release" || "${WASM_OPT:-0}" == "1") ]] && command -v wasm-opt >/dev/null 2>&1; then
-  wasm-opt -Oz \
-    --enable-bulk-memory \
-    --enable-nontrapping-float-to-int \
-    --enable-sign-ext \
-    --enable-mutable-globals \
-    --enable-reference-types \
-    --enable-simd \
-    "$out/tilolang_web_bg.wasm" -o "$out/tilolang_web_bg.wasm.opt" \
-    && mv "$out/tilolang_web_bg.wasm.opt" "$out/tilolang_web_bg.wasm"
-fi
-
-mkdir -p "$out/apps"
 python3 - "$out" <<'PY'
 import base64, json, pathlib, re, sys
 out = pathlib.Path(sys.argv[1])
