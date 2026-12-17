@@ -3088,7 +3088,7 @@ view found_page(f: Found) {
                                     text(
                                         if f.language == "" {
                                             "EPUB"
-                                        } else { "EPUB · {f.language}" },
+                                        } else { "EPUB ({f.language})" },
                                         role: .caption,
                                         secondary: true,
                                     )
@@ -4061,14 +4061,14 @@ view book_page(b: Book) {
                                     "Page {page_number}"
                                 } else { "{book_pct}%" }
                             } else if numbered {
-                                "Page {page_number} of {pages} · {book_pct}%"
+                                "Page {page_number} of {pages} ({book_pct}%)"
                             } else {
-                                "Chapter {chapter + 1} of {total_chapters} · {book_pct}%"
+                                "Chapter {chapter + 1} of {total_chapters} ({book_pct}%)"
                             },
                             role: .plain,
                             icon: .chevron_down,
                             description: if numbered and compact {
-                                "Go to location · Chapter {chapter + 1} of {total_chapters} · {book_pct}%"
+                                "Go to location: chapter {chapter + 1} of {total_chapters} ({book_pct}%)"
                             } else { "Go to location" },
                         ) {
                             on press: set(inspected, [])
@@ -4583,16 +4583,16 @@ view mark_line(
                 item: m,
                 title: m.excerpt,
                 wrap_title: true,
-                secondary: if m.kind == "note" { "Note · {location}" } else { location },
+                secondary: if m.kind == "note" { "Note: {location}" } else { location },
                 swatch: if m.kind == "bookmark" { .none } else { .some(m.color) },
                 icon: if m.kind == "bookmark" {
                     .bookmark
                 } else if m.kind == "note" { .pencil } else { .highlighter },
                 description: if m.kind == "bookmark" {
-                    "Bookmark · {location}"
+                    "Bookmark: {location}"
                 } else if m.kind == "note" {
-                    "Note · {location}"
-                } else { "Highlight · {location}" },
+                    "Note: {location}"
+                } else { "Highlight: {location}" },
             ) {
                 on activate: set(origin, departure)
                     .then(set(show_marks, false))

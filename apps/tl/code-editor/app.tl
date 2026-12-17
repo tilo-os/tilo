@@ -2297,12 +2297,12 @@ action replace_in_project(
     }
 }
 
-/// Detects whether a file uses CRLF or LF line endings.
+/// Detects whether a file uses CR+LF or LF line endings.
 fn line_ending_of(e: Entry) -> Text {
-    if e.text.contains("\r\n") { "CRLF" } else { "LF" }
+    if e.text.contains("\r\n") { "CR+LF" } else { "LF" }
 }
 
-/// Converts a file's line endings between LF and CRLF.
+/// Converts a file's line endings between LF and CR+LF.
 action set_line_ending(e: Entry, crlf: Bool) (icon: .file_text, label: "Line endings") {
     let lf = e.text.replace("\r\n", "\n")
     e.text = if crlf { lf.replace("\n", "\r\n") } else { lf }
@@ -2815,7 +2815,7 @@ view git_diff_panel(p: Project, e: Entry) {
                     title: if hunk.summary != "" {
                         hunk.summary
                     } else { "{hunk.kind} ({hunk.count} lines)" },
-                    meta: "line {hunk.line + 1} · {hunk.kind}",
+                    meta: "line {hunk.line + 1}: {hunk.kind}",
                     icon: if hunk.kind == "added" {
                         .plus
                     } else if hunk.kind == "deleted" { .minus } else { .pencil },
@@ -2993,7 +2993,7 @@ template view status_line(p: Project, e: Entry, panel: State<Text>) {
             ui.MenuItem("LF", checked: line_ending_of(e) == "LF") {
                 on choose: set_line_ending(e, false)
             }
-            ui.MenuItem("CRLF", checked: line_ending_of(e) == "CRLF") {
+            ui.MenuItem("CR+LF", checked: line_ending_of(e) == "CR+LF") {
                 on choose: set_line_ending(e, true)
             }
         }

@@ -1226,7 +1226,7 @@ d-744hb56m = Projekt
     .w-keyboard-shortcuts = Tastenkürzel
     .w-utf-8 = UTF-8
     .w-lf = LF
-    .w-crlf = CRLF
+    .w-cr-lf = CR+LF
     .w-command-palette = Befehlspalette
     .w-close = Schließen
     .w-filter-commands = Befehle filtern…
@@ -1353,7 +1353,7 @@ d-bbheeez5 = Dateiansicht
     .w-keyboard-shortcuts = Tastenkürzel
     .w-utf-8 = UTF-8
     .w-lf = LF
-    .w-crlf = CRLF
+    .w-cr-lf = CR+LF
     .w-close = Schließen
     .w-ctrl-shift-p = Strg+Umschalt+P
     .w-command-palette = Befehlspalette
@@ -1622,12 +1622,12 @@ d-b2xtkoqx-case = Groß-/Kleinschreibung
 d-b2xtkoqx-word = Ganzes Wort
 
 d-36wjkqib = Zeilenenden
-    .doc = Wandelt die Zeilenenden einer Datei zwischen LF und CRLF um.
+    .doc = Wandelt die Zeilenenden einer Datei zwischen LF und CR+LF um.
 
-d-36wjkqib-crlf = CRLF
+d-36wjkqib-crlf = CR+LF
 
 d-743mpgsy = Zeilenende
-    .w-crlf = CRLF
+    .w-cr-lf = CR+LF
     .w-lf = LF
 
 d-kj56c6wd = Einrückung
@@ -1641,6 +1641,6 @@ d-6sjegenm = Git-Änderungen
     .w-refresh-diff = Diff aktualisieren
     .w-no-uncommitted-changes-in-this-file = Keine ungespeicherten Git-Änderungen in dieser Datei
     .w-lines = { $kind } ({ $count } Zeilen)
-    .w-line = Zeile { $value } · { $kind }
+    .w-line = Zeile { $value }: { $kind }
 
 d-hnh3db2v = Eintragsvorschau

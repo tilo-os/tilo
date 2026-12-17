@@ -2069,7 +2069,7 @@ fn layer_attribution(layer: MapLayer) -> Text {
     } else if layer == .terrain {
         "© OpenTopoMap (CC-BY-SA)"
     } else if layer == .transit {
-        "© OpenStreetMap · ÖPNVKarte"
+        "© OpenStreetMap, ÖPNVKarte"
     } else { "© OpenStreetMap contributors" }
 }
 
@@ -2849,12 +2849,18 @@ view place_card(a: Atlas, place: Place, chosen: State<Text>, seen: List<Float>) 
             }
         }
         row(gap: .tight, wrap: true) {
-            ui.Button(if place.kept { "Saved" } else { "Save" }, icon: .star, toggled: place.kept) {
+            ui.Button(
+                if place.kept { "Unsave" } else { "Save" },
+                icon: .star,
+                toggled: place.kept,
+            ) {
                 on press: save_place(place)
             }
             ui.Button("Directions", icon: .route, role: .primary) {
                 on press: directions(atlas, from_words: "", to_words: place.name)
             }
+        }
+        row(gap: .tight, wrap: true) {
             ui.MenuButton("Collection", icon: .folder) {
                 ui.MenuItem("None", checked: place.collection == "") {
                     on choose: set_place_collection(place, "")
@@ -2909,7 +2915,8 @@ view measure_card(a: Atlas, seen: List<Float>) {
         if vertices == 0 {
             ui.Text("Click points on the map to measure distance.", role: .caption, secondary: true)
         } else {
-            ui.Text("{vertices} points · {distance_text(total_m)}", role: .body, numeric: true)
+            ui.Text("{vertices} points", role: .body, numeric: true)
+            ui.Text(distance_text(total_m), role: .body, numeric: true)
         }
         row(gap: .tight, wrap: true) {
             ui.Button("Add centre point", icon: .map_pin, size: .small) {
