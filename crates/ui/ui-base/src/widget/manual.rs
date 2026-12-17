@@ -112,6 +112,7 @@ pub struct Manual {
     baseline: Vec<(NodeId, Style)>,
     info: Rc<Cell<Option<ManualLayout>>>,
     invalidation: ManualInvalidation,
+    front_first: bool,
 }
 impl Manual {
     pub fn new(
@@ -124,6 +125,7 @@ impl Manual {
             baseline: Vec::new(),
             info: Rc::new(Cell::new(None)),
             invalidation: ManualInvalidation::default(),
+            front_first: false,
         }
     }
     /// A region that takes its parent's whole box on both axes, as a canvas's viewport does:
@@ -136,6 +138,14 @@ impl Manual {
         };
         self
     }
+    /// Visit overlapping children from the front for keyboard entry and Tab.
+    /// Keep their paint order, hit testing and each child's own traversal intact.
+    #[must_use]
+    pub fn focus_front_first(mut self, enabled: bool) -> Self {
+        self.front_first = enabled;
+        self
+    }
+
     #[must_use]
     pub fn child(mut self, child: Element) -> Self {
         self.parts.children.push(child);
@@ -192,6 +202,11 @@ impl Manual {
 }
 impl Widget for Manual {
     crate::retained_parts!("Manual", custom_apply_layout);
+
+    fn focus_child_order(&self) -> Option<Vec<usize>> {
+        (self.front_first && self.len() > 1).then(|| (0..self.len()).rev().collect())
+    }
+
     fn apply_layout(&mut self, tree: &TaffyTree<()>, node: NodeId, origin: Point) {
         self.parts.apply_layout(tree, node, origin);
         // Probes may solve policies, but only actual placement acknowledges

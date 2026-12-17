@@ -1822,7 +1822,9 @@ impl Map {
                 height: available.height.max(0.0),
             })
         });
-        region = region.filling();
+        // A desktop paints its front window last. Give its controls the
+        // keyboard first, without reversing the reading order of a free canvas.
+        region = region.filling().focus_front_first(contain);
         for view in views {
             region = region.child(view);
         }

@@ -132,6 +132,10 @@ fn a_dock_on_the_foot_magnifies_under_the_pointer() {
     let mut dark = tilo_ui_base::Theme::dark();
     dark.reduce_motion = false;
     let mut shell = StagedWindow::staged("the traditional desktop", (1280, 800), dark);
+    // The first keystroke belongs to Q3 plan. Lentil soup is painted
+    // first, behind it, and has its own editable title.
+    let entry = shell.harness.focused_access_node().expect("keyboard entry");
+    assert_eq!(entry.value.as_deref(), Some("Q3 plan"));
     let (grown, centre) = magnify(&mut shell, true);
     assert!(
         grew_in_place(&grown, centre),
