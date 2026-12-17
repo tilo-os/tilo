@@ -13,7 +13,10 @@ use std::collections::BTreeMap;
 use fs_protocol::tree::{CHUNK_NODES, FILES_APP, TREE_KIND};
 use tilo_fs::namespace::{MountAuthor, Namespace};
 
-use crate::workspaces::fixtures::{DEVICE_WRITERS, decide_as_a_daemon, install_app, shared};
+use crate::workspaces::fixtures::{
+    DEVICE_WRITERS, decide_as_a_daemon, founding_apps_written, group_keys, hosting_device,
+    install_app, invited, laptop, test_host_holding,
+};
 use crate::workspaces::resources::write_work::{self, Work};
 
 /// How many changes a measured write carries.
@@ -28,9 +31,14 @@ const WIDER_COUNTERS_PER_CHANGE: usize = 16;
 /// [`CHANGES`], as the work it did.
 async fn costs(chunks: usize, nodes: usize) -> Vec<(usize, Work)> {
     let state = tempfile::tempdir().unwrap();
-    let (serving, _, created, _) = shared(state.path(), "Tree", 61).await;
+    let (key, cert) = hosting_device();
+    let serving = test_host_holding(state.path(), &key, &cert, group_keys()).await;
+    let (serving, _, created, _) = invited(serving, &cert, "Tree", 61, laptop(61)).await;
     let workspace = created.workspace.clone();
     let workspaces = serving.workspaces().clone();
+    // Creation answers before the founding installs land. Wait before installing anything
+    // else so the fixture cannot mistake a later install for the founding write.
+    founding_apps_written(&workspaces, &workspace).await;
     for (app, _) in DEVICE_WRITERS {
         install_app(&workspaces, &workspace, app)
             .await
@@ -74,6 +82,23 @@ async fn costs(chunks: usize, nodes: usize) -> Vec<(usize, Work)> {
             .expect("the workspace takes the tree");
         sent.insert(write.chunk, write.heads);
     }
+    // Installs ask the host to replay its store. Finish that setup before counting
+    // process-wide work, including every receive caused by the measured writes.
+    {
+        use tilo_lock::MutexRecover as _;
+        let mut moved = workspaces.inner.replays_moved.subscribe();
+        tilo_test_env::within("the setup replays finish", async {
+            while workspaces
+                .inner
+                .replaying
+                .lock_recover()
+                .contains_key(&workspace)
+            {
+                moved.changed().await.expect("the service runs");
+            }
+        })
+        .await;
+    }
     let mut made = total;
     let mut measured = Vec::new();
     for k in CHANGES {
@@ -106,6 +131,24 @@ async fn costs(chunks: usize, nodes: usize) -> Vec<(usize, Work)> {
     }
     drop(workspaces);
     serving.shutdown().await;
+    let reopened = test_host_holding(state.path(), &key, &cert, group_keys()).await;
+    for (chunk, heads) in sent {
+        let bytes = reopened
+            .workspaces()
+            .stored_record(
+                &workspace,
+                FILES_APP,
+                &tilo_fs::tree_sync::document_for(chunk),
+            )
+            .unwrap()
+            .expect("the tree record persisted");
+        assert_eq!(
+            automerge::AutoCommit::load(&bytes).unwrap().get_heads(),
+            heads,
+            "reopened tree record {chunk}"
+        );
+    }
+    reopened.shutdown().await;
     measured
 }
 
