@@ -4503,7 +4503,16 @@ default = false
 [[check]]
 name = "layout-check-tool-{arch}"
 egress = { to = ["code.tilo.so:443"], pinned = true }
-run = "bash tools/test-env.sh --build cargo build --locked -p tilo-layout-check --bin tilo-layout-check\nmkdir -p /target/layout-check-tool/{arch}\ncp \"$CARGO_TARGET_DIR/debug/tilo-layout-check\" /target/layout-check-tool/{arch}/tilo-layout-check"
+# The catalogue build scripts watch each entry and surface they read.
+# Key discovery by the list of entry paths, so edits to app views alone
+# don't cause Cargo to rebuild the tool that reads them at run time.
+run = '''
+TILO_FLEET_ENTRY_NAMES=$(bash -O nullglob -O dotglob -c 'printf "%q " apps/*/fleet.json apps/tl/*/fleet.json')
+export TILO_FLEET_ENTRY_NAMES
+bash tools/test-env.sh --build cargo build --locked -p tilo-layout-check --bin tilo-layout-check
+mkdir -p /target/layout-check-tool/{arch}
+cp "$CARGO_TARGET_DIR/debug/tilo-layout-check" /target/layout-check-tool/{arch}/tilo-layout-check
+'''
 cargo = "build --locked -p tilo-layout-check --bin tilo-layout-check"
 env = { CARGO_PROFILE_DEV_DEBUG = "0" }
 outputs = ["/target/layout-check-tool/{arch}/**"]

@@ -208,17 +208,18 @@ fn watch(path: &Path) {
 
 /// Every app's committed entry, in the order the fleet reads them: a native app's entry under
 /// `apps` and a tilolang package's under `apps/tl`, each a `fleet.json` beside its declaration.
-/// Each app directory is watched, so an app added or removed reruns this script; a file inside
-/// one reruns it through the entry's own path, watched when it is read.
+/// The caller watches the contents of each entry. Here we track additions and removals.
 fn entries_of(root: &Path) -> Vec<PathBuf> {
     let apps = root.join("apps");
-    // The containers are watched for a new app's directory; each app's own directory for the
-    // entry it gains or loses.
-    watch(&apps);
-    watch(&apps.join("tl"));
+    // Cargo watches directories recursively. The preview build supplies the
+    // entry names on every invocation so editing an app's view can reuse
+    // the catalogue. Other callers still need directory discovery.
+    println!("cargo::rerun-if-env-changed=TILO_FLEET_ENTRY_NAMES");
+    if env::var_os("TILO_FLEET_ENTRY_NAMES").is_none() {
+        watch(&apps);
+    }
     let mut files = Vec::new();
     for dir in dirs(&apps).into_iter().chain(dirs(&apps.join("tl"))) {
-        watch(&dir);
         let file = dir.join("fleet.json");
         if file.is_file() {
             files.push(file);

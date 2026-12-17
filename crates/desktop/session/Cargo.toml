@@ -378,7 +378,7 @@ tilo-presentation = { path = "../../platform/tilo-presentation", features = ["vu
 # The shell's package (`apps/tl/shell`), compiled as the session starts, and the shell's
 # action vocabulary.
 tilolang-engine = { path = "../../lang/tilolang-engine" }
-tilolang-tilo = { path = "../../lang/tilolang-tilo" }
+tilolang-tilo = { path = "../../lang/tilolang-tilo", features = ["embedded-setup"] }
 # Each workspace's tilolang records, served to the session as its service, and their notices.
 tilolang-service = { path = "../../lang/tilolang-service" }
 # The rule that finds a package's styles, for the layout's own styles a session offers even

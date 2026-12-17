@@ -11,6 +11,9 @@ repository.workspace = true
 homepage.workspace = true
 
 [features]
+# Only the trusted session needs a built-in copy. Preview tools load the
+# working tree's setup package like any other app.
+embedded-setup = []
 # Shared agreement test harness (`instance::testing`) driving every `Platform` implementer through
 # the same table of dates, times, clocks, week starts and localized date parsing.
 test-support = ["tilo-clock/test-support"]

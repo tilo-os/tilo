@@ -1381,7 +1381,7 @@ doc = false
 "tilolang-runtime" = { path = "../../crates/lang/tilolang-runtime", default-features = false, features = ["default", "wasmtime"] }
 "tilolang-rust" = { path = "../../crates/lang/tilolang-rust", default-features = false, features = [] }
 "tilolang-service" = { path = "../../crates/lang/tilolang-service", default-features = false, features = [] }
-"tilolang-tilo" = { path = "../../crates/lang/tilolang-tilo", default-features = false, features = ["test-support"] }
+"tilolang-tilo" = { path = "../../crates/lang/tilolang-tilo", default-features = false, features = ["embedded-setup", "test-support"] }
 "tilolang-web" = { path = "../../crates/lang/tilolang-web", default-features = false, features = [] }
 "tilolang-window" = { path = "../../crates/lang/tilolang-window", default-features = false, features = [] }
 "tilolang-workspace" = { path = "../../crates/lang/tilolang-workspace", default-features = false, features = [] }
