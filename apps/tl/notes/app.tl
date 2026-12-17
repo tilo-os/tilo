@@ -1451,7 +1451,7 @@ view notebook(nb: Notebook) {
         below: {
             let pinned_count = nb.notes.filter(n -> n.pinned and not n.archived).count()
             let archived_count = nb.notes.filter(n -> n.archived).count()
-            stack(gap: .group) {
+            stack(gap: .related) {
                 ui.SectionDivider()
                 note_outline(heading_lines, heading_levels, reveal)
                 if pinned_count > 0 or archived_count > 0 or filter_mode != "" {
@@ -2037,29 +2037,33 @@ view note_details(n: Note) {
                 text("{tasks_done}/{tasks_total} done", role: .caption, secondary: true)
             }
         }
-        if not n.tags.is_empty() or not nb.tags.is_empty() {
-            for t in n.tags {
-                // A tag deleted from the notebook is carried by no note any more.
-                if nb.tags.any(x -> x.name == t) {
-                    ui.Chip(t) {
-                        on remove: untag(n, t)
+        // Keep the tags and their controls together when the facts leave
+        // only part of a line. A longer set of tags can still wrap inside.
+        row(gap: .related, align: .center, wrap: true) {
+            if not n.tags.is_empty() or not nb.tags.is_empty() {
+                for t in n.tags {
+                    // A tag deleted from the notebook is carried by no note any more.
+                    if nb.tags.any(x -> x.name == t) {
+                        ui.Chip(t) {
+                            on remove: untag(n, t)
+                        }
                     }
                 }
-            }
-            if not nb.tags.is_empty() {
-                ui.MenuButton("Tag", icon: .tag, size: .small, role: .plain) {
-                    for t in nb.tags {
-                        ui.MenuItem(t.name, checked: n.tags.contains(t.name)) {
-                            on choose: if n.tags.contains(t.name) {
-                                untag(n, t.name)
-                            } else { tag(n, t.name) }
+                if not nb.tags.is_empty() {
+                    ui.MenuButton("Tag", icon: .tag, size: .small, role: .plain) {
+                        for t in nb.tags {
+                            ui.MenuItem(t.name, checked: n.tags.contains(t.name)) {
+                                on choose: if n.tags.contains(t.name) {
+                                    untag(n, t.name)
+                                } else { tag(n, t.name) }
+                            }
                         }
                     }
                 }
             }
-        }
-        ui.Reactions(reactions: n.reactions) {
-            on toggle(e): react(n, e)
+            ui.Reactions(reactions: n.reactions) {
+                on toggle(e): react(n, e)
+            }
         }
         if n.reacted != "" {
             text("Reacted in the native Notes: {n.reacted}", role: .caption, secondary: true)

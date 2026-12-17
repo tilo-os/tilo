@@ -403,7 +403,7 @@ pub struct AppWindow {
     /// The offsets the person's wheel or fingers asked of a scroll bound to a host's pan: the host
     /// takes them as its own to present ([`Self::take_pan_asks`]).
     pan_asks: Vec<f64>,
-    /// The empty states of [`Self::built`] that offer the window's primary action, by key, with
+    /// Empty states and tree headers offering the primary action, by key, with
     /// the key of the bar's control they press ([`crate::shell::offer_primary`]).
     offered_presses: HashMap<String, String>,
     built: Option<UiNode>,
@@ -2528,6 +2528,8 @@ impl AppWindow {
             ));
         }
         if self.standing == SidebarPlacement::Screen {
+            self.offered_presses
+                .extend(crate::shell::tree_primary(&mut composed));
             // The control is the state's own here, so the line under it names what it starts;
             // where the columns stand beside each other the bar's control speaks for itself, and
             // the state keeps its words alone.
@@ -3750,10 +3752,10 @@ impl AppWindow {
             self.pan_asks.push(*at);
             return;
         }
-        // An empty state's offer of the window's primary action is the bar's control, which the
+        // A tree header or empty state offers the original bar control, which the
         // view declared: its press is that control's, run on what the view gave it.
         let offered = match &event {
-            UiEvent::Fire(key, name, _, _) if name == crate::shell::OFFERED => {
+            UiEvent::Fire(key, name, _, _) if name == crate::shell::OFFERED || name == "press" => {
                 self.offered_presses.get(key).cloned()
             }
             _ => None,

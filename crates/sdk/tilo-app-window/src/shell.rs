@@ -549,6 +549,33 @@ fn primary_action(shell: &UiNode) -> Option<(String, String, Event)> {
         })
 }
 
+/// A populated tree on its own screen has no body bar. Keep its creation command
+/// reachable there too. The two bars can trade places without rebuilding the view.
+pub(crate) fn tree_primary(shell: &mut UiNode) -> Option<(String, String)> {
+    fn contains_tree(node: &UiNode) -> bool {
+        node.kind == "ui.TreeView" || node.children.iter().any(contains_tree)
+    }
+    if has_overview(shell) || !part_children(shell, "sidebar").iter().any(contains_tree) {
+        return None;
+    }
+    let (key, label, press) = primary_action(shell)?;
+    let button = part_children(shell, "actions")
+        .iter()
+        .find(|node| node.key == key)?;
+    let copy = prefixed(button, "list#");
+    let bar = part_mut(shell, "sidebar_actions")?;
+    if bar.children.iter().any(|node| {
+        node.props.get("role") == Some(&Value::text("primary"))
+            || node.props.get("label") == Some(&Value::text(label.as_str()))
+            || node.events.get("press") == Some(&press)
+    }) {
+        return None;
+    }
+    let mapping = (copy.key.clone(), key);
+    bar.children.insert(0, copy);
+    Some(mapping)
+}
+
 /// Let the empty states of `columns` offer the window's primary action: a state that says
 /// nothing is there yet is also where the first one is made. A state that names its own action
 /// keeps it. At a size that stands the columns beside the body the window offers the action in

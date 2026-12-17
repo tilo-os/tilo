@@ -3223,6 +3223,62 @@ fn chooser_page(content: Vec<UiNode>) -> Vec<ToUi> {
     ]
 }
 
+#[test]
+fn a_phone_tree_can_create_another_item_without_opening_one_first() {
+    let (mut app, window_end) = tilo_render_protocol::patch::local::pair();
+    let mut window = AppWindow::new(Box::new(window_end), Vec::new());
+    let mut page = chooser_page(vec![UiNode::empty(&kind("EmptyState"), "unopened")]);
+    let tree = page
+        .iter_mut()
+        .find_map(|message| match message {
+            ToUi::Open { tree, .. } => Some(tree),
+            _ => None,
+        })
+        .expect("the notebook opens");
+    let sidebar = tree
+        .children
+        .iter_mut()
+        .find(|part| part.key == "shell#sidebar")
+        .unwrap();
+    let mut notes = UiNode::empty(&kind("TreeView"), "notes");
+    notes
+        .props
+        .insert("name".to_owned(), Value::text("My notebook"));
+    sidebar.children = vec![notes];
+    send(&mut app, &page);
+    window.receive();
+    let mut harness = ui::headless::Driver::new(ui::State::new(), Box::new(window), (390, 844));
+    harness.present_in_window_bar();
+    harness.relayout();
+    harness.relayout();
+    assert_eq!(
+        drawn_window(&mut harness).shell_ref().unwrap().front_pane(),
+        NavPane::Sidebar
+    );
+    let action = named_node(&harness, "New note");
+    harness
+        .perform_a11y_action(action, &tilo_ui_base::a11y::Action::Activate)
+        .unwrap();
+    drawn_window(&mut harness).flush();
+    let messages = sent(&mut app);
+    assert!(
+        messages.iter().any(|message| match message {
+            ToApp::Invoke { address, .. } => address.action == "new",
+            ToApp::Fire { key, event, .. } => key == "shell#new" && event == "press",
+            _ => false,
+        }),
+        "{messages:?}"
+    );
+    harness.relayout_at((1280, 800)).unwrap();
+    harness.relayout();
+    let built = drawn_window(&mut harness).composed().unwrap();
+    assert_eq!(
+        crate::shell::part_children(built, "sidebar_actions").len(),
+        1
+    );
+    assert_eq!(crate::shell::part_children(built, "actions").len(), 1);
+}
+
 /// A one-column window has room for one screen. Where the body holds only an empty state (nothing
 /// chosen or open), the screen is the sidebar, where the person chooses; the empty body is no
 /// screen to open on.
