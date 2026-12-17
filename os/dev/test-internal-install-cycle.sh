@@ -474,8 +474,15 @@ jq -e --arg username "$TILO_USER" '.step == "disk" and .storage.method == "along
   and .storage.staged and .storage.selected == "/dev/vda" and .status == ""
   and .options.hostname == "cycle-tilo" and .account.username == $username' "$evidence/05-disk.json" >/dev/null \
   || die "the staged disk or handoff profile was not selected"
-wait_screen 05-disk 'Tilo[[:space:]]+alongside[[:space:]]+Linux' 30 2 \
-  || die "the staged installer did not show the alongside destination"
+# The console established which disk is selected. Check the visible escape
+# route and allocation, independent of how the installer phrases its heading.
+wait_screen 05-disk 'Return[[:space:]]+to[[:space:]]+Linux' 10 2 "" stop-at-view-error \
+  || die "the staged installer did not show how to return to Linux"
+allocation="$(ocr_flat "$out/05-disk.txt")"
+for gib in "$target_gib" "$root_gib"; do
+  grep -Eqi "(^|[^0-9])${gib}([.,]0+)?[[:space:]]*GiB" <<<"$allocation" \
+    || die "the staged installer did not show the expected ${gib} GiB allocation"
+done
 record_step 05-staged-installer ok 05-disk.txt
 ic invoke next@installer || die "installer rejected the staged disk"
 ic wait-step account --save "$evidence/06-account.json" || die "installer did not reach Account"
