@@ -772,6 +772,21 @@ mod tests {
     }
 
     #[test]
+    fn a_cut_that_did_not_record_role_grants_keeps_the_workspaces_refusals_to_the_role() {
+        // A cut written before standings held the grants given to roles says nothing of them:
+        // the write it keeps is judged under the role grants the workspace holds, refusals
+        // included, never under none.
+        let mut recorded = serde_json::to_value(editor()).unwrap();
+        recorded.as_object_mut().unwrap().remove("by_role");
+        let prior: Standing = serde_json::from_value(recorded).unwrap();
+        let mut policy = crew(1);
+        let refused = given("e", Grantee::role(Role::Editor), Answer::Deny);
+        policy.grants.push(refused.clone());
+        let person = format!("{:064x}", 0);
+        assert!(prior.held_in(policy, &person).grants.contains(&refused));
+    }
+
+    #[test]
     fn a_deny_to_a_role_of_a_thousand_members_cuts_each_of_them_once() {
         let before = crew(1_000);
         let mut after = before.clone();
