@@ -108,6 +108,9 @@ public enum AssistantWords: String, CaseIterable, Sendable {
     case proposedRecurring = "proposed-recurring"
     // The assistant view.
     case assistantView = "assistant-view", assistantOn = "assistant-on", assistantPaused = "assistant-paused"
+    case assistantOffHost = "assistant-off-host", assistantUnavailable = "assistant-unavailable"
+    case assistantMissing = "assistant-missing"
+    case assistantStoppedNote = "assistant-stopped-note", checkAssistant = "check-assistant"
     case pause, resume, model, modelNote = "model-note", noModel = "no-model", noModelNote = "no-model-note", change
     case messagesToday = "messages-today", tokensToday = "tokens-today", ofLimit = "of-limit", spentToday = "spent-today"
     case notCounted = "not-counted", priceUnknown = "price-unknown", somePricesUnknown = "some-prices-unknown"
@@ -611,6 +614,11 @@ public enum AssistantWords: String, CaseIterable, Sendable {
         case .assistantView: "Assistant view"
         case .assistantOn: "Assistant is on"
         case .assistantPaused: "Assistant is paused"
+        case .assistantOffHost: "Assistant is off on this server"
+        case .assistantUnavailable: "Assistant unavailable"
+        case .assistantMissing: "Your workspace didn’t list your assistant. Check again when it’s available."
+        case .assistantStoppedNote: "You can check again after you turn your assistant back on in your workspace."
+        case .checkAssistant: "Check status"
         case .pause: "Pause"
         case .resume: "Resume"
         case .model: "Model"

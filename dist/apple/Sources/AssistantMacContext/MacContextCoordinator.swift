@@ -177,13 +177,7 @@ public final class MacContextCoordinator {
         self.engine = engine; self.defaults = defaults
         self.deviceId = MacContextScraper.stableDeviceId(defaults: defaults)
         let enabled = defaults.stringArray(forKey: Self.enabledKey).map { Set($0.compactMap(MacContextSource.init(rawValue:))) } ?? Set(MacContextSource.allCases)
-        let perms = MacContextPermissionsManager.probe()
-        self.state = MacContextState(
-            isSupported: true, hasCompletedOnboardingStep: false, enabledSources: enabled, permissions: perms,
-            vaultImport: MacVaultImportState(bwCLIAvailable: MacMigration.findBitwardenCLI() != nil)
-        )
-        ensureEventStoreIfGranted(for: perms)
-        installSystemObservers()
+        self.state = MacContextState(isSupported: true, hasCompletedOnboardingStep: false, enabledSources: enabled)
     }
 
     isolated deinit {
@@ -266,6 +260,8 @@ public final class MacContextCoordinator {
         guard let scope = MacContextScope(personID: personID, workspaceID: workspaceID, deviceID: deviceId,
                                           site: engine.settings.origin, route: engine.state) else { return }
         session = scope
+        if observers.isEmpty { installSystemObservers() }
+        publish { $0.vaultImport.bwCLIAvailable = MacMigration.findBitwardenCLI() != nil }
         lastSyncedHash = (defaults.dictionary(forKey: Self.lastHashesByWorkspaceKey) as? [String: String])?[scope.key] ?? ""
         let onboarded = (defaults.stringArray(forKey: Self.onboardedWorkspacesKey) ?? []).contains(scope.key)
         publish { $0.hasCompletedOnboardingStep = onboarded; $0.enabledSources = scope.selected(in: defaults) }
@@ -287,10 +283,15 @@ public final class MacContextCoordinator {
         }
     }
 
-    public func handleSignedOut() {
+    public func suspend() {
         session = nil; retryingReview = nil; cancelBackgroundTasks()
         projectSyncTasks.values.forEach { $0.cancel() }
-        projectSyncTasks.removeAll(); projectBlobCaches.removeAll()
+        projectSyncTasks.removeAll()
+    }
+
+    public func handleSignedOut() {
+        suspend()
+        projectBlobCaches.removeAll()
         lastSyncedHash = ""; lastSyncedSectionHashes = [:]; lastAutoScanAt = nil
         lastGitEmail = ""; lastDisplayName = ""
         lastDiscoveredApps = []; lastDiscoveredDomains = []; lastDiscoveredMailDomains = []; lastMeEmails = []
@@ -308,6 +309,7 @@ public final class MacContextCoordinator {
     }
 
     public func refreshPermissions() {
+        guard current != nil else { return }
         let rawOS = MacContextPermissionsManager.probe()
         if rawOS.contacts == .denied { confirmedGrants.remove(.contacts) }
         if rawOS.calendar == .denied { confirmedGrants.remove(.calendar) }

@@ -190,6 +190,7 @@ final class TiloSourceTests: XCTestCase {
               if (one && window.rowsOnly) noAgents();
               // A server that says each agent whole in its list and offers no read of one agent
               // (`window.wholeRows`): what main's server answered on 17 November 2026.
+              if (!one && window.hideFirst) { window.hideFirst = false; return done({agents: []}); }
               const listed = !one && window.hides > 0 ? (window.hides -= 1, window.agents.filter(agent => !agent.fresh)) : window.agents;
               if (window.wholeRows) { if (one) noAgents(); return done({agents: listed}); }
               if (one) return done(window.agents.find(agent => agent.id === one) ?? null);
@@ -205,7 +206,8 @@ final class TiloSourceTests: XCTestCase {
                 ...(window.wholeRows ? {keeper: ADA, state: 'active'} : {})}));
               // A server that lists it only some reads later (`window.late`: how many reads).
               if (window.late) { window.agents.at(-1).fresh = true; window.hides = window.late; }
-              return done(null);
+              if (window.loseReceipt) return {state: 'accepted'};
+              return done({agent: window.agents.at(-1).id});
             case CHAT + ' retire-agent':
               window.agents.find(agent => agent.id === argument.agent).state = {$variant: 'retired'};
               return done(null);
@@ -1234,6 +1236,81 @@ final class TiloSourceTests: XCTestCase {
 
     // MARK: The first run
 
+    func testPausedPrimaryIsNotReplacedByALaterActiveAgentOrAStalePage() async throws {
+        try await start(.assistant)
+        try await run("""
+            window.wholeRows = true;
+            window.agents = [kept('b', {name:'Assistant', on_host:true}),
+                             kept('a', {name:'Primary', state:'paused', on_host:true})]
+            window.pageAgents = [kept('b',{state:'active'})];
+            location.hash = '#/w/ws-1/so.tilo.chat'; enter(true)
+            """)
+        try await until("paused") { self.setups.last == .assistantStopped(.paused) }
+        try await run("touch()")
+        try await source.makeAssistant()
+        try await until("still paused") { self.setups.last == .assistantStopped(.paused) }
+        XCTAssertNil(source.assistant)
+        XCTAssertNil(source.recipient)
+        let writes = try await page("return JSON.stringify(window.asks.filter(k=>k !== 'chat read' && (k.startsWith('chat ') || k.startsWith('tilo.models '))))")
+        XCTAssertEqual(writes, "[]")
+        try await run("window.agents = []; touch()")
+        try await source.makeAssistant()
+        let created = try await page("return String(window.asks.filter(k=>k==='chat create-agent').length)")
+        XCTAssertEqual(created, "0")
+    }
+
+    func testAnOffHostPrimaryRemainsOffHostAcrossRefreshAndAnExplicitCheck() async throws {
+        try await start(.assistant)
+        try await run("window.agents=[kept('a',{name:'Assistant',on_host:false})]; location.hash = '#/w/ws-1/so.tilo.chat'; enter(true)")
+        try await until("off host") { self.setups.last == .assistantStopped(.offHost) }
+        try await source.makeAssistant()
+        XCTAssertNil(source.recipient)
+        try await run("window.agents[0].on_host=true")
+        try await source.makeAssistant()
+        try await until("owner changed placement") { self.setups.last == .ready }
+        try await run("window.agents[0].state={$variant:'paused'}; touch()")
+        try await until("pause observed on refresh") { self.setups.last == .assistantStopped(.paused) }
+        XCTAssertNil(source.recipient)
+        let writes = try await page("return JSON.stringify(window.asks.filter(k=>k.startsWith('chat ') && k!=='chat read'))")
+        XCTAssertEqual(writes, "[]")
+    }
+
+    func testAnUnknownOwnerStateCannotStartOnboarding() async throws {
+        try await start(.assistant)
+        try await run("window.agents=[kept('a',{state:'unrecognized'})]; location.hash = '#/w/ws-1/so.tilo.chat'; enter(true)")
+        try await until("unavailable") { if case .noAssistant = self.setups.last { true } else { false } }
+        XCTAssertNil(source.recipient)
+        let writes = try await page("return JSON.stringify(window.asks.filter(k=>k.startsWith('chat ') && k!=='chat read'))")
+        XCTAssertEqual(writes, "[]")
+    }
+
+    func testALatePausedRootWinsOverAnInitiallyEmptyRoster() async throws {
+        try await start(.assistant)
+        try await run("""
+            window.hideFirst = true; window.wholeRows = true;
+            window.agents = [kept('a',{state:'paused'})];
+            location.hash = '#/w/ws-1/so.tilo.chat'; enter(true)
+            """)
+        try await until("late pause") { self.setups.last == .assistantStopped(.paused) }
+        let asks = try await page("return JSON.stringify(window.asks.filter(k=>k.startsWith('chat ')))")
+        XCTAssertEqual(asks, #"["chat read","chat read"]"#)
+        XCTAssertNil(source.recipient)
+    }
+
+    func testMissingCreateReceiptOnlyAllowsReconciliationByReading() async throws {
+        try await start(.assistant)
+        try await run("window.agents=[]; window.loseReceipt=true; location.hash = '#/w/ws-1/so.tilo.chat'; enter(true)")
+        try await until("receipt unclear") { if case .noAssistant = self.setups.last { true } else { false } }
+        try await run("window.agents = []")
+        try await source.makeAssistant()
+        XCTAssertNil(source.recipient)
+        try await run("window.agents = [kept('assistant')]")
+        try await source.makeAssistant()
+        try await until("original agent found") { self.setups.last == .ready }
+        let writes = try await page("return JSON.stringify(window.asks.filter(k=>k.startsWith('chat ') && k !== 'chat read'))")
+        XCTAssertEqual(writes, #"["chat create-agent"]"#)
+    }
+
     /// Chat's own name for an agent that the workspace's server answers for.
     private static let answeredByServer = "on_host"
 
@@ -1287,15 +1364,15 @@ final class TiloSourceTests: XCTestCase {
         try await until("nothing more stands in the way") { self.setups.last == .ready }
         XCTAssertEqual(setups.first { $0 != .unknown }, .findingAssistant)
         // Her server was read first, and only its word that she keeps none made one: Chat's own
-        // action with a name and nothing else, then the one that has the server answer for it.
+        // action with a name and nothing else. The host chooses where it runs.
         let asked = try await page("return JSON.stringify(window.asks.filter(what => what.startsWith('chat ')).map(what => what.split(' ')[1]))")
         let steps = JSON(text: asked)?.array?.compactMap(\.string) ?? []
         XCTAssertEqual(steps.first, "read")
-        XCTAssertEqual(steps.filter { $0 != "read" }, ["create-agent", "set-agent-on-host"])
+        XCTAssertEqual(steps.filter { $0 != "read" }, ["create-agent"])
         let with = try await page("return JSON.stringify(window.madeWith)")
         XCTAssertEqual(with, #"{"name":"Assistant"}"#)
         let kept = try await agentsKept()
-        XCTAssertEqual(kept, #"[["scout",false],["bridge",false],["old",false],["helper",false],["assistant",true]]"#)
+        XCTAssertEqual(kept, #"[["scout",false],["bridge",false],["old",false],["helper",false],["assistant",false]]"#)
         // The main chat is her conversation with it.
         try await source.send(Draft(text: "Good morning"), to: .main)
         let sent = try await sentTo()
@@ -1311,33 +1388,29 @@ final class TiloSourceTests: XCTestCase {
         try await page("return JSON.stringify(window.agents.filter(one => one.state.$variant === 'active').map(one => one.id))")
     }
 
-    func testWhereAnotherDeviceOfHersMadeOneInTheSameMomentOneIsLeftAndItIsTheEarliest() async throws {
+    func testAConcurrentEarlierAssistantIsSelectedWithoutRetiringEitherAgent() async throws {
         try await start(.assistant)
-        // Her other device's was made first: this device writes to that one and takes its own back.
+        // The other device created the earlier root.
         try await enter(device: true, "window.byKind = true; window.agents = []; window.twin = {created_at: 1794900000500}")
         try await until("nothing more stands in the way") { self.setups.last == .ready }
         let asked = try await page("return JSON.stringify(window.asks.filter(what => what.startsWith('chat ') && !what.endsWith(' read')).map(what => what.split(' ')[1]))")
-        // It made one, had her server answer for the earliest, and took its own back.
         let steps = JSON(text: asked)?.array?.compactMap(\.string) ?? []
-        XCTAssertEqual(steps.count, 3)
-        XCTAssertEqual(steps.first, "create-agent")
-        XCTAssertEqual(steps.last, "retire-agent")
+        XCTAssertEqual(steps, ["create-agent"])
         let active = try await agentsActive()
-        XCTAssertEqual(active, #"["twin"]"#)
+        XCTAssertEqual(active, #"["twin","assistant"]"#)
         let kept = try await agentsKept()
-        XCTAssertEqual(kept, #"[["twin",true],["assistant",false]]"#, "her server answers for the one that is left")
+        XCTAssertEqual(kept, #"[["twin",false],["assistant",false]]"#)
         try await source.send(Draft(text: "Good morning"), to: .main)
         let sent = try await sentTo()
         XCTAssertEqual(sent, [["kind": "agent", "id": "twin", "name": "Assistant"]])
     }
 
-    func testOfTwoMadeInTheSameMomentTheLaterIsTakenBackAndWhatSheMadeHerselfIsKept() async throws {
+    func testAConcurrentLaterAssistantWithTheSameNameIsLeftAlone() async throws {
         try await start(.assistant)
-        // This device's is the earlier: the other device's, made after it under the same name, is taken back.
         try await enter(device: true, "window.byKind = true; window.agents = []; window.twin = {created_at: 1794900090000}")
         try await until("nothing more stands in the way") { self.setups.last == .ready }
         let active = try await agentsActive()
-        XCTAssertEqual(active, #"["assistant"]"#)
+        XCTAssertEqual(active, #"["twin","assistant"]"#)
         try await source.send(Draft(text: "Hello"), to: .main)
         let sent = try await sentTo()
         XCTAssertEqual(sent, [["kind": "agent", "id": "assistant", "name": "Assistant"]])
@@ -1362,24 +1435,23 @@ final class TiloSourceTests: XCTestCase {
         XCTAssertEqual(active, #"["twin","assistant"]"#)
     }
 
-    func testAServerThatListsTheNewAssistantLateAndLeavesAnAskUnansweredIsAskedAgainAndNothingIsSaid() async throws {
+    func testLateRosterVisibilityOnlyRepeatsReads() async throws {
         try await start(.assistant)
-        try await enter(device: true, "window.byKind = true; window.agents = []; window.late = 2; window.unanswered = 1")
+        try await enter(device: true, "window.byKind = true; window.agents = []; window.late = 2")
         try await until("nothing more stands in the way") { self.setups.last == .ready }
         XCTAssertFalse(setups.contains { if case .noAssistant = $0 { true } else { false } }, "a sentence was said on the way")
         let kept = try await agentsKept()
-        XCTAssertEqual(kept, #"[["assistant",true]]"#)
+        XCTAssertEqual(kept, #"[["assistant",false]]"#)
         let made = try await page("return String(window.asks.filter(what => what === 'chat create-agent').length)")
         XCTAssertEqual(made, "1", "it is made once, however often the rest is asked")
     }
 
-    func testAnAssistantTheAppMadeThatHerServerDoesNotAnswerForYetIsFinishedWhenADeviceFindsIt() async throws {
+    func testAnExistingAssistantWithUnknownPlacementIsNotReconfigured() async throws {
         try await start(.assistant)
-        // An earlier first start made it and lost the ask after: it is found, and finished.
         try await enter(device: true, "window.byKind = true; window.agents = [kept('assistant', {name: 'Assistant'}), kept('reed', {name: 'Reed', created_at: 1794900005000})]")
         try await until("nothing more stands in the way") { self.setups.last == .ready }
         let kept = try await agentsKept()
-        XCTAssertEqual(kept, #"[["assistant",true],["reed",false]]"#)
+        XCTAssertEqual(kept, #"[["assistant",false],["reed",false]]"#)
         let made = try await page("return String(window.asks.filter(what => what === 'chat create-agent').length)")
         XCTAssertEqual(made, "0")
     }
@@ -1409,11 +1481,11 @@ final class TiloSourceTests: XCTestCase {
             window.agents = [kept('scout', {keeper: 'ff'.repeat(32), state: 'active'})]
             """)
         try await until("nothing more stands in the way") { self.setups.last == .ready }
-        // None of hers was listed, so one was made and set to be answered by her server.
+        // None of hers was listed, so one was made.
         let asked = try await page("return JSON.stringify(window.asks.filter(what => what.startsWith('chat ')).map(what => what.split(' ')[1]))")
-        XCTAssertEqual(JSON(text: asked)?.array?.compactMap(\.string).filter { $0 != "read" }, ["create-agent", "set-agent-on-host"])
+        XCTAssertEqual(JSON(text: asked)?.array?.compactMap(\.string).filter { $0 != "read" }, ["create-agent"])
         let kept = try await agentsKept()
-        XCTAssertEqual(kept, #"[["scout",false],["assistant",true]]"#)
+        XCTAssertEqual(kept, #"[["scout",false],["assistant",false]]"#)
         try await source.send(Draft(text: "Good morning"), to: .main)
         let sent = try await sentTo()
         XCTAssertEqual(sent, [["kind": "agent", "id": "assistant", "name": "Assistant"]])
@@ -1482,7 +1554,7 @@ final class TiloSourceTests: XCTestCase {
         try await until("nothing more stands in the way") { self.setups.last == .ready }
         XCTAssertFalse(setups.contains { if case .noAssistant = $0 { true } else { false } })
         let made = try await agentsKept()
-        XCTAssertEqual(made, #"[["assistant",true]]"#)
+        XCTAssertEqual(made, #"[["assistant",false]]"#)
     }
 
     func testWhereTheServerRefusesToMakeOneTheMainChatSaysWhyAndAskingAgainMakesIt() async throws {
@@ -1502,7 +1574,7 @@ final class TiloSourceTests: XCTestCase {
         try await source.makeAssistant()
         try await until("nothing more stands in the way") { self.setups.last == .ready }
         let made = try await agentsKept()
-        XCTAssertEqual(made, #"[["assistant",true]]"#)
+        XCTAssertEqual(made, #"[["assistant",false]]"#)
     }
 
     func testAnAssistantIsMadeInThePersonsOwnWorkspaceAndNowhereElse() async throws {
@@ -1515,7 +1587,7 @@ final class TiloSourceTests: XCTestCase {
         try await run("location.hash = '#/@host.example:8443/w/own-7/so.tilo.chat'")
         try await until("nothing more stands in the way") { self.setups.last == .ready }
         made = try await agentsKept()
-        XCTAssertEqual(made, #"[["assistant",true]]"#)
+        XCTAssertEqual(made, #"[["assistant",false]]"#)
     }
 
     func testWhereTheServerDoesNotSayWhichWorkspaceIsThePersonsOwnNoAssistantIsMade() async throws {

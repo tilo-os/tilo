@@ -214,6 +214,9 @@ struct SetupStep: View {
                     }
                     .padding(.leading, 12)
                     .accessibilityElement(children: .combine)
+                case .assistantStopped(let reason):
+                    Bubble { Text(reason == .paused ? AssistantWords.assistantPaused.said : AssistantWords.assistantOffHost.said) }
+                    Button(AssistantWords.checkAssistant.said) { model.makeAssistant() }.buttonStyle(BoxButtonStyle())
                 case .noAssistant(let why):
                     Bubble { MarkdownText(text: why) }
                     Button(AssistantWords.tryAgain.said) { model.makeAssistant() }.buttonStyle(BoxButtonStyle(isMain: true))

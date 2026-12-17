@@ -8,6 +8,29 @@ import XCTest
 
 @MainActor
 final class MacReviewTests: XCTestCase {
+    func testStoppedAssistantOnlyOffersAnExplicitStatusCheck() async throws {
+        for appearance in [NSAppearance.Name.aqua, .darkAqua] {
+            let source = Recording(MemorySource(Drawing.content()))
+            let model = AssistantModel(source: source, snapshots: cacheOfTheCheck())
+            model.take(setup: .assistantStopped(.paused))
+            let window = HeldWindow.make(NSRect(x: 0, y: 0, width: 510, height: 510), [.borderless])
+            defer { window.contentView = nil; window.close() }
+            window.appearance = NSAppearance(named: appearance)
+            window.contentView = NSHostingView(rootView: AssistantRoot(model: model) { SetupFunnelView() })
+            let drive = Drive(window), check = AssistantWords.checkAssistant.said
+            await drive.until("paused with status check") {
+                drive.shows(AssistantWords.assistantPaused.said) && drive.has(check, role: "AXButton")
+            }
+            model.take(setup: .assistantStopped(.offHost))
+            await drive.until("off host") { drive.shows(AssistantWords.assistantOffHost.said) }
+            XCTAssertFalse(drive.has(AssistantWords.tryAgain.said, role: "AXButton"))
+            XCTAssertTrue(source.calls.isEmpty)
+            drive.press(check, role: "AXButton")
+            await drive.until("one status check") { source.calls("makeAssistant").count == 1 }
+            XCTAssertEqual(source.calls, ["makeAssistant()"])
+        }
+    }
+
     func testFailedPendingReviewNeedsAnExplicitPressForEachAttempt() async throws {
         for appearance in [NSAppearance.Name.aqua, .darkAqua] {
             let first = MacReviewRetry(id: "fixture-A", session: UUID())

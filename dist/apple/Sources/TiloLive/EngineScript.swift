@@ -486,7 +486,7 @@ public enum EngineScript {
       // the person's providers. It stands here, in no function a page's script could print.
       const pass = %PASS%;
       const providers = new Set(%PROVIDERS%);
-      const agentActions = new Set(['read', 'create-agent', 'set-agent-on-host', 'retire-agent']);
+      const agentActions = new Set(['read', 'create-agent']);
       // Files actions on the workspace's own file tree (`app.so.tilo.file-explorer#open`, `#new-folder`, `#write-file`).
       const fileActions = new Set(['open', 'new-folder', 'write-file']);
       // An app's own document of the workspace, as the workspace's server names what it offers
@@ -669,17 +669,18 @@ public enum EngineScript {
           return true;
         },
         // The agents the workspace keeps (Chat's `chat.agent`), asked of the workspace's server
-        // as the person on this device: their read, one agent's read, the two actions that
-        // make a person's assistant, and the one that takes back a second one made in the same
-        // moment. Nothing else of Chat's document is asked this way.
-        async agents(given, action, argument, item) {
+        // as the person on this device. The native adapter supports roster reads and creation.
+        async agents(given, action, argument, item, owner) {
           const named = item === null || item === undefined || (typeof item === 'string' && /^[A-Za-z0-9._-]{1,128}$/.test(item));
           if (!holds(given) || !agentActions.has(action) || !named || (item && action !== 'read')) return unknown('chat.agent', action);
           if (!device) return noDevice();
           const provider = ownDocument('so.tilo.chat');
           try {
-            const answer = await device.invoke({provider, address: {resource: item ? `chat.agent/agents/${item}` : 'chat.agent', action}},
+            if (owner && !sameSession(owner)) return JSON.stringify({error: {code: 'session_changed'}});
+            const sender = device;
+            const answer = await sender.invoke({provider, address: {resource: item ? `chat.agent/agents/${item}` : 'chat.agent', action}},
               argument && Object.keys(argument).length ? argument : null);
+            if (owner && (device !== sender || !sameSession(owner))) return JSON.stringify({error: {code: 'session_changed'}});
             return JSON.stringify({ok: without({state: answer?.state ?? null, value: answer?.output?.value ?? null,
               error: answer?.error ?? null}, '')});
           } catch (error) { return JSON.stringify({error: failure(error)}); }

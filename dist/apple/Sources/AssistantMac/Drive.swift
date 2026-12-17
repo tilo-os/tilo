@@ -262,6 +262,7 @@ final class AssistantDrive {
         case .makingWorkspace: once("setup", ["is": "makingWorkspace"])
         case .makingAssistant: once("setup", ["is": "makingAssistant"])
         case .noAssistant(let why): once("setup", ["is": "noAssistant", "why": .string(why)])
+        case .assistantStopped(let reason): once("setup", ["is": "assistantStopped", "why": .string(reason == .paused ? "paused" : "offHost")])
         case .needsProvider(let providers): once("setup", ["is": "needsProvider", "providers": .array(providers.map { .string($0.id.value) })])
         case .needsModel(let models): once("setup", ["is": "needsModel", "models": .number(Double(models.count))])
         case .ready: once("setup", ["is": "ready"])

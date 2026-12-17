@@ -182,6 +182,7 @@ extension TiloSource {
         defer { if let unanswered { if unanswered { serverAgain.later(first: firstPause) { [weak self] in await self?.survey(.server) } } else { serverAgain.settle() } } }
         while let now = next {
             surveyAgain = nil; let gen = sessionGen, before = supervisionNow.now; var seen = before
+            guard await checkPrimary(), gen == sessionGen else { unanswered = nil; return nil }
             if now != .server { await surveyRecords(&seen, gen: gen) }
             var (fetchedDay, fetchedProfiles, fetchedIMessage) = (false, false, false)
             if now != .records {
@@ -207,7 +208,6 @@ extension TiloSource {
     private func surveyRecords(_ seen: inout Supervision, gen: Int) async {
         if let me, let all = await agentsInPage() {
             guard gen == sessionGen, self.me == me else { return }
-            if mainChat == .assistant, assistant == nil, case .noAssistant = setups.now, let found = Self.assistant(among: all, of: me) { take(found, of: me); again = true }
             var listed: [SubAgent] = []
             let prior = Dictionary(agents.now.map { ($0.id, $0.permissions) }, uniquingKeysWith: { first, _ in first })
             let kept = all.filter { ChatMember($0["keeper"])?.id == me }

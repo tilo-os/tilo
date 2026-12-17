@@ -124,6 +124,9 @@ public enum Setup: Equatable, Sendable {
     case makingAssistant
     /// It could not be found or made. The sentence says why, in Tilo's own words where it has any.
     case noAssistant(String)
+    /// The owner's primary still exists. Checking its status must never create a new agent.
+    public enum Stop: Equatable, Sendable { case paused, offHost }
+    case assistantStopped(Stop)
     /// No provider is linked. These can be, each with a key of the person's own.
     case needsProvider([ProviderChoice])
     /// A provider is linked and no model answers in the main chat yet. These are offered.

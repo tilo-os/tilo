@@ -81,6 +81,7 @@ extension TiloSource {
     private func mark(reset: Bool) { wasReset = reset; if reset { defaults.set(true, forKey: Self.resetKey) } else { defaults.removeObject(forKey: Self.resetKey) } }
 
     func clearWorkspaceState() {
+        rosterRevision += 1; primaryID = nil; signedRoster = false; provisioning = .readOnly; findingAgain.settle()
         sessionGen += 1; assistant = nil; recipient = nil
         threadList.set([])
         threadReferences.removeAll()
@@ -108,7 +109,7 @@ extension TiloSource {
         #elseif os(iOS)
         phoneContextCoordinator?.handleSignedOut()
         #endif
-        clearWorkspaceState(); supervisionNow.set(Supervision())
+        clearWorkspaceState(); provisioning = .firstRun; supervisionNow.set(Supervision())
     }
 
     var sessionNow: Session {
@@ -155,6 +156,12 @@ extension TiloSource {
 
     func stood(_ state: TiloEngine.State) async {
         if case .gone = state { lost(); return }
+        if mainChat == .assistant {
+            rosterRevision += 1
+            findingAgain.settle()
+            recipient = nil; assistant = nil; feeds[.main]?.conversation = nil
+            suspendContext()
+        }
         keepApproval(); sayEnding(state); if case .open = state, mainChat == .assistant { setups.set(.findingAssistant) }; sayReach()
         if case .open(let route) = state {
             if wasReset { mark(reset: false) }
@@ -166,9 +173,9 @@ extension TiloSource {
 
     private func arrived(at route: String) async {
         var root: String?, activeWorkspaceID: String?
-        finds = true; starts = true; defer { finds = false; endWaits() }; agentsRefused = 0
+        finds = true; starts = true; defer { finds = false; starts = false; endWaits() }; agentsRefused = 0
         if let whose = try? await engine.whose() {
-            root = whose.person; activeWorkspaceID = whose.workspace
+            root = whose.person; activeWorkspaceID = whose.workspace; signedRoster = true
             if livesInOwn, chosenWorkspaceRoute == nil {
                 if ownRoute == nil { ownRoute = await ownAsked(of: whose.person) }
                 if !soughtOwn, let ownRoute { soughtOwn = true; if EngineAddress.isElsewhere(route, than: ownRoute) { try? engine.open(route: ownRoute); return } }
@@ -190,7 +197,9 @@ extension TiloSource {
         switch mainChat {
         case .conversation(let id, let name): feeds[.main, default: Feed()].conversation = id; recipient = ChatRecipient(.conversation, id: id, name: name)
         case .agent(let id, let name): assistant = id; feeds[.main, default: Feed()].conversation = me.map { direct($0, id) }; recipient = ChatRecipient(.agent, id: id, name: name)
-        case .assistant: await findAssistant()
+        case .assistant:
+            await findAssistant()
+            guard assistant != nil, engine.state == .open(route: route) else { return }
         }
         finds = false; endWaits()
         toldRefused = false; dayRefused = false; profilesRefused = false; iMessageRefused = false; proposalsRefused = false
@@ -200,8 +209,10 @@ extension TiloSource {
         if case .open = engine.state {
             if mainChat == .assistant, assistant == nil { if setups.now == .findingAssistant, !finding { setups.set(.unknown) } } else { saySetup() }
         }
+        guard engine.state == .open(route: route), mainChat != .assistant || assistant != nil else { return }
         toldWanted = true; followTold(); await handAddress()
         if case .open = engine.state { await readThreads() }
+        guard engine.state == .open(route: route), mainChat != .assistant || assistant != nil else { return }
         let wsID = activeWorkspaceID ?? EngineAddress.workspace(of: route) ?? ""
         #if os(macOS)
         macContextCoordinator?.handleSignedIn(personID: me ?? "", workspaceID: wsID)
@@ -256,26 +267,37 @@ extension TiloSource {
     func agentsInPage() async -> [JSON]? {
         guard agentsRefused < 8 else { return nil }
         guard let listed = try? await engine.read("chat.agent") else { agentsRefused += 1; return nil }
+        guard let rows = listed["agents"]?.array, listed["nextCursor"]?.isNull != false else { return nil }
         agentsRefused = 0; var read: [JSON] = []
-        for entry in listed["agents"]?.array ?? [] {
+        for entry in rows {
             let row = entry.row(of: "chat.agent/agents")
             if row["id"]?.string != nil, ChatMember(row["keeper"]) != nil { read.append(row) }
-            else if let item = row["item"]?.string, let agent = try? await engine.read(item) { read.append(agent) }
+            else if let item = row["item"]?.string, item.hasPrefix("chat.agent/agents/"),
+                    let agent = try? await engine.read(item), let id = agent["id"]?.string,
+                    item == "chat.agent/agents/" + id { read.append(agent) }
+            else { return nil }
         }
         return read
     }
 
     private func agentsOnServer() async throws -> [JSON] {
         let unread = TiloEngine.Problem.refused(code: "unavailable", reason: "The server did not say the workspace's agents whole")
+        guard let owner = try await engine.whose() else { throw unread }
+        guard owner.person == me, owner.workspace == person?.workspaceID else { throw NothingInIt() }
+        signedRoster = true
         var read: [JSON] = [], cursor: JSON?
         for _ in 0..<20 {
-            let listed = try await engine.askAgents("read", cursor.map { ["cursor": $0] } ?? [:])
+            let listed = try await engine.askAgents("read", cursor.map { ["cursor": $0] } ?? [:], owner: owner)
             if let named = listed["agents"]?.object {
-                for (id, agent) in named.sorted(by: { $0.key < $1.key }) { guard var w = agent.object else { throw unread }; if w["id"] == nil { w["id"] = .string(id) }; read.append(.object(w)) }
+                for (id, agent) in named.sorted(by: { $0.key < $1.key }) {
+                    guard var row = agent.object, row["id"] == nil || row["id"]?.string == id else { throw unread }
+                    row["id"] = .string(id); read.append(.object(row))
+                }
             } else if let rows = listed["agents"]?.array {
                 for row in rows.map({ $0.row(of: "chat.agent/agents") }) {
                     if !(row["keeper"]?.isNull ?? true), row["id"]?.string != nil { read.append(row) }
-                    else if let id = row["item"]?.string?.split(separator: "/").last.map(String.init) ?? row["id"]?.string, let a = try? await engine.askAgents("read", agent: id), a["id"]?.string != nil { read.append(a) }
+                    else if let id = row["item"]?.string?.split(separator: "/").last.map(String.init) ?? row["id"]?.string,
+                            let a = try? await engine.askAgents("read", agent: id, owner: owner), a["id"]?.string == id { read.append(a) }
                     else { throw unread }
                 }
             } else { throw NothingInIt() }
@@ -295,20 +317,57 @@ extension TiloSource {
         }
     }
 
-    static func assistant(among all: [JSON], of person: String) -> JSON? { assistants(among: all, of: person).first }
-    private static func assistants(among all: [JSON], of person: String) -> [JSON] {
-        all.filter { ChatMember($0["keeper"])?.id == person && ($0["mcp_client"]?.isNull ?? true) && ($0["sub"]?.isNull ?? true) && variant($0["state"]) == "active" && $0["id"]?.string != nil }
-            .sorted { let m = ($0["created_at"]?.number ?? 0, $1["created_at"]?.number ?? 0); return m.0 == m.1 ? ($0["id"]?.string ?? "") < ($1["id"]?.string ?? "") : m.0 < m.1 }
-    }
-
     static let answeredByServer = "on_host"
-    private static let answersFor = "set-agent-on-host", assistantName = "Assistant"
     private static let agentsNotOffered = "This Tilo does not let an app find or make your assistant yet"
     private static let notAnswered = "Tilo did not answer while your assistant was being set up"
     private static let notInOwn = "Your assistant lives in your own workspace, and this Tilo did not say which one that is"
     struct NothingInIt: Error {}
 
-    private func haveServerAnswer(for agent: String) async throws { _ = try await askedAgain { try await self.engine.askAgents(Self.answersFor, ["agent": .string(agent), Self.answeredByServer: true]) } }
+    /// Choose the primary before checking availability. Filtering paused rows first
+    /// would promote a different agent or make the roster look empty.
+    private func primary(in rows: [JSON], owner: String) throws -> JSON? {
+        var ids = Set<String>(), candidates: [JSON] = []
+        for row in rows {
+            guard let id = row["id"]?.string, !id.isEmpty, ids.insert(id).inserted,
+                  let keeper = ChatMember(row["keeper"]), !keeper.id.isEmpty else { throw NothingInIt() }
+            guard keeper.id == owner, keeper.kind == nil || keeper.kind == .person,
+                  row["mcp_client"]?.isNull != false, row["sub"]?.isNull != false else { continue }
+            guard let state = Self.variant(row["state"]), ["active", "paused", "retired"].contains(state) else { throw NothingInIt() }
+            if state != "retired" { candidates.append(row) }
+        }
+        if let primaryID {
+            guard let row = candidates.first(where: { $0["id"]?.string == primaryID }) else { throw NothingInIt() }
+            return row
+        }
+        return candidates.min {
+            ($0["created_at"]?.number ?? 0, $0["id"]?.string ?? "") < ($1["created_at"]?.number ?? 0, $1["id"]?.string ?? "")
+        }
+    }
+
+    private func suspendContext() {
+        #if os(macOS)
+        macContextCoordinator?.suspend()
+        #elseif os(iOS)
+        phoneContextCoordinator?.handleSignedOut()
+        #endif
+    }
+
+    private func stopAssistant(_ setup: Setup) {
+        provisioning = .readOnly; findingAgain.settle()
+        assistant = nil; recipient = nil; feeds[.main]?.conversation = nil
+        suspendContext()
+        setups.set(setup)
+    }
+
+    private func select(_ row: JSON, owner: String) {
+        primaryID = row["id"]?.string
+        provisioning = .readOnly
+        if Self.variant(row["state"]) == "paused" { stopAssistant(.assistantStopped(.paused)); return }
+        if row[Self.answeredByServer]?.bool == false || row["off_host"]?.bool == true {
+            stopAssistant(.assistantStopped(.offHost)); return
+        }
+        take(row, of: owner)
+    }
     private func askedAgain<Value: Sendable>(_ ask: @MainActor () async throws -> Value) async throws -> Value {
         var pause = firstPause, left = setupAsks
         while true {
@@ -321,43 +380,120 @@ extension TiloSource {
             guard case .open = engine.state else { throw TiloEngine.Problem.notOpen }
         }
     }
-    private static func isTwin(_ agent: JSON) -> Bool { agent["name"]?.string == assistantName && agent[answeredByServer]?.bool != true }
 
-    private func findAssistant(quietly: Bool = false) async {
-        feeds[.main, default: Feed()].conversation = nil; recipient = nil; assistant = nil; guard let me, !finding else { return }
-        finding = true; defer { finding = false }; if !quietly { setups.set(.findingAssistant) }
+    private func findAssistant(quietly: Bool = false, explicit: Bool = false) async {
+        guard let me, !finding, case .open = engine.state else { return }
+        let revision = rosterRevision, route = engine.state
+        func current() -> Bool { !Task.isCancelled && self.me == me && engine.state == route && revision == rosterRevision }
+        // A page may reconnect before the server publishes the result of our
+        // one creation. Only repeat reads, even if the receipt was interrupted.
+        func reconcile(_ made: String?) async throws {
+            for _ in 0..<8 {
+                guard current() else { return }
+                let read = try await agentsOnServer()
+                guard current() else { return }
+                let confirmed = made.map { id in
+                    read.contains { $0["id"]?.string == id && ChatMember($0["keeper"])?.id == me }
+                } ?? true
+                if confirmed, let row = try primary(in: read, owner: me) {
+                    select(row, owner: me)
+                    return
+                }
+                _ = await engine.nextChange(within: .milliseconds(700))
+            }
+            throw TiloEngine.Problem.noAnswer
+        }
+        finding = true; defer { finding = false }
+        if !quietly { setups.set(.findingAssistant) }
         do {
-            var all = try await askedAgain { try await self.agentsWhenOffered() }, finished: String?
-            if Self.assistant(among: all, of: me) == nil {
-                if livesInOwn, chosenWorkspaceRoute == nil, !standsInOwn, ownRoute == nil, case .open(let route) = engine.state,
-                   let own = try? await engine.whenPublished(within: .seconds(4), { try await self.engine.ownWorkspace() }) {
-                    ownRoute = own.route; if EngineAddress.isElsewhere(route, than: own.route) { soughtOwn = true; try? engine.open(route: own.route); return }; standsInOwn = true
-                }
-                guard !livesInOwn || standsInOwn || chosenWorkspaceRoute != nil else { guard case .open = engine.state else { return }; setups.set(.noAssistant(Self.notInOwn)); if ownRoute == nil { findLater() }; return }
-                setups.set(.makingAssistant); do { try await engine.askAgents("create-agent", ["name": .string(Self.assistantName)]) } catch TiloEngine.Problem.noAnswer {}
-                var made: String?
-                for _ in 0..<8 where made == nil {
-                    if let now = try? await agentsOnServer(), let found = Self.assistant(among: now, of: me)?["id"]?.string { all = now; made = found }
-                    else { _ = await engine.nextChange(within: .milliseconds(700)) }
-                }
-                guard let made else { throw TiloEngine.Problem.noAnswer }
-                try await haveServerAnswer(for: made); finished = made
-                for twin in Self.assistants(among: all, of: me).dropFirst() where Self.isTwin(twin) { if let id = twin["id"]?.string { _ = try? await engine.askAgents("retire-agent", ["agent": .string(id)]) } }
+            let all = try await askedAgain { try await self.agentsWhenOffered() }
+            guard current() else { return }
+            if let row = try primary(in: all, owner: me) { select(row, owner: me); return }
+            if provisioning == .creating { try await reconcile(nil); return }
+            guard provisioning == .firstRun || (explicit && provisioning == .refused) else {
+                stopAssistant(.noAssistant(AssistantWords.assistantMissing.said)); return
             }
-            if let found = Self.assistant(among: all, of: me) {
-                if let id = found["id"]?.string, id != finished, Self.isTwin(found), !livesInOwn || standsInOwn || chosenWorkspaceRoute != nil { try? await haveServerAnswer(for: id) }
-                take(found, of: me); return
+            if livesInOwn, chosenWorkspaceRoute == nil, !standsInOwn, ownRoute == nil, case .open(let path) = route,
+               let own = try? await engine.whenPublished(within: .seconds(4), { try await self.engine.ownWorkspace() }) {
+                guard current() else { return }
+                ownRoute = own.route
+                if EngineAddress.isElsewhere(path, than: own.route) { soughtOwn = true; try? engine.open(route: own.route); return }
+                standsInOwn = true
             }
+            guard current() else { return }
+            guard !livesInOwn || standsInOwn || chosenWorkspaceRoute != nil else {
+                setups.set(.noAssistant(Self.notInOwn)); if ownRoute == nil { findLater() }; return
+            }
+            // Only a new user's complete signed roster can authorize first setup.
+            // Recheck after resolving the workspace and never repeat an uncertain create.
+            guard let owner = try await engine.whose(), owner.person == me, owner.workspace == person?.workspaceID,
+                  current() else { throw NothingInIt() }
+            let checked = try await agentsOnServer()
+            guard current() else { return }
+            if let row = try primary(in: checked, owner: me) { select(row, owner: me); return }
+            provisioning = .creating
+            setups.set(.makingAssistant)
+            let made: String
+            do {
+                let receipt = try await engine.askAgents("create-agent", ["name": "Assistant"], owner: owner)
+                guard let id = receipt["agent"]?.string, !id.isEmpty else { throw NothingInIt() }
+                made = id
+            } catch TiloEngine.Problem.refused("not_permitted", let reason) {
+                guard current() else { return }
+                stopAssistant(.noAssistant(reason.isEmpty ? Self.notAnswered : reason))
+                provisioning = .refused
+                return
+            }
+            try await reconcile(made)
         } catch TiloEngine.Problem.refused(let code, _) where Self.notServedYet(code) {
-            guard case .open = engine.state else { return }; setups.set(.noAssistant(Self.notAnswered)); findLater(); return
+            guard current() else { return }
+            stopAssistant(.noAssistant(Self.notAnswered)); findLater()
         } catch TiloEngine.Problem.refused(let code, let reason) where code != "unavailable" && code != "unknown_action" {
-            setups.set(.noAssistant(reason.isEmpty ? code : reason)); return
+            guard current() else { return }
+            stopAssistant(.noAssistant(reason.isEmpty ? code : reason))
         } catch TiloEngine.Problem.refused {
-        } catch { guard case .open = engine.state else { return }; setups.set(.noAssistant(Self.notAnswered)); findLater(); return }
-        if let all = await agentsInPage(), let found = Self.assistant(among: all, of: me) { take(found, of: me); return }
-        guard case .open = engine.state else { return }; setups.set(.noAssistant(Self.agentsNotOffered))
+            guard current() else { return }
+            // Older pages can display an existing chat. They cannot establish
+            // that a workspace is empty or overrule a known primary.
+            if !signedRoster, primaryID == nil, (try? await engine.whose()) == nil, let all = await agentsInPage(),
+               let row = try? primary(in: all, owner: me), current() {
+                select(row, owner: me); return
+            }
+            if current() { stopAssistant(.noAssistant(Self.agentsNotOffered)) }
+        } catch {
+            guard current() else { return }
+            stopAssistant(.noAssistant(Self.notAnswered)); findLater()
+        }
     }
 
+    /// A signed refresh can stop a running primary. A cached page must never
+    /// override that decision. An owner can explicitly check again after a pause.
+    func checkPrimary() async -> Bool {
+        guard mainChat == .assistant else { return true }
+        guard !finding, !finds, let me, case .open = engine.state else { return false }
+        if case .assistantStopped = setups.now { return false }
+        let revision = rosterRevision, route = engine.state
+        func current() -> Bool { !finding && !Task.isCancelled && self.me == me && revision == rosterRevision && engine.state == route }
+        do {
+            let all: [JSON]
+            if !signedRoster, try await engine.whose() == nil {
+                guard let listed = await agentsInPage() else { throw NothingInIt() }
+                all = listed
+            } else {
+                all = try await agentsOnServer()
+            }
+            guard current() else { return false }
+            guard let row = try primary(in: all, owner: me) else { throw NothingInIt() }
+            if assistant == nil || Self.variant(row["state"]) != "active" ||
+                row[Self.answeredByServer]?.bool == false || row["off_host"]?.bool == true {
+                select(row, owner: me)
+            }
+            return assistant != nil
+        } catch {
+            if current(), assistant != nil { stopAssistant(.noAssistant(Self.notAnswered)) }
+            return false
+        }
+    }
     private var startedOver: Bool { if case .arriving = engine.state { true } else { false } }
     private func findLater() {
         findingAgain.later(first: findingPause) { [weak self] in
@@ -374,8 +510,12 @@ extension TiloSource {
     func saySetup() { if (mainChat == .assistant && assistant == nil) || (starts && providerSetup == .unknown) { return }; setups.set(providerSetup) }
     public func makeAssistant() async throws {
         guard case .open = engine.state else { throw person == nil ? SourceProblem.signedOut : SourceProblem.unreachable }
-        guard mainChat == .assistant else { return }
-        await findAssistant(); for chat in Array(feeds.keys) { feeds[chat]?.told = false }; await look(); await survey(.everything)
+        guard mainChat == .assistant, !finding else { return }
+        rosterRevision += 1
+        await findAssistant(quietly: true, explicit: true)
+        guard assistant != nil else { return }
+        for chat in Array(feeds.keys) { feeds[chat]?.told = false }
+        await look(); await survey(.everything)
     }
     private func direct(_ person: String, _ agent: String) -> String { ChatConversation.direct([ChatMember(namesKinds ? .person : nil, id: person), ChatMember(namesKinds ? .agent : nil, id: agent)]) }
 }

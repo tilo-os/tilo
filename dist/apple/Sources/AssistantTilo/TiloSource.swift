@@ -131,6 +131,13 @@ public final class TiloSource: AssistantSource {
     var me: String?
     /// The agent that is the person's assistant, by its id among the agents Chat keeps.
     var assistant: String?
+    // Keep the primary through a pause or reconnect. Losing a list response
+    // must not turn a returning owner into first-run setup.
+    var primaryID: String?
+    enum Provisioning { case firstRun, creating, refused, readOnly }
+    var provisioning = Provisioning.firstRun
+    var signedRoster = false
+    var rosterRevision = 0
     var recipient: ChatRecipient?
     /// Whether the page names a member by its kind (`{"person": …}`), and so spells the id of
     /// a conversation between members with their kinds.
@@ -276,6 +283,7 @@ public final class TiloSource: AssistantSource {
             coordinator.onDistillationCompleted = { [weak self] in
                 guard let self else { return }
                 await self.survey(.server)
+                guard self.assistant != nil else { return }
                 if !self.dayRefused { await self.readDay() }
                 await self.look(); await self.readProposals(); await self.readTasks()
             }
@@ -284,6 +292,7 @@ public final class TiloSource: AssistantSource {
         if enableMacContext { phoneContextCoordinator = PhoneContextCoordinator(engine: engine, defaults: defaults) }
         #endif
         if let kept = defaults.array(forKey: TiloSource.personKey) as? [String], kept.count == 3 {
+            provisioning = .readOnly
             person = Person(id: .init(kept[0]), name: kept[1], workspace: kept[2])
             me = kept[0]
             // The key this device handed its person's server at an earlier launch.

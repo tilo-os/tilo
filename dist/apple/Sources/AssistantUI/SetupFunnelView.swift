@@ -68,7 +68,11 @@ struct SetupFunnelView: View {
                     }
                 }
             }
-            SetupStepperBar(activeStep: model.setupStepIndex, includeMacStep: model.macContext.isSupported, onSelectStep: { model.jumpToSetupStep($0) })
+            if case .assistantStopped = model.setup {
+                EmptyView()
+            } else {
+                SetupStepperBar(activeStep: model.setupStepIndex, includeMacStep: model.macContext.isSupported, onSelectStep: { model.jumpToSetupStep($0) })
+            }
             layout {
                 VStack(alignment: .leading, spacing: 3) {
                     Text(copy.title).font(.tilo(17, .semibold, relativeTo: .headline)).foregroundStyle(Token.ink).accessibilityAddTraits(.isHeader)
@@ -115,7 +119,8 @@ struct SetupFunnelView: View {
         case .needsProvider: (AssistantWords.setupModelTitle.said, AssistantWords.setupModelSubtitle.said)
         case .needsModel: (AssistantWords.setupChooseModelTitle.said, AssistantWords.setupChooseModelSubtitle.said)
         case .makingWorkspace, .makingAssistant, .unknown, .findingAssistant: (AssistantWords.setupPreparingTitle.said, AssistantWords.setupPreparingSubtitle.said)
-        case .noAssistant: (AssistantWords.setupPreparingTitle.said, nil)
+        case .noAssistant: (AssistantWords.assistantUnavailable.said, nil)
+        case .assistantStopped(let reason): (reason == .paused ? AssistantWords.assistantPaused.said : AssistantWords.assistantOffHost.said, nil)
         case .ready: (AssistantWords.setupPersonalizeTitle.said, AssistantWords.setupPersonalizeSubtitle.said)
         }
     }
@@ -144,6 +149,11 @@ private struct SetupStepSurface: View {
                         case .needsProvider(let p): SetupProviderForm(providers: p)
                         case .needsModel(let m): SetupModelForm(models: m)
                         case .noAssistant(let why): SetupCardContainer { MarkdownText(text: why); Button(AssistantWords.tryAgain.said) { model.makeAssistant() }.buttonStyle(SetupPrimaryButtonStyle()) }
+                        case .assistantStopped:
+                            SetupCardContainer {
+                                Text(AssistantWords.assistantStoppedNote.said).font(.body14).foregroundStyle(Token.ink2).fixedSize(horizontal: false, vertical: true)
+                                Button(AssistantWords.checkAssistant.said) { model.makeAssistant() }.buttonStyle(SetupPrimaryButtonStyle())
+                            }
                         case .makingWorkspace: statusCard(AssistantWords.makingWorkspace.said)
                         case .makingAssistant: statusCard(AssistantWords.makingAssistant.said)
                         case .unknown, .findingAssistant: statusCard(AssistantWords.setupPreparingSubtitle.said)

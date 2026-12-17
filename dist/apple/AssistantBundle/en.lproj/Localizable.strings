@@ -236,6 +236,11 @@
 "assistant-view" = "Assistant view";
 "assistant-on" = "Assistant is on";
 "assistant-paused" = "Assistant is paused";
+"assistant-off-host" = "Assistant is off on this server";
+"assistant-unavailable" = "Assistant unavailable";
+"assistant-missing" = "Your workspace didn’t list your assistant. Check again when it’s available.";
+"assistant-stopped-note" = "You can check again after you turn your assistant back on in your workspace.";
+"check-assistant" = "Check status";
 "pause" = "Pause";
 "resume" = "Resume";
 "model" = "Model";

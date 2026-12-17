@@ -143,7 +143,7 @@ final class AsksHoldTests: XCTestCase {
                 return done({agents: window.agents});
               case 'chat create-agent':
                 window.agents.push(window.kept(argument.name.toLowerCase(), {name: argument.name, created_at: 1794900009000 + window.agents.length}));
-                return done(null);
+                return done({agent: window.agents.at(-1).id});
               case 'chat answer-for': {
                 // Which agent, and the mark the app sets on it, kept as it was said.
                 const {agent, ...marks} = argument;
@@ -351,13 +351,13 @@ final class AsksHoldTests: XCTestCase {
         try await start()
         let late = "[{late: 1200}]"
         try await enter("""
-            window.agents = []; window.plan = {'chat read': \(late), 'chat create-agent': \(late), 'chat answer-for': \(late),
+            window.agents = []; window.plan = {'chat read': \(late), 'chat create-agent': \(late),
               'tilo.models list': \(late), 'so.tilo.assistant/assistant.told list': \(late)}
             """)
         try await until("nothing more stands in the way") { self.setups.last == .ready }
         XCTAssertFalse(saidNoAssistant, "a sentence was said on the way")
         let kept = try await agentsKept()
-        XCTAssertEqual(kept, #"[["assistant",true]]"#)
+        XCTAssertEqual(kept, #"[["assistant",false]]"#)
         let made = try await asked("chat create-agent")
         XCTAssertEqual(made, 1)
         // What her server tells her is followed all the same.
@@ -366,6 +366,25 @@ final class AsksHoldTests: XCTestCase {
     }
 
     // MARK: Finding and making her assistant
+
+    func testPausedOwnerSurvivesReconnectAndEmptyRosterOnLaterLaunch() async throws {
+        try await start()
+        try await enter("window.agents = [kept('primary')]")
+        try await until("active owner") { self.setups.last == .ready }
+        try await startOver("""
+            window.asks = []; window.agents = [kept('another'), kept('primary',{state:'paused'})]
+            """)
+        try await until("original primary is paused") { self.setups.last == .assistantStopped(.paused) }
+        try await source.makeAssistant()
+        let askedWhilePaused = try await page("return JSON.stringify(window.asks.filter(k=>k !== 'chat read'))")
+        XCTAssertEqual(askedWhilePaused, "[]")
+        try await start(again: true)
+        try await enter("window.agents = []")
+        try await until("missing assistant on a returning device") { self.saidNoAssistant }
+        try await source.makeAssistant()
+        let creates = try await asked("chat create-agent")
+        XCTAssertEqual(creates, 0)
+    }
 
     func testAnAssistantMadeWhileThePageStartsOverIsMadeOnceAndNoSentenceIsSaid() async throws {
         try await start()
@@ -378,7 +397,7 @@ final class AsksHoldTests: XCTestCase {
         XCTAssertEqual(setups.last, .ready)
         XCTAssertFalse(saidNoAssistant, "a sentence was said on the way")
         let kept = try await agentsKept()
-        XCTAssertEqual(kept, #"[["assistant",true]]"#)
+        XCTAssertEqual(kept, #"[["assistant",false]]"#)
         let made = try await asked("chat create-agent")
         XCTAssertEqual(made, 1)
     }
@@ -389,7 +408,7 @@ final class AsksHoldTests: XCTestCase {
         try await until("nothing more stands in the way") { self.setups.last == .ready }
         XCTAssertFalse(saidNoAssistant, "a sentence was said on the way")
         let kept = try await agentsKept()
-        XCTAssertEqual(kept, #"[["assistant",true]]"#)
+        XCTAssertEqual(kept, #"[["assistant",false]]"#)
     }
 
     // MARK: The provider and the model
@@ -551,7 +570,7 @@ final class AsksHoldTests: XCTestCase {
         try await signedIn()
         try await until("nothing more stands in the way") { self.setups.last == .ready }
         let kept = try await agentsKept()
-        XCTAssertEqual(kept, #"[["assistant",true]]"#)
+        XCTAssertEqual(kept, #"[["assistant",false]]"#)
     }
 
     func testAnAnswerThatNeverComesOnTheWayInDoesNotKeepHerFromHearingWhatHerServerTellsHer() async throws {
@@ -581,13 +600,15 @@ final class AsksHoldTests: XCTestCase {
         XCTAssertEqual(made, 0)
     }
 
-    func testTwoUnansweredAsksToHaveHerServerAnswerForTheAssistantDoNotEndItsSettingUp() async throws {
+    func testNoHostAssignmentIsAttemptedWhenTheRosterDoesNotExposePlacement() async throws {
         try await start()
         try await enter("window.agents = []; window.plan = {'chat answer-for': ['lost', 'lost']}")
         try await until("nothing more stands in the way") { self.setups.last == .ready }
-        XCTAssertFalse(saidNoAssistant, "two unanswered asks were said to her")
+        let assignments = try await asked("chat answer-for")
+        XCTAssertEqual(assignments, 0)
+        XCTAssertFalse(saidNoAssistant)
         let kept = try await agentsKept()
-        XCTAssertEqual(kept, #"[["assistant",true]]"#)
+        XCTAssertEqual(kept, #"[["assistant",false]]"#)
         let made = try await asked("chat create-agent")
         XCTAssertEqual(made, 1)
     }
@@ -867,7 +888,7 @@ final class AsksHoldTests: XCTestCase {
         let asks = try await asked("own")
         XCTAssertEqual(asks, 1, "the ask was ended before her server answered, and made a second time")
         let kept = try await agentsKept()
-        XCTAssertEqual(kept, #"[["assistant",true]]"#)
+        XCTAssertEqual(kept, #"[["assistant",false]]"#)
     }
 
     /// As Tilo's page after thirty seconds without an answer of her server: it says so itself.
@@ -935,7 +956,7 @@ final class AsksHoldTests: XCTestCase {
         XCTAssertFalse(setups[from...].contains(.findingAssistant),
                        "the sentence gave way to the line of the setting up before her server answered")
         let asks = try await asked("chat read")
-        XCTAssertEqual(asks, 13, "twelve asks that went unanswered and the one her server answered")
+        XCTAssertEqual(asks, 14, "twelve unanswered reads, discovery and the refresh before provider setup")
         let made = try await asked("chat create-agent")
         XCTAssertEqual(made, 0)
     }
@@ -959,12 +980,12 @@ final class AsksHoldTests: XCTestCase {
         try await start(); source.firstPause = .milliseconds(20); source.findingPause = .milliseconds(20)
         try await enter("window.agents = []; window.plan = {'chat read': ['not-held'], 'chat create-agent': ['not-held']}")
         try await until("notAnswered") { self.setups.contains(Self.notAnswered) }
-        try await until("ready") { self.setups.last == .ready }
+        try await source.makeAssistant()
         let keptAgents = try await agentsKept()
-        XCTAssertEqual(keptAgents, #"[["assistant",true]]"#)
+        XCTAssertEqual(keptAgents, "[]")
         XCTAssertFalse(setups.contains { if case .noAssistant(let why) = $0 { why.contains("remote actions") } else { false } })
         let createAsks = try await asked("chat create-agent")
-        XCTAssertEqual(createAsks, 2)
+        XCTAssertEqual(createAsks, 1)
 
         try await start()
         try await enter("window.asHeld = true; window.agents = [kept('assistant', {name: 'Reed'})]; \(Self.twoMessages)")
@@ -1031,7 +1052,7 @@ final class AsksHoldTests: XCTestCase {
         let asks = try await asked("own")
         XCTAssertEqual(asks, 1, "her server was asked a second time for what it was already making")
         let kept = try await agentsKept()
-        XCTAssertEqual(kept, #"[["assistant",true]]"#)
+        XCTAssertEqual(kept, #"[["assistant",false]]"#)
         try await until("her name is known") {
             if case .signedIn(let person) = self.sessions.last { person.name == "Ada Lovelace" } else { false }
         }

@@ -324,7 +324,7 @@ extension TiloEngine {
 
 extension TiloEngine {
     /// Ask the workspace's server about the agents the workspace keeps (Chat's `chat.agent`), as
-    /// the person on this device: `read`, `create-agent` or `set-agent-on-host`, and with
+    /// the person on this device: `read` or `create-agent`, and with
     /// `agent` the read of that one agent. The server knows what the workspace keeps also where
     /// this page does not hold it yet, so its answer is what says that a person keeps no
     /// assistant. Nothing else of Chat's document is asked this way: the page's own mount
@@ -335,9 +335,16 @@ extension TiloEngine {
     ///   server that offers no such thing.
     @discardableResult
     public func askAgents(_ action: String, _ arguments: [String: JSON] = [:], agent: String? = nil) async throws -> JSON {
-        let answer = try await ask("return globalThis.__tiloLive.agents(given, action, argument, item)",
+        try await askAgents(action, arguments, agent: agent, owner: nil)
+    }
+
+    /// Keep a signed roster read or creation bound to the workspace that requested it.
+    package func askAgents(_ action: String, _ arguments: [String: JSON] = [:], agent: String? = nil,
+                           owner: (person: String, workspace: String)?) async throws -> JSON {
+        let scope: Any = owner.map { ["person": $0.person, "workspace": $0.workspace] as Any } ?? NSNull()
+        let answer = try await ask("return globalThis.__tiloLive.agents(given, action, argument, item, owner)",
                                    ["given": pass, "action": action, "argument": JSON.object(arguments).any,
-                                    "item": agent.map { $0 as Any } ?? NSNull()])
+                                    "item": agent.map { $0 as Any } ?? NSNull(), "owner": scope])
         return try unwrapEnvelope(answer, as: JSON.self)
     }
 }

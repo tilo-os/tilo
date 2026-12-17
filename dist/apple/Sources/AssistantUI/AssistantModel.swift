@@ -131,7 +131,7 @@ public final class AssistantModel {
         guard let person, reach == .unknown else { return false }
         switch setup {
         case .unknown, .findingAssistant, .makingAssistant, .makingWorkspace: return true
-        case .noAssistant: return standsFromSnapshot && snapshotPerson == person.id
+        case .noAssistant, .assistantStopped: return standsFromSnapshot && snapshotPerson == person.id
         case .needsProvider, .needsModel, .ready: return false
         }
     }
@@ -143,13 +143,14 @@ public final class AssistantModel {
         guard person != nil, !joinStops, reach != .unreachable else { return false }
         if setupBackStep != nil { return true }
         switch setup {
-        case .makingWorkspace, .makingAssistant, .noAssistant, .needsProvider, .needsModel: return true
+        case .makingWorkspace, .makingAssistant, .noAssistant, .assistantStopped, .needsProvider, .needsModel: return true
         case .ready: return needsMacContextSetup || day?.intro == .going || (pairingHandoff != .idle && (day == nil || day?.intro == .notStarted))
         case .unknown, .findingAssistant: return pairingHandoff != .idle
         }
     }
     func take(setup newSetup: Setup) {
         setup = newSetup
+        if case .assistantStopped = newSetup { setupBackStep = nil }
         if case .needsProvider = newSetup {} else { isLinkingProvider = false }
         if case .needsModel = newSetup {} else { isChoosingModel = false }
         refreshPairingHandoff()
