@@ -2489,9 +2489,8 @@ view answer(
     }
 }
 
-/// Calm, de-slopped trace of one assistant turn: nothing for plain-text replies with zero tool
-/// calls; live progress and inline approvals while active; one compact collapsible activity row
-/// with human summaries, Undo, and Retry/Continue once finished.
+/// Keep the reply and pending decisions in sight as a turn accumulates steps.
+/// Completed work stays available in the disclosure, including per-step Undo.
 view turn_trace(
     m: chat.Message,
     held: Option<chat.Direct>,
@@ -2502,7 +2501,6 @@ view turn_trace(
     if let t = invoked(m.turn) {
         let total = t.calls.count()
         let active = t.state == "running" or t.state == "waiting"
-        let finished = t.calls.filter(c -> is_step_done(c)).count()
         let edited_count = turn_change_count(t)
         let made_items = if not t.made.is_empty() {
             t.made
@@ -2526,39 +2524,59 @@ view turn_trace(
         if show_trace {
             stack(gap: .tight) {
                 if active and total > 0 {
-                    // Each running step already animates. Keep the summary still
-                    // until the last one settles or the next one starts.
-                    let progress = turn_progress_label(t, finished, total)
-                    row(gap: .tight, align: .center, wrap: true) {
-                        if t.state == "waiting" {
-                            ui.Icon(.hand, size: .small, tone: .warning)
-                        } else if not t.calls.any(c -> invoked(c)?.state == .some("running")) {
-                            ui.Spinner(label: progress, beside: .caption)
+                    let history = t.calls.filter(
+                        c -> if let s = invoked(c) { is_step_done(s) } else { false },
+                    )
+                    let progress = turn_progress_label(t, history.count(), total)
+                    let running = t.calls.any(c -> invoked(c)?.state == .some("running"))
+                    let separate_stop = composer_turn?.record != .some(t.record)
+                    if not history.is_empty() {
+                        ui.DisclosureRow(progress, dense: true) {
+                            trailing: {
+                                row(gap: .tight, align: .center) {
+                                    if t.state == "waiting" {
+                                        ui.Icon(.hand, size: .small, tone: .warning)
+                                    } else if not running {
+                                        ui.Spinner(label: progress, beside: .caption)
+                                    }
+                                    if t.duration_ms > 0 {
+                                        ui.Text(
+                                            chat.format_duration(t.duration_ms),
+                                            role: .caption,
+                                            secondary: true,
+                                        )
+                                    }
+                                    if separate_stop {
+                                        chat.turn_control(t)
+                                    }
+                                }
+                            }
+                            for c in history {
+                                if let s = invoked(c) {
+                                    chat.turn_step(c, s, t.undoable)
+                                }
+                            }
                         }
-                        ui.Text(progress, role: .caption, secondary: true)
-                        spacer()
-                        if t.duration_ms > 0 {
-                            ui.Text(
-                                chat.format_duration(t.duration_ms),
-                                role: .caption,
-                                secondary: true,
-                            )
-                        }
-                        // Keep independent turns and archived chats cancellable.
-                        if composer_turn?.record != .some(t.record) {
-                            chat.turn_control(t)
+                    } else if total > 1 or not running or separate_stop or t.state == "waiting" {
+                        row(gap: .tight, align: .center, wrap: true) {
+                            if t.state == "waiting" {
+                                ui.Icon(.hand, size: .small, tone: .warning)
+                            } else if not running {
+                                ui.Spinner(label: progress, beside: .caption)
+                            }
+                            ui.Text(progress, role: .caption, secondary: true)
+                            spacer()
+                            if separate_stop {
+                                chat.turn_control(t)
+                            }
                         }
                     }
-                    if total > 1 {
-                        let ratio = finished.to_float() / total.to_float()
-                        ui.ProgressBar(
-                            value: ratio,
-                            accessible_name: turn_progress_label(t, finished, total),
-                        )
-                    }
+                    // A waiting, failed or cancelled call can still need attention.
                     for c in t.calls {
                         if let s = invoked(c) {
-                            chat.turn_step(c, s, t.undoable)
+                            if not is_step_done(s) {
+                                chat.turn_step(c, s, t.undoable)
+                            }
                         }
                     }
                 } else if total > 0
@@ -3866,11 +3884,9 @@ fn thread_recency_key(t: chat.Thread) -> Text {
     if let made = created(t) { "{made.at}" } else { "" }
 }
 
-/// Whether a step invocation id has finished.
-fn is_step_done(call_id: Text) -> Bool {
-    if let s = invoked(call_id) {
-        s.state == "ended" or s.state == "undone"
-    } else { false }
+/// Only successful or undone steps can be tucked away during a live turn.
+fn is_step_done(s: host.Invoked) -> Bool {
+    s.state == "ended" or s.state == "undone"
 }
 
 /// Total workspace changes made by a turn's tool steps (or by an undoable turn itself).
@@ -3941,7 +3957,7 @@ fn format_turn_tokens(total: Int, input: Int, output: Int) -> Text {
     } else { "{format_token_count(used)} tokens" }
 }
 
-/// Progress bar label for a turn's plan card.
+/// The live activity heading also opens the steps that have finished.
 fn turn_progress_label(t: host.Invoked, finished: Int, total: Int) -> Text {
     if t.state == "running" and finished >= total {
         std.say("Finishing up…")

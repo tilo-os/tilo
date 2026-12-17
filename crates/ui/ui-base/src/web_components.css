@@ -1613,6 +1613,9 @@ textarea.w-input { resize: vertical; min-height: 64px; }
 .w-msg > .w-reading { overflow-wrap: anywhere; font-size: 15px; gap: 0.75em; }
 .w-msg .w-msg-author { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .w-msg .w-msg-time { flex: none; }
+/* Keep the browser from anchoring a conversation to the growing contents
+   of a disclosure. The reader opened it from its heading. */
+.w-vlist[data-follow-end] > .w-msg:has(.w-disclosure[open]) { overflow-anchor: none; }
 .w-vlist[data-page-column][data-follow-end] { padding-block: 16px; flex: none; }
 .w-docked-content:has(.w-vlist[data-follow-end]) { overscroll-behavior-y: contain; }
 .w-msg > .w-hover-toolbar { top: 0; }

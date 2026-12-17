@@ -2881,16 +2881,27 @@ export function mountTilolangApp({
         const track = () => {
           state.pinned = pane.scrollHeight - pane.clientHeight - pane.scrollTop <= 2;
         };
+        // Opening history is a request to read here. Keep its heading in
+        // place as the disclosure grows, even when motion is disabled.
+        const readHere = event => {
+          const header = event.target.closest?.('.w-disclosure:not([open]) > summary');
+          if (header && !event.target.closest('[data-stop-prop]')) state.pinned = false;
+        };
         const pin = () => {
           if (state.pinned) pane.scrollTop = pane.scrollHeight;
+          // Collapsing the history may bring the end back into view
+          // without moving scrollTop or emitting a scroll event.
+          else track();
         };
         const resize = new ResizeObserver(pin);
         state = {list, last, pinned: true, dispose() {
           resize.disconnect();
           pane.removeEventListener('scroll', track);
+          list.removeEventListener('click', readHere, true);
         }};
         following.set(pane, state);
         pane.addEventListener('scroll', track, {passive: true});
+        list.addEventListener('click', readHere, true);
         resize.observe(pane);
         if (pane !== list) resize.observe(list);
         pin();

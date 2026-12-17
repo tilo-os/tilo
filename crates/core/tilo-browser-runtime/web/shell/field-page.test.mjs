@@ -2195,13 +2195,35 @@ test('Assistant follows replies and a growing draft until the reader scrolls up'
         await frame();
         render(27, draft);
         await frame();
+        const history = '<details class="w-disclosure dense"><summary class="w-disclosure-header">Steps</summary>' +
+          '<div class="w-disclosure-body" style="height:680px">Completed work</div></details>';
+        render(27, draft, history);
+        await frame();
+        const header = pane.querySelector('summary');
+        const details = header.parentElement;
+        const collapsed = details.offsetHeight;
+        const toggle = async () => {
+          const target = collapsed + (details.open ? 0 : 680);
+          header.click();
+          for (let i = 0; i < 60 && details.offsetHeight !== target; i++) await frame();
+          await frame();
+        };
+        const before = header.getBoundingClientRect().top;
+        await toggle();
+        const anchored = gap() > 500 && Math.abs(header.getBoundingClientRect().top - before) <= 1;
+        render(27, draft, history.replace('Steps', 'More steps'));
+        await frame();
+        const reading = header.parentElement.open && header.textContent === "More steps" && gap() > 500;
+        await toggle();
+        render(28, draft);
+        await frame();
         const kept = document.activeElement === field && field.selectionStart === 2 && field.selectionEnd === 7;
         const nativeKeys = [{isComposing:true}, {keyCode:229}, {shiftKey:true}].every(options =>
           field.dispatchEvent(new KeyboardEvent('keydown', {bubbles:true, cancelable:true, key:'Enter', ...options})));
-        return {initial, grew, once, streamed, held, resumed:gap(), kept, nativeKeys};
+        return {initial, grew, once, streamed, held, anchored, reading, resumed:gap(), kept, nativeKeys};
       } finally { app.dispose(); }
     })()`);
-    assert.deepEqual(result, {initial:0, grew:true, once:true, streamed:0, held:true, resumed:0, kept:true, nativeKeys:true});
+    assert.deepEqual(result, {initial:0, grew:true, once:true, streamed:0, held:true, anchored:true, reading:true, resumed:0, kept:true, nativeKeys:true});
   }
 });
 

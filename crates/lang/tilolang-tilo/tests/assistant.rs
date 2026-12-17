@@ -922,8 +922,7 @@ fn separate_chats_keep_their_messages_in_their_own_threads() {
     assert_shows(&mut open, "What can I do for you?");
 }
 
-/// Multi-step assistant turns render an inline plan progress card, typed action calls with
-/// duration and expandable output, and an inline workspace change summary with Undo.
+/// Finished steps stay inspectable without pushing the live action out of the reply.
 #[test]
 fn rich_turn_trace_shows_plan_progress_action_details_output_and_undo() {
     let answering = Arc::new(AtomicBool::new(false));
@@ -991,7 +990,16 @@ fn rich_turn_trace_shows_plan_progress_action_details_output_and_undo() {
         }),
     );
     open.poll_patches().expect("rich turn reaches window");
-    assert_shows(&mut open, "1 of 2 steps");
+    let trees = drawn_all(&mut open);
+    let history = trees
+        .iter()
+        .flat_map(|tree| tree.of_kind("ui.DisclosureRow"))
+        .find(|row| row.props.get("title") == Some(&Value::text("Completed 1 of 2 steps")))
+        .expect("the progress summary opens the completed steps");
+    assert_ne!(history.props.get("expanded"), Some(&Value::Bool(true)));
+    let details = crate::fixtures::text_words(history);
+    assert!(details.iter().any(|text| text == "Created task #42"));
+    assert!(!details.iter().any(|text| text == "Updating weekly note"));
     assert!(
         drawn_all(&mut open)
             .iter()
