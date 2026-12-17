@@ -44,7 +44,6 @@ import {chooseWorkspace, chosenDisplayName, chosenWorkspace, entryWorkspace, ent
 import {initial, shownName} from './person.mjs';
 import {hex} from './hex.mjs';
 import {memberText} from './json-text.mjs';
-import {mountWebShell} from './shell/host.mjs';
 
 /** Set for the one reload that joins an embed's visiting page as the person. */
 const JOIN_NOW = 'tilo-embed-join';
@@ -458,6 +457,15 @@ globalThis.addEventListener?.('pageshow', event => {
   if (arrival === 'open' || arrival === 'join' || arrival === 'load') globalThis.location.reload();
 });
 
+// A refusal or wait-list confirmation needs no desktop code. Import the
+// shell only once admission and any first-screen choice have finished.
+async function openWorkspacePage(page) {
+  const {peer, route = null, entry = null} = page ?? {};
+  if (!peer || !globalThis.document?.body?.appendChild || !document.head?.appendChild) return;
+  const {mountWebShell} = await import('./shell/host.mjs');
+  mountWebShell({peer, route, entry, onShowRecoveryWords: () => showPersonalRecoveryWords({peer})});
+}
+
 export async function startEntryPage({mode}) {
   const status = document.getElementById('status');
   const query = new URLSearchParams(location.search);
@@ -588,14 +596,7 @@ export async function startEntryPage({mode}) {
       if (!own) return;
       remembering(() => chooseWorkspace({origin: own.origin, workspace: own.id}));
       rememberPageWorkspace({workspace: own.id, name: own.name});
-      if (page.peer && typeof document !== 'undefined' && document?.body && typeof document.body.appendChild === 'function' && typeof document.head?.appendChild === 'function') {
-        mountWebShell({
-          peer: page.peer,
-          route: page.route ?? null,
-          entry: page.entry ?? null,
-          onShowRecoveryWords: () => showPersonalRecoveryWords({peer: page.peer}),
-        });
-      }
+      await openWorkspacePage(page);
     })();
     return true;
   }
@@ -633,14 +634,7 @@ export async function startEntryPage({mode}) {
         remembering(() => chooseWorkspace({origin: own.origin, workspace: own.id}));
         rememberPageWorkspace({workspace: own.id, name: own.name});
       }
-      if (peer && typeof document !== 'undefined' && document?.body && typeof document.body.appendChild === 'function' && typeof document.head?.appendChild === 'function') {
-        mountWebShell({
-          peer,
-          route: page.route ?? null,
-          entry: page.entry ?? null,
-          onShowRecoveryWords: () => showPersonalRecoveryWords({peer}),
-        });
-      }
+      await openWorkspacePage(page);
     });
     return true;
   }
@@ -1030,14 +1024,7 @@ export async function startEntryPage({mode}) {
 
   try {
     const admittedResult = await boot({mode, status, deps, onStep: arrive});
-    if (admittedResult?.peer && typeof document !== 'undefined' && document?.body && typeof document.body.appendChild === 'function' && typeof document.head?.appendChild === 'function') {
-      mountWebShell({
-        peer: admittedResult.peer,
-        route: admittedResult.route,
-        entry: admittedResult.entry,
-        onShowRecoveryWords: () => showPersonalRecoveryWords({peer: admittedResult.peer}),
-      });
-    }
+    await openWorkspacePage(admittedResult);
   } catch (error) {
     // A host that did not answer before the page got in (it is starting,
     // or restarting) is asked again on the reconnect screen, with backoff,

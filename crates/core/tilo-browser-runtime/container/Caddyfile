@@ -129,6 +129,9 @@
 	}
 
 	handle /v/* {
+		# Local stacks can serve a context before the image has made .br
+		# and .zst files. Already encoded responses pass through unchanged.
+		encode zstd gzip
 		root * {$TILO_WEB_SITE:/srv/tilo-web}
 		header Cache-Control "public, max-age=31536000, immutable"
 		# Brotli before zstd: browsers accept both, and at the image's
@@ -142,6 +145,7 @@
 
 	# Client-side tilolang-web WASM engine and bundled `.tl` app catalog.
 	handle /tilolang-web/* {
+		encode zstd gzip
 		root * {$TILO_WEB_SITE:/srv/tilo-web}
 		header Cache-Control "no-cache"
 		file_server {
