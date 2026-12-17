@@ -128,6 +128,8 @@ impl Invoker for WebForeignInvoker {
             self.calls.borrow_mut().push(serde_json::json!({
                 "call_id": call_id,
                 "app": app,
+                "provider": built.get("provider"),
+                "workspace": built.get("workspace"),
                 "resource": resource,
                 "action": action,
                 "argument": argument,
@@ -200,6 +202,7 @@ pub struct WebUiPage {
     window: WebWindow,
     list_windows: BTreeMap<(Level, String), (u32, u32)>,
     pinned_tail: BTreeSet<(Level, String)>,
+    activity: BTreeMap<String, tilolang_runtime::Invoked>,
     store_generation: u64,
     foreign_calls: Rc<RefCell<Vec<Json>>>,
     pending_calls: Rc<RefCell<BTreeMap<String, Invocation>>>,
@@ -268,6 +271,7 @@ impl WebUiPage {
             window,
             list_windows: BTreeMap::new(),
             pinned_tail: BTreeSet::new(),
+            activity: BTreeMap::new(),
             store_generation: 1,
             foreign_calls,
             pending_calls,
@@ -547,6 +551,69 @@ impl WebUiPage {
         self.window.clear_rows();
         self.exchange();
         Ok(self.render())
+    }
+
+    /// Keep the original view key, even for a qualified address.
+    pub fn invocation_reads(&self) -> BTreeMap<String, String> {
+        self.protocol
+            .instance
+            .invoked_read()
+            .into_iter()
+            .filter_map(|key| {
+                let id = tilolang_tilo::invocations::invocation_in(&key)?;
+                Some((key, id.0.to_string()))
+            })
+            .collect()
+    }
+
+    /// Only update keys the app actually requested. A null batch revokes every reading.
+    pub fn set_invocations(
+        &mut self,
+        workspace: &str,
+        batch: Option<&BTreeMap<String, Json>>,
+    ) -> Option<String> {
+        use tilolang_tilo::invocations::{Invocation as Record, invoked};
+        let mut changed = false;
+        for (key, id) in self.invocation_reads() {
+            let next = if let Some(records) = batch {
+                let Some(value) = records.get(&id) else {
+                    continue;
+                };
+                <Record as serde::Deserialize>::deserialize(value)
+                    .ok()
+                    .filter(|_| !workspace.is_empty())
+                    .map(|item| {
+                        let mut read = invoked(workspace, &id, &item);
+                        if matches!(read.state.as_str(), "running" | "waiting") {
+                            read.duration_ms = value
+                                .get("duration_ms")
+                                .and_then(Json::as_i64)
+                                .unwrap_or_default()
+                                .max(0);
+                        }
+                        read
+                    })
+            } else {
+                None
+            };
+            if self.activity.get(&key) == next.as_ref() {
+                continue;
+            }
+            self.protocol.instance.set_invoked(&key, next.as_ref());
+            if let Some(read) = next {
+                self.activity.insert(key, read);
+            } else {
+                self.activity.remove(&key);
+            }
+            changed = true;
+        }
+        if !changed {
+            return None;
+        }
+        // These are view state updates. Keep virtual rows until the protocol
+        // replaces them, since their document generation has not changed.
+        self.exchange();
+        Some(self.render())
     }
 
     pub fn set_reading(&mut self, resource: &str, reading_json: &str) -> Result<String, String> {
@@ -925,282 +992,6 @@ impl WebUiPage {
     pub fn set_catalogue_actions(&mut self, _offered: Vec<(String, String)>) -> String {
         self.render()
     }
-
-    /// Return every invocation id read by the open views via `invoked(id)`.
-    #[must_use]
-    pub fn wanted_invocations(&self) -> Vec<String> {
-        self.protocol.instance.invoked_read()
-    }
-
-    /// Stage one or more live invocation records (daemon `tilo.invocations` format) so views
-    /// reading `invoked(m.turn)` render live reasoning, tool call steps, approvals, and telemetry.
-    pub fn set_invoked_json(&mut self, payload_json: &str) -> Result<String, String> {
-        let parsed: Json = serde_json::from_str(payload_json)
-            .map_err(|error| format!("bad invocation payload: {error}"))?;
-        let items: Vec<&Json> = match &parsed {
-            Json::Array(arr) => arr.iter().collect(),
-            Json::Object(_) => vec![&parsed],
-            _ => return Err("invocation payload must be an object or array".to_owned()),
-        };
-        let mut changed = false;
-        for entry in items {
-            let Some(obj) = entry.as_object() else {
-                continue;
-            };
-            let Some(id) = obj
-                .get("id")
-                .and_then(Json::as_str)
-                .filter(|s| !s.is_empty())
-            else {
-                continue;
-            };
-            if obj.get("absent").and_then(Json::as_bool).unwrap_or(false)
-                || obj.get("record").is_some_and(Json::is_null)
-            {
-                self.protocol.instance.set_invoked(id, None);
-                changed = true;
-                continue;
-            }
-            let record_val = obj.get("record").unwrap_or(entry);
-            if let Some(invoked) = parse_web_invoked(id, obj, record_val) {
-                self.protocol.instance.set_invoked(id, Some(&invoked));
-                changed = true;
-            }
-        }
-        if changed {
-            self.store_generation = self.store_generation.saturating_add(1);
-            self.list_windows.clear();
-            self.exchange();
-        }
-        Ok(self.render())
-    }
-}
-
-struct WebInvokedBilling {
-    provider: String,
-    model: String,
-    cost: f64,
-    duration_ms: i64,
-    tokens: i64,
-    input_tokens: i64,
-    output_tokens: i64,
-    started_ms: i64,
-}
-
-fn parse_web_invoked_billing(
-    wrapper: &serde_json::Map<String, Json>,
-    obj: &serde_json::Map<String, Json>,
-    state: &str,
-) -> WebInvokedBilling {
-    let output_val = obj.get("output");
-    let spend_val = obj.get("spend");
-    let provider = output_val
-        .and_then(|o| o.get("provider"))
-        .and_then(Json::as_str)
-        .or_else(|| {
-            spend_val
-                .and_then(|s| s.get("provider"))
-                .and_then(Json::as_str)
-        })
-        .or_else(|| obj.get("provider").and_then(Json::as_str))
-        .unwrap_or("")
-        .to_owned();
-    let model = output_val
-        .and_then(|o| o.get("model"))
-        .and_then(Json::as_str)
-        .or_else(|| {
-            spend_val
-                .and_then(|s| s.get("model"))
-                .and_then(Json::as_str)
-        })
-        .or_else(|| obj.get("model").and_then(Json::as_str))
-        .unwrap_or("")
-        .to_owned();
-    #[allow(
-        clippy::cast_precision_loss,
-        reason = "display cost in USD is formatted to cents and never summed back into ledger units"
-    )]
-    let cost = output_val
-        .and_then(|o| o.get("cost_usd"))
-        .and_then(Json::as_f64)
-        .or_else(|| obj.get("cost").and_then(Json::as_f64))
-        .or_else(|| {
-            spend_val
-                .and_then(|s| s.get("cost_micros"))
-                .and_then(Json::as_i64)
-                .map(|m| m as f64 / 1_000_000.0)
-        })
-        .unwrap_or(0.0);
-    let input_tokens = spend_val
-        .and_then(|s| s.get("input_tokens"))
-        .and_then(Json::as_i64)
-        .or_else(|| {
-            output_val
-                .and_then(|o| o.get("input_tokens"))
-                .and_then(Json::as_i64)
-        })
-        .or_else(|| obj.get("input_tokens").and_then(Json::as_i64))
-        .unwrap_or(0)
-        .max(0);
-    let output_tokens = spend_val
-        .and_then(|s| s.get("output_tokens"))
-        .and_then(Json::as_i64)
-        .or_else(|| {
-            output_val
-                .and_then(|o| o.get("output_tokens"))
-                .and_then(Json::as_i64)
-        })
-        .or_else(|| obj.get("output_tokens").and_then(Json::as_i64))
-        .unwrap_or(0)
-        .max(0);
-    let tokens = output_val
-        .and_then(|o| o.get("tokens"))
-        .and_then(Json::as_i64)
-        .or_else(|| obj.get("tokens").and_then(Json::as_i64))
-        .filter(|&n| n > 0)
-        .unwrap_or_else(|| input_tokens.saturating_add(output_tokens));
-    let started_ms = obj
-        .get("started_ms")
-        .and_then(Json::as_i64)
-        .unwrap_or(0)
-        .max(0);
-    let duration_ms = obj
-        .get("duration_ms")
-        .and_then(Json::as_i64)
-        .filter(|&d| d > 0)
-        .unwrap_or_else(|| {
-            if let Some(ended) = obj.get("ended_ms").and_then(Json::as_i64) {
-                ended.saturating_sub(started_ms).max(0)
-            } else if started_ms > 0 && matches!(state, "running" | "waiting") {
-                wrapper
-                    .get("now_ms")
-                    .and_then(Json::as_i64)
-                    .map_or(0, |now| now.saturating_sub(started_ms).max(0))
-            } else {
-                0
-            }
-        });
-    WebInvokedBilling {
-        provider,
-        model,
-        cost,
-        duration_ms,
-        tokens,
-        input_tokens,
-        output_tokens,
-        started_ms,
-    }
-}
-
-fn parse_web_invoked(
-    id: &str,
-    wrapper: &serde_json::Map<String, Json>,
-    record: &Json,
-) -> Option<tilolang_runtime::Invoked> {
-    let obj = record.as_object()?;
-    let str_field = |k: &str| obj.get(k).and_then(Json::as_str).unwrap_or("").to_owned();
-    let workspace = obj
-        .get("workspace")
-        .or_else(|| wrapper.get("workspace"))
-        .and_then(Json::as_str)
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .unwrap_or("workspace")
-        .to_owned();
-    let state = obj
-        .get("status")
-        .or_else(|| obj.get("state"))
-        .and_then(Json::as_str)
-        .unwrap_or("")
-        .to_owned();
-    let calls: Vec<String> = obj
-        .get("calls")
-        .and_then(Json::as_array)
-        .map(|arr| {
-            arr.iter()
-                .filter_map(Json::as_str)
-                .filter(|c| *c != id)
-                .map(str::to_owned)
-                .collect()
-        })
-        .unwrap_or_default();
-    let billing = parse_web_invoked_billing(wrapper, obj, &state);
-    let made: Vec<String> = obj
-        .get("made")
-        .and_then(Json::as_array)
-        .map(|arr| {
-            arr.iter()
-                .filter_map(Json::as_str)
-                .map(str::to_owned)
-                .collect()
-        })
-        .unwrap_or_default();
-    let usize_field = |k: &str| {
-        obj.get(k)
-            .and_then(Json::as_u64)
-            .and_then(|n| usize::try_from(n).ok())
-            .unwrap_or(0)
-    };
-    Some(tilolang_runtime::Invoked {
-        workspace,
-        id: id.to_owned(),
-        state,
-        action: str_field("action"),
-        title: str_field("title"),
-        summary: str_field("summary"),
-        failure: str_field("failure"),
-        calls,
-        provider: billing.provider,
-        model: billing.model,
-        cost: billing.cost,
-        made,
-        duration_ms: billing.duration_ms,
-        output: format_web_invocation_output(obj.get("output")),
-        changes: usize_field("changes"),
-        undone: usize_field("undone"),
-        undoable: obj.get("undoable").and_then(Json::as_bool).unwrap_or(false),
-        tokens: billing.tokens,
-        input_tokens: billing.input_tokens,
-        output_tokens: billing.output_tokens,
-        started_ms: billing.started_ms,
-    })
-}
-
-fn format_web_invocation_output(output: Option<&Json>) -> String {
-    const MAX_OUTPUT_CHARS: usize = 1200;
-    let Some(value) = output else {
-        return String::new();
-    };
-    let text = match value {
-        Json::Null => return String::new(),
-        Json::String(s) => s.trim().to_owned(),
-        Json::Object(map) => {
-            let visible: serde_json::Map<String, Json> = map
-                .iter()
-                .filter(|(k, _)| {
-                    !matches!(
-                        k.as_str(),
-                        "provider" | "model" | "cost_usd" | "tokens" | "taken" | "summary"
-                    )
-                })
-                .map(|(k, v)| (k.clone(), v.clone()))
-                .collect();
-            if visible.is_empty() {
-                return String::new();
-            }
-            serde_json::to_string_pretty(&Json::Object(visible)).unwrap_or_default()
-        }
-        other => serde_json::to_string_pretty(other).unwrap_or_default(),
-    };
-    let mut out = String::new();
-    for (idx, ch) in text.chars().enumerate() {
-        if idx >= MAX_OUTPUT_CHARS {
-            out.push('…');
-            break;
-        }
-        out.push(ch);
-    }
-    out
 }
 
 /// Whether a declared parameter type takes a workspace resource reference (or a container/union
@@ -1264,6 +1055,87 @@ fn normalize_platform_reading(resource: &str, reading_json: &str) -> Option<Stri
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn live_steps_follow_the_turn_and_disappear_on_revocation() {
+        let turn = "dca44647-9067-4781-8a47-d2db5a713feb";
+        let step = "7dd61b4a-ea68-46fe-a13a-b54cd870fadc";
+        let files = serde_json::json!({"apps/tl/activity/app.tl": r#"app so.tilo.activity "Activity" ()
+type Root {}
+root r: Root
+default view window for Root
+view window(r: Root) {
+    ui.VirtualList(follow_end: true) {
+        for message in ["Existing reply"] {
+            ui.ListItem(value: message) {
+                stack {
+                    ui.Text(message)
+                    if let t = invoked("tilo.invocations:dca44647-9067-4781-8a47-d2db5a713feb") {
+                        ui.Text(t.state)
+                        ui.Button("Stop") {
+                            on press: host.cancel(t.record)
+                        }
+                        for c in t.calls {
+                            if let s = invoked(c) {
+                                ui.Text(s.title)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+"#});
+        let parse = |raw: String| -> Json {
+            let result: Json = serde_json::from_str(&raw).unwrap();
+            assert_eq!(result["ok"], true, "{result}");
+            result
+        };
+        let opened = parse(crate::web_open_app(
+            &files.to_string(),
+            "apps/tl/activity",
+            "{}",
+        ));
+        let handle = u32::try_from(opened["handle"].as_u64().unwrap()).unwrap();
+        let reads = || parse(crate::web_invocation_reads(handle))["reads"].clone();
+        assert_eq!(reads()[format!("tilo.invocations:{turn}")], turn);
+        let send = |batch: Json| {
+            parse(crate::web_set_invocations(handle, "w1", &batch.to_string()))["body"].clone()
+        };
+        let running = serde_json::json!({(turn):{"status":"running","calls":[turn,step]}});
+        assert!(send(running.clone()).as_str().unwrap().contains("running"));
+        assert!(send(running).is_null());
+        assert_eq!(reads()[step], step);
+        let body = send(serde_json::json!({(step):{"title":"Reading notes","status":"ended"}}));
+        assert!(body.as_str().unwrap().contains("Reading notes"));
+        let key = body
+            .as_str()
+            .unwrap()
+            .split_once(">Stop<")
+            .unwrap()
+            .0
+            .rsplit_once("data-k=\"")
+            .unwrap()
+            .1
+            .split_once('"')
+            .unwrap()
+            .0;
+        let pressed = parse(crate::web_act(
+            handle,
+            &serde_json::json!({"kind":"fire","key":key,"ev":"press"}).to_string(),
+        ));
+        let call = &pressed["pressed"][0];
+        assert_eq!(call["provider"], "tilo.invocations", "{pressed}");
+        assert_eq!(call["workspace"], "w1");
+        assert_eq!(call["resource"], turn);
+        assert_eq!(call["action"], "cancel");
+        let cleared = send(Json::Null);
+        assert!(cleared.as_str().unwrap().contains("Existing reply"));
+        assert!(!cleared.as_str().unwrap().contains("Reading notes"));
+        assert!(!cleared.as_str().unwrap().contains("running"));
+        crate::web_close_app(handle);
+    }
 
     #[test]
     fn served_web_path_never_synthesizes_ungranted_agents_and_handles_final_agent_removal() {

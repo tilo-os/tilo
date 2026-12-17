@@ -2032,3 +2032,105 @@ test('right-click opens a cursor-anchored context menu, autofocuses inline renam
   })()`);
   assert.deepEqual(result, {positioned: true, closedOnEsc: true, renameFocused: true});
 });
+
+test('live activity follows steps, preserves a draft and discards late reads after access loss', async t => {
+  const tab = await fixture(t, `
+    export default function init() {}
+    let turn, step;
+    const body = () => '<input data-k="draft" value=""><span id="activity">'+
+      (turn?.status ?? '')+(step?.title ?? '')+'</span>';
+    export function web_open_app(){ return JSON.stringify({ok:true,handle:1,body:body()}); }
+    export function web_invocation_reads(){
+      return JSON.stringify({ok:true,reads:{turn:'a',alias:'a',...(turn ? {step:'b'} : {})}});
+    }
+    export function web_set_invocations(handle,workspace,raw){
+      const batch=JSON.parse(raw);
+      if (!batch) { turn=null; step=null; }
+      else {
+        if ('a' in batch) turn=batch.a;
+        if ('b' in batch) step=batch.b;
+      }
+      window.applied.push([workspace,raw]);
+      return JSON.stringify({ok:true,body:body()});
+    }
+    export function web_close_app(){}
+  `);
+  const result = await tab.evaluate(`(async()=>{
+    const {mountTilolangApp}=await import('/shell/tilolang-view.mjs');
+    const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
+    async function until(done) {
+      for(let i=0;i<250;i++) {if(done()) return;await sleep(10);}
+      throw Error('Timed out '+JSON.stringify(window.applied));
+    }
+    let notify, release, status='running', app;
+    const reads=[];
+    window.applied=[];
+    const client={workspace:'w1',onChanges(fn){notify=fn;return ()=>{};},
+      async read(provider,id,opts){
+        reads.push([provider,id,opts.throwOnError]);
+        if(status==='hold') await new Promise(resolve=>release=resolve);
+        return {records:[{value:id==='a'?{status}:{status:'ended',title:'Reading notes'}}]};
+      }};
+    await new Promise(onReady=>app=mountTilolangApp({container:document.body,appDir:'apps/tl/assistant',
+      appId:'so.tilo.assistant',client,onReady}));
+    const draft=document.querySelector('input');
+    draft.focus(); draft.value='Continue'; draft.setSelectionRange(1,4);
+    const text=()=>document.querySelector('#activity').textContent;
+    await until(()=>text()==='runningReading notes');
+    status='ended';
+    await until(()=>text()==='endedReading notes');
+    const intact=document.activeElement===draft && draft.value==='Continue' && draft.selectionStart===1 && draft.selectionEnd===4;
+    await sleep(1100);
+    const settled=reads.slice();
+    status='hold';
+    notify([{app:'tilo.invocations',record:'a'}]);
+    await until(()=>release);
+    notify([{app:'workspace/access',reason:'refused'}]);
+    release(); await sleep(40);
+    const cleared=text()==='' && window.applied.at(-1)[1]==='null';
+    app.dispose();
+    return {intact,settled,cleared};
+  })()`);
+  assert.deepEqual(result, {intact:true,settled:['a','b','a'].map(id=>['tilo.invocations',id,true]),cleared:true});
+});
+
+test('Undo targets the exact invocation and late reads cannot follow a workspace switch or disposal', async t => {
+  const tab = await fixture(t, `
+    export default function init() {}
+    export function web_open_app(){return JSON.stringify({ok:true,handle:1,
+      body:'<button data-ev="press" data-k="undo">Undo</button>'});}
+    export function web_invocation_reads(){return JSON.stringify({ok:true,reads:{id:'turn'}});}
+    export function web_set_invocations(h,w,raw){window.batches.push(JSON.parse(raw));return '{"ok":true}';}
+    export function web_act(){return JSON.stringify({ok:true,pressed:[{app:'tilo.host',
+      workspace:'studio',provider:'tilo.invocations',action:'undo',resource:'turn',argument:{}}]});}
+    export function web_close_app(){}
+  `);
+  const result = await tab.evaluate(`(async()=>{
+    const {mountTilolangApp}=await import('/shell/tilolang-view.mjs');
+    const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
+    window.batches=[];
+    const calls=[];
+    for (const dispose of [false,true]) {
+      let app, release, times=0;
+      const client={workspace:'studio',onChanges(){return ()=>{};},
+        async invoke(...args){calls.push(args);return {};},
+        async read(){
+          if (++times>1) await new Promise(resolve=>release=resolve);
+          return {records:[{value:{status:times===1?'ended':'undone'}}]};
+        }};
+      await new Promise(onReady=>app=mountTilolangApp({container:document.body,appDir:'apps/tl/assistant',
+        appId:'so.tilo.assistant',client,onReady}));
+      for(let i=0; !times && i<100; i++) await sleep(10);
+      document.querySelector('[data-k=undo]').click();
+      for(let i=0; !release && i<100; i++) await sleep(10);
+      if(dispose) app.dispose();
+      else client.workspace='other';
+      release();
+      await sleep(30);
+      if(!dispose) app.dispose();
+    }
+    return {calls,batches:window.batches};
+  })()`);
+  const call = [{provider:'tilo.invocations',address:{resource:'turn',action:'undo'}},{}];
+  assert.deepEqual(result, {calls:[call,call],batches:[{turn:{status:'ended'}},null,{turn:{status:'ended'}}]});
+});

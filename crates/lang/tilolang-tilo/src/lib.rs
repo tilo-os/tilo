@@ -46,6 +46,7 @@ pub mod fixtures;
 pub mod held;
 pub mod host;
 pub mod instance;
+pub mod invocations;
 pub mod members;
 pub mod meta;
 pub mod names;

@@ -570,6 +570,22 @@ pub fn app_take_pressed(handle: u32) -> String {
     web_take_pressed(handle)
 }
 
+/// Return the addresses actually requested by `invoked` and their provider record ids.
+#[wasm_bindgen]
+pub fn web_invocation_reads(handle: u32) -> String {
+    with_web_page(handle, |page| Ok(json!({"reads": page.invocation_reads()})))
+}
+
+/// Apply a batch of authorized records, or null on loss of access.
+#[wasm_bindgen]
+pub fn web_set_invocations(handle: u32, workspace: &str, records: &str) -> String {
+    with_web_page(handle, |page| {
+        let batch: Option<BTreeMap<String, Json>> =
+            serde_json::from_str(records).map_err(|why| format!("bad invocation batch: {why}"))?;
+        Ok(json!({"body": page.set_invocations(workspace, batch.as_ref())}))
+    })
+}
+
 /// Stage a live platform-service reading into the open app `handle`.
 #[wasm_bindgen]
 pub fn app_set_reading(handle: u32, resource: &str, reading_json: &str) -> String {
@@ -838,25 +854,6 @@ pub fn web_hydrate(handle: u32, docs_json: &str) -> String {
 pub fn web_set_reading(handle: u32, resource: &str, reading_json: &str) -> String {
     with_web_page(handle, |page| {
         let body = page.set_reading(resource, reading_json)?;
-        Ok(json!({ "body": body }))
-    })
-}
-
-/// Return `{ok, ids}` listing every invocation id the open web app's views read via `invoked(id)`.
-#[wasm_bindgen]
-pub fn web_wanted_invocations(handle: u32) -> String {
-    with_web_page(handle, |page| {
-        let ids = page.wanted_invocations();
-        Ok(json!({ "ids": ids }))
-    })
-}
-
-/// Stage one or more live invocation records (JSON object or array) into the open web app so
-/// `invoked(id)` renders live reasoning, tool call steps, approvals, and cost, returning `{ok, body}`.
-#[wasm_bindgen]
-pub fn web_set_invoked(handle: u32, payload_json: &str) -> String {
-    with_web_page(handle, |page| {
-        let body = page.set_invoked_json(payload_json)?;
         Ok(json!({ "body": body }))
     })
 }

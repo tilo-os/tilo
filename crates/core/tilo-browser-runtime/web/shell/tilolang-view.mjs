@@ -1424,6 +1424,140 @@ function dockMotion(surface) {
   };
 }
 
+// Read only records requested by invoked(id). One scheduler per open view, no
+// polling after completion, and no workspace payloads retained by the scheduler.
+function followInvocations(doc, client, mod, handle, paint) {
+  const workspace = client.workspace;
+  const keys = new Map(), due = new Map(), misses = new Map();
+  let epoch = 0, timer, busy = false, stopped = false, queued = false;
+
+  function apply(batch) {
+    const result = JSON.parse(mod.web_set_invocations(handle, workspace, JSON.stringify(batch)));
+    if (result.ok && typeof result.body === 'string') paint(result.body, {preserveInputValue:true});
+  }
+
+  function reset(stop) {
+    ++epoch;
+    clearTimeout(timer);
+    busy = false;
+    keys.clear();
+    due.clear();
+    misses.clear();
+    stopped = stop;
+    apply(null);
+    if (!stop) refresh();
+  }
+
+  function refresh() {
+    if (stopped || queued || doc.hidden) return;
+    queued = true;
+    queueMicrotask(() => {
+      queued = false;
+      if (stopped || doc.hidden) return;
+      if (workspace !== client.workspace) return reset(true);
+      const {reads} = JSON.parse(mod.web_invocation_reads(handle));
+      for (const [address,id] of Object.entries(reads ?? {})) {
+        if (keys.has(address)) continue;
+        keys.set(address, id);
+        due.set(id, 0);
+      }
+      schedule();
+    });
+  }
+
+  function schedule() {
+    clearTimeout(timer);
+    if (stopped || busy || doc.hidden || !due.size) return;
+    let next = Infinity;
+    for (const time of due.values()) {
+      next = Math.min(time, next);
+      if (next === 0) break;
+    }
+    timer = setTimeout(poll, Math.max(0, next - Date.now()));
+  }
+
+  async function poll() {
+    if (stopped || doc.hidden) return;
+    if (workspace !== client.workspace) return reset(true);
+    const current = epoch, now = Date.now(), ids = [];
+    for (const [id,time] of due) {
+      if (time > now) continue;
+      due.delete(id);
+      ids.push(id);
+      if (ids.length === 6) break;
+    }
+    busy = true;
+    const batch = Object.create(null);
+    await Promise.all(ids.map(async id => {
+      let value = null, retry = false;
+      try {
+        const response = await client.read('tilo.invocations', id, {throwOnError:true, noDedupe:true});
+        const record = response?.records?.[0];
+        if (!record?.absent && record?.value?.status) value = record.value;
+        // A message may arrive before its turn. Missing history must not
+        // generate permanent background traffic.
+        retry = !value && (misses.get(id) ?? 0) < 3;
+        if (retry) misses.set(id, (misses.get(id) ?? 0) + 1);
+      } catch (error) {
+        retry = !isAuthoritativeAccessRefusal(error);
+      }
+      if (current !== epoch || workspace !== client.workspace) return;
+      if (!value) {
+        // Clear even if another request in this batch is still pending.
+        apply({[id]:null});
+        if (retry) due.set(id, Date.now() + 5000);
+        return;
+      }
+      misses.delete(id);
+      if (value.status === 'running' || value.status === 'waiting') {
+        due.set(id, Date.now() + 1000);
+        if (value.started_ms > 0) {
+          const elapsed = Math.max(0, Math.floor((Date.now() - value.started_ms) / 1000));
+          value = {...value, duration_ms:elapsed * 1000};
+        }
+      }
+      batch[id] = value;
+    }));
+    if (current !== epoch) return;
+    busy = false;
+    if (workspace !== client.workspace) return reset(true);
+    if (Object.keys(batch).length) apply(batch);
+    schedule();
+  }
+
+  function visibility() {
+    clearTimeout(timer);
+    if (!doc.hidden) refresh();
+  }
+  doc.addEventListener('visibilitychange', visibility);
+  refresh();
+  return {
+    refresh,
+    changed(events) {
+      if (stopped) return;
+      if (workspace !== client.workspace || events.some(e => e?.app === 'workspace/access' && e.reason === 'refused')) {
+        reset(true);
+      } else if (events.some(e => isHydrationRelevantApp(e?.app))) {
+        reset(false);
+      } else {
+        for (const event of events) {
+          if (event?.app !== 'tilo.invocations') continue;
+          if (event.record) {
+            if ([...keys.values()].includes(event.record)) due.set(event.record, 0);
+          } else keys.clear();
+          refresh();
+        }
+      }
+    },
+    dispose() {
+      stopped = true;
+      ++epoch;
+      clearTimeout(timer);
+      doc.removeEventListener('visibilitychange', visibility);
+    },
+  };
+}
+
 /**
  * Mount a real `.tl` app (e.g. `apps/tl/assistant`, `apps/tl/files`, `apps/tl/notes`,
  * `apps/tl/word-processor`, `apps/tl/chat`, or any of the 60+ apps in `apps/tl/*`)
@@ -1465,6 +1599,7 @@ export function mountTilolangApp({
   let hydrateDebounceTimer = null;
   let editForwardTimer = null;
   let pendingEditPressed = [];
+  let activity = null;
   let unsubChanges = null;
   let unsubDurable = null;
   let hydrating = false;
@@ -1957,12 +2092,16 @@ export function mountTilolangApp({
         : (p.resource || '');
 
       try {
-        const out = await client.invoke(
-          targetApp,
-          p.action,
-          invokeArg,
-          invokeResource ? {resource: invokeResource} : {},
-        );
+        // A turn's controls address one workspace invocation, even when
+        // the action was declared by the host package.
+        const invocation = p.provider === 'tilo.invocations';
+        if (invocation && (!p.workspace || p.workspace !== client.workspace || !p.resource)) {
+          throw new Error('Open this conversation in its original workspace.');
+        }
+        const out = invocation
+          ? await client.invoke({provider:p.provider, address:{resource:p.resource, action:p.action}}, invokeArg)
+          : await client.invoke(targetApp, p.action, invokeArg, invokeResource ? {resource:invokeResource} : {});
+        if (invocation && !disposed) activity?.changed([{app:p.provider, record:p.resource}]);
         invokedWorkspace = true;
         if (disposed) return;
         const createdResources = Array.isArray(out?.resources)
@@ -2057,132 +2196,6 @@ export function mountTilolangApp({
 
   /** Previously hydrated workspace document keys per watched app, used to forget revoked docs. */
   const hydratedDocKeys = new Map();
-  /** Live invocation tracking for `invoked(id)` telemetry on the web. */
-  const invocationCache = new Map();
-  let invocationSyncInFlight = false;
-  let invocationPollTimer = null;
-
-  function scheduleInvocationPollIfActive(wantedIds) {
-    if (disposed) return;
-    let hasActive = false;
-    for (const id of wantedIds) {
-      const entry = invocationCache.get(String(id || '').trim());
-      if (entry && (entry.state === 'running' || entry.state === 'waiting')) {
-        hasActive = true;
-        break;
-      }
-    }
-    if (hasActive) {
-      if (!invocationPollTimer) {
-        invocationPollTimer = setTimeout(() => {
-          invocationPollTimer = null;
-          void syncWantedInvocations({forceActive: true});
-        }, 450);
-      }
-    } else if (invocationPollTimer) {
-      clearTimeout(invocationPollTimer);
-      invocationPollTimer = null;
-    }
-  }
-
-  async function syncWantedInvocations({forceActive = false} = {}) {
-    if (!engine || handle == null || disposed || !client?.read) return;
-    if (typeof engine.mod.web_wanted_invocations !== 'function' || typeof engine.mod.web_set_invoked !== 'function') return;
-    if (invocationSyncInFlight) return;
-    let wanted = [];
-    try {
-      const parsed = JSON.parse(engine.mod.web_wanted_invocations(handle));
-      if (parsed?.ok && Array.isArray(parsed.ids)) wanted = parsed.ids;
-    } catch {
-      return;
-    }
-    if (wanted.length === 0) {
-      clearTimeout(invocationPollTimer);
-      invocationPollTimer = null;
-      return;
-    }
-    const now = Date.now();
-    const toFetch = [];
-    for (const rawId of wanted) {
-      const id = String(rawId || '').trim();
-      if (!id) continue;
-      const prev = invocationCache.get(id);
-      const isSettled = prev && prev.state && prev.state !== 'running' && prev.state !== 'waiting';
-      if (!prev || (!isSettled && (forceActive || now - prev.fetchedAt >= 450))) {
-        toFetch.push(id);
-      }
-    }
-    if (toFetch.length === 0) {
-      scheduleInvocationPollIfActive(wanted);
-      return;
-    }
-    invocationSyncInFlight = true;
-    try {
-      const results = await Promise.all(
-        toFetch.slice(0, 24).map(async id => {
-          try {
-            const raw = await client.read('tilo.invocations', id, {noDedupe: true});
-            const record = extractReadingRecord(raw);
-            return {id, record};
-          } catch {
-            return {id, record: null};
-          }
-        }),
-      );
-      if (disposed || !engine || handle == null) return;
-      const batch = [];
-      const fetchedAt = Date.now();
-      for (const {id, record} of results) {
-        if (record && typeof record === 'object') {
-          const state = String(record.status || record.state || '');
-          const callSigs = Array.isArray(record.calls)
-            ? record.calls.map(c => [c?.state || c?.status || '', c?.failure || '', Array.isArray(c?.made) ? c.made.length : 0])
-            : [];
-          const active = state === 'running' || state === 'waiting';
-          const startedMs = Number(record.started_ms || 0);
-          const liveElapsedSec = active && startedMs > 0
-            ? Math.max(0, Math.floor((fetchedAt - startedMs) / 1000))
-            : 0;
-          const spend = record.spend && typeof record.spend === 'object' ? record.spend : null;
-          const sig = JSON.stringify([
-            state,
-            callSigs,
-            record.ended_ms || 0,
-            record.duration_ms || 0,
-            liveElapsedSec,
-            record.failure || '',
-            record.output || '',
-            spend?.provider || record.provider || '',
-            spend?.model || record.model || '',
-            spend?.input_tokens || 0,
-            spend?.output_tokens || 0,
-            spend?.cost_micros || 0,
-            record.changes || 0,
-            record.undone || 0,
-          ]);
-          const prev = invocationCache.get(id);
-          invocationCache.set(id, {state, sig, fetchedAt});
-          if (!prev || prev.sig !== sig) {
-            batch.push({id, workspace: client?.workspaceId || '', now_ms: fetchedAt, record});
-          }
-        } else {
-          const prev = invocationCache.get(id);
-          invocationCache.set(id, {state: 'absent', sig: 'absent', fetchedAt});
-          if (!prev) batch.push({id, absent: true});
-        }
-      }
-      if (batch.length > 0) {
-        const applied = JSON.parse(engine.mod.web_set_invoked(handle, JSON.stringify(batch)));
-        if (!disposed && applied?.ok && typeof applied.body === 'string') {
-          applyWebBody(applied.body);
-        }
-      }
-    } finally {
-      invocationSyncInFlight = false;
-      if (!disposed) scheduleInvocationPollIfActive(wanted);
-    }
-  }
-
   function flushPendingEditPressed() {
     clearTimeout(editForwardTimer);
     editForwardTimer = null;
@@ -2405,6 +2418,7 @@ export function mountTilolangApp({
 
   function applyWebBody(html, {preserveInputValue = false} = {}) {
     if (typeof html !== 'string') return;
+    activity?.refresh();
     if (html === lastRenderedHtml && surface.childNodes.length > 0) {
       positionOpenMenus();
       reportDocument();
@@ -2459,7 +2473,6 @@ export function mountTilolangApp({
     }
     onNoticesChanged?.();
     reportDocument();
-    void syncWantedInvocations();
   }
 
   function sendWebCmd(cmd, {debounceForward = false} = {}) {
@@ -3559,18 +3572,23 @@ export function mountTilolangApp({
         }
         applyWebBody(result.body);
       }
+      if (!documentView && client?.workspace && client.read && engine.mod.web_invocation_reads && engine.mod.web_set_invocations) {
+        activity = followInvocations(doc, client, engine.mod, handle, applyWebBody);
+      }
       initialized = true;
       reportDocument();
 
       // Re-hydrate live whenever the Agent, another member, or workspace governance/access changes
       if (client && !unsubChanges) {
         unsubChanges = client.onChanges(changed => {
+          activity?.changed(changed);
           const hit = changed.some(c => isHydrationRelevantApp(c?.app, watchedApps));
           if (hit) scheduleHydrate(80);
         });
       }
       if (client && !unsubDurable && typeof client.onDurable === 'function') {
         unsubDurable = client.onDurable(ev => {
+          activity?.changed([ev?.record]);
           const app = ev?.record?.app;
           if (!app || isHydrationRelevantApp(app, watchedApps)) scheduleHydrate(80);
         });
@@ -3677,6 +3695,7 @@ export function mountTilolangApp({
     },
     dispose() {
       disposed = true;
+      activity?.dispose();
       closeDrawer(false);
       for (const state of following.values()) state.dispose();
       following.clear();
@@ -3689,7 +3708,6 @@ export function mountTilolangApp({
       clearTimeout(resizeTimer);
       clearTimeout(hydrateDebounceTimer);
       clearTimeout(liveWidgetTimer);
-      clearTimeout(invocationPollTimer);
       doc.removeEventListener('visibilitychange', tickLiveWidgets);
       doc.removeEventListener('click', onDocClick);
       doc.removeEventListener('keydown', onDocKeydown);
