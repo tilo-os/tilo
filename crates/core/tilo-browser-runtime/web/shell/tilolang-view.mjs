@@ -3363,14 +3363,16 @@ export function mountTilolangApp({
   function positionOpenMenus() {
     const vw = globalThis.innerWidth || 1280;
     const vh = globalThis.innerHeight || 800;
-    // A reply can be at the top of a scrolled conversation. Flip its
-    // inline popover inside the pane without moving the reader's position.
-    for (const popover of surface.querySelectorAll('.w-msg .w-row > .w-menu-wrap.open > .w-popover-body[data-side="above"]')) {
-      const pane = popover.closest('.w-docked-content, .w-scroll, .w-nav-content')?.getBoundingClientRect();
+    // Both a reply and a centered draft can open a picker near the
+    // top of the pane. Use whichever side has room without scrolling.
+    for (const popover of surface.querySelectorAll(':is(.w-msg, .w-docked-foot) .w-row > .w-menu-wrap.open > .w-popover-body[data-side="above"]')) {
+      const pane = popover.closest('.w-docked-content, .w-scroll, .w-docked, .w-nav-content')?.getBoundingClientRect();
       const row = popover.closest('.w-row').getBoundingClientRect();
       const above = row.top - Math.max(0, pane?.top ?? 0) - 6;
       const below = Math.min(vh, pane?.bottom ?? vh) - row.bottom - 6;
-      const flip = above < popover.scrollHeight + 2 && below > above;
+      const needed = popover.scrollHeight + 2;
+      // Prefer to leave the draft visible when the picker fits below.
+      const flip = popover.closest('.w-docked-foot') ? below >= needed : above < needed && below > above;
       popover.toggleAttribute('data-flipped', flip);
       popover.style.maxHeight = Math.max(0, Math.min(360, flip ? below : above)) + 'px';
     }
@@ -3606,6 +3608,13 @@ export function mountTilolangApp({
     runs?.reset();
     const reorder = html.includes('data-reorder');
     const wasEmpty = surface.childNodes.length === 0;
+    // Only measure on the transition from suggestions to a transcript.
+    // Streaming updates and typing keep their usual layout-free path.
+    const firstDraft = html.includes('data-follow-end') && !lastRenderedHtml.includes('data-follow-end')
+      && lastRenderedHtml.includes('w-empty inline')
+      && surface.querySelector('.w-docked-content:has(.w-empty.inline) + .w-docked-foot');
+    const start = firstDraft && doc.defaultView.matchMedia('(prefers-reduced-motion: no-preference)').matches
+      ? firstDraft.getBoundingClientRect().top : null;
     lastRenderedHtml = html;
     const active = doc.activeElement;
     if (wasEmpty && !isBrowser()) {
@@ -3682,6 +3691,11 @@ export function mountTilolangApp({
       else drawer.trigger.setAttribute('aria-expanded', 'true');
     }
     followReplies();
+    if (start !== null && firstDraft.isConnected && firstDraft.parentElement.querySelector('[data-follow-end]')) {
+      const dy = start - firstDraft.getBoundingClientRect().top;
+      if (Math.abs(dy) > 1) firstDraft.animate([{translate:'0 ' + dy + 'px'}, {translate:'0 0'}],
+        {duration:240, easing:'cubic-bezier(.2,.8,.2,1)'});
+    }
     if (pendingSection && resolvedAppId === 'so.tilo.settings') {
       selectSectionNow(pendingSection);
     }

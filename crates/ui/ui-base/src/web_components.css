@@ -1002,6 +1002,56 @@ html, body {
     & > .w-btn[data-fill] { padding-inline: 10px; gap: 8px; height: 100%; }
   }
 }
+.w-docked:has(> .w-docked-content .w-empty.inline + .w-col > .w-btn[data-fill]) {
+  reading-flow: flex-visual;
+}
+/* In a roomy conversation, keep the first draft next to the question.
+   Leave the editor mounted when the first message arrives or the keyboard
+   shrinks the pane. Narrow and short panes retain the pinned footer. */
+@container draft-pane (width >= 680px) and (height >= 580px) {
+  .w-docked-content:has(> .w-col > .w-col:only-child > .w-empty.inline + .w-col > .w-btn[data-fill]) {
+    &, & > .w-col, & > .w-col > .w-col { display: contents; }
+    & .w-spacer { display: none; }
+    & .w-empty.inline {
+      flex: none;
+      margin-block-start: auto;
+      & .w-empty-title { font-size: 30px; letter-spacing: -.03em; line-height: 1.2; }
+      & .w-empty-msg { display: none; }
+    }
+    & .w-empty.inline + .w-col {
+      order: 1;
+      margin: 0 auto auto;
+      width: calc(100% - 32px) !important;
+      max-width: 728px !important;
+      overflow-y: auto;
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      padding: 4px;
+      & > .w-btn[data-fill] {
+        border-radius: 14px;
+        padding-block: 10px;
+        min-height: 54px;
+        & > .tilo-glyph { color: var(--tilo-accent); }
+        &:last-child:nth-child(odd) { grid-column: 1 / -1; }
+      }
+    }
+    & + .w-docked-foot {
+      padding-block: 12px;
+      & textarea.w-rich-input { min-height: 60px; font-size: 16px; }
+      & textarea.w-rich-input ~ .w-btn.icon-only { align-self: flex-start; }
+      & .w-popover-body[data-side="above"][data-flipped] {
+        top: calc(100% + 6px);
+        bottom: auto;
+        transform-origin: top;
+      }
+      @media (prefers-reduced-motion: no-preference) {
+        transition: opacity var(--tilo-fade) ease, translate var(--tilo-move) var(--tilo-settle);
+        @starting-style { opacity: 0; translate: 0 6px; }
+      }
+    }
+  }
+}
+
 /* Measure the space left above the composer, including when typing
    several lines or sharing a short window with the on-screen keyboard. */
 .w-docked-content:has(.w-empty.inline + .w-col > .w-btn[data-fill]) {

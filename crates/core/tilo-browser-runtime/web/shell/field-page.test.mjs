@@ -2947,7 +2947,7 @@ test('conversation history keeps the reading position and offers unread and late
   assert.deepEqual(result, {first:true, clear:true, reached:true, held:true, earliest:true, clickable:true, returned:true, direct:true, back:true, pages:5, still:true});
 });
 
-test('Assistant follows replies and a growing draft until the reader scrolls up', async t => {
+async function assistantReadingFixture(t) {
   const css = readFileSync(new URL('../../../../ui/ui-base/src/web_components.css', import.meta.url), 'utf8');
   const tab = await fixture(t, `
     export default function init() {}
@@ -2955,6 +2955,61 @@ test('Assistant follows replies and a growing draft until the reader scrolls up'
     export function web_set_reading(handle, key, body) { return JSON.stringify({ok:true, body}); }
     export function web_close_app() {}
   `);
+  return {css, tab};
+}
+
+test('Assistant keeps the first draft focused as it settles below the reply', async t => {
+  const {css, tab} = await assistantReadingFixture(t);
+  for (const reduced of [false, true]) {
+    await tab.send('Emulation.setEmulatedMedia', {
+      features: [{name:'prefers-reduced-motion', value:reduced ? 'reduce' : 'no-preference'}],
+    });
+    const result = await tab.evaluate(`(async () => {
+      const {mountTilolangApp} = await import('/shell/tilolang-view.mjs');
+      const style = document.createElement('style');
+      style.textContent = ${JSON.stringify(css)};
+      document.head.append(style);
+      let app;
+      await new Promise(onReady => {
+        app = mountTilolangApp({
+          container: document.body, appDir: 'apps/tl/assistant', appId: 'so.tilo.assistant',
+          client: {onChanges() { return () => {}; }}, onReady,
+        });
+      });
+      const show = body => app.setReading('thread', '<div class="w-nav-main" style="width:750px;height:680px;flex:none">' +
+        '<div class="w-docked"><div class="w-docked-content">' + body +
+        '</div><div class="w-docked-foot"><div class="w-row">' +
+        '<textarea class="w-input w-rich-input" data-k="draft">Draft</textarea></div></div></div></div>');
+      try {
+        show('<div class="w-col"><div class="w-col"><div class="w-empty inline">Welcome</div>' +
+          '<div class="w-col"><button class="w-btn" data-fill>Catch up</button></div></div></div>');
+        const field = app.surface.querySelector('textarea');
+        const foot = field.closest('.w-docked-foot');
+        foot.getAnimations().forEach(a => a.finish());
+        field.focus({preventScroll:true});
+        field.setSelectionRange(1, 3);
+        const y = node => node.getBoundingClientRect().top;
+        const centered = y(app.surface.querySelector('.w-empty')) < y(field) &&
+          y(field) < y(app.surface.querySelector('button'));
+        const transcript = '<div class="w-vlist" data-follow-end="true"><div class="w-msg">Hello</div></div>';
+        show(transcript);
+        const move = foot.getAnimations()[0];
+        show(transcript.replace('Hello', 'Hello again'));
+        const once = ${reduced} ? !move : !!move && foot.getAnimations()[0] === move;
+        move?.finish();
+        return {centered, once, focused:document.activeElement === field && field.selectionStart === 1 &&
+          field.selectionEnd === 3, pinned:y(foot) > y(foot.parentElement) + 500};
+      } finally {
+        app.dispose();
+        style.remove();
+      }
+    })()`);
+    assert.deepEqual(result, {centered:true, once:true, focused:true, pinned:true});
+  }
+});
+
+test('Assistant follows replies and a growing draft until the reader scrolls up', async t => {
+  const {css, tab} = await assistantReadingFixture(t);
   for (const reduced of [false, true]) {
     await tab.send('Emulation.setEmulatedMedia', {
       features: [{name:'prefers-reduced-motion', value:reduced ? 'reduce' : 'no-preference'}],
