@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Whose account an app's code runs as on a booted Tilo: never the device daemon's (`tilo`).
 #
-#   "$TILO_GUEST_TESTS/booted-app-host.sh" "$TILO_PASS"   # a booted, signed-in dev VM
+#   "$TILO_GUEST_TESTS/booted-app-host.sh" "$TILO_PASS" "$packet_version"   # a booted, signed-in dev VM
 #
 # An app is an untrusted package, and the device's daemon runs as the device's account. What the
 # daemon starts with no person's session (a held connection, a capture) it hands to the device's
@@ -88,6 +88,7 @@ def take_varint(data, at):
         shift += 7
 
 
+header = bytes([0xFF, int(sys.argv[1])])
 sock = socket.socket(socket.AF_UNIX, socket.SOCK_SEQPACKET)
 sock.settimeout(30)
 sock.connect("/run/tilo-app-host.sock")
@@ -95,7 +96,7 @@ sock.connect("/run/tilo-app-host.sock")
 # ToHost::Order { program, args, env, grants }: /bin/sh -c 'id -u >&2', no environment of its
 # own and no grants.
 args = [b"-c", b"id -u >&2"]
-order = bytes([0xFF, 2, 0]) + vec(b"/bin/sh") + varint(len(args))
+order = header + b"\x00" + vec(b"/bin/sh") + varint(len(args))
 for arg in args:
     order += vec(arg)
 order += varint(0) + b"\x00"
@@ -110,7 +111,7 @@ def receive():
 said = b""
 while True:
     data, ancillary = receive()
-    if data[:2] != b"\xFF\x02" or not data[2:]:
+    if data[:2] != header or not data[2:]:
         sys.exit(f"the app host answered something else: {data!r}")
     kind = data[2]
     if kind == 2:  # Said, before it started
@@ -130,11 +131,11 @@ while True:
     break
 
 # ToHost::Release { native, collab, identity, blobs, links }: nothing is handed.
-sock.send(bytes([0xFF, 2, 1]) + bytes(4) + b"\x00")
+sock.send(header + b"\x01" + bytes(4) + b"\x00")
 
 while True:
     data, _ancillary = receive()
-    if data[:2] != b"\xFF\x02" or not data[2:]:
+    if data[:2] != header or not data[2:]:
         sys.exit(f"the app host said something unreadable: {data!r}")
     kind = data[2]
     if kind == 2:  # Said
@@ -145,11 +146,10 @@ while True:
 sys.stdout.write(said.decode(errors="replace"))
 PY
 
-answer="$(as_root python3 "$client")"
+answer="$(as_root python3 "$client" "${2:?runtime portal packet version}")"
 as_root_ran=$?
-said_uid="$(printf '%s\n' "$answer" | sed -n 's/^uid=\([0-9]*\)$/\1/p' | head -n 1)"
-if [ "$as_root_ran" -eq 0 ] && [ "$said_uid" = "$uid" ]; then
-  ok "the app host ran a launch with no person's session as tilo-app (uid $said_uid)"
+if [ "$as_root_ran" -eq 0 ] && [ "$answer" = "$uid" ]; then
+  ok "the app host ran a launch with no person's session as tilo-app (uid $answer)"
 else
   bad "a launch ordered of the app host did not run as tilo-app: it said '${answer}' (status $as_root_ran)"
 fi
@@ -168,32 +168,41 @@ close_notes() {
 trap 'close_notes; rm -rf "$work"' EXIT
 close_notes
 
+# A visible window and the daemon's background process run the same binary.
+# Only the former has a tilolang-window launcher in its ancestry. Classify
+# the executable itself, not bwrap processes whose arguments name it.
+hosted_processes() {
+  ps -eo pid=,ppid=,uid=,args= | awk -v login="$(id -u)" '
+    { parent[$1] = $2 }
+    $4 == "/usr/bin/tilo-launcher" && $5 == "tilolang-window" && $3 == login { window[$1] = 1 }
+    $4 ~ /\/bin\/tilolang-process$/ { owner[$1] = $3 }
+    END {
+      for (pid in owner) {
+        p = pid
+        while (p in parent && p > 1 && !window[p] && seen[p] != pid) {
+          seen[p] = pid
+          p = parent[p]
+        }
+        if (!window[p] || owner[pid] != login) print owner[pid]
+      }
+    }' | sort -u
+}
+
 if ! tilo open notes >/dev/null 2>&1; then
   bad "tilo open notes failed: no window opened, so no tilolang process started"
 else
   owners=""
   for _ in $(seq 1 90); do
-    owners="$(ps -eo user=,args= | awk '/bin\/tilolang-process/ {print $1}' | sort -u)"
+    owners="$(hosted_processes)"
     [ -n "$owners" ] && break
     sleep 1
   done
   if [ -z "$owners" ]; then
-    bad "no tilolang process runs 90 s after Notes opened"
+    bad "no hosted tilolang process runs 90 s after Notes opened"
+  elif [ "$owners" = "$uid" ]; then
+    ok "all hosted tilolang processes run as tilo-app (uid $uid)"
   else
-    ok "Notes runs a tilolang process ($(printf '%s' "$owners" | tr '\n' ' '))"
-    for owner in $owners; do
-      if [ "$owner" != "tilo-app" ]; then
-        bad "a tilolang process runs as $owner, not the app host's tilo-app"
-      fi
-    done
-    case " $owners " in
-      *" tilo "*)
-        bad "a tilolang process runs as the device daemon's account tilo"
-        ;;
-      *)
-        ok "no tilolang process runs as tilo"
-        ;;
-    esac
+    bad "expected only tilo-app (uid $uid) to run hosted tilolang processes, found $owners"
   fi
 fi
 

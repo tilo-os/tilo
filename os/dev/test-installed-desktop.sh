@@ -447,7 +447,11 @@ at "the session's context"
 admin_actions
 # Nothing an app runs is the device daemon's account: a launch with no person's session runs at
 # the app host as tilo-app, and so does the tilolang process Notes' window starts.
-"$vm" test booted-app-host.sh "$TILO_PASS"
+at "the app host's account"
+packet_version=$(sed -n 's/^pub const VERSION: u8 = \([0-9]*\);$/\1/p' \
+  "$repo/crates/core/runtime-portal/src/packet.rs")
+[[ $packet_version =~ ^[0-9]+$ ]] || die "could not read the runtime portal packet version"
+"$vm" test booted-app-host.sh "$TILO_PASS" "$packet_version"
 
 # Typing in a note is a keyboard's job: the sentence reaches Notes as key
 # presses, and the document reads back exactly what was typed, saved.
