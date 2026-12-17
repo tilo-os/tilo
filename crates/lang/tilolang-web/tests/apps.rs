@@ -805,6 +805,35 @@ fn desktop_and_calculator_keep_their_specialized_controls_on_the_page() {
 }
 
 #[test]
+fn the_empty_desktop_and_files_keep_their_card_sizes_in_a_phone_pane() {
+    let files = files_json(&app_files());
+    for (app, scenario, minimum) in [
+        ("apps/tl/shell", "an empty shell's start cards", "15rem"),
+        ("apps/tl/files", "a grid of files", "8rem"),
+    ] {
+        let page = open(
+            &files,
+            app,
+            &serde_json::json!({"scenario":scenario,"width":390,"height":568}).to_string(),
+        );
+        assert_eq!(page["ok"], true, "{}", page["message"]);
+        let body = page["body"].as_str().unwrap();
+        if app == "apps/tl/shell" {
+            let (header, _) = body.split_once("Start something").expect("desktop heading");
+            assert!(header.contains(r#"class="w-page""#));
+        }
+        let grid = body.split_once(r#"class="w-grid""#).expect("cards").1;
+        let (attributes, cards) = grid.split_once('>').unwrap();
+        assert!(
+            attributes.contains(&format!("--grid-min:{minimum};")),
+            "{app}: {attributes}"
+        );
+        assert!(cards.contains("w-card interactive"));
+        assert!(tilolang_web::app_close(handle(&page)));
+    }
+}
+
+#[test]
 fn a_docked_strip_only_meets_the_display_opposite_the_dock() {
     let files = files_json(&app_files());
     for (scenario, leading, trailing) in [

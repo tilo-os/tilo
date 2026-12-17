@@ -1237,7 +1237,11 @@ function dockMotion(surface) {
   surface.addEventListener('focusout', exitHint);
   surface.addEventListener('pointerdown', hideHint);
   surface.addEventListener('pointercancel', hideHint);
-  surface.addEventListener('scroll', () => {
+  // Scrolling a document (including follow-end during a streamed reply)
+  // doesn't move the dock. Keep its label and cached anchors intact.
+  surface.addEventListener('scroll', event => {
+    if (run && event.target.contains(run)) invalidate();
+    if (!target || !event.target.contains(target)) return;
     if (keyboard && target === surface.ownerDocument.activeElement) {
       hintFrame ??= win.requestAnimationFrame(showHint);
     } else hideHint();
@@ -1473,7 +1477,6 @@ function dockMotion(surface) {
     if (run && !run.contains(event.relatedTarget)) leave();
   });
   surface.addEventListener('pointercancel', stop);
-  surface.addEventListener('scroll', invalidate, true);
   reduced.addEventListener('change', stop);
   win.addEventListener('blur', stop);
   return {

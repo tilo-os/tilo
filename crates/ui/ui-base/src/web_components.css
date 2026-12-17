@@ -468,7 +468,13 @@ html, body {
   border-left-color: var(--tilo-accent);
 }
 
-.w-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; min-width: 0; }
+.w-grid {
+  --grid-min: 11rem;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, var(--grid-min)), 1fr));
+  gap: 12px;
+  min-width: 0;
+}
 .w-split { display: grid; grid-template-columns: minmax(0, calc((100% - 12px) * var(--primary, 50) / 100)) minmax(0, 1fr); gap: 12px; width: 100%; height: 100%; min-width: 0; min-height: 0; }
 .w-split > * { min-width: 0; min-height: 0; height: 100%; display: flex; flex-direction: column; }
 /* The split wraps at the sum of the two declared minima in its actual
@@ -488,10 +494,20 @@ html, body {
   flex-direction: column;
   gap: 18px;
 }
-.w-page:has(.w-stat-group), .w-page:has(.w-table-wrap), .w-page:has(.w-split), .w-page:has(.w-grid) {
+.w-page:has(.w-stat-group), .w-page:has(.w-table-wrap), .w-page:has(.w-split), .w-page:not([data-layout-page]):has(.w-grid) {
   max-width: 1120px;
 }
 .w-page:has(.w-board) { max-width: none; padding: 16px; height: 100%; }
+/* Layout pages share the readable column with ui.Page. Nested content
+   inherits the outer gutter, just as in the native page layout. */
+.w-page[data-layout-page][data-full] { max-width: none; }
+.w-page[data-layout-page][data-fill] { height: 100%; min-height: 0; }
+:is(.w-page, .w-embed-view-body) .w-page[data-layout-page] {
+  max-width: none;
+  height: auto;
+  padding: 0;
+  gap: 8px;
+}
 .w-rule { border: 0; border-top: 1px solid var(--tilo-border); margin: 8px 0; width: 100%; }
 
 /* ── NavShell (3-column adaptive shell) ── */
@@ -1317,15 +1333,25 @@ textarea.w-input { resize: vertical; min-height: 64px; }
   padding: 14px 16px;
   border-radius: var(--tilo-radius, 10px);
   background: var(--tilo-raised);
-  border: 1px solid var(--tilo-face-edge, var(--tilo-border));
+  border: 1px solid var(--tilo-content-edge, var(--tilo-border));
   min-width: 0;
 }
 .w-card.interactive { cursor: pointer; }
 @media (prefers-reduced-motion: no-preference) {
-  .w-card.interactive { transition: background-color var(--tilo-fade) var(--tilo-settle); }
+  .w-card.interactive {
+    transition: background-color var(--tilo-fade) ease, border-color var(--tilo-fade) ease,
+      box-shadow var(--tilo-fade) ease, scale var(--tilo-move) var(--tilo-settle);
+  }
+  .w-grid > .w-card.interactive:active:not(:has(button:active)) {
+    scale: .985;
+    transition-duration: 70ms;
+  }
 }
 @media (hover: hover) {
-  .w-card.interactive:hover { background: var(--tilo-hover); }
+  .w-card.interactive:hover {
+    background: var(--tilo-hover);
+    box-shadow: 0 2px 6px rgb(0 0 0 / 7%);
+  }
 }
 .w-card.interactive:active {
   background: var(--tilo-pressed, var(--tilo-selected));
@@ -1658,6 +1684,30 @@ textarea.w-input { resize: vertical; min-height: 64px; }
   transition: opacity var(--tilo-fade, 110ms) ease;
 }
 .w-card:has(> .w-hover-toolbar) { position: relative; }
+/* A single corner action needs no second floating surface. Leave
+   the full touch target in place while the glyph sits clear of the art. */
+.w-card > .w-hover-toolbar:has(> .w-btn.icon-only:only-child) {
+  inset: 0 0 auto auto;
+  inset-inline: auto 0;
+  padding: 0;
+  border: none;
+  box-shadow: none;
+  background: transparent;
+  & > .w-btn {
+    width: 36px;
+    height: 36px;
+    border-radius: var(--tilo-control-radius, 8px);
+    color: var(--tilo-text-dim);
+  }
+  @media (pointer: coarse) {
+    & > .w-btn { width: 44px; height: 44px; }
+  }
+}
+.w-card.selected > .w-hover-toolbar:has(> .w-btn.icon-only:only-child) {
+  opacity: 1;
+  pointer-events: auto;
+  & > .w-btn { color: var(--tilo-accent); }
+}
 @media (hover: none) {
   .w-card > .w-hover-toolbar { opacity: 1; pointer-events: auto; }
   /* A tap on the text must remain available for selection. Keep message
@@ -2108,7 +2158,31 @@ textarea.w-input { resize: vertical; min-height: 64px; }
 .w-code-pre { margin: 0; padding: 12px; border-radius: var(--tilo-radius, 8px); background: var(--tilo-base); border: 1px solid var(--tilo-border); overflow-x: auto; font-family: var(--tilo-font-mono); font-size: 12.5px; }
 .w-toolbar { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; padding: 4px; border-radius: var(--tilo-radius, 8px); background: var(--tilo-raised); border: 1px solid var(--tilo-border); }
 .w-toolbar.vertical { flex-direction: column; }
-.w-breadcrumb { display: flex; align-items: center; gap: 4px; font-size: 13px; }
+/* Compact the view switcher against the actual navigation row. */
+.w-row:has(> .w-col > .w-breadcrumb) {
+  container: path-bar / inline-size;
+  flex-wrap: wrap;
+  & > .w-col:has(> .w-breadcrumb) { min-width: min(100%, 7rem); }
+}
+@container path-bar (width < 560px) {
+  .w-toggle-group > .w-seg:has(> .tilo-glyph) > span {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    clip-path: inset(50%);
+  }
+}
+.w-breadcrumb {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 13px;
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: thin;
+  & > .w-bc-seg { white-space: nowrap; flex: none; }
+  & > .current { scroll-initial-target: nearest; }
+}
 .w-bc-seg { appearance: none; border: 0; background: transparent; color: var(--tilo-text-dim); font: inherit; cursor: pointer; padding: 2px 4px; border-radius: 4px; }
 .w-bc-seg:hover:not(.current) { background: var(--tilo-hover); color: var(--tilo-text); }
 .w-bc-seg.current { color: var(--tilo-text); font-weight: 500; cursor: default; }
@@ -3225,7 +3299,6 @@ button.w-quote-lines:hover .w-quote-body { color: inherit; }
     padding: 8px 12px 14px;
   }
   .w-list-item.w-msg { padding-inline: 44px 4px; }
-  .w-page .w-list-row,
   .w-page .w-control-row {
     flex-direction: column;
     align-items: stretch;

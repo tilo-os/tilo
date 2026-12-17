@@ -1051,6 +1051,18 @@ test('dock hover follows distance on both axes without moving its layout or swal
       await new Promise(resolve=>setTimeout(resolve,220));
       return document.querySelector('.w-dock-label')?.textContent;
     })()`), 'App 2');
+    assert.deepEqual(await tab.evaluate(`(async () => {
+      const lanes = document.querySelectorAll('.w-drag-run');
+      const tile = lanes[+${vertical}].children[2];
+      const rect = tile.getBoundingClientRect;
+      let reads = 0;
+      tile.getBoundingClientRect = function() { reads++; return rect.call(this); };
+      try {
+        lanes[+!${vertical}].parentElement.dispatchEvent(new Event('scroll'));
+        await new Promise(requestAnimationFrame);
+        return [document.querySelector('.w-dock-label')?.textContent, reads];
+      } finally { delete tile.getBoundingClientRect; }
+    })()`), ['App 2', 0], 'scrolling another pane leaves the dock at rest');
     // A warm tooltip should cross a gutter without another dwell or entrance.
     const sweep = await tab.evaluate(`(async () => {
       const row = document.querySelectorAll('.w-drag-run')[+${vertical}];
@@ -1293,6 +1305,33 @@ test('crowded docks keep both ends reachable when magnified on every edge', asyn
     assert.deepEqual(await tab.evaluate('[document.activeElement.textContent,hit(19),range()]'), ['19',true,start.range], edge);
   }
   await tab.evaluate('pane.dispose()');
+});
+
+test('a narrow desktop keeps page gutters, card actions and disclosure rows aligned', async t => {
+  const tab = await fixture(t);
+  const css = readFileSync(new URL('../../../../ui/ui-base/src/web_components.css', import.meta.url), 'utf8');
+  await tab.send('Emulation.setDeviceMetricsOverride', {width:390,height:568,deviceScaleFactor:1,mobile:false});
+  await tab.send('Emulation.setTouchEmulationEnabled', {enabled:true});
+  const result = await tab.evaluate(`(() => {
+    document.head.appendChild(document.createElement('style')).textContent = ${JSON.stringify(css)};
+    document.body.innerHTML = '<div class="w-page" data-layout-page style="width:320px">' +
+      '<div class="w-grid" style="--grid-min:8rem">' +
+      '<section class="w-card interactive">Folder<div class="w-hover-toolbar">' +
+      '<button class="w-btn plain icon-only">○</button></div></section><section class="w-card">File</section></div>' +
+      '<div class="w-list-row"><span class="w-row-icon">+</span><div class="w-row-main">Invite people</div>' +
+      '<span class="w-row-chevron">›</span></div></div>';
+    const box = selector => document.querySelector(selector).getBoundingClientRect();
+    const grid = box('.w-grid'), page = box('.w-page'), action = box('button');
+    const row = box('.w-row-main');
+    const columns = box('section').right < box('section + section').left;
+    const aligned = box('.w-row-icon').right < row.left && row.right < box('.w-row-chevron').left;
+    const target = document.elementFromPoint(action.x + 5, action.y + 5);
+    document.querySelector('.w-page').style.width = '130px';
+    return [grid.left > page.left, grid.right < page.right, columns, aligned,
+      action.width >= 44 && action.height >= 44 && target === document.querySelector('button'),
+      box('section').right <= box('.w-grid').right];
+  })()`);
+  assert.deepEqual(result, [true,true,true,true,true,true]);
 });
 
 test('a strip keeps the document footer and the last tool reachable under a shared header', async t => {

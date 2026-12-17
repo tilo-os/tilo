@@ -692,8 +692,34 @@ impl WebWindow {
                 }
                 out.push_str("</div>");
             }
-            "grid" => {
-                out.push_str("<div class=\"w-grid\"");
+            "page" | "grid" => {
+                if node.kind == "page" {
+                    out.push_str("<div class=\"w-page\" data-layout-page");
+                    for flag in ["full", "fill"] {
+                        if node.props.get(flag).and_then(wire_bool) == Some(true) {
+                            let _ = write!(out, " data-{flag}");
+                        }
+                    }
+                } else {
+                    out.push_str("<div class=\"w-grid\"");
+                    let mut style = String::new();
+                    if let Some(count) = node.props.get("columns").and_then(wire_float)
+                        && count.is_finite()
+                        && count >= 1.0
+                    {
+                        let count = count as u16;
+                        let _ = write!(
+                            style,
+                            "grid-template-columns:repeat({count},minmax(0,1fr));"
+                        );
+                    } else if let Some(min) = layout_length(node, "min") {
+                        let _ = write!(style, "--grid-min:{min};");
+                    }
+                    write_gap(node, &mut style);
+                    if !style.is_empty() {
+                        let _ = write!(out, " style=\"{style}\"");
+                    }
+                }
                 write_node_key(node, out);
                 out.push('>');
                 for child in &node.children {
@@ -2732,6 +2758,22 @@ fn layout_length(node: &Node, name: &str) -> Option<String> {
     None
 }
 
+fn write_gap(node: &Node, css: &mut String) {
+    if let Some(gap) = node.props.get("gap").and_then(wire_text) {
+        let px = match gap {
+            "none" => "0",
+            "tight" => "6px",
+            "related" => "10px",
+            "group" => "14px",
+            "section" => "22px",
+            _ => "",
+        };
+        if !px.is_empty() {
+            let _ = write!(css, "gap:{px};");
+        }
+    }
+}
+
 fn write_layout_style(node: &Node, is_col: bool, out: &mut String) {
     let mut css = String::new();
     if let Some(max) = layout_length(node, "max") {
@@ -2776,19 +2818,7 @@ fn write_layout_style(node: &Node, is_col: bool, out: &mut String) {
             let _ = write!(css, "padding:{px};");
         }
     }
-    if let Some(gap) = node.props.get("gap").and_then(wire_text) {
-        let px = match gap {
-            "none" => "0",
-            "tight" => "6px",
-            "related" => "10px",
-            "group" => "14px",
-            "section" => "22px",
-            _ => "",
-        };
-        if !px.is_empty() {
-            let _ = write!(css, "gap:{px};");
-        }
-    }
+    write_gap(node, &mut css);
     if !is_col && node.props.get("wrap").and_then(wire_bool) == Some(true) {
         css.push_str("flex-wrap:wrap;");
     }
