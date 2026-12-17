@@ -529,7 +529,7 @@ doc = false
 "lazy_static-1_5_1" = { package = "lazy_static", version = "^1.5.1", default-features = false, features = ["spin", "spin_no_std"] }
 "leb128-0_2_5" = { package = "leb128", version = "^0.2.5", default-features = false, features = [] }
 "leb128fmt-0_1_0" = { package = "leb128fmt", version = "^0.1.0", default-features = false, features = [] }
-"lettre-0_11_24" = { package = "lettre", version = "^0.11.24", default-features = false, features = ["ring", "rustls", "rustls-native-certs", "smtp-transport", "tokio1", "tokio1-rustls"] }
+"lettre-0_11_26" = { package = "lettre", version = "^0.11.26", default-features = false, features = ["ring", "rustls", "rustls-native-certs", "smtp-transport", "tokio1", "tokio1-rustls"] }
 "levenshtein_automata-0_2_1" = { package = "levenshtein_automata", version = "^0.2.1", default-features = false, features = [] }
 "libbz2-rs-sys-0_2_5" = { package = "libbz2-rs-sys", version = "^0.2.5", default-features = false, features = ["rust-allocator"] }
 "libc-0_2_189" = { package = "libc", version = "^0.2.189", default-features = false, features = ["default", "extra_traits", "std"] }
@@ -3033,7 +3033,7 @@ doc = false
 "lazy_static-1_5_1" = { package = "lazy_static", version = "^1.5.1", default-features = false, features = ["spin", "spin_no_std"] }
 "leb128-0_2_5" = { package = "leb128", version = "^0.2.5", default-features = false, features = [] }
 "leb128fmt-0_1_0" = { package = "leb128fmt", version = "^0.1.0", default-features = false, features = [] }
-"lettre-0_11_24" = { package = "lettre", version = "^0.11.24", default-features = false, features = ["ring", "rustls", "rustls-native-certs", "smtp-transport", "tokio1", "tokio1-rustls"] }
+"lettre-0_11_26" = { package = "lettre", version = "^0.11.26", default-features = false, features = ["ring", "rustls", "rustls-native-certs", "smtp-transport", "tokio1", "tokio1-rustls"] }
 "levenshtein_automata-0_2_1" = { package = "levenshtein_automata", version = "^0.2.1", default-features = false, features = [] }
 "libbz2-rs-sys-0_2_5" = { package = "libbz2-rs-sys", version = "^0.2.5", default-features = false, features = ["rust-allocator"] }
 "libc-0_2_189" = { package = "libc", version = "^0.2.189", default-features = false, features = ["default", "extra_traits", "std"] }
