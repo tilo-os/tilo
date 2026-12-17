@@ -1848,7 +1848,7 @@ textarea.w-input { resize: vertical; min-height: 64px; }
 }
 .w-list-row .w-open-item:focus-visible { outline: none; }
 @media (pointer: coarse) {
-  .w-list-row:has(.w-open-item) { min-height: 44px; }
+  .w-list-row:is(.interactive, :has(.w-open-item)) { min-height: 44px; }
 }
 .w-list-row.interactive:hover { background: var(--tilo-hover); }
 .w-vlist > [data-list-value] { border-radius: var(--tilo-item-radius, 7px); }
