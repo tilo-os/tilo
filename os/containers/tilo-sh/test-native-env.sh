@@ -10,8 +10,7 @@
 #   - the server starts with the environment the stack wrote for it;
 #   - the person's own server is started the same way, on a state of its own, and joins with
 #     the server ticket the person's founding issued;
-#   - each server finds the runtimes its apps execute in the data directory of its runtime
-#     profile, which the daemon names itself whatever XDG_DATA_HOME it was started with;
+#   - each server finds the runtimes its apps execute at the system path mounted by server_store;
 #   - what the stack starts finds bwrap at /usr/bin/bwrap, where the image installs it and
 #     where the launcher starts each app's sandbox from, on a machine whose own is elsewhere;
 #   - a variable the stack hands a service whose image does not set it stops
@@ -46,7 +45,7 @@ mkdir -p "$state"/{logs,server,secrets} "$native" "$told"
 
 # The Lounge as its image's context lays it out: the image's own entry point, one runtime
 # bundle, and a tilo-runtime that says what it was started with and whether that bundle is where
-# the daemon looks for it: its store's runtimes/<version>.
+# the daemon looks for it: /usr/lib/tilo-runtime/<version>.
 lounge=$work/lounge
 mkdir -p "$lounge"/{bin,surfaces,fonts} "$lounge/runtimes/2026.07+test"
 : > "$lounge/runtimes/2026.07+test/bundle.toml"
@@ -54,10 +53,10 @@ cp "$repo/os/containers/tilo-lounge/entrypoint.sh" "$lounge/entrypoint.sh"
 cat > "$lounge/bin/tilo-runtime" <<'STAND_IN'
 #!/bin/sh
 printf 'TILO_WORKSPACES_STATE=%s\n' "${TILO_WORKSPACES_STATE-}"
-if [ -f "${TILO_WORKSPACES_STATE-}/apps/runtimes/2026.07+test/bundle.toml" ]; then
+if [ -f "/usr/lib/tilo-runtime/2026.07+test/bundle.toml" ]; then
   echo 'runtime bundle found'
 else
-  echo "no runtime bundle under ${TILO_WORKSPACES_STATE-}/apps/runtimes"
+  echo "no runtime bundle under /usr/lib/tilo-runtime"
 fi
 STAND_IN
 chmod +x "$lounge/bin/tilo-runtime"
@@ -90,11 +89,13 @@ printf 'test-person\n' > "$state/owner/key"
 # file sets, but at once and without the sandbox that hands it the trust
 # bundle; what it prints is kept. Nothing else is started.
 run_native() {
-  local name=$1 dir=$2 envs=()
+  local name=$1 dir=$2 envs=() system=()
   shift 2
   [[ $name == server || $name == home ]] || return 0
   mapfile -t envs < "$told/$name.env"
-  (cd "$dir" && env -i "${envs[@]}" "$@") > "$work/$name.said" 2>&1
+  mapfile -d '' -t system < <(server_store "$name" --ro-bind)
+  env -i "${envs[@]}" "$(command -v bwrap)" --dev-bind / / "${system[@]}" \
+    --chdir "$dir" -- "$@" > "$work/$name.said" 2>&1
 }
 
 # -- the server ---------------------------------------------------------------

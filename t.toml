@@ -818,6 +818,11 @@ requires = ["arch=x86_64"]
 [check.matrix]
 group = { from_toml = "tools/ci/suites.toml", key = "group" }
 
+# test-native-env.sh starts the server through stack.sh, which installs apps in bwrap.
+[[check.matrix.set]]
+when = { group = "os-workflows" }
+isolation = "nested"
+
 [[check.matrix.set]]
 when = { group = "os" }
 isolation = "vm"
