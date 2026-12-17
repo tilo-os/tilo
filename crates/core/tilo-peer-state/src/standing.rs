@@ -55,8 +55,10 @@ pub(crate) struct Standing {
     grants: Vec<Grant>,
     /// The grants given to a role they hold ([`reaches`]): a Deny given to
     /// their role takes standing from them as surely as one naming them.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    by_role: Vec<Grant>,
+    /// `None` in a cut written before standings held them, which says nothing
+    /// of them.
+    #[serde(default)]
+    by_role: Option<Vec<Grant>>,
 }
 
 /// Whether `grant`, given to a role, reaches someone holding `role` over the
@@ -107,13 +109,14 @@ impl Standing {
             .filter(|grant| matches!(grant.grantee, Grantee::Role(_) | Grantee::CustomRole(_)))
             .collect();
         for standing in all.values_mut() {
-            standing.by_role = by_role
+            let mut reaching: Vec<Grant> = by_role
                 .iter()
                 .filter(|grant| reaches(grant, standing.role, &standing.assigned))
                 .map(|grant| (*grant).clone())
                 .collect();
+            reaching.sort_by(|a, b| a.id.cmp(&b.id));
+            standing.by_role = Some(reaching);
             standing.grants.sort_by(|a, b| a.id.cmp(&b.id));
-            standing.by_role.sort_by(|a, b| a.id.cmp(&b.id));
         }
         all
     }
@@ -143,14 +146,18 @@ impl Standing {
         };
         role && self.assigned.is_subset(&after.assigned)
             && kept(&self.grants, &after.grants)
-            && kept(&self.by_role, &after.by_role)
+            && kept(
+                self.by_role.as_deref().unwrap_or_default(),
+                after.by_role.as_deref().unwrap_or_default(),
+            )
     }
 
     /// `policy` with `person` holding this standing in it, whatever it says of
     /// them: what judges a write of theirs that a cut keeps, when the
     /// governance it was written under went into a base: the grants reaching
-    /// them through a role are those they held too. Everything else of the
-    /// policy, the built-in roles' own grants included, is the policy's.
+    /// them through a role are those they held too, when the cut recorded
+    /// them. Everything else of the policy, the built-in roles' own grants
+    /// included, is the policy's.
     pub(crate) fn held_in(&self, mut policy: WorkspacePolicy, person: &str) -> WorkspacePolicy {
         if self.owner {
             policy.owner = Some(person.to_owned());
@@ -171,10 +178,11 @@ impl Standing {
                 .insert(person.to_owned(), self.assigned.clone());
         }
         policy.grants.retain(|grant| {
-            grant.grantee.person_id() != Some(person) && !reaches(grant, self.role, &self.assigned)
+            grant.grantee.person_id() != Some(person)
+                && (self.by_role.is_none() || !reaches(grant, self.role, &self.assigned))
         });
         policy.grants.extend(self.grants.iter().cloned());
-        policy.grants.extend(self.by_role.iter().cloned());
+        policy.grants.extend(self.by_role.iter().flatten().cloned());
         policy
     }
 }
@@ -546,6 +554,7 @@ mod tests {
     fn editor() -> Standing {
         Standing {
             role: Some(Role::Editor),
+            by_role: Some(Vec::new()),
             ..Standing::default()
         }
     }
