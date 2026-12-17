@@ -1169,6 +1169,19 @@ async function dockFixture(t) {
   return tab;
 }
 
+const settledDock = (tab, vertical) => tab.evaluate(`(async () => {
+  // The entire shelf moves together, independent of CSS transitions.
+  let last, stable = 0;
+  for (let i = 0; i < 90; i++) {
+    await new Promise(requestAnimationFrame);
+    const current = sizes(${vertical});
+    stable = last && current.every((width, j) => width === last[j]) ? stable + 1 : 0;
+    if (stable >= 3) return current;
+    last = current;
+  }
+  throw Error('dock did not settle');
+})()`);
+
 test('a press during a dock sweep keeps the same target until release', async t => {
   const tab = await dockFixture(t);
   const mouse = (type, point, buttons) => tab.send('Input.dispatchMouseEvent',
@@ -1185,20 +1198,25 @@ test('a press during a dock sweep keeps the same target until release', async t 
       return sizes(${vertical});
     })()`);
     await mouse('mouseMoved', await face(0), 0);
-    const lifted = await widths();
+    const lifted = await settledDock(tab, vertical);
     assert.ok(lifted[0] > lifted[2]);
     const hit = await face(2);
+    // Compare with the frame actually pressed. Chrome may paint between input calls.
+    await tab.evaluate(`document.addEventListener('pointerdown', () => {
+      window.atPress = sizes(${vertical});
+    }, {capture:true, once:true})`);
     await mouse('mousePressed', hit, 1);
+    const atPress = await tab.evaluate('window.atPress');
     await mouse('mouseMoved', {...hit, x:hit.x+1}, 1);
-    assert.deepEqual(await widths(), lifted);
+    assert.deepEqual(await widths(), atPress);
     await mouse('mouseReleased', hit, 0);
-    assert.notDeepEqual(await widths(), lifted);
+    assert.notDeepEqual(await settledDock(tab, vertical), atPress);
     assert.deepEqual(await tab.evaluate('window.dockClicks.splice(0)'), ['app2']);
     // A real drag off the shelf must still cancel the click.
     await mouse('mousePressed', await face(2), 1);
     await mouse('mouseMoved', {x:2,y:2}, 1);
     await mouse('mouseReleased', {x:2,y:2}, 0);
-    assert.equal(new Set(await widths()).size, 1);
+    assert.equal(new Set(await settledDock(tab, vertical)).size, 1);
     assert.deepEqual(await tab.evaluate('window.dockClicks'), []);
   }
 });
@@ -1211,22 +1229,10 @@ test('dock hover follows distance on both axes without moving its layout or swal
       const r = el.getBoundingClientRect();
       return {x: r.x + r.width / 2, y: r.y + r.height / 2, size: sizes(${vertical})[2]};
     })()`);
-    const settled = () => tab.evaluate(`(async () => {
-      // The entire shelf moves together, independent of CSS transitions.
-      let last, stable = 0;
-      for (let i = 0; i < 90; i++) {
-        await new Promise(requestAnimationFrame);
-        const current = sizes(${vertical});
-        stable = last && current.every((width, j) => width === last[j]) ? stable + 1 : 0;
-        if (stable >= 3) return current;
-        last = current;
-      }
-      throw Error('dock did not settle');
-    })()`);
     const move = async delta => {
       await tab.send('Input.dispatchMouseEvent', {type: 'mouseMoved',
         x: point.x + (vertical ? 0 : delta), y: point.y + (vertical ? delta : 0)});
-      return settled();
+      return settledDock(tab, vertical);
     };
     const middle = await move(0);
     assert.equal(await tab.evaluate(`(async () => {
@@ -1326,7 +1332,7 @@ test('dock hover follows distance on both axes without moving its layout or swal
     assert.equal(tracking.sweepReads, 0, 'moving across a stable shelf reuses resting geometry');
     assert.ok(tracking.returning > point.size && tracking.resumed > tracking.returning &&
       tracking.resumed < middle[2], 'reversing a return keeps the partial lift');
-    assert.deepEqual(await settled(), middle);
+    assert.deepEqual(await settledDock(tab, vertical), middle);
     for (const direction of [-1, 1]) {
       const delta = direction * (point.size + 4) * 2;
       const edge = await move(delta);
@@ -1353,11 +1359,11 @@ test('dock hover follows distance on both axes without moving its layout or swal
     })()`);
     assert.ok(grip.outside, 'the running mark clears the face');
     await tab.send('Input.dispatchMouseEvent', {type:'mouseMoved', x:grip.x, y:grip.y});
-    await settled();
+    await settledDock(tab, vertical);
     assert.ok(await tab.evaluate(`document.elementFromPoint(${grip.x},${grip.y})?.matches('.w-drawing')`),
       'the resize grip stays under the pointer');
     await tab.send('Input.dispatchMouseEvent', {type: 'mouseMoved', x: 2, y: 2});
-    assert.deepEqual(await settled(), Array(5).fill(point.size));
+    assert.deepEqual(await settledDock(tab, vertical), Array(5).fill(point.size));
     assert.equal(await tab.evaluate("document.querySelector('.w-dock-label') === null"), true);
     assert.equal(await tab.evaluate("document.querySelectorAll('.w-magnify button[title=Launch]').length"), 10);
     if (!vertical) {
@@ -1371,9 +1377,9 @@ test('dock hover follows distance on both axes without moving its layout or swal
         return {width:body.offsetWidth, x:centre.left + centre.width / 2, y:centre.top + centre.height / 2};
       })()`);
       await tab.send('Input.dispatchMouseEvent', {type:'mouseMoved', x:narrow.x, y:narrow.y});
-      const wide = await settled();
+      const wide = await settledDock(tab, vertical);
       await tab.evaluate(`pane.surface.style.maxWidth = '${narrow.width}px'`);
-      const tight = await settled();
+      const tight = await settledDock(tab, vertical);
       assert.ok(tight[2] < wide[2] && tight[2] > point.size * 1.25, JSON.stringify({wide,tight}));
       assert.ok(await tab.evaluate(`(() => {
         const host = pane.surface.getBoundingClientRect();
@@ -1388,7 +1394,7 @@ test('dock hover follows distance on both axes without moving its layout or swal
         });
       })()`), 'a narrow shelf keeps every app on screen at the chosen icon size');
       await tab.send('Input.dispatchMouseEvent', {type:'mouseMoved', x:2, y:2});
-      await settled();
+      await settledDock(tab, vertical);
       await tab.evaluate(`(() => {
         pane.surface.style.maxWidth = '';
         const body = document.querySelector('.w-chrome-body');
