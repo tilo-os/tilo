@@ -40,3 +40,22 @@ cat >"$work/short.log" <<EOF
 The UKI has the wrong composefs= parameter (is '${sealed:0:64}', should be '${expected:0:64}')
 EOF
 check "a truncated digest" "$work/short.log" "" ""
+
+# A sealed board image is immutable. Only inspect its UKI, never start a
+# second composefs import or attempt to repair a missing or stale seal.
+podman() {
+  case "$1 $2" in
+    "image inspect") echo board-id ;;
+    "run --rm") printf '%s\n' "$uki_line" ;;
+    *) return 1 ;;
+  esac
+}
+uki_line="quiet composefs=$expected ro"
+seal_image_for_install board "$expected"
+for uki_line in "" "quiet" "composefs=$sealed" "composefs=$expected composefs=$sealed"; do
+  if (seal_image_for_install board "$expected") 2>"$work/error"; then
+    die "accepted a board UKI with '$uki_line'"
+  fi
+  grep -q 'does not seal the expected composefs digest' "$work/error"
+done
+echo "ok only the expected board seal is accepted"

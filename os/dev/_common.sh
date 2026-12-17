@@ -244,12 +244,22 @@ composefs_sealed_digest() {
 # layer, which leaves that digest as it was. An image already sealed with it is kept, and
 # an unsealed one (a lean dev image carries no UKI) has nothing to seal.
 seal_image_for_install() {
-  local image="$1" id store scratch want had cmdlines
+  local image="$1" expected="${2:-}" id store scratch want had cmdlines
   id="$(podman image inspect --format '{{.Id}}' "$image")" || die "$image is not in local container storage"
   cmdlines="$(podman run --rm --pull=never --network=none --entrypoint /bin/sh "$id" -c \
       'for uki in /boot/EFI/Linux/*.efi; do
          [ -e "$uki" ] || continue; /usr/libexec/tilo-uki-cmdline show "$uki" || exit 1; done')" \
     || die "could not read the command line of the UKI in $image"
+  had="$(printf '%s\n' "$cmdlines" | tr ' ' '\n' | sed -n 's/^composefs=//p')"
+  # A board build already hashed these layers and checked that only /boot
+  # changed. Never reseal its publication candidate. bootc install independently
+  # checks the embedded digest against the filesystem it actually writes.
+  if [[ -n $expected ]]; then
+    [[ $expected =~ ^[0-9a-f]{128}$ && $had == "$expected" ]] \
+      || die "$image does not seal the expected composefs digest"
+    msg "the UKI of $image seals the board build's composefs digest"
+    return 0
+  fi
   if [ -z "$cmdlines" ]; then
     msg "$image carries no UKI, so there is no composefs digest to seal"
     return 0
@@ -267,7 +277,6 @@ seal_image_for_install() {
     || { rm -rf "$scratch"; die "could not compute the composefs digest bootc install takes for $image"; }
   rm -rf "$scratch"
   [[ "$want" =~ ^[0-9a-f]{128}$ ]] || die "bootc computed no composefs digest for $image: $want"
-  had="$(printf '%s\n' "$cmdlines" | tr ' ' '\n' | sed -n 's/^composefs=//p')"
   if [ "$had" = "$want" ]; then
     msg "the UKI of $image already seals the composefs digest install computes"
     return 0

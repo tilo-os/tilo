@@ -852,7 +852,10 @@ fi
 
 # One install pass of exactly this image: its UKI is sealed first with the composefs digest
 # `bootc install` computes for it (os/dev/_common.sh seal_image_for_install).
-seal_image_for_install "$TILO_IMAGE"
+if [[ -n ${TILO_EXPECT_SEALED_DIGEST:-} && $TILO_SKIP_BUILD != 1 ]]; then
+  die "TILO_EXPECT_SEALED_DIGEST requires an existing image"
+fi
+seal_image_for_install "$TILO_IMAGE" "${TILO_EXPECT_SEALED_DIGEST:-}"
 "$TILO_OS_DIR/dev/disk-image.sh" "$TILO_IMAGE" "$OUTDIR" "${disk_args[@]}" \
   || die "the disk-image step failed; see the message above and $INSTALL_LOG"
 

@@ -127,6 +127,7 @@ build_board() {
   unsealed=$(podman image inspect --format '{{json .RootFS.Layers}}' localhost/tilo-board:unsealed)
   sealed=$(podman image inspect --format '{{json .RootFS.Layers}}' localhost/tilo-board:ci)
   [[ ${sealed%,*} == "${unsealed%,*}" ]] || die "$board: the sealed build rebuilt rootfs layers the digest was computed from"
+  board_cfs_digest=$cfs
   rm -rf "$work"
 }
 
@@ -177,7 +178,8 @@ install_board_disk() {
     || dnf install -y --setopt=install_weak_deps=False dosfstools btrfs-progs systemd-container binutils qemu-img >/dev/null
   rm -rf "$dir"
   mkdir -p "$dir"
-  TILO_IMAGE=$name TILO_SKIP_BUILD=1 TILO_DISTROBOX= TILO_OUTPUT=$scratch/board-disk \
+  TILO_EXPECT_SEALED_DIGEST=${board_cfs_digest:?} \
+    TILO_IMAGE=$name TILO_SKIP_BUILD=1 TILO_DISTROBOX= TILO_OUTPUT=$scratch/board-disk \
     TILO_RUN=$scratch/board-disk-run TILO_TARGET_IMGREF=registry.tilo.so/tilo/tilo-vm:$board-ci \
     TILO_DISK_SIZE=$size TILO_DISK_RASPBERRY_PI=$pi TILO_ROCKCHIP_LOADER=$loader TILO_QCOW2_COMPRESS=1 \
     TMPDIR=/var/tmp bash os/dev/build-image.sh
