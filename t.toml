@@ -5334,8 +5334,9 @@ pointers = { hosted-guest = "/target/publish/hosted-guest/image/pins.env" }
 
 [[check]]
 name = "image-env-runtime-tree-{arch}"
-# Pulls and builds container images whose packages come from mirrors and registries no fixed list names.
-egress = { to = ["0.0.0.0/0", "::/0"] }
+# The base and published RPM snapshot are digest-pinned. Unpublished RPMs
+# come from the verified local archive. Package installation runs offline.
+egress = { to = ["registry.tilo.so:443", "tilo-oci-registry-125650147312-us-west-2.s3.us-west-2.amazonaws.com:443"], pinned = true }
 run = "bash tools/ci/publish/env-runtime.sh tree {arch} /target/publish/rpm-snapshot/{arch} /target/publish/rpms/{arch} /target/publish/env-runtime/trees"
 needs = ["rpm-snapshot-{arch}", "image-rpms-{arch}"]
 image = "registry.tilo.so/tilo/buildah@sha256:07e637ad7a1df37f44afea8287935b350224ac193d63e5cc96debb50a366853c"
@@ -5387,20 +5388,55 @@ default = false
 
 [[check]]
 name = "env-runtime-preview"
-# Pulls and builds container images whose packages come from mirrors and registries no fixed list names.
-egress = { to = ["0.0.0.0/0", "::/0"] }
+# Only the two trees and the packer are needed. No release identity or registry access.
 run = "bash tools/ci/publish/env-runtime.sh preview /target/publish/env-runtime/trees /target/publish/env-runtime/packer /target/publish/env-runtime/preview"
 needs = ["image-env-runtime-tree-x86_64", "image-env-runtime-tree-aarch64", "env-runtime-packer"]
 requires = ["arch=x86_64"]
 outputs = ["/target/publish/env-runtime/preview/**"]
 default = false
 
+# Compile apart so the actual install has no network, and changing the
+# runtime packages never recompiles the program that installs them.
+[[check]]
+name = "env-runtime-installer-{arch}"
+egress = { to = ["code.tilo.so:443"], pinned = true }
+run = """
+set -eu
+cargo build --locked --profile lounge-check -p package-actions --bin app
+install -D "$CARGO_TARGET_DIR/lounge-check/app" /target/publish/env-runtime/installer/{arch}/app
+"""
+requires = ["arch={arch}"]
+outputs = ["/target/publish/env-runtime/installer/{arch}/app"]
+default = false
+[check.matrix]
+arch = ["x86_64", "aarch64"]
+
+[[check]]
+name = "env-runtime-install-{source}-{arch}"
+needs = ["{producer}", "env-runtime-installer-{arch}"]
+requires = ["arch={arch}"]
+env = { TILO_REQUIRE_ENV_RUNTIME = "1" }
+run = """
+set -eu
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+runtime=/target/publish/env-runtime/{source}
+bash os/scripts/install-env-runtime.sh "$runtime" "$work" "$work" /target/publish/env-runtime/installer/{arch}/app
+cmp "$runtime/publisher.hex" "$work/image-publishers"
+"""
+default = false
+[check.matrix]
+source = [
+    { source = "preview", producer = "env-runtime-preview" },
+    { source = "sealed", producer = "seal-env-runtime" },
+]
+arch = ["x86_64", "aarch64"]
+
 [[check]]
 name = "image-env-runtime-preview"
-# Pulls and builds container images whose packages come from mirrors and registries no fixed list names.
-egress = { to = ["0.0.0.0/0", "::/0"] }
+# The published stage copies the sealed packages into a scratch image offline.
 run = "bash tools/ci/publish/env-runtime.sh image /target/publish/env-runtime/preview /target/publish/env-runtime/preview-image"
-needs = ["env-runtime-preview"]
+needs = ["env-runtime-preview", "env-runtime-install-preview-x86_64", "env-runtime-install-preview-aarch64"]
 image = "registry.tilo.so/tilo/buildah@sha256:07e637ad7a1df37f44afea8287935b350224ac193d63e5cc96debb50a366853c"
 isolation = "vm"
 git = true
@@ -5419,10 +5455,9 @@ secrets = ["TAPP_PUBLISHER_IDENTITY"]
 
 [[check]]
 name = "image-env-runtime"
-# Pulls and builds container images whose packages come from mirrors and registries no fixed list names.
-egress = { to = ["0.0.0.0/0", "::/0"] }
+# The published stage copies the sealed packages into a scratch image offline.
 run = "bash tools/ci/publish/env-runtime.sh image /target/publish/env-runtime/sealed /target/publish/env-runtime/image"
-needs = ["seal-env-runtime"]
+needs = ["seal-env-runtime", "env-runtime-install-sealed-x86_64", "env-runtime-install-sealed-aarch64"]
 image = "registry.tilo.so/tilo/buildah@sha256:07e637ad7a1df37f44afea8287935b350224ac193d63e5cc96debb50a366853c"
 isolation = "vm"
 git = true

@@ -13,7 +13,7 @@
 #                                           is not published, which no publisher seals (buildah
 #                                           image, native)
 #   env-runtime.sh packer OUT               build the packer into OUT/tilo-app-package (builder)
-#   env-runtime.sh preview TREES PACKER OUT seal both trees with throwaway keys
+#   env-runtime.sh preview TREES PACKER OUT seal both trees with one throwaway key
 #   env-runtime.sh seal TREES PACKER OUT SNAPSHOTS
 #                                           check each tree against its signed snapshot and
 #                                           seal both with TAPP_PUBLISHER_IDENTITY
@@ -35,11 +35,10 @@ cd "$repo_root"
 repository=registry.tilo.so/tilo/env-runtime
 
 # Seal ARCH's runtime tree (TREE_TAR, its packages.txt inside) into OUT/env-runtime-ARCH.tapp,
-# with its .id, .packages.txt and the snapshot it came from (RPMS_TXT) beside it. Any further
-# arguments name the publisher identity; with none the packer seals with a throwaway key.
+# with its .id, .packages.txt and the snapshot it came from (RPMS_TXT) beside it. Both packages
+# in a multi-platform image must use the same signing identity.
 seal_tree() {
-  local arch=$1 tree_tar=$2 rpms_txt=$3 packer=$4 out=$5 work tapp id version
-  shift 5
+  local arch=$1 tree_tar=$2 rpms_txt=$3 packer=$4 out=$5 identity=$6 work tapp id version
   version=$(bash os/dev/resolve-env-runtime.sh --version)
   work=$scratch/env-runtime-$arch
   rm -rf "$work"
@@ -51,9 +50,8 @@ seal_tree() {
   id=$("$packer" seal-image --kind env-runtime --tree "$work/tree" \
     --id so.tilo.env-runtime --version "$version" \
     --name 'Tilo environment runtime' --arch "$arch" \
-    --packages "$work/packages.txt" "$@" --output "$tapp")
+    --packages "$work/packages.txt" --identity "$identity" --output "$tapp")
   [[ $id =~ ^tapp:[0-9a-f]{64}$ ]] || die "the packer printed no package id for $arch"
-  "$packer" verify "$tapp"
   printf '%s\n' "$id" > "$out/env-runtime-$arch.id"
   cp "$work/packages.txt" "$out/env-runtime-$arch.packages.txt"
   cp "$rpms_txt" "$out/env-runtime-$arch.rpms.txt"
@@ -91,10 +89,16 @@ use_buildah_overlay() {
 
 # OUT's publisher.hex, read from ARCH's sealed tapp, and SHA256SUMS of its tapps.
 seal_index() {
-  local out=$1 packer=$2 arch=$3
+  local out=$1 packer=$2 arch=$3 publisher tapp
   "$packer" inspect "$out/env-runtime-$arch.tapp" \
     | sed -n 's/^publisher-identity: ed25519:\([0-9a-f]\{64\}\)$/\1/p' > "$out/publisher.hex"
-  [[ $(cat "$out/publisher.hex") =~ ^[0-9a-f]{64}$ ]] || die 'the sealed runtime names no publisher'
+  publisher=$(cat "$out/publisher.hex")
+  [[ $publisher =~ ^[0-9a-f]{64}$ ]] || die 'the sealed runtime names no publisher'
+  # The offline installer reads one publisher.hex on either architecture.
+  # Verifying against each package's own embedded key misses a split publisher.
+  for tapp in "$out"/*.tapp; do
+    "$packer" verify --trusted-key "$publisher" "$tapp"
+  done
   (cd "$out" && sha256sum ./*.tapp > SHA256SUMS)
 }
 
@@ -129,24 +133,23 @@ case ${1:-} in
     trees=${2:?usage: env-runtime.sh preview|seal TREES PACKER OUT [SNAPSHOTS]}
     packer=${3:?}/tilo-app-package
     out=${4:?}
-    identity_args=()
+    identity=$(mktemp "$scratch/env-runtime-publisher.XXXXXXXX")
+    trap 'rm -f "$identity"' EXIT
     if [[ $1 == seal ]]; then
       [[ -n ${TAPP_PUBLISHER_IDENTITY:-} ]] || die 'TAPP_PUBLISHER_IDENTITY is required to seal a release'
       require_runtime_snapshots "$trees" "${5:?missing verified snapshots}"
-      identity=$scratch/env-runtime-publisher.json
-      (umask 077; printf '%s' "$TAPP_PUBLISHER_IDENTITY" > "$identity")
-      trap 'rm -f "$identity"' EXIT
-      identity_args=(--identity "$identity")
+      printf '%s' "$TAPP_PUBLISHER_IDENTITY" > "$identity"
     else
       [[ ${T_REF:-} != tag:* ]] || die 'TAPP_PUBLISHER_IDENTITY is required to seal a release'
-      echo 'sealing with a throwaway key: this proves the trees seal, and publishes nothing'
+      python3 -c 'import json, secrets; print(json.dumps({"secret_key_hex": secrets.token_hex(32)}))' > "$identity"
+      echo 'sealing both architectures with one throwaway key, publishing nothing'
     fi
     unset TAPP_PUBLISHER_IDENTITY
     rm -rf "$out"
     mkdir -p "$out"
     for arch in x86_64 aarch64; do
       seal_tree "$arch" "$trees/env-runtime-tree-$arch.tar" "$trees/env-runtime-rpms-$arch.txt" \
-        "$packer" "$out" "${identity_args[@]}"
+        "$packer" "$out" "$identity"
     done
     seal_index "$out" "$packer" x86_64
     ;;
@@ -164,7 +167,7 @@ case ${1:-} in
     identity=$scratch/env-runtime-dev-publisher.json
     printf '{"secret_key_hex":"%s"}\n' "$dev_owner_secret" > "$identity"
     seal_tree "$arch" "$trees/env-runtime-tree-$arch.tar" "$trees/env-runtime-rpms-$arch.txt" \
-      "$packer" "$out" --identity "$identity"
+      "$packer" "$out" "$identity"
     rm -f "$identity"
     seal_index "$out" "$packer" "$arch"
     ;;

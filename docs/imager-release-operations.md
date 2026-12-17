@@ -94,6 +94,15 @@ installation checks below for encryption, restart and partition preservation.
 
 ## Check the offline runtime before a release build
 
+Run `t test image-env-runtime-preview` to rehearse a new runtime before
+publication. Both packages share one disposable publisher. Each native
+worker installs its package into an empty store without network access
+using the OS installer’s checksum, signature and package ID checks.
+For a single platform, run `t test env-runtime-install-preview-aarch64`
+or `t test env-runtime-install-preview-x86_64`. A release tag repeats
+both installations with the actual release packages before signing the
+OCI index.
+
 Run `t test os-release-runtime` before requesting the full image builds.
 It resolves the runtime for this checkout, verifies the Cosign signature on
 the index and checks for both Linux architectures. Both release payloads

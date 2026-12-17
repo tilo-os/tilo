@@ -256,7 +256,9 @@ On the tag, `release-env-runtime` publishes the index before
 index. One check verifies the signature and both platforms, then passes
 the same digest to the two native payload builds. Each installs its own
 package. [Check the offline runtime](imager-release-operations.md#check-the-offline-runtime-before-a-release-build)
-before requesting a full build. `image-env-runtime-preview` exercises packaging with disposable keys.
+before requesting a full build. `image-env-runtime-preview` rehearses both
+native installations with one disposable publisher. On a release tag the
+same checks install the sealed packages before the index is built.
 
 The greeter inside the initial RAM filesystem has its own dependency set
 and uses full link-time optimization to keep it small. On t,
