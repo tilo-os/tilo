@@ -69,6 +69,59 @@ fn entries(root: &Path) -> Vec<Value> {
         .collect()
 }
 
+#[test]
+fn stored_formats_open_empty_snapshots_and_preserve_unsupported_stores() {
+    let (_dir, root, mut journal) = fresh();
+    let path = root.join("records.json");
+    let current = store(&root);
+    let k = key(&journal, 1);
+    assert!(journal.admit(k.clone(), intent("Orchard"), 1).unwrap());
+    drop(journal);
+    let appended = store(&root);
+    let tail = appended.strip_prefix(current.as_slice()).unwrap();
+    assert!(!tail.is_empty());
+    let reopened = InvocationJournal::open(&root).unwrap();
+    assert!(
+        reopened
+            .lookup(&k)
+            .unwrap()
+            .unwrap()
+            .admitted_request_is(&request("Orchard"))
+    );
+    drop(reopened);
+
+    // v0.2.0 started at version 1 and could append after an empty snapshot.
+    let earlier = format!(r#"{{"version":1,"host":"{}","records":[]}}"#, k.host);
+    for original in [
+        [earlier.as_bytes(), b"\n", tail].concat(),
+        format!("{earlier}\n{{").into_bytes(),
+        earlier
+            .replace("[]", r#"[],"extra":["Orchard"]"#)
+            .into_bytes(),
+        earlier.replace("1,", "0,").into_bytes(),
+        earlier.replace("1,", "8,").into_bytes(),
+    ] {
+        std::fs::write(&path, &original).unwrap();
+        let result = InvocationJournal::open(&root);
+        assert_eq!(store(&root), original);
+        let Err(message) = result else {
+            panic!("unsupported journal opened");
+        };
+        assert!(message.contains("records.json"), "{message}");
+    }
+
+    for original in [earlier.clone(), format!("{earlier}\n")] {
+        std::fs::write(&path, original).unwrap();
+        drop(InvocationJournal::open(&root).unwrap());
+        let upgraded = store(&root);
+        let snapshot: Value = serde_json::from_slice(&upgraded).unwrap();
+        assert_eq!(snapshot["version"], VERSION);
+        assert_eq!(snapshot["records"], json!([]));
+        drop(InvocationJournal::open(&root).unwrap());
+        assert_eq!(store(&root), upgraded);
+    }
+}
+
 tilo_test_env::scenario! {
     fn an_appended_store_restarts_into_what_was_durable;
 

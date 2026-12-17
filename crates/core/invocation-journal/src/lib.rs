@@ -217,10 +217,10 @@ const VERSION: u32 = 7;
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Snapshot {
+struct Snapshot<Records = Vec<DurableInvocation>> {
     version: u32,
     host: uuid::Uuid,
-    records: Vec<DurableInvocation>,
+    records: Records,
 }
 
 /// One durable transition appended after the snapshot: the record's whole
@@ -327,22 +327,20 @@ impl Loaded {
         }
     }
 
-    /// Whether `file` is a store of an earlier version that holds no invocation. A later
-    /// version's is never replaced: it is a newer Tilo's.
-    fn is_earlier_and_empty(file: &File) -> bool {
-        #[derive(Deserialize)]
-        struct Head {
-            version: u32,
-            records: Vec<serde::de::IgnoredAny>,
-        }
-        let mut bytes = Vec::new();
-        let read = Read::take(file, InvocationJournal::MAX_BYTES).read_to_end(&mut bytes);
-        let mut values = serde_json::Deserializer::from_slice(&bytes).into_iter::<Head>();
-        read.is_ok()
-            && matches!(values.next(), Some(Ok(head)) if head.version < VERSION && head.records.is_empty())
+    fn read(file: &mut File) -> Result<Self, String> {
+        Self::read_for_open(file)?
+            .ok_or_else(|| "invocation journal changed version during recovery".into())
     }
 
-    fn read(file: &mut File) -> Result<Self, String> {
+    /// Only an initial open may initialize an earlier, entirely empty store.
+    /// In-place recovery must keep the journal it was already writing.
+    fn read_for_open(file: &mut File) -> Result<Option<Self>, String> {
+        const INVALID: &str = "Cannot read the invocation journal. Keep records.json and restore a compatible backup.";
+        #[derive(Deserialize)]
+        struct Header {
+            version: u32,
+        }
+
         let len = file
             .metadata()
             .map_err(|_| "invocation journal metadata unreadable")?
@@ -357,18 +355,32 @@ impl Loaded {
             .take(InvocationJournal::MAX_BYTES)
             .read_to_end(&mut bytes)
             .map_err(|_| "invocation journal snapshot missing or unreadable")?;
-        let mut values =
-            serde_json::Deserializer::from_slice(&bytes).into_iter::<serde::de::IgnoredAny>();
-        if !matches!(values.next(), Some(Ok(_))) {
-            return Err("invocation journal snapshot is corrupt or unsupported".into());
+        let mut values = serde_json::Deserializer::from_slice(&bytes).into_iter::<Header>();
+        let Some(Ok(Header { version })) = values.next() else {
+            return Err(INVALID.into());
+        };
+        if version != VERSION {
+            // Earlier writers could append transitions to an empty snapshot.
+            // Even an incomplete tail belongs to that writer. Never replay or
+            // discard it using the current format's recovery rules.
+            // Decode the entire file with a zero-length record array so we
+            // never deserialize earlier rows or overlook a second JSON value.
+            if (1..VERSION).contains(&version)
+                && let Ok(snapshot) = serde_json::from_slice::<Snapshot<[(); 0]>>(&bytes)
+                && !snapshot.host.is_nil()
+            {
+                return Ok(None);
+            }
+            return Err(format!(
+                "Cannot open invocation journal version {version}. Keep records.json and open it with a compatible Tilo version."
+            ));
         }
         let (head, rest) = bytes
             .split_at_checked(values.byte_offset())
-            .ok_or("invocation journal snapshot is corrupt or unsupported")?;
-        let snapshot: Snapshot = serde_json::from_slice(head)
-            .map_err(|_| "invocation journal snapshot is corrupt or unsupported")?;
-        if snapshot.version != VERSION || snapshot.host.is_nil() {
-            return Err("invocation journal version or host unsupported".into());
+            .ok_or(INVALID)?;
+        let snapshot: Snapshot = serde_json::from_slice(head).map_err(|_| INVALID)?;
+        if snapshot.host.is_nil() {
+            return Err(INVALID.into());
         }
         let mut loaded = Self {
             snapshot: Snapshot {
@@ -387,7 +399,7 @@ impl Loaded {
             loaded.index.insert(&mut loaded.snapshot.records, record)?;
         }
         if rest.iter().all(u8::is_ascii_whitespace) {
-            return Ok(loaded);
+            return Ok(Some(loaded));
         }
         let entries = rest
             .strip_prefix(b"\n")
@@ -411,7 +423,7 @@ impl Loaded {
                 .map_err(|_| "invocation journal entry is corrupt or unsupported")?;
             loaded.replay(entry)?;
         }
-        Ok(loaded)
+        Ok(Some(loaded))
     }
 
     fn replay(&mut self, entry: Entry) -> Result<(), String> {
@@ -754,18 +766,16 @@ impl InvocationJournal {
                 Err(_) => return Err("invocation journal snapshot missing or unreadable".into()),
             }
         };
-        // An earlier Tilo's store that holds no invocation is replaced: there is nothing in it
-        // to keep, and refusing it stopped the daemon of every computer that Tilo set up.
-        let opened = opened.filter(|file| !Loaded::is_earlier_and_empty(file));
-        let created = opened.is_none();
         let loaded = match opened {
-            None => Loaded::empty(uuid::Uuid::new_v4()),
+            None => None,
             Some(mut file) => {
-                let loaded = Loaded::read(&mut file)?;
+                let loaded = Loaded::read_for_open(&mut file)?;
                 observed_store = Some(file);
                 loaded
             }
         };
+        let created = loaded.is_none();
+        let loaded = loaded.unwrap_or_else(|| Loaded::empty(uuid::Uuid::new_v4()));
         let mut journal = Self {
             root: root.to_owned(),
             snapshot: loaded.snapshot,
