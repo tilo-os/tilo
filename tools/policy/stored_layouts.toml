@@ -907,3 +907,17 @@ types = [
   "tilo-runtime-portal/src/origin_connector.rs:Ready",
   "tilo-runtime-portal/src/origin_connector.rs:Attach",
 ]
+
+[[layout]]
+format = "process link"
+version = 13
+digest = "e8d014f8548921ba"
+what = """ToProcess::Bind can carry a dedicated session clipboard descriptor for a bound window. Version 12 readers would reject the extra descriptor. Runtime interface 76 requires both peers to use process link 13 before launching an app."""
+types = [
+  "tilo-runtime-portal/src/process_link.rs:ToProcess",
+  "tilo-runtime-portal/src/process_link.rs:FromProcess",
+  "tilo-runtime-portal/src/device_processes.rs:ToDevice",
+  "tilo-runtime-portal/src/device_processes.rs:FromDevice",
+  "tilo-runtime-portal/src/origin_connector.rs:Ready",
+  "tilo-runtime-portal/src/origin_connector.rs:Attach",
+]

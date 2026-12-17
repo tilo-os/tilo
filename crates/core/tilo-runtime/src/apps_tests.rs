@@ -1561,14 +1561,14 @@ fn a_held_connection_runs_at_the_app_host() {
     const BRIDGE: &str = "so.tilo.bridge";
     let (_temp, root) = canonical_temp();
     let mut store = Store::new(&root);
-    // A bridge built against runtime interface 75, the oldest this device serves, which takes
+    // A bridge built against runtime interface 76, the oldest this device serves, which takes
     // part in the workspace's calls.
     store.install(
         BRIDGE,
         &manifest(
             BRIDGE,
             "cli",
-            "connection = true\n\n[sandbox.services]\nnative = \"required@75\"\n\
+            "connection = true\n\n[sandbox.services]\nnative = \"required@76\"\n\
              collab = \"required@1\"\n\n[capabilities]\nrequired = [\"calls\"]\n",
         ),
         &[("probe", b"binary")],
@@ -1706,7 +1706,7 @@ fn an_origin_connector_runs_at_the_app_host() {
         &manifest(
             VIEWER,
             "gui",
-            "\n[sandbox.services]\nnative = \"required@75\"\ncollab = \"required@1\"\n",
+            "\n[sandbox.services]\nnative = \"required@76\"\ncollab = \"required@1\"\n",
         ),
         &[("probe", b"binary")],
     );
@@ -1789,7 +1789,7 @@ fn an_origin_connector_runs_at_the_app_host() {
 fn a_reinstall_is_what_the_next_launch_runs() {
     use tilo_workspace_service::work::HostConnections as _;
     const BRIDGE: &str = "so.tilo.bridge";
-    let text = "connection = true\n\n[sandbox.services]\nnative = \"required@75\"\n";
+    let text = "connection = true\n\n[sandbox.services]\nnative = \"required@76\"\n";
     let (_temp, root) = canonical_temp();
     let mut store = Store::new(&root);
     let first = store.install(BRIDGE, &manifest(BRIDGE, "cli", text), &[("probe", b"one")]);
