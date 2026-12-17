@@ -128,7 +128,7 @@ struct AppHandler {
     /// composition commits, while its keyboard/IME events reach the reattached primary editor.
     floating_ime_return_continuation: Option<String>,
     private_input: private_text_input::Bridge,
-    /// Input waiting for the window's next frame, wheel deltas summed ([`input_backlog`]).
+    /// Input waiting for the window's next frame, pixel motion combined ([`input_backlog`]).
     input_backlog: input_backlog::InputBacklog,
     #[cfg(target_os = "android")]
     text_input: super::android_text_input::TextInputSession,
@@ -3468,7 +3468,7 @@ impl AppHandler {
         self.input_backlog = backlog;
     }
 
-    /// Route one event the platform reported for `window_id` (wheel deltas
+    /// Route one event the platform reported for `window_id` (pixel scroll deltas
     /// already summed, [`input_backlog`]).
     fn platform_window_event(&mut self, window_id: WindowId, event: WindowEvent) {
         let _slow = slow_event::Span::begin("window_event", slow_event::window_event_name(&event));

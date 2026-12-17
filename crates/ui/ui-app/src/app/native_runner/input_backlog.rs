@@ -3,7 +3,7 @@
 //! paste typed out key by key) would show nothing until the queue is empty. Input is routed in order
 //! until one refresh of the display went to it since the last frame; the rest waits for the next
 //! wake, so typed text shows up frame by frame. Without a frame for a few refreshes (an occluded
-//! window, a renderer retrying), input goes on without one. Wheel deltas of one device and kind in
+//! window, a renderer retrying), input goes on without one. Pixel deltas of one device in
 //! a gesture are summed while they wait, and a delta last in its wake waits for the wake's end, so
 //! the next can join it. Events that are not input never wait.
 
@@ -42,7 +42,7 @@ impl InputBacklog {
         )
     }
 
-    /// Queue `event` for `window` behind the input before it; a wheel delta
+    /// Queue `event` for `window` behind the input before it; a pixel delta
     /// that continues the one last in line joins it.
     pub(super) fn push(&mut self, window: WindowId, event: WindowEvent, serial: Option<u32>) {
         if let Some((last_window, last, _)) = self.queue.back_mut()
@@ -55,7 +55,7 @@ impl InputBacklog {
     }
 
     /// Route waiting input in order while the frame's `budget` lasts, by the clock `now`. Before
-    /// the wake's end (`wake_ends` false) a wheel delta last in line stays for the next to join.
+    /// the wake's end (`wake_ends` false) a pixel delta last in line stays for the next to join.
     pub(super) fn route(
         &mut self,
         budget: Duration,
@@ -76,6 +76,7 @@ impl InputBacklog {
                 && matches!(
                     self.queue[0].1,
                     WindowEvent::MouseWheel {
+                        delta: MouseScrollDelta::PixelDelta(_),
                         phase: TouchPhase::Moved,
                         ..
                     }
@@ -119,19 +120,18 @@ impl InputBacklog {
     }
 }
 
-/// Add `next` to `into` when both are wheel deltas inside a gesture (or a
-/// detented wheel's notches) from the same device, of the same kind; returns
-/// whether it did.
+/// Combine continuous motion only. A wheel notch can be a command (turn
+/// one page), so each one must reach its target even within a single wake.
 fn merge(into: &mut WindowEvent, next: &WindowEvent) -> bool {
     let (
         WindowEvent::MouseWheel {
             device_id,
-            delta,
+            delta: MouseScrollDelta::PixelDelta(at),
             phase: TouchPhase::Moved,
         },
         WindowEvent::MouseWheel {
             device_id: next_device,
-            delta: next_delta,
+            delta: MouseScrollDelta::PixelDelta(next),
             phase: TouchPhase::Moved,
         },
     ) = (into, next)
@@ -141,19 +141,9 @@ fn merge(into: &mut WindowEvent, next: &WindowEvent) -> bool {
     if device_id != next_device {
         return false;
     }
-    match (delta, next_delta) {
-        (MouseScrollDelta::LineDelta(x, y), MouseScrollDelta::LineDelta(nx, ny)) => {
-            *x += nx;
-            *y += ny;
-            true
-        }
-        (MouseScrollDelta::PixelDelta(at), MouseScrollDelta::PixelDelta(next)) => {
-            at.x += next.x;
-            at.y += next.y;
-            true
-        }
-        _ => false,
-    }
+    at.x += next.x;
+    at.y += next.y;
+    true
 }
 
 #[cfg(test)]
@@ -213,9 +203,9 @@ mod tests {
     }
 
     tilo_test_env::scenario! {
-        fn wheel_deltas_in_one_wake_are_summed_in_order;
+        fn input_keeps_wheel_steps_and_combines_continuous_motion;
 
-        phase deltas_in_one_wake_are_handed_on_as_their_sum;
+        phase pixel_motion_is_summed_but_notches_keep_their_order;
         {
             let mut backlog = InputBacklog::default();
             for dy in [-3.0, -4.0, -5.0] {
@@ -225,7 +215,8 @@ mod tests {
             assert_eq!(routed(&mut backlog, true), [Some(-12.0)]);
             backlog.push(WindowId::dummy(), lines(-1.0), None);
             backlog.push(WindowId::dummy(), lines(-1.0), None);
-            assert_eq!(routed(&mut backlog, true), [Some(-2.0)]);
+            backlog.push(WindowId::dummy(), lines(1.0), None);
+            assert_eq!(routed(&mut backlog, false), [Some(-1.0), Some(-1.0), Some(1.0)]);
         }
 
         phase another_event_or_kind_hands_the_sum_on_first_and_keeps_the_order;
@@ -237,8 +228,7 @@ mod tests {
             assert_eq!(routed(&mut backlog, false), [Some(-7.0), Some(0.0)]);
             backlog.push(WindowId::dummy(), pixels(-3.0, TouchPhase::Moved), None);
             backlog.push(WindowId::dummy(), lines(-1.0), None);
-            assert_eq!(routed(&mut backlog, false), [Some(-3.0)], "lines do not join pixels");
-            assert_eq!(routed(&mut backlog, true), [Some(-1.0)]);
+            assert_eq!(routed(&mut backlog, false), [Some(-3.0), Some(-1.0)]);
             backlog.push(WindowId::dummy(), lines(-1.0), None);
             backlog.push(WindowId::dummy(), WindowEvent::Focused(false), None);
             assert_eq!(routed(&mut backlog, false), [Some(-1.0), None]);
