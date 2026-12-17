@@ -113,6 +113,33 @@ pub struct Request {
 /// The installer VM the proof reads. The provided methods are the production
 /// behaviour; tests replace them.
 pub trait Host {
+    /// Native CPU of the running installer, independent of image metadata.
+    fn architecture(&self) -> &'static str {
+        std::env::consts::ARCH
+    }
+
+    /// Report why bootc refused the live deployment. Only the diagnostic
+    /// goes to the installer log. Its status JSON stays in the verifier.
+    fn bootc_status(&self) -> Result<Vec<u8>> {
+        let output = crate::process::run(&["bootc", "status", "--format", "json"], None, TIMEOUT)?;
+        if !output.success() {
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            let detail: String = stderr
+                .lines()
+                .find(|line| !line.trim().is_empty())
+                .unwrap_or("no diagnostic")
+                .chars()
+                .filter(|c| !c.is_control())
+                .take(512)
+                .collect();
+            return Err(Error::new(format!(
+                "bootc status failed (exit {}): {detail}",
+                output.returncode()
+            )));
+        }
+        Ok(output.stdout)
+    }
+
     /// A tool's stripped standard output (30 s timeout, nonzero exit refused).
     fn command(&self, argv: &[&str]) -> Result<String> {
         crate::process::checked_text(argv, TIMEOUT)
@@ -236,6 +263,7 @@ fn selected_target(
     require(
         matches!(schema.as_str(), Some(OFFLINE_SCHEMA | DEV_SCHEMA))
             && get(selected, "target_digest").as_str() == Some(installed_digest)
+            && get(selected, "architecture").as_str() == Some(host.architecture())
             // The update origin the machine follows names the target's own
             // repository, and the installed deployment follows that origin.
             && crate::target_transport::is_update_origin(repository, origin)
@@ -320,19 +348,17 @@ fn installed_deployment(request: &Request) -> Result<(String, String, String)> {
     Ok((composefs, installed_digest, installed_origin))
 }
 
-/// The booted installer image: its manifest digest and composefs digest,
-/// refused unless it is a compatible ARM64 image.
-fn booted_image(host: &dyn Host) -> Result<(String, String)> {
-    let status: Value =
-        serde_json::from_str(&host.command(&["bootc", "status", "--format", "json"])?)
-            .map_err(|error| Error::new(error.to_string()))?;
+/// Read the live image identity and require the VM's native architecture.
+fn booted_image(host: &dyn Host, expected: &str) -> Result<(String, String)> {
+    let status: Value = serde_json::from_slice(&host.bootc_status()?)
+        .map_err(|error| Error::new(error.to_string()))?;
     let booted = field(field(&status, "status")?, "booted")?;
     let image = field(booted, "image")?;
     let booted_digest = field(image, "imageDigest")?;
     let architecture = field(image, "architecture")?;
     require(
-        architecture.as_str() == Some("arm64"),
-        "VM installer did not boot an ARM64 image",
+        architecture.as_str() == Some(expected),
+        "booted installer image does not match the VM architecture",
     )?;
     let booted_digest = booted_digest
         .as_str()
@@ -436,7 +462,9 @@ fn code_override(host: &dyn Host) -> Result<Option<String>> {
 /// The proof for `request`.
 pub fn build_proof(host: &dyn Host, request: &Request) -> Result<Value> {
     let (composefs, installed_digest, installed_origin) = installed_deployment(request)?;
-    let (booted_digest, booted_composefs) = booted_image(host)?;
+    let architecture = crate::target_transport::oci_architecture(host.architecture())
+        .ok_or_else(|| Error::new("unsupported installer VM architecture"))?;
+    let (booted_digest, booted_composefs) = booted_image(host, architecture)?;
     require(
         is_composefs(&booted_composefs) && is_composefs(&composefs),
         "booted or installed composefs digest is malformed",
@@ -483,7 +511,7 @@ pub fn build_proof(host: &dyn Host, request: &Request) -> Result<Value> {
     let mut result = Map::new();
     for (key, value) in [
         ("schema", json!(schema)),
-        ("architecture", json!("arm64")),
+        ("architecture", json!(architecture)),
         ("booted_image_digest", json!(booted_digest)),
         ("installed_image_digest", json!(installed_digest)),
         ("composefs_digest", json!(composefs)),

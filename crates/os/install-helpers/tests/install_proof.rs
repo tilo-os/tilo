@@ -38,6 +38,7 @@ struct Fixture {
     dir: PathBuf,
     request: Request,
     origin: PathBuf,
+    architecture: &'static str,
     status: RefCell<Value>,
     uki_cmdline: RefCell<String>,
     copied: RefCell<Option<String>>,
@@ -71,6 +72,7 @@ impl Fixture {
             _tmp: tmp,
             dir,
             origin,
+            architecture: "aarch64",
             status: RefCell::new(json!({"status": {"booted": {"incompatible": false,
                 "image": {"imageDigest": digest('a'), "architecture": "arm64"},
                 "composefs": {"verity": COMPOSEFS}}}})),
@@ -116,12 +118,19 @@ impl Fixture {
 }
 
 impl Host for Fixture {
+    fn architecture(&self) -> &'static str {
+        self.architecture
+    }
+
+    fn bootc_status(&self) -> Result<Vec<u8>> {
+        Ok(serde_json::to_vec(&*self.status.borrow()).unwrap())
+    }
+
     fn command(&self, argv: &[&str]) -> Result<String> {
         self.calls
             .borrow_mut()
             .push(argv.iter().map(|word| (*word).to_owned()).collect());
         match argv {
-            ["bootc", "status", ..] => Ok(self.status.borrow().to_string()),
             ["/usr/libexec/tilo-uki-cmdline", "show", _] => Ok(self.uki_cmdline.borrow().clone()),
             ["blkid", "-p", "-s", "PTUUID", ..] => Ok(GUIDS[0].to_owned()),
             ["blkid", "-s", "PARTUUID", "-o", "value", partition] => Ok(match *partition {
@@ -162,6 +171,17 @@ impl Host for Fixture {
 fn refused(fixture: &Fixture, fragment: &str) {
     let error = fixture.proof().unwrap_err();
     assert!(error.0.contains(fragment), "{fragment}: {error}");
+}
+
+#[test]
+fn an_x86_vm_requires_an_amd64_installer() {
+    let mut fixture = Fixture::new();
+    fixture.architecture = "x86_64";
+    refused(&fixture, "VM architecture");
+    fixture.booted("architecture", json!("amd64"));
+    assert_eq!(fixture.proof().unwrap()["architecture"], "amd64");
+    fixture.architecture = "unknown";
+    refused(&fixture, "unsupported installer VM architecture");
 }
 
 #[test]
@@ -230,6 +250,11 @@ fn the_install_proof_is_written_for_matching_identities() {
         fixture.receipt(&metadata);
         // Outside the VM-only development installer it is refused.
         refused(&fixture, "VM-only development installer");
+        metadata["architecture"] = json!("x86_64");
+        fixture.receipt(&metadata);
+        refused(&fixture, "signed offline target");
+        metadata["architecture"] = json!("aarch64");
+        fixture.receipt(&metadata);
         fixture.vm_only.set(true);
         let result = fixture.proof().unwrap();
         assert_eq!(result["schema"], "tilo.vm-install-image-proof.v4");
@@ -312,7 +337,7 @@ fn the_install_proof_is_refused() {
     {
         let fixture = Fixture::new();
         fixture.booted("architecture", json!("amd64"));
-        refused(&fixture, "ARM64");
+        refused(&fixture, "VM architecture");
     }
 
     {
