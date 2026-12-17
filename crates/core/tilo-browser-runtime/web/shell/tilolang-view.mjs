@@ -256,6 +256,8 @@ function morphNode(existing, next, activeEl, preserveInputValue) {
   );
   for (const attr of existing.getAttributeNames()) {
     if (attr === 'open' && keepOpen) continue;
+    if (attr === 'disabled' && existing.classList.contains('w-tool-page')) continue;
+    if (attr === 'data-paged' && existing.classList.contains('shares-document')) continue;
     if (attr === 'data-show' && existing.classList.contains('w-history-jump')) continue;
     if (attr === 'popover' && existing.matches('.w-msg > .w-hover-toolbar')) continue;
     if (attr === 'data-sidebar-collapsed' || attr === 'data-drawer-open' || attr === 'data-restoring') continue;
@@ -640,6 +642,74 @@ function composeOverview(root) {
   }
 }
 
+// Move focus in visual order without taking the modified keys used to reorder items.
+function navigateStrip(event, lane, shortcut, vertical = false) {
+  if (event.defaultPrevented || event.isComposing || event.shiftKey || event.ctrlKey ||
+      event.altKey || event.metaKey) return;
+  const direction = vertical ? {ArrowUp:-1, ArrowDown:1} : {ArrowLeft:-1, ArrowRight:1};
+  const step = Object.hasOwn(direction, event.key) ? direction[event.key] : 0;
+  if (!step && event.key !== 'Home' && event.key !== 'End') return;
+  const buttons = [...lane.querySelectorAll(shortcut)].filter(b => b.matches(':enabled') && b.getClientRects().length);
+  const index = buttons.indexOf(event.target);
+  if (index < 0) return;
+  const rtl = !vertical && lane.matches(':dir(rtl)');
+  const next = event.key === 'Home' ? 0 : event.key === 'End' ? buttons.length - 1 :
+    Math.max(0, Math.min(buttons.length - 1, index + (rtl ? -step : step)));
+  event.preventDefault();
+  buttons[next].focus();
+}
+
+// Keep a single strip of real commands, including their selection state and menus.
+// Measure against the space without the arrows so widening a window always restores it.
+function documentTools(surface) {
+  const win = surface.ownerDocument.defaultView;
+  const selector = '.w-nav-head.shares-document > .w-toolbar';
+  function update(strip) {
+    const head = strip.parentElement;
+    const next = head?.lastElementChild;
+    if (!next?.matches('.w-tool-page')) return;
+    const prev = head.querySelector(':scope > .w-tool-page');
+    const width = strip.clientWidth, total = strip.scrollWidth;
+    const room = width + prev.offsetWidth + next.offsetWidth;
+    const at = Math.abs(strip.scrollLeft);
+    // Keep at least 80px of commands between the two 32px buttons.
+    head.toggleAttribute('data-paged', room >= 144 && total > room);
+    prev.toggleAttribute('disabled', at < 1);
+    next.toggleAttribute('disabled', at >= total - width - 1);
+  }
+  const observer = new win.ResizeObserver(entries => {
+    // Observe the header. Showing the buttons changes the strip's own width.
+    for (const {target} of entries) {
+      const strip = target.querySelector(':scope > .w-toolbar');
+      if (strip) update(strip);
+    }
+  });
+  surface.addEventListener('scroll', event => {
+    if (event.target.matches?.(selector)) update(event.target);
+  }, true);
+  surface.addEventListener('click', event => {
+    const page = event.target.closest?.('.w-tool-page');
+    if (!page) return;
+    const strip = page.parentElement.querySelector(':scope > .w-toolbar');
+    const direction = strip.matches(':dir(rtl)') ? -1 : 1;
+    const step = Math.max(40, strip.clientWidth - 36);
+    strip.scrollBy({left:direction * Number(page.dataset.step) * step,
+      behavior:win.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth'});
+  });
+  surface.addEventListener('keydown', event => {
+    if (!event.target.matches?.('button')) return;
+    const strip = event.target.closest(selector);
+    if (strip) navigateStrip(event, strip, ':scope > button');
+  });
+  return {
+    refresh() {
+      observer.disconnect();
+      for (const strip of surface.querySelectorAll(selector)) observer.observe(strip.parentElement);
+    },
+    dispose() { observer.disconnect(); },
+  };
+}
+
 // Compose a titleless navigation wrapper with the page it contains.
 // Move the real controls before reconciliation, keeping keys and menus.
 function composePageHeaders(root) {
@@ -652,6 +722,14 @@ function composePageHeaders(root) {
       if (docHead?.querySelector(':scope > .w-nav-head-lead:empty + .w-toolbar')) {
         bar.classList.add('shares-document');
         docHead.classList.add('shares-document');
+        for (const [step, label] of [[-1, 'Previous tools'], [1, 'Next tools']]) {
+          const page = docHead.ownerDocument.createElement('button');
+          page.type = 'button';
+          page.className = 'w-btn plain icon-only w-tool-page';
+          page.dataset.step = step;
+          page.setAttribute('aria-label', label);
+          docHead.appendChild(page);
+        }
       }
     }
     if (!shell.matches('.overview-only')) continue;
@@ -1719,22 +1797,9 @@ function dockMotion(surface) {
   surface.addEventListener('pointerout', exitHint);
   surface.addEventListener('keydown', event => {
     if (event.key === 'Escape') return hideHint();
-    if (event.defaultPrevented || event.isComposing || event.shiftKey || event.ctrlKey ||
-        event.altKey || event.metaKey || !event.target.matches?.(shortcut)) return;
+    if (!event.target.matches?.(shortcut)) return;
     const lane = laneOf(event.target);
-    if (!lane) return;
-    const vertical = event.target.parentElement.classList.contains('vertical');
-    const direction = vertical ? {ArrowUp:-1, ArrowDown:1} : {ArrowLeft:-1, ArrowRight:1};
-    const step = Object.hasOwn(direction, event.key) ? direction[event.key] : 0;
-    if (!step && event.key !== 'Home' && event.key !== 'End') return;
-    const buttons = [...lane.querySelectorAll(shortcut)].filter(b => b.matches(':enabled') && b.getClientRects().length);
-    const index = buttons.indexOf(event.target);
-    if (index < 0) return;
-    const rtl = !vertical && win.getComputedStyle(lane).direction === 'rtl';
-    const next = event.key === 'Home' ? 0 : event.key === 'End' ? buttons.length - 1 :
-      Math.max(0, Math.min(buttons.length - 1, index + (rtl ? -step : step)));
-    event.preventDefault();
-    buttons[next].focus();
+    if (lane) navigateStrip(event, lane, shortcut, event.target.parentElement.classList.contains('vertical'));
   });
   win.addEventListener('blur', hideHint);
   win.addEventListener('resize', hideHint);
@@ -2286,7 +2351,7 @@ export function mountTilolangApp({
 
   const styleEl = doc.createElement('style');
   const surface = doc.createElement('div');
-  let dock, runs, flights, canvases, drawings, edges, audio;
+  let dock, runs, flights, canvases, drawings, edges, audio, tools;
   surface.style.cssText = 'flex:1;min-height:0;width:100%;height:100%;position:relative;display:flex;flex-direction:column;';
 
   function renderSkeleton() {
@@ -3155,6 +3220,8 @@ export function mountTilolangApp({
       flights?.before(tpl.content);
       morphChildren(surface, tpl.content, active, preserveInputValue);
     }
+    if (!tools && html.includes('w-toolbar') && surface.querySelector('.w-tool-page')) tools = documentTools(surface);
+    tools?.refresh();
     if (!dock && html.includes('w-magnify')) dock = dockMotion(surface);
     dock?.refresh();
     if (reorder) {
@@ -4488,6 +4555,7 @@ export function mountTilolangApp({
       drawings?.dispose();
       edges?.dispose();
       runs?.dispose();
+      tools?.dispose();
       audio?.dispose();
       flushPendingEditPressed();
       clearTimeout(resizeTimer);

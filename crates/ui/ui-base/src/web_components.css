@@ -2875,7 +2875,20 @@ button.w-quote-lines:hover .w-quote-body { color: inherit; }
   --window-controls: 108px;
 }
 .w-window-frame.controls-leading { --window-insets: var(--window-controls) 10px; }
+.w-nav-head > .w-tool-page { display: none; }
 @container app-window (width >= 260px) {
+  .w-nav-head.shares-document[data-paged] > .w-tool-page {
+    display: inline-flex; flex: none; width: 32px; height: 36px; padding: 0;
+    color: var(--tilo-text); border-radius: var(--tilo-control-radius, 8px);
+    &:disabled { opacity: .28; }
+    &::before {
+      content: ""; width: 7px; height: 7px; border: solid currentColor;
+      border-width: 1.5px 1.5px 0 0; rotate: 45deg;
+    }
+    &[data-step="-1"] { order: -1; }
+    &[data-step="-1"]::before { rotate: -135deg; }
+    &:dir(rtl)::before { scale: -1 -1; }
+  }
   .w-window-bar.shares-document,
   .w-window-bar:has(+ .w-window-body > .w-layer > .w-nav-shell:not(.has-sidebar,.has-overview) > .w-nav-columns > .w-nav-main > .w-nav-head > .w-nav-head-lead:empty + .w-toolbar) {
     position: absolute; inset: 0 0 auto auto; z-index: 2;

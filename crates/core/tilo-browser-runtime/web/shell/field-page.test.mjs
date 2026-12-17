@@ -1590,6 +1590,7 @@ test('a strip keeps the document footer and the last tool reachable under a shar
     }
     export function web_close_app() {}
   `);
+  await tab.send('Emulation.setEmulatedMedia', {features:[{name:'prefers-reduced-motion',value:'reduce'}]});
   const result = await tab.evaluate(`(async () => {
     const {mountTilolangApp} = await import('/shell/tilolang-view.mjs');
     await new Promise(onReady => window.pane = mountTilolangApp({container:document.body,
@@ -1599,6 +1600,28 @@ test('a strip keeps the document footer and the last tool reachable under a shar
     const doc = frame.querySelector('.w-nav-content');
     const bar = frame.querySelector('.w-window-bar');
     const box = node => node.getBoundingClientRect();
+    const [prev, next] = frame.querySelectorAll('.w-tool-page');
+    const paint = async () => {
+      await new Promise(requestAnimationFrame);
+      await new Promise(requestAnimationFrame);
+    };
+    await paint();
+    const paging = [prev.disabled, !next.disabled, box(next).right <= box(bar).left];
+    next.click();
+    await paint();
+    paging.push(tools.scrollLeft > 0, !prev.disabled);
+    prev.click();
+    await paint();
+    paging.push(tools.scrollLeft === 0);
+    const key = key => document.activeElement.dispatchEvent(new KeyboardEvent('keydown', {key, bubbles:true, cancelable:true}));
+    tools.firstElementChild.focus();
+    tools.children[1].disabled = true;
+    key('ArrowRight');
+    paging.push(document.activeElement === tools.children[2]);
+    key('End');
+    paging.push(document.activeElement === tools.lastElementChild);
+    key('Home');
+    paging.push(document.activeElement === tools.firstElementChild);
     tools.firstElementChild.dispatchEvent(new WheelEvent('wheel',{deltaY:900,bubbles:true,cancelable:true}));
     doc.scrollTop = doc.scrollHeight;
     const visible = node => {
@@ -1607,10 +1630,18 @@ test('a strip keeps the document footer and the last tool reachable under a shar
     };
     const check = [box(frame).height, box(bar).top === box(tools.parentElement).top,
       box(tools).right <= box(bar).left, visible(tools.lastElementChild), visible(doc.lastElementChild)];
+    await paint();
+    paging.push(next.disabled);
+    frame.closest('.w-col').style.width = '1000px';
+    await paint();
+    const wide = !prev.getClientRects().length && !next.getClientRects().length &&
+      tools.scrollWidth === tools.clientWidth;
     pane.dispose();
-    return check;
+    return {check, paging, wide};
   })()`);
-  assert.deepEqual(result, [460,true,true,true,true]);
+  assert.deepEqual(result.check, [460,true,true,true,true]);
+  assert.ok(result.paging.every(Boolean), JSON.stringify(result.paging));
+  assert.ok(result.wide);
 });
 
 test('a stacked split fits its parent and honors pane minima and key sizes when resized', async t => {
