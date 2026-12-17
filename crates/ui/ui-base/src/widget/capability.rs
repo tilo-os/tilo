@@ -63,6 +63,10 @@ pub trait ReadingSurface: Widget {
     /// The page bounds and paper while the reader allows distraction-free reading.
     fn reading_surface(&self) -> Option<(vello::kurbo::Rect, vello::peniko::Color)>;
 
+    /// The shell extends the paper into the margins. They accept wheel
+    /// movement without extending the hit targets for text or taps.
+    fn set_reading_paper(&self, _paper: vello::kurbo::Rect) {}
+
     /// A completed tap asks the shell to toggle the controls. The surface owns
     /// gesture recognition so a drag across the centre cannot toggle them.
     fn take_reading_toggle(&self) -> bool {

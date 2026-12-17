@@ -67,7 +67,14 @@ impl Reading {
         }
         if let MouseScrollDelta::LineDelta(_, y) = delta {
             self.cancel_gesture();
-            return !self.sample && *y != 0.0 && self.advance(-f64::from(*y));
+            if self.sample || *y == 0.0 {
+                return false;
+            }
+            // Line deltas are signed fractions of a detent. A single
+            // physical click may span many reports or share one with
+            // another click. Count travel, independent of frame timing.
+            let pages = self.notches.take(-*y);
+            return pages == 0 || self.turn_pages(pages);
         }
         let MouseScrollDelta::PixelDelta(position) = delta else {
             return false;

@@ -204,6 +204,7 @@ pub struct Reading {
     immersive: bool,
     animate_turns: bool,
     gesture: Gesture,
+    notches: tilo_ui_base::widget::WheelNotches,
     column: Option<Box<scroll::Column>>,
     boundary: Event,
     crossing: Option<Crossing>,
@@ -235,6 +236,7 @@ pub struct Reading {
     anchor: Option<(usize, usize)>,
     reflow: bool,
     pressed: Option<Press>,
+    paper_bounds: std::cell::Cell<Rect>,
     toggle_controls: std::cell::Cell<bool>,
     /// The passage selected now, a band for each block it crosses.
     drawn: Vec<Band>,
@@ -609,7 +611,7 @@ impl Reading {
         // Resolve the last-page sentinel before applying backward turns.
         // Publish only the final position, never a transient landing page.
         let landing = self.page.min(self.bound());
-        let page = landing.saturating_add_signed(steps).min(self.bound());
+        let (page, remaining) = self.page_destination(landing, steps);
         if self.page != page {
             self.page = page;
             self.anchor = None;
@@ -635,7 +637,6 @@ impl Reading {
         }
         // A short chapter can use up fewer turns than were requested.
         // Crossing its edge uses one more. Report the visible passage first.
-        let remaining = steps - (page.cast_signed() - landing.cast_signed());
         if remaining != 0 {
             self.request_section(remaining > 0, remaining - remaining.signum());
         }
@@ -838,20 +839,6 @@ impl Reading {
 
     fn advance(&mut self, distance: f64) -> bool {
         let forward = distance > 0.0;
-        if let Some(crossing) = &mut self.crossing {
-            // With a known chapter count we already checked this destination.
-            // A slow layout must not turn a second notch into a duplicate request.
-            // An unbounded host can decline the request at either end.
-            if self.section_count.is_some()
-                || self.section == Some(crossing.destination)
-                || tilo_ui_base::motion::frame_now().saturating_duration_since(crossing.requested)
-                    < tilo_ui_base::widget::WHEEL_GESTURE_GAP
-            {
-                crossing.steps = crossing.steps.saturating_add(if forward { 1 } else { -1 });
-                return true;
-            }
-            self.crossing = None;
-        }
         if self.mode == ReadingMode::Continuous {
             let extent = self
                 .laid
@@ -867,15 +854,39 @@ impl Reading {
                 self.scroll_to(self.place + distance / extent);
                 return true;
             }
-        } else if (forward && self.page < self.bound()) || (!forward && self.page > 0) {
-            self.turn_to(if forward {
-                self.page + 1
-            } else {
-                self.page - 1
-            });
-            return true;
+            return self.request_section(forward, 0);
         }
-        self.request_section(forward, 0)
+        self.turn_pages(if forward { 1 } else { -1 })
+    }
+
+    fn page_destination(&self, from: usize, steps: isize) -> (usize, isize) {
+        let target = from.saturating_add_signed(steps).min(self.bound());
+        (target, steps - (target.cast_signed() - from.cast_signed()))
+    }
+
+    fn turn_pages(&mut self, steps: isize) -> bool {
+        if let Some(crossing) = &mut self.crossing {
+            // With a known chapter count we already checked this destination.
+            // A slow layout must not turn a second notch into a duplicate request.
+            // An unbounded host can decline the request at either end.
+            if self.section_count.is_some()
+                || self.section == Some(crossing.destination)
+                || tilo_ui_base::motion::frame_now().saturating_duration_since(crossing.requested)
+                    < tilo_ui_base::widget::WHEEL_GESTURE_GAP
+            {
+                crossing.steps = crossing.steps.saturating_add(steps);
+                return true;
+            }
+            self.crossing = None;
+        }
+        let from = self.page.min(self.bound());
+        let (target, remaining) = self.page_destination(from, steps);
+        if target != from {
+            self.turn_to(target);
+        }
+        let crossed =
+            remaining != 0 && self.request_section(remaining > 0, remaining - remaining.signum());
+        crossed || target != from
     }
 
     fn request_section(&mut self, forward: bool, steps: isize) -> bool {
@@ -1471,6 +1482,7 @@ impl Described for Reading {
             immersive: false,
             animate_turns: true,
             gesture: Gesture::Idle,
+            notches: Default::default(),
             column: None,
             boundary: Event::None,
             crossing: None,
@@ -1495,6 +1507,7 @@ impl Described for Reading {
             anchor: None,
             reflow: false,
             pressed: None,
+            paper_bounds: std::cell::Cell::new(Rect::ZERO),
             toggle_controls: std::cell::Cell::new(false),
             drawn: Vec::new(),
             turn: None,
@@ -1682,6 +1695,7 @@ impl Described for Reading {
         let mode = mode.as_deref().map_or(self.mode, ReadingMode::from_name);
         let mode_changed = self.mode != mode;
         if mode_changed {
+            self.notches = Default::default();
             self.cancel_gesture();
             self.turn = None;
             self.reported = None;
@@ -1872,6 +1886,10 @@ impl Described for Reading {
 impl tilo_ui_base::widget::capability::ReadingSurface for Reading {
     fn reading_surface(&self) -> Option<(Rect, Color)> {
         self.immersive.then_some((self.rect, self.paper?))
+    }
+
+    fn set_reading_paper(&self, paper: Rect) {
+        self.paper_bounds.set(paper);
     }
 
     fn take_reading_toggle(&self) -> bool {
@@ -2102,12 +2120,15 @@ impl Widget for Reading {
             }
             WindowEvent::Focused(false) => {
                 self.crossing = None;
+                self.notches = Default::default();
                 self.stop_column();
                 self.cancel_gesture();
                 self.cancel_press();
             }
             WindowEvent::MouseWheel { delta, phase, .. }
-                if self.rect.contains(self.cursor) || !matches!(self.gesture, Gesture::Idle) =>
+                if self.rect.contains(self.cursor)
+                    || (self.immersive && self.paper_bounds.get().contains(self.cursor))
+                    || !matches!(self.gesture, Gesture::Idle) =>
             {
                 self.cancel_press();
                 *ctx.handled = self.wheel(delta, *phase, ctx.scale_factor);
@@ -2450,6 +2471,26 @@ mod tests {
                 assert_eq!(events[0].value, Some(Value::Int(i64::from(-y))));
             }
         }
+    }
+
+    #[test]
+    fn one_wheel_click_is_one_page_even_when_split_across_reports() {
+        use tilo_ui_base::synthetic_input::{cursor_moved, mouse_wheel};
+        let (mut book, _) = reader(&long_text(), None);
+        lay_out(&mut book, 480.0, 320.0).unwrap();
+        dispatch(&mut book, &cursor_moved(40.0, 40.0));
+        for _ in 0..8 {
+            dispatch(&mut book, &mouse_wheel(0.0, -0.125));
+        }
+        assert_eq!(book.page, 1);
+        // Slight recoil, then two fast clicks in a single report.
+        dispatch(&mut book, &mouse_wheel(0.0, 0.125));
+        dispatch(&mut book, &mouse_wheel(0.0, -2.0));
+        assert_eq!(book.page, 3);
+        for _ in 0..3 {
+            dispatch(&mut book, &mouse_wheel(0.0, 1.0));
+        }
+        assert_eq!(book.page, 0);
     }
 
     #[test]

@@ -35,15 +35,21 @@ impl Default for ReadingControls {
     }
 }
 
-fn surface(widget: &dyn Widget) -> Option<(Rect, Color, bool)> {
+fn surface(widget: &dyn Widget, column: Rect, hidden: bool) -> Option<(Rect, Color, bool)> {
     if let Some(reader) = capability::<dyn ReadingSurface>(widget) {
         let (page, paper) = reader.reading_surface()?;
+        let paper_bounds = if hidden {
+            column
+        } else {
+            Rect::new(column.x0, page.y0, column.x1, page.y1).intersect(column)
+        };
+        reader.set_reading_paper(paper_bounds);
         return Some((page, paper, reader.take_reading_toggle()));
     }
     let mut found = None;
     widget.for_each_child(&mut |child| {
         if found.is_none() {
-            found = surface(child);
+            found = surface(child, column, hidden);
         }
     });
     found
@@ -56,8 +62,9 @@ impl NavShell {
             && self.geometry.open_drawer().is_none()
             && self.modal_capture().is_none()
             && self.notice.get().is_none();
+        let column = self.geometry.column(Column::Content).intersect(self.rect);
         let Some((page, paper, toggle)) = reading
-            .then(|| surface(self.content.as_ref()))
+            .then(|| surface(self.content.as_ref(), column, self.reading.hidden.is_open()))
             .flatten()
             .filter(|(page, _, _)| page.area() > 0.0 && self.rect.contains(page.center()))
         else {
@@ -73,7 +80,6 @@ impl NavShell {
         }
         // Never reflow a passage under the reader. Fill only the margins
         // and controls around it, leaving a docked contents list intact.
-        let column = self.geometry.column(Column::Content).intersect(self.rect);
         let mut path = vello::kurbo::BezPath::new();
         use vello::kurbo::Shape as _;
         path.extend(column.path_elements(0.1));
@@ -142,7 +148,13 @@ impl NavShell {
                 let p = Point::new(position.x / scale, position.y / scale);
                 // Touch emulation moves the pointer out of the window after a
                 // tap. Only an actual control area can keep the bars visible.
-                let over = self.rect.contains(p) && !page.contains(p);
+                // A layout pass can replay a stationary pointer. Only a
+                // real move into a toolbar should reveal it. The blank
+                // margins beside a centred page belong to the book.
+                if p == self.last_cursor {
+                    return false;
+                }
+                let over = self.rect.contains(p) && (p.y < page.y0 || p.y >= page.y1);
                 if over || self.reading.hovering {
                     self.reading.hovering = over;
                     self.reading_controls(false, now);
@@ -235,6 +247,12 @@ mod tests {
         }
         shell.reading_input(&named_key(NamedKey::Space), 1.0, ModifiersState::SHIFT);
         assert!(shell.reading.hidden.is_open());
+        shell.last_cursor = Point::new(180.0, 30.0);
+        shell.reading_input(&cursor_moved(180.0, 30.0), 1.0, ModifiersState::empty());
+        assert!(
+            shell.reading.hidden.is_open(),
+            "a pointer replay leaves the bars hidden"
+        );
         shell.last_cursor = Point::new(180.0, 190.0);
         // The reader takes the press even when controls are hidden. It can
         // still turn into a selection until the person lifts their finger.

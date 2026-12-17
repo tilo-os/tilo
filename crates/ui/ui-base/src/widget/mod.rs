@@ -17,7 +17,8 @@ pub mod undo_access;
 pub mod undo_points;
 pub mod wheel;
 pub use {
-    wheel::PhaselessWheel, wheel::WHEEL_GESTURE_GAP, wheel::line_of_wheel, wheel::sideways_travel,
+    wheel::PhaselessWheel, wheel::WHEEL_GESTURE_GAP, wheel::WheelNotches, wheel::line_of_wheel,
+    wheel::sideways_travel,
 };
 pub mod action_emitter;
 pub mod disclosing;

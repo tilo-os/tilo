@@ -29,6 +29,42 @@ pub fn line_of_wheel() -> f64 {
     f64::from(crate::tokens::Metrics::BASE.wheel_line)
 }
 
+/// Signed wheel travel for controls that step by whole detents. Retain
+/// the fraction between events, including when the wheel changes direction.
+#[derive(Debug, Default)]
+pub struct WheelNotches {
+    remainder: isize,
+}
+
+impl WheelNotches {
+    /// Recover the wheel's 120 units per detent before adding reports so
+    /// rounding of fractional line deltas cannot lose a step.
+    #[must_use]
+    pub fn take(&mut self, lines: f32) -> isize {
+        const DETENT: isize = 120;
+        #[allow(
+            clippy::cast_possible_truncation,
+            reason = "rounded wheel units fit a signed pointer-sized integer"
+        )]
+        let units = (lines * 120.0).round() as isize;
+        if units % DETENT == 0 {
+            return units / DETENT;
+        }
+        let total = self.remainder.saturating_add(units);
+        let whole = total / DETENT;
+        self.remainder = total % DETENT;
+        // Follow the nearest detent. At the midpoint keep the current
+        // page until the wheel settles on one side or the other.
+        if self.remainder.abs() > DETENT / 2 {
+            let step = self.remainder.signum();
+            self.remainder -= step * DETENT;
+            whole + step
+        } else {
+            whole
+        }
+    }
+}
+
 pub const WHEEL_GESTURE_GAP: crate::time::Duration = crate::time::Duration::from_millis(200);
 
 /// Touch phases for a wheel whose platform reports none: a browser's wheel
