@@ -395,7 +395,7 @@ fn pinned_icons_stay_centred_when_resized_from_either_end() {
         shell.harness.hover_at(4., 4.);
         shell.exchange();
         if cancel {
-            assert_eq!(centred_width(&shell), before);
+            assert!((centred_width(&shell) - before).abs() < f64::EPSILON);
         } else {
             assert!(
                 centred_width(&shell) > before + 10.,
@@ -736,7 +736,7 @@ fn hovering_a_fixed_taskbar_lifts_only_the_artwork() {
                 (node.name.as_deref() == Some("Files") && rect.y0 > 700.).then_some(rect)
             })
             .expect("the Files shortcut");
-        let middle = usize_of_f64((files.x0 + files.x1) / 2.);
+        let middle = usize_of_f64(f64::midpoint(files.x0, files.x1));
         let top = |pixels: &[u8]| {
             (usize_of_f64(files.y0)..usize_of_f64(files.y1))
                 .find(|y| {
@@ -746,9 +746,10 @@ fn hovering_a_fixed_taskbar_lifts_only_the_artwork() {
                 .expect("the blue folder")
         };
         let before = top(&shell.harness.render_rgba());
-        shell
-            .harness
-            .hover_at((files.x0 + files.x1) / 2., (files.y0 + files.y1) / 2.);
+        shell.harness.hover_at(
+            f64::midpoint(files.x0, files.x1),
+            f64::midpoint(files.y0, files.y1),
+        );
         settle(&mut shell);
         assert_eq!(dock(&shell), targets, "{name}");
         let after = top(&shell.harness.render_rgba());
