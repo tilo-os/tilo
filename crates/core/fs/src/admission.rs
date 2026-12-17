@@ -282,6 +282,38 @@ impl FileAdmission {
     }
 }
 
+/// The policy of the workspace a mount serves, as the device daemon last told the mount it:
+/// what a mount the daemon does not serve in its own process decides apps by.
+#[derive(Debug, Default)]
+pub struct ToldPolicy {
+    held: Mutex<Option<(String, WorkspacePolicy)>>,
+}
+
+impl ToldPolicy {
+    /// Hold what the daemon told: the workspace's id and its policy (JSON), replacing what it
+    /// told before.
+    ///
+    /// # Errors
+    /// What was told is no workspace's policy.
+    pub fn told(&self, json: &str) -> Result<(), serde_json::Error> {
+        let told = serde_json::from_str(json)?;
+        *self.held.lock_recover() = Some(told);
+        Ok(())
+    }
+
+    /// The policy last told, when it is the one of `served`, the workspace whose folder the
+    /// mount shows (any, for a mount that shows its one tree at its root): `None` while none
+    /// was told.
+    #[must_use]
+    pub fn of(&self, served: Option<&str>) -> Option<WorkspacePolicy> {
+        self.held
+            .lock_recover()
+            .as_ref()
+            .filter(|(workspace, _)| served.is_none_or(|served| served == workspace))
+            .map(|(_, policy)| policy.clone())
+    }
+}
+
 /// What the workspace's grants to the app `invoker` acts through answer for `kind` at `node`:
 /// Allow where none of them reaches the node, so an app reads and writes what its person does
 /// until the workspace says otherwise there. A grant that refuses the app the node, or any node

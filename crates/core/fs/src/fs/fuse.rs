@@ -45,16 +45,7 @@ impl Filesystem for QuickFS {
     }
 
     fn getattr(&self, req: &Request, ino: INodeNo, fh: Option<FileHandle>, reply: ReplyAttr) {
-        only_its_account!(self, req, reply);
-        let _answering = self.activity.begin();
-        note_request("getattr");
-        let attr = match self.layout.node(ino.0) {
-            Node::Tree(ino) => self
-                .attr_for_request(ino, fh.map(|fh| fh.0))
-                .map(|attr| self.presented_to(req, attr)),
-            _ => Ok(self.device_folder_attr(req, ino.0)),
-        };
-        match attr {
+        match self.getattr_request(Asker::from(req), ino.0, fh.map(|fh| fh.0)) {
             Ok(attr) => reply.attr(&self.attr_ttl(TTL), &attr),
             Err(e) => reply.error(to_errno(e)),
         }
@@ -66,29 +57,18 @@ impl Filesystem for QuickFS {
 
     fn readdir(
         &self,
-        _req: &Request,
+        req: &Request,
         ino: INodeNo,
-        _fh: FileHandle,
+        fh: FileHandle,
         offset: u64,
         mut reply: ReplyDirectory,
     ) {
-        let _answering = self.activity.begin();
-        note_request("readdir");
-        let (entries, listed) = match self.layout.node(ino.0) {
-            Node::Tree(dir) => {
-                // Entries outside the view simply aren't in the directory; offsets
-                // below index what the app can see, so paging never has a gap.
-                if !self.ino_in_view(dir) {
-                    reply.error(to_errno(ENOENT));
-                    return;
-                }
-                let Some(entries) = self.listing_page(dir, offset) else {
-                    reply.error(to_errno(ENOTDIR));
-                    return;
-                };
-                (entries, Some(dir))
+        let (entries, listed) = match self.readdir_request(Asker::from(req), ino.0, fh.0, offset) {
+            Ok(listing) => listing,
+            Err(errno) => {
+                reply.error(to_errno(errno));
+                return;
             }
-            folder => (Arc::new(self.device_listing(folder)), None),
         };
         let skip = usize::try_from(offset).unwrap_or(usize::MAX);
         for (i, &(e_ino, kind, ref name)) in entries.iter().enumerate().skip(skip) {
@@ -105,10 +85,7 @@ impl Filesystem for QuickFS {
         }
         reply.ok();
         if let Some(dir) = listed {
-            if let Some(signal) = &self.change_signal {
-                signal.note_listed(dir);
-            }
-            self.heuristics.on_readdir(dir);
+            self.noted_listed(dir);
         }
     }
 
@@ -118,7 +95,7 @@ impl Filesystem for QuickFS {
         &self,
         req: &Request,
         ino: INodeNo,
-        _fh: FileHandle,
+        fh: FileHandle,
         offset: u64,
         mut reply: ReplyDirectoryPlus,
     ) {
@@ -131,13 +108,12 @@ impl Filesystem for QuickFS {
                 return;
             }
         };
-        if !self.ino_in_view(ino.0) {
-            reply.error(to_errno(ENOENT));
-            return;
-        }
-        let Some(entries) = self.listing_page(ino.0, offset) else {
-            reply.error(to_errno(ENOTDIR));
-            return;
+        let entries = match self.tree_listing(Asker::from(req), ino.0, fh.0, offset) {
+            Ok(entries) => entries,
+            Err(errno) => {
+                reply.error(to_errno(errno));
+                return;
+            }
         };
         let skip = usize::try_from(offset).unwrap_or(usize::MAX);
         // Each page's attributes are read in one namespace pass over the entries it answers,
@@ -183,10 +159,7 @@ impl Filesystem for QuickFS {
             }
         }
         reply.ok();
-        if let Some(signal) = &self.change_signal {
-            signal.note_listed(ino.0);
-        }
-        self.heuristics.on_readdir(ino.0);
+        self.noted_listed(ino.0);
     }
 
     fn open(&self, req: &Request, ino: INodeNo, flags: OpenFlags, reply: ReplyOpen) {
@@ -812,7 +785,7 @@ impl QuickFS {
 
     pub(crate) fn opendir_as(&self, req: Asker, reader: Reader, ino: INodeNo, reply: ReplyOpen) {
         match self.opened_dir(req, reader, ino.0) {
-            Ok(()) => reply.opened(FileHandle(0), FopenFlags::empty()),
+            Ok(handle) => reply.opened(FileHandle(handle), FopenFlags::empty()),
             Err(errno) => reply.error(to_errno(errno)),
         }
     }
@@ -1069,27 +1042,27 @@ impl QuickFS {
         flags: RenameFlags,
         reply: ReplyEmpty,
     ) {
-        only_its_account!(self, req, reply);
         #[cfg(target_os = "linux")]
-        let unsupported_flags = flags.difference(RenameFlags::RENAME_NOREPLACE);
+        let (unsupported_flags, noreplace) = (
+            flags.difference(RenameFlags::RENAME_NOREPLACE),
+            flags.contains(RenameFlags::RENAME_NOREPLACE),
+        );
         #[cfg(not(target_os = "linux"))]
-        let unsupported_flags = flags;
-        if !unsupported_flags.is_empty() {
-            reply.error(to_errno(libc::ENOTSUP));
-            return;
-        }
-        #[cfg(target_os = "linux")]
-        let no_replace = flags.contains(RenameFlags::RENAME_NOREPLACE);
-        #[cfg(not(target_os = "linux"))]
-        let no_replace = false;
-        match self.rename_request(
-            req,
-            (parent.0, name.as_bytes()),
-            (newparent.0, newname.as_bytes()),
-            no_replace,
-        ) {
+        let (unsupported_flags, noreplace) = (flags, false);
+        let renamed = if unsupported_flags.is_empty() {
+            self.rename_request(
+                req,
+                (parent.0, name.as_bytes()),
+                (newparent.0, newname.as_bytes()),
+                noreplace,
+            )
+        } else {
+            self.answers_apps(req.uid())
+                .and_then(|()| Err(libc::ENOTSUP))
+        };
+        match renamed {
             Ok(()) => reply.ok(),
-            Err(error) => reply.error(to_errno(error)),
+            Err(errno) => reply.error(to_errno(errno)),
         }
     }
 }
@@ -1127,6 +1100,9 @@ impl QuickFS {
         no_replace: bool,
     ) -> Result<(), i32> {
         let caller = caller.into();
+        if let Some(uid) = caller.uid {
+            self.answers_apps(uid)?;
+        }
         let _answering = self.activity.begin();
         let (Node::Tree(parent), Node::Tree(newparent)) =
             (self.layout.node(parent), self.layout.node(newparent))
@@ -1213,16 +1189,97 @@ impl QuickFS {
     ///
     /// # Errors
     /// The errno the request is answered with.
-    pub fn opendir_request(&self, caller: Asker, ino: u64) -> Result<(), i32> {
+    pub fn opendir_request(&self, caller: Asker, ino: u64) -> Result<u64, i32> {
         self.opened_dir(caller, self.reader_for(caller.uid()), ino)
     }
 
-    fn opened_dir(&self, caller: Asker, reader: Reader, ino: u64) -> Result<(), i32> {
+    /// What `opendir` of `ino` opens: the handle its listing is read through.
+    fn opened_dir(&self, caller: Asker, reader: Reader, ino: u64) -> Result<u64, i32> {
         self.answers_apps(caller.uid())?;
         match self.layout.node(ino) {
-            Node::Tree(ino) => self.reads(caller, reader, ino),
-            _ => self.named_if_hosted(caller),
+            Node::Tree(ino) => self.reads(caller, reader, ino).map(|()| 0),
+            _ => self.named_if_hosted(caller).map(|()| 0),
         }
+    }
+
+    /// `getattr` of `ino`, through the handle `fh` when the kernel names one: its attributes
+    /// as the asker is shown them.
+    ///
+    /// # Errors
+    /// The errno the request is answered with.
+    pub fn getattr_request(
+        &self,
+        caller: Asker,
+        ino: u64,
+        fh: Option<u64>,
+    ) -> Result<FileAttr, i32> {
+        self.answers_apps(caller.uid())?;
+        let _answering = self.activity.begin();
+        note_request("getattr");
+        match self.layout.node(ino) {
+            Node::Tree(ino) => self
+                .attr_for_request(ino, fh)
+                .map(|attr| self.presented_to(caller, attr)),
+            _ => Ok(self.device_folder_attr(caller, ino)),
+        }
+    }
+
+    /// `readdir` of the folder `ino` through the handle `fh` its `opendir` opened, from
+    /// `offset`: the entries the kernel is answered, the folder's own and its parent's included,
+    /// and the tree's folder that was listed, when one was.
+    ///
+    /// # Errors
+    /// The errno the request is answered with.
+    #[allow(
+        clippy::type_complexity,
+        reason = "the kernel's listing: each entry's inode, kind and name"
+    )]
+    pub fn readdir_request(
+        &self,
+        caller: Asker,
+        ino: u64,
+        fh: u64,
+        offset: u64,
+    ) -> Result<
+        (
+            Arc<Vec<(u64, FileType, fs_protocol::FileNameV1)>>,
+            Option<u64>,
+        ),
+        i32,
+    > {
+        let _answering = self.activity.begin();
+        note_request("readdir");
+        match self.layout.node(ino) {
+            Node::Tree(dir) => {
+                let entries = self.tree_listing(caller, dir, fh, offset)?;
+                Ok((entries, Some(dir)))
+            }
+            folder => Ok((Arc::new(self.device_listing(folder)), None)),
+        }
+    }
+
+    /// The entries of the tree's folder `dir` a listing through the handle `fh` answers from
+    /// `offset`. Entries outside the view simply aren't in the folder; offsets index what the
+    /// asker can see, so paging never has a gap.
+    fn tree_listing(
+        &self,
+        _caller: Asker,
+        dir: u64,
+        _fh: u64,
+        offset: u64,
+    ) -> Result<Arc<Vec<(u64, FileType, fs_protocol::FileNameV1)>>, i32> {
+        if !self.ino_in_view(dir) {
+            return Err(ENOENT);
+        }
+        self.listing_page(dir, offset).ok_or(ENOTDIR)
+    }
+
+    /// Note that the tree's folder `dir` was listed: what watches it and what predicts reads.
+    fn noted_listed(&self, dir: u64) {
+        if let Some(signal) = &self.change_signal {
+            signal.note_listed(dir);
+        }
+        self.heuristics.on_readdir(dir);
     }
 
     /// `open` of the file `ino` with `flags`: the handle it is open by.

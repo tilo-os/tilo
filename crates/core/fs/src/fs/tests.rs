@@ -3178,7 +3178,7 @@ mod one_account {
                 "{who} finds it"
             );
             assert_eq!(
-                fs.opendir_request(asker(pid), ROOT_INO),
+                fs.opendir_request(asker(pid), ROOT_INO).map(|_| ()),
                 Ok(()),
                 "{who} lists the folder"
             );
@@ -3197,7 +3197,7 @@ mod one_account {
             "the refused app found the person's file"
         );
         assert_eq!(
-            fs.opendir_request(refused, ROOT_INO),
+            fs.opendir_request(refused, ROOT_INO).map(|_| ()),
             Err(ENOENT),
             "the refused app listed the person's folder"
         );
@@ -3233,12 +3233,94 @@ mod one_account {
         .unwrap();
     }
 
+    /// The person's folder as the files service mounts it for the device (`run_mount`):
+    /// presented as owned by their account, each request's process named from `procs`, and the
+    /// apps the device hosts decided by the policy the device daemon tells the mount, which
+    /// holds `grants` beside the person's role as an editor.
+    fn files_service(
+        procs: &tempfile::TempDir,
+        grants: Vec<tilo_action_policy::Grant>,
+    ) -> (
+        Arc<Mutex<Namespace>>,
+        QuickFS,
+        Arc<crate::admission::ToldPolicy>,
+    ) {
+        let told = Arc::new(crate::admission::ToldPolicy::default());
+        tell(&told, grants);
+        let namespace = host();
+        let fs = QuickFS::over(
+            Arc::clone(&namespace),
+            Arc::new(Hydrator::new(Arc::new(ContentStore::memory()))),
+        )
+        .with_actor(fs_protocol::FileActor {
+            person: collab_types::Ed25519PublicKey(PERSON),
+            device: collab_types::Ed25519PublicKey([0x0B; 32]),
+        })
+        .with_writers(Arc::new(crate::writer::WriterResolver::new(
+            procs.path().to_path_buf(),
+            Vec::new(),
+        )))
+        .with_owner(Some((PERSON_ACCOUNT, PERSON_ACCOUNT)))
+        .with_hosted_apps(Some((APPS_ACCOUNT, APPS_ACCOUNT)), &told);
+        (namespace, fs, told)
+    }
+
+    /// Tell the mount the workspace's policy as the device daemon does, holding `grants`.
+    fn tell(told: &crate::admission::ToldPolicy, grants: Vec<tilo_action_policy::Grant>) {
+        let mut policy = tilo_action_policy::WorkspacePolicy::new("w", hex::encode(PERSON));
+        policy
+            .members
+            .insert(hex::encode(PERSON), tilo_action_policy::Role::Editor.into());
+        policy.grants.extend(grants);
+        told.told(&serde_json::to_string(&("w", policy)).unwrap())
+            .unwrap();
+    }
+
+    /// A grant refusing the app `app` everything at the tree's node of `ino`.
+    fn refusing_at(
+        namespace: &Arc<Mutex<Namespace>>,
+        app: &str,
+        ino: u64,
+    ) -> tilo_action_policy::Grant {
+        let node = namespace
+            .lock_recover()
+            .id_for_ino(ino)
+            .expect("a node of the tree")
+            .to_owned();
+        tilo_action_policy::Grant::new(
+            "not-this-for-the-app",
+            tilo_action_policy::Grantee::app(app),
+            tilo_action_policy::TreePath::workspace("w")
+                .joined(&fs_protocol::file_action::tree_node().item(&node)),
+            tilo_action_types::KindSet::ALL,
+            tilo_action_policy::Answer::Deny,
+            tilo_action_policy::Grantee::person(hex::encode(PERSON)),
+        )
+    }
+
+    /// A process of the apps' account, as the kernel's header names it.
+    fn hosted(pid: u32) -> Asker {
+        Asker::new(pid, APPS_ACCOUNT, APPS_ACCOUNT)
+    }
+
+    /// A file `name` the person writes in the folder `parent`.
+    fn written(fs: &QuickFS, parent: u64, name: &[u8]) -> u64 {
+        let (made, handle) = fs
+            .create_request(4710, parent, name, 0o644, libc::O_WRONLY)
+            .unwrap();
+        fs.release_request(made.ino.0, handle).unwrap();
+        made.ino.0
+    }
+
     /// An app the device hosts, with no person's session, reads and writes the person's files as
-    /// its grant lets it, as an app the person launches does; one the workspace refuses finds
-    /// nothing, and a process of the apps' account no launch names (the host itself) reaches
-    /// nothing. The kernel lets the apps' account in by the folder's group.
+    /// its grant lets it, as an app the person launches does, on the mount the files service
+    /// serves the device: one the workspace refuses finds nothing and writes nothing, the
+    /// moment the workspace refuses it, and a process of the apps' account no launch names
+    /// (the host itself) reaches nothing. The kernel lets the apps' account in by the folder's
+    /// group.
     #[tokio::test]
-    async fn an_app_the_device_hosts_reads_and_writes_as_its_grant_lets_it() {
+    async fn an_app_the_device_hosts_is_decided_by_its_grant_on_the_devices_mount() {
+        const WRITER: &str = "so.example.writer";
         const REFUSED: &str = "so.example.reader";
         let procs = processes(&[
             (4710, PERSON_ACCOUNT),
@@ -3246,13 +3328,10 @@ mod one_account {
             (4721, APPS_ACCOUNT),
             (4722, APPS_ACCOUNT),
         ]);
-        hosted_as(&procs, 4720, "so.example.writer");
+        hosted_as(&procs, 4720, WRITER);
         hosted_as(&procs, 4721, REFUSED);
-        let (_, fs) = folder_granting(&procs, vec![refusing(REFUSED)]);
-        let fs = fs.with_apps_account(Some((APPS_ACCOUNT, APPS_ACCOUNT)));
-        let (written, handle) = create(&fs, 4710, b"diary.txt").unwrap();
-        fs.release_request(written.ino.0, handle).unwrap();
-        let hosted = |pid| Asker::new(pid, APPS_ACCOUNT, APPS_ACCOUNT);
+        let (_, fs, told) = files_service(&procs, vec![refusing(REFUSED)]);
+        let diary = written(&fs, ROOT_INO, b"diary.txt");
 
         let (found, _) = fs
             .lookup_request(hosted(4720), ROOT_INO, b"diary.txt")
@@ -3262,14 +3341,16 @@ mod one_account {
             (APPS_ACCOUNT, (found.perm & 0o700) >> 3),
             "the kernel lets the apps' account in as the person's own"
         );
-        assert_eq!(fs.opendir_request(hosted(4720), ROOT_INO), Ok(()));
+        assert!(fs.opendir_request(hosted(4720), ROOT_INO).is_ok());
+        let opened = fs.open_request(hosted(4720), diary, libc::O_RDWR);
         assert!(
-            fs.open_request(hosted(4720), written.ino.0, libc::O_RDWR)
-                .is_ok(),
+            opened.is_ok(),
             "the hosted app opens the person's file to write"
         );
+        fs.release_request(diary, opened.unwrap()).unwrap();
         assert!(
-            create(&fs, 4720, b"made.txt").is_ok(),
+            fs.create_request(hosted(4720), ROOT_INO, b"made.txt", 0o644, libc::O_WRONLY)
+                .is_ok(),
             "the hosted app writes as its person does"
         );
 
@@ -3279,7 +3360,30 @@ mod one_account {
             Err(ENOENT),
             "the hosted app the workspace refuses found the person's file"
         );
-        assert!(create(&fs, 4721, b"planted.txt").is_err());
+        for flags in [libc::O_RDONLY, libc::O_RDWR] {
+            assert!(
+                fs.open_request(hosted(4721), diary, flags).is_err(),
+                "the refused hosted app opened the person's file with {flags:#o}"
+            );
+        }
+        assert!(
+            fs.create_request(
+                hosted(4721),
+                ROOT_INO,
+                b"planted.txt",
+                0o644,
+                libc::O_WRONLY
+            )
+            .is_err(),
+            "the refused hosted app made a file in the person's folder"
+        );
+
+        tell(&told, vec![refusing(REFUSED), refusing(WRITER)]);
+        assert!(
+            fs.open_request(hosted(4720), diary, libc::O_RDONLY)
+                .is_err(),
+            "the hosted app kept the person's file after the workspace took it back"
+        );
 
         assert_eq!(
             fs.lookup_request(hosted(4722), ROOT_INO, b"diary.txt")
@@ -3287,7 +3391,16 @@ mod one_account {
             Err(libc::EACCES),
             "a process of the apps' account no launch names found the person's file"
         );
-        assert!(create(&fs, 4722, b"planted.txt").is_err());
+        assert!(
+            fs.create_request(
+                hosted(4722),
+                ROOT_INO,
+                b"planted.txt",
+                0o644,
+                libc::O_WRONLY
+            )
+            .is_err()
+        );
         assert_eq!(
             fs.lookup_request(
                 Asker::new(4710, OTHER_ACCOUNT, OTHER_ACCOUNT),
@@ -3298,5 +3411,136 @@ mod one_account {
             Err(libc::EACCES),
             "another account is still refused"
         );
+    }
+
+    /// An app refused a folder writes nothing into it: not a new file or folder there, and
+    /// not a file of its own moved over one of the folder's, though it was let into the
+    /// folder that holds it.
+    #[tokio::test]
+    async fn an_app_refused_a_folder_puts_nothing_into_it() {
+        const APP: &str = "so.example.writer";
+        let procs = processes(&[(4710, PERSON_ACCOUNT), (4720, APPS_ACCOUNT)]);
+        hosted_as(&procs, 4720, APP);
+        let (namespace, fs, told) = files_service(&procs, Vec::new());
+        let docs = fs
+            .mkdir_request(4710, ROOT_INO, b"Docs", 0o755)
+            .unwrap()
+            .ino
+            .0;
+        let secret = fs
+            .mkdir_request(4710, docs, b"Secret", 0o755)
+            .unwrap()
+            .ino
+            .0;
+        let important = written(&fs, secret, b"important");
+        written(&fs, docs, b"mine");
+        tell(&told, vec![refusing_at(&namespace, APP, secret)]);
+
+        assert!(
+            fs.create_request(hosted(4720), secret, b"planted", 0o644, libc::O_WRONLY)
+                .is_err(),
+            "the app made a file in the folder it is refused"
+        );
+        assert!(
+            fs.mkdir_request(hosted(4720), secret, b"planted", 0o755)
+                .is_err(),
+            "the app made a folder in the folder it is refused"
+        );
+        assert!(
+            fs.rename_request(hosted(4720), (docs, b"mine"), (secret, b"important"), false)
+                .is_err(),
+            "the app moved its file over one of the folder it is refused"
+        );
+        let mut tree = namespace.lock_recover();
+        assert_eq!(
+            tree.lookup(secret, b"important").map(|attr| attr.ino.0),
+            Some(important),
+            "the refused folder's file is not the one it was"
+        );
+        assert!(tree.lookup(secret, b"planted").is_none());
+        assert!(tree.lookup(docs, b"mine").is_some());
+    }
+
+    /// What an app is refused is not listed to it, its size and times included, and nothing of
+    /// it is described to a process of the apps' account no launch names.
+    #[tokio::test]
+    async fn an_app_is_shown_nothing_of_what_it_is_refused() {
+        const APP: &str = "so.example.reader";
+        let procs = processes(&[
+            (4710, PERSON_ACCOUNT),
+            (4720, APPS_ACCOUNT),
+            (4722, APPS_ACCOUNT),
+        ]);
+        hosted_as(&procs, 4720, APP);
+        let (namespace, fs, told) = files_service(&procs, Vec::new());
+        let docs = fs
+            .mkdir_request(4710, ROOT_INO, b"Docs", 0o755)
+            .unwrap()
+            .ino
+            .0;
+        let secret = written(&fs, docs, b"Secret.pdf");
+        let open = written(&fs, docs, b"open.txt");
+        tell(&told, vec![refusing_at(&namespace, APP, secret)]);
+
+        let handle = fs.opendir_request(hosted(4720), docs).unwrap();
+        let (listed, _) = fs.readdir_request(hosted(4720), docs, handle, 0).unwrap();
+        let names: Vec<String> = listed
+            .iter()
+            .map(|(_, _, name)| String::from_utf8_lossy(name.as_bytes()).into_owned())
+            .collect();
+        assert!(names.iter().any(|name| name == "open.txt"), "{names:?}");
+        assert!(
+            !names.iter().any(|name| name == "Secret.pdf"),
+            "the app was listed the file it is refused: {names:?}"
+        );
+        assert!(
+            fs.getattr_request(hosted(4720), secret, None).is_err(),
+            "the app was told about the file it is refused"
+        );
+        assert!(fs.getattr_request(hosted(4720), open, None).is_ok());
+        assert_eq!(
+            fs.getattr_request(hosted(4722), open, None).map(|_| ()),
+            Err(libc::EACCES),
+            "a process of the apps' account no launch names was told about the person's file"
+        );
+    }
+
+    /// A process asking as an app is named as the app only while it is the process that
+    /// asked: one of another account in the app's scope, or one that started after the
+    /// request was asked (a process id given out again), is no app's.
+    #[tokio::test]
+    async fn a_process_id_given_out_again_names_no_app() {
+        const APP: &str = "so.example.writer";
+        let procs = processes(&[
+            (4710, PERSON_ACCOUNT),
+            (4730, APPS_ACCOUNT),
+            (4740, PERSON_ACCOUNT),
+        ]);
+        hosted_as(&procs, 4730, APP);
+        hosted_as(&procs, 4740, APP);
+        std::fs::write(
+            procs.path().join("4730").join("stat"),
+            format!(
+                "4730 (cat) S 1 4730 4730 0 -1 4194304 0 0 0 0 0 0 0 0 20 0 1 0 {} 0 0",
+                u64::MAX / 2
+            ),
+        )
+        .unwrap();
+        let (_, fs, _) = files_service(&procs, Vec::new());
+        written(&fs, ROOT_INO, b"diary.txt");
+
+        for pid in [4730, 4740] {
+            assert_eq!(
+                fs.lookup_request(hosted(pid), ROOT_INO, b"diary.txt")
+                    .map(|_| ()),
+                Err(libc::EACCES),
+                "process {pid}, not the one that asked, was named as the app"
+            );
+            assert!(
+                fs.create_request(hosted(pid), ROOT_INO, b"planted.txt", 0o644, libc::O_WRONLY)
+                    .is_err(),
+                "process {pid}, not the one that asked, wrote as the app"
+            );
+        }
     }
 }

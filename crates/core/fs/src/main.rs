@@ -820,6 +820,7 @@ async fn serve(
             written: service
                 .as_ref()
                 .map(tilo_fs::tree_sync::remote::Service::written),
+            apps_policy: Arc::default(),
         },
     )
     .await?;

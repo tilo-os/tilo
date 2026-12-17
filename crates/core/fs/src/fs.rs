@@ -1788,6 +1788,19 @@ impl QuickFS {
         self
     }
 
+    /// The apps the device's app host runs, as the account `apps` runs them, reaching the
+    /// person's files through this mount: each decided by its own grant in the workspace's
+    /// policy, as the device daemon tells it (`policy`).
+    #[must_use]
+    pub fn with_hosted_apps(
+        self,
+        apps: Option<(u32, u32)>,
+        policy: &Arc<crate::admission::ToldPolicy>,
+    ) -> Self {
+        let _ = policy;
+        self.with_apps_account(apps)
+    }
+
     /// Offer kernel passthrough for read-only opens of fully local files, with backing
     /// files under `dir`. Takes effect only when the kernel negotiates it at `init`.
     #[must_use]

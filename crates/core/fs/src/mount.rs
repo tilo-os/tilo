@@ -58,6 +58,9 @@ pub(super) struct MountServices {
     /// Told each version written through the mount: the session, which pushes it to the device
     /// serving the workspace.
     pub(super) written: Option<Arc<tilo_fs::WrittenContent>>,
+    /// The policy of the workspace the mount serves, as the device daemon tells it: what the
+    /// apps the device hosts are decided by.
+    pub(super) apps_policy: Arc<tilo_fs::admission::ToldPolicy>,
 }
 
 #[allow(
@@ -88,6 +91,7 @@ pub(super) async fn run_mount(
         eviction_queue,
         actor,
         written,
+        apps_policy,
     } = services;
     let content = Arc::clone(&hydrator.store);
     // Before anything is served: from here on a stop signal ends the mount through the final save
@@ -356,10 +360,10 @@ pub(super) async fn run_mount(
         // A mount point that cannot be read names root: the mount then answers nobody.
         None => Some(mount_point_owner(&mount_point).unwrap_or((0, 0))),
     };
-    let fs = fs.with_owner(owner).with_apps_account(account_named(
-        APPS_ACCOUNT,
-        std::path::Path::new("/etc/passwd"),
-    ));
+    let fs = fs.with_owner(owner).with_hosted_apps(
+        account_named(APPS_ACCOUNT, std::path::Path::new("/etc/passwd")),
+        &apps_policy,
+    );
     // Only the account the files are presented as owned by asks anything of the mount.
     if fs.account().is_none() {
         eprintln!(
