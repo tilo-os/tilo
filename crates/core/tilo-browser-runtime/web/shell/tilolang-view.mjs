@@ -238,8 +238,14 @@ function morphNode(existing, next, activeEl, preserveInputValue) {
   );
   const previousFormat = existing.dataset?.richFormat;
   const nextNames = new Set(next.getAttributeNames());
+  // The reader owns a native disclosure across streaming patches. When
+  // the app supplies or releases control, apply its new state instead.
+  const keepOpen = existing.tagName === 'DETAILS' && (
+    existing.classList.contains('w-overflow-menu') ||
+    (existing.matches('.w-disclosure:not([data-expanded])') && !next.hasAttribute('data-expanded'))
+  );
   for (const attr of existing.getAttributeNames()) {
-    if (attr === 'open' && existing.matches('details.w-overflow-menu')) continue;
+    if (attr === 'open' && keepOpen) continue;
     if (attr === 'popover' && existing.matches('.w-msg > .w-hover-toolbar')) continue;
     if (attr === 'data-sidebar-collapsed' || attr === 'data-drawer-open' || attr === 'data-restoring') continue;
     if (attr === 'contenteditable' && existing.dataset?.a === 'edit') continue;
@@ -2652,7 +2658,12 @@ export function mountTilolangApp({
         key: evEl.dataset.k,
         event: evEl.dataset.ev,
       };
-      if (evEl.matches('.w-drawing[data-ev="press"]')) {
+      if (evEl.matches('summary.w-disclosure-header[data-ev="toggle"]')) {
+        const details = evEl.parentElement;
+        cmd.value = !details.open;
+        // A controlled row gets its contents from the app response.
+        if (details.hasAttribute('data-expanded')) ev.preventDefault();
+      } else if (evEl.matches('.w-drawing[data-ev="press"]')) {
         const shape = ev.target.closest('[data-idx]');
         if (!shape) return;
         cmd.value = Number(shape.dataset.idx);

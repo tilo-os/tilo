@@ -967,6 +967,10 @@ d-kd5tp6dr = Zeilenlauf
 d-zprw5jt4 = Konto
     .w-in = in { $written_in }
 
+d-46c4dzpl = Durchlauf steuern
+    .w-stop = Anhalten
+    .w-try-again = Erneut versuchen
+
 d-lzqy37mf = Zugschritte
 
 d-wysicvmq = Zugschritt
@@ -977,6 +981,8 @@ d-klarcdoz = Schritt-Freigabe
     .w-always = Immer
     .w-deny = Verweigern
     .w-waiting-for-approval-details = Warte auf Freigabedetails…
+
+d-yppv76x4 = Ausstehender Status
 
 d-nvzanb5n = Fremde Id
     .doc = Ihre Id dort, wenn eine Brücke sie trägt: der Kanal, die Kategorie oder die Unterhaltung dort.

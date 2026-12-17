@@ -1888,3 +1888,48 @@ test('Assistant keeps message actions clear of both authors when a mouse pane na
   })()`);
   assert.deepEqual(result, {mouse:true, clear:true, compact:true});
 });
+
+test('activity details follow the reader, trailing actions and explicit app toggles independently', async t => {
+  const css = readFileSync(new URL('../../../../ui/ui-base/src/web_components.css', import.meta.url), 'utf8');
+  const body = `<details class="w-disclosure dense" data-k="activity">
+    <summary class="w-disclosure-header">Two steps<span class="w-disclosure-trail" data-stop-prop="true">
+      <button data-ev="press" data-k="undo">Undo</button></span></summary>
+    <div class="w-disclosure-body">Reading tasks</div></details>
+    <details class="w-disclosure" data-k="panel" data-expanded>
+      <summary class="w-disclosure-header" data-ev="toggle" data-k="panel">Directions</summary>
+    </details>`;
+  const tab = await fixture(t, `
+    export default function init() {}
+    const body = ${JSON.stringify(body)};
+    export function web_open_app(){return JSON.stringify({ok:true,handle:1,body})}
+    export function web_set_reading(handle,key,body){return JSON.stringify({ok:true,body})}
+    export function web_act(handle,raw){
+      const cmd=JSON.parse(raw);
+      window.calls.push([cmd.key, cmd.event, cmd.value ?? null]);
+      return JSON.stringify({ok:true,body:cmd.value ? body.replace('data-expanded','data-expanded open') : body});
+    }
+    export function web_close_app(){}
+  `);
+  const result = await tab.evaluate(`(async()=>{
+    const {mountTilolangApp}=await import('/shell/tilolang-view.mjs');
+    document.head.appendChild(document.createElement('style')).textContent = ${JSON.stringify(css)};
+    let app;
+    window.calls=[];
+    await new Promise(onReady=>app=mountTilolangApp({container:document.body,appDir:'apps/tl/assistant',
+      appId:'so.tilo.assistant',client:{onChanges(){return ()=>{};}},onReady}));
+    const [activity, panel]=app.surface.querySelectorAll('details');
+    activity.querySelector('summary').click();
+    app.setReading('thread', ${JSON.stringify(body.replace('Reading tasks','Read three tasks'))});
+    const updated=activity.open && activity.textContent.includes('Read three tasks');
+    activity.querySelector('button').click();
+    const stillOpen=activity.open;
+    panel.querySelector('summary').click();
+    const expanded=panel.open;
+    panel.querySelector('summary').click();
+    const collapsed=!panel.open;
+    app.setReading('thread', ${JSON.stringify(body.replace('data-k="activity"','data-k="activity" data-expanded'))});
+    return {updated,stillOpen,expanded,collapsed,reset:!activity.open,calls:window.calls};
+  })()`);
+  assert.deepEqual(result, {updated:true,stillOpen:true,expanded:true,collapsed:true,reset:true,
+    calls:[['undo','press',null],['panel','toggle',true],['panel','toggle',false]]});
+});

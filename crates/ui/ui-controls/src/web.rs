@@ -34,6 +34,13 @@ fn tone_class(tone: Tone) -> &'static str {
     }
 }
 
+// Fill belongs to the parent layout, outside the typed control props.
+fn fill_weight(ctx: &WebRenderCtx<'_>) -> Option<f64> {
+    ctx.raw_prop_text("fill")
+        .and_then(|value| value.parse::<f64>().ok())
+        .filter(|weight| weight.is_finite() && *weight > 0.0)
+}
+
 fn button_role_class(role: Option<ButtonRole>, icon_only: bool) -> &'static str {
     match role {
         Some(ButtonRole::Primary) => "primary",
@@ -125,11 +132,7 @@ impl WebRender for Button {
             "<button type=\"button\" class=\"w-btn {role}{size}{toggled}{icon_only_cls}{light}\"{disabled_attr}"
         );
         ctx.write_key_attr(out);
-        if let Some(weight) = ctx
-            .raw_prop_text("fill")
-            .and_then(|value| value.parse::<f64>().ok())
-            .filter(|weight| weight.is_finite() && *weight > 0.0)
-        {
+        if let Some(weight) = fill_weight(ctx) {
             let _ = write!(out, " style=\"--button-fill:{weight}\" data-fill");
         }
         if enabled {
@@ -253,6 +256,10 @@ impl WebRender for Text {
             cls.push_str(" truncate");
         }
         let mut style = String::new();
+        if let Some(weight) = fill_weight(ctx) {
+            cls.push_str(" fill");
+            let _ = write!(style, "--text-fill:{weight};");
+        }
         match props.align {
             ParagraphAlign::Center => style.push_str("text-align:center;"),
             ParagraphAlign::End => style.push_str("text-align:end;"),

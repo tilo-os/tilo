@@ -193,7 +193,11 @@ impl WebRender for DisclosureRow {
     fn render_web(props: DisclosureRowProps, ctx: &mut WebRenderCtx<'_>, out: &mut String) {
         let open = props.expanded.unwrap_or(false);
         let dense = if props.dense { " dense" } else { "" };
-        let open_attr = if open { " open" } else { "" };
+        let open_attr = match props.expanded {
+            Some(true) => " data-expanded open",
+            Some(false) => " data-expanded",
+            None => "",
+        };
         let _ = write!(out, "<details class=\"w-disclosure{dense}\"{open_attr}");
         ctx.write_key_attr(out);
         out.push('>');
@@ -237,9 +241,7 @@ impl WebRender for DisclosureRow {
             let _ = write!(out, "<span class=\"w-row-meta\">{}</span>", escape(side));
         }
         if ctx.has_part("trailing") {
-            out.push_str(
-                "<span class=\"w-disclosure-trail\" data-stop-prop=\"true\" onclick=\"event.stopPropagation()\">",
-            );
+            out.push_str("<span class=\"w-disclosure-trail\" data-stop-prop=\"true\">");
             ctx.render_part("trailing", out);
             out.push_str("</span>");
         }

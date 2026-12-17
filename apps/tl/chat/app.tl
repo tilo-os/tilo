@@ -4360,11 +4360,7 @@ view turn_steps(m: Message) {
                 expanded: if active or t.state == "failed" { .some(true) } else { .none },
             ) {
                 trailing: {
-                    if active {
-                        button(host.cancel(t.record), icon_only: true)
-                    } else if t.state == "ended" or t.state == "failed" or t.state == "cancelled" {
-                        button(host.retry(t.record), icon_only: true)
-                    }
+                    turn_control(t)
                 }
                 for c in t.calls {
                     if let s = invoked(c) {
@@ -4375,6 +4371,19 @@ view turn_steps(m: Message) {
                     ui.Text(t.failure, role: .caption)
                 }
             }
+        }
+    }
+}
+
+/// Actions on a turn need visible names even when the host supplies no icon.
+view turn_control(t: host.Invoked) {
+    if t.state == "running" or t.state == "waiting" {
+        ui.Button("Stop", icon: .square, size: .small, role: .plain) {
+            on press: host.cancel(t.record)
+        }
+    } else if t.state == "ended" or t.state == "failed" or t.state == "cancelled" {
+        ui.Button("Try again", icon: .refresh, size: .small, role: .plain) {
+            on press: host.retry(t.record)
         }
     }
 }
@@ -4456,7 +4465,15 @@ view step_approval(call_id: Text, s: host.Invoked) {
             }
         }
     } else {
-        ui.Spinner(label: "Waiting for approval details…", beside: .caption)
+        pending_status("Waiting for approval details…")
+    }
+}
+
+/// Keep the status visible alongside its indicator while a reply is pending.
+view pending_status(status: Text) {
+    row(gap: .tight, align: .center) {
+        ui.Spinner(label: status, beside: .caption)
+        ui.Text(status, role: .caption, secondary: true)
     }
 }
 
@@ -4468,8 +4485,7 @@ view turn_step(call_id: Text, s: host.Invoked) {
     stack(gap: .tight) {
         row(gap: .tight, align: .center) {
             if s.state == "running" {
-                ui.Spinner(label: step_said(s, place), beside: .caption)
-                spacer()
+                ui.Spinner(label: "", beside: .caption)
             } else {
                 ui.Icon(
                     if s.state == "failed" {
@@ -4482,14 +4498,14 @@ view turn_step(call_id: Text, s: host.Invoked) {
                         .danger
                     } else if s.state == "waiting" { .warning } else { .neutral },
                 )
-                ui.Text(
-                    step_said(s, place),
-                    role: .caption,
-                    secondary: s.state != "waiting",
-                    fill: 1.0,
-                    truncate,
-                )
             }
+            ui.Text(
+                step_said(s, place),
+                role: .caption,
+                secondary: s.state != "waiting" and s.state != "running",
+                fill: 1.0,
+                truncate: s.state == "ended" or s.state == "undone",
+            )
             if let a = place {
                 // What the step made opens in its app; a step that made nothing opens the app.
                 if let made = s.made.first() {
@@ -4583,11 +4599,10 @@ view reasoning(m: Message) {
         }
     } else if let t = active_turn {
         if m.body.is_empty() and m.sent_view == "" and t.calls.is_empty() {
-            ui.Spinner(
-                label: if t.state == "waiting" {
+            pending_status(
+                if t.state == "waiting" {
                     std.say("Waiting for your answer")
                 } else { std.say("Thinking…") },
-                beside: .caption,
             )
         }
     }

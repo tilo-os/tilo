@@ -1570,15 +1570,18 @@ view turn_trace(m: chat.Message, held: Option<chat.Direct>, thread: Option<chat.
                             ui.Text(format_duration(t.duration_ms), role: .caption, secondary: true)
                         }
                         spacer()
-                        button(host.cancel(t.record), icon_only: true)
+                        chat.turn_control(t)
                     }
                     if total > 1 {
                         let ratio = finished.to_float() / total.to_float()
-                        ui.ProgressBar(value: ratio, label: turn_progress_label(t, finished, total))
+                        ui.ProgressBar(
+                            value: ratio,
+                            accessible_name: turn_progress_label(t, finished, total),
+                        )
                     }
                     for c in t.calls {
                         if let s = invoked(c) {
-                            step_trace_card(c, s)
+                            step_trace_card(c, s, t.undoable)
                         }
                     }
                 } else if total > 0
@@ -1599,7 +1602,7 @@ view turn_trace(m: chat.Message, held: Option<chat.Direct>, thread: Option<chat.
                                     }
                                 }
                                 if t.state == "failed" or t.state == "cancelled" {
-                                    button(host.retry(t.record), icon_only: true)
+                                    chat.turn_control(t)
                                     if let th = thread {
                                         button(chat.continue_answer(th, m), icon_only: true)
                                     } else if let d = held {
@@ -1611,7 +1614,7 @@ view turn_trace(m: chat.Message, held: Option<chat.Direct>, thread: Option<chat.
                         stack(gap: .tight) {
                             for c in t.calls {
                                 if let s = invoked(c) {
-                                    step_trace_card(c, s)
+                                    step_trace_card(c, s, t.undoable)
                                 }
                             }
                             if t.output != "" {
@@ -1619,13 +1622,12 @@ view turn_trace(m: chat.Message, held: Option<chat.Direct>, thread: Option<chat.
                                     ui.Text(t.output, role: .code)
                                 }
                             }
-                            if t.failure != "" {
-                                ui.EmptyState(
-                                    human_failure(t.failure),
-                                    icon: .triangle_alert,
-                                    error: true,
-                                    inline: true,
-                                )
+                            if t.failure != ""
+                                and not t.calls.any(c -> invoked(c)?.failure == .some(t.failure)) {
+                                row(gap: .tight, align: .center) {
+                                    ui.Icon(.triangle_alert, size: .small, tone: .danger)
+                                    ui.Text(human_failure(t.failure), role: .caption, fill: 1.0)
+                                }
                             }
                         }
                     }
@@ -1662,13 +1664,12 @@ view turn_trace(m: chat.Message, held: Option<chat.Direct>, thread: Option<chat.
 
 /// One typed action call inside a turn trace: clean human summary, duration, clickable app chip,
 /// shared host-offer approval controls, and collapsible technical details/output.
-view step_trace_card(call_id: Text, s: host.Invoked) {
+view step_trace_card(call_id: Text, s: host.Invoked, turn_undoable: Bool) {
     let place = chat.acted_in(s)
     stack(gap: .tight) {
         row(gap: .tight, align: .center, wrap: true) {
             if s.state == "running" {
-                ui.Spinner(label: chat.step_said(s, place), beside: .caption)
-                spacer()
+                ui.Spinner(label: "", beside: .caption)
             } else {
                 ui.Icon(
                     if s.state == "failed" {
@@ -1683,14 +1684,14 @@ view step_trace_card(call_id: Text, s: host.Invoked) {
                         .warning
                     } else if s.state == "ended" { .success } else { .neutral },
                 )
-                ui.Text(
-                    chat.step_said(s, place),
-                    role: .caption,
-                    secondary: s.state != "waiting",
-                    fill: 1.0,
-                    truncate,
-                )
             }
+            ui.Text(
+                chat.step_said(s, place),
+                role: .caption,
+                secondary: s.state != "waiting" and s.state != "running",
+                fill: 1.0,
+                truncate: s.state == "ended" or s.state == "undone",
+            )
             if s.duration_ms > 0 {
                 ui.Text(format_duration(s.duration_ms), role: .caption, secondary: true)
             }
@@ -1709,7 +1710,7 @@ view step_trace_card(call_id: Text, s: host.Invoked) {
                     on press: session.open(made)
                 }
             }
-            if s.undoable {
+            if s.undoable and not turn_undoable {
                 ui.Button("Undo", icon: .undo_2, size: .small, role: .plain) {
                     on press: host.undo(s.record)
                 }
@@ -1724,7 +1725,7 @@ view step_trace_card(call_id: Text, s: host.Invoked) {
         if s.failure != "" {
             ui.Text(human_failure(s.failure), role: .caption)
         }
-        if s.output != "" or s.action != "" {
+        if s.output != "" or s.action != "" or s.undoable and turn_undoable {
             ui.DisclosureRow(std.say("Details"), dense: true) {
                 stack(gap: .tight) {
                     if s.action != "" {
@@ -1732,6 +1733,11 @@ view step_trace_card(call_id: Text, s: host.Invoked) {
                     }
                     if s.output != "" {
                         ui.Text(s.output, role: .code)
+                    }
+                    if s.undoable and turn_undoable {
+                        ui.Button("Undo", icon: .undo_2, size: .small, role: .plain) {
+                            on press: host.undo(s.record)
+                        }
                     }
                 }
             }
@@ -1752,7 +1758,7 @@ view working_hint(last: Option<chat.Message>, turn: Option<host.Invoked>) {
         }
     } else if let m = last {
         if m.turn == "" and created(m)?.who == invoker.principal() {
-            ui.Spinner(label: "Thinking…", beside: .caption)
+            chat.pending_status("Thinking…")
         }
     }
 }

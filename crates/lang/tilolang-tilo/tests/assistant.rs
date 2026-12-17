@@ -943,11 +943,64 @@ fn rich_turn_trace_shows_plan_progress_action_details_output_and_undo() {
     );
     open.poll_patches().expect("rich turn reaches window");
     assert_shows(&mut open, "1 of 2 steps");
+    assert!(
+        drawn_all(&mut open)
+            .iter()
+            .flat_map(crate::fixtures::text_words)
+            .any(|text| text == "Updating weekly note"),
+        "the running action needs visible text alongside its spinner"
+    );
     assert_shows(&mut open, "so.tilo.tasks#new_task");
     assert_shows(&mut open, "240 ms");
     assert_shows(&mut open, "Created task #42");
     assert_shows(&mut open, "2 workspace changes");
     assert_shows(&mut open, "Undo");
+    assert_shows(&mut open, "Stop");
+
+    assert_failed_step(&ada, &mut open);
+}
+
+/// A turn can propagate the same failure as the step that stopped it.
+fn assert_failed_step(ada: &Replica, open: &mut ViewInstance) {
+    let runtime = ada.host.runtime();
+    let failure = "The weekly note was moved.";
+    runtime.set_invoked(
+        "step-b",
+        Some(&Invoked {
+            failure: failure.to_owned(),
+            ..invoked(
+                "step-b",
+                "failed",
+                "so.tilo.notes#append",
+                "Update weekly note",
+                &[],
+            )
+        }),
+    );
+    runtime.set_invoked(
+        "turn-rich",
+        Some(&Invoked {
+            failure: failure.to_owned(),
+            ..invoked(
+                "turn-rich",
+                "failed",
+                "agents.agent:assistant#answer",
+                "",
+                &["step-a", "step-b"],
+            )
+        }),
+    );
+    open.poll_patches()
+        .expect("the failure reaches the conversation");
+    assert_shows(open, "Try again");
+    let messages = rows(open);
+    let reply = messages.last().expect("the answer with the failed step");
+    let words = crate::fixtures::text_words(reply);
+    assert_eq!(
+        words.iter().filter(|s| *s == failure).count(),
+        1,
+        "{words:?}"
+    );
 }
 
 /// Helper to invoke a named action on `app` as Ada and return the raw `Result`.
