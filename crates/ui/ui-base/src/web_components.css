@@ -872,7 +872,11 @@ html, body {
     transition: translate var(--tilo-move) var(--tilo-settle), opacity var(--tilo-fade) ease;
     @starting-style { translate: 0 6px; opacity: 0; }
   }
-  .w-empty.inline + .w-col > .w-btn[data-fill]:active:enabled { scale: .985; }
+  .w-empty.inline + .w-col > .w-btn[data-fill] {
+    transition: background var(--tilo-fade) ease, border-color var(--tilo-fade) ease,
+                opacity var(--tilo-fade) ease, scale var(--tilo-move) var(--tilo-settle);
+    &:active:enabled { scale: .985; transition-duration: 80ms; }
+  }
 }
 /* The final choice can be a menu. Open into the space the choices
    occupy, even when the list ends at the bottom of a small pane. */
@@ -951,6 +955,15 @@ html, body {
     max-width: 42rem !important;
   }
   .w-empty.inline + .w-col > .w-btn[data-fill] { height: 100%; }
+}
+
+@container welcome (height < 200px) and (width >= 550px) {
+  .w-col:has(> .w-empty.inline + .w-col > .w-btn[data-fill]) {
+    padding-block: 6px !important;
+    gap: 6px !important;
+  }
+  .w-empty.inline + .w-col:has(> .w-btn[data-fill]) { row-gap: 6px !important; }
+  .w-empty.inline + .w-col > .w-btn[data-fill] { padding: 4px 12px; gap: 8px; }
 }
 
 .w-row > .w-btn[data-fill] {
