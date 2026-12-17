@@ -1781,6 +1781,7 @@ mod background_join_tests;
 
 /// Primary-route barrier shared by the blocking constructors and
 /// [`CollaborationManager::await_primary_route`].
+#[cfg(any(test, feature = "test-support"))]
 fn await_primary_route_on(
     transport: &mut dyn CollabTransport,
     primary_route: &mut PrimaryRouteState,
@@ -1838,6 +1839,7 @@ fn primary_route_outcome(
 }
 
 /// A connected broker transport and its acknowledged primary route.
+#[cfg(any(test, feature = "test-support"))]
 struct ConnectedBroker {
     transport: BrokerTransport,
     primary_route: PrimaryRouteState,
@@ -2126,6 +2128,7 @@ impl CollaborationManager {
         .map(Self::from_connected)
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     fn from_connected(connected: ConnectedBroker) -> Self {
         let mut manager = Self::with_transport(Box::new(connected.transport));
         manager.primary_route = connected.primary_route;
@@ -2139,6 +2142,7 @@ impl CollaborationManager {
     /// Start the broker transport, announce the primary route and wait for
     /// the broker's acknowledgement. Returns `Send` parts so a background
     /// bootstrap task can hand them to the owner thread.
+    #[cfg(any(test, feature = "test-support"))]
     fn connect_route_from(
         source: SdkConnectSource,
         app_id: String,
@@ -2164,6 +2168,7 @@ impl CollaborationManager {
 
     /// Initial native creation needs the application's actual root resource
     /// kind before the broker can open the default document.
+    #[cfg(any(test, feature = "test-support"))]
     fn connect_route_kind(
         source: SdkConnectSource,
         route: RouteSpec,
@@ -2221,6 +2226,7 @@ impl CollaborationManager {
     /// primary route (including the initial decision catalogue for an agent).
     /// Without this barrier a caller can publish transient presence immediately after
     /// construction, before the broker knows where to deliver it.
+    #[cfg(any(test, feature = "test-support"))]
     fn await_primary_route(&mut self) -> Result<(), runtime_portal::NotAvailable> {
         self.primary_route.accepted = None;
         let super::Backend::Transport(transport) = &mut self.backend else {

@@ -96,6 +96,7 @@ enum RouteState {
 
 /// Read-only phase observations for a failed construction barrier. These independently sampled
 /// flags are diagnostic metadata, never admission.
+#[cfg(any(test, feature = "test-support"))]
 pub(super) struct ReadinessDiagnostic {
     pub(super) required: bool,
     pub(super) staged: bool,
@@ -145,6 +146,7 @@ impl Reads {
     pub(super) fn reader_wake(&self) -> tokio::sync::futures::Notified<'_> {
         self.4.reader.notified()
     }
+    #[cfg(any(test, feature = "test-support"))]
     pub(super) fn readiness_diagnostic(&self, key: &str) -> Option<ReadinessDiagnostic> {
         let required = self
             .0
