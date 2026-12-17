@@ -40,19 +40,14 @@ type Problem (title: message) {
 }
 
 /// One page of the typeset document: how big it is, an identity for what it draws, and the
-/// pictures it is shown by: the page at the width the window asks for, and its thumbnail.
+/// thumbnail every window's rail shows it by.
 type Page (untitled: "Page") {
     /// Its width and height as the document lays it out, in points.
     width: Float
     height: Float
-    /// What it draws, as the typesetter names it: a page whose identity stands keeps its picture
-    /// through a typeset that leaves it as it was.
+    /// What it draws, as the typesetter names it: a window draws its picture from the source, and
+    /// a page drawn again after a typeset that leaves it as it was draws the same picture.
     look: Text
-    /// The address of its picture at the width the window asked for, `tilo-blob://…`; empty until
-    /// it is drawn.
-    picture: Text = ""
-    /// The width its picture was drawn at, in pixels; 0 until it is drawn.
-    picture_width: Int = 0
     /// The address of its thumbnail; empty until it is drawn.
     thumb: Text = ""
     /// The width its thumbnail was drawn at, in pixels; 0 until it is drawn.
@@ -62,8 +57,6 @@ type Page (untitled: "Page") {
         hide width
         hide height
         hide look
-        hide picture
-        hide picture_width
         hide thumb
         hide thumb_width
     }
@@ -87,6 +80,9 @@ type Document (title: name, untitled: "Untitled.typ") {
     source: Text
     /// The source the last typeset read; one whose source moved past this is typeset again.
     typeset: Text = ""
+    /// The source the pages the window shows were typeset from: a window draws a page's picture
+    /// from it, so a page whose source stopped typesetting keeps the picture of what it drew.
+    drawable: Text = ""
     /// Whether the last typeset found a document (false while it does not typeset).
     typesets: Bool = false
     /// How long the last typeset took, in milliseconds.
@@ -104,8 +100,6 @@ type Document (title: name, untitled: "Untitled.typ") {
     /// The address of the PDF the last typeset wrote, and what it is called; empty until one did.
     pdf: Text = ""
     pdf_name: Text = ""
-    /// The width pages are drawn at, in pixels: the preview's zoom, 0 for the window's own fit.
-    shown_width: Int = 0
     /// What the window shows: `split` (the source beside the page), `editor`, `preview`,
     /// `problems` or `outline`.
     showing: Text = "split"
@@ -421,15 +415,144 @@ view editor_head(d: Document, lib: Library) {
     }
 }
 
+/// The page column's own gutter, in pixels, on each side of a page: the rhythm's group gutter,
+/// which the column keeps as its padding.
+fn page_gutter() -> Float {
+    24.0
+}
+
+/// The gap the page column keeps before the thumbnails' rail, in pixels: the row's related gap.
+fn rail_gap() -> Float {
+    8.0
+}
+
+/// The bar the page column scrolls by, in pixels: the gutter the theme keeps for a scroll.
+fn page_scroll() -> Float {
+    16.0
+}
+
+/// The room the page rail takes beside the pages, in pixels: the thumbnails' 9 rem and the gap
+/// the row keeps before the column.
+fn rail_room(rem: Float) -> Float {
+    9.0 * rem + rail_gap()
+}
+
+/// What a window drew for one page: the picture's address, the look it shows, and the width it
+/// was drawn at. An entry stands empty until that page is drawn in this window.
+type DrawnPage {
+    picture: Text
+    look: Text
+    width: Int
+}
+
+/// The page's entry in `drawn`, or an empty one where the window drew nothing yet.
+fn drawn_at(drawn: List<DrawnPage>, at: Int) -> DrawnPage {
+    drawn.at(at) ?? DrawnPage(picture: "", look: "", width: 0)
+}
+
+/// Whether the page at `at` has its picture drawn here, from the look it has now, at `wanted`.
+fn drawn_here(drawn: List<DrawnPage>, looks: List<Text>, at: Int, wanted: Int) -> Bool {
+    let held = drawn_at(drawn, at)
+    held.look == (looks.at(at) ?? "") and held.width == wanted
+}
+
+/// `drawn` with `page` at `at`, padded with empty entries up to it, so a window opened at page
+/// 300 writes that page's entry at 300, never at 0.
+fn with_drawn(drawn: List<DrawnPage>, at: Int, page: DrawnPage) -> List<DrawnPage> {
+    let out: List<DrawnPage> = []
+    let index = 0
+    for held in drawn {
+        out = out + [if index == at { page } else { held }]
+        index = index + 1
+    }
+    for _fill in drawn.len()..at {
+        out = out + [DrawnPage(picture: "", look: "", width: 0)]
+    }
+    if at >= drawn.len() {
+        out = out + [page]
+    }
+    out
+}
+
+/// The address of the picture the page at `at` shows: the window's, kept while the page is
+/// typeset again until its new picture arrives, so the page a person types into never blanks.
+/// Only a page this window has never drawn shows its placeholder.
+fn picture_of_page(drawn: List<DrawnPage>, at: Int) -> Text {
+    drawn_at(drawn, at).picture
+}
+
+/// The page whose picture this window still owes, starting with the page the person reads and
+/// going forward to the last, then back to the first; -1 when every page has the picture it
+/// should show.
+fn picture_owed(
+    drawn: List<DrawnPage>,
+    looks: List<Text>,
+    standing: Int,
+    pages: List<Page>,
+    page_at: Int,
+) -> Int {
+    let count = looks.len()
+    // Ahead and behind the page the person last turned to, alternately, stopping at the ends: the
+    // page they read and its neighbours are drawn before pages far from it, and a reader on page
+    // 300 of 500 gets 300, 301, 299, 302 … before page 1.
+    for step in 0..count {
+        let ahead = page_at + step
+        if ahead < count {
+            let wanted = drawn_width(standing, pages.at(ahead))
+            if not drawn_here(drawn, looks, ahead, wanted) {
+                return ahead
+            }
+        }
+        if step > 0 {
+            let behind = page_at - step
+            if behind >= 0 {
+                let wanted = drawn_width(standing, pages.at(behind))
+                if not drawn_here(drawn, looks, behind, wanted) {
+                    return behind
+                }
+            }
+        }
+    }
+    -1
+}
+
+/// The longest side a picture is decoded at: the window's picture store keeps no picture past
+/// this on either side, so a page drawn wider than its shape allows is decoded smaller and then
+/// stretched. An A4 page decoded here holds about 45 MiB of pixels.
+fn draw_cap() -> Int {
+    4096
+}
+
+/// The width a page of this shape is drawn at, in pixels: the width it stands at, or as wide as
+/// its longer side may be decoded at `draw_cap`, whichever is narrower, so the engine never draws
+/// pixels the window throws away.
+fn drawn_width(standing: Int, page: Option<Page>) -> Int {
+    if let held = page {
+        let widest = (draw_cap().to_float() * (held.width / held.height).min(1.0)).floor()
+        standing.min(widest)
+    } else { standing }
+}
+
+/// The widest a page may stand at in this window: the width the narrowest page's shape is
+/// decoded at, or the window's own column when that is wider. A zoom steps within it, so it
+/// never narrows a page, and stops where every page is drawn at the bound the window decodes.
+/// One very tall page therefore caps the zoom for every page, which costs a wide page sharpness
+/// it would otherwise have but never stretches the tall one.
+fn draw_ceiling(fit: Int, pages: List<Page>) -> Int {
+    let lowest = -1
+    for page in pages {
+        let widest = (draw_cap().to_float() * (page.width / page.height).min(1.0)).floor()
+        if lowest < 0 or widest < lowest {
+            lowest = widest
+        }
+    }
+    if lowest < 0 or fit > lowest { fit } else { lowest }
+}
+
 /// The zoom a width stands for, in words: the share of a page's own width it is drawn at.
 fn zoom_of(width: Int) -> Text {
     let percent = (width.to_float() * 100.0 / 794.0).round()
     "{percent}%"
-}
-
-/// The width a page is drawn at, in pixels: the window's zoom, else a width a page reads at.
-fn width_for(d: Document) -> Int {
-    if d.shown_width <= 0 { 900 } else { d.shown_width }
 }
 
 /// The source pane: the editor, and under it what the typesetter said.
@@ -469,12 +592,59 @@ view status_line(d: Document) {
 }
 
 /// The page column: the typeset pages down the window, each drawn as the typesetter made it, with
-/// the words a person selects over it.
+/// the words a person selects over it. The pages drawn first are those around the page the person
+/// last turned to; until the toolkit reports the row in view, that is what "in view" means here.
 view preview_pane(d: Document) {
     state page_at: Int = at_page(d)
     state from: Option<List<Float>> = .none
     state to: Option<List<Float>> = .none
     state rail: Bool = false
+    // How this window shows its pages: fitted to its own column from the moment it opens, or at
+    // the zoom the person chose. Both are the window's and kept nowhere else, like a browser's
+    // zoom: another window on the same document, and the person's phone, fit their own column
+    // instead of reading a width someone chose on another screen.
+    state fitted: Bool = true kept
+    state zoom: Int = 900 kept
+    // What this window drew, one entry for each page: the picture's address, the look it shows
+    // and the width it was drawn at. It is the window's, so one reader's zoom draws nothing for
+    // anyone else, and each entry is kept until its page is typeset differently or the window
+    // stands wider.
+    state drawn: List<DrawnPage> = [] kept
+    // Whether a picture this window asked for came back none: said in this window's foot, so a
+    // moment's failure draws no banner over the document for every reader.
+    state draw_trouble: Bool = false kept
+    // The width a fitted page stands at in this pane, in pixels: the pane less the page column's
+    // gutters, the bar the column scrolls by and, when it stands open, the thumbnails' rail
+    // beside it. A zoom steps from it, so stepping out of a fit always narrows the page.
+    // These are the theme's own numbers (its rhythm and its scroll's bar), which the language
+    // cannot read: a fill-width part that keeps its aspect, or a token the view could ask for,
+    // would say the column's width from the layout instead.
+    let fitted_width = (space.width * space.rem - 2.0 * page_gutter() - page_scroll() - if rail { rail_room(space.rem) } else { 0.0 })
+        .round()
+    let pages: List<Page> = d.pages.map(p -> p)
+    let limit = draw_ceiling(fitted_width, pages)
+    // The width the page stands at in this window: the column's room while fitted, else the zoom,
+    // never past the bound the window decodes a page at.
+    let standing = if fitted { fitted_width } else { zoom.min(limit) }
+    let looks = d.pages.map(p -> p.look)
+    // A page's picture is the window's, drawn at the width the window stands at: a zoom draws it
+    // sharp, and the column's own width is what a fit draws at. A page keeps its picture until
+    // that page is typeset differently or the window stands at another width, and the sharp one
+    // replaces the old only once it is drawn, so a page never flashes blank. The ask runs one
+    // page a tick, from the page the person reads outward, and stands only while a page is owed.
+    let owed = picture_owed(drawn, looks, standing, pages, page_at)
+    if owed >= 0 {
+        ui.Timer(after: 0.05, restart: "{owed}:{standing}:{page_at}:{looks.len()}:{drawn.len()}") {
+            on tick: {
+                // No pixels the window would throw away: the width is the page's own shape's
+                // bound, not the box it stands in.
+                let width = drawn_width(standing, d.pages.at(owed))
+                let url = draw_for_window(d, owed + 1, width)
+                let entry = DrawnPage(picture: url, look: looks.at(owed) ?? "", width: width)
+                set(drawn, with_drawn(drawn, owed, entry)).then(set(draw_trouble, url == ""))
+            }
+        }
+    }
     ui.Docked(fill: 1.0) {
         content: {
             if d.pages.is_empty() {
@@ -488,14 +658,26 @@ view preview_pane(d: Document) {
                     inline: true,
                 )
             } else {
-                ui.Scroll(fill_height: true) {
+                // The page column keeps the page's own content gutter, and scrolls down its pages
+                // and sideways to a page wider than it, under the foot: the room a page reads is
+                // the column's inside the gutter.
+                ui.Scroll(both: true, fill_height: true) {
                     row(gap: .related, align: .start) {
                         if rail {
                             page_rail(d, page_at)
                         }
-                        stack(gap: .section, fill: 1.0) {
+                        stack(gap: .section, fill: 1.0, padding: .group) {
                             for p in d.pages {
-                                page_sheet(d, p, page_at, from, to)
+                                let at = d.pages.index_of(p) ?? 0
+                                page_sheet(
+                                    d,
+                                    p,
+                                    page_at,
+                                    from,
+                                    to,
+                                    standing,
+                                    picture_of_page(drawn, at),
+                                )
                             }
                         }
                     }
@@ -504,6 +686,15 @@ view preview_pane(d: Document) {
         }
         foot: {
             stack(gap: .tight) {
+                if d.source != d.typeset {
+                    ui.Text("Typesetting", role: .caption, secondary: true)
+                }
+                if draw_trouble {
+                    ui.Text("A page could not be drawn", role: .caption, secondary: true)
+                }
+                if owed >= 0 {
+                    ui.Text("Drawing the pages", role: .caption, secondary: true)
+                }
                 if to != .none {
                     selection_bar(d, page_at, from, to)
                 }
@@ -516,15 +707,23 @@ view preview_pane(d: Document) {
                         secondary: true,
                     )
                     spacer
-                    ui.Text(zoom_of(width_for(d)), role: .caption, secondary: true)
+                    if fitted {
+                        ui.Text("Fit width", role: .caption, secondary: true)
+                    } else {
+                        ui.Text(zoom_of(standing), role: .caption, secondary: true)
+                    }
                     ui.Button(
                         "Zoom out",
                         icon: .zoom_out,
                         icon_only: true,
                         role: .plain,
                         size: .small,
+                        key: "Ctrl+-",
                     ) {
-                        on press: zoom_out(d)
+                        on press: set(fitted, false)
+                            .then(
+                                set(zoom, (standing - 120).max(240.min(standing))),
+                            )
                     }
                     ui.Button(
                         "Zoom in",
@@ -532,8 +731,9 @@ view preview_pane(d: Document) {
                         icon_only: true,
                         role: .plain,
                         size: .small,
+                        key: "Ctrl+=",
                     ) {
-                        on press: zoom_in(d)
+                        on press: set(fitted, false).then(set(zoom, (standing + 120).min(limit)))
                     }
                     ui.Button(
                         "Fit width",
@@ -542,7 +742,7 @@ view preview_pane(d: Document) {
                         role: .plain,
                         size: .small,
                     ) {
-                        on press: fit_width(d, (space.width * space.rem - 32.0).to_int())
+                        on press: set(fitted, true)
                     }
                     ui.Button(
                         "The pages' thumbnails",
@@ -612,40 +812,61 @@ view page_sheet(
     page_at: State<Int>,
     from: State<Option<List<Float>>>,
     to: State<Option<List<Float>>>,
+    width: Int,
+    picture: Text,
+) {
+    // A page stands at one width: its column's room while fitted, else the zoom the person chose.
+    // Its marks take that width and the page's own shape, so the column scrolls the whole page
+    // under the foot, and it scrolls sideways to a page wider than it.
+    let standing = width.to_float() * 1dp
+    stack(gap: .related, min: standing, max: standing) {
+        page_marks(d, p, page_at, from, to, width, picture)
+    }
+}
+
+/// One page, drawn as the typesetter made it, at the shape it laid the page out at, with the
+/// selection a person drags over it: its picture and its words take one box, `width` across at
+/// that shape.
+view page_marks(
+    d: Document,
+    p: Page,
+    page_at: State<Int>,
+    from: State<Option<List<Float>>>,
+    to: State<Option<List<Float>>>,
+    width: Int,
+    picture: Text,
 ) {
     let index = (d.pages.index_of(p) ?? 0) + 1
-    let drawn = if p.picture_width > 0 { p.picture_width.to_float() } else { 600.0 }
-    let width = drawn * 1dp
-    stack(gap: .related, max: width) {
-        if p.picture == "" {
-            ui.Skeleton(.media, aspect: .portrait)
-        } else {
-            layers {
-                ui.Scroll(across: true, fill_height: true) {
-                    ui.Image(
-                        p.picture,
-                        alt: "Page {index} of {d.pages.len()}",
-                        aspect: p.width / p.height,
-                        fit: .contain,
-                        max: width,
-                    )
-                }
-                ui.Drawing(
-                    selection_shapes(from, to),
-                    meaning: .decoration,
-                    label: "Page {index}, its words",
-                    width: drawn,
-                    height: drawn * (p.height / p.width),
-                ) {
-                    on press_at(at: List<Float>): set(from, .some(at))
-                        .then(set(to, .none))
-                        .then(set(page_at, d.pages.index_of(p) ?? 0))
-                    on drag_at(at: List<Float>): set(to, .some(at))
-                }
+    let across = width.to_float() * 1dp
+    // The marks take the width the page stands at and the height its shape gives, so a page is as
+    // tall as it is drawn and the column is as long as its pages.
+    let tall = width.to_float() * (p.height / p.width)
+    if picture == "" {
+        ui.Skeleton(.media, height: tall, max: across)
+    } else {
+        layers {
+            ui.Image(
+                picture,
+                alt: "Page {index} of {d.pages.len()}",
+                aspect: p.width / p.height,
+                fit: .contain,
+                max: across,
+            )
+            ui.Drawing(
+                selection_shapes(from, to),
+                meaning: .decoration,
+                label: "Page {index}, its words",
+                width: width.to_float(),
+                height: tall,
+            ) {
+                on press_at(at: List<Float>): set(from, .some(at))
+                    .then(set(to, .none))
+                    .then(set(page_at, d.pages.index_of(p) ?? 0))
+                on drag_at(at: List<Float>): set(to, .some(at))
             }
         }
-        ui.Text("Page {index} of {d.pages.len()}", role: .caption, secondary: true)
     }
+    ui.Text("Page {index} of {d.pages.len()}", role: .caption, secondary: true)
 }
 
 /// The box a person drags over a page, while they drag it: a share of the page's own box.
@@ -836,6 +1057,7 @@ action typeset(d: Document) (
                     d.trouble = first.message
                 }
                 if out.ok {
+                    d.drawable = d.source
                     match engine.call("pages", json.encode(CompileAsk(source: d.source))) {
                         .ok(pages) => match json.decode<List<PageRow>>(pages) {
                             .ok(rows) => take_pages(d, rows),
@@ -906,15 +1128,13 @@ action take_problems(d: Document, rows: List<ProblemRow>) {
 }
 
 /// Lays the typeset pages over the ones the document held: a page that draws what it drew keeps
-/// its picture, and one that draws something else is drawn again.
+/// its thumbnail, and one that draws something else is drawn again.
 action take_pages(d: Document, rows: List<PageRow>) {
     let at = 0
     for row in rows {
         if let page = d.pages.at(at) {
             if page.look != row.look {
                 page.look = row.look
-                page.picture = ""
-                page.picture_width = 0
                 page.thumb = ""
                 page.thumb_width = 0
             }
@@ -963,47 +1183,41 @@ action read_outline(d: Document) {
     }
 }
 
-/// Draws one page at `width` pixels wide, and its thumbnail.
-action draw_page(d: Document, page: Page, width: Int) (label: "Draw a page") {
-    let index = (d.pages.index_of(page) ?? 0) + 1
-    if page.picture_width != width or page.picture == "" {
-        match engine.picture(
-            "picture",
-            json.encode(PageAsk(source: d.source, page: index, width: width)),
-        ) {
-            .ok(file) => {
-                page.picture = file.url
-                page.picture_width = width
-            }
-            .err(why) => {
-                d.trouble = "The page could not be drawn: {why}"
-            }
-        }
+/// Draws the page at `at`, counting from 1, at `width` pixels wide, and answers the address of
+/// its picture. The picture belongs to the window that asked: another window draws its own at
+/// the width it stands at, so no reader's fit or zoom changes what anyone else sees.
+action draw_for_window(d: Document, at: Int, width: Int) -> Text uses image (
+    label: "Draw a page for the window",
+) {
+    match engine.picture(
+        "picture",
+        json.encode(PageAsk(source: d.drawable, page: at, width: width)),
+    ) {
+        .ok(file) => file.url,
+        .err(why) => "",
     }
-    if page.thumb == "" {
+}
+
+/// Draws the next page's thumbnail, one a second: the rail fills in page by page without anyone
+/// waiting, and every window of the document reads the same thumbnails.
+action draw_thumb(d: Document) (label: "Draw the next thumbnail") {
+    if let next = d.pages.find(p -> p.thumb == "") {
+        let index = (d.pages.index_of(next) ?? 0) + 1
         match engine.picture(
             "picture",
-            json.encode(PageAsk(source: d.source, page: index, width: 132)),
+            json.encode(PageAsk(source: d.drawable, page: index, width: 132)),
         ) {
             .ok(file) => {
-                page.thumb = file.url
-                page.thumb_width = 132
+                next.thumb = file.url
+                next.thumb_width = 132
             }
             .err(_) => {}
         }
     }
 }
 
-/// Draws the next page the window's width asks for, one a second: a long document fills in page by
-/// page, without anyone waiting for it.
-action draw_next(d: Document) (label: "Draw the next page") {
-    if let next = d.pages.find(p -> p.picture_width != width_for(d) or p.picture == "") {
-        draw_page(d, next, width_for(d))
-    }
-}
-
-/// Draws the pages as the source changes.
-trigger draw_pages(d: Document) every 1s: draw_next(d)
+/// Draws the pages' thumbnails as the source changes.
+trigger draw_thumbs(d: Document) every 1s: draw_thumb(d)
 
 /// Shows the source beside the page.
 // ---------------------------------------------------------------- views and zoom
@@ -1037,21 +1251,6 @@ action outline(d: Document) (icon: .list_tree, label: "Outline") {
     } else {
         d.showing = "outline"
     }
-}
-
-/// Draws the pages a step wider.
-action zoom_in(d: Document) (icon: .zoom_in, label: "Zoom in", key: "Ctrl+=") {
-    d.shown_width = (width_for(d) + 120).clamp(240, 2400)
-}
-
-/// Draws the pages a step narrower.
-action zoom_out(d: Document) (icon: .zoom_out, label: "Zoom out", key: "Ctrl+-") {
-    d.shown_width = (width_for(d) - 120).clamp(240, 2400)
-}
-
-/// Draws the pages as wide as the room they are shown in.
-action fit_width(d: Document, width: Int) (icon: .expand, label: "Fit the page's width") {
-    d.shown_width = width.clamp(240, 2400)
 }
 
 /// Turns to a page, so the person comes back to it.

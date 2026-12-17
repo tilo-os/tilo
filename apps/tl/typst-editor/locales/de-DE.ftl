@@ -26,8 +26,23 @@ d-7j5cjuet = Endspalte
 
 d-u6wlx35y = Hinweise
 
+d-fb6yi346-filter-width = Breite
+
+d-fb6yi346 = Gezeichnete Seite
+    .doc = Was ein Fenster für eine Seite gezeichnet hat: die Adresse des Bildes, die Ansicht, die es zeigt, und die Breite, in der es gezeichnet wurde. Ein Eintrag steht leer, bis die Seite in diesem Fenster gezeichnet ist.
+    .noun = { $count ->
+        [one] Gezeichnete Seite
+       *[other] Gezeichnete Seiten
+    }
+
+d-gbsuj263 = Ansicht
+
+d-ovnthdco = Bild
+
+d-q2p3lpzx = Breite
+
 d-ds45ukw2 = Seite
-    .doc = Eine Seite des gesetzten Dokuments: wie groß sie ist, eine Kennung für das, was sie zeichnet, und die Bilder, durch die sie gezeigt wird: die Seite in der Breite, die das Fenster verlangt, und ihr Vorschaubild.
+    .doc = Eine Seite des gesetzten Dokuments: wie groß sie ist, eine Kennung für das, was sie zeichnet, und das Vorschaubild, durch das die Leiste jedes Fensters sie zeigt.
     .noun = { $count ->
         [one] Seite
        *[other] Seite
@@ -41,12 +56,6 @@ d-r4wxummm = Höhe
 
 d-6r2kgenm = Aussehen
     .doc = Was sie zeichnet, wie der Schriftsatz es benennt: eine Seite, deren Kennung bleibt, behält ihr Bild über ein Setzen hinweg, das sie unverändert lässt.
-
-d-7ry6v2yt = Bild
-    .doc = Die Adresse ihres Bildes in der Breite, die das Fenster verlangt, `tilo-blob://…`; leer, bis es gezeichnet ist.
-
-d-ycgenfy7 = Bildbreite
-    .doc = Die Breite, in der ihr Bild gezeichnet wurde, in Pixeln; 0, bis es gezeichnet ist.
 
 d-wfjgjbj4 = Vorschaubild
     .doc = Die Adresse ihres Vorschaubildes; leer, bis es gezeichnet ist.
@@ -88,6 +97,9 @@ d-wigkyjqk = Quelltext
 d-zlwvg46c = Setzen
     .doc = Der Quelltext, den das letzte Setzen gelesen hat; einer, dessen Quelltext darüber hinausging, wird erneut gesetzt.
 
+d-k2573qr7 = Gezeichnet aus
+    .doc = Der Quelltext, aus dem die Seiten gesetzt wurden, die das Fenster zeigt: ein Fenster zeichnet das Bild einer Seite daraus, sodass eine Seite, deren Quelltext sich nicht mehr setzen lässt, das Bild dessen behält, was sie zeichnete.
+
 d-s3mabp2s = Setzt
     .doc = Ob das letzte Setzen ein Dokument fand (falsch, solange es sich nicht setzen lässt).
 
@@ -113,9 +125,6 @@ d-xn4pkllr = PDF
     .doc = Die Adresse des PDFs, das das letzte Setzen schrieb, und wie es heißt; leer, bis eins es tat.
 
 d-e3bwnsci = PDF-Name
-
-d-akp7jws5 = Angezeigte Breite
-    .doc = Die Breite, in der Seiten gezeichnet werden, in Pixeln: die Vergrößerung der Vorschau, 0 für die Anpassung des Fensters.
 
 d-sfn7naaa = Ansicht
     .doc = Was das Fenster zeigt: `split` (den Quelltext neben der Seite), `editor`, `preview`, `problems` oder `outline`.
@@ -347,22 +356,12 @@ d-6eqv5vrp = Take problems
 d-6eqv5vrp-rows = Rows
 
 d-sk6tqdpi = Seiten übernehmen
-    .doc = Legt die gesetzten Seiten über die, die das Dokument hielt: eine Seite, die zeichnet, was sie zeichnete, behält ihr Bild, und eine, die anderes zeichnet, wird neu gezeichnet.
+    .doc = Legt die gesetzten Seiten über die, die das Dokument hielt: eine Seite, die zeichnet, was sie zeichnete, behält ihr Vorschaubild, und eine, die anderes zeichnet, wird neu gezeichnet.
 
 d-sk6tqdpi-rows = Rows
 
 d-cxvgocg6 = Gliederung lesen
     .doc = Liest die Überschriften des Dokuments aus der Syntax seines Quelltextes.
-
-d-2pimchjc = Eine Seite zeichnen
-    .doc = Zeichnet eine Seite `width` Pixel breit und ihr Vorschaubild.
-
-d-2pimchjc-page = Page
-
-d-2pimchjc-width = Width
-
-d-ebsbeihs = Die nächste Seite zeichnen
-    .doc = Zeichnet die nächste Seite in der Breite, die das Fenster verlangt, eine pro Sekunde: ein langes Dokument füllt sich Seite für Seite, ohne dass jemand darauf wartet.
 
 d-63azmqnp = Den Quelltext neben der Seite zeigen
     .doc = Zeigt den Quelltext neben der Seite.
@@ -379,21 +378,20 @@ d-iv4urjhq = Probleme
 d-qpw3jv76 = Gliederung
     .doc = Zeigt die Überschriften des Dokuments oder kehrt zur Seite zurück.
 
-d-qwut2qdz = Vergrößern
-    .doc = Zeichnet die Seiten eine Stufe breiter.
+d-24nqhcd3 = Eine Seite für das Fenster zeichnen
+    .doc = Zeichnet die Seite an `at`, von 1 an gezählt, `width` Pixel breit, und antwortet mit der Adresse ihres Bildes. Das Bild gehört dem Fenster, das es verlangt hat: ein anderes Fenster zeichnet sein eigenes in der Breite, in der es steht, damit Anpassen und Zoomen eines Lesers nie ändert, was andere sehen.
 
-d-abulifuu = Verkleinern
-    .doc = Zeichnet die Seiten eine Stufe schmaler.
+d-24nqhcd3-at = Seite
 
-d-p2dixf6c = An die Seitenbreite anpassen
-    .doc = Zeichnet die Seiten so breit wie der Raum, in dem sie gezeigt werden.
+d-24nqhcd3-width = Breite
 
-d-p2dixf6c-width = Width
+d-jfq7vtwz = Das nächste Vorschaubild zeichnen
+    .doc = Zeichnet das Vorschaubild der nächsten Seite, die noch keins hat, eines pro Sekunde: die Leiste füllt sich Seite für Seite, ohne dass jemand wartet, und jedes Fenster des Dokuments liest dieselben Vorschaubilder.
 
 d-nsttu26n = Zu einer Seite blättern
     .doc = Blättert zu einer Seite, damit der Mensch zu ihr zurückkehrt.
 
-d-nsttu26n-page = Page
+d-nsttu26n-page = Seite
 
 d-2jljvrjq = Zum Problem springen
     .doc = Springt zu der Stelle, die ein Problem nennt.
@@ -505,7 +503,7 @@ d-rn3rpf4r = Statuszeile
     .w-pdf-ready = PDF bereit
 
 d-rwylofzj = Seitenbereich
-    .w-page-of = Seite { $value } von { $len }
+    .w-page-of = Seite { $index } von { $len }
     .w-zoom-out = Verkleinern
     .w-zoom-in = Vergrößern
     .w-fit-width = Breite anpassen
@@ -514,7 +512,10 @@ d-rwylofzj = Seitenbereich
     .w-this-document-lays-out-no-pages = Dieses Dokument legt keine Seiten an
     .w-pages = Seiten
     .w-page = Seite { $index }
-    .w-page-of-2 = Seite { $index } von { $len }
+    .w-page-of-2 = Seite { $value } von { $len }
+    .w-a-page-could-not-be-drawn = Eine Seite konnte nicht gezeichnet werden
+    .w-drawing-the-pages = Die Seiten werden gezeichnet
+    .w-typesetting = Wird gesetzt
     .w-page-its-words = Seite { $index }, ihre Wörter
     .w-words-selected = Wörter markiert
     .w-copy = Kopieren

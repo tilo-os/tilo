@@ -57,6 +57,30 @@
         },
         {
           "wait_for": "Page 1 of 1"
+        },
+        {
+          "wait_for": "Typesetting"
+        },
+        {
+          "count": {
+            "see": "Typesetting",
+            "is": 0
+          }
+        },
+        {
+          "wait_for": "Page 1 of 1"
+        },
+        {
+          "count": {
+            "see": "Page 1 of 1",
+            "is": 2
+          }
+        },
+        {
+          "count": {
+            "see": "Drawing the pages",
+            "is": 0
+          }
         }
       ]
     },
@@ -118,6 +142,24 @@
         },
         {
           "wait_for": "Page 1 of 1"
+        },
+        {
+          "count": {
+            "see": "Page 1 of 1",
+            "is": 2
+          }
+        },
+        {
+          "count": {
+            "see": "Drawing the pages",
+            "is": 0
+          }
+        },
+        {
+          "count": {
+            "see": "Fit width",
+            "is": 1
+          }
         }
       ]
     },
@@ -130,6 +172,24 @@
         },
         {
           "wait_for": "Page 1 of 1"
+        },
+        {
+          "count": {
+            "see": "Page 1 of 1",
+            "is": 2
+          }
+        },
+        {
+          "count": {
+            "see": "Drawing the pages",
+            "is": 0
+          }
+        },
+        {
+          "count": {
+            "see": "Fit width",
+            "is": 1
+          }
         }
       ]
     }
