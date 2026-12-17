@@ -33,20 +33,23 @@ export const STAGE_CSS = `
 }
 .w-workbench-bar .w-end-split { border-top: 1px solid var(--tilo-border); }
 @media (prefers-reduced-motion: no-preference) {
-  .w-workbench-bar:popover-open, .w-workbench-content > .w-split-pane:not([hidden]) {
+  .w-workbench-bar:popover-open {
     animation: tilo-pane-in 150ms ease-out;
+  }
+  .w-workbench-content > :is(.w-split-pane,.w-split-primary):not([hidden]) {
+    animation: tilo-view-enter 190ms cubic-bezier(.2,.75,.25,1);
+  }
+  .w-split-primary { --enter-from: -14px; }
+  .w-split-pane { --enter-from: 14px; }
+  .w-workbench-content:dir(rtl) { --inline-sign: -1; }
+  @keyframes tilo-view-enter {
+    from { opacity: .3; translate: calc(var(--enter-from) * var(--inline-sign,1)) 0; }
   }
   @keyframes tilo-pane-in { from { opacity: 0; transform: translateX(6px); } }
 }
 .w-workbench-content { flex: 1 1 0%; display: flex; min-width: 0; min-height: 0; }
-.w-workbench-content .w-split-pane { flex: 1 1 0%; min-width: 0; }
-.w-workbench-content .w-split-primary { flex: 1 1 0%; }
-.w-workbench-content[data-mode="both"] .w-split-primary { flex: 0 0 calc(var(--first) - 3px); }
+.w-workbench-content[data-mode="both"] .w-split-primary { flex: 0 0 var(--first); }
 .w-split-resizer:focus-visible { outline: 2px solid var(--tilo-accent); outline-offset: -2px; }
-@media (max-width: 900px) {
-
-  .w-workbench-content .w-split-pane { width: 100%; }
-}
 @media (max-width: 768px) {
   .w-workbench-bar { inset: auto 8px 64px auto; }
   .tilo-web-rail > .ts-tl-host { min-width: 0; }
@@ -58,7 +61,11 @@ export const STAGE_CSS = `
 export function workspaceStage({stage, rail, primary, pane, divider, open, close, locale}) {
   const doc = stage.ownerDocument;
   const win = doc.defaultView;
-  const narrow = win.matchMedia('(max-width: 900px)');
+  // Keep enough space for document commands and a usable composer on
+  // either side. The workspace rail takes some of the viewport on desktop.
+  const minimum = 360, gutter = 6;
+  divider.style.flexBasis = gutter + 'px';
+  let available = 0, compact = true, requested = 'first', preferred = 55;
   function element(tag, cls) {
     const el = doc.createElement(tag);
     el.className = cls;
@@ -109,14 +116,18 @@ export function workspaceStage({stage, rail, primary, pane, divider, open, close
     });
   }
   function show(next) {
-    mode = !companion ? 'first' : next === 'both' && narrow.matches ? 'second' : next;
+    requested = companion ? next : 'first';
+    render(requested === 'both' && compact ? 'second' : requested);
+  }
+  function render(visible) {
+    mode = visible;
     content.dataset.mode = mode;
     primary.hidden = mode === 'second';
     pane.hidden = mode === 'first';
     divider.hidden = mode !== 'both';
     first.hidden = !companion;
     second.hidden = end.hidden = !companion;
-    both.hidden = !companion || narrow.matches;
+    both.hidden = !companion || compact;
     for (const [i, button] of [first, second, both].entries()) {
       button.setAttribute('aria-pressed', String(mode === ['first', 'second', 'both'][i]));
     }
@@ -126,7 +137,7 @@ export function workspaceStage({stage, rail, primary, pane, divider, open, close
   // transient view marker in history, never a draft or resource identifier.
   const viewId = win.crypto.getRandomValues(new Uint32Array(2)).join('-');
   function rememberSide() {
-    if (!narrow.matches) return;
+    if (!compact) return;
     const history = win.history;
     const state = history.state;
     if (state?.tiloView?.id === viewId && state.tiloView.side) return;
@@ -138,13 +149,23 @@ export function workspaceStage({stage, rail, primary, pane, divider, open, close
     show(event.state.tiloView.side ? 'both' : 'first');
   }
   win.addEventListener('popstate', navigate);
-  function layoutChanged() {
-    if (mode !== 'both') return;
-    const activeSide = pane.contains(doc.activeElement);
-    if (activeSide) rememberSide();
-    show(activeSide ? 'second' : 'first');
+  function layoutChanged(width) {
+    if (!width || width === available + gutter) return;
+    const wasCompact = compact;
+    available = width - gutter;
+    compact = available < minimum * 2;
+    if (!compact) sizePanes();
+    if (wasCompact === compact) return;
+    // A forced single pane is temporary. Explicitly focusing a single
+    // document, including via Back, overrides the remembered split.
+    if (compact && requested === 'both') {
+      const activeSide = pane.contains(doc.activeElement);
+      if (activeSide) rememberSide();
+      render(activeSide ? 'second' : 'first');
+    } else render(requested);
   }
-  narrow.addEventListener('change', layoutChanged);
+  const observer = new win.ResizeObserver(([entry]) => layoutChanged(entry.contentRect.width));
+  observer.observe(content);
   function focusView(next) {
     if (next === 'second') rememberSide();
     show(next);
@@ -167,14 +188,20 @@ export function workspaceStage({stage, rail, primary, pane, divider, open, close
     if (app) { open(app); bar.hidePopover(); toggle.focus(); }
   };
   divider.tabIndex = 0;
-  divider.setAttribute('aria-valuemin', '30');
-  divider.setAttribute('aria-valuemax', '70');
-  function resize(value) {
-    ratio = Math.max(30, Math.min(70, value));
-    content.style.setProperty('--first', ratio + '%');
+  function sizePanes() {
+    const limit = Math.max(30, minimum * 100 / available);
+    ratio = Math.max(limit, Math.min(100 - limit, preferred));
+    primary.style.setProperty('--first', (available * ratio / 100) + 'px');
+    divider.setAttribute('aria-valuemin', String(Math.round(limit)));
+    divider.setAttribute('aria-valuemax', String(Math.round(100 - limit)));
     divider.setAttribute('aria-valuenow', String(Math.round(ratio)));
   }
-  resize(ratio);
+  function resize(value) {
+    if (compact) return;
+    preferred = Math.max(30, Math.min(70, value));
+    sizePanes();
+    preferred = ratio;
+  }
   divider.onkeydown = event => {
     const step = win.getComputedStyle(content).direction === 'rtl' ? -5 : 5;
     const next = {ArrowLeft: ratio - step, ArrowRight: ratio + step, Home: 30, End: 70, Enter: 50};
@@ -184,20 +211,22 @@ export function workspaceStage({stage, rail, primary, pane, divider, open, close
   };
   divider.ondblclick = () => resize(50);
   divider.onpointerdown = e => {
-    if (e.button !== 0 || drag !== null) return;
+    if (e.button !== 0 || drag !== null || compact) return;
     divider.setPointerCapture(e.pointerId);
-    drag = e.pointerId;
+    const rect = content.getBoundingClientRect();
+    const rtl = win.getComputedStyle(content).direction === 'rtl';
+    const center = divider.getBoundingClientRect().left + divider.offsetWidth / 2;
+    drag = {id:e.pointerId, rtl, rect, offset:e.clientX - center};
     divider.dataset.dragging = 'true';
   };
   divider.onpointermove = e => {
-    if (e.pointerId !== drag) return;
-    const rect = content.getBoundingClientRect();
-    const fromStart = win.getComputedStyle(content).direction === 'rtl'
-      ? rect.right - e.clientX : e.clientX - rect.left;
-    if (rect.width) resize(fromStart * 100 / rect.width);
+    if (e.pointerId !== drag?.id || compact) return;
+    const {rect, rtl, offset} = drag;
+    const x = e.clientX - offset;
+    resize(((rtl ? rect.right - x : x - rect.left) - gutter / 2) * 100 / available);
   };
   divider.onlostpointercapture = divider.onpointercancel = divider.onpointerup = e => {
-    if (drag === e.pointerId) {
+    if (drag?.id === e.pointerId) {
       drag = null;
       delete divider.dataset.dragging;
     }
@@ -227,9 +256,10 @@ export function workspaceStage({stage, rail, primary, pane, divider, open, close
       bar.title = name;
       first.textContent = first.title = title;
       primary.setAttribute('aria-label', title);
-      if (activate && mode === 'second') show(narrow.matches ? 'first' : 'both');
+      if (activate && mode === 'second') show(compact ? 'first' : 'both');
     },
     side(title) {
+      if (title) layoutChanged(content.clientWidth);
       companion = Boolean(title);
       second.textContent = second.title = title;
       pane.setAttribute('aria-label', title);
@@ -238,7 +268,7 @@ export function workspaceStage({stage, rail, primary, pane, divider, open, close
     },
     dispose() {
       toggle.remove();
-      narrow.removeEventListener('change', layoutChanged);
+      observer.disconnect();
       win.removeEventListener('popstate', navigate);
     },
   };

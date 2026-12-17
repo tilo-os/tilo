@@ -403,8 +403,7 @@ const SPLIT_STAGE_CSS = `
   overflow: hidden;
 }
 .w-split-resizer {
-  flex: 0 0 6px;
-  width: 6px;
+  flex: none;
   cursor: col-resize;
   position: relative;
   touch-action: none;
@@ -413,7 +412,7 @@ const SPLIT_STAGE_CSS = `
 .w-split-resizer::before, .w-split-resizer::after {
   content: "";
   position: absolute;
-  inset: 0 -4px;
+  inset: 0 -5px;
   background: linear-gradient(var(--tilo-border),var(--tilo-border)) center / 1px 100% no-repeat;
 }
 .w-split-resizer::after {
@@ -425,8 +424,18 @@ const SPLIT_STAGE_CSS = `
   background: var(--tilo-text-dim);
   opacity: .45;
 }
+/* Extend the touch target around the grip, clear of adjacent scrollbars. */
+@media (pointer: coarse) {
+  .w-split-resizer::after {
+    border: 16px solid transparent;
+    background-clip: padding-box;
+    box-sizing: content-box;
+    border-radius: 20px;
+    inset-inline: -20px;
+  }
+}
 .w-split-resizer:is(:hover,:focus-visible,[data-dragging])::after {
-  background: var(--tilo-accent);
+  background-color: var(--tilo-accent);
   opacity: 1;
   scale: 1.25 1.5;
 }
@@ -434,8 +443,8 @@ const SPLIT_STAGE_CSS = `
   .w-split-resizer::after { transition: scale 160ms ease-out, opacity 120ms ease; }
 }
 .w-split-pane {
-  flex: 0 0 44%;
-  min-width: 280px;
+  flex: 1 1 0%;
+  min-width: 0;
   min-height: 0;
   height: 100%;
   display: flex;

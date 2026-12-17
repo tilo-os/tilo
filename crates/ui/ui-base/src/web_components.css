@@ -514,25 +514,6 @@ html, body {
 }
 
 /* ── Split Stage ── */
-.w-split-stage {
-  display: flex;
-  flex-direction: row;
-  width: 100%;
-  height: 100%;
-  min-width: 0;
-  min-height: 0;
-  overflow: hidden;
-  background: var(--tilo-ground);
-}
-.w-split-pane {
-  display: flex;
-  flex-direction: column;
-  flex: 1 1 0%;
-  min-width: 240px;
-  min-height: 0;
-  overflow: hidden;
-  background: var(--tilo-ground);
-}
 .w-split-header {
   display: flex;
   align-items: center;
@@ -544,20 +525,6 @@ html, body {
   background: var(--tilo-sidebar, var(--tilo-ground));
   flex: 0 0 auto;
 }
-.w-split-resizer {
-  flex: 0 0 5px;
-  width: 5px;
-  cursor: col-resize;
-  background: transparent;
-  border-left: 1px solid var(--tilo-border);
-  transition: background var(--tilo-fade, 120ms) ease;
-}
-.w-split-resizer:hover,
-.w-split-resizer.dragging {
-  background: color-mix(in srgb, var(--tilo-accent) 35%, transparent);
-  border-left-color: var(--tilo-accent);
-}
-
 .w-grid {
   --grid-min: 11rem;
   display: grid;
@@ -1054,8 +1021,8 @@ html, body {
 }
 /* In a roomy conversation, keep the first draft next to the question.
    Leave the editor mounted when the first message arrives or the keyboard
-   shrinks the pane. Narrow and short panes retain the pinned footer. */
-@container draft-pane (width >= 520px) and (height >= 500px) {
+   shrinks the pane. Short panes retain the pinned footer. */
+@container draft-pane (width >= 350px) and (height >= 500px) {
   .w-docked-content:has(> .w-col > .w-col:only-child > .w-empty.inline + .w-col > .w-btn[data-fill]) {
     &, & > .w-col, & > .w-col > .w-col { display: contents; }
     & .w-spacer { display: none; }
@@ -1089,6 +1056,17 @@ html, body {
         & > .tilo-glyph { color: var(--tilo-accent); }
         &:last-child:nth-child(odd) { grid-column: 1 / -1; }
       }
+    }
+    @container draft-pane (width < 520px) {
+      & .w-empty.inline + .w-col {
+        grid-template-columns: minmax(0, 1fr);
+        row-gap: 6px !important;
+        & > .w-btn[data-fill] {
+          min-height: 44px; padding: 5px 10px; gap: 8px; border-radius: 11px;
+          text-wrap: pretty;
+        }
+      }
+      & .w-empty.inline .w-empty-title { font-size: 22px; }
     }
     & + .w-docked-foot {
       padding-block: 12px;

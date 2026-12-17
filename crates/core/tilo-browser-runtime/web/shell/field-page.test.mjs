@@ -1392,6 +1392,29 @@ test('workspace stage preserves edits through focus, resizing and refused docume
       const width = primary.offsetWidth;
       divider.dispatchEvent(new KeyboardEvent('keydown', {key:'ArrowLeft'}));
       const resized = primary.offsetWidth < width;
+      // Only the workspace changes size. A browser sidebar, system rail or
+      // embedding host can leave less room than window.innerWidth suggests.
+      const content = pane.parentElement;
+      const fit = async pixels => {
+        content.style.width = pixels + 'px';
+        await new Promise(requestAnimationFrame);
+        await new Promise(requestAnimationFrame);
+      };
+      draft.focus();
+      draft.setSelectionRange(5, 6);
+      await fit(780);
+      divider.dispatchEvent(new KeyboardEvent('keydown', {key:'End'}));
+      if (pane.offsetWidth < 360 || primary.offsetWidth < 360 || divider.hidden) throw Error('Cramped split');
+      const preferred = primary.offsetWidth;
+      await fit(390);
+      if (!both.hidden || !primary.hidden || pane.offsetWidth !== 390) throw Error('Lost active view');
+      await fit(780);
+      if (both.hidden || divider.hidden || primary.offsetWidth !== preferred ||
+          document.activeElement !== draft || draft.selectionStart !== 5) throw Error('Lost split or caret');
+      second.click();
+      await fit(390);
+      await fit(1024);
+      if (!primary.hidden || both.hidden) throw Error('Lost the explicit focus choice or split command');
       first.click();
       const hidden = pane.hidden;
       second.click();
@@ -3282,6 +3305,10 @@ test('Assistant keeps the first draft focused as it settles below the reply', as
         const starter = app.surface.querySelector('button');
         if (y(field) >= y(starter) || starter.getBoundingClientRect().bottom > pane.getBoundingClientRect().bottom) {
           throw Error('A short desktop split displaced the draft or clipped its starter');
+        }
+        pane.style.width = '360px';
+        if (y(field) >= y(starter) || document.activeElement !== field) {
+          throw Error('Narrowing the workspace displaced the draft');
         }
         pane.style.height = '360px';
         if (y(field) <= y(starter)) throw Error('The keyboard covered the draft');
