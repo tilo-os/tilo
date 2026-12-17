@@ -4595,15 +4595,15 @@ view step_approval(call_id: Text, s: host.Invoked) {
             and a.verb != ""
             and a.plural != .none
             and not a.destructive
-        stack(gap: .tight) {
+        ui.Card {
             if a.words != "" {
-                ui.Text(a.words, role: .caption)
+                ui.Text(a.words, role: .subheading)
             }
             if let on = a.on {
-                ui.Text(on, role: .caption, secondary: true)
+                ui.Text(on)
             }
             for f in lines {
-                ui.Text(f.value, role: .caption, secondary: true)
+                ui.Text(f.value, secondary: true)
             }
             if not labelled.is_empty() {
                 ui.PropertyList {
@@ -4611,6 +4611,10 @@ view step_approval(call_id: Text, s: host.Invoked) {
                         ui.Property(f.label, f.value)
                     }
                 }
+            }
+            std.action_effects(a.effects, writer: e -> e.app, what: e -> e.what)
+            if a.destructive {
+                ui.Text("Undo can't bring this back", secondary: true)
             }
             row(gap: .tight, wrap: true) {
                 if a.offers.contains(.approve) {
@@ -4623,20 +4627,25 @@ view step_approval(call_id: Text, s: host.Invoked) {
                         on press: host.resolve(s.record, "approve")
                     }
                 }
-                if can_always {
-                    ui.Button("Always", size: .small) {
-                        on press: host.resolve(s.record, "approve_and_grant")
-                    }
-                }
                 if a.offers.contains(.decline) {
-                    ui.Button(
-                        a.decline ?? std.say("Deny"),
-                        icon: .x,
-                        role: .destructive,
-                        size: .small,
-                    ) {
+                    ui.Button(a.decline ?? std.say("Deny"), icon: .x, size: .small) {
                         on press: host.resolve(s.record, "decline")
                     }
+                }
+            }
+            if can_always {
+                let asker = a.by.agent?.name ?? a.by.app?.title ?? ""
+                row(gap: .tight, align: .center, wrap: true) {
+                    ui.Button("Always", size: .small, role: .plain) {
+                        on press: host.resolve(s.record, "approve_and_grant")
+                    }
+                    ui.Text(
+                        if asker == "" {
+                            "{a.verb} {a.plural ?? ""}"
+                        } else { "{asker} · {a.verb} {a.plural ?? ""}" },
+                        role: .caption,
+                        secondary: true,
+                    )
                 }
             }
         }

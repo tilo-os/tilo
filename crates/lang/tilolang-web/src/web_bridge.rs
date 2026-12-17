@@ -192,6 +192,43 @@ impl Invoker for WebForeignInvoker {
     }
 }
 
+/// A turn can answer a simple decision for this viewer. Leave device prompts,
+/// pickers and editable questions to the system view that collects their inputs.
+fn inline_approval(
+    item: tilolang_tilo::invocations::Invocation,
+    workspace: &str,
+    id: &str,
+    viewer: &str,
+) -> Option<tilolang_tilo::invocations::Invocation> {
+    let a = item.asked.as_deref()?;
+    if item.id.as_deref() != Some(id)
+        || item.person.as_deref() != Some(viewer)
+        || a.workspace != workspace
+        || a.record.workspace != workspace
+        || a.record.record != id
+        || a.record.device.is_some()
+        || item.action.as_ref() != Some(&a.action)
+        || !a.facts.choices.is_empty()
+        || !a.facts.takes.is_empty()
+        || !a.facts.form.is_empty()
+        || a.facts.files.is_some()
+        || a.facts.answered_by.is_some()
+        || a.facts.retry.is_some()
+        || a.facts.picture.is_some()
+    {
+        return None;
+    }
+    Some(tilolang_tilo::invocations::Invocation {
+        id: item.id,
+        status: item.status,
+        by: item.by,
+        asked: item.asked,
+        started_ms: item.started_ms,
+        remembered: item.remembered,
+        ..Default::default()
+    })
+}
+
 /// Rows fetched per virtual list window request.
 const VIRTUAL_WINDOW: u32 = 200;
 
@@ -207,6 +244,8 @@ pub struct WebUiPage {
     // Refreshing a document invalidates the rows, not the reader's place.
     history_start: BTreeMap<(Level, String), u32>,
     activity: BTreeMap<String, tilolang_runtime::Invoked>,
+    approvals: BTreeMap<String, tilolang_tilo::invocations::Invocation>,
+    viewer_id: Option<String>,
     store_generation: u64,
     history_page: Option<tilolang_runtime::ResourceRef>,
     foreign_calls: Rc<RefCell<Vec<Json>>>,
@@ -284,6 +323,11 @@ impl WebUiPage {
             list_windows: BTreeMap::new(),
             history_start: BTreeMap::new(),
             activity: BTreeMap::new(),
+            approvals: BTreeMap::new(),
+            viewer_id: staging
+                .viewer_id
+                .filter(|id| !id.is_empty())
+                .map(str::to_owned),
             store_generation: 1,
             history_page: None,
             foreign_calls,
@@ -571,12 +615,30 @@ impl WebUiPage {
         &mut self,
         workspace: &str,
         batch: Option<&BTreeMap<String, Json>>,
-    ) -> Option<String> {
+    ) -> Result<Option<String>, String> {
         use tilolang_tilo::invocations::{Invocation as Record, invoked};
         let mut changed = false;
-        for (key, id) in self.invocation_reads() {
+        let reads = self.invocation_reads();
+        // Chat's inline decision queries waiting invocations. Project only the
+        // keyed reads the browser already follows, never the workspace inventory.
+        let viewer = self.viewer_id.as_deref().filter(|_| {
+            matches!(
+                self.protocol.instance.app(),
+                "so.tilo.chat" | "so.tilo.assistant"
+            )
+        });
+        let mut approvals = BTreeMap::new();
+        for (key, id) in reads {
             let next = if let Some(records) = batch {
                 let Some(value) = records.get(&id) else {
+                    if let Some(previous) = self.approvals.get(&id)
+                        && previous
+                            .asked
+                            .as_ref()
+                            .is_some_and(|a| a.workspace == workspace)
+                    {
+                        approvals.insert(id, previous.clone());
+                    }
                     continue;
                 };
                 <Record as serde::Deserialize>::deserialize(value)
@@ -584,6 +646,12 @@ impl WebUiPage {
                     .filter(|_| !workspace.is_empty())
                     .map(|item| {
                         let mut read = invoked(workspace, &id, &item);
+                        if read.state == "waiting"
+                            && let Some(viewer) = viewer
+                            && let Some(approval) = inline_approval(item, workspace, &id, viewer)
+                        {
+                            approvals.insert(id.clone(), approval);
+                        }
                         if matches!(read.state.as_str(), "running" | "waiting") {
                             read.duration_ms = value
                                 .get("duration_ms")
@@ -607,13 +675,25 @@ impl WebUiPage {
             }
             changed = true;
         }
+        // The host may change the question or withdraw an offer without
+        // changing the step's summary or its waiting state.
+        if approvals != self.approvals {
+            let host = self.protocol.instance.host().ok_or("No window host")?;
+            host.runtime().set_reading(
+                &tilolang_runtime::foreign::listing_of("tilo.invocations#Invocation"),
+                &serde_json::json!({(tilolang_runtime::foreign::LISTED): approvals.values().collect::<Vec<_>>()}).to_string(),
+            ).map_err(|e| e.to_string())?;
+            self.approvals = approvals;
+            self.protocol.instance.sync();
+            changed = true;
+        }
         if !changed {
-            return None;
+            return Ok(None);
         }
         // These are view state updates. Keep virtual rows until the protocol
         // replaces them, since their document generation has not changed.
         self.exchange();
-        Some(self.render())
+        Ok(Some(self.render()))
     }
 
     // Only follow keyed pages the visible view reads, under the declared Activity type.

@@ -985,6 +985,7 @@ d-wysicvmq = Zugschritt
     .w-undo = Rückgängig
 
 d-klarcdoz = Schritt-Freigabe
+    .w-undo-can-t-bring-this-back = Das lässt sich nicht rückgängig machen
     .w-allow = Erlauben
     .w-always = Immer
     .w-deny = Verweigern

@@ -1668,3 +1668,88 @@ fn browser_embeds_an_address_submitted_here_and_drops_it_on_an_unsupported_schem
     assert!(!submit("file:///garden").contains("<iframe"));
     assert!(tilolang_web::app_close(h));
 }
+
+#[test]
+fn assistant_answers_only_the_current_viewers_live_step() {
+    let mut files = app_files();
+    files.retain(|path, _| !path.starts_with("apps/tl/assistant/"));
+    let id = "7dd61b4a-ea68-46fe-a13a-b54cd870fadc";
+    files.insert(
+        "apps/tl/assistant/app.tl".into(),
+        r#"app so.tilo.assistant "Assistant" ()
+use so.tilo.chat as chat
+type Root {}
+root r: Root
+default view window for Root
+view window(r: Root) {
+    let id = "7dd61b4a-ea68-46fe-a13a-b54cd870fadc"
+    if let step = invoked(id) {
+        chat.turn_step(id, step, false)
+    }
+}
+"#
+        .into(),
+    );
+    let opened = open(
+        &files_json(&files),
+        "apps/tl/assistant",
+        r#"{"viewerId":"ada"}"#,
+    );
+    assert_eq!(opened["ok"], true, "{}", opened["message"]);
+    let h = handle(&opened);
+    let send = |record: &Json| {
+        let batch = serde_json::json!({(id):record});
+        let result: Json = serde_json::from_str(&tilolang_web::web_set_invocations(
+            h,
+            "w",
+            &batch.to_string(),
+        ))
+        .expect("response");
+        assert_eq!(result["ok"], true, "{result}");
+        result["body"].as_str().unwrap_or_default().to_owned()
+    };
+    let mut record = serde_json::json!({
+        "id":id, "person":"ada", "status":"waiting", "action":"calendar#read",
+        "asked":{
+            "workspace":"w","workspaceName":"Studio","record":{"workspace":"w","record":id},
+            "app":"calendar","action":"calendar#read","askedAtMs":9,
+            "by":{"agent":{"id":"scout","name":"Scout"}},
+            "offers":["approve","decline"],"words":"Check the release date?",
+            "name":"Allow once","facts":[{"label":"Calendar","value":"Team schedule"}]
+        }
+    });
+    let body = send(&record);
+    assert!(body.contains("Team schedule"), "{}", page_text(&body));
+    for (label, decision) in [("Allow once", "approve"), ("Deny", "decline")] {
+        let tag = body
+            .split_once(label)
+            .expect("decision")
+            .0
+            .rsplit_once("<button")
+            .expect("button")
+            .1;
+        let pressed = fire(h, tag);
+        let call = &pressed["pressed"][0];
+        assert_eq!(call["action"], "resolve", "{call}");
+        assert_eq!(call["resource"], id);
+        assert_eq!(call["workspace"], "w");
+        assert_eq!(call["argument"]["resolution"], decision);
+    }
+    record["asked"]["offers"] = serde_json::json!(["decline"]);
+    let body = send(&record);
+    assert!(body.contains("Deny") && !body.contains("Allow once"));
+    for (field, value) in [
+        ("/person", serde_json::json!("bob")),
+        ("/asked/record/workspace", serde_json::json!("other")),
+        ("/asked/record/record", serde_json::json!("other")),
+        ("/asked", Json::Null),
+    ] {
+        let mut invalid = record.clone();
+        *invalid.pointer_mut(field).expect("field") = value;
+        let hidden = send(&invalid);
+        assert!(!hidden.contains("Deny") && !hidden.contains("Team schedule"));
+        assert!(send(&record).contains("Deny"));
+    }
+    assert!(!send(&Json::Null).contains("Team schedule"));
+    assert!(tilolang_web::web_close_app(h));
+}

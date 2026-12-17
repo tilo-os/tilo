@@ -588,7 +588,7 @@ pub fn web_set_invocations(handle: u32, workspace: &str, records: &str) -> Strin
     with_web_page(handle, |page| {
         let batch: Option<BTreeMap<String, Json>> =
             serde_json::from_str(records).map_err(|why| format!("bad invocation batch: {why}"))?;
-        Ok(json!({"body": page.set_invocations(workspace, batch.as_ref())}))
+        Ok(json!({"body": page.set_invocations(workspace, batch.as_ref())?}))
     })
 }
 

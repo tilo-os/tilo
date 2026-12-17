@@ -1841,6 +1841,27 @@ textarea.w-input { resize: vertical; min-height: 64px; }
 }
 .w-msg .w-msg-time { margin-inline-start: 0; }
 .w-msg > .w-reading { overflow-wrap: anywhere; font-size: 15px; gap: 0.75em; }
+/* Decisions and embedded cards share the width of the reply. Keep long
+   action labels readable even in a split conversation on a touch screen. */
+.w-msg .w-card:not(.interactive) {
+  border-radius: calc(var(--tilo-radius, 8px) + 5px);
+  background: color-mix(in srgb, var(--tilo-raised) 52%, transparent);
+  overflow-wrap: anywhere;
+  & > .w-card-body > .role-subheading { font-size: 15px; text-wrap: pretty; }
+  & > .w-card-body > .w-row > .w-btn.small:not(.icon-only) {
+    min-height: 32px; height: auto; max-width: 100%;
+    font-size: 13px; white-space: normal; padding: 5px 10px;
+  }
+  @media (pointer: coarse) {
+    & > .w-card-body > .w-row > .w-btn.small:not(.icon-only) {
+      min-height: 44px; font-size: 14px;
+    }
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    transition: opacity var(--tilo-fade, 120ms) ease, translate var(--tilo-move, 160ms) var(--tilo-settle, ease-out);
+    @starting-style { opacity: 0; translate: 0 4px; }
+  }
+}
 .w-msg .w-msg-author { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .w-msg .w-msg-time { flex: none; }
 @media (pointer: coarse) {
@@ -2410,7 +2431,9 @@ textarea.w-input { resize: vertical; min-height: 64px; }
 
 /* ── PropertyList & Facts ── */
 .w-props, .w-facts { margin: 0; display: flex; flex-direction: column; gap: 6px; }
+.w-props { container: properties / inline-size; width: 100%; min-width: 0; }
 .w-prop-row {
+  overflow-wrap: anywhere;
   display: flex;
   align-items: baseline;
   justify-content: space-between;
@@ -2420,6 +2443,12 @@ textarea.w-input { resize: vertical; min-height: 64px; }
 }
 .w-prop-row dt { color: var(--tilo-text-dim); font-size: 13px; margin: 0; }
 .w-prop-row dd { color: var(--tilo-text); font-size: 13px; margin: 0; text-align: right; font-variant-numeric: tabular-nums; }
+
+.w-prop-row:last-child { border-bottom: 0; }
+@container properties (max-width: 360px) {
+  .w-prop-row { flex-direction: column; align-items: stretch; gap: 3px; }
+  .w-prop-row dd { text-align: start; }
+}
 
 /* ── Tables & Sheets ── */
 .w-table-wrap, .w-sheet { width: 100%; overflow-x: auto; border: 1px solid var(--tilo-border); border-radius: var(--tilo-radius, 8px); }
