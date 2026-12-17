@@ -568,6 +568,29 @@ fn later_evidence(item: &OpenLoopItem, cand: &DistilledOpenLoop, now_ms: i64) ->
 
 // Reserve five minutes for private preparation, or half the remaining
 // window for a short promise. Re-reading the same promise cannot slide it.
+fn update_preparation(
+    preparation: &mut BTreeMap<String, i64>,
+    ex: &mut OpenLoopItem,
+    cand: &DistilledOpenLoop,
+    now_ms: i64,
+) -> bool {
+    let preparing = cand.delivery
+        && cand.review_at_ms == ex.review_at_ms
+        && preparation.get(&ex.id).is_some_and(|at| *at <= now_ms)
+        && cand.passages.keys().any(|p| ex.passage_digests.contains(p));
+    apply_review_time(ex, cand, now_ms);
+    if preparing && ex.state == OpenLoopState::WaitingOnOther {
+        ex.state = OpenLoopState::Open;
+    }
+    if cand.review_at_ms.is_some() {
+        preparation.remove(&ex.id);
+        if let Some(at) = preparation_time(ex, cand) {
+            preparation.insert(ex.id.clone(), at);
+        }
+    }
+    preparing
+}
+
 fn preparation_time(item: &OpenLoopItem, next: &DistilledOpenLoop) -> Option<i64> {
     let due = next.review_at_ms?;
     let lead = (due.saturating_sub(item.opened_at_ms) / 2).clamp(0, 300_000);
@@ -1217,22 +1240,9 @@ impl OpenLoopsBook {
             if unqualified(&domain(&ex.area, &ex.sub_area)).is_none() {
                 (ex.area, ex.sub_area) = (area, sub_area);
             }
-            let preparing = cand.delivery
-                && cand.review_at_ms == ex.review_at_ms
-                && self.preparation.get(&ex.id).is_some_and(|at| *at <= now_ms)
-                && cand.passages.keys().any(|p| ex.passage_digests.contains(p));
-            apply_review_time(ex, cand, now_ms);
-            if preparing && ex.state == OpenLoopState::WaitingOnOther {
-                ex.state = OpenLoopState::Open;
-            }
+            let preparing = update_preparation(&mut self.preparation, ex, cand, now_ms);
             if ex.linked_task.is_none() {
                 ex.title = title;
-            }
-            if cand.review_at_ms.is_some() {
-                self.preparation.remove(&ex.id);
-                if let Some(at) = preparation_time(ex, cand) {
-                    self.preparation.insert(ex.id.clone(), at);
-                }
             }
             apply_non_empty(&mut ex.source, source);
             // An observation cannot borrow a previous citation or its verification
