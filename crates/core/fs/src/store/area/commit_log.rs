@@ -526,8 +526,7 @@ impl CommitLog {
     }
 
     /// The sealed segments not known to be on the disk, and whether the directory needs a sync
-    /// for their names, for a barrier to sync; it hands back what it could not
-    /// ([`Self::unsynced_again`]).
+    /// for their names, for a barrier to sync.
     pub(super) fn take_unsynced_segments(&mut self) -> (Vec<(u64, Arc<File>)>, bool) {
         (
             std::mem::take(&mut self.unsynced_segments),
@@ -535,24 +534,11 @@ impl CommitLog {
         )
     }
 
-    /// Segments [`Self::take_unsynced_segments`] took that did not reach the disk.
-    pub(super) fn unsynced_again(&mut self, segments: Vec<(u64, Arc<File>)>, names: bool) {
-        let later = std::mem::replace(&mut self.unsynced_segments, segments);
-        self.unsynced_segments.extend(later);
-        self.names_unsynced |= names;
-    }
-
     /// The sealed segments no barrier marked synced, for one to mark once it synced the bytes
     /// their frames name ([`Self::mark_synced`]): every frame of them was appended before this,
     /// so the bytes it names were taken by this barrier or an earlier one.
     pub(super) fn take_unmarked(&mut self) -> Vec<u64> {
         std::mem::take(&mut self.unmarked)
-    }
-
-    /// Segments [`Self::take_unmarked`] took that a barrier did not mark.
-    pub(super) fn unmarked_again(&mut self, segments: Vec<u64>) {
-        let later = std::mem::replace(&mut self.unmarked, segments);
-        self.unmarked.extend(later);
     }
 
     /// Mark `segments` synced: the bytes their frames name are on the disk, so opening the

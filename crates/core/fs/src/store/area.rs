@@ -423,6 +423,8 @@ pub struct FileArea {
     /// written: the data half of that barrier. Only a store syncing on a window adds to it;
     /// [`Self::sync_written`] fsyncs them before the index that names them.
     written: Mutex<Vec<AreaKey>>,
+    /// Why a sync of the area failed, once one did ([`Self::fail`]).
+    failed: std::sync::OnceLock<String>,
     /// Run once by the next barrier between syncing the data and syncing the log.
     #[cfg(test)]
     before_log_sync: Mutex<Option<Box<dyn FnOnce() + Send>>>,
@@ -623,11 +625,33 @@ mod power {
 
 impl FileArea {
     fn sync(&self, file: &File) -> io::Result<()> {
+        self.check()?;
         if self.durable {
-            sync_data(file)
+            sync_data(file).inspect_err(|error| self.fail(error))
         } else {
             Ok(())
         }
+    }
+
+    /// A sync failed with `error`. What it covered may be lost, and a sync after it that
+    /// succeeds says nothing of that: after a failed `fsync`, Linux may drop the dirty pages it
+    /// covered and count them clean, so the next `fsync` of the same file answers success. The
+    /// area syncs nothing more and answers nothing as on the disk until it is opened again,
+    /// which checks what its log names against the disk.
+    fn fail(&self, error: &io::Error) {
+        if self.failed.set(error.to_string()).is_ok() {
+            tracing::error!(%error, "a sync of the content area failed: it keeps nothing more until it opens again");
+        }
+    }
+
+    /// Whether the area may still sync: not once a sync failed ([`Self::fail`]).
+    fn check(&self) -> io::Result<()> {
+        self.failed.get().map_or(Ok(()), |why| {
+            Err(io::Error::other(format!(
+                "a sync of the content area failed ({why}): what it held may not be on the disk, \
+                 and it keeps nothing more until it is opened again"
+            )))
+        })
     }
 
     fn database(&self) -> io::Result<Arc<Database>> {
@@ -749,6 +773,7 @@ impl FileArea {
             compacting: Mutex::new(()),
             checkpointed: AtomicU64::new(0),
             written: Mutex::new(Vec::new()),
+            failed: std::sync::OnceLock::new(),
             #[cfg(test)]
             before_log_sync: Mutex::new(None),
             #[cfg(test)]
@@ -975,9 +1000,11 @@ impl FileArea {
     /// record whose bytes another is still syncing.
     ///
     /// # Errors
-    /// The bytes or the log could not be synced: what was taken goes back for the next call.
+    /// The bytes or the log could not be synced, and the area keeps nothing more
+    /// ([`Self::fail`]); or an earlier sync failed.
     fn make_durable(&self) -> io::Result<()> {
         let _one = self.durability.lock_recover();
+        self.check()?;
         let (unsynced, current, (segments, names), marks, dir) = {
             let mut log = self.log.lock_recover();
             let Some(kept) = log.as_mut() else {
@@ -1022,17 +1049,15 @@ impl FileArea {
             }
             current.as_ref().map_or(Ok(()), commit_log::ToSync::sync)
         });
-        if let Some(kept) = self.log.lock_recover().as_mut() {
-            if let Some(current) = &current {
-                kept.sync_ended(current, synced.is_ok());
-            }
-            if synced.is_err() {
-                kept.unsynced_again(segments, names);
-                kept.unmarked_again(marks);
-            }
+        if let Some(current) = &current
+            && let Some(kept) = self.log.lock_recover().as_mut()
+        {
+            kept.sync_ended(current, synced.is_ok());
         }
-        if synced.is_err() {
-            self.unsynced_again(unsynced);
+        // Nothing it took is synced again: the next sync of the same files could answer
+        // success for pages the disk dropped.
+        if let Err(error) = &synced {
+            self.fail(error);
         }
         synced
     }
@@ -1080,8 +1105,8 @@ impl FileArea {
         };
         // Each byte the layer names was noted before its record was committed, so it is in what
         // was just taken, or a barrier this waited for synced it.
-        if let Err(error) = self.sync_unsynced(&unsynced) {
-            self.unsynced_again(unsynced);
+        if let Err(error) = self.check().and_then(|()| self.sync_unsynced(&unsynced)) {
+            self.fail(&error);
             return Err(error);
         }
         drop(durability);
@@ -1090,7 +1115,10 @@ impl FileArea {
             txn.set_durability(redb::Durability::Immediate)
                 .map_err(db_error)?;
             layer.checkpoint(&txn)?;
-            txn.commit().map_err(db_error)?;
+            // A commit that waits for the disk and fails may have failed its `fsync`.
+            txn.commit()
+                .map_err(db_error)
+                .inspect_err(|error| self.fail(error))?;
         }
         let mut layers = self.overlay.write_recover();
         layers.checkpointing = None;
@@ -1136,7 +1164,8 @@ impl FileArea {
     }
 
     /// Take the bytes commits named that are not on the disk yet, for a barrier to sync before
-    /// the log; it hands back what it could not ([`Self::unsynced_again`]).
+    /// the log; one that could not begin hands it back ([`Self::unsynced_again`]). Once a sync
+    /// of it began, nothing it took is handed back ([`Self::fail`]).
     fn take_unsynced(&self) -> Unsynced {
         let written = std::mem::take(&mut *self.written.lock_recover());
         let mut state = self.lock();
@@ -2399,10 +2428,11 @@ impl FileArea {
     /// Answers whether there was anything to sync, and so whether it made the index durable.
     ///
     /// # Errors
-    /// An entry's file, a pack or the log could not be synced; what was not stays queued for
-    /// the next barrier, and no record naming it is made durable.
+    /// An entry's file, a pack or the log could not be synced, now or before: no record naming
+    /// what it wrote is made durable, and the area keeps nothing more until it opens again.
     pub fn sync_written(&self) -> io::Result<bool> {
         let _syncs = tracing::trace_span!("area.sync_written").entered();
+        self.check()?;
         if !self.durable {
             self.written.lock_recover().clear();
             return Ok(false);
@@ -3267,6 +3297,43 @@ mod tests {
         left_by_a_power_cut(&live, &cut);
         every_record_names_bytes_on_disk(&cut);
         reads_back(&FileArea::open(&cut, u64::MAX).unwrap(), &versions);
+    }
+
+    /// A barrier that failed is final for the area: after a failed `fsync` the disk may have
+    /// dropped the bytes and count their pages clean, so a barrier after it that succeeds would
+    /// make durable a record naming bytes that are gone. The failure here is the directory that
+    /// names a window's entry files, gone while the barrier syncs it; once it is back, a barrier
+    /// could succeed again, and must not, nor may a write after it be answered as kept.
+    #[test]
+    fn a_failed_barrier_fails_every_barrier_after_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let live = dir.path().join("live");
+        let area = FileArea::open(&live, u64::MAX).unwrap();
+        area.set_sync_writes(false);
+        // Bigger than a pack takes: the version is a file of its own, which the barrier syncs
+        // and then the directory naming it.
+        let big = |n: u8| {
+            let bytes = vec![n; usize::try_from(PACKED_MAX).unwrap() + 1];
+            (*blake3::hash(&bytes).as_bytes(), bytes)
+        };
+        adopt_version(&area, &big(1));
+        let data = data_dir(&live);
+        let away = dir.path().join("away");
+        std::fs::rename(&data, &away).unwrap();
+        assert!(
+            area.sync_written().is_err(),
+            "a barrier synced a directory that is gone"
+        );
+        std::fs::rename(&away, &data).unwrap();
+        assert!(
+            area.sync_written().is_err(),
+            "a barrier after a failed one answered its bytes as on the disk"
+        );
+        adopt_version(&area, &big(2));
+        assert!(
+            area.sync_written().is_err() && area.sync_db().is_err(),
+            "a write after a failed barrier was answered as on the disk"
+        );
     }
 
     /// An area opened after a kill writes its log into the database: the bytes the log names,

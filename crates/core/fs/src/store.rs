@@ -373,7 +373,8 @@ impl ContentStore {
     /// barrier that makes the index durable names only bytes that are.
     ///
     /// # Errors
-    /// The database could not be synced; the next call tries again.
+    /// The store could not be synced, now or before: it keeps nothing more until it is opened
+    /// again, so a sync that failed is never answered as kept by one after it.
     pub fn sync_pending(&self) -> std::io::Result<()> {
         let pending = self
             .pending

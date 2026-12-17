@@ -67,6 +67,8 @@ pub struct KeptDocuments {
     /// Whether a frame was added since the last [`Self::sync`]: a sync with nothing new to sync
     /// touches no file, so a mount's window costs nothing while nothing is written.
     unsynced: AtomicBool,
+    /// Why a sync of the journals failed, once one did ([`Self::sync`]).
+    failed: std::sync::OnceLock<String>,
     /// The journals asked for and written, so changes made while one is written go out together
     /// in the next ([`Self::journal`]).
     group: Mutex<Group>,
@@ -151,6 +153,7 @@ impl KeptDocuments {
             heads: Mutex::default(),
             keep: Mutex::default(),
             unsynced: AtomicBool::new(true),
+            failed: std::sync::OnceLock::new(),
             group: Mutex::default(),
             grouped: Condvar::new(),
             replay: Mutex::default(),
@@ -581,15 +584,28 @@ impl KeptDocuments {
     /// them: what a mount calls from its flusher and from `fsync`, after the content those frames
     /// describe is durable. One sync per file here, not per change.
     ///
+    /// A sync that failed is final: after a failed `fsync`, Linux may drop the dirty pages it
+    /// covered and count them clean, so syncing the same journals again would answer success
+    /// for frames the disk lost. Every sync after it fails, until the journals are opened again.
+    ///
     /// # Errors
-    /// A journal or the directory could not be synced.
+    /// A journal or the directory could not be synced, now or before.
     pub fn sync(&self) -> io::Result<()> {
         let _syncs = tracing::trace_span!("journal.sync").entered();
+        if let Some(why) = self.failed.get() {
+            return Err(io::Error::other(format!(
+                "a sync of the tree's journals failed ({why}): what they held may not be on the \
+                 disk, and they keep nothing more until they are opened again"
+            )));
+        }
         if !self.unsynced.swap(false, Ordering::AcqRel) {
             return Ok(());
         }
-        self.sync_all()
-            .inspect_err(|_| self.unsynced.store(true, Ordering::Release))
+        self.sync_all().inspect_err(|error| {
+            if self.failed.set(error.to_string()).is_ok() {
+                tracing::error!(%error, "a sync of the tree's journals failed: they keep nothing more until they open again");
+            }
+        })
     }
 
     fn sync_all(&self) -> io::Result<()> {
@@ -972,6 +988,29 @@ mod tests {
 
     fn holds(namespace: &mut Namespace, name: &str) -> bool {
         namespace.lookup(ROOT_INO, name).is_some()
+    }
+
+    /// A sync of the journals that failed is final: after a failed `fsync` the disk may have
+    /// dropped the frames and count their pages clean, so a sync after it that succeeds would
+    /// answer for frames that are gone. The failure here is a journal the directory lists whose
+    /// file cannot be synced (`/dev/null` takes no `fsync`); once it is gone, a sync could
+    /// succeed again, and must not.
+    #[cfg(unix)]
+    #[test]
+    fn a_failed_sync_of_the_journals_fails_every_sync_after_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let (kept, _namespace) = open(dir.path());
+        let unsyncable = file(dir.path(), 999, JOURNAL);
+        std::os::unix::fs::symlink("/dev/null", &unsyncable).unwrap();
+        assert!(
+            kept.sync().is_err(),
+            "a journal that cannot be synced was synced"
+        );
+        std::fs::remove_file(&unsyncable).unwrap();
+        assert!(
+            kept.sync().is_err(),
+            "a sync after a failed one answered the journals as on the disk"
+        );
     }
 
     /// A tree kept under foundings its workspace does not derive (kept before the workspace was
