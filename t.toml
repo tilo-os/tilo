@@ -1392,7 +1392,9 @@ heavy = true
 [[check]]
 name = "workspace-service-features"
 on = ["dispatch", "idle:60m", "stable"]
-requires = ["arch=any"]
+# These feature combinations can fill the only ARM worker for minutes.
+# Run them on the larger x86 workers so native ARM builds can still start.
+requires = ["arch=x86_64"]
 egress = { to = ["code.tilo.so:443"], pinned = true }
 run = "for features in '' device-keys apps agents apps,agents apps,test-support agents,test-support; do\n    cargo check --locked -p tilo-workspace-service --all-targets ${features:+--features \"$features\"} || exit 1\ndone\nfor features in '' device-keys apps agents test-support agents,test-support; do\n    cargo check --locked -p tilo-person-services --all-targets ${features:+--features \"$features\"} || exit 1\ndone\nfor features in '' agents files agents,files test-support agents,test-support; do\n    cargo check --locked -p tilo-app-host --all-targets ${features:+--features \"$features\"} || exit 1\ndone\n"
 
