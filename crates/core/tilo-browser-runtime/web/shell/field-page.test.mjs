@@ -1239,6 +1239,62 @@ test('dock hover follows distance on both axes without moving its layout or swal
   await tab.evaluate('pane.dispose()');
 });
 
+test('crowded docks keep both ends reachable when magnified on every edge', async t => {
+  const css = readFileSync(new URL('../../../../ui/ui-base/src/web_components.css', import.meta.url), 'utf8');
+  const tab = await fixture(t, `
+    export default function init() {}
+    export function web_open_app() {
+      return JSON.stringify({ok:true, handle:1, body:'<div class="w-magnify"></div>'});
+    }
+    export function web_close_app() {}
+  `);
+  await tab.evaluate(`(async () => {
+    const {mountTilolangApp} = await import('/shell/tilolang-view.mjs');
+    document.head.appendChild(document.createElement('style')).textContent = ${JSON.stringify(css)};
+    await new Promise(onReady => {
+      window.pane = mountTilolangApp({container:document.body, appDir:'apps/tl/shell',
+        appId:'so.tilo.shell', client:{onChanges(){return ()=>{};}}, onReady});
+    });
+  })()`);
+  for (const edge of ['bottom','top','leading','trailing']) {
+    const side = ['leading','trailing'].includes(edge);
+    const start = await tab.evaluate(`(() => {
+      const side = ${side};
+      const buttons = Array.from({length:20}, (_,i) =>
+        '<div class="w-layer"><div class="w-magnify tiled' + (side?' vertical':'') + '" style="--grow:.6">' +
+        '<button class="w-btn tile icon-only" aria-label="App '+i+'">'+i+'</button></div></div>').join('');
+      const dock = '<div class="w-chrome-body rounded" data-edge="${edge}">' +
+        '<div class="w-scroll strip'+(side?'':' across')+'"><div class="'+(side?'w-col':'w-row')+'">' +
+        '<div class="w-drag-run">'+buttons+'</div></div></div></div>';
+      pane.surface.innerHTML = '<div class="w-row" style="width:300px;height:300px;margin:70px">' +
+        (side ? '<div class="w-row" style="align-items:stretch"><div class="w-layer"><div class="w-col">'+
+          dock+'</div></div></div>' : dock) + '</div>';
+      window.strip = pane.surface.querySelector('.w-scroll');
+      const r = strip.getBoundingClientRect();
+      window.range = () => side ? strip.scrollHeight-strip.clientHeight : strip.scrollWidth-strip.clientWidth;
+      window.at = () => side ? strip.scrollTop : strip.scrollLeft;
+      window.hit = index => {
+        const el = strip.querySelectorAll('button')[index];
+        const box = el.getBoundingClientRect();
+        return document.elementFromPoint(box.x+box.width/2,box.y+box.height/2)?.closest('button') === el;
+      };
+      return {x:r.x+r.width/2, y:r.y+r.height/2, range:range(), first:hit(0)};
+    })()`);
+    assert.ok(start.first && start.range > 400, edge);
+    await tab.send('Input.dispatchMouseEvent', {type:'mouseMoved',x:start.x,y:start.y});
+    await tab.waitFor("strip.querySelector('.w-magnify') && [...strip.querySelectorAll('button')].some(b=>b.getBoundingClientRect().width>46)");
+    assert.equal(await tab.evaluate('range()'), start.range, edge);
+    await tab.send('Input.dispatchMouseEvent', {type:'mouseWheel',x:start.x,y:start.y,deltaX:0,deltaY:100});
+    await tab.waitFor('at()>0');
+    await tab.evaluate("strip.querySelector('button').focus()");
+    await tab.send('Input.dispatchKeyEvent',{type:'keyDown',key:'End',code:'End',windowsVirtualKeyCode:35});
+    await tab.send('Input.dispatchMouseEvent',{type:'mouseMoved',x:2,y:2});
+    await tab.waitFor("!strip.querySelector('.w-layer[style*=dock-lift]')");
+    assert.deepEqual(await tab.evaluate('[document.activeElement.textContent,hit(19),range()]'), ['19',true,start.range], edge);
+  }
+  await tab.evaluate('pane.dispose()');
+});
+
 test('a stacked split fits its parent and honors pane minima and key sizes when resized', async t => {
   const tab = await fixture(t);
   const css = readFileSync(new URL('../../../../ui/ui-base/src/web_components.css', import.meta.url), 'utf8');

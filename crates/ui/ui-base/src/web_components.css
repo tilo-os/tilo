@@ -3026,9 +3026,16 @@ button.w-quote-lines:hover .w-quote-body { color: inherit; }
 .ts-tl-host :is(.w-drag-run, .w-chrome-body) .w-magnify.vertical ~ [data-at] {
   transform: translateY(var(--dock-shift));
 }
+/* Let the lane scroll inside the available band instead of sizing the
+   shell to every pinned app in the run. */
+.w-row > .w-chrome-body:has(.w-magnify:not(.vertical)) {
+  min-width: 0;
+  max-width: 100%;
+}
 /* A short run can grow beyond its resting band. Long runs still scroll. */
 .w-chrome-body .w-scroll:has(.w-magnify) {
   flex: 0 1 auto; overflow: auto; scrollbar-width: none;
+  scroll-padding-inline: 24px;
   /* Reserve space beyond the band for magnified artwork. Only the
      contents take pointer input, leaving the adjacent workspace usable. */
   --clearance: min(25vmin, 180px);
@@ -3040,16 +3047,55 @@ button.w-quote-lines:hover .w-quote-body { color: inherit; }
 .w-row:has(> .w-chrome-body:is([data-edge="leading"],[data-edge="trailing"])),
 .w-row:has(> .w-layer > .w-col > .w-chrome-body:is([data-edge="leading"],[data-edge="trailing"])) {
   flex: none !important; width: max-content !important;
+  align-self: stretch;
+  z-index: 1;
+}
+:is(.w-col, .w-row) > .w-chrome-body:has(> .w-scroll .w-magnify.vertical) {
+  min-height: 0;
+  max-height: 100%;
+  display: flex;
+  flex-direction: column;
 }
 .w-row > .w-layer:has(> .w-col > .w-chrome-body .w-magnify.vertical) {
   overflow: visible; flex: none;
 }
 .w-chrome-body .w-scroll:has(.w-magnify.vertical) {
   padding-block: 0; margin-block: 0;
+  scroll-padding: 24px 0;
   padding-inline: var(--clearance); margin-inline: calc(-1 * var(--clearance));
 }
 .w-chrome-body .w-scroll:has(.w-magnify) .w-drag-run { flex: none; width: max-content; height: max-content; }
 .w-chrome-body .w-scroll:has(.w-magnify) > .w-row { width: max-content; }
+/* In an overflowing lane the transformed ends must not change the scroll
+   range. Clip only along the run, leaving the wave free to rise. */
+.w-chrome-body .w-scroll:not([data-wave-room]):has(.w-magnify) > :first-child {
+  overflow-x: clip;
+}
+.w-chrome-body .w-scroll:not([data-wave-room]):has(.w-magnify.vertical) > :first-child {
+  height: max-content;
+  overflow: visible clip;
+}
+/* Only soften an edge when there are more apps beyond it. Follow the
+   actual scroll distance, including touch flings, without a wheel loop. */
+@property --dock-start-fade { syntax: "<length>"; inherits: false; initial-value: 0px; }
+@property --dock-end-fade { syntax: "<length>"; inherits: false; initial-value: 0px; }
+@keyframes dock-start { from { --dock-start-fade: 0px; } to { --dock-start-fade: 24px; } }
+@keyframes dock-end { from { --dock-end-fade: 24px; } to { --dock-end-fade: 0px; } }
+@supports (animation-timeline: scroll(self inline)) {
+  .w-chrome-body .w-scroll.strip:has(.w-magnify):not([data-wave-room]) {
+    --run-direction: to bottom;
+    mask-image: linear-gradient(var(--run-direction), transparent, black var(--dock-start-fade),
+      black calc(100% - var(--dock-end-fade)), transparent);
+    animation: dock-start linear both, dock-end linear both;
+    animation-timeline: scroll(self block);
+    animation-range: 0px 24px, calc(100% - 24px) 100%;
+    &.across {
+      --run-direction: to right;
+      animation-timeline: scroll(self inline);
+    }
+    &.across:dir(rtl) { --run-direction: to left; }
+  }
+}
 .w-chrome-body .w-scroll[data-wave-room]:has(.w-magnify) { overflow: visible; }
 .w-chrome-body .w-drawing[data-drag-start] {
   align-self: center; transform: translateX(var(--grip-shift, 0px));
