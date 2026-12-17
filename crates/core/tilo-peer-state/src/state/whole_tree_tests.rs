@@ -81,17 +81,7 @@ fn sealed_whole(
     document: Vec<u8>,
     now: SystemTime,
 ) -> (SignedOp, DocumentMutation) {
-    sealed_whole_of(peer, keys, (editor, CHUNK), document, now)
-}
-
-/// `signer`'s sealed write of the whole record `record`, `document`, and the record it carries.
-fn sealed_whole_of(
-    peer: &StatePeer,
-    keys: &key_group::ContentKeys,
-    (editor, record): (&SigningKey, &str),
-    document: Vec<u8>,
-    now: SystemTime,
-) -> (SignedOp, DocumentMutation) {
+    let record = CHUNK;
     let artifact = collab_types::document_artifact_id(APP, WORKSPACE, record);
     let attestation = collab_types::document_attestation_id(APP, WORKSPACE, record);
     // Past one op the record travels as segments; the write decided is the record they carry.
@@ -248,12 +238,24 @@ fn sealed_import(
     record: &[u8],
     now: SystemTime,
 ) -> NeighbourMsg {
-    let artifact = collab_types::document_artifact_id(APP, WORKSPACE, TREE);
     let plaintext = DocumentMutation::Snapshot(record.to_vec())
         .encode()
         .unwrap();
+    sealed_frame(device, keys, owner, &plaintext, now)
+}
+
+/// `owner`'s sealed write of the tree's record carrying `plaintext`, one frame of a write, as it
+/// arrives at `device` after the writes it holds.
+fn sealed_frame(
+    device: &StatePeer,
+    keys: &key_group::ContentKeys,
+    owner: &SigningKey,
+    plaintext: &[u8],
+    now: SystemTime,
+) -> NeighbourMsg {
+    let artifact = collab_types::document_artifact_id(APP, WORKSPACE, TREE);
     let (metadata, payload) = keys
-        .seal_content(artifact, ContentRetention::Delta, &plaintext)
+        .seal_content(artifact, ContentRetention::Delta, plaintext)
         .unwrap();
     let author = Ed25519PublicKey::from_bytes(owner.verifying_key().to_bytes());
     let seq = device.core.documents[&Route {
@@ -388,30 +390,51 @@ fn a_members_sealed_whole_record_readdresses_nothing() {
     );
 }
 
-/// A branch's import is never refused for its size: the owner's import, sealed whole and far past
-/// one op, is decided by its changes and taken in where it is opened.
+/// A branch's import is never refused for its size: the owner's import, past what one op carries,
+/// goes out as segments, each a sealed write of its own, and the device that opens them decides
+/// the record they assemble into by its changes and reads it with its content re-addressed.
 #[test]
 fn a_branchs_import_far_past_one_op_is_taken_in() {
     let f = fixture_with(APP, &[(TREE, AutoCommit::new().save())]);
     let keys = f.keys();
-    let device = f.replica.clone();
+    let mut device = f.replica.clone();
     let mut record = AutoCommit::load(&branch_tree_bytes()).unwrap();
-    record
-        .put(ROOT, "padding", padding(16 * 1024 * 1024))
-        .unwrap();
+    record.put(ROOT, "padding", padding(PADDING)).unwrap();
     record.commit_with(
         automerge::transaction::CommitOptions::default()
             .with_message(tilo_actions::FrameworkChange::Migrate.change_message()),
     );
-    let (op, mutation) = sealed_whole_of(&device, &keys, (&f.owner, TREE), record.save(), f.now);
-    let taken = device.check_write_in_log((APP, TREE), &op, &mutation, &AutoCommit::new());
-    assert!(
-        taken.is_ok(),
-        "the owner's import past one op was refused: {}",
-        match &taken {
-            Ok(()) => String::new(),
-            Err(OpenedRefusal::Refused(refusal)) => format!("{refusal:?}"),
-            Err(OpenedRefusal::CannotDecide(reason)) => format!("undecidable: {reason}"),
-        }
+    let mutation = DocumentMutation::Snapshot(record.save());
+    assert!(mutation.encode().is_err(), "the import is past one op");
+    for frame in mutation.encode_frames().unwrap() {
+        let message = sealed_frame(&device, &keys, &f.owner, &frame, f.now);
+        let report = device
+            .receive_from_report(crate::fixture::origin(&f.owner), message, f.now)
+            .unwrap();
+        assert!(
+            matches!(report.primary(), crate::InputDisposition::Accepted(_)),
+            "a segment of the owner's import was not taken in: {:?}",
+            report.primary()
+        );
+    }
+    let opened = device
+        .publication()
+        .opened_document(APP, TREE, &mut |op: &SignedOp| {
+            super::sealed_compaction_tests::open(&keys, op)
+        })
+        .unwrap()
+        .expect("the device keeps the branch's tree");
+    assert_eq!(
+        opened.unmerged,
+        Vec::new(),
+        "the device left the owner's import past one op out"
     );
+    let read = AutoCommit::load(&opened.document).unwrap();
+    let source = SourceHash::new();
+    let (_, aliases) = read
+        .get(ROOT, collab_types::receipt::FILES_TREE_ALIASES)
+        .unwrap()
+        .expect("the branch's content is re-addressed");
+    let (after, _) = read.get(&aliases, source.before.as_str()).unwrap().unwrap();
+    assert_eq!(after, automerge::Value::from(source.after.as_str()));
 }
