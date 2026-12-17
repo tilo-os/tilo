@@ -1077,10 +1077,12 @@ def select_settings_pane(client: AtspiClient, pane: str) -> None:
     client.click(tree, pane)
 
 
-def confirm_device_add(shell: AtspiClient, settings: AtspiClient) -> None:
-    # The shell's confirmation has the same name as the Settings button.
+def confirm_shell_action(shell: AtspiClient, app: AtspiClient, action: str) -> None:
+    """Accept one prompt in the disposable guest and wait for it to close."""
+    # The shell's confirmation has the same name as the app button.
     # Exclude the window from this walk so it can never be pressed twice.
-    exclude = settings.root if shell.bus_name == settings.bus_name else None
+    exclude = app.root if shell.bus_name == app.bus_name else None
+    accepted = False
     deadline = time.monotonic() + START_TIMEOUT_SECONDS
     while time.monotonic() < deadline:
         try:
@@ -1089,11 +1091,17 @@ def confirm_device_add(shell: AtspiClient, settings: AtspiClient) -> None:
             # The prompt can replace part of the tree during a walk.
             time.sleep(POLL_SECONDS)
             continue
-        if len(shell.clickable(tree, "Add a device")) == 1:
-            shell.click(tree, "Add a device")
-            return
+        buttons = shell.clickable(tree, action)
+        if accepted:
+            if not buttons:
+                return
+        elif len(buttons) == 1:
+            shell.click(tree, action)
+            accepted = True
         time.sleep(POLL_SECONDS * 4)
-    raise CheckError("the shell did not offer a unique device confirmation")
+    if accepted:
+        raise CheckError(f"the shell confirmation for {action!r} stayed open")
+    raise CheckError(f"the shell did not offer a unique confirmation for {action!r}")
 
 
 def settings_device_code(address: str) -> str:
@@ -1103,7 +1111,7 @@ def settings_device_code(address: str) -> str:
         settings = AtspiClient(address, bus)
         select_settings_pane(settings, "Devices and access")
         click_in_app(address, bus, "Add a device", START_TIMEOUT_SECONDS)
-        confirm_device_add(shell_client(address), settings)
+        confirm_shell_action(shell_client(address), settings, "Add a device")
         click_in_app(address, bus, "Copy code", START_TIMEOUT_SECONDS)
         display = f"WAYLAND_DISPLAY=tilo-privileged-{shell_pid()}"
         deadline = time.monotonic() + START_TIMEOUT_SECONDS
@@ -1210,6 +1218,14 @@ def prepare_typing(
                 close_app(pid)
                 raise
             time.sleep(POLL_SECONDS * 4)
+    # An existing note can already expose a block behind the prompt. Do
+    # not focus that field while the shell is asking to create a new note.
+    if (app_name, create) == ("Notes", "New note"):
+        try:
+            confirm_shell_action(shell_client(address), client, create)
+        except CheckError:
+            close_app(pid)
+            raise
     deadline = time.monotonic() + START_TIMEOUT_SECONDS
     document = None
     while document is None:
