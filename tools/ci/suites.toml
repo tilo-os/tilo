@@ -1794,6 +1794,11 @@ readers = ["crates/services/projector-broker/tests/cast_tls.rs", "crates/service
 scope = { inputs = ["vendor/fcast-sender-sdk/src/chromecast_tls.rs", "vendor/fcast-sender-sdk/src/chromecast_tls/"], test = "cast_tls", filter = "binary(cast_tls)" }
 
 [[cargo]]
+package = "tilo-portal"
+inputs = ["os/tests/portal-frontend-icons.txt"]
+readers = ["crates/desktop/portal/src/dbus_tests.rs"]
+
+[[cargo]]
 package = "tilo-session"
 # The first-boot unit the image ships, and the components that name where
 # each binary is installed; the shell package it compiles from source.
