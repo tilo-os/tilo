@@ -473,7 +473,8 @@ impl WebRender for ListRow {
         }
         let _ = write!(
             out,
-            "<span class=\"w-row-title\">{}</span>",
+            "<span class=\"w-row-title{}\">{}</span>",
+            if props.wrap_title { " multiline" } else { "" },
             if props.file_icon {
                 tilo_ui_base::page_css::path_label(&props.title)
             } else {

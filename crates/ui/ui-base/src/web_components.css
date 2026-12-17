@@ -1870,8 +1870,8 @@ textarea.w-input { resize: vertical; min-height: 64px; }
 .w-row-facts > .w-row-meta { flex-shrink: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .w-row-icon.tone-warning, .w-row-meta.tone-warning { color: var(--tilo-warning); }
 .w-row-icon.tone-info, .w-row-meta.tone-info { color: var(--tilo-info); }
-.w-row-sub.multiline {
-  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: var(--lines);
+.w-row-title.multiline, .w-row-sub.multiline {
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: var(--lines, 2);
   white-space: normal; overflow-wrap: anywhere;
 }
 .w-row-prefix { font-size: 12px; color: var(--tilo-text-dim); }

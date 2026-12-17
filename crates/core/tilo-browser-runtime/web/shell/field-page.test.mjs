@@ -2976,6 +2976,28 @@ test('Assistant follows replies and a growing draft until the reader scrolls up'
   }
 });
 
+test('result titles use a second line only when needed and keep the resource type in view', async t => {
+  const tab = await fixture(t);
+  const css = readFileSync(new URL('../../../../ui/ui-base/src/web_components.css', import.meta.url), 'utf8');
+  const sizes = await tab.evaluate(`(() => {
+    document.head.appendChild(document.createElement('style')).textContent = ${JSON.stringify(css)};
+    const row = (text, mode) => '<div class="w-list-row dense" style="width:240px">' +
+      '<div class="w-row-main"><div class="w-row-title-line"><span class="w-row-title ' + mode + '">' +
+      text + '</span></div></div><span class="w-row-val">message</span></div>';
+    const long = 'a'.repeat(400);
+    document.body.innerHTML = row('Hi', 'multiline') + row(long, 'multiline') + row(long, '');
+    return [...document.querySelectorAll('.w-list-row')].map(r => {
+      const title = r.querySelector('.w-row-title');
+      return [title.offsetHeight, r.scrollWidth <= r.clientWidth,
+        title.getBoundingClientRect().right <= r.querySelector('.w-row-val').getBoundingClientRect().left];
+    });
+  })()`);
+  const line = sizes[0][0];
+  assert.ok(line > 0);
+  assert.ok(Math.abs(sizes[1][0] - 2 * line) <= 1);
+  assert.deepEqual(sizes, [[line, true, true], [sizes[1][0], true, true], [line, true, true]]);
+});
+
 test('an overview opens its own row in a narrow pane and restores focus on Back', async t => {
   const css = readFileSync(new URL('../../../../ui/ui-base/src/web_components.css', import.meta.url), 'utf8');
   const body = active => `<div class="w-nav-shell has-overview${active ? '' : ' overview-only'}" style="height:500px">

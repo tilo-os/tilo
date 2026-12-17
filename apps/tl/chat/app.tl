@@ -4471,11 +4471,11 @@ view result_row(item: host.Resource, results: List<host.Resource>) {
     }
     let kind = if let r = target { meta(r).noun } else { "" }
     if let a = owner {
-        ui.ListRow(title, value: kind, icon: a.icon, dense: true) {
+        ui.ListRow(title, value: kind, icon: a.icon, dense: true, wrap_title: true) {
             on activate: session.open(item)
         }
     } else {
-        ui.ListRow(title, value: kind, icon: .arrow_up_right, dense: true) {
+        ui.ListRow(title, value: kind, icon: .arrow_up_right, dense: true, wrap_title: true) {
             on activate: session.open(item)
         }
     }
