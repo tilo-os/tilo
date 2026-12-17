@@ -194,7 +194,7 @@ impl Packages {
             .filter_map(|package| {
                 let bytes = record_surface(
                     &package.meta,
-                    self.0.iter().map(|used| &used.meta).chain(self.1.iter()),
+                    &self.0.iter().map(|used| &used.meta).chain(self.1.iter()),
                 )
                 .ok()?;
                 Some((package.meta.app.clone(), bytes))

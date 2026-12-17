@@ -35,7 +35,7 @@ fn compile_each(
 /// supplied by the host. The runtime supplies the standard library separately.
 fn record_surface<'a>(
     meta: &tilolang_tilo::tilolang::PackageMeta,
-    imports: impl Iterator<Item = &'a tilolang_tilo::tilolang::PackageMeta> + Clone,
+    imports: &(impl Iterator<Item = &'a tilolang_tilo::tilolang::PackageMeta> + Clone),
 ) -> Result<Vec<u8>, String> {
     let reads: Vec<_> = meta
         .uses

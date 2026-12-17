@@ -114,7 +114,7 @@ fn package_pair(
     bundle.meta.scenarios.clear();
     let provider = record_surface(
         &bundle.meta,
-        bundle
+        &bundle
             .imports
             .iter()
             .map(|import| &import.meta)
@@ -199,7 +199,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             }
             let bytes = record_surface(
                 &package.meta,
-                compiled.iter().map(|done| &done.meta).chain(&platform),
+                &compiled.iter().map(|done| &done.meta).chain(&platform),
             )?;
             let surface_file = out.join(format!("{dir}.surface.json"));
             std::fs::write(&surface_file, &bytes)?;
