@@ -9526,10 +9526,20 @@ on = ["idle:120m", "stable"]
 # that the packaging script passes the commit to — a build arg is a fixed string in t.toml, while
 # a per-commit one would rerun the config steps of every commit.
 
+# The shell and Assistant load this module on demand. Build it once for
+# both sites, independently of the docs and the browser runtime.
+[[check]]
+name = "tilolang-web-page"
+run = "bash crates/lang/tilolang-web/build-page.sh /target/publish/tilolang-web"
+egress = { to = ["code.tilo.so:443"], pinned = true }
+requires = ["arch=x86_64"]
+outputs = ["/target/publish/tilolang-web/**"]
+default = false
+
 [[check]]
 name = "image-web-entry-context"
-run = "bash tools/ci/publish/web-entry-context.sh /target/publish/web-entry/context /target/publish/web-entry/bundle /target/docs/site"
-needs = ["web-entry-bundle", "docs-site"]
+run = "bash tools/ci/publish/web-entry-context.sh /target/publish/web-entry/context /target/publish/web-entry/bundle /target/docs/site /target/publish/tilolang-web"
+needs = ["web-entry-bundle", "docs-site", "tilolang-web-page"]
 outputs = ["/target/publish/web-entry/context/**"]
 git = true
 requires = ["arch=x86_64"]
@@ -9541,8 +9551,8 @@ on = ["tag:v[0-9]*.[0-9]*.[0-9]*"]
 # dev channel.
 [[check]]
 name = "image-web-entry-dev-context"
-run = "bash tools/ci/publish/web-entry-context.sh /target/publish/web-entry-dev/context /target/publish/web-entry-dev/bundle /target/docs/site"
-needs = ["web-entry-dev-bundle", "docs-site"]
+run = "bash tools/ci/publish/web-entry-context.sh /target/publish/web-entry-dev/context /target/publish/web-entry-dev/bundle /target/docs/site /target/publish/tilolang-web"
+needs = ["web-entry-dev-bundle", "docs-site", "tilolang-web-page"]
 outputs = ["/target/publish/web-entry-dev/context/**"]
 git = true
 requires = ["arch=x86_64"]
