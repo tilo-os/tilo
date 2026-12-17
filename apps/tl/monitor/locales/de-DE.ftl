@@ -89,7 +89,6 @@ d-byhoiade = Fenster
     .w-no-process-selected = Kein Prozess ausgewählt
     .w-s = { $size }/s
     .w-options = Optionen
-    .w-cpu-memory-threads-pid = CPU · Speicher · Threads · PID
 
 d-prvlvs67 = Engine fehlt
     .w-processes-unavailable = Prozesse nicht verfügbar

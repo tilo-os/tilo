@@ -537,7 +537,12 @@ view processes_pane(
             row(gap: .related, align: .center) {
                 ui.Text("{now.processes.len()} processes", role: .caption, secondary: true)
                 spacer
-                ui.Text("CPU · Memory · Threads · PID", role: .caption, secondary: true)
+                ui.Facts {
+                    ui.Fact(std.say("CPU"))
+                    ui.Fact(std.say("Memory"))
+                    ui.Fact(std.say("Threads"))
+                    ui.Fact(std.say("PID"))
+                }
             }
             if rows.is_empty() {
                 ui.EmptyState("No processes match the search", icon: .activity)

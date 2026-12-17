@@ -4368,13 +4368,12 @@ template view event_body(e: Event) {
                     let maybe = e.attendees.filter(g -> g.status == "tentative").len()
                     let no = e.attendees.filter(g -> g.status == "declined").len()
                     let pending = e.attendees.len() - yes - maybe - no
-                    ui.Text(
-                        std.say(
-                            "{yes} accepted · {maybe} maybe · {no} declined · {pending} awaiting",
-                        ),
-                        role: .caption,
-                        secondary: true,
-                    )
+                    ui.Facts {
+                        ui.Fact(std.say("{yes} accepted"))
+                        ui.Fact(std.say("{maybe} maybe"))
+                        ui.Fact(std.say("{no} declined"))
+                        ui.Fact(std.say("{pending} awaiting"))
+                    }
                 }
                 // Who called the meeting stands with the people it is called to, not with what
                 // the event is filed under.

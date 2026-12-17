@@ -88,7 +88,7 @@ type Media (title: name, untitled: "Untitled source") {
     shape_kind: Text = "rect"
     /// Shape stroke width (fraction of frame height).
     stroke_width: Float = 0.0
-    /// Optional project WGSL for a custom generator or overlay.
+    /// Optional WebGPU Shading Language source for a custom generator or overlay.
     shader_wgsl: Text = ""
 
     search {
@@ -3641,7 +3641,7 @@ action add_shape(p: Project, shape_kind: Text, at: Float) -> Media (
     m
 }
 
-/// Attaches project WGSL to a custom generator or overlay.
+/// Attaches WebGPU Shading Language source to a custom generator or overlay.
 action set_shader_wgsl(m: Media, wgsl: Text) (did: "updated custom shader") {
     m.shader_wgsl = wgsl
 }
@@ -4711,12 +4711,11 @@ template view editor_workspace(e: Editor, p: Project) {
                             stack(gap: .tight, padding: .section, align: .center, fill) {
                                 spacer()
                                 ui.Text(p.name, role: .title)
-                                ui.Text(
-                                    "{p.width}×{p.height} · {p.fps} fps · {clock(head)} / {clock(total(p))}",
-                                    role: .caption,
-                                    secondary: true,
-                                    numeric: true,
-                                )
+                                ui.Facts {
+                                    ui.Fact("{p.width}×{p.height}")
+                                    ui.Fact("{p.fps} fps")
+                                    ui.Fact("{clock(head)} of {clock(total(p))}")
+                                }
                                 spacer()
                             }
                         }
