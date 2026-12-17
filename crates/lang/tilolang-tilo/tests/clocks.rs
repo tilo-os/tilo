@@ -339,7 +339,9 @@ mod cases {
             let world = t.place("World");
             assert!(any_prop_text(world.tree(), "Tokyo HQ"), "the city reads its new name");
             assert!(
-                button_named(world.tree(), "Rename").is_some(),
+                of_kind(world.tree(), "ui.MenuItem")
+                    .iter()
+                    .any(|item| item.props.get("label") == Some(&Value::text("Rename"))),
                 "the city can be renamed again"
             );
         }
@@ -354,15 +356,15 @@ mod cases {
                 Value::Int(0),
             ]));
             let mut view = t.alarms_view();
-            let off = button_named(view.tree(), "Turn off")
-                .expect("an alarm that is on offers to turn it off");
-            view.fire(&off, "press").unwrap();
-            view.poll_patches().unwrap();
-            assert_eq!(t.rt.read(&alarm, "enabled").unwrap(), Value::Bool(false));
-            let on = button_named(view.tree(), "Turn on")
-                .expect("an alarm that is off offers to turn it on");
-            view.fire(&on, "press").unwrap();
-            assert_eq!(t.rt.read(&alarm, "enabled").unwrap(), Value::Bool(true));
+            for enabled in [false, true] {
+                let switch = of_kind(view.tree(), "ui.Toggle").into_iter()
+                    .find(|node| any_prop_text(node, "Wake up"))
+                    .expect("the switch names the alarm");
+                let key = switch.key.clone();
+                view.fire_with(&key, "check", Some(&Value::Bool(enabled))).unwrap();
+                view.poll_patches().unwrap();
+                assert_eq!(t.rt.read(&alarm, "enabled").unwrap(), Value::Bool(enabled));
+            }
         }
 
         phase every_clock_action_says_what_it_did;
@@ -581,14 +583,20 @@ mod cases {
             // The card offers every device, and every device of the person's, to choose from.
             let mut view = t.alarms_view();
             view.poll_patches().unwrap();
-            assert!(any_prop_text(view.tree(), "Rings on"), "the card says where it rings");
-            let every = button_named(view.tree(), "Every device")
-                .or_else(|| of_kind(view.tree(), "ui.ListRow").iter().find_map(|row| {
-                    (row.props.get("title") == Some(&Value::text("Every device")))
-                        .then(|| row.key.clone())
-                }))
-                .expect("the card offers every device");
-            view.fire(&every, "activate").unwrap();
+            assert!(
+                of_kind(view.tree(), "ui.MenuButton").iter()
+                    .any(|menu| menu.props.get("label") == Some(&Value::text("The studio"))),
+                "the selected device is visible with the menu closed"
+            );
+            t.call("set_alarm_device", vec![Value::resource(&alarm), Value::text("removed")]);
+            view.poll_patches().unwrap();
+            assert!(any_prop_text(view.tree(), "Unavailable device"), "a missing device is not every device");
+            let every = of_kind(view.tree(), "ui.MenuItem").into_iter()
+                .find(|item| item.props.get("label") == Some(&Value::text("Every device")))
+                .expect("the card offers every device").key.clone();
+            view.fire(&every, "choose").unwrap();
+            view.poll_patches().unwrap();
+            assert!(!any_prop_text(view.tree(), "Unavailable device"));
             assert_eq!(
                 t.rt.read(&alarm, "rings_on").unwrap(),
                 Value::text(""),

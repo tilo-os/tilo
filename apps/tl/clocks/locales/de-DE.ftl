@@ -321,12 +321,14 @@ d-cy26xrkl = Ortstitel
 
 d-kcf5aijl = Nächstes Klingeln
     .w-off = Aus
-    .w-next = Nächstes { $day }, { $clock }
+    .w-next = Nächster Alarm am { $day }
+    .w-snoozed-until = Schlummert bis { $clock }
     .w-no-next-ring = Kein nächstes Klingeln
 
 d-unepyab3 = Wiederholungstext
     .w-once = Einmal
     .w-every-day = Jeden Tag
+    .w-weekdays = Montag bis Freitag
 
 d-tv3yomxx = Timer hinzufügen~present
 
@@ -354,6 +356,8 @@ d-6bdysva7 = Timer
 d-7am7gxbl = Stoppuhr
 
 d-sm7xxyrn = Weltseite
+    .w-rename = Umbenennen
+    .w-delete-world-clock = Weltuhr löschen
     .w-add-a-city = Eine Stadt hinzufügen
     .w-add = Hinzufügen
     .w-search-a-city-or-a-zone = Eine Stadt oder Zeitzone suchen
@@ -361,9 +365,11 @@ d-sm7xxyrn = Weltseite
     .w-no-cities-yet-add-one-to = Noch keine Städte. Füge eine hinzu, um Zeiten auf einen Blick zu vergleichen.
 
 d-inqk2nou = Weckerseite
+    .w-this-device = { $label } (dieses Gerät)
     .w-no-alarms-yet-set-one-for = Noch keine Wecker. Stelle einen für eine kommende Zeit.
-    .w-edit = Bearbeiten
-    .w-edit-2 = { $label } bearbeiten
+    .w-edit = { $label } bearbeiten
+    .w-edit-2 = Bearbeiten
+    .w-unavailable-device = Gerät nicht verfügbar
     .w-enter-alarm-name = Weckernamen eingeben
     .w-hour = Stunde
     .w-h = Std.
@@ -373,17 +379,11 @@ d-inqk2nou = Weckerseite
     .w-cancel = Abbrechen
     .w-new-alarm = Neuer Wecker
     .w-add-alarm = Wecker hinzufügen
-    .w-rings-on = Klingelt am
     .w-repeat-days = Wiederholungstage
-    .w-this-device = Dieses Gerät
     .w-every-device = Jedes Gerät
-    .w-all-of-yours = Alle deine
-    .w-on = an
-    .w-off = aus
-    .w-turn-off = Ausschalten
-    .w-turn-on = Einschalten
 
 d-g2agvnl7 = Timerseite
+    .w-set-hours-0-99-minutes-and = Stunden von 0 bis 99, Minuten und Sekunden von 0 bis 59.
     .w-no-timers-yet = Noch keine Timer
     .w-running = Läuft
     .w-quick-starts = Schnellstart

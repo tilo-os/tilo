@@ -252,10 +252,10 @@ action edit_alarm(
     a.minute = minute
     let kept = days_of(a)
     for d in kept {
-        a.days.remove(d)
+        if not days.contains(d) { a.days.remove(d) }
     }
     for d in days {
-        a.days.add(d)
+        if not kept.contains(d) { a.days.add(d) }
     }
     if a.enabled {
         a.at = next_ring(hour, minute, days, now)
@@ -593,7 +593,9 @@ fn next_ring_text(a: Alarm) -> Text {
     if not a.enabled {
         return "Off"
     }
-    if let at = a.at { "Next {at.day()}, {at.clock()}" } else { "No next ring" }
+    if let at = a.at {
+        if a.snoozed { "Snoozed until {at.clock()}" } else { "Next {at.day()}" }
+    } else { "No next ring" }
 }
 
 /// What the alarm repeats on, said in a line: `Every day`, `Mon, Wed, Fri` or that it rings once.
@@ -604,6 +606,9 @@ fn repeat_text(a: Alarm) -> Text {
     if a.days.len() == 7 {
         return "Every day"
     }
+    if a.days.len() == 5 and not a.days.contains(.sat) and not a.days.contains(.sun) {
+        return "Weekdays"
+    }
     days_of(a).map(d -> day_name(d)).join(", ")
 }
 
@@ -613,35 +618,54 @@ view world_place(c: Clocks) {
     let matches = zone_matches(query)
     page {
         stack(gap: .section) {
-            ui.Card(title: "Add a city") {
+            ui.Section("Add a city") {
                 stack(gap: .related) {
                     input(bind: query, placeholder: "Search a city or a zone")
                     for zone in matches {
                         row(gap: .related, align: .center) {
-                            text(zone_label(zone), fill: 1.0)
-                            text(zone, secondary: true)
+                            stack(fill, gap: .tight) {
+                                ui.Text(zone_label(zone), role: .subheading)
+                                ui.Text(zone, secondary: true, role: .caption)
+                            }
                             button(label: "Add", on: add_world_clock(c, zone_label(zone), zone))
                         }
                     }
                 }
             }
-            ui.Card(title: "Here") {
-                ui.Clock(facts: true, role: .title)
-            }
-            if c.world_clocks.is_empty() {
-                ui.EmptyState("No cities yet. Add one to compare times at a glance.", icon: .globe)
-            }
-            for w in c.world_clocks {
-                ui.Card(title: w.city) {
-                    stack(gap: .related) {
-                        ui.Clock(zone: w.zone, facts: true, role: .title)
-                        row {
-                            button(rename_world_clock(w))
-                            spacer()
-                            button(remove_world_clock(c, w))
+            grid(min: 15rem, gap: .sibling) {
+                ui.Card(title: "Here") {
+                    ui.Clock(facts: true, role: .title)
+                }
+                for w in c.world_clocks {
+                    ui.Card(accessible_name: w.city) {
+                        stack(gap: .related) {
+                            row(align: .center, gap: .related) {
+                                ui.Text(w.city, role: .subheading, fill)
+                                ui.MenuButton(
+                                    w.city,
+                                    icon: .ellipsis,
+                                    role: .plain,
+                                    icon_only: true,
+                                ) {
+                                    ui.MenuItem("Rename", icon: .pencil) {
+                                        on choose: rename_world_clock(w)
+                                    }
+                                    ui.MenuItem(
+                                        "Delete world clock",
+                                        icon: .trash,
+                                        destructive: true,
+                                    ) {
+                                        on choose: remove_world_clock(c, w)
+                                    }
+                                }
+                            }
+                            ui.Clock(zone: w.zone, facts: true, role: .title)
                         }
                     }
                 }
+            }
+            if c.world_clocks.is_empty() {
+                ui.EmptyState("No cities yet. Add one to compare times at a glance.", icon: .globe)
             }
         }
     }
@@ -666,117 +690,137 @@ view alarms_place(c: Clocks) {
                 ui.EmptyState("No alarms yet. Set one for a future time.", icon: .alarm_clock)
             }
             for a in c.alarms {
-                ui.Card(title: a.label) {
-                    stack(gap: .related) {
-                        text("{a.hour}:{pad2(a.minute)}", role: .large_title)
-                        text(
-                            "{repeat_text(a)}, {if a.enabled { "on" } else { "off" }}",
-                            secondary: true,
-                        )
-                        text(next_ring_text(a), secondary: true)
-                        ui.Text("Rings on", role: .caption, secondary: true)
-                        for d in device.devices.devices {
-                            ui.ListRow(
-                                d.label,
-                                secondary: if d.local { "This device" } else { "" },
-                                selected: a.rings_on == d.id,
-                                icon: .monitor,
-                            ) {
-                                on activate: set_alarm_device(a, d.id)
+                if editing == .some(a) {
+                    ui.Card(title: "Edit {a.label}") {
+                        stack(gap: .related) {
+                            input(bind: edit_label, placeholder: "Enter alarm name")
+                            row(gap: .related, wrap: true) {
+                                ui.NumberInput(
+                                    bind: edit_hour,
+                                    min: 0.0,
+                                    max: 23.0,
+                                    precision: 0,
+                                    label: "Hour",
+                                    suffix: "h",
+                                )
+                                ui.NumberInput(
+                                    bind: edit_minute,
+                                    min: 0.0,
+                                    max: 59.0,
+                                    precision: 0,
+                                    label: "Minute",
+                                    suffix: "min",
+                                )
                             }
-                        }
-                        ui.ListRow(
-                            "Every device",
-                            secondary: "All of yours",
-                            selected: a.rings_on == "",
-                            icon: .laptop,
-                        ) {
-                            on activate: set_alarm_device(a, "")
-                        }
-                        row(gap: .tight, wrap: true) {
-                            for d in weekdays() {
-                                ui.Chip(day_name(d), selected: a.days.contains(d)) {
-                                    on press: toggle_day(a, d)
+                            ui.Text("Repeat days", role: .caption, secondary: true)
+                            row(gap: .tight, wrap: true) {
+                                for d in weekdays() {
+                                    ui.Chip(day_name(d), selected: edit_days.contains(d)) {
+                                        on press: set(edit_days, toggled_day(edit_days, d))
+                                    }
                                 }
                             }
-                        }
-                        row(gap: .related, wrap: true) {
-                            button(
-                                label: "Edit",
-                                on: set(edit_label, a.label)
-                                    .then(
-                                        set(edit_hour, a.hour.to_float()),
-                                    )
-                                    .then(
-                                        set(edit_minute, a.minute.to_float()),
-                                    )
-                                    .then(
-                                        set(edit_days, days_of(a)),
-                                    )
-                                    .then(
-                                        set(editing, .some(a)),
-                                    ),
-                            )
-                            ui.Button(if a.enabled { "Turn off" } else { "Turn on" }) {
-                                on press: set_alarm_enabled(a)
+                            row(gap: .related, wrap: true) {
+                                ui.Button("Save changes", role: .primary) {
+                                    on press: edit_alarm(
+                                            a,
+                                            if edit_label.is_empty() {
+                                                a.label
+                                            } else { edit_label },
+                                            edit_hour.to_int(),
+                                            edit_minute.to_int(),
+                                            edit_days,
+                                        )
+                                        .then(
+                                            set(editing, .none),
+                                        )
+                                }
+                                ui.Button("Cancel") {
+                                    on press: set(editing, .none)
+                                }
+                                button(remove_alarm(c, a))
                             }
-                            button(remove_alarm(c, a))
+                        }
+                    }
+                } else {
+                    let target = device.devices.devices.find(d -> d.id == a.rings_on)
+                    ui.Card(accessible_name: a.label) {
+                        stack(gap: .related) {
+                            row(align: .center, gap: .related) {
+                                stack(fill, gap: .tight) {
+                                    ui.Text(
+                                        "{a.hour}:{pad2(a.minute)}",
+                                        role: .large_title,
+                                        numeric: true,
+                                        secondary: not a.enabled,
+                                    )
+                                    ui.Text(a.label, role: .subheading)
+                                }
+                                ui.Toggle(
+                                    shown: a.enabled,
+                                    accessible_name: "{a.label}, {a.hour}:{pad2(a.minute)}",
+                                ) {
+                                    on check(on): set_alarm_enabled(a, on)
+                                }
+                            }
+                            stack(gap: .tight) {
+                                ui.Text(repeat_text(a), secondary: true)
+                                if a.enabled {
+                                    ui.Text(next_ring_text(a), role: .caption, secondary: true)
+                                }
+                            }
+                            row(gap: .tight, align: .center, wrap: true) {
+                                ui.MenuButton(
+                                    if a.rings_on == "" {
+                                        "Every device"
+                                    } else { target?.label ?? "Unavailable device" },
+                                    icon: .monitor,
+                                    role: .plain,
+                                ) {
+                                    ui.MenuItem(
+                                        "Every device",
+                                        checked: a.rings_on == "",
+                                        icon: .laptop,
+                                    ) {
+                                        on choose: set_alarm_device(a, "")
+                                    }
+                                    for d in device.devices.devices {
+                                        ui.MenuItem(
+                                            if d.local {
+                                                "{d.label} (this device)"
+                                            } else { d.label },
+                                            checked: a.rings_on == d.id,
+                                            icon: .monitor,
+                                        ) {
+                                            on choose: set_alarm_device(a, d.id)
+                                        }
+                                    }
+                                }
+                                spacer()
+                                ui.Button("Edit", icon: .pencil, icon_only: true, role: .plain) {
+                                    on press: set(edit_label, a.label)
+                                        .then(
+                                            set(edit_hour, a.hour.to_float()),
+                                        )
+                                        .then(
+                                            set(edit_minute, a.minute.to_float()),
+                                        )
+                                        .then(
+                                            set(edit_days, days_of(a)),
+                                        )
+                                        .then(
+                                            set(editing, .some(a)),
+                                        )
+                                }
+                            }
                         }
                     }
                 }
             }
-            if let a = editing {
-                ui.Card(title: "Edit {a.label}") {
-                    stack(gap: .related) {
-                        input(bind: edit_label, placeholder: "Enter alarm name")
-                        row(gap: .related) {
-                            ui.NumberInput(
-                                bind: edit_hour,
-                                min: 0.0,
-                                max: 23.0,
-                                precision: 0,
-                                label: "Hour",
-                                suffix: "h",
-                            )
-                            ui.NumberInput(
-                                bind: edit_minute,
-                                min: 0.0,
-                                max: 59.0,
-                                precision: 0,
-                                label: "Minute",
-                                suffix: "min",
-                            )
-                        }
-                        ui.Text("Repeat days", role: .caption, secondary: true)
-                        row(gap: .tight, wrap: true) {
-                            for d in weekdays() {
-                                ui.Chip(day_name(d), selected: edit_days.contains(d)) {
-                                    on press: set(edit_days, toggled_day(edit_days, d))
-                                }
-                            }
-                        }
-                        row(gap: .related) {
-                            ui.Button("Save changes", role: .primary) {
-                                on press: edit_alarm(
-                                        a,
-                                        if edit_label.is_empty() { a.label } else { edit_label },
-                                        edit_hour.to_int(),
-                                        edit_minute.to_int(),
-                                        edit_days,
-                                    )
-                                    .then(set(editing, .none))
-                            }
-                            ui.Button("Cancel") {
-                                on press: set(editing, .none)
-                            }
-                        }
-                    }
-                }
-            }
-            ui.Card(title: "New alarm") {
+            ui.Section("New alarm") {
                 stack(gap: .related) {
                     input(bind: draft_label, placeholder: "Enter alarm name")
-                    row(gap: .related) {
+                    row(gap: .related, wrap: true) {
                         ui.NumberInput(
                             bind: draft_hour,
                             min: 0.0,
@@ -938,6 +982,11 @@ view timers_place(c: Clocks) {
                             suffix: "s",
                         )
                     }
+                    ui.Text(
+                        "Set hours 0–99, minutes and seconds 0–59.",
+                        role: .caption,
+                        secondary: true,
+                    )
                     ui.Button("Start timer", icon: .play, role: .primary) {
                         on press: add_timer(
                                 c,
