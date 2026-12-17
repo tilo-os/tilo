@@ -114,6 +114,7 @@ pub(crate) struct AgentGrants {
 impl AgentGrants {
     /// The party the agent is decided by here: its person's, bounded by the rules on the agent
     /// and what it was handed. `None` where it may do nothing here.
+    #[cfg(feature = "files")]
     pub(crate) fn party(&self) -> Option<Party<'_>> {
         let (agent, person) = self
             .agent

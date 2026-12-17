@@ -472,6 +472,7 @@ impl Workspaces {
         let call = GovernanceCall {
             workspace,
             device: &device,
+            #[cfg(feature = "files")]
             caller: &own_caller(&device),
             request_id: rand::random(),
             args: &args,
@@ -1235,6 +1236,7 @@ pub(super) fn publisher_verified(
 }
 
 /// The caller a call this host makes itself is asked as: its own person, on `device`.
+#[cfg(feature = "files")]
 fn own_caller(device: &tilo_user_identity::DeviceCert) -> tilo_actions::remote::Caller {
     tilo_actions::remote::Caller::authenticated(device.user_public_key, device.device_public_key)
 }
@@ -1560,6 +1562,7 @@ type = "gui"
         let call = GovernanceCall {
             workspace: &workspace,
             device: &cert,
+            #[cfg(feature = "files")]
             caller: &own_caller(&cert),
             request_id: [1; 32],
             args: &args,

@@ -2421,6 +2421,7 @@ impl Workspaces {
         let call = GovernanceCall {
             workspace: &workspace,
             device: &device,
+            #[cfg(feature = "files")]
             caller,
             request_id: request_id(&device.user_public_key, request.invocation),
             args: &args,
@@ -3708,6 +3709,7 @@ pub(super) struct GovernanceCall<'a> {
     pub(super) device: &'a DeviceCert,
     /// Who asked: a person, an agent or an app over the workspace's line, or this host's own
     /// person for its own calls.
+    #[cfg(feature = "files")]
     pub(super) caller: &'a Caller,
     pub(super) request_id: [u8; 32],
     pub(super) args: &'a Args,

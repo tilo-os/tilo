@@ -757,6 +757,7 @@ async fn share_as(
 }
 
 /// Whether `answer` is the refusal a share of something its caller does not read gets.
+#[cfg(feature = "files")]
 fn not_theirs_to_share(answer: &Result<Value, ActionCallError>) -> bool {
     matches!(answer, Err(ActionCallError::Refused { reason }) if reason.ends_with("You can share only what you can read"))
 }
