@@ -145,6 +145,7 @@ pub struct Text {
     /// holds its longest word's width, so a title in a narrow card ends in an
     /// ellipsis rather than making the card taller.
     truncate: bool,
+    path: bool,
     /// Words whose room this text keeps whichever words it draws: the widest a line it rewrites
     /// can read, so a clock that says `4:28 PM` holds the width `12:58 PM` needs and nothing
     /// beside it moves as the minute turns.
@@ -222,6 +223,7 @@ impl Text {
             heading_level: None,
             max_lines: None,
             truncate: false,
+            path: false,
             reserve: None,
             live: None,
             layout_engine: None,
@@ -1239,12 +1241,12 @@ impl Widget for Text {
             };
             if let Some((lines, label, style)) = elided {
                 let line = f64::from(style.line_height_px_at(text_renderer.text_scale()));
-                let shown = text_renderer.clamp_to_lines_style(
-                    &label,
-                    constraints.max_width.unwrap_or(0.0),
-                    lines,
-                    &style,
-                );
+                let limit = constraints.max_width.unwrap_or(0.0);
+                let shown = if self.path {
+                    text_renderer.clamp_path(&label, limit, lines, &style)
+                } else {
+                    text_renderer.clamp_to_lines_style(&label, limit, lines, &style)
+                };
                 for (index, said) in shown.iter().enumerate() {
                     #[allow(
                         clippy::cast_precision_loss,

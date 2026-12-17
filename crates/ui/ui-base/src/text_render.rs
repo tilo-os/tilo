@@ -2494,6 +2494,23 @@ impl TextRenderer {
         max_width: f32,
         style: &TextStyle,
     ) -> String {
+        self.elide_styled(text, max_width, style, false)
+    }
+
+    /// Keep the root and leaf of a path, or the stem and extension of a
+    /// filename. Like end elision, this measures whole grapheme clusters
+    /// in the face used to paint them.
+    pub fn elide_path(&mut self, text: &str, max_width: f32, style: &TextStyle) -> String {
+        self.elide_styled(text, max_width, style, true)
+    }
+
+    fn elide_styled(
+        &mut self,
+        text: &str,
+        max_width: f32,
+        style: &TextStyle,
+        path: bool,
+    ) -> String {
         if text.is_empty() || max_width <= 0.0 {
             return String::new();
         }
@@ -2502,26 +2519,52 @@ impl TextRenderer {
         }
         let cuts: Vec<usize> = crate::text_break::grapheme_indices(text)
             .map(|(start, _)| start)
-            .filter(|&start| start > 0)
             .collect();
-        let candidate = |end: usize| {
+        let directory = path && text.contains(['/', '\\']);
+        let extension = if path && !directory {
+            text.rfind('.')
+                .filter(|&dot| dot != 0)
+                .and_then(|dot| cuts.binary_search(&dot).ok())
+                .map_or(0, |index| cuts.len().saturating_sub(index))
+        } else {
+            0
+        };
+        let candidate = |keep: usize| {
+            // The leaf carries most of a path's identity. For a single
+            // filename give more room to the start once its extension fits.
+            let tail = if directory {
+                keep.saturating_mul(2) / 3
+            } else if path {
+                keep.div_ceil(3).max(extension.min(keep.saturating_sub(1)))
+            } else {
+                0
+            };
+            let end = cuts
+                .get(keep.saturating_sub(tail))
+                .copied()
+                .unwrap_or_default();
+            let start = cuts
+                .get(cuts.len().saturating_sub(tail))
+                .copied()
+                .unwrap_or(text.len());
             let mut kept = text.get(..end).unwrap_or_default().trim_end().to_string();
             kept.push(ELLIPSIS);
+            kept.push_str(text.get(start..).unwrap_or_default().trim_start());
             kept
         };
-        let (mut lo, mut hi) = (0usize, cuts.len());
+        let (mut lo, mut hi) = (1usize, cuts.len());
         while lo < hi {
             let mid = lo.midpoint(hi);
-            let end = cuts.get(mid).copied().unwrap_or_default();
-            if self.measure_style_cold(&candidate(end), None, style).0 <= max_width {
+            if self.measure_style_cold(&candidate(mid), None, style).0 <= max_width {
                 lo = mid.saturating_add(1);
             } else {
                 hi = mid;
             }
         }
-        match lo.checked_sub(1).and_then(|i| cuts.get(i)) {
-            Some(&end) => candidate(end),
-            None => ELLIPSIS.to_string(),
+        if lo > 1 {
+            candidate(lo.saturating_sub(1))
+        } else {
+            ELLIPSIS.to_string()
         }
     }
 
@@ -2545,17 +2588,39 @@ impl TextRenderer {
         max_lines: usize,
         style: &TextStyle,
     ) -> Vec<String> {
+        self.clamp_styled(text, max_width, max_lines, style, false)
+    }
+
+    /// Wrap like a label but preserve the end of a path on the last line.
+    pub fn clamp_path(
+        &mut self,
+        text: &str,
+        max_width: f32,
+        max_lines: usize,
+        style: &TextStyle,
+    ) -> Vec<String> {
+        self.clamp_styled(text, max_width, max_lines, style, true)
+    }
+
+    fn clamp_styled(
+        &mut self,
+        text: &str,
+        max_width: f32,
+        max_lines: usize,
+        style: &TextStyle,
+        path: bool,
+    ) -> Vec<String> {
         if max_lines == 0 || text.is_empty() || max_width <= 0.0 {
             return Vec::new();
         }
         if max_lines == 1 {
-            return vec![self.elide_to_width_style(text, max_width, style)];
+            return vec![self.elide_styled(text, max_width, style, path)];
         }
         let wrapped = self.wrap_lines(text, style, max_width);
         if wrapped.len() <= max_lines {
             return wrapped
                 .into_iter()
-                .map(|line| self.elide_to_width_style(&line, max_width, style))
+                .map(|line| self.elide_styled(&line, max_width, style, path))
                 .collect();
         }
         // Keep the first `max_lines - 1` whole lines, then merge the rest onto the final
@@ -2565,10 +2630,10 @@ impl TextRenderer {
             .unwrap_or((&wrapped, &[]));
         let mut kept: Vec<String> = head
             .iter()
-            .map(|line| self.elide_to_width_style(line, max_width, style))
+            .map(|line| self.elide_styled(line, max_width, style, path))
             .collect();
         let remainder: String = tail.join(" ");
-        kept.push(self.elide_to_width_style(&remainder, max_width, style));
+        kept.push(self.elide_styled(&remainder, max_width, style, path));
         kept
     }
 
@@ -4808,6 +4873,35 @@ mod tests {
                 let lines = tr.clamp_to_lines("two words", &TextStyle::new(14.0), 1000.0, 3);
                 assert_eq!(lines, vec!["two words".to_string()]);
                 assert!(!lines[0].ends_with('\u{2026}'));
+            }
+        }
+
+        phase file_names_keep_the_stem_and_extension_without_splitting_a_cluster;
+        {
+            let mut tr = crate::font_catalog::fixture_renderer();
+            let style = TextStyle::new(14.0);
+            let name = "Budget for the November field workshop.csv";
+            let width = tr.measure_style("Budget for…p.csv", None, &style).0;
+            let short = tr.elide_path(name, width, &style);
+            let extension = std::path::Path::new(name).extension();
+            assert!(short.starts_with("Bud") && short.contains('…'), "{short}");
+            assert_eq!(std::path::Path::new(&short).extension(), extension);
+            assert!(tr.measure_style(&short, None, &style).0 <= width);
+            let lines = tr.clamp_path(name, width, 2, &style);
+            assert_eq!(lines.len(), 2);
+            assert_eq!(std::path::Path::new(&lines[1]).extension(), extension);
+            assert_eq!(tr.elide_path("a.txt", width, &style), "a.txt");
+            assert!(tr.elide_path(name, 0.0, &style).is_empty());
+
+            let name = "éé👩🏽‍💻👩🏽‍💻ééééééé👩🏽‍💻.jpg";
+            let boundaries: Vec<_> = crate::text_break::grapheme_indices(name)
+                .map(|(start, _)| start).chain([name.len()]).collect();
+            for budget in [40.0, 55.0, 70.0, 85.0, 100.0] {
+                let cut = tr.elide_path(name, budget, &style);
+                let (head, tail) = cut.split_once('…').expect("the name is too wide");
+                assert!(boundaries.contains(&head.len()), "{cut}");
+                assert!(boundaries.contains(&name.len().saturating_sub(tail.len())), "{cut}");
+                assert!(tr.measure_style(&cut, None, &style).0 <= budget);
             }
         }
 

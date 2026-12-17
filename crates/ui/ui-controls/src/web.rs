@@ -277,6 +277,10 @@ impl WebRender for Text {
         if props.secret {
             let dots = "•".repeat(props.value.chars().count().clamp(6, 16));
             out.push_str(&dots);
+        } else if props.path
+            && (props.lines == Some(1) || (props.lines.is_none() && props.truncate))
+        {
+            out.push_str(&tilo_ui_base::page_css::path_label(&props.value));
         } else {
             out.push_str(&escape(&props.value));
         }

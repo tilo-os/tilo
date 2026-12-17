@@ -34,6 +34,23 @@ pub fn escape(text: &str) -> String {
     out
 }
 
+/// Let the browser elide the stem of a single-line path while keeping
+/// the extension visible. Both pieces remain in reading and copy order.
+#[must_use]
+pub fn path_label(text: &str) -> String {
+    let Some((stem, ext)) = text.rsplit_once('.') else {
+        return escape(text);
+    };
+    if stem.is_empty() || ext.is_empty() || ext.contains(['/', '\\']) {
+        return escape(text);
+    }
+    format!(
+        r#"<span class="w-path"><span>{}</span><span>.{}</span></span>"#,
+        escape(stem),
+        escape(ext)
+    )
+}
+
 /// Compute `steps` of surface lift on `ground` that all keep `ON_FILL_MIN_CONTRAST` against
 /// `wanted` ink, scaling the lift step down until every state stays legible.
 #[must_use]

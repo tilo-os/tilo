@@ -501,3 +501,43 @@ fn row_card_hover_enters_and_leaves_without_moving_content() {
         }
     }
 }
+
+#[test]
+fn card_tools_reveal_in_place_and_take_their_own_clicks() {
+    let chosen = Rc::new(Cell::new(false));
+    let changed = Rc::clone(&chosen);
+    let opened = Rc::new(Cell::new(false));
+    let pressed = Rc::clone(&opened);
+    let mut card = Card::from_props(
+        "file",
+        CardProps {
+            body: vec![Box::new(Text::new(
+                "An illustrated field guide to the coast",
+            ))],
+            tools: vec![Box::new(
+                Button::new("select", "Select").on_click(move || changed.set(true)),
+            )],
+            ..Default::default()
+        },
+    )
+    .on_activate("open", move || pressed.set(true));
+    assert!(card.part_views("tools").is_some());
+    assert!(card.part_views("body").is_some());
+    let mut driver = Driver::for_root(
+        tilo_ui_app::State::new(),
+        card,
+        (320, 140),
+        Theme::light().with_reduce_motion(true),
+    );
+    driver.relayout();
+    let bounds = driver.targets()["open"];
+    driver.hover_at(bounds.center().x, bounds.center().y);
+    assert!(driver.wait_until(Duration::from_secs(3), |d| d.next_frame().is_none()));
+    let action = driver.targets()["select"];
+    assert_eq!(bounds.intersect(action), action);
+    driver.click_named("select").unwrap();
+    assert!(chosen.get() && !opened.get());
+    driver.click_at(bounds.x0 + 4., bounds.center().y);
+    assert!(opened.get());
+    assert_eq!(driver.targets()["open"], bounds);
+}

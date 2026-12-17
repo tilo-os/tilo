@@ -507,6 +507,7 @@ pub struct Card {
     media_first: bool,
     has_header: bool,
     has_footer: bool,
+    has_tools: bool,
     stripe: Option<Tone>,
     activation: Activation,
     lift: CardLift,
@@ -533,6 +534,7 @@ impl Card {
             media_first: false,
             has_header: false,
             has_footer: false,
+            has_tools: false,
             stripe: None,
             activation: Activation::new("card"),
             lift: CardLift::default(),
@@ -866,6 +868,9 @@ impl Widget for Card {
             return;
         }
         let state = self.activation.state;
+        if let Some(tools) = self.tool_layer() {
+            tools.set_owner_focus(state.focused);
+        }
         let fill = self
             .lift
             .fill(theme, state, self.activation.is_bound(), theme.motion());

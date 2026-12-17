@@ -95,9 +95,14 @@ impl ListRowFace<'_> {
         self.paint_with_fill(ctx, rect, None);
     }
 
-    pub(super) fn paint_with_fill(&self, ctx: &mut PaintCtx<'_>, rect: Rect, fill: Option<Color>) {
+    pub(super) fn paint_with_fill(
+        &self,
+        ctx: &mut PaintCtx<'_>,
+        rect: Rect,
+        fill: Option<Color>,
+    ) -> bool {
         if rect.width() <= 0.0 || rect.height() <= 0.0 {
-            return;
+            return false;
         }
         let disabled = self.interaction.disabled;
         let frame = self.frame.unwrap_or(rect);
@@ -110,17 +115,24 @@ impl ListRowFace<'_> {
                 &frame,
             );
         }
-        self.paint_enabled(ctx, rect, frame, fill);
+        let elided = self.paint_enabled(ctx, rect, frame, fill);
         if disabled {
             ctx.scene.pop_layer();
         }
+        elided
     }
 
     #[allow(
         clippy::too_many_lines,
         reason = "one pass over the row's columns in paint order keeps their geometry in one place"
     )]
-    fn paint_enabled(&self, ctx: &mut PaintCtx<'_>, rect: Rect, frame: Rect, fill: Option<Color>) {
+    fn paint_enabled(
+        &self,
+        ctx: &mut PaintCtx<'_>,
+        rect: Rect,
+        frame: Rect,
+        fill: Option<Color>,
+    ) -> bool {
         let theme = ctx.theme;
         let m = self.metrics(theme);
         let colors = &theme.tokens.colors;
@@ -496,6 +508,22 @@ impl ListRowFace<'_> {
                 theme,
             );
         }
+        self.cut_short(&lines)
+    }
+
+    // Reuse the lines we actually painted. Measuring and wrapping a second
+    // time just for the tooltip is costly in long, scrolling folders.
+    fn cut_short(&self, lines: &[String]) -> bool {
+        if self.title.is_empty() {
+            return false;
+        }
+        lines.last().is_none_or(|line| {
+            if self.file_name {
+                line.contains('…') && !self.title.contains(line)
+            } else {
+                line.ends_with('…') && !self.title.ends_with('…')
+            }
+        })
     }
 
     /// Where the title's lines stand in `row`: what [`Self::paint`] draws them by, and what a
@@ -511,12 +539,13 @@ impl ListRowFace<'_> {
         let style = self.title_style(m);
         let line = RowMetrics::line(text, &style);
         let spare = self.title_width(geo, text, theme, m);
-        let lines = text.clamp_to_lines(
-            &self.shown_title(),
-            &style,
-            spare,
-            usize::from(self.title_lines),
-        );
+        let title = self.shown_title();
+        let limit = usize::from(self.title_lines);
+        let lines = if self.file_name {
+            text.clamp_path(&title, spare, limit, &style)
+        } else {
+            text.clamp_to_lines(&title, &style, spare, limit)
+        };
         let drawn = lines.len().clamp(1, usize::from(self.title_lines));
         let unused = usize::from(self.title_lines).saturating_sub(drawn);
         let block = self.text_block(text, m) - line * tilo_ui_base::num::f64_of_usize(unused);
@@ -657,16 +686,7 @@ impl ListRowFace<'_> {
         }
         let m = self.metrics(theme);
         let geo = self.geometry(rect, &m, text, theme);
-        let spare = self.title_width(&geo, text, theme, &m);
-        let lines = text.clamp_to_lines(
-            self.title,
-            &self.title_style(&m),
-            spare,
-            usize::from(self.title_lines),
-        );
-        lines
-            .last()
-            .is_none_or(|line| line.ends_with('\u{2026}') && !self.title.ends_with('\u{2026}'))
+        self.cut_short(&self.title_layout(rect, &m, &geo, text, theme).lines)
     }
 
     pub(super) fn tags_width(&self, text: &mut TextRenderer, theme: &Theme, m: &RowMetrics) -> f64 {

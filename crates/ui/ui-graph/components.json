@@ -440,6 +440,12 @@
           "accepts": "view",
           "many": true,
           "default": true
+        },
+        {
+          "name": "tools",
+          "doc": "Actions inside the upper trailing corner revealed on hover or keyboard focus. Offer the same actions in the context menu for touch.",
+          "accepts": "view",
+          "many": true
         }
       ],
       "events": [
@@ -6078,6 +6084,11 @@
         {
           "name": "truncate",
           "doc": "It elides at the width it is given rather than wrapping wider, so its box may shrink to nothing and what does not fit ends in an ellipsis: a title in a narrow card.",
+          "type": "bool"
+        },
+        {
+          "name": "path",
+          "doc": "Keep both ends of a filename or path when a line limit cuts it short.",
           "type": "bool"
         },
         {

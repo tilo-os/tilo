@@ -1,5 +1,6 @@
 use super::*;
 use crate::test_support::{Laid as BaseLaid, present_widget};
+use tilo_ui_base::theme::Theme;
 use tilo_ui_controls::widget::Button;
 
 fn drawn(bar: &mut HoverToolbar) {

@@ -779,6 +779,9 @@ html, body {
 .w-text { color: var(--tilo-text); margin: 0; }
 .w-text.secondary { color: var(--tilo-text-dim); }
 .w-text.numeric { font-variant-numeric: tabular-nums; }
+.w-path { display: flex; min-width: 0; white-space: nowrap; }
+.w-path > span { overflow: hidden; text-overflow: ellipsis; }
+.w-path > span:last-child { flex: none; max-width: 50%; }
 .w-text.truncate { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .w-text.role-display { font-size: 30px; font-weight: 700; line-height: 1.2; letter-spacing: -0.022em; }
 .w-text.role-title-large { font-size: 24px; font-weight: 700; line-height: 1.25; letter-spacing: -0.018em; }
@@ -1387,6 +1390,11 @@ textarea.w-input { resize: vertical; min-height: 64px; }
   z-index: 15;
   transition: opacity var(--tilo-fade, 110ms) ease;
 }
+.w-card:has(> .w-hover-toolbar) { position: relative; }
+@media (hover: none) {
+  .w-card > .w-hover-toolbar { opacity: 1; pointer-events: auto; }
+}
+.w-card:is(:hover, :focus-within) > .w-hover-toolbar,
 .w-list-item:hover > .w-hover-toolbar,
 .w-list-item:focus-within > .w-hover-toolbar,
 .w-list-row:hover > .w-hover-toolbar,

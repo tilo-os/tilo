@@ -103,7 +103,13 @@ impl WebRender for Card {
         } else {
             ctx.render_default_children(out);
         }
-        out.push_str("</div></section>");
+        out.push_str("</div>");
+        if ctx.has_part("tools") {
+            out.push_str(r#"<div class="w-hover-toolbar" role="toolbar" data-stop-prop="true">"#);
+            ctx.render_part("tools", out);
+            out.push_str("</div>");
+        }
+        out.push_str("</section>");
     }
 }
 
@@ -440,7 +446,11 @@ impl WebRender for ListRow {
         let _ = write!(
             out,
             "<span class=\"w-row-title\">{}</span>",
-            escape(&props.title)
+            if props.file_icon {
+                tilo_ui_base::page_css::path_label(&props.title)
+            } else {
+                escape(&props.title)
+            }
         );
         if let Some(badge) = props.badge.as_deref().filter(|s| !s.is_empty()) {
             let tone = tone_cls(props.tone);

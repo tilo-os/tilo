@@ -229,6 +229,7 @@ pub struct ListRowFace<'a> {
     item: Option<&'a str>,
     prefix: Option<&'a str>,
     title_lines: u8,
+    file_name: bool,
     title_family: Option<&'a FontChoice>,
     found: &'a [&'a str],
     subtitle: Option<&'a str>,
@@ -345,6 +346,7 @@ impl<'a> ListRowFace<'a> {
             item: None,
             prefix: None,
             title_lines: 1,
+            file_name: false,
             title_family: None,
             found: &[],
             subtitle: None,
@@ -1199,6 +1201,7 @@ pub struct ListRow {
     title_elided: bool,
     two_line_title: bool,
     wrap_title: bool,
+    file_name: bool,
     title_family: Option<FontChoice>,
     subtitle: Option<String>,
     secondary: Option<String>,
@@ -1346,6 +1349,7 @@ impl ListRow {
             title_elided: false,
             two_line_title: false,
             wrap_title: false,
+            file_name: false,
             title_family: None,
             subtitle: None,
             secondary: None,
@@ -2437,6 +2441,7 @@ impl ListRow {
             .tags(&tags)
             .meta_spans(&spans)
             .interaction(interaction);
+        face.file_name = self.file_name;
         if self.answers_pointer() {
             face.min_target = f64::from(self.environment.minimum_collection_row());
         }
@@ -3343,8 +3348,7 @@ impl Widget for ListRow {
                 &mut PaintCtx::new(scene, transform, text_renderer, theme),
                 band,
                 fill,
-            );
-            face.title_elided(band, text_renderer, theme)
+            )
         });
         self.card_lift = lift;
         tilo_ui_base::widget::draw_over(

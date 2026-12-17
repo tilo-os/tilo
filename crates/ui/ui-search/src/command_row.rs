@@ -11,10 +11,10 @@ use tilo_ui::color_compat::ColorCompat;
 use tilo_ui_base::icons;
 use tilo_ui_base::num::f32_of_f64;
 use tilo_ui_base::paint::PaintCtx;
+use tilo_ui_base::text_render::TextStyle;
 use tilo_ui_base::theme::Theme;
 use tilo_ui_base::tokens::TextRole;
 use tilo_ui_base::tokens::colors::SMALL_TEXT_MIN_CONTRAST;
-use tilo_ui_base::{text_render::TextRenderer, text_render::TextStyle};
 use tilo_ui_model::search::{ActivationModifier, CommandRow, SearchResult};
 
 pub(super) struct RowState<'a> {
@@ -132,7 +132,7 @@ pub(super) fn draw(
         return;
     };
     let sub = if row.description_is_path {
-        elide_middle(ctx.text, desc, &desc_style, avail)
+        ctx.text.elide_path(desc, f32_of_f64(avail), &desc_style)
     } else {
         ctx.text
             .elide_to_width_style(desc, f32_of_f64(avail), &desc_style)
@@ -428,39 +428,6 @@ fn draw_marked(
     }
 }
 
-/// Shorten `text` by eating its middle, keeping both ends readable — for paths, where the head
-/// (root) and tail (own folder) both carry more information than the middle.
-pub(super) fn elide_middle(
-    tr: &mut TextRenderer,
-    text: &str,
-    style: &TextStyle,
-    max_w: f64,
-) -> String {
-    if max_w <= 0.0 || f64::from(tr.measure_style(text, None, style).0) <= max_w {
-        return text.to_string();
-    }
-    let chars: Vec<char> = text.chars().collect();
-    let n = chars.len();
-    for drop in 1..n {
-        let keep = n.saturating_sub(drop);
-        let tail = keep.saturating_mul(2) / 3;
-        let head = keep.saturating_sub(tail);
-        let Some(head_chars) = chars.get(..head) else {
-            continue;
-        };
-        let Some(tail_chars) = chars.get(n.saturating_sub(tail)..) else {
-            continue;
-        };
-        let candidate: String = head_chars.iter().collect::<String>()
-            + "\u{2026}"
-            + &tail_chars.iter().collect::<String>();
-        if f64::from(tr.measure_style(&candidate, None, style).0) <= max_w {
-            return candidate;
-        }
-    }
-    "\u{2026}".to_string()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -515,7 +482,7 @@ mod tests {
 
             let theme = Theme::dark();
             let style = theme.text(TextRole::Caption);
-            let mut tr = TextRenderer::new();
+            let mut tr = tilo_ui_base::text_render::TextRenderer::new();
             let prose = "Request one-session microphone access for the focused field, or finish the current recording.";
             let width = f64::from(tr.measure_style(prose, None, &style).0) / 2.0;
             let cut = tr.elide_to_width_style(prose, f32_of_f64(width), &style);
@@ -526,7 +493,7 @@ mod tests {
             assert!(cut.ends_with('\u{2026}'));
             let path = "~/src/tilo/crates/ui/ui-app/src/action_palette/host.rs";
             let width = f64::from(tr.measure_style(path, None, &style).0) / 2.0;
-            let cut = elide_middle(&mut tr, path, &style, width);
+            let cut = tr.elide_path(path, f32_of_f64(width), &style);
             assert!(
                 cut.starts_with("~/") && cut.ends_with("host.rs"),
                 "a path keeps both ends: {cut}"

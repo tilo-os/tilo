@@ -33,6 +33,10 @@ pub struct CardProps {
     /// What the card shows, in order.
     #[component(part(default))]
     pub body: Vec<Element>,
+    /// Actions inside the upper trailing corner revealed on hover or keyboard focus.
+    /// Offer the same actions in the context menu for touch.
+    #[component(part)]
+    pub tools: Vec<Element>,
     /// The card was pressed: open what it stands for.
     #[component(event(press))]
     pub activate: Event,
@@ -45,21 +49,41 @@ pub struct CardProps {
     pub middle: Event,
 }
 
+impl Card {
+    pub(super) fn tool_layer(&mut self) -> Option<&mut crate::widget::HoverToolbar> {
+        if !self.has_tools {
+            return None;
+        }
+        let at = usize::from(self.has_header && !self.media_first);
+        self.parts
+            .children
+            .get_mut(at)?
+            .as_any_mut()?
+            .downcast_mut()
+    }
+}
+
 impl Described for Card {
     type Props = CardProps;
 
     fn part_views(&mut self, part: &str) -> Option<&mut dyn PartViews> {
+        let at = usize::from(self.has_header && !self.media_first);
+        let body = if self.has_tools {
+            let tools = self.tool_layer()?;
+            if part == "tools" {
+                return tools.card_tools();
+            }
+            tools.row_mut()?
+        } else {
+            self.parts.children.get_mut(at)?.as_mut()
+        };
         if part != "body" {
             return None;
         }
-        let at = usize::from(self.has_header && !self.media_first);
-        let column = self
-            .parts
-            .children
-            .get_mut(at)?
+        let column = body
             .as_any_mut()?
             .downcast_mut::<crate::widget::arrange::Arranged<crate::widget::arrange::FlexLayout>>(
-        )?;
+            )?;
         Some(column)
     }
 
@@ -72,6 +96,7 @@ impl Described for Card {
             item: _,
             selected,
             body,
+            tools,
             activate,
             hover,
             middle,
@@ -83,7 +108,17 @@ impl Described for Card {
                 .with_id(key.to_owned()),
             |column, part| column.push_part(crate::widget::arrange::Part::new(part)),
         );
-        let mut card = Self::new(Box::new(column)).selected(selected);
+        let has_tools = !tools.is_empty();
+        let body: Element = if has_tools {
+            Box::new(crate::widget::HoverToolbar::in_card(
+                Box::new(column),
+                tools,
+            ))
+        } else {
+            Box::new(column)
+        };
+        let mut card = Self::new(body).selected(selected);
+        card.has_tools = has_tools;
         if let Some(name) = accessible_name.filter(|name| !name.is_empty()) {
             card = card.with_accessible_name(name);
         }
@@ -117,6 +152,7 @@ impl Described for Card {
             item: _,
             selected,
             body: _,
+            tools: _,
             activate,
             hover,
             middle,

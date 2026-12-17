@@ -27,6 +27,8 @@ pub struct TextProps {
     /// It elides at the width it is given rather than wrapping wider, so its box may shrink to
     /// nothing and what does not fit ends in an ellipsis: a title in a narrow card.
     pub truncate: bool,
+    /// Keep both ends of a filename or path when a line limit cuts it short.
+    pub path: bool,
     /// What it says is announced when it changes instead of only read on the way past: a line a
     /// person is told without looking (a notice passing, a status that moved). `polite` waits for
     /// a pause, `assertive` interrupts; unset, it is read without announcing.
@@ -58,6 +60,7 @@ impl Described for Text {
             secondary,
             lines,
             truncate,
+            path,
             live,
             align,
             secret,
@@ -82,6 +85,7 @@ impl Described for Text {
             .with_truncate(truncate)
             .with_reserve(reserve)
             .with_secret(secret);
+        text.path = path;
         text.hidden_event = hidden;
         text.show_content(value);
         text
@@ -104,6 +108,7 @@ impl Described for Text {
             || props.live != self.live
             || lines != self.max_lines()
             || props.truncate != self.truncates()
+            || props.path != self.path
             || props.reserve.as_deref() != self.reserve()
             || props.align != self.modifiers.layered.align
         {

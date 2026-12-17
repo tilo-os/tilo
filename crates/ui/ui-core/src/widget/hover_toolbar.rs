@@ -11,7 +11,7 @@ use tilo_ui_base::{motion::Presence, motion::Transient};
 
 use crate::widget::arrange::{Align, At, Layers, Row, Stack};
 use crate::widget::context_menu_area::focus_within;
-use tilo_ui_base::theme::Theme;
+use tilo_ui_base::tokens::EffectiveMotion;
 use tilo_ui_base::widget::DrawChild;
 use tilo_ui_base::{tokens::MotionSource, tokens::Rhythm};
 use tilo_ui_base::{widget::Decorator, widget::Element, widget::EventCtx, widget::Widget};
@@ -21,6 +21,8 @@ use tilo_ui_base::{widget::Decorator, widget::Element, widget::EventCtx, widget:
 enum Stands {
     /// Centred on the row's top edge at its trailing corner.
     Straddling,
+    /// Inside the upper trailing corner of a card.
+    Corner,
     /// Vertically centred inside the row's trailing edge, with no floating card.
     Trailing,
     /// In a band of their own this tall over the row, at its trailing end.
@@ -41,8 +43,10 @@ pub struct HoverToolbar {
     layers: Layers,
     shown: Rc<Shown>,
     presence: Presence,
+    motion: EffectiveMotion,
     hovered: bool,
     focused: bool,
+    owner_focused: bool,
     /// The person uses a touchscreen: nothing hovers, so only focus shows the toolbar (a long
     /// press offers the same on the row's menu).
     touch: bool,
@@ -60,6 +64,33 @@ impl HoverToolbar {
             Stands::Straddling,
             None,
         )
+    }
+
+    pub(super) fn in_card(body: Element, controls: Vec<Element>) -> Self {
+        Self::around(
+            crate::widget::arrange::Part::new(body),
+            controls,
+            Stands::Corner,
+            None,
+        )
+    }
+
+    pub(super) fn set_owner_focus(&mut self, focused: bool) {
+        self.owner_focused = focused;
+    }
+
+    pub(super) fn card_tools(&mut self) -> Option<&mut dyn tilo_ui_base::component::PartViews> {
+        let face = self
+            .layers
+            .child_mut(1)?
+            .as_any_mut()?
+            .downcast_mut::<ToolbarFace>()?;
+        let row = face
+            .bar
+            .as_any_mut()?
+            .downcast_mut::<crate::widget::arrange::Arranged<crate::widget::arrange::FlexLayout>>(
+            )?;
+        Some(row)
     }
 
     /// `row`, with `controls` shown vertically centred inside its trailing edge on hover and
@@ -120,7 +151,7 @@ impl HoverToolbar {
         // Compact inline trailing controls sit directly inside the row without a floating card;
         // straddling and above-band toolbars sit on a floating surface over content.
         let surface: Element = match stands {
-            Stands::Trailing => Box::new(bar.align(Align::Center)),
+            Stands::Trailing | Stands::Corner => Box::new(bar.align(Align::Center)),
             Stands::Straddling | Stands::Above(_) => Box::new(
                 crate::widget::Surface::new(crate::widget::SurfaceLevel::Floating, Box::new(bar))
                     .padded(Rhythm::Tight),
@@ -133,6 +164,9 @@ impl HoverToolbar {
         let layers = match stands {
             // Over the row's top edge, half above it: a one-line message keeps its text clear.
             Stands::Straddling => Layers::layers().push_part(row).with_toolbar(Box::new(face)),
+            Stands::Corner => Layers::layers()
+                .push_part(row)
+                .push_at(Box::new(face), At::TopTrailing),
             // Inside the row's trailing edge, vertically centred, never overflowing neighbours.
             Stands::Trailing => Layers::layers()
                 .push_part(row)
@@ -191,8 +225,10 @@ impl HoverToolbar {
             layers,
             shown,
             presence: Presence::closed(),
+            motion: EffectiveMotion::default(),
             hovered: false,
             focused: false,
+            owner_focused: false,
             touch: false,
             stands,
         }
@@ -205,6 +241,7 @@ impl HoverToolbar {
     /// shows them, and Tab reaches them, which shows them too.
     fn focus_shows(&self) -> bool {
         match self.stands {
+            Stands::Corner => self.owner_focused || focus_within(&self.layers),
             Stands::Straddling | Stands::Trailing => focus_within(&self.layers),
             Stands::Above(_) => self
                 .layers
@@ -253,21 +290,17 @@ impl HoverToolbar {
             .is_some_and(|row| row.claims_pointer(point))
     }
 
-    fn follow(&mut self, theme: Option<&Theme>) {
+    fn follow(&mut self) {
         let want = self.hovered || self.focused;
         let now = tilo_ui_base::motion::frame_now();
         if want != self.presence.is_open() {
-            let motion = theme.map_or_else(
-                tilo_ui_base::tokens::EffectiveMotion::default,
-                Theme::motion,
-            );
             let source = if self.hovered {
                 MotionSource::Pointer
             } else {
                 MotionSource::Keyboard
             };
             self.presence
-                .show(want, Transient::CONFIRMATION, motion, source, now);
+                .show(want, Transient::CONFIRMATION, self.motion, source, now);
         }
         let openness = self.presence.progress(now);
         if (openness - self.shown.openness.get()).abs() > f64::EPSILON {
@@ -307,7 +340,7 @@ impl Decorator for HoverToolbar {
         }
         self.layers.handle_event(event, ctx);
         self.focused = self.focus_shows();
-        self.follow(None);
+        self.follow();
     }
 
     fn draw(&mut self, ctx: &mut tilo_ui_base::draw::DrawCtx<'_>) {
@@ -318,7 +351,8 @@ impl Decorator for HoverToolbar {
         )]
         let (scene, transform, text, theme, mut env) = ctx.parts();
         self.focused = self.focus_shows();
-        self.follow(Some(theme));
+        self.motion = theme.motion();
+        self.follow();
         self.layers.draw_child(scene, transform, text, theme, &env);
     }
 

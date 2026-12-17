@@ -332,7 +332,7 @@ impl ListRow {
             mark_label,
             tone,
             icon: _,
-            file_icon: _,
+            file_icon,
             swatch,
             picture,
             aspect,
@@ -364,6 +364,7 @@ impl ListRow {
             .map(|at| tilo_actions::logical_resource_id(&at.resource).into_owned());
         self.edits = written.map(|at| at.action);
         self.wrap_title = wrap_title;
+        self.file_name = file_icon;
         self.emphasized = emphasized;
         self.count = usize::try_from(count).ok().filter(|n| *n > 0);
         self.prefix = shown(prefix);

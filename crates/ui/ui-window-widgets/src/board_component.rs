@@ -241,6 +241,7 @@ fn card_body(
             item,
             selected,
             body,
+            tools: Vec::new(),
             activate,
             hover: Event::None,
             middle: Event::None,
