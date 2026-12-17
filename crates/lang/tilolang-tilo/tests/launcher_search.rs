@@ -9,7 +9,7 @@
 #![cfg(target_os = "linux")]
 
 use serde_json::json;
-use tilolang_runtime::{UiNode, Value};
+use tilolang_runtime::{ResourceRef, UiNode, Value};
 
 use crate::fixtures::{given, set_reading};
 use crate::shell_staged::{Called, desktop, staged};
@@ -98,61 +98,34 @@ tilo_test_env::scenario! {
 
     phase a_search_after_a_typed_query_shows_its_query_and_rows;
     {
-        let (host, _) = staged("the launcher, mail typed");
+        let (host, _) = staged("the launcher, an action typed");
         let mut view = desktop(&host);
         let key = field(&view).key.clone();
         view.fire_with(&key, "change", Some(&Value::Text("Settings".into())))
             .expect("the person typed a query first");
         // `desktop:shell#search { query: "Term" }`: it records the spotlight it ran and publishes
         // the rows it found.
-        set_reading(
-            &host,
-            "desktop:overlays",
-            &json!({
-                "here": "launcher",
-                "overview_flight": 1.0,
-                "switcher_revealed": false,
-                "switcher_scope": "workspace",
-                "spotlight": "Term",
-                "history_app": "",
-                "history_kind": "",
-                "ask": "",
-                "ask_detail": "",
-                "ask_answer": "",
-                "ask_open": false,
-                "about": false,
-                "emoji": false,
-                "peek": null,
-                "about_sheet": null,
-                "strips_open": false,
-                "place": null,
-            }),
-        );
-        set_reading(
-            &host,
-            "session:search",
-            &json!({
-                "query": "Term",
-                "open": true,
-                "scope": "everywhere",
-                "searching": false,
-                "expecting": false,
-                "kinds": ["Apps"],
-                "chosen": [],
-                "selected": "",
-                "groups": [{
-                    "kind": "Apps",
-                    "icon": "app-window",
-                    "rows": [{
-                        "index": 0,
-                        "key": "apps:terminal",
-                        "title": "Terminal",
-                        "subtitle": "so.tilo.terminal",
-                        "facts": [],
-                    }],
-                }],
-            }),
-        );
+        // Start with complete device readings, including the preview and
+        // icon fields used when the launcher renders a native result.
+        let reading = |address, ty| {
+            let at = ResourceRef::parse_id(address, ty).unwrap();
+            host.runtime().reading(&at).expect("staged reading").0
+        };
+        let mut overlays = reading("desktop:overlays", "so.tilo.device#Overlays");
+        overlays["spotlight"] = json!("Term");
+        set_reading(&host, "desktop:overlays", &overlays);
+        let mut search = reading("session:search", "so.tilo.device#Search");
+        search["query"] = json!("Term");
+        search["kinds"] = json!(["Apps"]);
+        let mut group = search["groups"][0].clone();
+        group["kind"] = json!("Apps");
+        group["icon"] = json!("app-window");
+        let row = &mut group["rows"][0];
+        row["key"] = json!("apps:terminal");
+        row["title"] = json!("Terminal");
+        row["subtitle"] = json!("so.tilo.terminal");
+        search["groups"] = json!([group]);
+        set_reading(&host, "session:search", &search);
         view.poll_patches()
             .expect("the search's answer reaches the launcher");
         assert_eq!(
