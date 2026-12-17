@@ -721,10 +721,10 @@ sys.stdout.buffer.write(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBB
     wait_for_names "Desktop shell" "Launcher"
     ;;
   established)
-    # A session for an identity this device already holds: the desktop, with
-    # neither identity setup nor identity recovery in front of it.
-    wait_for_names "Desktop shell" "Launcher"
-    for refused in "Use my existing Tilo identity" "Create a new identity" "Your existing identity needs recovery"; do
+    # A joined workspace can reopen the issuer's Settings window in front
+    # of the launcher. The dock stays available in either case.
+    wait_for_names "Desktop shell" "Dock"
+    for refused in "Setup" "Use my existing Tilo identity" "Create a new identity" "Your existing identity needs recovery"; do
       if node_named "$refused" >/dev/null; then
         echo "AT-SPI $mode tree shows '$refused' for an established identity" >&2
         printf '%s\n' "$names" >&2
