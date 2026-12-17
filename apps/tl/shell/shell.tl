@@ -45,15 +45,9 @@ template view shell_around(
     // A dock that stays in sight takes its own room at the foot, so the windows stop at its top
     // edge rather than running under it. One that hides itself (auto-hide, or reached for at the
     // edge) floats over them until the person brings it out.
-    let dock_hides_itself = s.dock_showing != .always
-    let dock_takes_room = front != .none
-        and dock_shows(s)
-        and (s.dock_edge == .bottom or s.dock_edge == .top)
-        and (space.compact or not dock_hides_itself)
-    // A dock up a side edge takes its own column the same way, so the page beside it is never
-    // under it; its body keeps the band it rests in while its magnified items grow over it.
-    let dock_side = dock_shows(s) and (s.dock_edge == .left or s.dock_edge == .right)
-    let side_takes_room = front != .none and dock_side and (space.compact or not dock_hides_itself)
+    let reserves = front != .none and dock_reserves_space(s, space.compact)
+    let dock_takes_room = reserves and (s.dock_edge == .bottom or s.dock_edge == .top)
+    let side_takes_room = reserves and (s.dock_edge == .left or s.dock_edge == .right)
     // Share the floating dock's ground when both groups fit. Keep
     // navigation outside its scroll lane so it never scrolls offscreen.
     let beside_dock = strip_footer

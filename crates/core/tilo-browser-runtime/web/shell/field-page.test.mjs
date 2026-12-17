@@ -1295,6 +1295,48 @@ test('crowded docks keep both ends reachable when magnified on every edge', asyn
   await tab.evaluate('pane.dispose()');
 });
 
+test('a strip keeps the document footer and the last tool reachable under a shared header', async t => {
+  const css = readFileSync(new URL('../../../../ui/ui-base/src/web_components.css', import.meta.url), 'utf8');
+  const buttons = Array.from({length:14}, (_,i) => '<button class="w-btn">' + i + '</button>').join('');
+  const html = '<div class="w-col" style="width:296px;height:460px;flex:none">' +
+    '<div class="w-drop-target"><section class="w-window-frame focused" data-fill data-square-trailing>' +
+    '<header class="w-window-bar"><span class="w-window-title">Notes</span><div class="w-row">' +
+    '<button class="w-btn">+</button><button class="w-btn">×</button></div></header>' +
+    '<div class="w-window-body"><div class="w-swapped" data-fill><div class="w-layer"><div class="w-layer">' +
+    '<div class="w-nav-shell"><div class="w-nav-columns"><main class="w-nav-main"><header class="w-nav-head">' +
+    '<div class="w-nav-head-lead"></div><div class="w-toolbar">' + buttons + '</div></header>' +
+    '<div class="w-nav-content"><div style="flex:none;height:800px">Long note</div><button>Comment</button></div>' +
+    '</main></div></div></div></div></div></div></section></div></div>';
+  const tab = await fixture(t, `
+    export default function init() {}
+    export function web_open_app() {
+      return JSON.stringify({ok:true, handle:1, body:${JSON.stringify(html)}, css:${JSON.stringify(css)}});
+    }
+    export function web_close_app() {}
+  `);
+  const result = await tab.evaluate(`(async () => {
+    const {mountTilolangApp} = await import('/shell/tilolang-view.mjs');
+    await new Promise(onReady => window.pane = mountTilolangApp({container:document.body,
+      appDir:'apps/tl/shell', appId:'so.tilo.shell', client:{onChanges(){return ()=>{};}}, onReady}));
+    const frame = pane.surface.querySelector('section');
+    const tools = frame.querySelector('.w-toolbar');
+    const doc = frame.querySelector('.w-nav-content');
+    const bar = frame.querySelector('.w-window-bar');
+    const box = node => node.getBoundingClientRect();
+    tools.firstElementChild.dispatchEvent(new WheelEvent('wheel',{deltaY:900,bubbles:true,cancelable:true}));
+    doc.scrollTop = doc.scrollHeight;
+    const visible = node => {
+      const r = box(node);
+      return document.elementFromPoint(r.x+r.width/2,r.y+r.height/2) === node;
+    };
+    const check = [box(frame).height, box(bar).top === box(tools.parentElement).top,
+      box(tools).right <= box(bar).left, visible(tools.lastElementChild), visible(doc.lastElementChild)];
+    pane.dispose();
+    return check;
+  })()`);
+  assert.deepEqual(result, [460,true,true,true,true]);
+});
+
 test('a stacked split fits its parent and honors pane minima and key sizes when resized', async t => {
   const tab = await fixture(t);
   const css = readFileSync(new URL('../../../../ui/ui-base/src/web_components.css', import.meta.url), 'utf8');

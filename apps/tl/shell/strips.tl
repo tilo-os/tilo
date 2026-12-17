@@ -671,8 +671,8 @@ view standing_window(a: Layout, s: LayoutStrip, lists: Bool, shared: Bool, resiz
             resizable: resizable,
             narrowest: if resizable { .some(44.0 * space.rem) } else { .none },
             leads: leads,
-            square_leading: not leads,
-            square_trailing: trailing,
+            square_leading: not leads and not side_reserved(shell, .left, space.compact),
+            square_trailing: trailing and not side_reserved(shell, .right, space.compact),
             control: s.control,
             fill,
         ) {

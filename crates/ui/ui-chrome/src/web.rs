@@ -185,6 +185,12 @@ impl WebRender for WindowFrame {
         };
         let _ = write!(out, "<section class=\"w-window-frame{focused}{edge}\"");
         ctx.write_key_attr(out);
+        if props.square_leading {
+            out.push_str(" data-square-leading");
+        }
+        if props.square_trailing {
+            out.push_str(" data-square-trailing");
+        }
         if props.leaving {
             out.push_str(" inert");
             let _ = write!(

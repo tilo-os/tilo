@@ -805,6 +805,35 @@ fn desktop_and_calculator_keep_their_specialized_controls_on_the_page() {
 }
 
 #[test]
+fn a_docked_strip_only_meets_the_display_opposite_the_dock() {
+    let files = files_json(&app_files());
+    for (scenario, leading, trailing) in [
+        ("the dock on the left", false, true),
+        ("the dock on the right", true, false),
+        ("three strips of places", true, true),
+    ] {
+        let page = open(
+            &files,
+            "apps/tl/shell",
+            &serde_json::json!({"scenario":scenario,"width":1280,"height":800}).to_string(),
+        );
+        assert_eq!(page["ok"], true, "{}", page["message"]);
+        let tag = page["body"]
+            .as_str()
+            .unwrap()
+            .split_once("<section class=\"w-window-frame")
+            .expect("one standing strip")
+            .1
+            .split_once('>')
+            .unwrap()
+            .0;
+        assert_eq!(tag.contains("data-square-leading"), leading, "{scenario}");
+        assert_eq!(tag.contains("data-square-trailing"), trailing, "{scenario}");
+        assert!(tilolang_web::app_close(handle(&page)));
+    }
+}
+
+#[test]
 fn taskbar_highlights_only_the_front_app() {
     let files = files_json(&app_files());
     let desktop = open(

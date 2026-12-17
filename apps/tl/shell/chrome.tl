@@ -849,3 +849,12 @@ fn dock_shows(s: Shell) -> Bool {
                 edge_covered(edges, s.dock_edge),
             ))
 }
+
+/// A dock that floats over the workspace leaves its edge at the display.
+fn dock_reserves_space(s: Shell, compact: Bool) -> Bool {
+    (compact or s.dock_showing == .always) and dock_shows(s)
+}
+
+fn side_reserved(s: Shell, edge: Edge, compact: Bool) -> Bool {
+    s.docks.any(d -> d.edge == edge) or s.dock_edge == edge and dock_reserves_space(s, compact)
+}

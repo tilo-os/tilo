@@ -2338,13 +2338,44 @@ button.w-quote-lines:hover .w-quote-body { color: inherit; }
 .w-map-pin:has(> .w-window-frame:is([data-flight-to],[data-restoring])) { z-index: 1; }
 .w-map-pin[data-grows] { animation: pin-arrive var(--tilo-move, 160ms) var(--tilo-settle, ease-out); }
 @keyframes pin-arrive { from { opacity: 0; scale: .96; } }
+/* A strip's drop target and swap slot pass its available height down to
+   the app. Only the document scrolls, even when the header wraps. */
+.w-drop-target:has(> .w-window-frame[data-fill]),
+.w-window-body > .w-swapped[data-fill] {
+  flex: 1 1 0%;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+.w-drop-target > .w-window-frame[data-fill] { flex: 1 1 0%; }
 .w-window-frame, .w-canvas-place { display: flex; flex-direction: column; min-height: 0; }
 .w-window-frame, .w-place-body {
   overflow: hidden; border-radius: var(--tilo-radius, 14px); background: var(--tilo-base);
   box-shadow: 0 0 0 1px var(--tilo-border), 0 2px 5px #0000000a, 0 10px 30px #00000012;
   transition: box-shadow var(--tilo-fade, 120ms) ease;
 }
-.w-window-frame.focused, .w-window-frame:focus-within, .w-canvas-place:focus-within > .w-place-body {
+.w-window-frame[data-square-leading] { border-top-left-radius: 0; border-bottom-left-radius: 0; }
+.w-window-frame[data-square-trailing] { border-top-right-radius: 0; border-bottom-right-radius: 0; }
+.w-window-frame:is(.focused, :focus-within) {
+  box-shadow: 0 4px 10px #0000000d, 0 16px 42px #0000001c;
+}
+/* The strip clips at its bounds. Draw the active edge over the content,
+   entirely inside the frame, including at a square display edge. */
+.w-window-frame::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  box-shadow: inset 0 0 0 1.5px var(--tilo-accent);
+  opacity: 0;
+}
+.w-window-frame:is(.focused, :focus-within)::after { opacity: 1; }
+@media (prefers-reduced-motion: no-preference) {
+  .w-window-frame::after { transition: opacity var(--tilo-fade, 120ms) ease; }
+}
+.w-canvas-place:focus-within > .w-place-body {
   box-shadow: 0 0 0 1.5px var(--tilo-accent), 0 4px 10px #0000000d, 0 16px 42px #0000001c;
 }
 .w-window-bar, .w-place-controls {
@@ -2421,8 +2452,12 @@ button.w-quote-lines:hover .w-quote-body { color: inherit; }
 .w-window-frame:has(> .w-window-bar > .w-row > :last-child:nth-child(-n+3)) {
   --window-controls: 144px;
 }
+.w-window-frame:has(> .w-window-bar > .w-row > :last-child:nth-child(-n+2)) {
+  --window-controls: 108px;
+}
 .w-window-frame.controls-leading { --window-insets: var(--window-controls) 10px; }
-@container app-window (width >= 320px) {
+@container app-window (width >= 260px) {
+  .w-window-bar.shares-document,
   .w-window-bar:has(+ .w-window-body > .w-layer > .w-nav-shell:not(.has-sidebar,.has-overview) > .w-nav-columns > .w-nav-main > .w-nav-head > .w-nav-head-lead:empty + .w-toolbar) {
     position: absolute; inset: 0 0 auto auto; z-index: 2;
     .controls-leading > & { inset: 0 auto auto 0; }
@@ -2431,6 +2466,7 @@ button.w-quote-lines:hover .w-quote-body { color: inherit; }
       position: absolute; width: 1px; height: 1px; clip-path: inset(50%);
     }
   }
+  .w-nav-head.shares-document,
   .w-window-body > .w-layer > .w-nav-shell:not(.has-sidebar,.has-overview) > .w-nav-columns > .w-nav-main > .w-nav-head:has(> .w-nav-head-lead:empty + .w-toolbar) {
     height: 56px; padding-inline: var(--window-insets); justify-content: start; gap: 0;
     & > .w-nav-head-lead:empty { display: none; }
@@ -3075,25 +3111,27 @@ button.w-quote-lines:hover .w-quote-body { color: inherit; }
   height: max-content;
   overflow: visible clip;
 }
-/* Only soften an edge when there are more apps beyond it. Follow the
+/* Only soften an edge when there are more items beyond it. Follow the
    actual scroll distance, including touch flings, without a wheel loop. */
-@property --dock-start-fade { syntax: "<length>"; inherits: false; initial-value: 0px; }
-@property --dock-end-fade { syntax: "<length>"; inherits: false; initial-value: 0px; }
-@keyframes dock-start { from { --dock-start-fade: 0px; } to { --dock-start-fade: 24px; } }
-@keyframes dock-end { from { --dock-end-fade: 24px; } to { --dock-end-fade: 0px; } }
+@property --strip-start-fade { syntax: "<length>"; inherits: false; initial-value: 0px; }
+@property --strip-end-fade { syntax: "<length>"; inherits: false; initial-value: 0px; }
+@keyframes strip-start { from { --strip-start-fade: 0px; } to { --strip-start-fade: 24px; } }
+@keyframes strip-end { from { --strip-end-fade: 24px; } to { --strip-end-fade: 0px; } }
 @supports (animation-timeline: scroll(self inline)) {
+  .w-nav-head.shares-document > .w-toolbar,
   .w-chrome-body .w-scroll.strip:has(.w-magnify):not([data-wave-room]) {
     --run-direction: to bottom;
-    mask-image: linear-gradient(var(--run-direction), transparent, black var(--dock-start-fade),
-      black calc(100% - var(--dock-end-fade)), transparent);
-    animation: dock-start linear both, dock-end linear both;
+    mask-image: linear-gradient(var(--run-direction), transparent, black var(--strip-start-fade),
+      black calc(100% - var(--strip-end-fade)), transparent);
+    animation: strip-start linear both, strip-end linear both;
     animation-timeline: scroll(self block);
     animation-range: 0px 24px, calc(100% - 24px) 100%;
-    &.across {
+    &:is(.across, .w-toolbar) {
+      scroll-padding-inline: 24px;
       --run-direction: to right;
       animation-timeline: scroll(self inline);
     }
-    &.across:dir(rtl) { --run-direction: to left; }
+    &:is(.across, .w-toolbar):dir(rtl) { --run-direction: to left; }
   }
 }
 .w-chrome-body .w-scroll[data-wave-room]:has(.w-magnify) { overflow: visible; }

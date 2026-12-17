@@ -598,8 +598,18 @@ export function refreshTimeWidgets(surface, locale, nowMs = Date.now()) {
 // Move the real controls before reconciliation, keeping keys and menus.
 function composePageHeaders(root) {
   for (const bar of root.querySelectorAll('.w-window-bar:has(> .w-window-title + .w-row:last-child, > .w-row:first-child + .w-window-title:last-child)')) {
-    const shell = bar.parentElement?.querySelector(':scope > .w-window-body > .w-layer > .w-nav-shell.overview-only');
-    const head = shell?.querySelector(':scope > .w-nav-columns > .w-nav-overview > .w-nav-pane-head');
+    const body = bar.parentElement?.querySelector(':scope > .w-window-body');
+    const shell = body?.querySelector(':scope > .w-layer > .w-nav-shell, :scope > .w-swapped > .w-layer > .w-layer > .w-nav-shell');
+    if (!shell) continue;
+    if (!shell.matches('.has-sidebar, .has-overview')) {
+      const docHead = shell.querySelector(':scope > .w-nav-columns > .w-nav-main > .w-nav-head');
+      if (docHead?.querySelector(':scope > .w-nav-head-lead:empty + .w-toolbar')) {
+        bar.classList.add('shares-document');
+        docHead.classList.add('shares-document');
+      }
+    }
+    if (!shell.matches('.overview-only')) continue;
+    const head = shell.querySelector(':scope > .w-nav-columns > .w-nav-overview > .w-nav-pane-head');
     if (head?.querySelector('.w-sidebar-toggle') && head.querySelector('.w-view-tabs')) {
       bar.classList.add('shares-overview');
       head.classList.add('shares-window');
@@ -3139,8 +3149,8 @@ export function mountTilolangApp({
   // horizontal gestures, zoom, and scrolling the surrounding page at a stop.
   surface.addEventListener('wheel', ev => {
     if (ev.defaultPrevented || ev.ctrlKey || ev.metaKey || ev.shiftKey || ev.deltaX || !ev.deltaY) return;
-    const strip = ev.target.closest?.('.w-scroll');
-    if (!strip?.matches('.strip.across') || strip.scrollWidth <= strip.clientWidth) return;
+    const strip = ev.target.closest?.('.w-scroll, .w-nav-head.shares-document > .w-toolbar');
+    if (!strip?.matches('.strip.across, .w-toolbar') || strip.scrollWidth <= strip.clientWidth) return;
     const before = strip.scrollLeft;
     const step = ev.deltaMode === 1 ? 16 : ev.deltaMode === 2 ? strip.clientWidth : 1;
     const direction = strip.matches(':dir(rtl)') ? -1 : 1;
