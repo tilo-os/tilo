@@ -68,20 +68,13 @@ fn arguments(argument: &InvokeArgument) -> Result<Map<String, Value>, String> {
 }
 
 /// What the holder answered, as the step's outcome.
-fn outcome(asked: Result<Value, String>) -> Outcome {
+fn outcome(asked: Result<Value, ActionFailure>) -> Outcome {
     asked
         .map(|value| ActionOutput {
             value: Some(value),
             resources: Vec::new(),
         })
-        .map_err(|message| {
-            Box::new(ActionFailure {
-                code: "models_refused".into(),
-                message,
-                details: None,
-                retryable: false,
-            })
-        })
+        .map_err(Box::new)
 }
 
 impl tilo_actions::remote::Admits for ModelSteps {

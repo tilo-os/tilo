@@ -660,7 +660,7 @@ fn change_governance(session: &Served, workspace_id: WorkspaceId, change: &Chang
     let dispatch = session.dispatch();
     let answered = tilo_rt::app().block_on(dispatch.settled(Some(workspace), request));
     if let Err(reason) = answered {
-        panic!("this device's person may change the workspace's people: {reason}");
+        panic!("this device's person may change the workspace's people: {reason:?}");
     }
 }
 

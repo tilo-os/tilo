@@ -240,8 +240,8 @@ impl Personal {
         let answer = view.ask_account(crate::workspace_view::LIST, action, arguments);
         let action = action.to_owned();
         drop(crate::landing::off_loop(async move {
-            if let Err(error) = answer.await {
-                tracing::warn!(%error, %action, "the person's workspace list took no change");
+            if let Err(failure) = answer.await {
+                tracing::warn!(error = %failure.message, code = %failure.code, %action, "the person's workspace list took no change");
             }
         }));
         true
@@ -669,17 +669,12 @@ impl crate::Shared {
         let joins = Rc::clone(&self.joins);
         self.landings
             .then(crate::landing::off_loop(asked), move |outcome| {
-                let result = match outcome {
-                    // The daemon's answer says which way the join went and, when it gave
-                    // nothing, its code: a typed answer, never a string sorted here.
-                    Some(Ok(answer)) => {
-                        tilo_session_client::EnrollFailure::from_join_answer(&answer)
-                            .map_or(Ok(()), Err)
-                    }
-                    // The action did not answer: this computer's own Tilo lost it.
-                    Some(Err(error)) => Err(tilo_session_client::EnrollFailure::Device(error)),
-                    None => return,
+                // The daemon's answer says which way the join went and, when it gave nothing,
+                // its failure's code: a typed answer, never a string sorted here.
+                let Some(answer) = outcome else {
+                    return;
                 };
+                let result = tilo_session_client::EnrollFailure::of_join(answer);
                 joins.borrow_mut().push(tilo_session_client::Enrolled {
                     workspace_id: workspace,
                     result,

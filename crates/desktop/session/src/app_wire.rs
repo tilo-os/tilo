@@ -99,7 +99,9 @@ pub(crate) trait WorkspaceActions: Send + Sync {
         &self,
         workspace: String,
         request: tilo_actions::remote::InvokeRequest,
-    ) -> tilo_actions::remote::Pending<Result<tilo_actions::ActionOutput, String>>;
+    ) -> tilo_actions::remote::Pending<
+        Result<tilo_actions::ActionOutput, tilo_actions::ActionFailure>,
+    >;
 }
 
 impl WorkspaceActions for runtime_collab::ShellDispatch {
@@ -107,7 +109,9 @@ impl WorkspaceActions for runtime_collab::ShellDispatch {
         &self,
         workspace: String,
         request: tilo_actions::remote::InvokeRequest,
-    ) -> tilo_actions::remote::Pending<Result<tilo_actions::ActionOutput, String>> {
+    ) -> tilo_actions::remote::Pending<
+        Result<tilo_actions::ActionOutput, tilo_actions::ActionFailure>,
+    > {
         // The answer arrives on the dispatch's own runtime, told once the action ended.
         runtime_collab::ShellDispatch::follow(self, Some(workspace), request)
     }
@@ -367,13 +371,16 @@ impl Link {
         dispatch
             .follow(caller.workspace.clone(), request)
             .then(move |answer| {
-                let answer = answer
-                    .unwrap_or_else(|| Err("the device's dispatch never answered".to_owned()));
+                // The window hears the failure as the workspace made it: its code and its words.
                 let _ = reply.send(match answer {
-                    Ok(output) => receipt(Ok(output)),
-                    Err(reason) => Receipt::Refused {
+                    Some(Ok(output)) => receipt(Ok(output)),
+                    Some(Err(failure)) => Receipt::Refused {
+                        code: failure.code,
+                        message: failure.message,
+                    },
+                    None => Receipt::Refused {
                         code: "refused".to_owned(),
-                        message: reason,
+                        message: "the device's dispatch never answered".to_owned(),
                     },
                 });
             });
@@ -1107,7 +1114,9 @@ mod tests {
             &self,
             workspace: String,
             request: tilo_actions::remote::InvokeRequest,
-        ) -> tilo_actions::remote::Pending<Result<tilo_actions::ActionOutput, String>> {
+        ) -> tilo_actions::remote::Pending<
+            Result<tilo_actions::ActionOutput, tilo_actions::ActionFailure>,
+        > {
             self.0.lock().unwrap().push((workspace, request));
             let (done, answer) = tilo_actions::remote::pending();
             done.complete(Ok(tilo_actions::ActionOutput::default()));

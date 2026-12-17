@@ -172,9 +172,12 @@ mod tests {
             _: &str,
             _: serde_json::Map<String, serde_json::Value>,
         ) -> ServiceAnswer {
-            Box::pin(std::future::ready(Err(
-                "nothing founds or joins here".to_owned()
-            )))
+            Box::pin(std::future::ready(Err(tilo_actions::ActionFailure {
+                code: "refused".to_owned(),
+                message: "nothing founds or joins here".to_owned(),
+                details: None,
+                retryable: false,
+            })))
         }
 
         fn invoke(&self, _: Option<String>, _: InvokeRequest) -> ServiceAnswer {
@@ -188,7 +191,12 @@ mod tests {
                 answered
                     .await
                     .map(|()| serde_json::Value::Null)
-                    .map_err(|_| "the daemon stopped".to_owned())
+                    .map_err(|_| tilo_actions::ActionFailure {
+                        code: "refused".to_owned(),
+                        message: "the daemon stopped".to_owned(),
+                        details: None,
+                        retryable: false,
+                    })
             })
         }
     }

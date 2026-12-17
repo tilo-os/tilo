@@ -1175,7 +1175,7 @@ impl Workspaces {
             Ok(bootstrap) => bootstrap,
             // The host finished this invitation while this device signed: it is in, so the
             // membership it committed is proved and landed, as a spent invitation's ask is.
-            Err(why) if why.code() == tilo_workspace_join::JOIN_COMPLETED_REFRESH => {
+            Err(why) if tilo_workspace_join::is_refresh(why.code()) => {
                 // The admission signed for this answer was never kept, so nothing is
                 // forgotten; the turn goes before the proof that takes it again.
                 drop(turn);
@@ -1249,7 +1249,7 @@ impl Workspaces {
                     tilo_peer_state::own_admission::signing_turn(&workspace.to_string(), key).await;
                 // The host's own code says the invitation is spent, never its words: only the
                 // rows carrying this invitation go.
-                if why.code() == tilo_workspace_join::JOIN_COMPLETED_REFRESH {
+                if tilo_workspace_join::is_refresh(why.code()) {
                     self.forget_own_admission_rows(workspace, &key, join.invite_id());
                 }
                 drop(turn);

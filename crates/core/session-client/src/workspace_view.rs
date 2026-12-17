@@ -508,7 +508,8 @@ impl WorkspaceView {
                 ]),
             )
             .await
-            .map(drop);
+            .map(drop)
+            .map_err(|failure| failure.message);
         self.founding.lock_recover().remove(&workspace);
         let mut failed = self.failed.lock_recover();
         if founded.is_ok() {
@@ -531,7 +532,7 @@ impl WorkspaceView {
             serde_json::Map::new(),
         );
         async move {
-            let answer = asked.await?;
+            let answer = asked.await.map_err(|failure| failure.message)?;
             let workspace = answer
                 .get("workspace")
                 .and_then(serde_json::Value::as_str)
@@ -603,8 +604,16 @@ impl WorkspaceView {
         let command = match serde_json::to_value(command) {
             Ok(command) => command,
             Err(error) => {
-                let error = format!("the change does not encode: {error}");
-                return Box::pin(async move { Err(error) });
+                let refusal = tilo_actions::remote::ActionCallError::InvalidRequest {
+                    reason: format!("the change does not encode: {error}"),
+                };
+                let failure = tilo_actions::ActionFailure {
+                    code: refusal.code().to_owned(),
+                    message: refusal.to_string(),
+                    details: None,
+                    retryable: false,
+                };
+                return Box::pin(async move { Err(failure) });
             }
         };
         let mut arguments = serde_json::Map::new();

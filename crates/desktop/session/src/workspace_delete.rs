@@ -112,7 +112,7 @@ impl Shared {
             Arc::clone(&self.wake_handle),
             async move {
                 match asked {
-                    Some(asked) => asked.await.map(drop),
+                    Some(asked) => asked.await.map(drop).map_err(|failure| failure.message),
                     None => Err("this session reaches no device daemon".to_owned()),
                 }
             },

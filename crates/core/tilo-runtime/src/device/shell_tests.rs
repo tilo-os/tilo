@@ -145,6 +145,10 @@ fn policy(
 /// the node is written into the workspace this device keeps, signed as the device, and its end
 /// takes it back. Nobody but the device's own person asks it.
 #[test]
+#[allow(
+    clippy::result_large_err,
+    reason = "test helper checks wire ActionFailure directly"
+)]
 fn an_apps_share_of_a_node_is_the_workspaces_own_grants() {
     let placed = WorkspaceId::new();
     let (workspaces, _directory) = tilo_rt::app()
@@ -415,4 +419,95 @@ fn a_handed_over_program_is_the_run_its_shell_vouched_for_by_pidfd() {
     assert_eq!(vouched_run(seat, &other_stream, &other_run), Ok(()));
     other.kill().expect("the other program is ended");
     other.wait().expect("the other program ends");
+}
+
+/// A join the workspace refuses reaches the person's shell as a failed action carrying the
+/// join's own code and words, as the session's link carries the daemon's answer: what the
+/// session branches on is the code, never the words, and no answer that succeeded says a join
+/// failed.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_join_the_workspace_refuses_reaches_the_shell_as_its_code() {
+    use tilo_server_protocol::web::{PageHost, PageHostAddress};
+    use tilo_user_identity::DeviceCapabilities;
+
+    use crate::device::test_support::{enrol, invoke_json, start_kept_server};
+
+    // Bob's host keeps the Lounge, its entry closed; Ada's laptop asks to come in through it.
+    let (bob, _) = tilo_user_identity::UserIdentity::generate("Bob", 1);
+    let (host_key, host_cert) = enrol(&bob, "lounge-host", DeviceCapabilities::member());
+    let (ada, _) = tilo_user_identity::UserIdentity::generate("Ada", 1);
+    let (laptop_key, laptop_cert) = enrol(&ada, "Ada's laptop", DeviceCapabilities::primary());
+    let state = tempfile::tempdir().unwrap();
+    let server =
+        start_kept_server(state.path().join("host"), &bob, host_key, host_cert.clone()).await;
+    let hosted = server
+        .workspaces()
+        .expect("the host has workspaces")
+        .clone();
+    let lounge = hosted.create("Lounge").await.unwrap().workspace;
+    let host = PageHost {
+        server_cert: host_cert.clone(),
+        address: Some(PageHostAddress {
+            endpoint_addr: server.node_addr(),
+            relay_url: None,
+            web: None,
+        }),
+        origin: None,
+    };
+    let reached = tilo_server_client::ServerAddress::at(server.node_addr());
+    let own = ServiceWorkspaces::open_for_test(
+        &state.path().join("laptop"),
+        &laptop_key,
+        &laptop_cert,
+        &reached,
+    )
+    .await
+    .expect("the laptop's own service opens");
+    let kept = Kept {
+        workspaces: Arc::clone(&own),
+        changed: Arc::default(),
+    };
+
+    // The join, as the person's session asks it of the daemon.
+    let request = invoke_json(
+        tilo_server_protocol::workspaces::HOST_ACTIONS_PROVIDER,
+        LIST,
+        JOIN,
+        Map::from_iter([
+            ("workspace".to_owned(), Value::from(lounge.clone())),
+            ("host".to_owned(), serde_json::to_value(&host).unwrap()),
+        ]),
+    );
+    let receipt = tilo_test_env::within(
+        "the entry answers its refusal",
+        kept.invoke(
+            ShellCaller {
+                person: laptop_cert.user_public_key,
+            },
+            request,
+        ),
+    )
+    .await
+    .expect("the daemon answers the join")
+    .expect("the daemon takes the join");
+    let ReceiptStatus::Failed { error } = receipt.status else {
+        panic!(
+            "a join that gave no workspace is a failed action, not an answer: {:?}",
+            receipt.status
+        );
+    };
+    assert_eq!(
+        error.code, "403",
+        "the failure carries the join's own code, the workspace's refusal: {error:?}"
+    );
+    assert!(
+        error.message.contains("not public"),
+        "the failure says why in the entry's words: {error:?}"
+    );
+    assert!(
+        !own.copies().is_member(&lounge).await.unwrap(),
+        "a refused join holds nothing"
+    );
+
+    server.shutdown().await;
 }

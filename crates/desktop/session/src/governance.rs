@@ -318,9 +318,12 @@ mod waiting {
             _: &str,
             _: serde_json::Map<String, serde_json::Value>,
         ) -> ServiceAnswer {
-            Box::pin(std::future::ready(Err(
-                "nothing founds or joins here".to_owned()
-            )))
+            Box::pin(std::future::ready(Err(tilo_actions::ActionFailure {
+                code: "refused".to_owned(),
+                message: "nothing founds or joins here".to_owned(),
+                details: None,
+                retryable: false,
+            })))
         }
 
         fn invoke(&self, _: Option<String>, request: InvokeRequest) -> ServiceAnswer {

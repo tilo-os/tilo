@@ -87,19 +87,13 @@ async fn a_computer_joins_a_public_workspace_through_its_open_entry() {
         crate::device::shell::listed(&own, runtime_collab::wire::shell::JOIN, &asked),
     )
     .await
-    .expect("the entry's refusal is a typed answer");
-    let failed = refusal
-        .get("failed")
-        .expect("the answer carries what became of the join");
+    .expect_err("the entry's refusal is a failed join");
     assert_eq!(
-        failed.get("code").and_then(serde_json::Value::as_u64),
+        tilo_workspace_join::join_code(&refusal),
         Some(403),
-        "an entry's refusal is coded as a refusal: {refusal}"
+        "an entry's refusal is coded as a refusal: {refusal:?}"
     );
-    let why = failed
-        .get("why")
-        .and_then(serde_json::Value::as_str)
-        .unwrap_or_default();
+    let why = &refusal.message;
     assert!(why.contains("not public"), "the refusal says why: {why}");
     assert!(
         !copies.is_member(&lounge).await.unwrap(),

@@ -105,6 +105,7 @@ impl Roster for crate::workspace_view::WorkspaceView {
                 .ok_or("this device reaches no device keeping the workspace")?
                 .await
                 .map(drop)
+                .map_err(|failure| failure.message)
         })
     }
 }

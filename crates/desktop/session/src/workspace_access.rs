@@ -985,7 +985,9 @@ impl Served {
             arguments,
         );
         Ok(Started::Later(crate::landing::off_loop(async move {
-            let answer = answer.await.map_err(ApiError::Failed)?;
+            let answer = answer
+                .await
+                .map_err(|failure| ApiError::Failed(failure.message))?;
             Ok(tilo_actions::ActionOutput {
                 value: Some(answer),
                 resources: Vec::new(),

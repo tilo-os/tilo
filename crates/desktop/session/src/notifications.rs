@@ -1843,10 +1843,11 @@ impl crate::Shared {
                     }
                 }
             }
-            Some(Err(error)) => {
+            Some(Err(failure)) => {
                 let pause = reading.refused();
                 tracing::warn!(
-                    %error,
+                    error = %failure.message,
+                    code = %failure.code,
                     pause_ms = pause.as_millis(),
                     "the person's log of what they were told is not read"
                 );
@@ -1876,8 +1877,8 @@ impl crate::Shared {
             let answer =
                 crate::landing::off_loop(view.ask_in(workspace, ask.target, ask.arguments));
             self.landings.then(answer, move |answer| {
-                if let Some(Err(error)) = answer {
-                    tracing::warn!(%error, %what, "what the person answered of a telling was refused");
+                if let Some(Err(failure)) = answer {
+                    tracing::warn!(error = %failure.message, code = %failure.code, %what, "what the person answered of a telling was refused");
                 }
             });
         }

@@ -31,7 +31,7 @@ impl Daemon {
         self: Arc<Self>,
         workspace: Option<String>,
         request: InvokeRequest,
-    ) -> Result<serde_json::Value, String> {
+    ) -> Result<serde_json::Value, tilo_actions::ActionFailure> {
         self.client.dispatch().settled(workspace, request).await
     }
 }

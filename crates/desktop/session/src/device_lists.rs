@@ -1400,7 +1400,11 @@ fn answered_by_service(
     shape: impl FnOnce(Value) -> Result<Value, String> + Send + 'static,
 ) -> Started {
     Started::Later(crate::landing::off_loop(async move {
-        let value = asked.await.and_then(shape).map_err(ApiError::Failed)?;
+        let value = asked
+            .await
+            .map_err(|failure| failure.message)
+            .and_then(shape)
+            .map_err(ApiError::Failed)?;
         Ok(tilo_actions::ActionOutput {
             value: Some(value),
             resources: Vec::new(),

@@ -184,7 +184,10 @@ impl crate::Shared {
                 )
                 .then(move |answer| {
                     let answer = answer
-                        .unwrap_or_else(|| Err("the device's dispatch never answered".to_owned()))
+                        .map_or_else(
+                            || Err("the device's dispatch never answered".to_owned()),
+                            |answer| answer.map_err(|failure| failure.message),
+                        )
                         .map(drop)
                         .map_err(|why| format!("{app} was not installed: {why}"));
                     answers.lock_recover().push(answer);

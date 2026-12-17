@@ -62,15 +62,22 @@ pub struct Engine {
     group_keys: std::sync::Mutex<RouteKeys>,
 }
 
-/// What a workspace's holder answers an ask of its governance, once it has.
+/// What a workspace's holder answers an ask of its governance, once it has: its value, or how
+/// it failed, by its code (what a caller branches on) and in its words (what a person reads).
 #[cfg(not(target_arch = "wasm32"))]
-pub type ServiceAnswer =
-    std::pin::Pin<Box<dyn std::future::Future<Output = Result<serde_json::Value, String>> + Send>>;
+pub type ServiceAnswer = std::pin::Pin<
+    Box<
+        dyn std::future::Future<Output = Result<serde_json::Value, tilo_actions::ActionFailure>>
+            + Send,
+    >,
+>;
 
-/// What a workspace's holder answers an ask of its governance, once it has.
+/// What a workspace's holder answers an ask of its governance, once it has: its value, or how
+/// it failed, by its code (what a caller branches on) and in its words (what a person reads).
 #[cfg(target_arch = "wasm32")]
-pub type ServiceAnswer =
-    std::pin::Pin<Box<dyn std::future::Future<Output = Result<serde_json::Value, String>>>>;
+pub type ServiceAnswer = std::pin::Pin<
+    Box<dyn std::future::Future<Output = Result<serde_json::Value, tilo_actions::ActionFailure>>>,
+>;
 
 /// Keys, by workspace.
 type RouteKeys = BTreeMap<WorkspaceId, key_group::ContentKeys>;

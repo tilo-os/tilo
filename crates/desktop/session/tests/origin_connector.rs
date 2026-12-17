@@ -343,7 +343,11 @@ fn allow_network(
         let runtime = shell.runtime().clone();
         let _task = runtime.spawn(async move {
             let settled = match shell.link() {
-                Ok(link) => link.dispatch().settled(Some(in_workspace), request).await,
+                Ok(link) => link
+                    .dispatch()
+                    .settled(Some(in_workspace), request)
+                    .await
+                    .map_err(|failure| failure.message),
                 Err(error) => Err(error),
             };
             let _ = answered.send(settled);
@@ -381,7 +385,11 @@ fn install_in_workspace(session: &mut Session, person: &DaemonShell, app: &str) 
         let runtime = shell.runtime().clone();
         let _task = runtime.spawn(async move {
             let settled = match shell.link() {
-                Ok(link) => link.dispatch().settled(Some(workspace), request).await,
+                Ok(link) => link
+                    .dispatch()
+                    .settled(Some(workspace), request)
+                    .await
+                    .map_err(|failure| failure.message),
                 Err(error) => Err(error),
             };
             let _ = answered.send(settled);

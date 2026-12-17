@@ -224,6 +224,7 @@ impl WifiContinuity {
         answer
             .recv()
             .map_err(|_| "the daemon's connection stopped before it answered".to_owned())?
+            .map_err(|failure| failure.message)
     }
 
     /// The password of `ssid` the person's devices share, which the daemon opened.

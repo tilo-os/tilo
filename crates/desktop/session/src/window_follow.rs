@@ -59,7 +59,7 @@ impl WindowFollow {
                         }
                     }
                     Some(Err(why)) => {
-                        tracing::warn!(%workspace, %why, "a window's app did not answer a save");
+                        tracing::warn!(%workspace, why = %why.message, code = %why.code, "a window's app did not answer a save");
                         None
                     }
                     None => None,
@@ -77,7 +77,7 @@ impl WindowFollow {
             .then(move |result| match result {
                 Some(Ok(_)) => {}
                 Some(Err(why)) => {
-                    tracing::warn!(%workspace, %action, %why, "the device did not tell the apps of a window step");
+                    tracing::warn!(%workspace, %action, why = %why.message, code = %why.code, "the device did not tell the apps of a window step");
                 }
                 None => {
                     tracing::warn!(%workspace, %action, "the device dropped a window step");

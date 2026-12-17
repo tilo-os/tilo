@@ -347,6 +347,7 @@ impl Fixture {
                 .dispatch()
                 .settled(Some(workspace), request)
                 .await
+                .map_err(|failure| failure.message)
         })
         .unwrap_or_else(|why| panic!("the person saves their shortcut: {why}"));
     }

@@ -20,7 +20,7 @@ pub mod key_caller;
 pub mod native;
 mod workspace_text;
 
-pub use join_error::{JoinError, invitation_workspace, names_its_person, system_time};
+pub use join_error::{JoinError, invitation_workspace, join_code, names_its_person, system_time};
 
 use base64::Engine as _;
 pub use collab_types::WorkspaceId;

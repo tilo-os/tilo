@@ -732,8 +732,11 @@ impl Apps {
         dispatch
             .follow(Some(workspace.to_owned()), request)
             .then(move |answer| {
-                let answer =
-                    answer.unwrap_or_else(|| Err("the action host never answered".to_owned()));
+                // The person reads a refusal in its words.
+                let answer = answer.map_or_else(
+                    || Err("the action host never answered".to_owned()),
+                    |answer| answer.map_err(|failure| failure.message),
+                );
                 if let Err(error) = &answer {
                     tracing::warn!(%error, %resource, %action, "an app action was not delivered");
                     if report

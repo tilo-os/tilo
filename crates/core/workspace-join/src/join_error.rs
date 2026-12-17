@@ -85,6 +85,27 @@ impl fmt::Display for JoinError {
 
 impl std::error::Error for JoinError {}
 
+impl From<JoinError> for tilo_actions::ActionFailure {
+    /// A join that gave no workspace, as the action that asked for it fails: its words, and the
+    /// join's own code, which [`join_code`] reads back. A failure of this computer's may be tried
+    /// again; a refusal stands.
+    fn from(error: JoinError) -> Self {
+        Self {
+            code: error.code.to_string(),
+            retryable: error.is_device(),
+            message: error.message,
+            details: None,
+        }
+    }
+}
+
+/// The code a join answered `failure` with ([`JoinError::code`]), when a join answered it: what a
+/// caller branches on, never the words.
+#[must_use]
+pub fn join_code(failure: &tilo_actions::ActionFailure) -> Option<u16> {
+    failure.code.parse().ok()
+}
+
 impl From<&str> for JoinError {
     fn from(message: &str) -> Self {
         // A literal is a refusal someone wrote on purpose, where an untyped String is not.

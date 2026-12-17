@@ -62,7 +62,7 @@ impl MachineSteps {
         &self,
         action: &str,
         arguments: Map<String, Value>,
-    ) -> Result<Pending<Result<Value, String>>, String> {
+    ) -> Result<Pending<Result<Value, ActionFailure>>, String> {
         let asked = self
             .view
             .as_ref()
@@ -112,20 +112,13 @@ fn descriptor(step: &str) -> ActionDescriptor {
 }
 
 /// What asking the service answered, as the step's outcome.
-fn outcome(asked: Result<Value, String>) -> Outcome {
+fn outcome(asked: Result<Value, ActionFailure>) -> Outcome {
     asked
         .map(|value| ActionOutput {
             value: Some(value),
             resources: Vec::new(),
         })
-        .map_err(|message| {
-            Box::new(ActionFailure {
-                code: "machine_refused".into(),
-                message,
-                details: None,
-                retryable: false,
-            })
-        })
+        .map_err(Box::new)
 }
 
 impl tilo_actions::remote::Admits for MachineSteps {

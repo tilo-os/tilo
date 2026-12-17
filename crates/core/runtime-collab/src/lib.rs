@@ -57,7 +57,7 @@ pub mod wire;
 #[cfg(feature = "client")]
 pub use client::*;
 #[cfg(all(feature = "shell", unix))]
-mod shell_dispatch;
+pub mod shell_dispatch;
 #[cfg(all(feature = "shell", unix))]
 mod shell_link;
 #[cfg(feature = "client")]

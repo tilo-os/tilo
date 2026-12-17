@@ -20,17 +20,18 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 use collab_types::signer::DeviceSigner;
+use runtime_collab::shell_dispatch;
 use runtime_collab::wire::shell::{
     BRANCH, CREATE, DELETE, FIRST, JOIN, LIST, Listed, MEMBERSHIP, PLACE, Part, RENAME, SHOW,
     UNLIST, part as part_resource, resource,
 };
 use runtime_collab::wire::{Event, Receipt};
 use serde_json::{Map, Value};
-use tilo_actions::InvocationUpdate;
 use tilo_actions::remote::{
     ActionCallError, ActionProvider, Caller, CataloguePage, CatalogueQuery, InvocationReceipt,
     InvocationState, InvokeArgument, InvokeRequest, MAX_REMOTE_WAIT, Pending, ReceiptStatus,
 };
+use tilo_actions::{ActionFailure, InvocationUpdate};
 use tilo_app_host::services::{PublishedResources, Reading, ResourceWatch};
 use tilo_app_host::shell::{
     AdmittedLaunch, ShellActions, ShellCaller, ShellDispatch, ShellLinks, ShellServices,
@@ -38,12 +39,14 @@ use tilo_app_host::shell::{
 use tilo_desktop_model::WorkspaceId;
 use tilo_server_protocol::servers::person_workspace_id;
 use tilo_user_identity::DeviceCert;
+use tilo_workspace_service::OwnError;
 use tilo_workspace_service::device_documents::{ServiceDocuments, ServiceWrites};
 use tilo_workspace_service::workspaces::Workspaces;
 use tilo_workspace_service::workspaces::person_workspace;
 use tilo_workspace_service::workspaces::standing;
 use tokio::sync::{Notify, mpsc, oneshot};
 
+use super::confined::refused;
 use super::services::{PersonDispatch, RuntimeActionProvider};
 use super::workspaces::ServiceWorkspaces;
 
@@ -1001,14 +1004,8 @@ impl Kept {
                         ..tilo_actions::ActionOutput::default()
                     },
                 },
-                Err(message) => ReceiptStatus::Failed {
-                    error: tilo_actions::ActionFailure {
-                        code: "refused".into(),
-                        message,
-                        details: None,
-                        retryable: false,
-                    },
-                },
+                // The failure as it was made, code and words: a join's carries the join's code.
+                Err(error) => ReceiptStatus::Failed { error },
             };
             done.complete(Ok(InvocationReceipt { invocation, status }));
         });
@@ -1016,48 +1013,62 @@ impl Kept {
     }
 }
 
-/// `request` asked as this device for `caller`, answered where it is decided.
+/// `request` asked as this device for `caller`, answered where it is decided: its value, or
+/// its failure as it was made, by its code and in its words.
 async fn ask(
     workspaces: &ServiceWorkspaces,
     caller: ShellCaller,
     request: InvokeRequest,
-) -> Result<Value, String> {
+) -> Result<Value, ActionFailure> {
+    let refusal = |message: &str| refused(message.to_owned());
     let cert = workspaces.device_cert().clone();
     if caller.person != cert.user_public_key {
-        return Err("this device acts for its own person only".to_owned());
+        return Err(refusal("this device acts for its own person only"));
     }
     let address = &request.target.address;
     if request.target.provider == tilo_server_protocol::workspaces::HOST_ACTIONS_PROVIDER {
-        let arguments = named(request.argument)?;
+        let arguments = named(request.argument).map_err(refused)?;
         // The person's workspace list: founding one here, and joining one.
         if address.resource == LIST {
             return Box::pin(listed(workspaces, &address.action, &arguments)).await;
         }
-        // The host's own operations are this device's workspace service's.
+        // The host's own operations are this device's workspace service's: a refusal keeps
+        // its own code.
         return workspaces
             .service()
             .ask_own(&cert, &address.action, arguments)
             .await
-            .map_err(|error| error.to_string());
+            .map_err(|error| match &error {
+                OwnError::Refused(why) => ActionFailure {
+                    code: why.code().to_owned(),
+                    ..refused(error.to_string())
+                },
+                OwnError::Failed(_) | OwnError::Declined => refused(error.to_string()),
+            });
     }
     let workspace = tilo_actions::remote::workspace_governance_operation(address)
         .map(|(workspace, _)| workspace.to_owned())
-        .ok_or(
-            "the shell asks a workspace's key access and membership or the host, and nothing else",
-        )?;
-    let id = WorkspaceId::parse(&workspace).ok_or("that is not a workspace")?;
+        .ok_or_else(|| {
+            refusal(
+                "the shell asks a workspace's key access and membership or the host, and nothing \
+                 else",
+            )
+        })?;
+    let id = WorkspaceId::parse(&workspace).ok_or_else(|| refusal("that is not a workspace"))?;
     // A change to the workspace's people and settings is this device's own, signed with its key:
     // the workspace's admission decides it as any member's.
     if address.action == MEMBERSHIP {
-        let command = named(request.argument)?
+        let command = named(request.argument)
+            .map_err(refused)?
             .remove("command")
-            .ok_or("a change to a workspace's people names its `command`")?;
+            .ok_or_else(|| refusal("a change to a workspace's people names its `command`"))?;
         let command = serde_json::from_value(command)
-            .map_err(|error| format!("the change does not read: {error}"))?;
+            .map_err(|error| refusal(&format!("the change does not read: {error}")))?;
         workspaces
             .copies()
             .commit_own_change(&workspace, command, None)
-            .await?;
+            .await
+            .map_err(refused)?;
         return Ok(Value::Null);
     }
     // A workspace this device keeps answers here, as it answers every member's device.
@@ -1068,32 +1079,39 @@ async fn ask(
         let receipt: InvocationReceipt = provider
             .invoke(&as_device, request)
             .await
-            .ok_or("the workspace dropped the request")?
-            .map_err(|error| error.to_string())?;
+            .ok_or_else(|| refusal("the workspace dropped the request"))?
+            .map_err(|error| shell_dispatch::refused(&error))?;
         return match receipt.status {
             ReceiptStatus::Accepted => {
                 follow(provider.as_ref(), &as_device, &receipt.invocation).await
             }
-            status => settled(status),
+            status => shell_dispatch::settled(status).map(answered),
         };
     }
     // Kept elsewhere: asked of the device keeping it, at the address that device signed.
     let peer = workspaces
         .peer(id)
-        .ok_or("this device does not hold the workspace")?;
+        .ok_or_else(|| refusal("this device does not hold the workspace"))?;
     let (_, addr) = standing::keeping_device_elsewhere(&peer, &cert.device_public_key)
-        .ok_or("this device reaches no device keeping the workspace")?;
+        .ok_or_else(|| refusal("this device reaches no device keeping the workspace"))?;
     let (actions, endpoint, _) = workspaces
         .turn_action_service()
-        .ok_or("this device runs no action service")?;
+        .ok_or_else(|| refusal("this device runs no action service"))?;
     let followed = Arc::new(actions.remote(&endpoint, &addr, &workspace))
         .invoke_until_settled(request, tilo_peer_state::actions::FOLLOW_DEADLINE)
         .await;
     match followed {
-        Some(Ok(update)) => finished(update),
-        Some(Err(error)) => Err(error.to_string()),
-        None => Err("the workspace's keeping device dropped the request".to_owned()),
+        Some(Ok(update)) => shell_dispatch::finished(update).map(answered),
+        Some(Err(error)) => Err(shell_dispatch::refused(&error)),
+        None => Err(refusal(
+            "the workspace's keeping device dropped the request",
+        )),
     }
+}
+
+/// The value an action that finished answered.
+fn answered(output: tilo_actions::ActionOutput) -> Value {
+    output.value.unwrap_or_default()
 }
 
 /// Why a list action wrote nothing: this device keeps no copy of the person's own workspace, or
@@ -1111,16 +1129,66 @@ fn named(argument: InvokeArgument) -> Result<Map<String, Value>, String> {
     }
 }
 
-/// The person's workspace list's `action` with `arguments`: [`CREATE`] founds a workspace where
-/// the person's are founded ([`super::founding_create::found`]), [`JOIN`] joins the workspace an
-/// invitation is to, or one through its open entry, [`BRANCH`] copies one of the person's own into a new one, and [`DELETE`]
-/// deletes one where this device keeps it. Answers the workspace the action made, when it makes
-/// one.
-#[expect(
-    clippy::too_many_lines,
-    reason = "one table from an action name to what it does to the person's workspaces"
-)]
+/// The person's workspace list's `action` with `arguments`: [`JOIN`] joins the workspace an
+/// invitation is to, or one through its open entry, and every other action is [`changed`]'s.
+/// Answers the workspace the action made, when it makes one, or how it failed: a join that gave
+/// no workspace fails with the join's own code ([`tilo_workspace_join::join_code`]) and its
+/// words, the code saying whether the workspace refused or this computer failed.
 pub(super) async fn listed(
+    workspaces: &ServiceWorkspaces,
+    action: &str,
+    arguments: &Map<String, Value>,
+) -> Result<Value, ActionFailure> {
+    if action != JOIN {
+        return Box::pin(changed(workspaces, action, arguments))
+            .await
+            .map_err(refused);
+    }
+    let text = |name: &str| {
+        arguments
+            .get(name)
+            .and_then(Value::as_str)
+            .ok_or_else(|| format!("`{action}` names its `{name}`"))
+    };
+    // A workspace whose entry is open is joined through it, as its directory publishes its
+    // host: this device signs its own admission. Any other is joined by its invitation.
+    let joined = if arguments.contains_key("workspace") {
+        let workspace =
+            tilo_server_protocol::WorkspaceId::parse(text("workspace").map_err(refused)?)
+                .ok_or_else(|| refused("that is not a workspace".to_owned()))?;
+        let host = arguments
+            .get("host")
+            .cloned()
+            .ok_or_else(|| refused(format!("`{action}` names its `host`")))?;
+        let host: tilo_server_protocol::web::PageHost =
+            serde_json::from_value(host).map_err(|error| {
+                refused(format!(
+                    "`host` is not a host as a directory publishes one: {error}"
+                ))
+            })?;
+        Box::pin(workspaces.copies().join_entry(
+            workspace,
+            &host,
+            super::services::person_name().as_deref(),
+        ))
+        .await
+    } else {
+        Box::pin(workspaces.copies().join_member_as(
+            text("invite").map_err(refused)?,
+            super::services::person_name().as_deref(),
+        ))
+        .await
+    };
+    joined
+        .map(|workspace| Value::String(workspace.to_string()))
+        .map_err(ActionFailure::from)
+}
+
+/// The person's workspace list's `action` with `arguments`, but for a join: [`CREATE`] founds a
+/// workspace where the person's are founded ([`super::founding_create::found`]), [`BRANCH`]
+/// copies one of the person's own into a new one, and [`DELETE`] deletes one where this device
+/// keeps it. Answers the workspace the action made, when it makes one.
+async fn changed(
     workspaces: &ServiceWorkspaces,
     action: &str,
     arguments: &Map<String, Value>,
@@ -1141,48 +1209,6 @@ pub(super) async fn listed(
             let (workspace, name) = first(workspaces).await?;
             Ok(serde_json::json!({ "workspace": workspace, "name": name }))
         }
-        // A workspace whose entry is open is joined through it, as its directory publishes its
-        // host: this device signs its own admission. Any other is joined by its invitation.
-        JOIN if arguments.contains_key("workspace") => {
-            let workspace = tilo_server_protocol::WorkspaceId::parse(text("workspace")?)
-                .ok_or("that is not a workspace")?;
-            let host = arguments
-                .get("host")
-                .cloned()
-                .ok_or_else(|| format!("`{action}` names its `host`"))?;
-            let host: tilo_server_protocol::web::PageHost =
-                serde_json::from_value(host).map_err(|error| {
-                    format!("`host` is not a host as a directory publishes one: {error}")
-                })?;
-            match Box::pin(workspaces.copies().join_entry(
-                workspace,
-                &host,
-                super::services::person_name().as_deref(),
-            ))
-            .await
-            {
-                Ok(joined) => Ok(Value::String(joined.to_string())),
-                // The entry's refusal, or this computer failing to reach the host: the session
-                // reads which by the code, as it does for an invitation's join.
-                Err(failure) => Ok(serde_json::json!({
-                    "failed": { "code": failure.code(), "why": failure.to_string() }
-                })),
-            }
-        }
-        JOIN => match Box::pin(
-            workspaces
-                .copies()
-                .join_member_as(text("invite")?, super::services::person_name().as_deref()),
-        )
-        .await
-        {
-            Ok(workspace) => Ok(Value::String(workspace.to_string())),
-            // The join gave no workspace: which way, and why, as the session reads it — never an
-            // action error, which reads as the action failing.
-            Err(failure) => Ok(serde_json::json!({
-                "failed": { "code": failure.code(), "why": failure.to_string() }
-            })),
-        },
         BRANCH => {
             let source = text("workspace")?.to_owned();
             let name = text("name")?.to_owned();
@@ -1313,59 +1339,40 @@ async fn first(workspaces: &ServiceWorkspaces) -> Result<(String, String), Strin
     Ok((own, name))
 }
 
-/// Follow `invocation` on `provider` until it finishes, as long as a request is followed.
+/// Follow `invocation` on `provider` until it finishes, as long as a request is followed: its
+/// value, or its failure as the workspace made it.
 async fn follow(
     provider: &(dyn tilo_actions::remote::ActionProvider + Send + Sync),
     caller: &Caller,
     invocation: &tilo_actions::InvocationId,
-) -> Result<Value, String> {
+) -> Result<Value, ActionFailure> {
     let followed = tokio::time::timeout(tilo_peer_state::actions::FOLLOW_DEADLINE, async {
         loop {
             let state = provider
                 .observe(caller, invocation)
-                .ok_or("the workspace lost the request")?;
+                .ok_or_else(|| refused("the workspace lost the request".to_owned()))?;
             if !matches!(
                 state.update,
                 InvocationUpdate::Accepted { .. }
                     | InvocationUpdate::Progress { .. }
                     | InvocationUpdate::Item { .. }
             ) {
-                return finished(state.update);
+                return shell_dispatch::finished(state.update).map(answered);
             }
             provider
                 .next_change(caller, invocation)
-                .ok_or("the workspace does not say when the request moves")?
+                .ok_or_else(|| {
+                    refused("the workspace does not say when the request moves".to_owned())
+                })?
                 .await;
         }
     })
     .await;
-    followed.unwrap_or_else(|_| Err("the workspace did not finish the request in time".to_owned()))
-}
-
-/// What a finished invocation comes to.
-fn finished(update: InvocationUpdate) -> Result<Value, String> {
-    match update {
-        InvocationUpdate::Succeeded { output, .. } => Ok(output.value.unwrap_or_default()),
-        InvocationUpdate::Failed { error, .. } => Err(error.message),
-        InvocationUpdate::Cancelled { message, .. } => {
-            Err(message.unwrap_or_else(|| "the request was cancelled".to_owned()))
-        }
-        InvocationUpdate::Accepted { .. }
-        | InvocationUpdate::Progress { .. }
-        | InvocationUpdate::Item { .. } => Err("the request did not finish".to_owned()),
-    }
-}
-
-/// What a receipt the workspace answered at once comes to.
-fn settled(status: ReceiptStatus) -> Result<Value, String> {
-    match status {
-        ReceiptStatus::Completed { output } => Ok(output.value.unwrap_or_default()),
-        ReceiptStatus::Rejected { error } => Err(error.to_string()),
-        ReceiptStatus::Failed { error } => Err(error.message),
-        ReceiptStatus::Cancelled { message } => {
-            Err(message.unwrap_or_else(|| "the request was cancelled".to_owned()))
-        }
-        ReceiptStatus::Accepted => Err("the request did not finish".to_owned()),
+    match followed {
+        Ok(outcome) => outcome,
+        Err(_) => Err(refused(
+            "the workspace did not finish the request in time".to_owned(),
+        )),
     }
 }
 

@@ -299,7 +299,14 @@ mod tests {
             _action: &str,
             _arguments: serde_json::Map<String, Value>,
         ) -> tilo_session_client::engine::ServiceAnswer {
-            Box::pin(async { Err("no asks in this test".to_owned()) })
+            Box::pin(async {
+                Err(tilo_actions::ActionFailure {
+                    code: "refused".to_owned(),
+                    message: "no asks in this test".to_owned(),
+                    details: None,
+                    retryable: false,
+                })
+            })
         }
 
         fn invoke(
@@ -307,7 +314,14 @@ mod tests {
             _workspace: Option<String>,
             _request: tilo_actions::remote::InvokeRequest,
         ) -> tilo_session_client::engine::ServiceAnswer {
-            Box::pin(async { Err("no asks in this test".to_owned()) })
+            Box::pin(async {
+                Err(tilo_actions::ActionFailure {
+                    code: "refused".to_owned(),
+                    message: "no asks in this test".to_owned(),
+                    details: None,
+                    retryable: false,
+                })
+            })
         }
     }
 

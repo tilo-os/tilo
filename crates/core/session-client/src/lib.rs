@@ -104,21 +104,27 @@ impl EnrollFailure {
         matches!(self, Self::Device(_))
     }
 
-    /// What a daemon answered a join: `None` when it joined the workspace, and the failure its
-    /// answer carries otherwise — its kind, as the daemon named it, and its words.
-    #[must_use]
-    pub fn from_join_answer(answer: &serde_json::Value) -> Option<Self> {
-        let failed = answer.get("failed")?;
-        let why = failed.get("why")?.as_str()?.to_owned();
-        // A code the answer does not name is this computer's own: it lost the join under it.
-        let code = failed.get("code").and_then(serde_json::Value::as_u64);
-        let device =
-            code.is_none_or(|code| code == u64::from(tilo_workspace_join::JOIN_DEVICE_FAILED));
-        Some(if device {
-            Self::Device(why)
-        } else {
-            Self::Refused(why)
-        })
+    /// What became of a join the daemon answered, read off a failure's code, never its words:
+    /// joined when it answered the workspace, or when the host says this device is in already
+    /// (the refresh: the invitation was redeemed for it, and the device takes the workspace's
+    /// current state), else the failure's kind and its words. A failure that carries no join's
+    /// code is this computer's own: its Tilo lost the join under it.
+    ///
+    /// # Errors
+    /// The join gave no workspace.
+    pub fn of_join(
+        answer: Result<serde_json::Value, tilo_actions::ActionFailure>,
+    ) -> Result<(), Self> {
+        let Err(failure) = answer else {
+            return Ok(());
+        };
+        match tilo_workspace_join::join_code(&failure) {
+            Some(code) if tilo_workspace_join::is_refresh(code) => Ok(()),
+            Some(code) if code != tilo_workspace_join::JOIN_DEVICE_FAILED => {
+                Err(Self::Refused(failure.message))
+            }
+            Some(_) | None => Err(Self::Device(failure.message)),
+        }
     }
 }
 impl std::fmt::Display for EnrollFailure {
@@ -162,39 +168,54 @@ pub struct Enrolled {
 mod tests {
     use super::EnrollFailure;
 
-    /// A join's answer says which way it went, and when it gave nothing, which kind of failure
-    /// it was: the daemon names it, so the session never sorts error strings.
+    /// A join that gave no workspace says which kind of failure it was by its code: the
+    /// daemon names it, so the session never sorts error strings.
     #[test]
-    fn a_joins_answer_names_the_failure_kind_it_carries() {
-        let joined = serde_json::json!("2f2a1c1e-6c55-4a3f-9a6c-3a5c1b1f2a3b");
-        assert_eq!(EnrollFailure::from_join_answer(&joined), None);
+    fn a_failed_join_names_its_kind_by_its_code() {
+        let failure = |code: &str, message: &str| tilo_actions::ActionFailure {
+            code: code.to_owned(),
+            message: message.to_owned(),
+            details: None,
+            retryable: false,
+        };
+        let joined = |code: u16, message: &str| {
+            EnrollFailure::of_join(Err(tilo_actions::ActionFailure::from(
+                tilo_workspace_join::JoinError::coded(message, code),
+            )))
+        };
 
-        let refused = serde_json::json!({
-            "failed": { "code": 403, "why": "invitation was already redeemed" }
-        });
+        let workspace = serde_json::json!("2f2a1c1e-6c55-4a3f-9a6c-3a5c1b1f2a3b");
+        assert_eq!(EnrollFailure::of_join(Ok(workspace)), Ok(()));
+
         assert_eq!(
-            EnrollFailure::from_join_answer(&refused),
-            Some(EnrollFailure::Refused(
+            joined(403, "invitation was already redeemed"),
+            Err(EnrollFailure::Refused(
                 "invitation was already redeemed".to_owned()
             ))
         );
-
-        let device = serde_json::json!({
-            "failed": { "code": 503, "why": "the link ended before the workspace answered" }
-        });
         assert_eq!(
-            EnrollFailure::from_join_answer(&device),
-            Some(EnrollFailure::Device(
+            joined(
+                tilo_workspace_join::JOIN_DEVICE_FAILED,
+                "the link ended before the workspace answered"
+            ),
+            Err(EnrollFailure::Device(
                 "the link ended before the workspace answered".to_owned()
             ))
         );
+        // The host says this device is in already: the join lands, whatever its words say.
+        assert_eq!(
+            joined(
+                tilo_workspace_join::JOIN_COMPLETED_REFRESH,
+                "invitation was already redeemed"
+            ),
+            Ok(())
+        );
 
-        // The daemon answered for its own action but named no kind: it lost the join under it,
-        // which is this computer failing, never the workspace refusing.
-        let lost = serde_json::json!({ "failed": { "why": "the daemon lost the action" } });
+        // The daemon answered for its own action but named no join's code: it lost the join
+        // under it, which is this computer failing, never the workspace refusing.
         assert!(
-            EnrollFailure::from_join_answer(&lost)
-                .expect("a failure")
+            EnrollFailure::of_join(Err(failure("refused", "the daemon lost the action")))
+                .expect_err("a failure")
                 .is_device_failure()
         );
     }

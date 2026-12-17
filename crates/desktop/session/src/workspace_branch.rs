@@ -180,7 +180,7 @@ impl crate::Shared {
             );
             let view = Arc::clone(view);
             async move {
-                answer.await?;
+                answer.await.map_err(|failure| failure.message)?;
                 // The branch goes on the shell once the daemon's reading of it is here.
                 view.arrived(workspace).await;
                 Ok(())

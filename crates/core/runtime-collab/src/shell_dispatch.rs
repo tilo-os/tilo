@@ -7,13 +7,13 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::Duration;
 
-use tilo_actions::InvocationId;
 use tilo_actions::remote::{
     ActionCallError, ActionProvider, Caller, CataloguePage, CatalogueQuery, InvocationReceipt,
     InvocationState, InvokeRequest, MAX_REMOTE_WAIT, Pending, ReadAnswer, ReadsAnswer,
     ReceiptStatus, RemoteActionFrame, RemoteActionMessage, ResourceAddress, ResourceCopy,
     ResourceReadRequest, ResourceReads, ResourceWake, UpdateMark,
 };
+use tilo_actions::{ActionFailure, InvocationId};
 
 use crate::ShellClient;
 
@@ -198,7 +198,7 @@ impl ShellDispatch {
     }
 
     /// Invoke `request` in `workspace` and follow it until it ends: the value it answered, or
-    /// why it failed, as the person reads it.
+    /// how it failed, by its code and in its words.
     ///
     /// # Errors
     /// The action was refused, failed or was cancelled, or the daemon could not be asked.
@@ -206,7 +206,7 @@ impl ShellDispatch {
         &self,
         workspace: Option<String>,
         request: InvokeRequest,
-    ) -> Result<serde_json::Value, String> {
+    ) -> Result<serde_json::Value, ActionFailure> {
         Self::settled_output(&self.0.shell, workspace, request, None)
             .await
             .map(|output| output.value.unwrap_or_default())
@@ -219,7 +219,7 @@ impl ShellDispatch {
         &self,
         workspace: Option<String>,
         request: InvokeRequest,
-    ) -> Pending<Result<tilo_actions::ActionOutput, String>> {
+    ) -> Pending<Result<tilo_actions::ActionOutput, ActionFailure>> {
         let (done, result) = tilo_actions::remote::pending();
         let shell = self.0.shell.clone();
         // The person's own call, made now by their press on the shell's own surfaces, names it.
@@ -345,17 +345,22 @@ impl ShellDispatch {
         workspace: Option<String>,
         mut request: InvokeRequest,
         press: Option<u32>,
-    ) -> Result<tilo_actions::ActionOutput, String> {
+    ) -> Result<tilo_actions::ActionOutput, ActionFailure> {
         let invocation = request.invocation;
         request.wait_ms = held();
         let message = RemoteActionMessage::Invoke(request);
         let pressed = Self::pressed_on_shell(press, &message);
         let receipt = match Self::ask_as(shell, workspace.clone(), None, message, (pressed, press))
             .await
-            .map_err(|error| error.to_string())?
+            .map_err(|error| refused(&error))?
         {
             RemoteActionMessage::Receipt(receipt) => receipt,
-            other => return Err(format!("the daemon answered an action with {other:?}")),
+            other => {
+                return Err(worded(
+                    &unexpected(),
+                    format!("the daemon answered an action with {other:?}"),
+                ));
+            }
         };
         let mut update = match receipt.status {
             ReceiptStatus::Accepted => tilo_actions::InvocationUpdate::Accepted { invocation },
@@ -378,45 +383,103 @@ impl ShellDispatch {
             };
             update = match Self::ask(shell, workspace.clone(), observe)
                 .await
-                .map_err(|error| error.to_string())?
+                .map_err(|error| refused(&error))?
             {
                 RemoteActionMessage::Update {
                     state: Some(state), ..
                 } => state.update,
                 RemoteActionMessage::Update { state: None, .. } => {
-                    return Err("the daemon lost the action".to_owned());
+                    return Err(worded(
+                        &ActionCallError::UnknownInvocation,
+                        "the daemon lost the action",
+                    ));
                 }
-                other => return Err(format!("the daemon answered a look with {other:?}")),
+                other => {
+                    return Err(worded(
+                        &unexpected(),
+                        format!("the daemon answered a look with {other:?}"),
+                    ));
+                }
             };
         }
     }
 }
 
-/// What a receipt that ended at once comes to.
-fn settled(status: ReceiptStatus) -> Result<tilo_actions::ActionOutput, String> {
+/// What a receipt that ended at once comes to: its output, or its failure as the action
+/// answered it, code and words, never flattened to the words alone.
+///
+/// # Errors
+/// The action was refused, failed, was cancelled or did not finish.
+#[allow(
+    clippy::result_large_err,
+    reason = "ActionFailure is the typed wire refusal returned at invocation boundaries"
+)]
+pub fn settled(status: ReceiptStatus) -> Result<tilo_actions::ActionOutput, ActionFailure> {
     match status {
         ReceiptStatus::Completed { output } => Ok(output),
-        ReceiptStatus::Rejected { error } => Err(error.to_string()),
-        ReceiptStatus::Failed { error } => Err(error.message),
-        ReceiptStatus::Cancelled { message } => {
-            Err(message.unwrap_or_else(|| "the action was cancelled".to_owned()))
-        }
-        ReceiptStatus::Accepted => Err("the action did not finish".to_owned()),
+        ReceiptStatus::Rejected { error } => Err(refused(&error)),
+        ReceiptStatus::Failed { error } => Err(error),
+        ReceiptStatus::Cancelled { message } => Err(cancelled(message)),
+        ReceiptStatus::Accepted => Err(unfinished()),
     }
 }
 
-/// What a call that ended comes to.
-fn finished(update: tilo_actions::InvocationUpdate) -> Result<tilo_actions::ActionOutput, String> {
+/// What a call that ended comes to, as [`settled`] reads a receipt.
+///
+/// # Errors
+/// The action failed, was cancelled or did not finish.
+#[allow(
+    clippy::result_large_err,
+    reason = "ActionFailure is the typed wire refusal returned at invocation boundaries"
+)]
+pub fn finished(
+    update: tilo_actions::InvocationUpdate,
+) -> Result<tilo_actions::ActionOutput, ActionFailure> {
     use tilo_actions::InvocationUpdate;
     match update {
         InvocationUpdate::Succeeded { output, .. } => Ok(output),
-        InvocationUpdate::Failed { error, .. } => Err(error.message),
-        InvocationUpdate::Cancelled { message, .. } => {
-            Err(message.unwrap_or_else(|| "the action was cancelled".to_owned()))
-        }
+        InvocationUpdate::Failed { error, .. } => Err(error),
+        InvocationUpdate::Cancelled { message, .. } => Err(cancelled(message)),
         InvocationUpdate::Accepted { .. }
         | InvocationUpdate::Progress { .. }
-        | InvocationUpdate::Item { .. } => Err("the action did not finish".to_owned()),
+        | InvocationUpdate::Item { .. } => Err(unfinished()),
+    }
+}
+
+/// A call the dispatch refused, or could not carry, as the failure its caller reads: the
+/// refusal's own code and words.
+#[must_use]
+pub fn refused(error: &ActionCallError) -> ActionFailure {
+    worded(error, error.to_string())
+}
+
+/// `error`'s code, said in `message`.
+fn worded(error: &ActionCallError, message: impl Into<String>) -> ActionFailure {
+    ActionFailure {
+        code: error.code().to_owned(),
+        message: message.into(),
+        details: None,
+        retryable: false,
+    }
+}
+
+/// A call that was cancelled, saying why when it was told.
+fn cancelled(message: Option<String>) -> ActionFailure {
+    ActionFailure {
+        code: "cancelled".to_owned(),
+        message: message.unwrap_or_else(|| "the action was cancelled".to_owned()),
+        details: None,
+        retryable: false,
+    }
+}
+
+/// A call that ended without finishing.
+fn unfinished() -> ActionFailure {
+    ActionFailure {
+        code: "unfinished".to_owned(),
+        message: "the action did not finish".to_owned(),
+        details: None,
+        retryable: true,
     }
 }
 
