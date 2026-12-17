@@ -37,7 +37,11 @@ impl KeyScope {
             (Some(name), Some(readers))
                 if matches!(
                     collab_types::Readers::parse(readers),
-                    Some(collab_types::Readers::People(_) | collab_types::Readers::Role { .. })
+                    Some(
+                        collab_types::Readers::People(_)
+                            | collab_types::Readers::Role { .. }
+                            | collab_types::Readers::EveryoneBut(_)
+                    )
                 ) && collab_types::reader_set_name(readers) == name => {}
             _ => return None,
         }

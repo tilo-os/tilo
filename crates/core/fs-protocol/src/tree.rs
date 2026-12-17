@@ -22,7 +22,9 @@ pub use collab_types::FILES_TREE_KIND as TREE_KIND;
 /// seals, stores and sends one chunk. A node lives in the chunk its record id names
 /// ([`FileDocumentId::chunk`]), chosen when it is made: the newest chunk while it has room, so
 /// the files of one checkout fill one chunk after another, and an edit, rename or delete of a
-/// file is a change of the chunk it was made in. A node never moves to another chunk.
+/// file is a change of the chunk it was made in. A node leaves that chunk only when its readers
+/// change after it is made: it moves, keeping its id, to a chunk sealed to its new readers, and
+/// the tree's own record places it there ([`collab_types::tree_placement`]).
 ///
 /// A thousand nodes with a few versions each is about a megabyte of record: small enough that
 /// compacting or sending a chunk whole costs milliseconds, and few enough records that a
@@ -36,30 +38,26 @@ pub use collab_types::receipt::FILES_TREE_CHUNKS as CHUNKS_KEY;
 /// The record chunk `chunk` of the tree is, as every device derives it: the tree's own
 /// record for chunk 0, which holds the root's identity and the list of chunks; for every
 /// other, the record `derived:chunk.<n>@<tree record>`, as the platform names the chunks of
-/// any record.
+/// any record. A chunk sealed to a reader set travels as [`chunk_record`] names it instead.
 #[must_use]
 pub fn chunk_document_id(chunk: TreeChunk) -> String {
-    if chunk == 0 {
-        return document_id();
-    }
-    format!("derived:chunk.{chunk}@{}", document_id())
+    collab_types::tree_placement::tree_chunk_record(chunk)
 }
 
-/// The chunk of the tree `record` is, or `None` for a record that is none of them.
+/// The record chunk `chunk` travels as, as the tree's own record `index` lists it: its plain
+/// record ([`chunk_document_id`]) for a chunk every member reads, else the record of the reader
+/// set it is sealed to.
+#[must_use]
+pub fn chunk_record<D: ReadDoc>(index: &D, chunk: TreeChunk) -> String {
+    let readers = collab_types::tree_placement::chunk_readers(index, chunk);
+    collab_types::tree_placement::chunk_record(chunk, readers.set())
+}
+
+/// The chunk of the tree `record` is, in either form, or `None` for a record that is none of
+/// them.
 #[must_use]
 pub fn chunk_of_record(record: &str) -> Option<TreeChunk> {
-    let tree = document_id();
-    if record == tree {
-        return Some(0);
-    }
-    let number = record
-        .strip_prefix("derived:chunk.")?
-        .strip_suffix(tree.as_str())?
-        .strip_suffix('@')?;
-    if number.is_empty() || !number.bytes().all(|b| b.is_ascii_digit()) || number.starts_with('0') {
-        return None;
-    }
-    number.parse().ok()
+    collab_types::tree_placement::chunk_of_record(record).map(|(chunk, _)| chunk)
 }
 
 /// The chunks the tree's own record `doc` lists, in order.
@@ -418,6 +416,10 @@ pub fn file_version_alias(doc: &impl ReadDoc, hash: &str) -> Option<String> {
 pub struct TreeChunks {
     root_document_id: Option<FileDocumentId>,
     listed: BTreeSet<TreeChunk>,
+    /// The chunks listed as sealed to a reader set: no new node is made in one.
+    sealed: BTreeSet<TreeChunk>,
+    /// The chunk each node moved to when its readers changed, by its id.
+    placed: BTreeMap<String, TreeChunk>,
     aliases: BTreeMap<String, String>,
     chunks: BTreeMap<TreeChunk, BTreeMap<String, TreeEntry>>,
 }
@@ -428,6 +430,8 @@ impl TreeChunks {
         self.root_document_id =
             resource_of(doc, &ROOT, ROOT_DOCUMENT_ID_KEY).or(self.root_document_id);
         self.listed.extend(listed_chunks(doc));
+        self.sealed = sealed_chunks(doc);
+        self.placed = collab_types::tree_placement::placements(doc);
         self.aliases = doc
             .obj_at(&ROOT, FILE_VERSION_ALIASES_KEY, ObjType::Map)
             .into_iter()
@@ -503,17 +507,24 @@ impl TreeChunks {
             root_document_id: self.root_document_id,
             nodes: self
                 .chunks
-                .values()
-                .flat_map(|nodes| {
-                    nodes.iter().map(|(id, node)| {
-                        let mut node = node.clone();
-                        if let Some(hash) = &mut node.hash
-                            && let Some(replacement) = self.aliases.get(hash)
-                        {
-                            *hash = replacement.clone();
-                        }
-                        (id.clone(), node)
-                    })
+                .iter()
+                .flat_map(|(chunk, nodes)| {
+                    // A node read where it no longer lives is what an older build wrote after it
+                    // moved: the chunk its placement names holds it.
+                    nodes
+                        .iter()
+                        .filter(move |(id, _)| {
+                            self.placed.get(*id).is_none_or(|placed| placed == chunk)
+                        })
+                        .map(|(id, node)| {
+                            let mut node = node.clone();
+                            if let Some(hash) = &mut node.hash
+                                && let Some(replacement) = self.aliases.get(hash)
+                            {
+                                *hash = replacement.clone();
+                            }
+                            (id.clone(), node)
+                        })
                 })
                 .collect(),
         }
@@ -522,11 +533,45 @@ impl TreeChunks {
     /// The chunk a node made in this tree now goes to ([`chunk_for_new`]).
     #[must_use]
     pub fn chunk_for_new(&self) -> TreeChunk {
-        let newest = self.listed.iter().next_back().copied();
+        let newest = self
+            .listed
+            .iter()
+            .rev()
+            .find(|chunk| !self.sealed.contains(chunk))
+            .copied();
         let nodes = newest
             .and_then(|chunk| self.chunks.get(&chunk))
             .map_or(0, BTreeMap::len);
-        chunk_for_new(newest, nodes)
+        chunk_for_new_beside(newest, nodes, self.listed.last().copied())
+    }
+}
+
+/// The chunks the tree's own record `doc` lists as sealed to a reader set.
+#[must_use]
+pub fn sealed_chunks<D: ReadDoc>(doc: &D) -> BTreeSet<TreeChunk> {
+    listed_chunks(doc)
+        .into_iter()
+        .filter(|chunk| {
+            !matches!(
+                collab_types::tree_placement::chunk_readers(doc, *chunk),
+                collab_types::tree_placement::ChunkReaders::Every
+            )
+        })
+        .collect()
+}
+
+/// [`chunk_for_new`] in a tree whose newest chunk of all, `last`, may be one sealed to a reader
+/// set, which a new node never goes to: the newest chunk every member reads (`newest`, holding
+/// `nodes`) while it has room, else the one after every chunk listed.
+#[must_use]
+pub fn chunk_for_new_beside(
+    newest: Option<TreeChunk>,
+    nodes: usize,
+    last: Option<TreeChunk>,
+) -> TreeChunk {
+    match chunk_for_new(newest, nodes) {
+        chunk if Some(chunk) == newest => chunk,
+        chunk => last.map_or(chunk, |last| chunk.max(last.saturating_add(1))),
     }
 }
 

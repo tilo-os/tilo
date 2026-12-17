@@ -83,6 +83,7 @@ pub use tilo_actions::stamp;
 pub mod store;
 pub mod surface;
 pub mod touch;
+pub mod tree_placement;
 pub mod tree_values;
 pub mod units;
 pub mod validator;
