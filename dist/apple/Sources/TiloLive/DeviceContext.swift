@@ -327,7 +327,7 @@ extension TiloEngine {
     }
 
     @discardableResult
-    public func setDeviceOnboardingHold(_ held: Bool) async throws -> DeviceContextStatusDTO {
-        try await ask(.assistant, "distill", of: "assistant.context", ["holdIntro": .bool(held)], as: DeviceContextStatusDTO.self)
+    package func setDeviceOnboardingHold(_ held: Bool, person: String, workspace: String) async throws -> DeviceContextStatusDTO {
+        try await ask(.assistant, "distill", of: "assistant.context", ["holdIntro": .bool(held)], reviewOwner: (person, workspace), as: DeviceContextStatusDTO.self)
     }
 }

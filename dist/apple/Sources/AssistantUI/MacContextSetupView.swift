@@ -24,7 +24,7 @@ struct MacContextPanel: View {
                 if mode == .onboarding { MacLiveSection(open: $open) }
                 MacBringSection(open: $open)
             }
-            if mode == .supervision { MacUnderstandsSection() }
+            if mode == .supervision, model.macContext.isBriefingReady { MacUnderstandsSection() }
         }.onAppear { model.refreshMacContextPermissions(); model.refreshMacContextStatus() }.pollMacAnalysis(model)
     }
 }
@@ -67,6 +67,9 @@ struct MacProgressCard: View {
                 case .unavailable: .macUnavailable
                 }
                 Text(title.said).font(.tilo(15, .semibold)).accessibilityAddTraits(.isHeader)
+                if check == .unfinished || check == .held, let detail = MacAnalysis.detail(state) {
+                    Text(detail).font(.small125).foregroundStyle(Token.ink2).fixedSize(horizontal: false, vertical: true)
+                }
                 if check != .checking { checkStatus }
             case .idle:
                 HStack(alignment: .top, spacing: 10) {
@@ -100,7 +103,8 @@ struct MacProgressCard: View {
                 if let attempt = state.reviewRetry {
                     Button(AssistantWords.tryAgain.said) { model.retryMacReview(attempt) }
                         .buttonStyle(BoxButtonStyle(isMain: true)).disabled(model.retryingMacReview)
-                } else { checkStatus }
+                }
+                checkStatus.disabled(model.retryingMacReview)
             case .kept:
                 VStack(alignment: .leading, spacing: 2) { Text(MacSnapshot.said(state, wording)).font(.tilo(15, .semibold)).foregroundStyle(Token.ink); Fine(words: (mode == .onboarding ? AssistantWords.macNoBriefingYet : AssistantWords.snapshotNote).said) }
                 if mode == .onboarding { presses { scanButton(.macScanAgain) } }

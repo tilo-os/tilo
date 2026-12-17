@@ -549,7 +549,8 @@ final class EngineTests: XCTestCase {
         XCTAssertEqual(coordinator.currentState.contextCheck, .unavailable)
         samePrimary = true
         for answer in ["null", "{}", "{...empty,introHeld:true}", "pending", "{...ready,distillationStage:'unknown'}",
-                       "{...ready,devices:pending.devices}", "failed", "eligible"] {
+                       "{...ready,devices:pending.devices}", "failed", "{...eligible,briefingReady:true}",
+                       "{...failed,distillationDetail:'This input is on hold.'}", "eligible"] {
             try await run("window.reply = \(answer)")
             connect()
             try await settled()
@@ -558,6 +559,14 @@ final class EngineTests: XCTestCase {
             XCTAssertEqual(coordinator.currentState.reviewRetry != nil, answer == "eligible")
         }
         let old = try XCTUnwrap(coordinator.currentState.reviewRetry)
+        try await run("window.reply = {...pending,distillationDetail:'This input is on hold.',lifeSummary:'Old profile'}")
+        await coordinator.refreshRemoteStatus()
+        XCTAssertEqual(coordinator.currentState.contextCheck, .unfinished)
+        XCTAssertEqual(coordinator.currentState.lifeSummary, "")
+        XCTAssertFalse(coordinator.currentState.isAnalyzing)
+        try await coordinator.scanAndSyncNow()
+        await coordinator.completeOnboardingStep()
+        try await run("window.reply = eligible")
         coordinator.handleSignedIn(personID: "owner", workspaceID: "ws-2", verifyPrimary: { true })
         XCTAssertEqual(coordinator.currentState.contextCheck, .unavailable)
         XCTAssertNil(coordinator.currentState.reviewRetry)
@@ -571,13 +580,24 @@ final class EngineTests: XCTestCase {
         try await coordinator.retryReview(old)
         let reads = try await said("return calls.filter(a=>a !== 'status').join(',')")
         XCTAssertEqual(reads, "")
+        try await run("window.reply = failed")
         try await coordinator.retryReview(current)
-        try await coordinator.retryReview(current)
+        XCTAssertNil(coordinator.currentState.reviewRetry)
+        let withdrawn = try await said("return calls.filter(a=>a !== 'status').join(',')")
+        XCTAssertEqual(withdrawn, "")
+        try await run("window.reply = eligible")
+        await coordinator.refreshRemoteStatus()
+        let confirmed = try XCTUnwrap(coordinator.currentState.reviewRetry)
+        try await coordinator.retryReview(confirmed)
+        try await coordinator.retryReview(confirmed)
         let tail = try await said("return calls.slice(-2).join(',')")
         XCTAssertEqual(tail, "distill,status")
         XCTAssertNil(coordinator.currentState.reviewRetry)
         XCTAssertEqual(coordinator.currentState.distillationStage, "queued")
         XCTAssertEqual(activations, 0)
+        try await run("window.reply = eligible")
+        await coordinator.refreshRemoteStatus()
+        XCTAssertNil(coordinator.currentState.reviewRetry, "A replayed offer must stay spent")
         for answer in ["empty", "ready"] {
             try await run("window.reply = \(answer)")
             connect()
@@ -594,14 +614,14 @@ final class EngineTests: XCTestCase {
         XCTAssertTrue(coordinator.currentState.canReleaseIntroduction)
         await coordinator.completeOnboardingStep()
         let refused = try await said("return calls.join(',')")
-        XCTAssertEqual(refused, "status,distill,status")
+        XCTAssertEqual(refused, "status,status,distill,status")
         XCTAssertFalse(coordinator.currentState.hasCompletedOnboardingStep)
         XCTAssertEqual(activations, 2)
         try await run("window.allowRelease = true")
         await coordinator.completeOnboardingStep()
         XCTAssertTrue(coordinator.currentState.hasCompletedOnboardingStep)
         let releaseCalls = try await said("return calls.join(',')")
-        XCTAssertEqual(releaseCalls, "status,distill,status,distill,status")
+        XCTAssertEqual(releaseCalls, "status,status,distill,status,status,distill,status")
     }
 
     func testMacReviewOnlyRetriesTheDisplayedOwnersAttemptAndRereadsOnRefusal() async throws {

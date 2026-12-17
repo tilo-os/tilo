@@ -544,8 +544,8 @@ public enum EngineScript {
           const accounts = provider === 'tilo.accounts';
           const review = provider === 'so.tilo.assistant' && resource === 'assistant.context';
           if (review && action === 'distill' && (owner || argument?.retryId !== undefined) &&
-              (!owner || typeof argument?.retryId !== 'string' || !argument.retryId.trim() ||
-               Object.keys(argument).length !== 1 || hidden)) return unknown(provider, action);
+              (!owner || Object.keys(argument ?? {}).length !== 1 || hidden ||
+               !(typeof argument?.holdIntro === 'boolean' || (typeof argument?.retryId === 'string' && argument.retryId.trim())))) return unknown(provider, action);
           if (owner && (!review || !sameSession(owner))) return JSON.stringify({error: {code: 'session_changed'}});
           if (accounts && (resource !== 'accounts' || !mailSetup.has(action) ||
               (action === 'add-mail' ? hidden?.field !== 'password' || !secret : hidden != null))) {

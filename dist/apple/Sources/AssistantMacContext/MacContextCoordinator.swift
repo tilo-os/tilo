@@ -40,6 +40,11 @@ struct MacContextScope: Equatable {
         try await engine.deviceContextStatus(person: person, workspace: workspace)
     }
 
+    @MainActor
+    func hold(_ held: Bool, using engine: TiloEngine) async throws -> DeviceContextStatusDTO {
+        try await engine.setDeviceOnboardingHold(held, person: person, workspace: workspace)
+    }
+
     /// The status covers all of this person's devices. Only a complete, consistent
     /// answer can establish fresh setup or a completed review. A cold server may
     /// have lost the stage even though the input is still pending.
@@ -69,7 +74,7 @@ struct MacContextScope: Equatable {
     }
 
     func retryOffer(for status: DeviceContextStatusDTO) -> MacReviewRetry? {
-        guard status.distillationPending, status.distillationStage == "failed",
+        guard status.distillationPending, !status.briefingReady, status.distillationStage == "failed",
               let id = status.retryId, !id.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
         return MacReviewRetry(id: id, session: session)
     }
@@ -170,6 +175,7 @@ public final class MacContextCoordinator {
     private let startLocal: @MainActor (MacContextCoordinator) -> Void
     private var localStarted = false
     private var backgroundAllowed = false
+    private var allowStartupScan = false
     private var readingStatus = false
     private var introHeld = false
     private var current: MacContextScope? {
@@ -184,6 +190,7 @@ public final class MacContextCoordinator {
     private var scanTask: Task<Void, Error>?
     private var scanID: UUID?
     private var retryingReview: MacReviewRetry?
+    private var submittedOffers: Set<String> = []
     private var statusRevision = 0
     private var lastSyncedHash = "", lastGitEmail = "", lastDisplayName = ""
     private var lastSyncedSectionHashes: [MacContextSource: String] = [:]
@@ -304,12 +311,13 @@ public final class MacContextCoordinator {
         hashes[key] = hash; defaults.set(hashes, forKey: Self.lastHashesByWorkspaceKey)
     }
 
-    public func handleSignedIn(personID: String, workspaceID: String,
+    public func handleSignedIn(personID: String, workspaceID: String, allowStartupScan: Bool = true,
                                verifyPrimary: @escaping @MainActor () async -> Bool) {
         if session != nil { suspend() }
         guard let scope = MacContextScope(personID: personID, workspaceID: workspaceID, deviceID: deviceId,
                                           site: engine.settings.origin, route: engine.state) else { unavailable(); return }
         session = scope
+        self.allowStartupScan = allowStartupScan
         self.verifyPrimary = verifyPrimary
         lastSyncedHash = (defaults.dictionary(forKey: Self.lastHashesByWorkspaceKey) as? [String: String])?[scope.key] ?? ""
         let onboarded = (defaults.stringArray(forKey: Self.onboardedWorkspacesKey) ?? []).contains(scope.key)
@@ -414,11 +422,14 @@ public final class MacContextCoordinator {
         // a lost or refused write. Reconcile against a fresh signed read.
         readingStatus = true
         defer { if session == scope { readingStatus = false } }
-        guard await verifyPrimary(), current == scope, state.canReleaseIntroduction else {
+        guard let latest = try? await scope.status(using: engine), current == scope,
+              await verifyPrimary(), current == scope else {
             if current == scope { unavailable() }
             return
         }
-        let receipt = try? await engine.setDeviceOnboardingHold(false)
+        applyRemoteStatus(latest)
+        guard state.canReleaseIntroduction else { return }
+        let receipt = try? await scope.hold(false, using: engine)
         guard current == scope else { return }
         readingStatus = false
         await refreshRemoteStatus()
@@ -451,7 +462,7 @@ public final class MacContextCoordinator {
     }
 
     public func clear(source: MacContextSource?) async throws {
-        guard let scope = current else { return }
+        guard let scope = current, state.allowsLocalContext else { return }
         cancelScan()
         scope.revoke(source, in: defaults)
         updateSourceWatchers()
@@ -496,12 +507,17 @@ public final class MacContextCoordinator {
     }
 
     private func performScan(in scope: MacContextScope, explicit: Bool, forceUpload: Bool) async throws {
-        guard current == scope else { return }
+        guard let latest = try? await scope.status(using: engine), current == scope,
+              await verifyPrimary(), current == scope else {
+            if current == scope { unavailable() }
+            return
+        }
+        applyRemoteStatus(latest)
+        guard state.allowsLocalContext, explicit || backgroundScope == scope else { return }
         // Hold the introduction only when the owner actually starts their first
         // scan. Signing in and checking status must never wake analysis.
         if explicit, !state.hasCompletedOnboardingStep, !introHeld {
-            guard await verifyPrimary(), current == scope, state.allowsLocalContext else { return }
-            let held = try await engine.setDeviceOnboardingHold(true)
+            let held = try await scope.hold(true, using: engine)
             guard current == scope else { return }
             guard MacContextScope.check(held) == .held, held.introHeld, !held.distillationPending else {
                 applyRemoteStatus(held); return
@@ -1091,6 +1107,7 @@ public final class MacContextCoordinator {
             $0.distillationDetail = nil
             $0.distillationStage = nil
             $0.briefingReady = false
+            $0.lifeSummary = ""
         }
     }
 
@@ -1112,7 +1129,7 @@ public final class MacContextCoordinator {
             localStarted = true
             // A status check after a stop must not resume a previous scan.
             // A new launch or a newly approved local scan can restore watchers.
-            backgroundAllowed = starting
+            backgroundAllowed = starting && allowStartupScan
             startLocal(self)
         }
         if starting, state.isAnalyzing { pollDistillationCompletion() }
@@ -1125,8 +1142,16 @@ public final class MacContextCoordinator {
         statusRevision += 1
         let revision = statusRevision
         defer { if retryingReview == attempt { retryingReview = nil } }
-        guard await verifyPrimary(), current == scope, statusRevision == revision else {
+        // The displayed offer may have been withdrawn or replaced while the
+        // window was open. A new offer always needs a new press.
+        guard let latest = try? await scope.status(using: engine), current == scope, statusRevision == revision,
+              await verifyPrimary(), current == scope, statusRevision == revision else {
             if current == scope, statusRevision == revision { unavailable() }
+            return
+        }
+        guard MacContextScope.check(latest) == nil, scope.retryOffer(for: latest) == attempt,
+              submittedOffers.insert(attempt.id).inserted else {
+            applyRemoteStatus(latest)
             return
         }
         publish { $0.reviewRetry = nil }
@@ -1143,10 +1168,10 @@ public final class MacContextCoordinator {
         statusRevision += 1
         let check = MacContextScope.check(status)
         guard check != .unavailable else { unavailable(); return }
-        let offer = check == nil ? current?.retryOffer(for: status) : nil
+        let offer = check == nil ? current?.retryOffer(for: status).flatMap { submittedOffers.contains($0.id) ? nil : $0 } : nil
         introHeld = status.introHeld
         let own = status.devices.first { $0.deviceId == deviceId }
-        if let scope = current, !state.isScanning, !status.distillationPending, check == nil,
+        if let scope = current, !status.distillationPending, check == nil,
            status.distillationStage != "failed", let base = scope.baseHash(in: defaults), own?.contentHash != base {
             // A remote deletion or replacement must not be reversed by an
             // automatic full upload. A new explicit scan can establish consent.
@@ -1158,7 +1183,7 @@ public final class MacContextCoordinator {
         publish {
             $0.distillationPending = status.distillationPending; $0.distillationStage = status.distillationStage
             $0.contextCheck = check; $0.reviewRetry = offer
-            $0.distillationDetail = status.distillationDetail; $0.briefingReady = status.briefingReady; $0.lifeSummary = status.lifeSummary
+            $0.distillationDetail = status.distillationDetail; $0.briefingReady = status.briefingReady; $0.lifeSummary = check == nil || check == .held ? status.lifeSummary : ""
             if let own {
                 if own.updatedAtMs > 0 { $0.lastSyncedAt = Date(timeIntervalSince1970: Double(own.updatedAtMs) / 1000.0) }
                 $0.lastDistilledAt = own.distilledAtMs > 0 ? Date(timeIntervalSince1970: Double(own.distilledAtMs) / 1000.0) : nil

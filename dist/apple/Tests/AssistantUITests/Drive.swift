@@ -468,6 +468,7 @@ final class Recording: AssistantSource, @unchecked Sendable {
         try await review?(attempt)
     }
 
+    func refreshMacContextStatus() async { note("refreshMacContextStatus()") }
     func scanMacContextNow() async throws { note("scanMacContextNow()") }
 
     func connectMacMail(_ address: String, password: Secret) async throws {

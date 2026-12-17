@@ -231,12 +231,12 @@ extension TiloSource {
     }
 
     #if os(macOS)
-    private func startMacContext(after revision: Int) {
+    private func startMacContext(after revision: Int, allowStartupScan: Bool = true) {
         guard revision == rosterRevision, mainChat == .assistant, signedRoster,
               let owner = me, let workspace = person?.workspaceID, let selected = assistant,
               primaryID == selected, case .open = engine.state else { return }
         let route = engine.state
-        macContextCoordinator?.handleSignedIn(personID: owner, workspaceID: workspace) { [weak self] in
+        macContextCoordinator?.handleSignedIn(personID: owner, workspaceID: workspace, allowStartupScan: allowStartupScan) { [weak self] in
             guard let self else { return false }
             @MainActor func stillHere() -> Bool {
                 self.rosterRevision == revision && self.me == owner && self.person?.workspaceID == workspace &&
@@ -554,7 +554,7 @@ extension TiloSource {
         for chat in Array(feeds.keys) { feeds[chat]?.told = false }
         await look(); await survey(.everything)
         #if os(macOS)
-        startMacContext(after: revision)
+        startMacContext(after: revision, allowStartupScan: false)
         #endif
     }
     private func direct(_ person: String, _ agent: String) -> String { ChatConversation.direct([ChatMember(namesKinds ? .person : nil, id: person), ChatMember(namesKinds ? .agent : nil, id: agent)]) }

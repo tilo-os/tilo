@@ -84,6 +84,9 @@ final class MacReviewTests: XCTestCase {
             XCTAssertFalse(drive.has(retry, role: "AXButton"))
             model.macContext.reviewRetry = first
             await drive.until("retry offered") { drive.has(retry, role: "AXButton") }
+            XCTAssertTrue(drive.has(AssistantWords.checkAssistant.said, role: "AXButton"))
+            drive.press(AssistantWords.checkAssistant.said, role: "AXButton")
+            await drive.until("read-only status request") { source.calls == ["refreshMacContextStatus()"] }
             XCTAssertTrue(received.isEmpty)
             drive.press(retry, role: "AXButton")
             await drive.until("one attempt") { waiting != nil }
