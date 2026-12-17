@@ -7327,13 +7327,26 @@ dispatch_inputs = { live_base_image = "" }
 # release runtime. Only release/internal-cycle uses the packaged release binary.
 [[check]]
 name = "internal-cycle-bundle-{arch}"
-run = "TMPDIR=/var/tmp bash os/dev/export-internal-bundle.sh /target/publish/dev-installer-medium/{arch}/disk.qcow2 {arch} imager-v0.0.0 /target/internal-cycle/bundle-{arch}"
-needs = ["dev-installer-medium-{arch}"]
-image = { check = "image-os-vm-{arch}", path = "/target/publish/os-vm/{arch}/image.oci.tar" }
+# The ordinary development disk uses ext4 for WHPX. The internal installer
+# shrinks a Btrfs copy. Keep the intermediate disk and loop mounts local to
+# the assembler guest, and transfer only the verified bundle to the next job.
+egress = { to = ["registry.tilo.so:443", "tilo-oci-registry-125650147312-us-west-2.s3.us-west-2.amazonaws.com:443"], pinned = true }
+run = """
+set -eu
+work=$(mktemp -d /var/tmp/internal-cycle.XXXXXX)
+trap 'rm -rf "$work"' EXIT
+bash tools/ci/publish/installer-medium.sh {arch} /target/os/{arch}/image "$work/medium"
+bash os/dev/export-internal-bundle.sh "$work/medium/disk.qcow2" {arch} imager-v0.0.0 "$work/export"
+mkdir -p /target/internal-cycle
+cp -R --sparse=never --reflink=never "$work/export" /target/internal-cycle/bundle-{arch}
+"""
+needs = ["os-image-{arch}", "bootc-alongside-{arch}", "env-runtime-dev-{arch}"]
+image = { check = "os-assembler-{arch}", path = "/target/os/{arch}/assembler/oci" }
+env = { TILO_INSTALLER_BOOTC_ALONGSIDE = "/target/bootc-alongside/{arch}/bootc", TILO_INSTALLER_DEV_RUNTIME = "/target/publish/env-runtime/dev/{arch}", TILO_INSTALLER_ROOTFS = "btrfs", TILO_QCOW2_COMPRESS = "0" }
 requires = ["arch={arch}", "disk-100g"]
 isolation = "vm"
 outputs = ["/target/internal-cycle/bundle-{arch}/**"]
-timeout_secs = 3600
+timeout_secs = 10800
 default = false
 [check.matrix]
 arch = ["x86_64", "aarch64"]
