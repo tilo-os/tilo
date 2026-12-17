@@ -2537,15 +2537,19 @@ view turn_trace(
                     let history = t.calls.filter(
                         c -> if let s = invoked(c) { is_step_done(s) } else { false },
                     )
-                    let progress = turn_progress_label(t, history.count(), total)
+                    // The disclosure opens finished steps. A pending decision lives
+                    // with its own step below, even while history stays collapsed.
+                    let inline_approval = t.state == "waiting"
+                        and t.calls.any(c -> invoked(c)?.state == .some("waiting"))
+                    let progress = turn_progress_label(t, history.count(), total, inline_approval)
                     let running = t.calls.any(c -> invoked(c)?.state == .some("running"))
                     if not history.is_empty() {
                         ui.DisclosureRow(progress, dense: true) {
                             trailing: {
                                 row(gap: .tight, align: .center) {
-                                    if t.state == "waiting" {
+                                    if t.state == "waiting" and not inline_approval {
                                         ui.Icon(.hand, size: .small, tone: .warning)
-                                    } else if not running {
+                                    } else if t.state == "running" and not running {
                                         ui.Spinner(label: progress, beside: .caption)
                                     }
                                     if t.duration_ms > 0 {
@@ -2566,7 +2570,9 @@ view turn_trace(
                                 }
                             }
                         }
-                    } else if total > 1 or not running or separate_stop or t.state == "waiting" {
+                    } else if separate_stop
+                        or not inline_approval
+                            and (total > 1 or not running or t.state == "waiting") {
                         row(gap: .tight, align: .center, wrap: true) {
                             if t.state == "waiting" {
                                 ui.Icon(.hand, size: .small, tone: .warning)
@@ -3960,12 +3966,12 @@ fn format_turn_tokens(total: Int, input: Int, output: Int) -> Text {
 }
 
 /// The live activity heading also opens the steps that have finished.
-fn turn_progress_label(t: host.Invoked, finished: Int, total: Int) -> Text {
+fn turn_progress_label(t: host.Invoked, finished: Int, total: Int, inline_approval: Bool) -> Text {
     if t.state == "running" and finished >= total {
         std.say("Finishing up…")
     } else if t.state == "running" and finished == 0 {
         std.say("Running step {finished + 1} of {total}")
-    } else if t.state == "waiting" {
+    } else if t.state == "waiting" and (not inline_approval or finished == 0) {
         std.say("Waiting for your approval")
     } else if t.state == "failed" {
         std.say("Stopped with an error")

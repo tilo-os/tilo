@@ -1955,6 +1955,32 @@ fn waiting_step_approval_derives_decisions_from_host_offers_and_never_offers_bli
         "persistent-grantable step should offer Always: {both_buttons:?}"
     );
 
+    // When the first step finishes, only that step belongs inside history.
+    runtime.set_invoked(
+        "step-vault",
+        Some(&invoked(
+            "step-vault",
+            "ended",
+            "so.tilo.vault#web-call",
+            "Read account balance",
+            &[],
+        )),
+    );
+    open.poll_patches().unwrap();
+    let trees = drawn_all(&mut open);
+    let completed = trees
+        .iter()
+        .flat_map(|tree| tree.of_kind("ui.DisclosureRow"))
+        .find(|row| row.props.get("title") == Some(&Value::text("Completed 1 of 2 steps")))
+        .expect("history names completed work while the other step waits");
+    assert!(
+        !crate::fixtures::text_words(completed)
+            .iter()
+            .any(|text| text == "To track the follow-up.")
+    );
+    assert_shows(&mut open, "To track the follow-up.");
+    assert!(labels(&mut open).iter().any(|label| label == "Always"));
+
     // 4. Revoked / cleared asked records remove all approval buttons with no blind Allow.
     ada.host
         .runtime()
