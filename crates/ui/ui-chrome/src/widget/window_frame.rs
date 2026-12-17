@@ -1817,17 +1817,24 @@ impl WindowFrame {
                 colors.window_edge_focused(),
                 tilo_ui_base::tokens::colors::NON_TEXT_MIN_CONTRAST,
             );
+            // The work area clips at the dock and at neighbouring tiles.
+            // Keep the entire focus stroke inside the window on every edge.
+            let inset = 0.75_f64.min(rect.width() / 2.0).min(rect.height() / 2.0);
             scene.stroke(
-                &vello::kurbo::Stroke::new(1.5),
+                &vello::kurbo::Stroke::new(inset * 2.0),
                 transform,
                 edge,
                 None,
                 &RoundedRect::new(
-                    rect.x0 - 0.5,
-                    rect.y0 - 0.5,
-                    rect.x1 + 0.5,
-                    rect.y1 + 0.5,
-                    corner_radii(radius + 0.5, self.square_leading, self.square_trailing),
+                    rect.x0 + inset,
+                    rect.y0 + inset,
+                    rect.x1 - inset,
+                    rect.y1 - inset,
+                    corner_radii(
+                        (radius - inset).max(0.0),
+                        self.square_leading,
+                        self.square_trailing,
+                    ),
                 ),
             );
         }
@@ -2038,17 +2045,16 @@ mod tests {
         let rect = Rect::new(40.0, 40.0, 200.0, 160.0);
         for theme in [Theme::dark(), Theme::light()] {
             let front = rendered(&theme, true, rect);
-            let (r, g, b, _) =
-                tilo_ui_base::offscreen::OffscreenRenderer::sample(&front, 240, 120, 39);
             let accent = theme.tokens.colors.window_edge_focused().to_rgba8();
             let near = |seen: u8, want: u8| (i32::from(seen) - i32::from(want)).abs() <= 12;
-            assert!(
-                near(r, accent.r) && near(g, accent.g) && near(b, accent.b),
-                "the focused edge is the accent: saw {r},{g},{b}, the accent is {}, {}, {}",
-                accent.r,
-                accent.g,
-                accent.b
-            );
+            for (x, y) in [(120, 40), (120, 159), (40, 100), (199, 100)] {
+                let (r, g, b, _) =
+                    tilo_ui_base::offscreen::OffscreenRenderer::sample(&front, 240, x, y);
+                assert!(
+                    near(r, accent.r) && near(g, accent.g) && near(b, accent.b),
+                    "focused edge at {x},{y} saw {r},{g},{b}, expected {accent:?}"
+                );
+            }
         }
     }
 
@@ -2058,8 +2064,11 @@ mod tests {
         for (theme, dark) in [(Theme::dark(), true), (Theme::light(), false)] {
             let front = rendered(&theme, true, rect);
             let behind = rendered(&theme, false, rect);
-            // // The pixel row just outside the top edge, away from the corners: the edge.
-            let edge = |rgba: &[u8]| from_ground(rgba, &theme, 120, 39);
+            // Measure the stronger of the two rows straddling the boundary.
+            // The surface hairline lies outside and the focus ring lies inside.
+            let edge = |rgba: &[u8]| {
+                from_ground(rgba, &theme, 120, 39).max(from_ground(rgba, &theme, 120, 40))
+            };
             assert!(
                 edge(&front) > edge(&behind) + tilo_ui_base::tokens::colors::HAIRLINE_MIN_DELTA,
                 "the window in front has the heavier edge: {} over {}",
@@ -2371,7 +2380,7 @@ mod tests {
             ..Default::default()
         }));
         let pressed = drawn(&theme, &mut frame);
-        assert!(from_ground(&pressed, &theme, 120, 39) > from_ground(&behind, &theme, 120, 39));
+        assert!(from_ground(&pressed, &theme, 120, 40) > from_ground(&behind, &theme, 120, 40));
         assert!(Widget::needs_animation_frame(&frame));
         let _mid = pin_frame_at(now + Duration::from_millis(32));
         let midway = drawn(&theme, &mut frame);
