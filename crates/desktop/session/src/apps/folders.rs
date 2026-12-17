@@ -54,27 +54,23 @@ impl Apps {
     }
 
     /// Note what the sandbox of the launch `id` was bound with, when it is a package's: the folders
-    /// the workspace grants it as it starts, which [`Self::follow_folders`] follows while it runs.
-    /// A launch the shell holds no workspace for, and one that binds no folder, holds nothing that
-    /// a grant can take away, so neither is noted.
+    /// the workspace granted it as it was planned, which [`Self::follow_folders`] follows while it
+    /// runs. A launch the shell holds no workspace for, and one that binds no folder, holds nothing
+    /// that a grant can take away, so neither is noted. The folders are the ones planning read
+    /// (the launch's own capability file), so a grant the workspace takes back before the process
+    /// starts is still recorded and followed.
     pub(super) fn note_bound(
         &self,
         id: u64,
         launch: Launch,
         workspace: &str,
         instance: Option<u64>,
+        folders: Vec<Folder>,
     ) {
         let workspace = self.held_workspace(workspace);
         let Some(workspace) = workspace else {
             return;
         };
-        let folders = workspace.granted_folders(
-            launch.app(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .ok()
-                .map(|since| since.as_secs()),
-        );
         if folders.is_empty() {
             return;
         }

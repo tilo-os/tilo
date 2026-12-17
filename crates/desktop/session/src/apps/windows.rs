@@ -130,6 +130,7 @@ impl Apps {
         let asked = launch.asked.as_str();
         self.spawn_by(
             &planned,
+            Vec::new(),
             Some(asked),
             &launch.workspace,
             None,

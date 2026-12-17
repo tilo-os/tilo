@@ -20,7 +20,7 @@ use tilo_actions::remote::{
 };
 use tilo_actions::{ActionDescriptor, ApiError, ExecutionLocus, InvocationId};
 use tilo_app_launch::{
-    Answer, Cause, HeldLink, Instance, Kind, Launch, Links, PlanContext, Planned, Routed,
+    Answer, Cause, Folder, HeldLink, Instance, Kind, Launch, Links, PlanContext, Planned, Routed,
     SessionEnvironment, Shown, Spawner, StartAlone, Workspace,
 };
 use tilo_broker_core::services::LaunchPlace;
@@ -341,7 +341,11 @@ pub(crate) type Connected = Box<dyn FnOnce(Result<std::os::fd::OwnedFd, String>)
 
 /// How a launch is planned: now, or once the device's daemon decided it.
 enum Planning {
-    Planned(Planned),
+    /// The launch as it is planned, with the folders its sandbox binds: the grants the launch's
+    /// own capability file was written with, read once while they are still these
+    /// ([`Workspace::granted_folders`]), so a grant taken back before the process starts is still
+    /// followed.
+    Planned(Planned, Vec<Folder>),
     /// The daemon is deciding the launch: its answer comes under this id.
     Deciding(u64),
 }
@@ -2538,10 +2542,10 @@ impl Apps {
             self.open_native_part(app, workspace);
             return Ok(opened);
         }
-        let mut planned = match self
+        let (mut planned, bound) = match self
             .planned_or_failed(launch, workspace, new_window, instance, timed)?
         {
-            Planning::Planned(planned) => planned,
+            Planning::Planned(planned, bound) => (planned, bound),
             Planning::Deciding(id) => {
                 // The open is made again once the daemon decided its launch.
                 tilo_startup_metrics::launch_handed_on(timed);
@@ -2552,22 +2556,33 @@ impl Apps {
         tilo_startup_metrics::launch_phase(app, "planned");
         self.told_what_to_show(&mut planned, first.as_deref());
         let asked = launch.id();
+        // The launch starts the same way with the app's link and without one: a window the shell
+        // already serves starts the app alone, as a routed one does when no process of it runs.
+        let spawn = |bound: Vec<Folder>, link: Option<HeldLink>| {
+            self.spawn(
+                &planned,
+                bound,
+                Some(&asked),
+                &workspace.id,
+                instance,
+                link,
+                Some(timed),
+            )
+        };
         let Some(links) = links else {
-            return self
-                .spawn(
-                    &planned,
-                    Some(&asked),
-                    &workspace.id,
-                    instance,
-                    None,
-                    Some(timed),
-                )
-                .map(|_| true);
+            return spawn(bound, None).map(|_| true);
         };
         // The app's own window, on nothing or on a file or a link, is one its running process
         // opens itself, as it opens any later one.
         let routable = planned.kind == Kind::Package && matches!(launch, Launch::Package { .. });
-        let alone = self.start_alone(&planned, &asked, &workspace.id, instance, timed);
+        let alone = self.start_alone(
+            &planned,
+            bound.clone(),
+            &asked,
+            &workspace.id,
+            instance,
+            timed,
+        );
         let reserved = links.route_or_reserve(
             &planned.app,
             &workspace.id,
@@ -2589,15 +2604,7 @@ impl Apps {
             Ok(reservation) => reservation,
         };
         tilo_startup_metrics::launch_phase(app, "routed");
-        let link = links.hold(&planned.app, &workspace.id);
-        let started = self.spawn(
-            &planned,
-            Some(&asked),
-            &workspace.id,
-            instance,
-            link,
-            Some(timed),
-        );
+        let started = spawn(bound, links.hold(&planned.app, &workspace.id));
         if started.is_ok()
             && let Some(reservation) = reservation
         {
@@ -2719,6 +2726,11 @@ impl Apps {
         if let Some(refused) = tilo_app_launch::plan::starts_nothing(launch) {
             return Err(refused);
         }
+        // The folders this launch's sandbox binds are read here, from the grants planning writes
+        // its capability file with, so they are known before the process starts: a grant the
+        // workspace takes back in between is still one the launch was bound with
+        // ([`super::folders`]).
+        let bound = workspace.granted_folders(launch.app(), Some(tilo_clock::unix_now()));
         // The launch made again once the daemon decided it starts by the order it decided.
         let order = self.state.borrow_mut().decided_order.take();
         if let Some(order) = order {
@@ -2730,7 +2742,7 @@ impl Apps {
                     instance,
                     |context| ordered(&order, context),
                 )
-                .map(Planning::Planned);
+                .map(|planned| Planning::Planned(planned, bound));
         }
         let decided = self
             .state
@@ -2765,7 +2777,7 @@ impl Apps {
                 None => Planned::of(launch, context),
             },
         )
-        .map(Planning::Planned)
+        .map(|planned| Planning::Planned(planned, bound))
     }
 
     /// `plan` with what a launch in `workspace` is planned against: the files the person granted
@@ -3003,11 +3015,11 @@ impl Apps {
                 "this session starts no app without a window".into(),
             ));
         };
-        let mut planned = match self
+        let (mut planned, bound) = match self
             .plan(launch, workspace, false, None)
             .map_err(|error| ApiError::Failed(refusal_said(&error)))?
         {
-            Planning::Planned(planned) => planned,
+            Planning::Planned(planned, bound) => (planned, bound),
             Planning::Deciding(id) => {
                 // The app starts once the daemon decided its launch.
                 let (again, workspace) = (launch.clone(), workspace.clone());
@@ -3035,6 +3047,7 @@ impl Apps {
         let link = links.hold(&planned.app, &workspace.id);
         self.spawn(
             &planned,
+            bound,
             Some(&launch.id()),
             &workspace.id,
             None,
@@ -3051,6 +3064,7 @@ impl Apps {
     fn start_alone(
         &self,
         planned: &Planned,
+        bound: Vec<Folder>,
         asked: &str,
         workspace: &str,
         instance: Option<u64>,
@@ -3059,11 +3073,12 @@ impl Apps {
         let me = self.state.borrow().me.clone();
         let (planned, asked, workspace) = (planned.clone(), asked.to_owned(), workspace.to_owned());
         move || {
-            let (me, planned, asked, workspace) = (
+            let (me, planned, asked, workspace, bound) = (
                 me.clone(),
                 planned.clone(),
                 asked.clone(),
                 workspace.clone(),
+                bound.clone(),
             );
             Box::new(move || {
                 let Some(apps) = me.upgrade() else {
@@ -3071,6 +3086,7 @@ impl Apps {
                 };
                 if let Err(error) = apps.spawn(
                     &planned,
+                    bound,
                     Some(&asked),
                     &workspace,
                     instance,

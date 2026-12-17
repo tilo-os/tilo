@@ -1272,3 +1272,140 @@ fn a_folder_the_workspace_stops_granting_takes_the_running_app_with_it() {
         told[0]
     );
 }
+
+/// A folder the workspace takes back after a launch was planned, but before its process starts,
+/// is still followed: the folders a launch is bound with are read once, from the grants its own
+/// capability file was written with, and a grant taken back in between is one the running app was
+/// started with even though the live grants no longer name it.
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one app's whole flow, from its planning to what follows the workspace taking a folder"
+)]
+fn a_folder_taken_between_planning_and_start_is_still_followed() {
+    const APP: &str = "so.tilo.reader";
+    let mut home = tilo_test_env::TestHome::new().expect("a home");
+    install_reader(&mut home, APP);
+    let granted = home.home().join("granted");
+    let kept = home.home().join("kept");
+    for folder in [&granted, &kept] {
+        std::fs::create_dir_all(folder).expect("the person's folder");
+    }
+    let launcher =
+        tilo_test_env::stand_in(home.home().join("tilo-launcher"), "hold\n").expect("a launcher");
+    let apps = Apps::with_launcher(
+        SessionEnvironment::from_process(),
+        None,
+        Some(launcher.path().to_owned()),
+    );
+    let told = Told::default();
+    apps.answer_notices_with(std::rc::Rc::new(told.clone()));
+    let workspace_id = tilo_desktop_model::WorkspaceId::from_u128(1);
+    let workspace = workspace_id.to_string();
+    let desktop = crate::platform::surfaces::desktop(workspace_id, 7);
+    desktop.with_policy(|policy| policy.set_viewport_width(1200.0));
+    apps.attach(desktop.clone());
+    grant_folders(
+        &desktop,
+        &workspace,
+        APP,
+        &[
+            (&granted, tilo_capabilities::Access::Write),
+            (&kept, tilo_capabilities::Access::Read),
+        ],
+    );
+    // The folders the launcher reads from the file planning writes for the launch.
+    let caps = apps
+        .workspace_named(&workspace)
+        .directory
+        .join(format!("launch-{APP}.json"));
+    let bound = |caps: &Path| {
+        launcher::capabilities::granted_folders(
+            APP,
+            &launcher::capabilities::load_capability_file(caps).sandbox,
+            None,
+        )
+    };
+
+    let launch = Launch::Package {
+        app: APP.to_owned(),
+        open: None,
+    };
+    let held = apps.workspace_named(&workspace);
+    let (planned, folders) = match apps.plan(&launch, &held, false, Some(7)) {
+        Ok(Planning::Planned(planned, folders)) => (planned, folders),
+        Ok(Planning::Deciding(_)) => panic!("the session decides its own launches"),
+        Err(error) => panic!("the launch is planned: {error}"),
+    };
+    assert!(
+        bound(&caps).iter().any(|folder| folder.path == granted),
+        "the launch's capability file names the folder the workspace granted when it was planned"
+    );
+
+    // The workspace takes the folder back before the process starts: the file the launcher reads
+    // still names it, and so does what the session recorded of the launch.
+    grant_folders(
+        &desktop,
+        &workspace,
+        APP,
+        &[(&kept, tilo_capabilities::Access::Read)],
+    );
+    apps.spawn(
+        &planned,
+        folders,
+        Some(&launch.id()),
+        &workspace,
+        Some(7),
+        None,
+        None,
+    )
+    .expect("the launch starts");
+
+    apps.follow();
+    // A launch's end reaches the session as any launch's does, and the launcher's own end of it
+    // may not have been read yet: the test reports it, as it reports any end.
+    let running = {
+        let state = apps.state.borrow();
+        state
+            .launched
+            .iter()
+            .find(|(_, launch)| launch.app == APP)
+            .map(|(id, _)| *id)
+    };
+    if let Some(id) = running {
+        apps.state.borrow().spawner.report(Event {
+            id,
+            app: APP.to_owned(),
+            title: "Reader".to_owned(),
+            end: End::exited(0),
+            killed: false,
+            asked_to_end: true,
+            said: OutputTail::default(),
+        });
+        apps.follow();
+    }
+    assert!(
+        apps.state
+            .borrow()
+            .launched
+            .values()
+            .any(|launch| launch.app == APP),
+        "the app starts again, as the folder it was bound with is gone"
+    );
+    let restarted = bound(&caps);
+    assert!(
+        !restarted.iter().any(|folder| folder.path == granted),
+        "the launch that starts again is bound with the live grants: {restarted:?}"
+    );
+    assert!(
+        restarted.iter().any(|folder| folder.path == kept),
+        "and still reads the folder it keeps: {restarted:?}"
+    );
+    let told = told.0.borrow();
+    assert_eq!(told.len(), 1, "the person is told why it restarted");
+    assert!(
+        told[0].body.contains(&granted.display().to_string()),
+        "the notice names the folder the workspace took: {:?}",
+        told[0]
+    );
+}

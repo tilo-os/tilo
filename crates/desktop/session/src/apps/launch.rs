@@ -1,7 +1,7 @@
 //! What becomes of a launch this session started: the windows the desktop gives a place, the
 //! launches those windows belong to, and how a launch that ended is read.
 
-use tilo_app_launch::{Event, HeldLink, Kind, Launch, Planned};
+use tilo_app_launch::{Event, Folder, HeldLink, Kind, Launch, Planned};
 
 use super::{ApiError, Apps, Cause, Closed, Got, LaunchState, Launching, not_opened};
 
@@ -9,11 +9,13 @@ impl Apps {
     /// Start `planned` with the link `link` , which the launch holds until it ends, and write it
     /// down as a launch of this session before the app can reach a service of it. A service asked
     /// as nothing has no window to offer again. `instance` is the tab the shell held for its
-    /// window, when it held one. `timed` is the launch timing of the request that led here, which
-    /// an agent start of no person's ask begins for itself.
+    /// window, when it held one. `bound` is the folders the launch's sandbox binds, read while it
+    /// was planned. `timed` is the launch timing of the request that led here, which an agent
+    /// start of no person's ask begins for itself.
     pub(super) fn spawn(
         &self,
         planned: &Planned,
+        bound: Vec<Folder>,
         asked: Option<&str>,
         workspace: &str,
         instance: Option<u64>,
@@ -22,6 +24,7 @@ impl Apps {
     ) -> Result<u64, ApiError> {
         self.spawn_by(
             planned,
+            bound,
             asked,
             workspace,
             instance,
@@ -32,9 +35,11 @@ impl Apps {
 
     /// [`Self::spawn`], with `start` starting the launch on the spawner: what it starts is
     /// written down by the function it is handed before the app can reach a service of it.
+    /// `bound` is what `planned` was planned with as the folders its sandbox binds.
     pub(super) fn spawn_by(
         &self,
         planned: &Planned,
+        bound: Vec<Folder>,
         asked: Option<&str>,
         workspace: &str,
         instance: Option<u64>,
@@ -53,12 +58,13 @@ impl Apps {
         self.admitted(workspace)?;
         let launches = self.state.borrow().launches.clone();
         let windowless = planned.env.contains_key(ui::window_link::NO_WINDOW_ENV);
-        // A package runs in a sandbox that binds the workspace's folders as they are at its start:
-        // what this launch is bound with is noted once it is written down, and the session follows
-        // those grants while it runs ([`super::folders`]).
-        let bound = (planned.kind == Kind::Package && !windowless)
+        // A package runs in a sandbox that binds the workspace's folders as they were when the
+        // launch was planned: what this launch is bound with is noted once it is written down, and
+        // the session follows those grants while it runs ([`super::folders`]).
+        let written = (planned.kind == Kind::Package && !windowless)
             .then(|| asked.and_then(Launch::parse))
-            .flatten();
+            .flatten()
+            .map(|launch| (launch, bound));
         let mut state = self.state.borrow_mut();
         // The launch's share in the launch-latency log runs from the request to the first presented
         // frame: the launcher's and the app's in this log, the surface's in the compositor's. A
@@ -134,8 +140,8 @@ impl Apps {
             state.tickets.insert(started.id, ticket);
         }
         drop(state);
-        if let Some(launch) = bound {
-            self.note_bound(started.id, launch, workspace, instance);
+        if let Some((launch, folders)) = written {
+            self.note_bound(started.id, launch, workspace, instance, folders);
         }
         tracing::info!(
             app = %planned.app,

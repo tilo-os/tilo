@@ -213,8 +213,8 @@ impl Apps {
         {
             placed.devices.push(allowed);
         }
-        let planned = match self.plan(&launch, &placed, false, None) {
-            Ok(Planning::Planned(planned)) => planned.native_part(),
+        let (planned, bound) = match self.plan(&launch, &placed, false, None) {
+            Ok(Planning::Planned(planned, bound)) => (planned.native_part(), bound),
             Ok(Planning::Deciding(id)) => {
                 self.native.deciding.borrow_mut().insert(key);
                 let (again, workspace) = (app.to_owned(), workspace.to_owned());
@@ -238,7 +238,7 @@ impl Apps {
                 return;
             }
         };
-        match self.spawn(&planned, None, workspace, None, None, None) {
+        match self.spawn(&planned, bound, None, workspace, None, None, None) {
             Ok(id) => {
                 tracing::debug!(app, id, "native part: spawned");
                 self.native
