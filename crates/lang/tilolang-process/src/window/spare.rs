@@ -98,15 +98,7 @@ pub fn run() -> std::process::ExitCode {
         "tilo::launch_latency: a spare window is ready rss_kib={}",
         resident_kib().unwrap_or_default()
     );
-    let Bind {
-        binding,
-        module,
-        shell_ui,
-        surface,
-        chooser,
-        content,
-        clipboard,
-    } = match bound(&link) {
+    let launch = match bound(&link) {
         Ok(Some(bound)) => bound,
         Ok(None) => return std::process::ExitCode::SUCCESS,
         Err(error) => {
@@ -119,12 +111,12 @@ pub fn run() -> std::process::ExitCode {
         surface_hash,
         window,
         ..
-    } = *binding;
+    } = *launch.binding;
     // Where a bound window's time goes, said on the launch timing's own line: the module read,
     // the surface's registration, the bind, and the window's connection, before its first frame.
     let bound_at = std::time::Instant::now();
     let bound_epoch_us = tilo_clock::unix_now_ns() / 1_000;
-    let bound = match read_module(&app, module) {
+    let bound = match read_module(&app, launch.module) {
         Ok(bound) => bound,
         Err(error) => {
             eprintln!("tilolang: {app}'s module: {error}");
@@ -133,7 +125,7 @@ pub fn run() -> std::process::ExitCode {
     };
     let module_took = bound_at.elapsed();
     let surface_at = std::time::Instant::now();
-    if let (Some(surface), Some(hash)) = (surface, surface_hash.as_deref())
+    if let (Some(surface), Some(hash)) = (launch.surface, surface_hash.as_deref())
         && let Err(error) = register_surface(&app, surface, hash)
     {
         eprintln!("tilolang: {app}'s surface: {error}");
@@ -146,14 +138,14 @@ pub fn run() -> std::process::ExitCode {
         return std::process::ExitCode::from(2);
     }
     let bind_took = bind_at.elapsed();
-    install_window_services(&app, chooser, content, clipboard);
+    install_window_services(&app, launch.chooser, launch.content, launch.clipboard);
     // A window bound with no shell beside it is one the daemon opened on a desktop that is not
     // Tilo's: no compositor of ours says when its first frame was shown, so it says so itself.
-    if shell_ui.is_none() {
+    if launch.shell_ui.is_none() {
         tilo_startup_metrics::presents_itself(&app);
     }
     let adopt_at = std::time::Instant::now();
-    ui::window_link::adopt(link, window, shell_ui);
+    ui::window_link::adopt(link, window, launch.shell_ui);
     let adopt_took = adopt_at.elapsed();
     eprintln!(
         "tilo::launch_latency: a spare window took its app app={app} module_us={} \
