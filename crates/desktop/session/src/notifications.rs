@@ -962,10 +962,17 @@ impl SessionNotifications {
         &self,
         list: tilo_person_services::person_telling::ToldList,
         workspace: &str,
+        front: Option<&str>,
     ) {
         let quiet = self.quiet_status().is_some();
-        self.telling
-            .take(list, &self.desktop, quiet, workspace, self.reading_notice());
+        self.telling.take(
+            list,
+            &self.desktop,
+            quiet,
+            workspace,
+            front,
+            self.reading_notice(),
+        );
     }
 
     /// What the person did on a notice of the log, to ask the daemon on this pass.
@@ -1994,6 +2001,8 @@ impl crate::Shared {
         ));
         let notifications = Rc::clone(&self.notifications);
         let reading = self.telling_read.clone();
+        let handle = self.handle.clone();
+        let view = self.view.clone();
         let landings = Rc::clone(&self.landings);
         self.landings.then(answer, move |answer| match answer {
             Some(Ok(value)) => {
@@ -2001,7 +2010,13 @@ impl crate::Shared {
                 match serde_json::from_value::<tilo_person_services::person_telling::ToldList>(
                     value,
                 ) {
-                    Ok(list) => notifications.borrow().take_told(list, &reading_in),
+                    Ok(list) => {
+                        let front = Self::held_front_workspace(&handle, view.as_deref())
+                            .map(|id| id.to_string());
+                        notifications
+                            .borrow()
+                            .take_told(list, &reading_in, front.as_deref());
+                    }
                     Err(error) => {
                         tracing::warn!(%error, "what the person was told does not read");
                     }

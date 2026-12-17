@@ -322,14 +322,22 @@ impl Shared {
     /// The workspace in front, when it is one a device holds: the person's own before its copy
     /// arrived here is no workspace to act in yet. `None` then, and when no workspace is in front.
     pub(crate) fn workspace_in_front(&self) -> Option<tilo_desktop_model::WorkspaceId> {
-        let active = self.handle.read(|tree| {
+        Self::held_front_workspace(&self.handle, self.view.as_deref())
+    }
+
+    /// Also used when a long poll returns, since the person may have switched workspaces.
+    pub(crate) fn held_front_workspace(
+        handle: &tilo_session_core::desktop::state::DesktopHandle,
+        view: Option<&crate::workspace_view::WorkspaceView>,
+    ) -> Option<tilo_desktop_model::WorkspaceId> {
+        let active = handle.read(|tree| {
             tree.active_workspace()
                 .map(tilo_desktop_model::Workspace::id)
         })?;
         if active.is_nil() {
             return None;
         }
-        let held = self.view.as_ref().is_none_or(|view| view.holds(active));
+        let held = view.is_none_or(|view| view.holds(active));
         held.then_some(active)
     }
 

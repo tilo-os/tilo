@@ -78,6 +78,7 @@ impl Telling {
         desktop: &tilo_notifications_service::centre::DesktopNotifications,
         quiet: bool,
         workspace: &str,
+        front: Option<&str>,
         keep: Option<u32>,
     ) {
         if !workspace.is_empty() {
@@ -85,10 +86,14 @@ impl Telling {
         }
         let changes = self.reading.borrow_mut().take(list);
         for (told, _) in changes.stood {
-            // A mention is the record's own news in this session, told once ([`crate::mentions`]).
-            if told.kind != Kind::Mention {
-                self.show(&told, desktop, quiet);
-            }
+            // The shell already draws a waiting invocation in the current workspace.
+            // Keep its notice in the centre without a second banner over the answer.
+            let in_shell = told.kind == Kind::Question
+                && told.about.as_ref().is_some_and(|about| {
+                    about.app == tilo_actions::remote::WORKSPACE_INVOCATIONS_PROVIDER
+                        && front == Some(about.workspace.as_str())
+                });
+            self.show(&told, desktop, quiet || in_shell);
         }
         for id in changes.went {
             // The notice the person is reading whole stays while they read it, even though the

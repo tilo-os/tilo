@@ -2220,7 +2220,7 @@ fn told_waits(
 
 /// Take `list` as what the person's log answered, read in the workspace the scenarios use.
 fn takes(rig: &Rig, list: tilo_person_services::person_telling::ToldList) {
-    rig.bridge.borrow().take_told(list, "ws-1");
+    rig.bridge.borrow().take_told(list, "ws-1", Some("ws-1"));
 }
 
 // What the person's assistant told them arrives in the one centre the shell shows, and what they
@@ -2229,6 +2229,22 @@ fn takes(rig: &Rig, list: tilo_person_services::person_telling::ToldList) {
 // banner where the host keeps them.
 tilo_test_env::scenario! {
     fn what_the_person_was_told_stands_in_the_centre;
+
+    phase only_the_question_already_in_the_shell_skips_its_banner;
+    {
+        use tilo_person_services::person_telling::{Kind, ToldList};
+        let rig = rig();
+        let mut here = told_waits("asked:ws-1/a", Kind::Question);
+        here.about.as_mut().unwrap().app = tilo_actions::remote::WORKSPACE_INVOCATIONS_PROVIDER.into();
+        let mut elsewhere = here.clone();
+        elsewhere.id = "asked:ws-2/b".into();
+        elsewhere.about.as_mut().unwrap().workspace = "ws-2".into();
+        elsewhere.title = "In another workspace".into();
+        takes(&rig, ToldList { told: vec![here, elsewhere], newest: 2 });
+        assert_eq!(rig.bridge.borrow().centre().notices.len(), 2);
+        assert_eq!(rig.feed().banners.len(), 1);
+        assert_eq!(rig.banner().title, "In another workspace");
+    }
 
     phase a_waiting_thing_stands_under_whoever_told_it;
     {
