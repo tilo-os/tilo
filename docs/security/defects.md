@@ -1143,6 +1143,22 @@ group, and every device of its members holds the keys of every record in it
 modified client the workspace is the confidentiality boundary. This is the design: content that
 must stay hidden from a member belongs in another workspace or in a person's personal resources.
 
+**Files of the workspace's folder withhold keys.** When the policy changes who reads a file after
+it is made, a device of someone who may grant moves the file, keeping its id, into a chunk of the
+tree sealed to its new readers (`collab_types::tree_placement`): the tree's own record places it
+there, the chunk it left deletes its entry, and every later change is sealed under that reader
+set's key group, whose keys a person it leaves out never holds. Receivers refuse a placement by
+someone who may not grant, a placement into a chunk whose readers are not the file's, and any
+later write of the file into the chunk it left, which is what a build that does not know the move
+writes. Held by `tilo-peer-state` `admission_tests::file_denies::placements` and `tilo-fs`
+`namespace::placing_tests`. What this does not do:
+
+- A member left out keeps whatever they had already seen of the file: its name, its content up to
+  the move, and the history the chunk it left held.
+- The tree's own record, which every member reads, holds the placements, so a member left out
+  can tell that some node id moved, and when, though not its name, content or folder.
+- Until a device of someone who may grant moves the file, it stays where it was.
+
 ## P2-7 — `sudo` and polkit ship in the image although the design brokers every privileged operation
 
 [architecture.md](architecture.md) §4.6 says "No `sudo`, no `pkexec`, no general-purpose
