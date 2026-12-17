@@ -15,6 +15,7 @@ import io
 import json
 from pathlib import Path
 import sys
+import subprocess
 import tempfile
 import unittest
 from unittest import mock
@@ -79,6 +80,45 @@ ARM_ONLY_MOVED = line("arm-only-1_5_0", 'package = "arm-only", version = "^1.5.0
 SERDE_HERE = line("serde-1_0_219", 'package = "serde", version = "^1.0.219", ', [])
 
 
+class HostTests(unittest.TestCase):
+    def invoke(self, system, arch, mode):
+        with mock.patch.object(unify.platform, "system", return_value=system), \
+                mock.patch.object(unify, "ARCH", arch), \
+                mock.patch.object(sys, "argv", ["workspace_unify.py", mode]):
+            return unify.main()
+
+    def test_darwin_checks_both_linux_graphs_without_local_resolution(self):
+        for arch in ("arm64", "x86_64"):
+            with self.subTest(arch=arch), mock.patch.object(unify.subprocess, "run") as run:
+                self.assertEqual(self.invoke("Darwin", arch, "--check"), 0)
+                run.assert_called_once_with(
+                    ["t", "test", "workspace-unify-x86_64", "workspace-unify-aarch64"],
+                    cwd=unify.ROOT, check=True)
+
+    def test_darwin_writes_in_sequence_and_requires_final_agreement(self):
+        for failure in (FileNotFoundError(), subprocess.CalledProcessError(1, "t")):
+            with mock.patch.object(unify.subprocess, "run", side_effect=[None, None, failure]) as run, \
+                    contextlib.redirect_stderr(io.StringIO()):
+                self.assertNotEqual(self.invoke("Darwin", "arm64", "--write"), 0)
+                self.assertEqual([call.args[0] for call in run.call_args_list], [
+                    ["t", "fix", "workspace-unify-x86_64"],
+                    ["t", "fix", "workspace-unify-aarch64"],
+                    ["t", "test", "workspace-unify-x86_64", "workspace-unify-aarch64"],
+                ])
+
+    def test_linux_uses_local_tables_and_unknown_hosts_fail_closed(self):
+        with mock.patch.object(unify, "stale", return_value=[("other", "stale")]) as stale, \
+                mock.patch.object(unify.subprocess, "run") as run, contextlib.redirect_stderr(io.StringIO()):
+            for arch in ("x86_64", "aarch64"):
+                self.assertEqual(self.invoke("Linux", arch, "--check"), 1)
+            self.assertEqual(stale.call_count, 2)
+            for system, arch in (("Linux", "riscv64"), ("Darwin", "unknown"), ("Other", "x86_64")):
+                with self.assertRaises(SystemExit) as error:
+                    self.invoke(system, arch, "--write")
+                self.assertEqual(error.exception.code, 2)
+            run.assert_not_called()
+
+
 class WorkspaceUnifyTests(unittest.TestCase):
     def setUp(self) -> None:
         self.temp = tempfile.TemporaryDirectory()
@@ -89,6 +129,7 @@ class WorkspaceUnifyTests(unittest.TestCase):
             mock.patch.object(unify, "ROOT", self.root),
             mock.patch.object(unify, "DIR", self.manifest.parent),
             mock.patch.object(unify, "ARCH", "x86_64"),
+            mock.patch.object(unify.platform, "system", return_value="Linux"),
             # No family builds for wasm32 unless a test says so: planning one runs cargo.
             mock.patch.object(unify, "page_packages", return_value=set()),
         ):

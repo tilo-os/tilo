@@ -19,6 +19,8 @@ feature nothing enables, so it adds no unit: it only takes part in resolving fea
 that declares it and builds for wasm32 (the page's lints) is planned apart, for that target, into
 `cfg(target_arch = "wasm32")` tables that only such a build reads.
 
+On macOS, t resolves both tables on their Linux workers and checks them together.
+
   workspace_unify.py --write   regenerate this architecture's tables
   workspace_unify.py --check   fail if they are not what --write would write, or if another
                                architecture's table names a version Cargo.lock no longer resolves
@@ -473,12 +475,33 @@ def members(root: Path, text: str) -> set[str]:
     return {p["name"] for p in meta["packages"] if p["id"] in set(meta["workspace_members"])}
 
 
+def remote_tables(write: bool) -> int:
+    """Cargo plans these graphs for its native Linux host, including build scripts."""
+    checks = [f"workspace-unify-{arch}" for arch in TARGETS]
+    # Both generators update the same manifest. Give each the previous result,
+    # then require both workers to agree on the file that would be committed.
+    try:
+        if write:
+            for check in checks:
+                subprocess.run(["t", "fix", check], cwd=ROOT, check=True)
+        subprocess.run(["t", "test", *checks], cwd=ROOT, check=True)
+    except (OSError, subprocess.CalledProcessError) as error:
+        print(f"workspace-unify: Linux table verification failed: {error}", file=sys.stderr)
+        return 1
+    return 0
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     mode = ap.add_mutually_exclusive_group(required=True)
     mode.add_argument("--write", action="store_true")
     mode.add_argument("--check", action="store_true")
     args = ap.parse_args()
+    system = platform.system()
+    if system == "Darwin" and ARCH in {"arm64", "x86_64"}:
+        return remote_tables(args.write)
+    if system != "Linux" or ARCH not in TARGETS:
+        ap.error(f"unsupported workspace-unify host {system}/{ARCH}")
     have = (DIR / "Cargo.toml").read_text() if (DIR / "Cargo.toml").exists() else ""
     # A table for an architecture this machine does not resolve that names a version the lock no
     # longer has: --write here leaves its lines as they are, since only that machine resolves their
