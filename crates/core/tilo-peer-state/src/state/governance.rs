@@ -520,17 +520,19 @@ impl PeerGovernance<'_> {
 
     /// Whether the person of root key `person` reads the set `named` at
     /// `now`: one of its people, or a member the workspace has not removed
-    /// whose role includes the set's ([`collab_types::NamedReaders::includes`]).
+    /// whose role includes the set's; of a set of everyone but some people,
+    /// every member it has not removed and the set does not keep out
+    /// ([`collab_types::NamedReaders::includes`]).
     pub fn reads_named(
         self,
         named: &collab_types::NamedReaders,
         person: &[u8; 32],
         now: SystemTime,
     ) -> bool {
-        if named.people.contains(person) {
+        if !named.every && named.people.contains(person) {
             return true;
         }
-        named.role.is_some()
+        (named.every || named.role.is_some())
             && self.listed_members(now).is_ok_and(|members| {
                 members.get(person).is_some_and(|member| {
                     !member.removed && named.includes(person, Some(member.role))

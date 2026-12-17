@@ -146,3 +146,48 @@ fn a_role_reader_holds_the_keys_and_reads_without_being_named() {
         "an editor it does not list reads none of it"
     );
 }
+
+/// A set of everyone but one person is read by every other member and never by the person it
+/// keeps out: their devices hold none of its keys and are sent none of its records, and the
+/// members it does not name hold them without being listed.
+#[test]
+fn everyone_but_one_person_keeps_that_person_out() {
+    let now = SystemTime::UNIX_EPOCH
+        .checked_add(Duration::from_secs(2000))
+        .unwrap();
+    let (peer, people) = crowded_workspace(WORKSPACE, 3, 0, now);
+    let owner = person_device(3).1;
+    let kept_out = &people[1];
+    let readers = collab_types::NamedReaders {
+        role: None,
+        people: std::collections::BTreeSet::from([kept_out.user_public_key]),
+        every: true,
+    };
+    assert!(
+        !peer
+            .governance()
+            .reads_named(&readers, &kept_out.user_public_key, now),
+        "the person the set keeps out reads it"
+    );
+    for reader in [&owner, &people[0], &people[2]] {
+        assert!(
+            peer.governance()
+                .reads_named(&readers, &reader.user_public_key, now),
+            "a member the set does not keep out reads none of it"
+        );
+    }
+    let stranger = person_device(200).1;
+    assert!(
+        !peer
+            .governance()
+            .reads_named(&readers, &stranger.user_public_key, now),
+        "someone who is no member reads it"
+    );
+    let holders = peer.governance().reader_key_holders(&readers, now).unwrap();
+    assert!(
+        !holders.contains(&kept_out.device_public_key),
+        "the person the set keeps out holds its keys"
+    );
+    assert!(holders.contains(&people[0].device_public_key));
+    assert!(holders.contains(&owner.device_public_key));
+}

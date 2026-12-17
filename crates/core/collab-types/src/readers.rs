@@ -79,18 +79,19 @@ pub struct NamedReaders {
 
 impl NamedReaders {
     /// Whether the person of root key `person`, whose role in the workspace is `role` (none
-    /// for one who is no member), reads the set: they are one of its people, every member is
-    /// when it keeps no one out but `people`, or a member whose role includes the set's.
+    /// for one who is no member), reads the set: every member it does not keep out when it is
+    /// everyone but `people`, otherwise one of its people or a member whose role includes the
+    /// set's.
     #[must_use]
     pub fn includes(&self, person: &[u8; 32], role: Option<Role>) -> bool {
-        let kept_out = self.every && self.people.contains(person);
-        !kept_out
-            && (self.every
-                || self.people.contains(person)
-                || self
-                    .role
-                    .zip(role)
-                    .is_some_and(|(wanted, held)| held.includes(wanted)))
+        if self.every {
+            return role.is_some() && !self.people.contains(person);
+        }
+        self.people.contains(person)
+            || self
+                .role
+                .zip(role)
+                .is_some_and(|(wanted, held)| held.includes(wanted))
     }
 }
 
@@ -365,8 +366,12 @@ mod tests {
         assert!(!named.includes(&bob, Some(Role::Editor)), "kept out");
         assert!(named.includes(&ada, Some(Role::Editor)), "no one else");
         assert!(
-            named.includes(&ada, None),
+            named.includes(&[0xcc; 32], Some(Role::Viewer)),
             "a member joining later reads it"
+        );
+        assert!(
+            !named.includes(&ada, None),
+            "someone who is no member reads none of it"
         );
 
         let workspace = WorkspaceId::new();
