@@ -29,17 +29,21 @@ one place that says which combinations are qualified for public release.
 Choose Imager for the computer preparing the drive. Choose the system image
 for the computer that will boot it. These can be different computers.
 
-- **Snapdragon X Elite**. Windows on Arm runs the ARM64 version of Imager.
-  Look for an image that names your exact laptop model before preparing any
-  partitions. The Yoga Slim 7x (83ED) has a development profile. It cannot
-  stand in for another Snapdragon laptop.
-- **Apple silicon (M1 through M4)**. Use the ARM64 guest in a virtual machine
-  to try Tilo. The macOS download runs Imager. It does not enable native
-  installation on your Mac.
-- **Single-board computers**. Check the model and board revision printed on
-  the board. Raspberry Pi 4 Model B, Raspberry Pi 5 and Orange Pi 3B v2.1
-  have development profiles. Wait for an image and boot instructions for
-  your exact board before writing a card.
+- **Snapdragon X Elite**. In Windows, open **System Information** and check
+  **System Model**. Development images exist for the Yoga Slim 7x (83ED),
+  ThinkPad T14s Gen 6 (21N1) and Dell XPS 13 (9345). The T14s has separate
+  LCD and OLED images. If you’re unsure which display you have, stop before
+  writing a disk. Windows on Arm runs the ARM64 version of Imager.
+- **Apple silicon (M1 through M4)**. To try Tilo without changing your Mac’s
+  partitions, run the [ARM64 installer in a virtual machine](../tools/tilo-vm/guide/scenarios.md).
+  This developer path requires an ARM64 installer disk. The macOS download
+  runs Imager to prepare media for another computer. It does not install
+  Tilo natively on your Mac.
+- **Single-board computers**. Check the model and revision printed on the
+  board. Development profiles cover Raspberry Pi 4 Model B, Pi 400,
+  Compute Module 4 Lite on the IO Board, Pi 5 and Orange Pi 3B v2.1.
+  Pi 5 has a separate image for BCM2712 D0. Follow the
+  [board identification guide](../os/hardware/README.md) before choosing a card.
 
 A [hardware profile](../os/hardware/README.md) describes build inputs. Only
 a published release for that model establishes availability. If the model is
