@@ -360,10 +360,15 @@ pub(super) async fn run_mount(
         // A mount point that cannot be read names root: the mount then answers nobody.
         None => Some(mount_point_owner(&mount_point).unwrap_or((0, 0))),
     };
-    let fs = fs.with_owner(owner).with_hosted_apps(
-        account_named(APPS_ACCOUNT, std::path::Path::new("/etc/passwd")),
-        &apps_policy,
-    );
+    let apps = account_named(APPS_ACCOUNT);
+    if apps.is_none() {
+        eprintln!(
+            "{}: the device has no {APPS_ACCOUNT} account, so no app it hosts reaches the \
+             folder; apps the person's session runs still do.",
+            mount_point.display()
+        );
+    }
+    let fs = fs.with_owner(owner).with_hosted_apps(apps, &apps_policy);
     // Only the account the files are presented as owned by asks anything of the mount.
     if fs.account().is_none() {
         eprintln!(
@@ -491,16 +496,35 @@ pub(super) enum MountOutcome {
 /// The account the device's app host runs apps as (`tilo-app-host@.service`).
 const APPS_ACCOUNT: &str = "tilo-app";
 
-/// The account `name` and its group, as the account database `passwd` lists them: `None` where
-/// it lists no such account, as on a machine whose apps all run in a person's session.
-fn account_named(name: &str, passwd: &std::path::Path) -> Option<(u32, u32)> {
-    let listed = std::fs::read_to_string(passwd).ok()?;
-    listed.lines().find_map(|line| {
-        let mut fields = line.split(':');
-        (fields.next()? == name).then_some(())?;
-        let _password = fields.next()?;
-        Some((fields.next()?.parse().ok()?, fields.next()?.parse().ok()?))
-    })
+/// The account `name` and its group, as the system's account database answers them (a
+/// directory service as well as `/etc/passwd`): `None` where it knows no such account, as on a
+/// machine whose apps all run in a person's session.
+fn account_named(name: &str) -> Option<(u32, u32)> {
+    let name = std::ffi::CString::new(name).ok()?;
+    let mut room = 1024_usize;
+    loop {
+        let mut buffer: Vec<libc::c_char> = vec![0; room];
+        // SAFETY: a passwd of plain integers and pointers, which the call fills.
+        let mut entry: libc::passwd = unsafe { std::mem::zeroed() };
+        let mut found: *mut libc::passwd = std::ptr::null_mut();
+        // SAFETY: `name` is a C string, and `entry`, `buffer` (of `room` bytes) and `found` live
+        // through the call; the entry's strings point into `buffer`, which only the uid and gid
+        // read here outlive.
+        let status = unsafe {
+            libc::getpwnam_r(
+                name.as_ptr(),
+                &raw mut entry,
+                buffer.as_mut_ptr(),
+                room,
+                &raw mut found,
+            )
+        };
+        match status {
+            0 if !found.is_null() => return Some((entry.pw_uid, entry.pw_gid)),
+            libc::ERANGE if room < 1 << 20 => room = room.saturating_mul(4),
+            _ => return None,
+        }
+    }
 }
 
 #[cfg(test)]
@@ -509,23 +533,12 @@ fn account_named(name: &str, passwd: &std::path::Path) -> Option<(u32, u32)> {
     reason = "test fixtures: a failed step is the assertion"
 )]
 mod tests {
-    /// The apps' account is read from the account database as it lists it, and a database
-    /// listing none names none.
+    /// The apps' account is read from the system's account database, and an account it knows
+    /// nothing of names none.
     #[test]
     fn the_apps_account_is_the_one_the_account_database_lists() {
-        let dir = tempfile::tempdir().unwrap();
-        let passwd = dir.path().join("passwd");
-        std::fs::write(
-            &passwd,
-            "root:x:0:0:root:/root:/bin/bash\n\
-             tilo-app:x:978:975:Tilo apps run by the device:/var/lib/tilo-app:/usr/sbin/nologin\n",
-        )
-        .unwrap();
-        assert_eq!(super::account_named("tilo-app", &passwd), Some((978, 975)));
-        assert_eq!(super::account_named("tilo", &passwd), None);
-        assert_eq!(
-            super::account_named("tilo-app", &dir.path().join("none")),
-            None
-        );
+        assert_eq!(super::account_named("root"), Some((0, 0)));
+        assert_eq!(super::account_named("no-such-account-on-any-machine"), None);
+        assert_eq!(super::account_named("nul\0in-the-name"), None);
     }
 }
