@@ -4,9 +4,9 @@
 //! writer reads its process's table, which may wait on the very mount: a process faulting in a
 //! page it maps from the folder holds its memory map while another of its threads writes. That
 //! read takes as long as it takes, and only its own request waits for it; the kernel's threads
-//! go on serving every other request, the fault included. While the workspace grants an app
-//! anything, a lookup, a listing's open and a file's open name the process asking as well
-//! ([`Reader::Named`]), and are answered there too.
+//! go on serving every other request, the fault included. A lookup, a listing's open and a
+//! file's open of an app the device hosts name the process asking as well ([`Reader::Named`]),
+//! and are answered there too; the person's own are answered here.
 
 use super::*;
 use std::collections::VecDeque;
@@ -155,7 +155,7 @@ impl Filesystem for Served {
     fn lookup(&self, req: &Request, parent: INodeNo, name: &OsStr, reply: ReplyEntry) {
         let req = Asker::from(req);
         let reader = self.fs.reader_for(req.uid());
-        if reader == Reader::Person {
+        if reader != Reader::Named {
             self.fs.lookup_as(req, reader, parent, name, reply);
             return;
         }
@@ -195,7 +195,7 @@ impl Filesystem for Served {
     fn opendir(&self, req: &Request, ino: INodeNo, _flags: OpenFlags, reply: ReplyOpen) {
         let req = Asker::from(req);
         let reader = self.fs.reader_for(req.uid());
-        if reader == Reader::Person {
+        if reader != Reader::Named {
             self.fs.opendir_as(req, reader, ino, reply);
             return;
         }
@@ -231,7 +231,7 @@ impl Filesystem for Served {
         // waiting for anyone's process.
         let req = Asker::from(req);
         let reader = self.fs.reader_for(req.uid());
-        if reader == Reader::Person && matches!(flags.acc_mode(), OpenAccMode::O_RDONLY) {
+        if reader != Reader::Named && matches!(flags.acc_mode(), OpenAccMode::O_RDONLY) {
             self.fs.open_as(req, reader, ino, flags, reply);
             return;
         }

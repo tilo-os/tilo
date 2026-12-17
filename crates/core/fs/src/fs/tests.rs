@@ -3543,4 +3543,30 @@ mod one_account {
             );
         }
     }
+
+    /// The person's own reads by name are answered on the threads that read the kernel's
+    /// requests, never waiting for any process's table: with no grant of an app reaching the
+    /// workspace's files (one of another app's records does not), and with one, when only the
+    /// asking process's scope is read to know whether it is an app.
+    #[tokio::test]
+    async fn the_persons_reads_wait_for_no_process() {
+        let procs = processes(&[(4710, PERSON_ACCOUNT)]);
+        let elsewhere = tilo_action_policy::Grant::new(
+            "notes-for-the-app",
+            tilo_action_policy::Grantee::app("so.example.writer"),
+            tilo_action_policy::TreePath::workspace("w").app("so.example.notes"),
+            tilo_action_types::KindSet::ALL,
+            tilo_action_policy::Answer::Deny,
+            tilo_action_policy::Grantee::person(hex::encode(PERSON)),
+        );
+        let (_, fs, told) = files_service(&procs, vec![elsewhere.clone()]);
+        assert_eq!(
+            fs.reader_for(PERSON_ACCOUNT),
+            Reader::Person,
+            "a grant of another app's records named the person's readers"
+        );
+        tell(&told, vec![elsewhere, refusing("so.example.reader")]);
+        assert_eq!(fs.reader_for(PERSON_ACCOUNT), Reader::Scoped);
+        assert_eq!(fs.reader_for(APPS_ACCOUNT), Reader::Named);
+    }
 }

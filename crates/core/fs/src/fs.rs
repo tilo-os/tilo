@@ -616,9 +616,13 @@ pub(crate) enum Reader {
     /// With the person's own access: nothing the workspace grants names an app, so no app reads
     /// less than its person does, and nobody's process is read.
     Person,
-    /// By the app the asking process is, when it is one ([`crate::writer::Writer::App`]). Naming
-    /// it reads the process's table, so the mount answers the request off the threads that read
-    /// the kernel's ([`QuickFS::serve`]).
+    /// By the app the asking process's scope names, read where the request is read: an app the
+    /// person's session launched, while the workspace grants an app something of its files.
+    Scoped,
+    /// By the app the asking process is, when it is one ([`crate::writer::Writer::App`]): a
+    /// process of the apps' account the device hosts. Naming it reads the process's table, so
+    /// the mount answers the request off the threads that read the kernel's
+    /// ([`QuickFS::serve`]).
     Named,
 }
 
@@ -2434,11 +2438,13 @@ impl QuickFS {
         self.admit_writer_within(caller, (None, Some(parent)), verb, &[(Some(parent), verb)])
     }
 
-    /// How this mount decides the reads by name it is asked now ([`Reader`]): by the app asking
-    /// only while the workspace grants an app anything, and with writers named at all.
+    /// How this mount decides the reads by name the person's account asks now ([`Reader`]): by
+    /// the app asking only while the workspace grants an app something of its files, and with
+    /// writers named at all. Its process's scope alone says which app it is, read where the
+    /// request is read, never its process table.
     pub(crate) fn reader(&self) -> Reader {
         match (&self.writers, &self.admission) {
-            (Some(_), Some(admission)) if admission.names_apps() => Reader::Named,
+            (Some(_), Some(admission)) if admission.names_apps() => Reader::Scoped,
             _ => Reader::Person,
         }
     }
@@ -2489,6 +2495,20 @@ impl QuickFS {
     ) -> Result<Option<(&crate::admission::FileAdmission, tilo_actions::Acting)>, i32> {
         // A process of the apps' account reads only as the app its launch is named.
         let hosted = self.apps_uid() == Some(caller.uid());
+        if let (Reader::Scoped, false, Some(writers), Some(admission)) =
+            (reader, hosted, &self.writers, &self.admission)
+        {
+            // The person's own process: an app only when its launch's scope names one. A thread
+            // id given out again names a process of the person's account still, which reads
+            // with no more than the person's access.
+            let Some(id) = writers.app_of(caller.pid()) else {
+                return Ok(None);
+            };
+            let invoker = crate::writer::Writer::App { id }
+                .invoker(admission.person().as_deref())
+                .ok_or(libc::EACCES)?;
+            return Ok(Some((admission, invoker.acting)));
+        }
         let (Reader::Named, Some(writers)) = (reader, &self.writers) else {
             return if hosted { Err(libc::EACCES) } else { Ok(None) };
         };

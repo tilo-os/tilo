@@ -1265,11 +1265,11 @@ impl QuickFS {
         note_request("getattr");
         // An app the device hosts is told of what its grant lets it read, and of nothing for a
         // process of its account no launch names.
-        let hosted = self.apps_uid() == Some(caller.uid());
         match self.layout.node(ino) {
             Node::Tree(ino) => {
-                if hosted {
-                    self.reads(caller, Reader::Named, ino)?;
+                let reader = self.reader_for(caller.uid());
+                if reader != Reader::Person {
+                    self.reads(caller, reader, ino)?;
                 }
                 self.attr_for_request(ino, fh)
                     .map(|attr| self.presented_to(caller, attr))

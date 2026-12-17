@@ -248,9 +248,10 @@ impl FileAdmission {
         })
     }
 
-    /// Whether the workspace's policy names any app in a grant: only then can an app read less
-    /// than the person it runs for, and only then is a reading process's app worth naming
-    /// ([`Self::app_reads`]). Asked on every lookup, so the answer is kept for the policy held.
+    /// Whether the workspace's policy names any app in a grant of something of its files: only
+    /// then can an app read less of them than the person it runs for, and only then is a reading
+    /// process's app worth naming ([`Self::app_reads`]). Asked on every lookup, so the answer is
+    /// kept for the policy held.
     #[must_use]
     pub fn names_apps(&self) -> bool {
         let Some((policy, _)) = self.policy_now() else {
@@ -262,10 +263,12 @@ impl FileAdmission {
         {
             return *names;
         }
-        let names = policy
-            .grants
-            .iter()
-            .any(|grant| matches!(grant.grantee, tilo_action_policy::Grantee::App(_)));
+        let files = tilo_action_policy::TreePath::workspace(policy.workspace.clone())
+            .joined(&fs_protocol::file_action::tree_node());
+        let names = policy.grants.iter().any(|grant| {
+            matches!(grant.grantee, tilo_action_policy::Grantee::App(_))
+                && grant.node.overlaps(&files)
+        });
         *known = Some((policy, names));
         names
     }

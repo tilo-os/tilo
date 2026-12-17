@@ -182,6 +182,17 @@ impl WriterResolver {
         writer
     }
 
+    /// The Tilo app the thread or process `pid` was launched as, by its scope alone: `None` for
+    /// any other process, or one that is gone. Reads only its cgroup, which waits on nothing the
+    /// process holds, so it is read on the threads that serve the kernel.
+    #[must_use]
+    pub fn app_of(&self, pid: u32) -> Option<String> {
+        match scope_of(&self.read_proc(pid, "cgroup")?)? {
+            Scope::Tilo(id) => Some(id),
+            Scope::Desktop(_) => None,
+        }
+    }
+
     fn find(&self, pid: u32, stat: &Stat) -> Writer {
         let cgroup = self.read_proc(pid, "cgroup").unwrap_or_default();
         let scope = scope_of(&cgroup);
