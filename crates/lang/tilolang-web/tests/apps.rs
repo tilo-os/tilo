@@ -754,6 +754,30 @@ fn desktop_and_calculator_keep_their_specialized_controls_on_the_page() {
 }
 
 #[test]
+fn taskbar_highlights_only_the_front_app() {
+    let files = files_json(&app_files());
+    let desktop = open(
+        &files,
+        "apps/tl/shell",
+        r#"{"scenario":"the windows preset","width":1280,"height":800}"#,
+    );
+    assert_eq!(desktop["ok"], true, "{}", desktop["message"]);
+    let body = desktop["body"].as_str().expect("shell page");
+    let mut active = body
+        .split("<div class=\"w-magnify tiled")
+        .skip(1)
+        .filter(|tile| {
+            tile.split_once('>')
+                .is_some_and(|(tag, _)| tag.contains("data-active"))
+        });
+    let notes = active.next().expect("a highlighted taskbar tile");
+    assert!(notes.split_once('>').unwrap().0.contains("data-fixed"));
+    assert!(notes.split_once("</button>").unwrap().0.contains("Notes"));
+    assert!(active.next().is_none());
+    assert!(tilolang_web::app_close(handle(&desktop)));
+}
+
+#[test]
 fn minimize_lands_on_its_restore_tile_and_releases_the_frame() {
     for (width, height) in [(1280, 800), (390, 844)] {
         minimize_and_restore(width, height);

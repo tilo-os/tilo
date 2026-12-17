@@ -780,6 +780,13 @@ fn a_crowded_taskbar_follows_the_front_place_and_reveals_restore() {
         (320, 568),
         tilo_ui_base::Theme::dark().with_reduce_motion(false),
     );
+    // The mouse-sized shortcuts fit at this width. A finger needs the
+    // wider pitch, putting the last shortcut beyond the clock menu.
+    shell
+        .harness
+        .set_interaction_environment(tilo_ui_base::interaction::InteractionEnvironment::TOUCH);
+    shell.harness.relayout();
+    settle(&mut shell);
     let visible = |shell: &StagedWindow, name: &str| {
         let nodes = shell.accessible();
         let control = |label: &str| {
@@ -816,11 +823,24 @@ fn a_crowded_taskbar_follows_the_front_place_and_reveals_restore() {
         .harness
         .render_png(&out.join("taskbar-active-dark.png"));
     assert!(visible(&shell, "Tasks"), "{:?}", shell.said());
-    shell.press("Minimize");
-    shell.exchange();
+    let tap = |shell: &mut StagedWindow, label: &str| {
+        let r = shell
+            .accessible()
+            .into_iter()
+            .find_map(|node| {
+                (node.name.as_deref() == Some(label))
+                    .then_some(node.bounds)
+                    .flatten()
+            })
+            .unwrap_or_else(|| panic!("missing {label}"));
+        shell
+            .harness
+            .tap_at(f64::midpoint(r.x0, r.x1), f64::midpoint(r.y0, r.y1));
+        shell.exchange();
+    };
+    tap(&mut shell, "Minimize");
     assert!(visible(&shell, "Restore Tasks"), "{:?}", shell.said());
-    shell.press("Restore Tasks");
-    shell.exchange();
+    tap(&mut shell, "Restore Tasks");
     assert!(visible(&shell, "Tasks"));
 }
 

@@ -243,7 +243,13 @@ view dock_run(s: Shell, compact_width: Float, span: Float) {
                 fill: if centered { 0 } else { 1 },
                 height: extent,
             ) {
-                row(gap: .sibling, align: .center, height: extent) {
+                row(
+                    gap: if compact_width > 0.0 {
+                        .none
+                    } else if s.dock_look == .tiles { .tight } else { .sibling },
+                    align: .center,
+                    height: extent,
+                ) {
                     if compact_width > 0.0 and not held.is_empty() {
                         minimized_windows(held, shown)
                     }
@@ -516,6 +522,7 @@ view dock_tile(
             }
         }
         ui.Magnify(
+            active: focused and look == .tiles and s.dock_fit == .full and extra == .none,
             keep: if focused { front },
             scale: scale,
             tile: if look == .tiles {
