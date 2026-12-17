@@ -236,6 +236,44 @@ html, body {
   }
 }
 
+/* Keep queued files in one row. Leave the next file peeking into view
+   and keep the remove control outside the ellipsized name. */
+.w-docked-foot .w-scroll.strip.across:has(.w-chip-rm) {
+  flex: none;
+  container-type: inline-size;
+  max-width: 100%;
+  overscroll-behavior-inline: contain;
+  scrollbar-width: none;
+  @media (forced-colors: active) { scrollbar-width: auto; }
+  & > .w-row { width: max-content; padding: 3px; }
+  & .w-chip {
+    flex: none; max-width: min(260px, 80cqi); height: 32px;
+    padding-inline: 10px 1px; gap: 6px;
+    cursor: default;
+    & > span:not(.w-chip-rm) {
+      min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
+    }
+    &:has(.w-chip-rm:focus-visible) { outline: 2px solid var(--tilo-focus); }
+    @media (prefers-reduced-motion: no-preference) {
+      transition: opacity var(--tilo-fade, 120ms) ease, translate var(--tilo-move, 160ms) var(--tilo-settle, ease-out);
+      @starting-style { opacity: 0; translate: 0 4px; }
+    }
+  }
+  & .w-chip-rm {
+    flex: none; margin: 0; width: 28px; height: 28px;
+    &:focus-visible { outline-offset: -2px; }
+  }
+  @media (pointer: coarse) {
+    & .w-chip { height: 46px; }
+    & .w-chip-rm { width: 44px; height: 44px; }
+  }
+}
+@container draft-pane (height < 460px) {
+  .w-docked-foot:has(.w-scroll.strip.across .w-chip-rm) textarea.w-rich-input.w-input {
+    max-height: clamp(44px, 100cqh - 274px, 32cqh);
+  }
+}
+
 /* Let tool labels share the remaining line. Keep popovers outside the
    clipping span so an open picker can still extend beyond its trigger. */
 .w-docked-foot .w-row:has(> textarea.w-rich-input) + .w-row {
@@ -3554,6 +3592,7 @@ button.w-quote-lines:hover .w-quote-body { color: inherit; }
 @keyframes strip-end { from { --strip-end-fade: 24px; } to { --strip-end-fade: 0px; } }
 @supports (animation-timeline: scroll(self inline)) {
   .w-nav-head.shares-document > .w-toolbar,
+  .w-docked-foot .w-scroll.strip.across:has(.w-chip-rm),
   .w-chrome-body .w-scroll.strip:has(.w-magnify):not([data-wave-room]) {
     --run-direction: to bottom;
     mask-image: linear-gradient(var(--run-direction), transparent, black var(--strip-start-fade),

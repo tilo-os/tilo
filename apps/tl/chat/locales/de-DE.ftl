@@ -1681,3 +1681,6 @@ d-ipuzqapx = Schritt-Karte
     .w-open-item = Element öffnen
     .w-undo = Rückgängig
     .w-failed = Fehlgeschlagen
+
+d-5nkyhwvj = Entwurfsdateien
+    .w-attachments = Anhänge

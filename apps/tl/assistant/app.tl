@@ -2162,15 +2162,7 @@ view composer_bar(
             std.reply_banner(r, cancel: set(replying, .none))
         }
         if let d = draft {
-            if not d.files.is_empty() {
-                row(gap: .tight, wrap: true) {
-                    for f in d.files {
-                        ui.Chip(f.name, icon: .paperclip) {
-                            on remove: chat.detach(d, f)
-                        }
-                    }
-                }
-            }
+            chat.draft_files(d)
         }
         stack(gap: .tight) {
             std.composer(

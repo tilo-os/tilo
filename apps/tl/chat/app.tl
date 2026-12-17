@@ -4005,6 +4005,26 @@ view thread_message(
     }
 }
 
+/// Keep the conversation visible even when a draft carries many files.
+view draft_files(draft: Draft) {
+    if not draft.files.is_empty() {
+        ui.Scroll(across: true, strip: true, label: "Attachments") {
+            row(gap: .tight, align: .center, padding: .tight) {
+                for f in draft.files {
+                    // Leave the file extension visible beside its remove button.
+                    let n = f.name.len()
+                    let name = if n > 23 {
+                        "{f.name.slice(0, 13)}…{f.name.slice(n - 9, n)}"
+                    } else { f.name }
+                    ui.Chip(name, icon: .paperclip, description: f.name) {
+                        on remove: detach(draft, f)
+                    }
+                }
+            }
+        }
+    }
+}
+
 /// The foot of a conversation: the message being answered, over the input and its send button.
 /// `said` is what the conversation holds, whose speakers its `@` drawer offers first.
 ///
@@ -4027,16 +4047,7 @@ view composer(
     if let r = replying {
         std.reply_banner(r, cancel: set(replying, .none))
     }
-    // What the message will carry, each file with the way to leave it behind.
-    if not draft.files.is_empty() {
-        row(gap: .tight, wrap: true) {
-            for f in draft.files {
-                ui.Chip(f.name, icon: .paperclip) {
-                    on remove: detach(draft, f)
-                }
-            }
-        }
-    }
+    draft_files(draft)
     // While a turn works here, the button that would send stops it instead, until the person
     // types something to say.
     state asked: Int = 0

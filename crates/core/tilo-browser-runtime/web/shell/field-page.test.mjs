@@ -2585,15 +2585,34 @@ test('long drafts and picker popovers fit a short Assistant split pane', async t
     const fits = () => bounds(popup).left >= bounds(pane).left && bounds(popup).right <= bounds(pane).right &&
       bounds(popup).top >= bounds(pane).top && bounds(popup).bottom <= bounds(toolbar).top;
     const compact = fits() && popup.scrollHeight > popup.clientHeight && pane.scrollWidth === pane.clientWidth;
+    // Close the picker before reaching for the files it overlays.
+    wrap.classList.remove('open');
+    popup.remove();
+    const queue = document.createElement('div');
+    queue.className = 'w-scroll strip across';
+    queue.innerHTML = '<div class="w-row">' + Array.from({length:8}, (_, index) =>
+      '<span class="w-chip"><span>Project-' + 'long-name-'.repeat(12) + index +
+      '.pdf</span><span class="w-chip-rm" role="button" tabindex="0">×</span></span>').join('') + '</div>';
+    pane.lastElementChild.prepend(queue);
+    const remove = [...queue.querySelectorAll('.w-chip-rm')];
+    const fitsQueue = queue.scrollWidth > queue.clientWidth && pane.scrollWidth === pane.clientWidth &&
+      remove.every(button => bounds(button).top === bounds(remove[0]).top && bounds(button).width >= 44);
+    remove.at(-1).focus();
+    const last = bounds(remove.at(-1));
+    const reachable = queue.scrollLeft > 0 && last.right <= bounds(queue).right &&
+      document.elementFromPoint(last.x + last.width/2, last.y + last.height/2) === remove.at(-1);
+    field.focus();
     const readable = bounds(pane.firstElementChild).height >= 100 && field.scrollHeight > field.clientHeight;
     const touch = tools.every(tool => bounds(tool).height >= 44 && bounds(tool).top === bounds(toolbar).top);
     const bottom = bounds(field).bottom === bounds(field.parentElement.lastElementChild).bottom;
+    wrap.classList.add('open');
+    wrap.append(popup);
     const still = popup.getAnimations().length === 0;
     pane.parentElement.style.width = '740px';
     pane.parentElement.style.height = '700px';
-    return {compact, readable, touch, bottom, still, actions, wide:fits(), focused:document.activeElement === field};
+    return {compact, readable, touch, bottom, still, actions, fitsQueue, reachable, wide:fits(), focused:document.activeElement === field};
   })()`);
-  assert.deepEqual(result, {compact:true, readable:true, touch:true, bottom:true, still:true, actions:true, wide:true, focused:true});
+  assert.deepEqual(result, {compact:true, readable:true, touch:true, bottom:true, still:true, actions:true, fitsQueue:true, reachable:true, wide:true, focused:true});
 });
 
 test('a shorter Assistant pane keeps suggested actions above the focused composer', async t => {

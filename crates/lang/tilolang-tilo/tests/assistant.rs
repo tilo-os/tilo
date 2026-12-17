@@ -952,15 +952,35 @@ fn a_thread_accepts_a_queued_file_alone_but_never_an_empty_message() {
         1200,
         "ab".repeat(32),
     ));
+    let other = Value::file(tilolang_runtime::blob::FileValue::new(
+        "additional-notes.txt",
+        "text/plain",
+        720,
+        "cd".repeat(32),
+    ));
     ada.call(
         CHAT_APP,
         "attach_to",
         vec![
             Value::resource(&ada.root(CHAT_APP)),
             thread.clone(),
-            Value::List(vec![file]),
+            Value::List(vec![file, other]),
         ],
     );
+    let mut open = window(&ada);
+    select(&mut open, "Review");
+    let remove = open
+        .tree()
+        .of_kind("ui.Chip")
+        .into_iter()
+        .find(|chip| chip.props.get("label") == Some(&Value::text("additional-notes.txt")))
+        .expect("a queued file can be removed from the composer")
+        .key
+        .clone();
+    open.fire(&remove, "remove").unwrap();
+    open.poll_patches().unwrap();
+    assert!(!shown(&mut open).contains(&"additional-notes.txt".to_owned()));
+    assert_shows(&mut open, "review.pdf");
     assert!(matches!(ask(), Ok(InvokeOutcome::Done(_))));
     assert!(
         format!("{:?}", ask()).contains("Type a message first"),
