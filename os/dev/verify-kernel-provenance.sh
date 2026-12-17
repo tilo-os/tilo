@@ -35,7 +35,7 @@ provenance="$(cosign verify-attestation --key "$key" --type slsaprovenance1 "$re
 
 # The kernel's own identity (https://tilo.sh/buildtypes/kernel-rpm/v1: source,
 # architecture, digest) and the one build environment it names.
-environment="$(printf '%s' "$provenance" | python3 "$repo/os/dev/kernel-build-environment.py" \
+environment="$(printf '%s' "$provenance" | python3 -I "$repo/os/dev/kernel-build-environment.py" \
   --digest "${ref##*@}" --architecture "$architecture")" \
   || die "Tilo kernel provenance does not bind its source, architecture, digest, and one signed kernel buildroot"
 cosign verify --key "$key" "$environment" >/dev/null \
@@ -45,7 +45,7 @@ if command -v skopeo >/dev/null; then
   actual_arch="$(skopeo inspect "docker://$ref" | jq -er .Architecture)"
 else
   # The image config's architecture, read anonymously from the registry.
-  actual_arch="$(python3 - "$ref" <<'PY'
+  actual_arch="$(python3 -I - "$ref" <<'PY'
 import json, re, sys, urllib.error, urllib.parse, urllib.request
 name, digest = sys.argv[1].split("@")
 host, repository = name.split("/", 1)
