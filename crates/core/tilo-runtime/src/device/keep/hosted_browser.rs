@@ -2885,6 +2885,32 @@ mod tests {
         assert!(!log.exists());
     }
 
+    fn assert_late_completion_stays_cancelled(
+        host: &HostedBrowsers,
+        invocation: tilo_actions::InvocationId,
+    ) {
+        use tilo_actions::remote::asked::AskedFacts;
+        // Completion already in flight cannot revive a declined action, or
+        // decide a second review still on the other window.
+        let finished = InvocationReceipt {
+            invocation,
+            status: ReceiptStatus::Completed {
+                output: ActionOutput::default(),
+            },
+        };
+        assert!(host.window_receipt([0; 32], &finished).is_none());
+        let late = host.keep_asked(invocation, &AskedFacts::default());
+        assert!(matches!(
+            late,
+            Some(RemoteActionMessage::Receipt(
+                tilo_actions::remote::InvocationReceipt {
+                    status: ReceiptStatus::Cancelled { .. },
+                    ..
+                }
+            ))
+        ));
+    }
+
     #[test]
     fn declining_a_review_answers_each_observer_and_leaves_the_meter_untouched() {
         use crate::device::keep::browser_actions::BrowserMeter;
@@ -2912,7 +2938,7 @@ mod tests {
         let second = InvokeRequest {
             invocation: other,
             target: page("43", "orchard"),
-            ..request.clone()
+            ..request
         };
         host.hand_over(
             WorkspaceId::from_u128(2),
@@ -2958,25 +2984,7 @@ mod tests {
             }) if id == expected));
         }
         assert!(reviews.declined(&reviewer, invocation).is_err());
-        // Completion already in flight cannot revive a declined action, or
-        // decide a second review still on the other window.
-        let finished = InvocationReceipt {
-            invocation,
-            status: ReceiptStatus::Completed {
-                output: ActionOutput::default(),
-            },
-        };
-        assert!(host.window_receipt([0; 32], &finished).is_none());
-        let late = host.keep_asked(invocation, &Default::default());
-        assert!(matches!(
-            late,
-            Some(RemoteActionMessage::Receipt(
-                tilo_actions::remote::InvocationReceipt {
-                    status: ReceiptStatus::Cancelled { .. },
-                    ..
-                }
-            ))
-        ));
+        assert_late_completion_stays_cancelled(&host, invocation);
         let handed = host.handed.lock_recover();
         let entry = handed.get(&invocation).unwrap();
         assert!(entry.waiting.is_empty());
