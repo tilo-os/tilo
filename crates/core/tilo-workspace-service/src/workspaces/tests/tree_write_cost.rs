@@ -26,6 +26,47 @@ const CHANGES: [usize; 3] = [1, 16, 64];
 /// document work fits in this.
 const WIDER_COUNTERS_PER_CHANGE: usize = 16;
 
+fn populated_tree(
+    workspace: &str,
+    person: String,
+    chunks: usize,
+    nodes: usize,
+) -> (Namespace, usize) {
+    let mut tree = Namespace::new(MountAuthor::person(
+        workspace,
+        "laptop",
+        tilo_actions::MemberId::person(person),
+    ))
+    .unwrap();
+    let total = (chunks - 1) * CHUNK_NODES + nodes;
+    for n in 0..total {
+        tree.create_file(tilo_fs::ROOT_INO, format!("f{n:06}"), None, 1, 1)
+            .unwrap();
+    }
+    assert_eq!(
+        tree.records().len(),
+        chunks + 1,
+        "the tree's own record and its chunks"
+    );
+    (tree, total)
+}
+
+async fn finish_setup(workspaces: &crate::workspaces::Workspaces, workspace: &str) {
+    use tilo_lock::MutexRecover as _;
+    let mut moved = workspaces.inner.replays_moved.subscribe();
+    tilo_test_env::within("the setup replays finish", async {
+        while workspaces
+            .inner
+            .replaying
+            .lock_recover()
+            .contains_key(workspace)
+        {
+            moved.changed().await.expect("the service runs");
+        }
+    })
+    .await;
+}
+
 /// A tree of `chunks` records of nodes, the last holding `nodes` of them, kept by a workspace this
 /// device hosts: what one write of `k` changes into that last chunk did, for each of
 /// [`CHANGES`], as the work it did.
@@ -45,22 +86,7 @@ async fn costs(chunks: usize, nodes: usize) -> Vec<(usize, Work)> {
             .expect("the workspace runs the app");
     }
     let person = hex::encode(workspaces.signing_device().cert.user_public_key);
-    let mut tree = Namespace::new(MountAuthor::person(
-        workspace.clone(),
-        "laptop",
-        tilo_actions::MemberId::person(person),
-    ))
-    .unwrap();
-    let total = (chunks - 1) * CHUNK_NODES + nodes;
-    for n in 0..total {
-        tree.create_file(tilo_fs::ROOT_INO, format!("f{n:06}"), None, 1, 1)
-            .unwrap();
-    }
-    assert_eq!(
-        tree.records().len(),
-        chunks + 1,
-        "the tree's own record and its chunks"
-    );
+    let (mut tree, total) = populated_tree(&workspace, person, chunks, nodes);
     let last = *tree.records().last().unwrap();
     // The tree as the device sends it: the chunks, then the tree's own record that lists them.
     let mut sent: BTreeMap<_, _> = BTreeMap::new();
@@ -84,21 +110,7 @@ async fn costs(chunks: usize, nodes: usize) -> Vec<(usize, Work)> {
     }
     // Installs ask the host to replay its store. Finish that setup before counting
     // process-wide work, including every receive caused by the measured writes.
-    {
-        use tilo_lock::MutexRecover as _;
-        let mut moved = workspaces.inner.replays_moved.subscribe();
-        tilo_test_env::within("the setup replays finish", async {
-            while workspaces
-                .inner
-                .replaying
-                .lock_recover()
-                .contains_key(&workspace)
-            {
-                moved.changed().await.expect("the service runs");
-            }
-        })
-        .await;
-    }
+    finish_setup(&workspaces, &workspace).await;
     let mut made = total;
     let mut measured = Vec::new();
     for k in CHANGES {
