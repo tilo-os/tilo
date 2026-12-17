@@ -1016,7 +1016,7 @@ struct FirstCopy {
 
 impl FirstCopy {
     fn of(doc: &AutoCommit, workspace: &str, judge: &WorkspacePolicy) -> Self {
-        let authored = crate::members::ops(doc);
+        let authored = crate::members::ops(doc, workspace);
         let mut first = Self {
             people: std::collections::BTreeSet::new(),
             by_owner: Vec::new(),

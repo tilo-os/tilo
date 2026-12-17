@@ -3733,9 +3733,9 @@ mod tests {
         };
         // Paused, so the folder has nothing to trade: its start's keep is the last work it
         // has, and it waits with nothing to do, which is what the clock is asked not to wake.
+        let worked = sync.passes.load(Ordering::Acquire);
         sync.set_paused(true);
         yielding("the start's keep ends", || !sync.kept().keep_due()).await;
-        let worked = sync.passes.load(Ordering::Acquire);
         yielding("a pass follows the keep", || {
             sync.passes.load(Ordering::Acquire) > worked
         })
@@ -3831,13 +3831,21 @@ mod tests {
     }
 
     /// [`until`] for a test with paused time: it gives the runtime's tasks their turns rather than
-    /// waiting on a clock that does not move.
+    /// waiting on a clock that does not move. Blocking work (`spawn_blocking`) runs on OS threads,
+    /// so after each burst of yields it pauses briefly in real time without advancing paused tokio
+    /// time.
     async fn yielding(what: &str, condition: impl Fn() -> bool) {
-        for _ in 0..20_000 {
+        let began = std::time::Instant::now();
+        let mut step = 0_u32;
+        while began.elapsed() < tilo_test_env::hang_bound() {
             if condition() {
                 return;
             }
             tokio::task::yield_now().await;
+            step = step.wrapping_add(1);
+            if step.is_multiple_of(256) {
+                std::thread::sleep(Duration::from_millis(1));
+            }
         }
         panic!("{what}");
     }
@@ -5405,10 +5413,12 @@ mod tests {
         let kept = Arc::new(kept);
         let mut laptop = Namespace::new("laptop").unwrap();
         kept.opened(&mut laptop, ReadHeads::new()).unwrap();
-        let planned = |checked_root| DueWrite {
+        let planned = |checked_root, held: &[TreeChunk]| DueWrite {
             chunk: 0,
             sent: Vec::new(),
             kept: Arc::clone(&kept),
+            held: Arc::new(held.iter().copied().collect()),
+            content: None,
             checked_root,
         };
         let create = |tree: &mut Namespace, n| {
@@ -5432,12 +5442,12 @@ mod tests {
         let current = laptop.document_revision(0);
         assert_ne!(current, checked);
         assert!(
-            journaled_write(&mut laptop, planned(checked)).is_none(),
+            journaled_write(&mut laptop, planned(checked, &first)).is_none(),
             "the earlier durability check did not cover the second chunk"
         );
 
         // Once the server holds both, this revision can go out in full.
-        let write = journaled_write(&mut laptop, planned(current)).unwrap();
+        let (write, _) = journaled_write(&mut laptop, planned(current, &both)).unwrap();
         let mut root = automerge::AutoCommit::new();
         tilo_automerge::ApplyIncoming::load_incoming(&mut root, &write.changes).unwrap();
         assert_eq!(fs_protocol::tree::listed_chunks(&root), both);

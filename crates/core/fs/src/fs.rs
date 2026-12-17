@@ -2205,6 +2205,11 @@ impl QuickFS {
     /// [`Self::admit_writer`] for a node not made yet, in the folder `parent`.
     fn admit_new(&self, pid: u32, parent: u64, verb: &str) -> Result<WriterNote, i32> {
         let _timing = OpTimer::new("admit");
+        if *self.hydrator.store.sync_failed().borrow()
+            || self.sync_failed.as_ref().is_some_and(|failed| failed())
+        {
+            return Err(EIO);
+        }
         let writing = self.writing(pid);
         self.admit_within(writing.invoker.as_ref(), (None, Some(parent)), verb)?;
         Ok(writing.noted())

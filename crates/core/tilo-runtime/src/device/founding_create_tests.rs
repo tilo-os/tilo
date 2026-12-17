@@ -634,17 +634,23 @@ async fn site_of_another_operator(devices: &TwoDevices) -> Site {
     )
     .await
     .expect("the site keeps the person's workspace");
-    // The person's own device lists the site among their servers, as one that chose it does:
-    // a make may be placed only at a site the person's own record names.
+    // The person's own device lists itself and the site among their servers, as one that chose it
+    // does: a make may be placed only at a site the person's own record names.
+    tilo_test_env::within(
+        "the person's device lists itself with their devices",
+        tilo_workspace_service::workspaces::person_workspace::devices::keep(
+            devices.first.copies(),
+            &devices.first_cert,
+        ),
+    )
+    .await
+    .expect("the person's device lists itself with their devices");
     tilo_test_env::within(
         "the person's device lists the site",
-        tilo_workspace_service::workspaces::servers::apply(
+        tilo_workspace_service::workspaces::servers::list(
             devices.first.copies(),
-            tilo_workspace_service::workspaces::servers::Servers::ENROLL_SERVER.with((
-                hex::encode(cert.device_public_key),
-                "site.test".to_owned(),
-                serde_json::to_string(&site.endpoint().addr()).unwrap(),
-            )),
+            &cert,
+            &site.endpoint().addr(),
         ),
     )
     .await

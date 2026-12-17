@@ -3653,8 +3653,6 @@ async fn a_granted_host_places_and_renews_until_the_grant_is_revoked() {
             .expect_err("a revoked grant renews nothing"),
         tilo_runtime::device::keep::hosted_browser::NOT_ALLOWED_TO_PLACE
     );
-    let other = fixture.grant_placing(OTHER_WS).await;
-    fixture.revoke(&other).await;
     assert_eq!(
         fixture
             .place(OTHER_WS)

@@ -1445,7 +1445,7 @@ pub async fn admit(
 ///
 /// # Errors
 /// This device holds no Servers workspace, or the entry could not be written.
-pub(crate) async fn list(
+pub async fn list(
     workspaces: &Workspaces,
     site: &DeviceCert,
     endpoint: &iroh_base::EndpointAddr,

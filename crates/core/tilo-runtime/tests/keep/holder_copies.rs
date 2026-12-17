@@ -587,7 +587,7 @@ async fn the_owner_takes_a_stopped_server_out_through_the_one_that_remains() {
             .await,
         "the workspace made for her is hers"
     );
-    let removed = crate::keep::common::servers_action(
+    let mut removed = crate::keep::common::servers_action(
         &own,
         &laptop,
         &workspace.workspace,
@@ -596,6 +596,31 @@ async fn the_owner_takes_a_stopped_server_out_through_the_one_that_remains() {
     )
     .await
     .expect("her computer takes the stopped server out");
+    if removed["waiting"].as_bool() == Some(true) {
+        removed = tilo_test_env::within("the stopped server's removal ends", async {
+            loop {
+                tokio::time::sleep(Duration::from_millis(200)).await;
+                let listed = crate::keep::common::servers_action(
+                    &own,
+                    &laptop,
+                    &workspace.workspace,
+                    "list",
+                    serde_json::json!({}),
+                )
+                .await
+                .expect("her computer lists the workspace's servers");
+                let still_there = listed["servers"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|server| server["device"].as_str() == Some(old_key.as_str()));
+                if !still_there {
+                    return listed;
+                }
+            }
+        })
+        .await;
+    }
     // Main is the only server left; her computer still keeps its own copy.
     let servers: Vec<_> = removed["servers"]
         .as_array()

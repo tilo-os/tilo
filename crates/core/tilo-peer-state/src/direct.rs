@@ -7242,7 +7242,7 @@ mod tests {
             sync.send_content_in(sync.content_room(asker).await.unwrap(), answer.unwrap())
                 .await
                 .unwrap();
-            let (received, _) = answers.try_recv().unwrap();
+            let (received, _, _) = answers.try_recv().unwrap();
             assert!(matches!(
                 received.message,
                 NeighbourMsg::DocumentContentPieces { .. }
@@ -7250,7 +7250,7 @@ mod tests {
         }
         let (late, mut asks) = ContentLink::new(other);
         let _late = ContentLinked::new(&sync, late);
-        let (pending, _) = asks.try_recv().unwrap();
+        let (pending, _, _) = asks.try_recv().unwrap();
         assert_eq!(pending.message, want(asker, asker, &missing).message);
         assert!(
             asks.try_recv().is_err(),
@@ -7318,7 +7318,7 @@ mod tests {
         answers.try_recv().unwrap();
         let (late, mut asks) = ContentLink::new(other);
         let _late = ContentLinked::new(&sync, late);
-        let (pending, _) = asks.try_recv().unwrap();
+        let (pending, _, _) = asks.try_recv().unwrap();
         let NeighbourMsg::DocumentContentWants { wants, .. } = pending.message else {
             panic!("expected the unanswered request")
         };

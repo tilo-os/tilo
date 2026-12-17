@@ -818,8 +818,23 @@ impl StatePeer {
             restored_governance(durable.workspace_bytes.as_deref(), workspace, owner)?;
         // A record's document opens the first time something reads it: a start reads what the
         // state keeps beside each one, and opens none.
-        let coverage = crate::coverage::read::CoverageRows::of(peer.core.workspace_doc.as_deref());
-        for document in durable.documents {
+        peer.restore_documents(durable.documents)?;
+        peer.raise_floors_to_marks();
+        // A record whose stored history its checks refuse is set aside, never read: the rest of
+        // the workspace opens, and the record asks the workspace's devices for its history again
+        // ([`super::quarantine`]).
+        for (route, ops) in durable.sealed {
+            if let Err(refused) = super::sealed_history::restore(&mut peer.core, &route, ops) {
+                peer.quarantine(&route, refused)?;
+            }
+        }
+        peer.check_exact_within_floors()?;
+        Ok(peer)
+    }
+
+    fn restore_documents(&mut self, documents: Vec<DurableDocument>) -> Result<(), String> {
+        let coverage = crate::coverage::read::CoverageRows::of(self.core.workspace_doc.as_deref());
+        for document in documents {
             check_coverage_snapshot(
                 &coverage,
                 &document.route,
@@ -838,7 +853,7 @@ impl StatePeer {
                 &document.bytes,
                 format!("{}/{}", document.route.app, document.route.record),
             );
-            peer.core.documents.insert(
+            self.core.documents.insert(
                 document.route,
                 Document {
                     doc,
@@ -856,17 +871,7 @@ impl StatePeer {
                 .into(),
             );
         }
-        peer.raise_floors_to_marks();
-        // A record whose stored history its checks refuse is set aside, never read: the rest of
-        // the workspace opens, and the record asks the workspace's devices for its history again
-        // ([`super::quarantine`]).
-        for (route, ops) in durable.sealed {
-            if let Err(refused) = super::sealed_history::restore(&mut peer.core, &route, ops) {
-                peer.quarantine(&route, refused)?;
-            }
-        }
-        peer.check_exact_within_floors()?;
-        Ok(peer)
+        Ok(())
     }
 
     /// Every write of an author a compaction folded is decided: the author's floor is at least

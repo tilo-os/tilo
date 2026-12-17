@@ -3452,7 +3452,20 @@ pub(crate) mod tests {
             area.sync_written().is_err(),
             "a barrier after a failed one answered its bytes as on the disk"
         );
-        adopt_version(&area, &big(2));
+        let (key, bytes) = big(2);
+        let chunk = *blake3::hash(&bytes).as_bytes();
+        let len = u32::try_from(bytes.len()).unwrap();
+        assert!(
+            area.adopt_version_bytes(
+                &key,
+                &bytes,
+                Retention::LocalOnly,
+                &[(chunk, 0, len)],
+                Some(b"a manifest"),
+            )
+            .is_err(),
+            "a write after a failed barrier was accepted"
+        );
         assert!(
             area.sync_written().is_err() && area.sync_db().is_err(),
             "a write after a failed barrier was answered as on the disk"

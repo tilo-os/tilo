@@ -867,33 +867,7 @@ impl StatePeer {
             Some(held) => held.followed_by(candidate),
             None => candidate.into(),
         };
-        // The owner is whom the governance names now: a transfer the batch
-        // carried makes its person the owner here as on every device that
-        // replays it, and the certificates are taken in under that owner. A
-        // state that names no owner, or another one without the transfer that
-        // hands it over, is no state of this workspace: taking it in would
-        // make the person this replica knows as the owner one of its members
-        // instead.
-        let held_owner = self.core.owner;
-        let first = self.core.workspace_doc.is_none();
-        let Some(owner) = listed_owner(&candidate, &self.core.workspace) else {
-            return Err(crate::AdmissionError::malformed(
-                "the workspace's governance names no owner",
-            ));
-        };
-        if !first && owner != held_owner && !candidate.owner_moved(&self.core.workspace) {
-            return Err(crate::AdmissionError::malformed(
-                "the workspace's governance names an owner it was not handed to",
-            ));
-        }
-        self.core.owner = owner;
-        let metadata_changed = match self.import_device_rows(&candidate, now) {
-            Ok(changed) => changed || self.core.owner != held_owner,
-            Err(error) => {
-                self.core.owner = held_owner;
-                return Err(crate::AdmissionError::malformed(error));
-            }
-        };
+        let metadata_changed = self.adopt_owner_and_devices(&candidate, now)?;
         self.core.receipts = receipts;
         let cuts_before = self
             .cuts_before()
@@ -924,6 +898,38 @@ impl StatePeer {
         self.retry_held(&mut report, now, strict_report);
         report.incomplete = self.incomplete_reason();
         Ok(report)
+    }
+
+    /// The owner is whom the governance names now: a transfer the batch carried makes its person
+    /// the owner here as on every device that replays it, and the certificates are taken in under
+    /// that owner. A state that names no owner, or another one without the transfer that hands it
+    /// over, is no state of this workspace: taking it in would make the person this replica knows
+    /// as the owner one of its members instead.
+    fn adopt_owner_and_devices(
+        &mut self,
+        candidate: &super::CachedDocument,
+        now: SystemTime,
+    ) -> Result<bool, AdmissionError> {
+        let held_owner = self.core.owner;
+        let first = self.core.workspace_doc.is_none();
+        let Some(owner) = listed_owner(candidate, &self.core.workspace) else {
+            return Err(crate::AdmissionError::malformed(
+                "the workspace's governance names no owner",
+            ));
+        };
+        if !first && owner != held_owner && !candidate.owner_moved(&self.core.workspace) {
+            return Err(crate::AdmissionError::malformed(
+                "the workspace's governance names an owner it was not handed to",
+            ));
+        }
+        self.core.owner = owner;
+        match self.import_device_rows(candidate, now) {
+            Ok(changed) => Ok(changed || self.core.owner != held_owner),
+            Err(error) => {
+                self.core.owner = held_owner;
+                Err(crate::AdmissionError::malformed(error))
+            }
+        }
     }
     /// What this copy's device wrote against the history the base replaced,
     /// and the base does not hold, it writes again on the base; and the copy

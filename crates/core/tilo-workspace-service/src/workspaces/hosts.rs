@@ -1348,15 +1348,6 @@ impl Workspaces {
             None
         } else if let Some(addr) = addr.or(known) {
             match self.reach_host(device, addr.clone()).await {
-                Ok(reached) if !linked => {
-                    // Another person's server is taken out once it handed on, or refused to, or
-                    // at once when the person says so: its owner or administrators keep the
-                    // remedy against a server that will not. It shares no device link the change
-                    // taking it out would reach it over, so it is told to stop, as the change
-                    // already is here.
-                    hand_on_or_say(&reached, workspace, &mut now).await;
-                    Some(reached)
-                }
                 // A device that keeps no store of the workspace (the owner's
                 // own, holding a member copy) has the server hand what it
                 // keeps on to another device keeping it, and let it go, before
@@ -1368,6 +1359,15 @@ impl Workspaces {
                         .map_err(|error| {
                             format!("the server keeps the workspace still: {error}")
                         })?;
+                    Some(reached)
+                }
+                Ok(reached) if !linked => {
+                    // Another person's server is taken out once it handed on, or refused to, or
+                    // at once when the person says so: its owner or administrators keep the
+                    // remedy against a server that will not. It shares no device link the change
+                    // taking it out would reach it over, so it is told to stop, as the change
+                    // already is here.
+                    hand_on_or_say(&reached, workspace, &mut now).await;
                     Some(reached)
                 }
                 Ok(reached) => {

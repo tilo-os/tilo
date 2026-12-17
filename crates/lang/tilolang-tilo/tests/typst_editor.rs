@@ -856,7 +856,7 @@ mod cases {
         };
         let d = Rc::unwrap_or_clone(made.target);
         // What the person's press made opens: the document's page window.
-        instance.opens_what_it_made(tilolang_tilo::naming::resource_id(APP, &d.id_string()));
+        instance.opens_what_it_made(0, tilolang_tilo::naming::resource_id(APP, &d.id_string()));
         instance.show_ran();
         let next = id("draw_next");
         call(&next, vec![Value::resource(&d)]);

@@ -873,7 +873,8 @@ fn a_persons_workspace_gives_no_one_else_a_place_or_a_grant() {
             }
             "redemption" => {
                 let (redemption, held) = (invited(p, key, &stranger, now), governance_of(p));
-                let signed = own_admission(&ws, &held, &redemption, None, &stranger_key, now)?;
+                let signed = own_admission(&ws, &held, &redemption, None, &stranger_key, now)
+                    .map_err(|e| e.to_string())?;
                 p.admit_own_redemption(&redemption, signed, now)
                     .map(|()| true)
             }
@@ -881,7 +882,8 @@ fn a_persons_workspace_gives_no_one_else_a_place_or_a_grant() {
                 let held = (&governance_of(p)[..], &[][..]);
                 let id = [7; 32];
                 let signed =
-                    entry_admission_turn(&ws, held, &stranger, id, None, &stranger_key, now)?;
+                    entry_admission_turn(&ws, held, &stranger, id, None, &stranger_key, now)
+                        .map_err(|e| e.to_string())?;
                 p.admit_own(&stranger, signed, now)
             }
             _ => {
