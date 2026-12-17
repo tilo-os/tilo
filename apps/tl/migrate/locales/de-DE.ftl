@@ -285,7 +285,6 @@ d-vzbtgrfk = Umzüge
     .w-nothing-is-being-brought-in-choose = Es wird nichts übernommen. Wähle „Etwas übernehmen“, um zu sehen, was dieser Computer übernehmen kann.
 
 d-gd45slyw = Umzugszeile
-    .w-brought-in = { $brought } übernommen
     .w-not-here = Nicht hier
 
 d-m6xdvzmk = Umzugsseite
@@ -321,7 +320,7 @@ d-zezhz2t3 = Umzugsinhalt
     .w-runs = Läufe
 
 d-eh7ap3fl = Zu verbindende Konten
-    .w-found-in-your-browser = In deinem Browser gefunden
+    .w-continue-in-tilo = In Tilo weitermachen
     .w-calendars-and-cloud-storage = Kalender und Cloud-Speicher
 
 d-dqzhks7q = Zu verbindendes Konto

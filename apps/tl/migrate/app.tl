@@ -493,7 +493,7 @@ view migration_row(g: Migration) {
             g.unavailable
         } else if g.state == .failed and g.failure != "" {
             g.failure
-        } else if g.refused != "" { g.refused } else if brought != "" { "{brought} brought in" },
+        } else if g.refused != "" { g.refused } else if brought != "" { brought },
         meta: if g.unavailable != "" { "Not here" } else { g.state.label() },
         meta_tone: if g.state == .failed {
             .danger
@@ -583,22 +583,49 @@ view migration_body(g: Migration) {
     stack(gap: .group) {
         if g.state == .complete {
             stack(gap: .related) {
-                text(
+                row(gap: .related, align: .center) {
                     if g.unreadable.is_empty() {
-                        "Import complete"
-                    } else { "Some items couldn’t be imported" },
-                    role: .title,
-                )
-                let brought = brought_said(g)
-                if brought != "" {
-                    text(brought)
+                        ui.Icon(.circle_check, size: .large, tone: .success)
+                    } else {
+                        ui.Icon(.triangle_alert, size: .large, tone: .warning)
+                    }
+                    stack(fill, gap: .tight) {
+                        text(
+                            if g.unreadable.is_empty() {
+                                "Import complete"
+                            } else { "Some items couldn’t be imported" },
+                            role: .title,
+                        )
+                        let brought = brought_said(g)
+                        if brought != "" {
+                            text(brought, secondary: true)
+                        }
+                    }
                 }
                 if g.already_there > 0 {
                     text("{g.already_there} already here", secondary: true)
                 }
-                if g.source == "browsers" and brought != "" {
-                    ui.Button("Open Browser", icon: .globe, role: .primary) {
-                        on press: session.open_app(app: "so.tilo.browser")
+                row(gap: .related, align: .center, wrap: true) {
+                    if g.source == "browsers" and not g.brought.is_empty() {
+                        ui.Button("Open Browser", icon: .globe, role: .primary) {
+                            on press: session.open_app(app: "so.tilo.browser")
+                        }
+                    }
+                    ui.Button(
+                        "Import details",
+                        icon: if details { .chevron_down } else { .chevron_right },
+                        role: .plain,
+                    ) {
+                        on press: set(details, not details)
+                    }
+                }
+                if details {
+                    text(g.title)
+                    if g.handle != "" {
+                        text(g.handle, role: .caption, secondary: true)
+                    }
+                    ui.Button("Look again", icon: .refresh) {
+                        on press: review(g)
                     }
                 }
             }
@@ -625,27 +652,7 @@ view migration_body(g: Migration) {
                 }
             }
         }
-        if g.state == .complete {
-            if g.items.any(x -> x.kind == "account-to-connect") {
-                accounts_to_connect(g)
-            }
-            ui.Button(
-                "Import details",
-                icon: if details { .chevron_down } else { .chevron_right },
-                role: .plain,
-            ) {
-                on press: set(details, not details)
-            }
-            if details {
-                text(g.title)
-                if g.handle != "" {
-                    text(g.handle, role: .caption, secondary: true)
-                }
-                ui.Button("Look again", icon: .refresh) {
-                    on press: review(g)
-                }
-            }
-        } else {
+        if g.state != .complete {
             section("What to bring in") {
                 if g.items.is_empty() {
                     ui.EmptyState(
@@ -677,16 +684,21 @@ view migration_body(g: Migration) {
                 }
             }
         }
+        if g.state == .complete and g.items.any(x -> x.kind == "account-to-connect") {
+            accounts_to_connect(g)
+        }
     }
 }
 
 /// Browser sign-ins are suggestions. Only a person's explicit choice starts a provider flow.
 view accounts_to_connect(g: Migration) {
-    section("Found in your browser") {
+    section("Continue in Tilo") {
         for x in g.items.filter(x -> x.kind == "account-to-connect") {
             account_to_connect(x)
         }
-        ui.Link("settings://accounts", label: "Calendars and cloud storage")
+        ui.ListRow("Calendars and cloud storage", icon: .cloud, mark: .arrow_up_right) {
+            on activate: session.open_settings(link: "settings://accounts")
+        }
     }
 }
 
@@ -711,11 +723,11 @@ view account_to_connect(x: Item) {
         )
     stack(gap: .related) {
         if x.key.ends_with("/spotify") {
-            ui.ListRow(x.title, secondary: "Open Music", icon: .music) {
+            ui.ListRow(x.title, secondary: "Open Music", icon: .music, mark: .arrow_up_right) {
                 on activate: session.open_app(app: "so.tilo.music")
             }
         } else if x.key.ends_with("/discord") {
-            ui.ListRow(x.title, secondary: "Open Browser", icon: .globe) {
+            ui.ListRow(x.title, secondary: "Open Browser", icon: .globe, mark: .arrow_up_right) {
                 on activate: session.open_app(app: "so.tilo.browser")
             }
         } else if added {
@@ -725,7 +737,7 @@ view account_to_connect(x: Item) {
                 }
             }
         } else if provider != "" and not editing {
-            ui.ListRow("Add {x.title} mail", secondary: x.note, icon: .mail) {
+            ui.ListRow("Add {x.title} mail", secondary: x.note, icon: .mail, mark: .chevron_right) {
                 on activate: set(editing, true)
             }
         } else if editing {
