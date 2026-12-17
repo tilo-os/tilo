@@ -19,21 +19,34 @@ use tilo_ui_base::theme::Theme;
 use tilo_ui_base::tokens::EffectiveMotion;
 use tilo_ui_base::widget::{DrawChild, Element, Spacer, Widget};
 
+#[derive(Clone, Copy)]
+pub(crate) struct RunLayout {
+    pub growth: f64,
+    pub edge: ChromeEdge,
+    pub shift: Vec2,
+    pub spare: f64,
+}
+
 thread_local! {
     // A neighbour can push an unscaled tile sideways. Only a fully
     // rested run gives us new pointer anchors for its children.
-    static RUN: std::cell::Cell<(f64, ChromeEdge, Vec2)> = const { std::cell::Cell::new((0.0, ChromeEdge::Bottom, Vec2::ZERO)) };
+    static RUN: std::cell::Cell<RunLayout> = const { std::cell::Cell::new(RunLayout {
+        growth: 0.0,
+        edge: ChromeEdge::Bottom,
+        shift: Vec2::ZERO,
+        spare: f64::INFINITY,
+    }) };
 }
 
 /// Scope the dock's layout pass, restoring the enclosing dock even on unwind.
-pub(crate) fn layout_run(growth: f64, edge: ChromeEdge, shift: Vec2, layout: impl FnOnce()) {
-    struct Restore((f64, ChromeEdge, Vec2));
+pub(crate) fn layout_run(run: RunLayout, layout: impl FnOnce()) {
+    struct Restore(RunLayout);
     impl Drop for Restore {
         fn drop(&mut self) {
             RUN.set(self.0);
         }
     }
-    let _restore = Restore(RUN.replace((growth, edge, shift)));
+    let _restore = Restore(RUN.replace(run));
     layout();
 }
 
@@ -131,6 +144,8 @@ pub struct Magnify {
     rest: Rect,
     /// Largest growth in this shelf at its last layout, zero at rest.
     run_growth: f64,
+    /// Space left for the wave along a floating shelf, in logical pixels.
+    spare: f64,
     scroll: Vec2,
     /// Layout moved the dock under a still pointer after this frame's update.
     retarget: bool,
@@ -168,6 +183,7 @@ impl Magnify {
             applied: 0.0,
             rest: Rect::ZERO,
             run_growth: 0.0,
+            spare: f64::INFINITY,
             scroll: Vec2::ZERO,
             retarget: false,
             clip: None,
@@ -190,7 +206,10 @@ impl Magnify {
     fn lift_target(&self) -> f64 {
         // A live window stays registered with the compositor. Highlight its
         // frame only for a direct hover, even as neighbouring items grow.
-        if (self.destination.is_some() || self.zoom == 0.0 || self.motion.reduced())
+        if (self.destination.is_some()
+            || self.zoom == 0.0
+            || self.spare == 0.0
+            || self.motion.reduced())
             && self.tile.is_some()
             && self.pointer().is_some_and(|p| self.rect.contains(p))
         {
@@ -273,7 +292,10 @@ impl Magnify {
             MagnifyAxis::Horizontal => (pointer.x - rest.center().x, rest.width()),
             MagnifyAxis::Vertical => (pointer.y - rest.center().y, rest.height()),
         };
-        self.zoom * falloff(delta.abs() / (extent * SUPPORT)) * falloff(outside / REACH)
+        // The falloff spends roughly SUPPORT tile widths across the peak
+        // and both shoulders. Do not introduce scrolling just by hovering.
+        let zoom = self.zoom.min(self.spare / (SUPPORT * extent));
+        zoom * falloff(delta.abs() / (extent * SUPPORT)) * falloff(outside / REACH)
     }
 
     /// The selection stays on the shelf as the artwork lifts or compresses.
@@ -326,10 +348,26 @@ impl Magnify {
         }
     }
 
+    // On a packed shelf the buttons share boundaries. Snap the extra
+    // length before layout so adjacent hit areas round to the same seam.
+    fn child_scale(&self, extra: f64) -> f64 {
+        let extent = match self.axis {
+            MagnifyAxis::Horizontal => self.rest.width(),
+            MagnifyAxis::Vertical => self.rest.height(),
+        };
+        let extra = if extent > 0.0 && self.spare < SUPPORT * extent * self.zoom {
+            let pixels = extent * f64::from(tilo_ui_base::widget::layout::device_scale());
+            (extra * pixels).round() / pixels
+        } else {
+            extra
+        };
+        self.scale * (1.0 + extra)
+    }
+
     /// Take `view` as what it holds, laid at the growth it stands at now: a rebuilt item must not
     /// fall back to its own size for a frame while the pointer is still over it.
     fn adopt(&mut self, mut view: Element) {
-        view.set_visual_scale(self.scale * (1.0 + self.extra.get(frame_now())));
+        view.set_visual_scale(self.child_scale(self.extra.get(frame_now())));
         self.child = view;
         self.dirty = true;
     }
@@ -361,7 +399,7 @@ impl Magnify {
         let scale = self.extra.get(now);
         if (scale - self.applied).abs() > 1e-4 || (scale == 0.0 && self.applied > 0.0) {
             self.applied = scale;
-            self.child.set_visual_scale(self.scale * (1.0 + scale));
+            self.child.set_visual_scale(self.child_scale(scale));
             self.dirty = true;
             // The item's own size follows the growth, so the run it stands in makes room for it.
             tilo_ui_base::widget::note_layout_moved();
@@ -430,7 +468,7 @@ impl Described for Magnify {
             self.tile = props.tile;
             self.rest = Rect::ZERO;
             self.dirty = true;
-            self.child.set_visual_scale(scale * (1.0 + self.applied));
+            self.child.set_visual_scale(self.child_scale(self.applied));
             tilo_ui_base::widget::note_layout_moved();
         }
         self.zoom = props.zoom.clamp(0.0, 3.0);
@@ -500,8 +538,7 @@ impl Widget for Magnify {
         self.motion = theme.motion();
         let now = frame_now();
         self.follow(now);
-        self.child
-            .set_visual_scale(self.scale * (1.0 + self.applied));
+        self.child.set_visual_scale(self.child_scale(self.applied));
         self.child.build_layout(taffy, theme, node_map)
     }
 
@@ -513,7 +550,14 @@ impl Widget for Magnify {
         {
             target.place(taffy, rect.center());
         }
-        let (growth, edge, shift) = RUN.get();
+        let RunLayout {
+            growth,
+            edge,
+            shift,
+            spare,
+        } = RUN.get();
+        let resized = (self.spare - spare).abs() > 1e-4;
+        self.spare = spare;
         self.run_growth = growth;
         let scroll = tilo_ui_base::widget::layout::scroll_translation();
         self.clip = tilo_ui_base::widget::layout_clip();
@@ -557,7 +601,7 @@ impl Widget for Magnify {
         if self.applied <= 1e-4 && (growth <= 1e-4 || self.rest.is_zero_area()) {
             self.rest = rect;
         }
-        if movement != Vec2::ZERO {
+        if resized || movement != Vec2::ZERO {
             self.retarget = (self.target() - self.extra.target()).abs() > 1e-4;
         }
     }

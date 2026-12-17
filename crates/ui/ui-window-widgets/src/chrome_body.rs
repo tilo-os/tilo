@@ -92,6 +92,9 @@ pub struct ChromeBody {
     /// a top or foot edge, width up a side).
     reserve: bool,
     rest_across: Option<f64>,
+    /// Length before any tile rises. Measuring the growing run would make
+    /// the permitted growth change in response to its own animation.
+    rest_along: Option<f64>,
     raised: bool,
     /// The fixed point on the dock's outer edge, independent of tile growth.
     anchor: Option<Point>,
@@ -138,6 +141,7 @@ impl Described for ChromeBody {
             over: over.unwrap_or_default(),
             reserve,
             rest_across: None,
+            rest_along: None,
             raised: false,
             anchor: None,
             resting_style: None,
@@ -175,6 +179,7 @@ impl Described for ChromeBody {
         if self.edge != edge {
             self.anchor = None;
             self.rest_across = None;
+            self.rest_along = None;
             self.resting_style = None;
         }
         self.name = props.name;
@@ -211,6 +216,24 @@ impl PartViews for ChromeBody {
     fn replace(&mut self, _index: usize, view: Element) {
         self.container.replace_child(view);
     }
+}
+
+// A long strip already scrolls at rest. Let it keep its full wave as
+// the user wheels through it. Only inspect a shelf that fills its slot.
+fn overflows(tree: &TaffyTree<()>, node: NodeId, edge: ChromeEdge, room: f32) -> bool {
+    use taffy::tree::TraversePartialTree as _;
+    (0..tree.child_count(node)).any(|i| {
+        let child = tree.get_child_id(node, i);
+        let Ok(layout) = tree.layout(child) else {
+            return false;
+        };
+        let size = layout.size;
+        let length = match edge {
+            ChromeEdge::Top | ChromeEdge::Bottom => size.width,
+            ChromeEdge::Leading | ChromeEdge::Trailing => size.height,
+        };
+        length > room + 1.0 || overflows(tree, child, edge, room)
+    })
 }
 
 impl ChromeBody {
@@ -457,8 +480,9 @@ impl Decorator for ChromeBody {
         // on the bottom and trailing shelves drawn after it.
         self.raised =
             self.reserve && growing && matches!(self.edge, ChromeEdge::Leading | ChromeEdge::Top);
+        let rect = tilo_ui_base::widget::layout_rect(taffy, node, origin);
         let shift = if self.reserve {
-            let anchor = self.dock_anchor(tilo_ui_base::widget::layout_rect(taffy, node, origin));
+            let anchor = self.dock_anchor(rect);
             let previous = self.anchor.unwrap_or(anchor);
             // Rounded layout can move the midpoint half a pixel as a tile
             // grows. Accumulate small moves until the dock actually travels.
@@ -471,7 +495,30 @@ impl Decorator for ChromeBody {
         } else {
             vello::kurbo::Vec2::ZERO
         };
-        crate::magnify::layout_run(growth, self.edge, shift, || {
+        let mut spare = f64::INFINITY;
+        if self.reserve && self.shape == ChromeShape::Rounded && taffy.parent(node).is_some() {
+            let offered = tilo_ui_base::widget::offered_room(taffy, node);
+            let (length, room) = match self.edge {
+                ChromeEdge::Top | ChromeEdge::Bottom => (rect.width(), offered.width),
+                ChromeEdge::Leading | ChromeEdge::Trailing => (rect.height(), offered.height),
+            };
+            if !growing {
+                let scrolling =
+                    length + 2.0 >= f64::from(room) && overflows(taffy, node, self.edge, room);
+                self.rest_along = (!scrolling).then_some(length);
+            }
+            if let Some(rest) = self.rest_along {
+                // Leave a pixel at either end for layout rounding.
+                spare = (f64::from(room) - rest - 2.0).max(0.0);
+            }
+        }
+        let run = crate::magnify::RunLayout {
+            growth,
+            edge: self.edge,
+            shift,
+            spare,
+        };
+        crate::magnify::layout_run(run, || {
             self.container.apply_layout(taffy, node, origin);
         });
         self.rect = self.container.get_rect();

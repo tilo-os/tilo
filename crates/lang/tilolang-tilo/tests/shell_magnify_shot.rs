@@ -975,6 +975,51 @@ fn a_compact_taskbar_keeps_the_last_app_beside_the_clock_menu() {
     assert!(shell.shows("Notifications"), "{:?}", shell.said());
 }
 
+/// A pointer on a phone-sized display can magnify Mail without scrolling
+/// the launcher or the last running app out of reach.
+#[test]
+fn a_narrow_floating_dock_keeps_its_end_buttons_in_view_on_hover() {
+    let mut shell = StagedWindow::staged(
+        "the macos preset",
+        (320, 800),
+        tilo_ui_base::Theme::dark().with_reduce_motion(false),
+    );
+    shell.harness.hover_at(4., 4.);
+    settle(&mut shell);
+    let resting = dock(&shell);
+    assert_eq!(resting.len(), 6, "{resting:?}");
+    for index in [2, 0, 5, 3] {
+        let at = resting[index].center();
+        shell.harness.hover_at(at.x, at.y);
+        settle(&mut shell);
+        let grown = dock(&shell);
+        let lane = shell
+            .harness
+            .targets()
+            .into_iter()
+            .find_map(|(path, rect)| {
+                (path.ends_with("/Scrollable[0]") && rect.contains(at)).then_some(rect)
+            })
+            .expect("a scrolling lane around the dock buttons");
+        assert_eq!(grown.len(), resting.len(), "{grown:?}");
+        assert!(
+            grown[index].width() > resting[index].width() + 4.,
+            "{grown:?}"
+        );
+        assert!(grown[index].contains(at), "{at:?} left {grown:?}");
+        assert!(
+            grown
+                .iter()
+                .all(|tile| tile.x0 >= lane.x0 && tile.x1 <= lane.x1),
+            "hovering {index} clipped a button in {lane:?}: {grown:?}"
+        );
+        check_dock_spacing(&shell, 6);
+    }
+    shell.harness.hover_at(4., 4.);
+    settle(&mut shell);
+    assert_eq!(dock(&shell), resting);
+}
+
 /// Input, layout and scene preparation for a sweep across the running shell.
 /// Sample one frame per input, like a host presenting on its display clock.
 /// Assert geometry and work, never a wall-clock threshold on a shared worker.
