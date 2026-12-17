@@ -1119,7 +1119,9 @@ impl Widget for DragRun {
                 if let Some(items) = &mut self.items {
                     Widget::handle_event(&mut **items, event, ctx);
                 }
-                if self.press(self.cursor) {
+                // Keep the pressed control as the keyboard target. Focusing the
+                // whole run instead resolves to its first focusable item.
+                if self.press(self.cursor) && ctx.focus_target.is_none() {
                     *ctx.focus_target = Some(ctx.node_id);
                 }
                 // The child already received this press above.

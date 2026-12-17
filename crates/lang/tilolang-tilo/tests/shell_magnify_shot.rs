@@ -779,6 +779,8 @@ fn pressing_a_magnified_tile_keeps_its_neighbours_and_destination_still() {
     shell.harness.key("Escape");
     shell.harness.release_here();
     settle(&mut shell);
+    assert_eq!(shell.holds_keyboard().as_deref(), Some("Chat"));
+    assert_eq!(dock(&shell), grown);
     assert_eq!(width(&shell.harness.render_rgba()), before);
 }
 
