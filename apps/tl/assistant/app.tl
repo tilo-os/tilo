@@ -2538,7 +2538,7 @@ view turn_trace(
         let total = t.calls.count()
         let active = t.state == "running" or t.state == "waiting"
         let edited_count = turn_change_count(t)
-        let made_items = chat.turn_results(t)
+        let made_items = chat.turn_results(t, m)
         // A search can reveal results without editing the workspace.
         let has_changes = edited_count > 0 or t.undoable
         let meta_line = if not active { turn_meta_caption(t) } else { "" }
@@ -2697,7 +2697,7 @@ view turn_trace(
                         }
                     }
                 }
-                chat.result_rows(made_items)
+                chat.result_rows(made_items, t)
                 if meta_line != ""
                     and total == 0
                     and t.output == ""

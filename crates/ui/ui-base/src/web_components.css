@@ -1859,7 +1859,15 @@ textarea.w-input { resize: vertical; min-height: 64px; }
   transition: background var(--tilo-fade, 110ms) ease;
 }
 .w-list-row.dense { padding: 5px 8px; }
-.w-list-row.interactive { cursor: pointer; }
+.w-list-row.interactive, .w-drag-source[role="button"]:has(> .w-list-row) { cursor: pointer; }
+.w-drag-source[role="button"]:has(> .w-list-row):focus-visible {
+  outline: 2px solid var(--tilo-accent); outline-offset: -2px;
+  border-radius: var(--tilo-item-radius, 7px);
+}
+@media (hover: hover) {
+  .w-drag-source[role="button"]:hover > .w-list-row { background: var(--tilo-hover); }
+}
+.w-drag-source[role="button"]:active > .w-list-row { background: var(--tilo-selected); }
 .w-list-row .w-open-item {
   appearance: none; background: none; padding: 0; border: 0; font-family: inherit;
   text-align: start; cursor: pointer;
@@ -1869,6 +1877,7 @@ textarea.w-input { resize: vertical; min-height: 64px; }
 }
 .w-list-row .w-open-item:focus-visible { outline: none; }
 @media (pointer: coarse) {
+  .w-drag-source[role="button"] > .w-list-row,
   .w-list-row:is(.interactive, :has(.w-open-item)) { min-height: 44px; }
 }
 .w-list-row.interactive:hover { background: var(--tilo-hover); }

@@ -592,6 +592,12 @@ fn menu_of_first_row(view: &mut ViewInstance) -> Vec<(Option<String>, String)> {
 fn open_second_result(ada: &Replica, open: &mut ViewInstance) {
     let runtime = ada.host.runtime();
     let first = "tl:so.tilo.tasks:root-tasks/bread";
+    let Value::List(conversation) = ada.read(&conversation(ada), "messages") else {
+        panic!("the conversation lists its messages")
+    };
+    let address = |m| format!("tl:{CHAT_APP}:{}", target(m).id_string());
+    let prompt = address(conversation.first().expect("the prompt"));
+    let reply = address(conversation.last().expect("the reply"));
     runtime.set_invoked(
         "turn-1",
         Some(&Invoked {
@@ -609,7 +615,7 @@ fn open_second_result(ada: &Replica, open: &mut ViewInstance) {
     runtime.set_invoked(
         "step-1",
         Some(&Invoked {
-            made: vec![first.to_owned(), MILK.to_owned()],
+            made: vec![first.to_owned(), MILK.to_owned(), prompt, reply],
             ..invoked(
                 "step-1",
                 "ended",
@@ -626,6 +632,15 @@ fn open_second_result(ada: &Replica, open: &mut ViewInstance) {
     // The first result was reported twice. Both addresses must be reachable
     // from the reply even before the Tasks reading arrives.
     let messages = rows(open);
+    let previews: Vec<_> = messages
+        .iter()
+        .flat_map(|tree| tree.of_kind("ui.DragSource"))
+        .collect();
+    assert_eq!(previews.len(), 1, "the reply never links to itself");
+    assert_eq!(
+        previews[0].props.get("title"),
+        Some(&Value::text("Plan my week"))
+    );
     let results: Vec<_> = messages
         .iter()
         .flat_map(|tree| tree.of_kind("ui.ListRow"))

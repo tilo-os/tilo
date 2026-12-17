@@ -971,11 +971,13 @@ d-46c4dzpl = Durchlauf steuern
     .w-stop = Anhalten
     .w-try-again = Erneut versuchen
 
+d-4xazxnos = Nachrichtenvorschau
+
 d-ibyonbaf = Ergebniszeilen
     .w-more-results = { $remaining } weitere Ergebnisse
 
 d-bcn5mtra = Ergebniszeile
-    .w-open-item = Element öffnen
+    .w-result = Ergebnis
 
 d-lzqy37mf = Zugschritte
 

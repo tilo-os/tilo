@@ -473,6 +473,8 @@ row view voice_summary for VoiceChannel
 
 place view turn for Message
 
+row view message_summary for Message
+
 default view skill for Skill
 
 row view skill_row for Skill
@@ -4420,9 +4422,19 @@ view attachments(m: Message) {
     }
 }
 
+view message_summary(m: Message) {
+    let author = shown_name(m)
+    ui.ListRow(
+        title: if author != "" { author } else { meta(m).type_name },
+        secondary: m.body.excerpt,
+        icon: if m.turn != "" { .sparkles } else { .message_circle },
+        dense: true,
+    )
+}
+
 /// A step may report a resource before the turn does. Keep each result once,
 /// including those only a step reported, in the order the turn presents them.
-fn turn_results(t: host.Invoked) -> List<host.Resource> {
+fn turn_results(t: host.Invoked, reply: Message) -> List<host.Resource> {
     let results: List<host.Resource> = []
     let steps = t.calls.flat_map(
         c -> match invoked(c) {
@@ -4430,8 +4442,12 @@ fn turn_results(t: host.Invoked) -> List<host.Resource> {
             .none => [],
         },
     )
+    // An invocation can include its own reply among the resources it made.
+    // The local Message and a published address name the same reply.
+    let local = reply.id()
+    let published = "tl:so.tilo.chat:{local}"
     for item in t.made + steps {
-        if not results.contains(item) {
+        if item.id() != local and item.id() != published and not results.contains(item) {
             results = results + [item]
         }
     }
@@ -4439,16 +4455,16 @@ fn turn_results(t: host.Invoked) -> List<host.Resource> {
 }
 
 /// Leave room for the reply and its actions even after a batch of edits.
-view result_rows(results: List<host.Resource>) {
+view result_rows(results: List<host.Resource>, t: host.Invoked) {
     let first = if results.count() > 3 { results.take(2) } else { results }
     for item in first {
-        result_row(item, results)
+        result_row(item, results, t)
     }
     if results.count() > first.count() {
         let remaining = results.count() - first.count()
         ui.DisclosureRow("{remaining} more results", dense: true) {
             for item in results.filter(r -> not first.contains(r)) {
-                result_row(item, results)
+                result_row(item, results, t)
             }
         }
     }
@@ -4456,26 +4472,46 @@ view result_rows(results: List<host.Resource>) {
 
 /// A result's reference is an address, not the resource's typed reading.
 /// Open the original address even before its reading arrives.
-view result_row(item: host.Resource, results: List<host.Resource>) {
+view result_row(item: host.Resource, results: List<host.Resource>, t: host.Invoked) {
     let target = resource(item.id())
     let app_key = item.id().split(":").at(1) ?? ""
     let owner = device.apps.installed.find(a -> a.key == app_key)
     let title = if let r = target {
         meta(r).title
     } else {
-        let name = if let a = owner { a.name } else { std.say("Open item") }
+        let name = if let a = owner { a.name } else { std.say("Result") }
         if results.count() > 1 {
             let number = (results.index_of(item) ?? 0) + 1
             "{name} {number}"
         } else { name }
     }
     let kind = if let r = target { meta(r).noun } else { "" }
-    if let a = owner {
+    let preview: Option<host.Resource> = if let r = target {
+        if meta(r).row { .some(r) } else { .none }
+    } else { .none }
+    if let r = preview {
+        ui.DragSource(item.id(), title: title) {
+            on activate: session.open(item)
+            show(r, row: true)
+        }
+    } else if let a = owner {
         ui.ListRow(title, value: kind, icon: a.icon, dense: true, wrap_title: true) {
             on activate: session.open(item)
         }
     } else {
-        ui.ListRow(title, value: kind, icon: .arrow_up_right, dense: true, wrap_title: true) {
+        let detail = if target == .none {
+            if let c = t.calls.find(c -> (invoked(c)?.made ?? []).contains(item)) {
+                invoked(c)?.title ?? ""
+            } else { "" }
+        } else { "" }
+        ui.ListRow(
+            title,
+            secondary: detail,
+            value: kind,
+            icon: .arrow_up_right,
+            dense: true,
+            wrap_title: true,
+        ) {
             on activate: session.open(item)
         }
     }
@@ -4511,7 +4547,7 @@ view turn_steps(m: Message) {
                 }
             }
         }
-        result_rows(turn_results(t))
+        result_rows(turn_results(t, m), t)
     }
 }
 
