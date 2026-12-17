@@ -1962,6 +1962,10 @@ impl WebRender for DragSource {
             let _ = write!(out, " data-title=\"{}\"", escape(t));
         }
         if ctx.has_event("activate") {
+            out.push_str(" role=\"button\" tabindex=\"0\"");
+            if let Some(label) = title {
+                let _ = write!(out, " aria-label=\"{}\"", escape(label));
+            }
             ctx.write_event_attrs("activate", out);
         }
         out.push('>');
@@ -1982,6 +1986,13 @@ impl WebRender for DropTarget {
             "<div class=\"w-drop-target w-drop-zone{fill}\" data-drop-zone=\"1\""
         );
         ctx.write_key_attr(out);
+        if !props.guide_for.is_empty() {
+            let ids = serde_json::Value::from(props.guide_for).to_string();
+            let _ = write!(out, " data-guide-for=\"{}\"", escape(&ids));
+            if props.guide_end {
+                out.push_str(" data-guide-end");
+            }
+        }
         if ctx.has_event("drop") {
             out.push_str(" data-drop-ev=\"drop\"");
         }

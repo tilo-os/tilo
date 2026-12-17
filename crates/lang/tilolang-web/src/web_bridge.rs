@@ -795,17 +795,36 @@ impl WebUiPage {
                     let Some((level, node)) = self.window.find_node(source) else {
                         return Ok(self.render());
                     };
-                    let Some(WireVal::Text(id)) = node.props.get("carries") else {
+                    let Some((destination, target)) = self.window.find_node(key) else {
                         return Ok(self.render());
                     };
+                    if destination != level || !target.events.contains_key("drop") {
+                        return Ok(self.render());
+                    }
                     let Some(Json::Array(at)) = val_json else {
                         return Ok(self.render());
                     };
-                    if self.window.find_node(key).is_none_or(|(destination, map)| {
-                        destination != level || !map.events.contains_key("drop")
-                    }) {
+                    let id = if target.kind == "ui.DropTarget" {
+                        let Some(WireVal::Text(id)) = node.props.get("resource") else {
+                            return Ok(self.render());
+                        };
+                        if node.kind != "ui.DragSource" || id.is_empty() {
+                            return Ok(self.render());
+                        }
+                        if let Some(WireVal::List(allowed)) = target.props.get("guide_for")
+                            && !allowed.is_empty()
+                            && !allowed
+                                .iter()
+                                .any(|v| matches!(v, WireVal::Text(value) if value == id))
+                        {
+                            return Ok(self.render());
+                        }
+                        id
+                    } else if let Some(WireVal::Text(id)) = node.props.get("carries") {
+                        id
+                    } else {
                         return Ok(self.render());
-                    }
+                    };
                     (
                         level,
                         key,

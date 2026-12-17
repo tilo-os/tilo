@@ -284,12 +284,15 @@ view shell_settings(s: Shell) {
 /// The live inspector and the layout picker change the same visibility policy.
 view showing_options(s: Shell, bar: Bool = false) {
     let current = if bar { s.bar_showing } else { s.dock_showing }
-    ui.ToggleGroup(caption: "When it shows", fill: true) {
-        for showing in cases(Showing) {
-            ui.Segment(showing.label(), chosen: current == showing) {
-                on press: if bar {
-                    set_bar_showing(s, showing)
-                } else { set_dock_showing(s, showing) }
+    row(gap: .tight, align: .center, distribute: .between, wrap: true) {
+        ui.Text("When it shows", role: .label)
+        ui.MenuButton(current.label(), icon: .chevron_down) {
+            for showing in cases(Showing) {
+                ui.MenuItem(showing.label(), checked: current == showing) {
+                    on choose: if bar {
+                        set_bar_showing(s, showing)
+                    } else { set_dock_showing(s, showing) }
+                }
             }
         }
     }

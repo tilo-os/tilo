@@ -993,6 +993,58 @@ test('a formatting request acts once on the selected draft text', async t => {
   assert.deepEqual(result, ['**Café** noir', 'Café noir']);
 });
 
+test('desktop handles only offer matching edges and commit once on release', async t => {
+  const css = readFileSync(new URL('../../../../ui/ui-base/src/web_components.css', import.meta.url), 'utf8');
+  const html = '<div class="w-layer" style="height:100%;width:100%">' +
+    ['leading','trailing'].map((edge,i) =>
+      '<div class="w-col" data-at="' + edge + '"><div class="w-col">' +
+      '<div class="w-drop-target" data-k="' + edge + '" data-guide-for="[&quot;' +
+      (i ? 'dock' : 'other') + '&quot;]"><div style="width:76px;height:180px"></div></div></div></div>'
+    ).join('') +
+    '<div class="w-layer"><div class="w-chrome-body" data-edge="bottom">' +
+    '<div class="w-drag-source" draggable="true" data-resource="dock" data-k="handle" data-title="Dock" ' +
+    'data-a="fire" data-ev="activate" style="width:100px;height:48px;margin:90px auto">Dock</div></div></div></div>';
+  const tab = await fixture(t, `
+    export default function init() { window.events = []; }
+    export function web_open_app() {
+      return JSON.stringify({ok:true,handle:1,body:${JSON.stringify(html)},css:${JSON.stringify(css)}});
+    }
+    export function web_act(h,cmd) { window.events.push(JSON.parse(cmd)); return '{"ok":true}'; }
+    export function web_close_app() {}
+  `);
+  await tab.send('Emulation.setDeviceMetricsOverride',{width:800,height:540,deviceScaleFactor:1,mobile:false});
+  const [x,y] = await tab.evaluate(`(async () => {
+    const {mountTilolangApp} = await import('/shell/tilolang-view.mjs');
+    await new Promise(onReady => window.pane = mountTilolangApp({container:document.body,
+      appDir:'apps/tl/shell',appId:'so.tilo.shell',client:{onChanges(){return ()=>{};}},onReady}));
+    await new Promise(requestAnimationFrame);
+    const box = document.querySelector('[data-edge-handle]').getBoundingClientRect();
+    return [box.x+20,box.y+20];
+  })()`);
+  const mouse = (type,x,y) => tab.send('Input.dispatchMouseEvent',
+    {type,x,y,button:'left',buttons:type==='mouseReleased'?0:1,clickCount:1});
+  await mouse('mousePressed',x,y);
+  await mouse('mouseMoved',770,270);
+  assert.deepEqual(await tab.evaluate(`new Promise(resolve=>requestAnimationFrame(() => resolve([
+    document.querySelectorAll('[data-available]').length,
+    document.querySelector('[data-over]')?.dataset.k,events.length
+  ])))`),[1,'trailing',0]);
+  await tab.send('Input.dispatchKeyEvent',{type:'keyDown',key:'Escape',code:'Escape'});
+  await mouse('mouseReleased',770,270);
+  assert.equal(await tab.evaluate("events.length + document.querySelectorAll('[data-available],.w-edge-ghost').length"),0);
+  await mouse('mousePressed',x,y);
+  await mouse('mouseReleased',x,y);
+  assert.equal(await tab.evaluate('events.shift()?.event'),'activate');
+  await tab.send('Emulation.setTouchEmulationEnabled',{enabled:true});
+  const touch = (type,...touchPoints) => tab.send('Input.dispatchTouchEvent',{type,touchPoints});
+  await touch('touchStart',{x,y});
+  await touch('touchMove',{x:770,y:270});
+  await touch('touchEnd');
+  assert.deepEqual(await tab.evaluate('events.map(e=>[e.event,e.key,e.source,e.value])'),
+    [['drop','trailing','handle',[46,90]]]);
+  await tab.evaluate('pane.dispose()');
+});
+
 test('dock hover follows distance on both axes without moving its layout or swallowing the press', async t => {
   const css = readFileSync(new URL('../../../../ui/ui-base/src/web_components.css', import.meta.url), 'utf8');
   const run = vertical => '<div class="w-chrome-body rounded" data-edge="' + (vertical ? 'leading' : 'bottom') + '">' +

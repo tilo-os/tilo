@@ -754,6 +754,133 @@ function packageAudio(surface, read, send, notify) {
   };
 }
 
+// Edge guides are behind the workspace. Hit-test their resting rectangles
+// during capture, never the controls or windows painted above them.
+function edgeGestures(surface, send) {
+  const doc = surface.ownerDocument, win = doc.defaultView;
+  const controller = new win.AbortController();
+  const on = (node, name, fn, capture = false) =>
+    node.addEventListener(name, fn, {capture, signal:controller.signal});
+  const ghost = doc.createElement('div');
+  ghost.className = 'w-edge-ghost';
+  ghost.setAttribute('aria-hidden', 'true');
+  const reduced = win.matchMedia('(prefers-reduced-motion: reduce)');
+  let positions = new Map();
+  let held, frame, swallow = false;
+  function reset() {
+    win.cancelAnimationFrame(frame);
+    frame = null;
+    const drag = held;
+    held = null;
+    if (!drag) return;
+    ghost.remove();
+    drag.source.removeAttribute('data-moving');
+    for (const {lane} of drag.targets) {
+      lane.removeAttribute('data-available');
+      lane.removeAttribute('data-over');
+    }
+    if (drag.source.hasPointerCapture(drag.id)) drag.source.releasePointerCapture(drag.id);
+  }
+  function locate(x, y) {
+    return held.targets.find(({box}) => x >= box.left && x < box.right && y >= box.top && y < box.bottom);
+  }
+  function paint() {
+    frame = null;
+    const {x,y,targets} = held;
+    const next = locate(x,y);
+    if (next !== held.over) {
+      held.over = next;
+      for (const target of targets) target.lane.toggleAttribute('data-over', target === next);
+    }
+    ghost.style.translate = Math.max(0, x + 12 > held.maxX ? x - held.width - 12 : x + 12) + 'px ' +
+      Math.max(0, Math.min(y + 12, held.maxY)) + 'px';
+  }
+  on(surface, 'pointerdown', e => {
+    if (held || !e.isPrimary || e.button !== 0) return;
+    swallow = false;
+    const source = e.target.closest?.('[data-edge-handle]');
+    if (!source) return;
+    const targets = [...surface.querySelectorAll('[data-guide-for]')]
+      .filter(lane => JSON.parse(lane.dataset.guideFor).includes(source.dataset.resource))
+      .map(lane => ({lane, key:lane.dataset.k, box:lane.getBoundingClientRect()}));
+    if (!targets.length) return;
+    held = {source, targets, key:source.dataset.k, id:e.pointerId, x:e.clientX, y:e.clientY};
+    source.setPointerCapture(e.pointerId);
+  });
+  on(surface, 'dragstart', e => {
+    if (e.target.closest?.('[data-edge-handle]')) e.preventDefault();
+  });
+  on(surface, 'pointermove', e => {
+    if (e.pointerId !== held?.id) return;
+    if (!held.moving) {
+      if (Math.hypot(e.clientX-held.x,e.clientY-held.y) < 5) return;
+      held.moving = swallow = true;
+      held.source.setAttribute('data-moving','');
+      for (const {lane} of held.targets) lane.setAttribute('data-available','');
+      ghost.textContent = held.source.dataset.title;
+      surface.appendChild(ghost);
+      held.width = ghost.offsetWidth;
+      held.maxX = win.innerWidth - held.width;
+      held.maxY = win.innerHeight - ghost.offsetHeight;
+    }
+    held.x = e.clientX;
+    held.y = e.clientY;
+    frame ??= win.requestAnimationFrame(paint);
+  });
+  on(surface, 'pointerup', e => {
+    if (held?.id !== e.pointerId) return;
+    const source = held.key;
+    const drop = held.moving && locate(e.clientX,e.clientY);
+    reset();
+    if (drop) send({kind:'fire', event:'drop', key:drop.key, source,
+      value:[Math.floor(e.clientX-drop.box.left), Math.floor(e.clientY-drop.box.top)]});
+  });
+  on(surface, 'click', e => {
+    if (!swallow || !e.detail || !e.target.closest?.('[data-edge-handle]')) return;
+    swallow = false;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+  }, true);
+  for (const event of ['pointercancel','lostpointercapture']) on(surface,event,e => {
+    if (e.pointerId === held?.id) reset();
+  });
+  on(win,'blur',reset);
+  on(win,'resize',reset);
+  on(win,'keydown',e => {
+    if (held && e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); reset(); }
+  },true);
+  return {
+    refresh() {
+      const lanes = [...surface.querySelectorAll('[data-guide-for]')];
+      const allowed = new Set(lanes.flatMap(lane => JSON.parse(lane.dataset.guideFor)));
+      const next = new Map();
+      for (const source of surface.querySelectorAll('.w-drag-source[data-resource]')) {
+        const id = source.dataset.resource;
+        source.toggleAttribute('data-edge-handle', allowed.has(id));
+        const body = source.closest('.w-chrome-body');
+        if (!body || !allowed.has(id)) continue;
+        const edge = body.dataset.edge;
+        next.set(id, edge);
+        // A swap moves two docks. Settle each at its own new edge, without
+        // interpolating through the windows or stretching its icons.
+        if (!positions.has(id) || positions.get(id) === edge || reduced.matches) continue;
+        const from = {top:'0 -16px',bottom:'0 16px',leading:'-16px 0',trailing:'16px 0'}[edge];
+        if (from) body.animate([{translate:from,opacity:.55},{translate:'0 0',opacity:1}],
+          {duration:220,easing:'cubic-bezier(.2,.85,.25,1)'});
+      }
+      positions = next;
+      if (held && (!surface.contains(held.source) || held.source.dataset.k !== held.key ||
+        !held.source.hasAttribute('data-edge-handle') ||
+        held.targets.some(t => !lanes.includes(t.lane) || t.key !== t.lane.dataset.k))) reset();
+    },
+    dispose() {
+      reset();
+      controller.abort();
+      for (const handle of surface.querySelectorAll('[data-edge-handle]')) handle.removeAttribute('data-edge-handle');
+    },
+  };
+}
+
 // Drawings use fractions of the drawing, including coordinates outside
 // the box. Keep the original box for a grip that moves during its drag.
 function drawingGestures(surface, send) {
@@ -1716,7 +1843,7 @@ export function mountTilolangApp({
 
   const styleEl = doc.createElement('style');
   const surface = doc.createElement('div');
-  let dock, flights, canvases, drawings, audio;
+  let dock, flights, canvases, drawings, edges, audio;
   surface.style.cssText = 'flex:1;min-height:0;width:100%;height:100%;position:relative;display:flex;flex-direction:column;';
 
   function renderSkeleton() {
@@ -2513,6 +2640,13 @@ export function mountTilolangApp({
     flights?.refresh();
     if (!drawings && html.includes('w-drawing')) drawings = drawingGestures(surface, sendWebCmd);
     drawings?.refresh();
+    if (html.includes('data-guide-for')) {
+      edges ??= edgeGestures(surface, sendWebCmd);
+      edges.refresh();
+    } else if (edges) {
+      edges.dispose();
+      edges = null;
+    }
     if (!audio && html.includes('data-medium') && engine?.mod.web_media) {
       audio = packageAudio(surface, key => engine.mod.web_media(handle, key), sendWebCmd, onToast);
     }
@@ -3771,6 +3905,7 @@ export function mountTilolangApp({
       dock?.dispose();
       canvases?.dispose();
       drawings?.dispose();
+      edges?.dispose();
       audio?.dispose();
       flushPendingEditPressed();
       clearTimeout(resizeTimer);

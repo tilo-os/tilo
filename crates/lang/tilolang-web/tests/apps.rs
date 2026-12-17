@@ -834,6 +834,54 @@ fn the_empty_desktop_and_files_keep_their_card_sizes_in_a_phone_pane() {
 }
 
 #[test]
+fn desktop_editor_moves_a_dock_but_rejects_a_bar_on_a_side_edge() {
+    let files = files_json(&app_files());
+    let page = open(
+        &files,
+        "apps/tl/shell",
+        r#"{"scenario":"editing the desktop","width":1120,"height":730}"#,
+    );
+    let body = page["body"].as_str().expect("editor");
+    let side = body.split_once(r#"data-at="trailing""#).unwrap().1;
+    let lane = side
+        .split('<')
+        .find(|tag| tag.contains("data-guide-for="))
+        .unwrap();
+    let key = |tag: &str| {
+        tag.split_once("data-k=\"")
+            .unwrap()
+            .1
+            .split('"')
+            .next()
+            .unwrap()
+            .to_owned()
+    };
+    let drop_on_side = |title: &str| {
+        let handle_tag = body
+            .split('<')
+            .find(|tag| {
+                tag.contains("w-drag-source") && tag.contains(&format!("data-title=\"{title}\""))
+            })
+            .unwrap();
+        let cmd = serde_json::json!({
+            "kind":"fire", "event":"drop", "key":key(lane), "source":key(handle_tag), "value":[22,40]
+        });
+        let result: Json =
+            serde_json::from_str(&tilolang_web::web_act(handle(&page), &cmd.to_string())).unwrap();
+        assert_eq!(result["ok"], true, "{}", result["message"]);
+        result["body"].as_str().unwrap().to_owned()
+    };
+    let refused = drop_on_side("Top bar");
+    assert!(refused.contains(r#"data-edge="bottom""#));
+    assert!(!refused.contains(r#"data-edge="trailing""#));
+    let moved = drop_on_side("Dock");
+    assert!(moved.contains(r#"data-edge="trailing""#));
+    assert!(!moved.contains(r#"data-edge="bottom""#));
+    assert!(moved.contains(r#"data-edge="leading""#));
+    assert!(tilolang_web::app_close(handle(&page)));
+}
+
+#[test]
 fn a_docked_strip_only_meets_the_display_opposite_the_dock() {
     let files = files_json(&app_files());
     for (scenario, leading, trailing) in [
