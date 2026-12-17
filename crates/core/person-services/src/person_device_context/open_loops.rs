@@ -2032,8 +2032,11 @@ pub fn format_open_loops_for_distillation(book: &OpenLoopsBook, now_ms: i64) -> 
     }
     let age_days = |ms: i64| now_ms.saturating_sub(ms).max(0) / 86_400_000;
     let mut out = String::from(
-        "\n## Longitudinal Operational Ledger (Prior Plans, Blockers, Loops & Dismissals)\n(Use this to track multi-week drift, persistent blockers, and closing signals. Emit `resolvedLoopIds` for any active loop proven done. NEVER resurrect closed/dismissed loops unless a genuinely NEW event happened AFTER closure.)\n",
+        "\n## Longitudinal Operational Ledger (Prior Plans, Blockers, Loops & Dismissals)\n(Use this to track multi-week drift, persistent blockers, and closing signals. NEVER resurrect closed/dismissed loops unless a genuinely NEW event happened AFTER closure.)\n",
     );
+    if view.active.iter().any(|item| item.state.is_active()) {
+        out.push_str("Emit `resolvedLoopIds` for any active loop proven done.\n");
+    }
     if !book.plans.is_empty() {
         out.push_str(
             "### Previously Tracked Plans & Goals (update status/realityCheck if momentum shifted)\n",
