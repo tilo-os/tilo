@@ -632,6 +632,10 @@ pub struct FilesItems<'a> {
     /// What it reads: what it moves, renames, puts in the trash or brings back, copies or packs
     /// (with all a folder holds), or unpacks.
     pub reads: &'a [Vec<String>],
+    /// What it takes along with an item it writes: everything inside a folder it puts in the
+    /// trash or deletes. All of it goes, or none: a change taking along one item a rule keeps the
+    /// caller from is refused whole, so nothing the caller is kept from is moved or destroyed.
+    pub taken: &'a [Vec<String>],
 }
 
 /// Asked of a change of a workspace's tree once it is ready and before the tree is touched:

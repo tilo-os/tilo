@@ -58,6 +58,7 @@ impl FilesTreePuts for Recorder {
         confirm(FilesItems {
             writes: Some(&[]),
             reads: &[],
+            taken: &[],
         })?;
         self.puts.lock().unwrap().push((
             workspace.to_string(),
@@ -96,6 +97,7 @@ impl FilesTreePuts for Recorder {
         confirm(FilesItems {
             writes: Some(&[]),
             reads: &[],
+            taken: &[],
         })?;
         self.changes.lock().unwrap().push((
             verb.to_owned(),
@@ -301,7 +303,7 @@ fn a_file_goes_into_the_folder_the_caller_may_write_and_not_one_it_may_not() {
     )
     .expect_err("a stranger's put is refused");
     assert!(
-        matches!(&refused, ActionCallError::Refused { reason } if reason.contains("write its files")),
+        matches!(&refused, ActionCallError::Refused { reason } if *reason == crate::i18n::t("files-put-refused")),
         "{refused:?}"
     );
     assert!(recorder.puts.lock().unwrap().is_empty(), "nothing was put");
@@ -354,7 +356,7 @@ fn a_verb_is_decided_by_the_tree_verbs_it_is_carried_out_as() {
     )
     .expect_err("the trash is refused");
     assert!(
-        matches!(&refused, ActionCallError::Refused { reason } if reason.contains("trash")),
+        matches!(&refused, ActionCallError::Refused { reason } if *reason == crate::i18n::t("files-change-refused")),
         "{refused:?}"
     );
     assert_eq!(
@@ -382,7 +384,7 @@ fn deleting_for_good_is_a_grant_of_its_own() {
     let refused = call(&files, &keeper, verb("purge", &json!({"all": true})))
         .expect_err("deleting for good is refused");
     assert!(
-        matches!(&refused, ActionCallError::Refused { reason } if reason.contains("purge")),
+        matches!(&refused, ActionCallError::Refused { reason } if *reason == crate::i18n::t("files-change-refused")),
         "{refused:?}"
     );
     let changes = recorder.changes.lock().unwrap();

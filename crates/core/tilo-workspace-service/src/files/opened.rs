@@ -287,6 +287,7 @@ impl OpenedFiles {
                         confirm(FilesItems {
                             writes: Some(&going),
                             reads: &[],
+                            taken: &[],
                         })?;
                         let placed = tree.put_files(&to_put)?;
                         // A folder's answer names how many files it put, not each: the caller sent the

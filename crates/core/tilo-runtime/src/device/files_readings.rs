@@ -137,14 +137,14 @@ fn reading(folders: &dyn Folders, caller: &Caller, resource: &str) -> Result<Val
     let id = WorkspaceId::parse(workspace).ok_or("that workspace has no id this device reads")?;
     let puts = folders
         .puts()
-        .ok_or("The workspace's folder is not served on this computer.")?;
+        .ok_or_else(|| crate::i18n::t("files-not-served"))?;
     // What the reader reaches, as the one decision on each item answers it: a member whose role
     // is over the whole workspace reads every entry but what a Deny keeps from them, and one let
     // into items alone reads theirs. The tree is read only where an item holds a rule for them.
     let (trash, items) = if rules_on_items(folders, caller, workspace) {
         let trash = access::trashed(&mut |arguments| puts.read(id, tree::LIST, arguments))?;
-        let items = tree_of(folders, workspace)
-            .ok_or("The workspace's folder is not served on this computer.")?;
+        let items =
+            tree_of(folders, workspace).ok_or_else(|| crate::i18n::t("files-not-served"))?;
         (trash, items)
     } else {
         (Vec::new(), Vec::new())
@@ -152,7 +152,7 @@ fn reading(folders: &dyn Folders, caller: &Caller, resource: &str) -> Result<Val
     let tree = access::TreeIndex::new(workspace, &items).with_trash(&trash);
     let reach = reach_of(folders, caller, workspace, &tree)
         .filter(access::TreeReach::reads_any)
-        .ok_or("You can't read this workspace's files: it doesn't let you.")?;
+        .ok_or_else(|| crate::i18n::t("files-read-refused"))?;
     // A folder kept from the reader reads exactly as one that is not there, and a trashed entry
     // is checked by the folders it was deleted from, as a folder's entry is by where it is.
     let listing = reach.list(&arguments, &mut |arguments| {

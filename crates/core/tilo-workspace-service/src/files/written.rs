@@ -32,15 +32,23 @@ pub(in crate::files) fn at_path(tree: &Namespace, path: &str) -> Vec<String> {
 /// The item at `path` and each one below it, as a copy or an archive of it reads them.
 fn with_all_below(tree: &Namespace, path: &str) -> Vec<Vec<String>> {
     let chain = at_path(tree, path);
-    let mut chains = match chain.first() {
-        Some(top) => tree.chains_below(top),
-        None => Vec::new(),
-    };
-    for below in &mut chains {
-        below.extend(chain.iter().cloned());
-    }
+    let mut chains = inside(tree, &chain);
     chains.push(chain);
     chains
+}
+
+/// Everything inside the item `chain` names (its node, then each folder's above it), each by its
+/// node and then each folder's above it up through `chain`'s: what putting it in the trash or
+/// deleting it takes along.
+fn inside(tree: &Namespace, chain: &[String]) -> Vec<Vec<String>> {
+    let Some(top) = chain.first() else {
+        return Vec::new();
+    };
+    let mut below = tree.chains_below(top);
+    for inner in &mut below {
+        inner.extend(chain.iter().cloned());
+    }
+    below
 }
 
 /// The item `id` of the trash, then the folders it was deleted from
@@ -71,6 +79,7 @@ fn in_trash(tree: &Namespace, entries: &[String]) -> Vec<String> {
 pub(super) struct Items {
     writes: Option<Vec<Vec<String>>>,
     reads: Vec<Vec<String>>,
+    taken: Vec<Vec<String>>,
 }
 
 impl Items {
@@ -79,6 +88,7 @@ impl Items {
         FilesItems {
             writes: self.writes.as_deref(),
             reads: &self.reads,
+            taken: &self.taken,
         }
     }
 
@@ -114,6 +124,7 @@ pub(super) fn read_by_archive(
     Items {
         writes: Some(Vec::new()),
         reads,
+        taken: Vec::new(),
     }
 }
 
@@ -125,6 +136,7 @@ pub(super) fn by_verb(tree: &Namespace, verb: &str, arguments: &Map<String, Valu
     let word = |key| word(arguments, key).unwrap_or_default();
     let listed = |key| listed(arguments, key).unwrap_or_default();
     let at = |folder: &str, name: &str| at_path(tree, &joined(folder, name));
+    let mut taken = Vec::new();
     let (writes, reads) = match verb {
         "new-folder" => (vec![at(&named("parent"), &word("name"))], Vec::new()),
         // A renamed or moved entry is read where it was and written at both ends.
@@ -155,6 +167,10 @@ pub(super) fn by_verb(tree: &Namespace, verb: &str, arguments: &Map<String, Valu
             let trashed: Vec<Vec<String>> = (listed("entries").iter())
                 .map(|entry| at(&folder, entry))
                 .collect();
+            taken = trashed
+                .iter()
+                .flat_map(|chain| inside(tree, chain))
+                .collect();
             (trashed.clone(), trashed)
         }
         "restore" | "purge" => {
@@ -163,6 +179,12 @@ pub(super) fn by_verb(tree: &Namespace, verb: &str, arguments: &Map<String, Valu
                 _ => in_trash(tree, &listed("entries")),
             };
             let chains: Vec<Vec<String>> = ids.iter().map(|id| from_trash(tree, id)).collect();
+            if verb == "purge" {
+                taken = chains
+                    .iter()
+                    .flat_map(|chain| inside(tree, chain))
+                    .collect();
+            }
             (chains.clone(), chains)
         }
         WRITE_FILE => (vec![at(&named("folder"), &word("name"))], Vec::new()),
@@ -178,11 +200,13 @@ pub(super) fn by_verb(tree: &Namespace, verb: &str, arguments: &Map<String, Valu
             return Items {
                 writes: None,
                 reads: Vec::new(),
+                taken: Vec::new(),
             };
         }
     };
     Items {
         writes: Some(writes),
         reads,
+        taken,
     }
 }

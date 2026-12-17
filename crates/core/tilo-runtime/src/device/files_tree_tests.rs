@@ -1926,3 +1926,89 @@ async fn a_deny_on_reading_a_folder_keeps_what_it_holds_in_it() {
         assert_eq!(denied, missing, "{action}");
     }
 }
+
+/// Putting a folder in the trash, or deleting it from there for good, takes along everything it
+/// holds. A file a Deny keeps an editor from writing, or a folder one keeps them from reading,
+/// stays where it is: the editor is told so in words that name nothing they are kept from, and
+/// nothing of the folder moves or is destroyed.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_folder_holding_what_a_deny_keeps_neither_goes_to_the_trash_nor_is_deleted() {
+    let state = tempfile::tempdir().unwrap();
+    let laptop = Box::pin(EditorLaptop::start(state.path())).await;
+    for (folder, name) in [
+        ("P", "keep.md"),
+        ("P", "mine.md"),
+        ("S/R", "hidden.md"),
+        ("S", "mine.md"),
+        ("Q", "keep.md"),
+        ("Q", "mine.md"),
+    ] {
+        laptop
+            .bob_calls(write_call(folder, name, "# kept"))
+            .await
+            .expect("Bob writes the file before the Deny");
+    }
+    let taken_out = crate::i18n::t("files-taken-kept-out");
+    laptop
+        .deny(
+            "no-writing-p-keep",
+            "P/keep.md",
+            tilo_action_types::KindSet::UNDOABLE,
+        )
+        .await;
+    laptop
+        .deny("no-reading-s-r", "S/R", tilo_action_types::KindSet::READ)
+        .await;
+    for (folder, held) in [
+        ("P", vec!["P/keep.md", "P/mine.md"]),
+        ("S", vec!["S/R", "S/R/hidden.md", "S/mine.md"]),
+    ] {
+        let said = laptop
+            .bob_calls((
+                "trash",
+                serde_json::json!({"folder": "", "entries": [folder]}),
+            ))
+            .await
+            .expect_err("a folder holding what Bob is kept from does not go to the trash");
+        assert!(said.contains(&taken_out), "{folder}: {said}");
+        assert!(
+            !said.contains("keep.md") && !said.contains("hidden"),
+            "{said}"
+        );
+        assert_eq!(laptop.paths_below(folder), held, "{folder} stays whole");
+    }
+
+    // The owner puts `Q` in the trash; Bob deletes it from there for good, by name or all at once.
+    laptop
+        .deny(
+            "no-writing-q-keep",
+            "Q/keep.md",
+            tilo_action_types::KindSet::UNDOABLE,
+        )
+        .await;
+    let (puts, id) = laptop.puts();
+    let as_itself = |_: tilo_broker_core::services::FilesItems<'_>| -> Result<Vec<String>, String> {
+        Ok(Vec::new())
+    };
+    let change = |verb: &str, arguments: serde_json::Value| {
+        puts.change(id, verb, arguments.as_object().unwrap(), None, &as_itself)
+            .expect("the tree takes it");
+    };
+    change("trash", serde_json::json!({"folder": "", "entries": ["Q"]}));
+    for purge in [
+        serde_json::json!({"entries": ["Q"]}),
+        serde_json::json!({"all": true}),
+    ] {
+        let said = laptop
+            .bob_calls(("purge", purge))
+            .await
+            .expect_err("a folder holding what Bob is kept from is not deleted");
+        assert!(said.contains(&taken_out), "{said}");
+    }
+    change("restore", serde_json::json!({"entries": ["Q"]}));
+    assert_eq!(
+        laptop.paths_below("Q"),
+        ["Q/keep.md", "Q/mine.md"],
+        "nothing of the folder was destroyed"
+    );
+}

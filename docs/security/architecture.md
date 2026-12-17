@@ -661,7 +661,13 @@ on any folder above it, or on the tree as a whole, is final, whatever a share or
 it denies is missing. It is not listed or counted in a folder or the trash, it does not read by its
 path however that path is spelled, the mount does not reach it, and a share of it to that person is
 refused in words. Every write path decides a write the same way: the mount, Files' actions and tree
-verbs, and what native capture or a nearby device brings in.
+verbs, and what native capture or a nearby device brings in. A folder that holds something a Deny
+keeps from the person neither goes to the trash nor is deleted for good: the request is refused in
+words that name nothing inside it, and the folder stays whole.
+
+**The limit of a refused write.** A write into a denied folder, or a move into it, is refused in
+words, where a write into a folder that is not there would make it. The writer named the path, so
+the refusal tells them only that something is there, never what it holds.
 
 **The limit of a Deny.** A Deny hides items in every view and access path, but the tree's names and
 the group keys still reach every member device, so a Deny does not keep a name off a member's own
@@ -716,6 +722,8 @@ right now. Continuous enforcement comes from the sealed root, not from attestati
 - That redaction can un-share data (§2.2).
 - That a Deny on a file or folder keeps its name off a member's own device. It keeps the item out of
   every view and access path there; the tree's names and the group keys still reach the device (§7.6).
+- That a denied folder is indistinguishable from a missing one to someone writing into it. A write
+  there is refused, where a missing folder would be made (§7.6).
 - That attestation proves anything about the running state after boot (§8).
 - That a machine without a TPM is equally protected against a thief. It is equally protected
   against every *other* adversary, and that distinction is the design (§4.7).

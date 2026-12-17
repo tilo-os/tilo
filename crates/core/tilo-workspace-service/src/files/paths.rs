@@ -404,6 +404,7 @@ impl Paths {
             admits(FilesItems {
                 writes: Some(&[super::opened::written::at_path(tree, &path)]),
                 reads: &[],
+                taken: &[],
             })?;
             tree.write_file(
                 &folder,

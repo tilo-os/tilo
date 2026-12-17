@@ -38,6 +38,9 @@ const PUT_KEPT_OUT: &str = "files-put-kept-out";
 const CHANGE_KEPT_OUT: &str = "files-change-kept-out";
 /// What a call that may change any item is told where a rule keeps the caller from changing one.
 const ANY_KEPT_OUT: &str = "files-change-any-kept-out";
+/// What a verb is told where it would take along an item a rule keeps the caller from: one put
+/// in the trash or deleted with the folder around it.
+const TAKEN_KEPT_OUT: &str = "files-taken-kept-out";
 
 /// What decides a call on the workspace's folder.
 pub(crate) trait Folders: Send + Sync {
@@ -372,6 +375,23 @@ impl LocalFiles {
             return Err(crate::i18n::t("files-change-taken-back"));
         }
         let unread = Self::unread_items(&workspace, caller, now, items.reads);
+        // What goes along with an item the change writes goes whole or not at all. An item the
+        // caller cannot see is answered as missing by the change, and so is what is inside it.
+        let taken: Vec<Vec<String>> = (items.taken.iter())
+            .filter(|chain| !chain.iter().any(|node| unread.contains(node)))
+            .cloned()
+            .collect();
+        let unread_taken = Self::unread_items(&workspace, caller, now, &taken);
+        if !unread_taken.is_empty()
+            || !Self::may_write_items(&workspace, caller, (now, file_verbs), Some(&taken))
+        {
+            tracing::warn!(
+                caller = ?caller.acting(),
+                "a change of a workspace's folder was refused: it would take along an item a \
+                 rule keeps the caller from"
+            );
+            return Err(crate::i18n::t(TAKEN_KEPT_OUT));
+        }
         let writes: Option<Vec<Vec<String>>> = items.writes.map(|writes| {
             (writes.iter())
                 .filter(|chain| !chain.iter().any(|node| unread.contains(node)))
@@ -405,17 +425,13 @@ impl LocalFiles {
                 caller = ?caller.acting(),
                 "putting a file into a workspace was refused: the workspace does not let the caller write its files"
             );
-            return Err(
-                "You can't put files into this workspace's folder: it doesn't let you write its \
-                 files."
-                    .into(),
-            );
+            return Err(crate::i18n::t("files-put-refused"));
         }
         Self::signed_for_agent(caller, request)?;
         let puts = self
             .folders
             .puts()
-            .ok_or("The workspace's folder is not served on this computer.")?;
+            .ok_or_else(|| crate::i18n::t("files-not-served"))?;
         let context = Self::caller_context(caller, request);
         let call = FilesPutCall { context, request };
         let confirm = |items: FilesItems<'_>| {
@@ -435,14 +451,12 @@ impl LocalFiles {
         let (id, workspace, parsed) = self.workspace(caller)?;
         let file_verbs = Self::file_verbs_of(verb);
         if !Self::may_change_tree(&workspace, caller, self.folders.now(), file_verbs) {
-            return Err(format!(
-                "You can't change this workspace's folder: it doesn't let you {verb} its files."
-            ));
+            return Err(crate::i18n::t("files-change-refused"));
         }
         let puts = self
             .folders
             .puts()
-            .ok_or("The workspace's folder is not served on this computer.")?;
+            .ok_or_else(|| crate::i18n::t("files-not-served"))?;
         let arguments = Self::arguments(request);
         let context = Self::caller_context(caller, request);
         let call = FilesPutCall { context, request };
