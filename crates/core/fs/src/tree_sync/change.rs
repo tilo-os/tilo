@@ -7,6 +7,7 @@
 //! chunks the workspace does not hold first, the tree's own record that names them last. What a
 //! caller reads is read from the tree as the workspace has it now.
 
+use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use tilo_lock::MutexRecover as _;
@@ -18,8 +19,15 @@ pub use crate::namespace::{FileToPut, PlacedFile};
 const CHANGE_OPEN_WITHIN: Duration = Duration::from_secs(30);
 /// How long a change waits for the workspace to take it.
 const CHANGE_SENT_WITHIN: Duration = Duration::from_secs(30);
-/// How long a read waits for the sync's next pass over the tree.
+/// How long a read waits for its pass and the tree that pass opened.
 const READ_WITHIN: Duration = Duration::from_secs(5);
+
+fn unread(within: Duration) -> String {
+    format!(
+        "the workspace's tree has not been read here within {}s",
+        within.as_secs()
+    )
+}
 
 impl TreeSync {
     /// Change this tree as `acting` where one is named: `change` makes the change in the tree,
@@ -44,7 +52,7 @@ impl TreeSync {
         let built = std::time::Instant::now();
         let changed = self.change_now(acting, change)?;
         let built = built.elapsed();
-        self.whole.store(true, std::sync::atomic::Ordering::Relaxed);
+        self.whole.store(true, Ordering::Relaxed);
         self.wake.notify_waiters();
         let sent = std::time::Instant::now();
         self.wait_sent(CHANGE_SENT_WITHIN).await?;
@@ -58,29 +66,41 @@ impl TreeSync {
         Ok(changed)
     }
 
-    /// What `read` answers of this tree, as the workspace has it now: every record the tree lists
-    /// is asked of the workspace again, and the tree is read once that pass ended (or
-    /// [`READ_WITHIN`] went by).
-    pub async fn read<R>(&self, read: impl FnOnce(&mut crate::namespace::Namespace) -> R) -> R {
-        let _ = tokio::time::timeout(READ_WITHIN, async {
+    /// Read the tree once the workspace has answered for it and the refresh has ended.
+    ///
+    /// # Errors
+    /// The tree was not ready in time, or the read itself failed.
+    pub async fn read<R>(
+        &self,
+        read: impl FnOnce(&mut crate::namespace::Namespace) -> Result<R, String>,
+    ) -> Result<R, String> {
+        tokio::time::timeout(READ_WITHIN, async {
+            let before = self.passes.load(Ordering::Acquire);
+            self.refresh.store(true, Ordering::Relaxed);
+            self.wake.notify_one();
             loop {
-                let before = self.passes.load(std::sync::atomic::Ordering::Relaxed);
-                self.refresh
-                    .store(true, std::sync::atomic::Ordering::Relaxed);
-                self.wake.notify_waiters();
-                while self.passes.load(std::sync::atomic::Ordering::Relaxed) == before {
-                    tokio::time::sleep(Duration::from_millis(5)).await;
-                }
-                // The pass that ended took the request: a reader that set it again meanwhile is
-                // served by the next one.
-                if !self.refresh.load(std::sync::atomic::Ordering::Relaxed) {
+                let ended = self.pass_ended.notified();
+                tokio::pin!(ended);
+                ended.as_mut().enable();
+                if self.passes.load(Ordering::Acquire) != before
+                    && !self.refresh.load(Ordering::Relaxed)
+                {
                     break;
                 }
+                ended.await;
+            }
+            // The first pass may only have learned which chunks the root names. Until they
+            // arrive a real folder would answer as missing, and the root could look empty.
+            self.wait_open(READ_WITHIN).await?;
+            loop {
+                if let Some(mut namespace) = super::try_namespace(&self.namespace) {
+                    return read(&mut namespace);
+                }
+                tokio::time::sleep(Duration::from_millis(5)).await;
             }
         })
-        .await;
-        let mut namespace = self.namespace.lock_recover();
-        read(&mut namespace)
+        .await
+        .map_err(|_| unread(READ_WITHIN))?
     }
 
     /// [`Self::change`] as it is made: the change in the tree this device holds, kept on disk
@@ -113,12 +133,7 @@ impl TreeSync {
                 Ok(Ok(())) => {}
                 // The sync ended before the tree was read here, or `within` went: no later
                 // word comes.
-                Ok(Err(_)) | Err(_) => {
-                    return Err(format!(
-                        "the workspace's tree has not been read here within {}s",
-                        within.as_secs()
-                    ));
-                }
+                Ok(Err(_)) | Err(_) => return Err(unread(within)),
             }
         }
     }

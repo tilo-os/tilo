@@ -512,6 +512,15 @@ fn drop_device_layout(namespace: &mut Namespace) -> bool {
     namespace.remove(ino)
 }
 
+/// Take the namespace without blocking a runtime worker behind a merge or a keep.
+fn try_namespace(namespace: &Mutex<Namespace>) -> Option<std::sync::MutexGuard<'_, Namespace>> {
+    match namespace.try_lock() {
+        Ok(namespace) => Some(namespace),
+        Err(std::sync::TryLockError::Poisoned(poisoned)) => Some(poisoned.into_inner()),
+        Err(std::sync::TryLockError::WouldBlock) => None,
+    }
+}
+
 impl TreeSync {
     /// Hold `config.workspace`'s tree over its peer, kept in `config.kept_at` between runs, as
     /// the device whose key is `config.device`; its file bytes come and go through
@@ -1665,11 +1674,7 @@ impl Sync {
     /// when it is done through the change watch this task follows, so a pass that cannot read
     /// the tree now leaves it to the next one.
     fn namespace_now(&self) -> Option<std::sync::MutexGuard<'_, Namespace>> {
-        match self.namespace.try_lock() {
-            Ok(namespace) => Some(namespace),
-            Err(std::sync::TryLockError::Poisoned(poisoned)) => Some(poisoned.into_inner()),
-            Err(std::sync::TryLockError::WouldBlock) => None,
-        }
+        try_namespace(&self.namespace)
     }
 
     /// Hand the peer what the namespace changed since it last did, once the batch the first of
@@ -1695,11 +1700,15 @@ impl Sync {
         {
             return;
         }
-        let (heads, listed) = {
+        let (heads, listed, checked_root) = {
             let Some(mut namespace) = self.namespace_now() else {
                 return;
             };
-            (namespace.document_heads(), namespace.listed_chunks())
+            (
+                namespace.document_heads(),
+                namespace.listed_chunks(),
+                namespace.document_revision(0),
+            )
         };
         let dirty: Vec<TreeChunk> = heads
             .iter()
@@ -1741,9 +1750,15 @@ impl Sync {
         // document, and a folder written into in bulk has many chunks to walk: it goes to the
         // blocking pool, so the workers answering the holder's clients and the agents stay free.
         let encoding = Instant::now();
+        let planned = due.len();
         let due = due
             .into_iter()
-            .map(|(chunk, sent)| (chunk, sent, Arc::clone(&self.kept)))
+            .map(|(chunk, sent)| DueWrite {
+                chunk,
+                sent,
+                kept: Arc::clone(&self.kept),
+                checked_root,
+            })
             .collect();
         let writes = in_turns(&self.namespace, due, 1, journaled_write).await;
         let encoding = encoding.elapsed();
@@ -1755,6 +1770,7 @@ impl Sync {
             }
         };
         let chunks = writes.len();
+        waiting |= chunks < planned;
         let carried: usize = writes.iter().map(|write| write.changes.len()).sum();
         let sending = Instant::now();
         let (mut more, mut unsent) = (false, 0_usize);
@@ -2109,10 +2125,14 @@ fn answered(served: &mut Served) -> Option<Result<(), Refusal>> {
     futures_util::FutureExt::now_or_never(served.as_mut())
 }
 
-/// `step` over each of `items`, `per` of them in each turn: a task of the blocking pool that holds
-/// the namespace for that turn alone. A walk over a whole tree takes a second; the lock is not
-/// fair, so one thread taking it back at once would starve a mount's request for all of it,
-/// while between two turns the namespace goes to whoever waits for it.
+/// A document ready to go out at the tree revision whose chunks [`Sync::due`] checked.
+struct DueWrite {
+    chunk: TreeChunk,
+    sent: Vec<automerge::ChangeHash>,
+    kept: Arc<KeptDocuments>,
+    checked_root: Option<u64>,
+}
+
 /// What document `chunk` holds beyond `sent`, to go out, once its journal holds it.
 ///
 /// What goes out is in the journal first: the file actions the mount answered for become changes
@@ -2121,15 +2141,30 @@ fn answered(served: &mut Served) -> Option<Result<(), Refusal>> {
 /// files never holds the namespace for all of them.
 fn journaled_write(
     namespace: &mut Namespace,
-    (chunk, sent, kept): (TreeChunk, Vec<automerge::ChangeHash>, Arc<KeptDocuments>),
+    due: DueWrite,
 ) -> Option<crate::namespace::ResourceWrite> {
+    let DueWrite {
+        chunk,
+        sent,
+        kept,
+        checked_root,
+    } = due;
     if let Err(error) = kept.journal_document_locked(namespace, chunk) {
         tracing::warn!(%error, chunk, "the workspace's tree is not journaled; it goes out once it is");
+        return None;
+    }
+    // Journaling flushes files closed since the durability check. If they added a
+    // chunk, any document could now name it. Order the writes again on the next pass.
+    if namespace.document_revision(0) != checked_root {
         return None;
     }
     namespace.document_write(chunk, &sent, WRITE_BUDGET)
 }
 
+/// `step` over each of `items`, `per` of them in each turn: a task of the blocking pool that holds
+/// the namespace for that turn alone. A walk over a whole tree takes a second; the lock is not
+/// fair, so one thread taking it back at once would starve a mount's request for all of it,
+/// while between two turns the namespace goes to whoever waits for it.
 async fn in_turns<I: Send + 'static, T: Send + 'static>(
     namespace: &Arc<std::sync::Mutex<Namespace>>,
     items: Vec<I>,
@@ -2517,6 +2552,7 @@ mod tests {
         devices: Mutex<Vec<tokio::sync::mpsc::UnboundedSender<Wake>>>,
         merged: Mutex<BTreeMap<(usize, TreeChunk), usize>>,
         reads: Mutex<BTreeMap<usize, usize>>,
+        delay_chunks: AtomicBool,
     }
 
     impl Shared {
@@ -2560,6 +2596,9 @@ mod tests {
             let read = reads.entry(self.1).or_default();
             *read = read.saturating_add(1);
             drop(reads);
+            if chunk != 0 && self.0.delay_chunks.load(Ordering::Relaxed) {
+                return Ok(Reading::Pending);
+            }
             let Some(record) = self.0.records.lock_recover().get(&chunk).cloned() else {
                 return Ok(Reading::Absent);
             };
@@ -2665,6 +2704,48 @@ mod tests {
         }
     }
 
+    /// The root arrives before the records holding the folders it names. The first listing
+    /// waits for those records and still distinguishes a folder that really is missing.
+    #[tokio::test]
+    async fn the_first_listing_waits_for_the_chunks_the_root_names() {
+        let dir = tempfile::tempdir().unwrap();
+        let shared = Arc::new(Shared::default());
+        let writer = member(&shared, dir.path(), 1).await;
+        let empty = writer
+            .read(|tree| tree.list_folder("", 0, 100))
+            .await
+            .unwrap();
+        assert_eq!(empty.total, 0);
+        writer
+            .change(None, |tree| {
+                tree.make_folder("", "checkout", 1)?;
+                tree.make_folder("checkout", "batch", 1)
+            })
+            .await
+            .unwrap();
+        shared.delay_chunks.store(true, Ordering::Relaxed);
+        let reader = member(&shared, dir.path(), 3).await;
+        let first = reader.read(|tree| tree.list_folder("checkout", 0, 100));
+        tokio::pin!(first);
+        tokio::select! {
+            biased;
+            listing = &mut first => panic!("answered before the folder arrived: {listing:?}"),
+            () = until("the root never came", || {
+                !reader.namespace.lock_recover().listed_chunks().is_empty()
+            }) => {}
+        }
+        shared.delay_chunks.store(false, Ordering::Relaxed);
+        shared.devices.lock_recover()[1].send(Wake::Moved).unwrap();
+        let listing = first.await.unwrap();
+        assert_eq!(listing.total, 1);
+        assert_eq!(listing.entries[0].name, "batch");
+        let missing = reader
+            .read(|tree| tree.list_folder("missing", 0, 100))
+            .await
+            .unwrap_err();
+        assert!(missing.contains("no folder \"missing\""), "{missing}");
+    }
+
     /// A device's own writes are not read back from the workspace and merged again: it asks past
     /// what it sent, so a record only it wrote reads unchanged. What another device writes to
     /// that record still comes, and both trees name every file.
@@ -2757,10 +2838,10 @@ mod tests {
         fn reask_content(&self) {}
     }
 
-    /// A put waits for the workspace's tree to be read here, and changes nothing until it is: a
-    /// change made first would land on a tree founded here beside the workspace's own.
+    /// A tree that never arrives cannot answer even a listing of its root. A put into it
+    /// would land on a tree founded here beside the workspace's own.
     #[tokio::test(start_paused = true)]
-    async fn a_put_waits_for_the_workspace_tree_and_changes_nothing_before_it() {
+    async fn reads_and_puts_wait_for_the_workspace_tree_and_change_nothing_before_it() {
         let dir = tempfile::tempdir().unwrap();
         let (_tell, wakes) = tokio::sync::mpsc::unbounded_channel();
         let workspace = Arc::new(Silent);
@@ -2779,6 +2860,16 @@ mod tests {
         })
         .await
         .unwrap();
+        let began = tokio::time::Instant::now();
+        let said = sync
+            .read(|_| -> Result<(), String> { panic!("read an unopened tree") })
+            .await
+            .unwrap_err();
+        assert!((Duration::from_secs(5)..Duration::from_millis(5010)).contains(&began.elapsed()));
+        assert_eq!(
+            said,
+            "the workspace's tree has not been read here within 5s"
+        );
         let hash = hex::encode([3; 32]);
         let files = [FileToPut {
             to: "",
@@ -3051,6 +3142,53 @@ mod tests {
                 "record {chunk} still counts as not sent"
             );
         }
+    }
+
+    /// A write to the tree's own document is planned under the namespace lock. The
+    /// mount can close more files before the sync takes that lock again to encode it.
+    #[test]
+    fn a_chunk_added_while_the_tree_waits_to_be_encoded_goes_out_first() {
+        let dir = tempfile::tempdir().unwrap();
+        let (kept, _) = KeptDocuments::open(dir.path()).unwrap();
+        let kept = Arc::new(kept);
+        let mut laptop = Namespace::new("laptop").unwrap();
+        kept.opened(&mut laptop, ReadHeads::new()).unwrap();
+        let planned = |checked_root| DueWrite {
+            chunk: 0,
+            sent: Vec::new(),
+            kept: Arc::clone(&kept),
+            checked_root,
+        };
+        let create = |tree: &mut Namespace, n| {
+            tree.create_file(crate::namespace::ROOT_INO, format!("entry-{n}"), None, 1, 1)
+                .unwrap();
+        };
+        create(&mut laptop, 0);
+        let _ = laptop.document_heads();
+        let checked = laptop.document_revision(0);
+        let first = laptop.listed_chunks();
+        assert_eq!(first.len(), 1);
+
+        // The server has the first chunk. A second one is created before the
+        // blocking worker encodes the pending listing of the first.
+        for n in 1..=fs_protocol::tree::CHUNK_NODES {
+            create(&mut laptop, n);
+        }
+        let _ = laptop.document_heads();
+        let both = laptop.listed_chunks();
+        assert!(both.len() > first.len());
+        let current = laptop.document_revision(0);
+        assert_ne!(current, checked);
+        assert!(
+            journaled_write(&mut laptop, planned(checked)).is_none(),
+            "the earlier durability check did not cover the second chunk"
+        );
+
+        // Once the server holds both, this revision can go out in full.
+        let write = journaled_write(&mut laptop, planned(current)).unwrap();
+        let mut root = automerge::AutoCommit::new();
+        tilo_automerge::ApplyIncoming::load_incoming(&mut root, &write.changes).unwrap();
+        assert_eq!(fs_protocol::tree::listed_chunks(&root), both);
     }
 
     /// A repository's worth of files written into the folder in bursts, each burst going out as
