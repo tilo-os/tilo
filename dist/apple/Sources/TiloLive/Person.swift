@@ -57,12 +57,14 @@ public struct ModelProviders: Sendable, Equatable, Decodable {
             self.id = id; self.name = name; self.description = description; self.keyURL = keyURL; self.docsURL = docsURL
         }
 
-        private enum CodingKeys: String, CodingKey { case id, name, description, keyURL = "keyUrl", docsURL = "docsUrl" }
+        private enum CodingKeys: String, CodingKey { case preset, id, name, description, keyURL = "keyUrl", docsURL = "docsUrl" }
 
         public init(from decoder: Decoder) throws {
             let c = try decoder.container(keyedBy: CodingKeys.self)
-            let id = try c.decode(String.self, forKey: .id)
-            guard !id.isEmpty else { throw DecodingError.dataCorruptedError(forKey: .id, in: c, debugDescription: "Preset id must not be empty") }
+            // The workspace catalogue calls this slug "preset". Older catalogues used "id".
+            let key: CodingKeys = c.contains(.preset) ? .preset : .id
+            let id = try c.decode(String.self, forKey: key)
+            guard !id.isEmpty else { throw DecodingError.dataCorruptedError(forKey: key, in: c, debugDescription: "Preset id must not be empty") }
             self.id = id; name = try c.value(.name, or: id); description = try c.value(.description, or: "")
             keyURL = ModelProviders.httpURL(try c.decodeIfPresent(String.self, forKey: .keyURL))
             docsURL = ModelProviders.httpURL(try c.decodeIfPresent(String.self, forKey: .docsURL))

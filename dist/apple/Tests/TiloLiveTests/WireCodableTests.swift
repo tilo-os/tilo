@@ -32,6 +32,27 @@ final class WireCodableTests: XCTestCase {
         XCTAssertEqual(try decode(DayIntro.self, #"{"state":"future-phase"}"#), .unknown)
     }
 
+    func testWorkspaceModelCatalogueKeepsTheDefaultWithCurrentAndLegacyPresets() throws {
+        let catalogue = try decode(ModelProviders.self, #"""
+        {
+          "providers": [{"id":"p1","name":"OpenAI","protocol":"open-ai-compatible","endpoint":"https://api.openai.com/v1",
+                         "configured":true,"enabled":true,"models":[{"id":"m1","label":"Example"}],"defaultModel":"m1"}],
+          "defaultProvider":"p1",
+          "presets":[{"preset":"openai","name":"OpenAI","description":"Hosted","protocol":"open-ai-compatible"},
+                     {"id":"legacy","name":"Legacy"}]
+        }
+        """#)
+        XCTAssertEqual(catalogue.presets.map(\.id), ["openai", "legacy"])
+        let selection = try XCTUnwrap(catalogue.model(for: "request"))
+        XCTAssertEqual(selection.provider.id, "p1")
+        XCTAssertEqual(selection.model, "m1")
+    }
+
+    func testModelPresetDoesNotSubstituteAnOldIDForAnInvalidPreset() throws {
+        XCTAssertThrowsError(try decode(ModelProviders.Preset.self, #"{"preset":"","id":"legacy"}"#))
+        XCTAssertThrowsError(try decode(ModelProviders.Preset.self, #"{"name":"Missing"}"#))
+    }
+
     func testWorkspaceActivityPermissionsQuestionsAndInitiativeContracts() throws {
         let actWire = #"{"workspace":"Team","away":true,"back_at_ms":1794900500000,"resume":{"target":{"id":"m-1","kind":"chat","label":"Chat"},"author":{"name":"Ada","rgb":[0,0,0],"identity":"ad","relation":"reader","for_reader":false},"at_ms":1794899000000},"attention":{"state":"uncertain-degraded-sources","attentionCount":1,"degradedSources":["workspace.tasks: unreachable"],"sources":[{"source":"workspace.tasks","status":"unreachable","detail":"timeout","lastOkMs":1000,"stale":true}],"waitingQuestions":[{"id":"q1"}],"waits":[{"seq":2,"id":"turn:ws-1:q5:0","atMs":1794900000000,"kind":"question","words":"Send?","reaches":true}],"cameIn":[],"didAlone":[],"tasksNeedingYou":[{"id":"t1"}],"tasksReadyForReview":[],"tasksStopped":[],"heldDrops":2}}"#
         let s = try decode(WorkspaceActivitySummary.self, actWire)
