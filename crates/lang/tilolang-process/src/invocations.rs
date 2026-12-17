@@ -582,6 +582,35 @@ fn invoked(workspace: &str, id: &str, item: &Invocation) -> Invoked {
     let duration_ms = item
         .ended_ms
         .map_or(0, |ended| ended.saturating_sub(item.started_ms).max(0));
+    let input_tokens = item
+        .spend
+        .as_ref()
+        .map(|s| i64::try_from(s.input_tokens).unwrap_or(i64::MAX))
+        .or_else(|| {
+            item.output
+                .as_ref()
+                .and_then(|o| o.get("input_tokens"))
+                .and_then(Value::as_i64)
+        })
+        .unwrap_or(0);
+    let output_tokens = item
+        .spend
+        .as_ref()
+        .map(|s| i64::try_from(s.output_tokens).unwrap_or(i64::MAX))
+        .or_else(|| {
+            item.output
+                .as_ref()
+                .and_then(|o| o.get("output_tokens"))
+                .and_then(Value::as_i64)
+        })
+        .unwrap_or(0);
+    let tokens = item
+        .output
+        .as_ref()
+        .and_then(|o| o.get("tokens"))
+        .and_then(Value::as_i64)
+        .filter(|&n| n > 0)
+        .unwrap_or_else(|| input_tokens.saturating_add(output_tokens));
     Invoked {
         workspace: workspace.to_owned(),
         id: id.to_owned(),
@@ -606,6 +635,10 @@ fn invoked(workspace: &str, id: &str, item: &Invocation) -> Invoked {
         changes: item.changes,
         undone: item.undone,
         undoable: item.undoable,
+        tokens,
+        input_tokens,
+        output_tokens,
+        started_ms: item.started_ms,
     }
 }
 

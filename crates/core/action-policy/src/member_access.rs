@@ -162,7 +162,17 @@ impl MemberAccess {
                 !self.acting.is_agent() && named.as_str() == person && for_own_person
             }
             Actor::Member(MemberId::Agent { id, person: own }) => {
-                for_own_person && self.runs_agent(id, own.as_str())
+                // An agent of this device's person (and any sub-agent chain under them) may write
+                // its own turns, including turns answering another workspace member (`acting_for`
+                // includes both the asker and the agent's owner): `Authority::of_acting` intersects
+                // every person and agent in the chain, so the write never exceeds either person.
+                self.runs_agent(id, own.as_str())
+                    && (for_own_person || invoker.people().contains(&person))
+                    && invoker
+                        .nodes()
+                        .into_iter()
+                        .filter_map(|node| node.member_id().and_then(MemberId::as_agent))
+                        .all(|(agent, owner)| self.runs_agent(agent, owner.as_str()))
             }
             Actor::Member(MemberId::Bot(_))
             | Actor::App(_)
@@ -417,5 +427,12 @@ mod tests {
         let agent = Acting::handed_agent("scout", "ada");
         assert!(ada.may_write_for(&agent));
         assert!(!bo.may_write_for(&agent));
+        // Ada's workspace agent answering Bo: Ada's device runs `scout`, and both Bo and Ada bound
+        // the acting chain. Bo still cannot sign as Ada's agent, and Ada cannot sign as Bo.
+        let mut answering_bo = Acting::handed_agent("scout", "ada");
+        answering_bo.acted_for = vec![Acting::person("bo"), Acting::person("ada")];
+        assert!(ada.may_write_for(&answering_bo));
+        assert!(!bo.may_write_for(&answering_bo));
+        assert!(!ada.may_write_for(&Acting::person("bo")));
     }
 }

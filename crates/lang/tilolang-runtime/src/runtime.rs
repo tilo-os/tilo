@@ -102,6 +102,14 @@ pub struct Invoked {
     pub undone: usize,
     /// Whether its changes can still be taken back cleanly.
     pub undoable: bool,
+    /// Total tokens used across its model calls; 0 when unknown.
+    pub tokens: i64,
+    /// Input/prompt tokens counted by the provider; 0 when unknown.
+    pub input_tokens: i64,
+    /// Output/answer tokens counted by the provider; 0 when unknown.
+    pub output_tokens: i64,
+    /// When the invocation started, in milliseconds since the Unix epoch; 0 when unknown.
+    pub started_ms: i64,
 }
 
 /// A tilolang line the person ran from a window, as `lines_run(r)` reads it (`host.LineRun`).
@@ -2139,6 +2147,10 @@ impl Runtime {
                     Value::Int(i64::try_from(i.changes).unwrap_or(i64::MAX)),
                     Value::Int(i64::try_from(i.undone).unwrap_or(i64::MAX)),
                     Value::Bool(i.undoable),
+                    Value::Int(i.tokens),
+                    Value::Int(i.input_tokens),
+                    Value::Int(i.output_tokens),
+                    Value::Int(i.started_ms),
                 ]))
             })
             .map_or_else(Value::none, Value::some);

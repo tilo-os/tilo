@@ -1027,6 +1027,26 @@ pub const VALUE_TYPES: &[ValueType] = &[
                 "Bool",
                 "Whether its changes can still be taken back cleanly.",
             ),
+            (
+                "tokens",
+                "Int",
+                "Total tokens used by its model calls; 0 when none were counted.",
+            ),
+            (
+                "input_tokens",
+                "Int",
+                "Input/prompt tokens counted by the model provider; 0 when unknown.",
+            ),
+            (
+                "output_tokens",
+                "Int",
+                "Output/answer tokens counted by the model provider; 0 when unknown.",
+            ),
+            (
+                "started_ms",
+                "Int",
+                "When the invocation started, in milliseconds since the Unix epoch; 0 when unknown.",
+            ),
         ],
     },
     ValueType {

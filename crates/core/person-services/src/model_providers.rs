@@ -777,6 +777,8 @@ pub(super) async fn take_key(
         && kept.is_none_or(|kept| {
             blake3::hash(kept.as_bytes()) != blake3::hash(setting.key.as_bytes())
         });
+    let mut prelisted: Option<Vec<ModelDescriptor>> = None;
+    let mut verified_taken = false;
     if new {
         let name = profile.display_label();
         let still = if replacing {
@@ -784,8 +786,13 @@ pub(super) async fn take_key(
         } else {
             ""
         };
-        match asked_about(&profile, &setting.key, reach).await {
-            Said::Takes | Said::Nothing => {}
+        let (said, models) = check_key(&profile, &setting.key, reach).await;
+        match said {
+            Said::Takes => {
+                verified_taken = true;
+                prelisted = models;
+            }
+            Said::Nothing => {}
             Said::NotNow if !replacing => {}
             Said::Refuses => return Err(format!("{name} did not accept this key.{still}")),
             Said::NotNow => {
@@ -795,7 +802,27 @@ pub(super) async fn take_key(
             }
         }
     }
-    set_key((keys, root), setting, kept_as).await
+    let key_for_listing = zeroize::Zeroizing::new(setting.key.trim().to_owned());
+    let saved = set_key((keys, root), setting, kept_as).await?;
+    let listed = if let Some(models) = prelisted.filter(|m| !m.is_empty()) {
+        Some(models)
+    } else if verified_taken
+        && key_question(&profile) != transform::models_url(&profile)
+        && !key_for_listing.is_empty()
+    {
+        tilo_failure::ignored!(
+            "the key was accepted and saved; an unavailable initial model list can be refreshed later",
+            listing(&profile, Some(key_for_listing.as_str()), reach).await
+        )
+        .ok()
+        .filter(|m| !m.is_empty())
+    } else {
+        None
+    };
+    if let Some(models) = listed {
+        return sign_in::keep_listed_additive(root, &profile.id, models);
+    }
+    Ok(saved)
 }
 
 /// Where `profile`'s provider is asked with a key so that its answer says of
@@ -810,27 +837,72 @@ fn key_question(profile: &ProviderProfile) -> Option<String> {
     transform::models_url(profile)
 }
 
-/// What `profile`'s provider says of `key`, asked once at
-/// [`key_question`].
-async fn asked_about(profile: &ProviderProfile, key: &str, reach: &Reach) -> Said {
+/// What `profile`'s provider says of `key`, asked once at [`key_question`],
+/// also returning the parsed model list when [`key_question`] is the provider's
+/// models endpoint so a single request validates the key and loads models.
+async fn check_key(
+    profile: &ProviderProfile,
+    key: &str,
+    reach: &Reach,
+) -> (Said, Option<Vec<ModelDescriptor>>) {
     let Some(url) = key_question(profile) else {
-        return Said::Nothing;
+        return (Said::Nothing, None);
     };
-    let status = match asked(profile, &url, key, reach, false).await {
-        Ok((status, _)) => status,
-        Err(ListingProblem::KeyRefused) => return Said::Refuses,
-        Err(ListingProblem::Unreachable | ListingProblem::Unreadable) => return Said::NotNow,
+    let is_models_endpoint = transform::models_url(profile).as_deref() == Some(url.as_str());
+    let (status, body) = match asked(profile, &url, Some(key), reach, is_models_endpoint).await {
+        Ok(reply) => reply,
+        Err(ListingProblem::KeyRefused) => return (Said::Refuses, None),
+        Err(ListingProblem::Unreachable | ListingProblem::Unreadable) => {
+            return (Said::NotNow, None);
+        }
         Err(ListingProblem::NoKey | ListingProblem::NoList | ListingProblem::NotAllowed) => {
-            return Said::Nothing;
+            return (Said::Nothing, None);
         }
     };
     match status {
-        200..=299 => Said::Takes,
+        200..=299 => {
+            let models = if is_models_endpoint && !body.is_empty() {
+                tilo_failure::ignored!(
+                    "key validation succeeded; an unreadable model list can be refreshed later",
+                    transform::parse_models(&String::from_utf8_lossy(&body))
+                )
+                .ok()
+            } else {
+                None
+            };
+            (Said::Takes, models)
+        }
         // Google answers 400 to a key it does not know.
-        400 | 401 | 403 => Said::Refuses,
-        404 | 405 => Said::Nothing,
-        _ => Said::NotNow,
+        400 | 401 | 403 => (Said::Refuses, None),
+        404 | 405 => (Said::Nothing, None),
+        _ => (Said::NotNow, None),
     }
+}
+
+/// What `profile`'s provider says of `key`, asked once at
+/// [`key_question`].
+#[cfg(test)]
+async fn asked_about(profile: &ProviderProfile, key: &str, reach: &Reach) -> Said {
+    check_key(profile, key, reach).await.0
+}
+
+/// Choose a sensible default model from `profile`'s dynamically loaded list,
+/// preferring the provider's recommended chat models over raw alphabetical order.
+pub(super) fn pick_default_model(profile: &ProviderProfile) -> Option<String> {
+    let pairs: Vec<(String, String)> = profile
+        .models
+        .iter()
+        .map(|m| (m.id.clone(), m.label.clone()))
+        .collect();
+    agent_provider_config::presets::recommended_model_ids(&profile.endpoint, &pairs)
+        .into_iter()
+        .next()
+        .or_else(|| {
+            agent_provider_config::presets::recommended_model_ids(&profile.label, &pairs)
+                .into_iter()
+                .next()
+        })
+        .or_else(|| profile.models.first().map(|m| m.id.clone()))
 }
 
 /// Ask `provider` for its models with the key kept for it, and keep the
@@ -873,7 +945,13 @@ async fn refresh_models(
         .find(|profile| profile.id == provider)
         .ok_or_else(not_kept)?;
     kept.models = merged(std::mem::take(&mut kept.models), listed, &chosen);
+    if kept.default_model.is_none() {
+        kept.default_model = pick_default_model(kept);
+    }
     let kept = kept.clone();
+    if config.default_profile.is_none() && kept.enabled && kept.default_model.is_some() {
+        config.default_profile = Some(kept.id.clone());
+    }
     save_provider_config(root, &config)?;
     Ok(ListedModels {
         provider: view_of(&kept),
@@ -937,7 +1015,7 @@ async fn listing(
 ) -> Result<Vec<ModelDescriptor>, ListingProblem> {
     let key = key.ok_or(ListingProblem::NoKey)?;
     let url = transform::models_url(profile).ok_or(ListingProblem::NoList)?;
-    let (status, body) = asked(profile, &url, key, reach, true).await?;
+    let (status, body) = asked(profile, &url, Some(key), reach, true).await?;
     match status {
         200..=299 => {}
         401 | 403 => return Err(ListingProblem::KeyRefused),
@@ -954,7 +1032,7 @@ async fn listing(
 async fn asked(
     profile: &ProviderProfile,
     url: &str,
-    key: &str,
+    key: Option<&str>,
     reach: &Reach,
     read: bool,
 ) -> Result<(u16, Vec<u8>), ListingProblem> {
@@ -964,8 +1042,7 @@ async fn asked(
     {
         return Err(ListingProblem::NotAllowed);
     }
-    let headers =
-        transform::profile_headers(profile, Some(key)).map_err(|_| ListingProblem::NoKey)?;
+    let headers = transform::profile_headers(profile, key).map_err(|_| ListingProblem::NoKey)?;
     let client =
         guarded_client(reach.destinations, Arc::clone(&reach.lookup)).map_err(|error| {
             tracing::warn!(%error, "no client to ask a model provider with");
@@ -2071,6 +2148,63 @@ pub(crate) mod tests {
             asked[1]
         );
         drop(asked);
+    }
+
+    /// Saving a new API key dynamically loads the provider's models in the same
+    /// request and selects a default model without requiring a separate manual refresh.
+    #[tokio::test]
+    async fn take_key_dynamically_loads_models_and_sets_default() {
+        let root = temp_root();
+        let fake = provider("/v1/models", "authorization", format!("Bearer {KEY}"));
+        let id = kept(
+            root.path(),
+            Protocol::OpenAiCompatible,
+            &format!("{}/v1", fake.url()),
+            Destinations::Any,
+        );
+
+        let view = take_key(
+            at(root.path()),
+            SetKey {
+                provider: id.clone(),
+                key: KEY.into(),
+            },
+            None,
+            &any(),
+        )
+        .await
+        .expect("saving a valid key loads its models");
+        assert_eq!(ids(&view), ["large", "small"]);
+        assert!(view.default_model.is_some());
+        // Validated and listed in a single HTTP request.
+        assert_eq!(fake.drain_requests().len(), 1);
+        let read = providers(root.path());
+        assert_eq!(read.default_provider.as_deref(), Some(id.as_str()));
+        assert_eq!(ids(&read.providers[0]), ["large", "small"]);
+
+        // Existing hand-added models and default survive dynamic loading on key save.
+        let root2 = temp_root();
+        let id2 = kept(
+            root2.path(),
+            Protocol::OpenAiCompatible,
+            &format!("{}/v1", fake.url()),
+            Destinations::Any,
+        );
+        add_model(root2.path(), &id2, "custom-model").unwrap();
+        set_default(root2.path(), &id2, "custom-model").unwrap();
+        let view2 = take_key(
+            at(root2.path()),
+            SetKey {
+                provider: id2,
+                key: KEY.into(),
+            },
+            None,
+            &any(),
+        )
+        .await
+        .expect("saving a key preserves hand-added models while merging listed ones");
+        assert_eq!(ids(&view2), ["custom-model", "large", "small"]);
+        assert_eq!(view2.default_model.as_deref(), Some("custom-model"));
     }
 }
 

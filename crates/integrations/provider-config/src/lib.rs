@@ -413,6 +413,18 @@ pub struct ModelDescriptor {
     /// answer is never replaced by a later list.
     #[serde(skip_serializing_if = "CapabilitySource::is_unknown")]
     pub capabilities_from: CapabilitySource,
+    /// The model's own default reasoning effort level (e.g. `"medium"`),
+    /// from the provider's model list or known model family.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default_reasoning: Option<String>,
+    /// Reasoning effort levels this model supports (ordered lightest to heaviest,
+    /// e.g. `["low", "medium", "high", "xhigh"]`). Empty when the model does not
+    /// expose configurable reasoning effort.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub supported_reasoning: Vec<String>,
+    /// Provider-declared display order (lower ranks first, e.g. `ChatGPT` `priority`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub priority: Option<i32>,
 }
 
 settings_store::read_through_json_value!(ModelDescriptor);
@@ -457,6 +469,9 @@ impl Default for ModelDescriptor {
             face_recognition: false,
             tool_calling: true,
             capabilities_from: CapabilitySource::Unknown,
+            default_reasoning: None,
+            supported_reasoning: Vec::new(),
+            priority: None,
         }
     }
 }

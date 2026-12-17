@@ -1036,35 +1036,57 @@ pub(super) fn view_of(profile: &agent_provider_config::ProviderProfile) -> Provi
         enabled: profile.enabled,
         signs_in: profile.sign_in.is_some(),
         account: None,
-        models: profile
-            .models
-            .iter()
-            .map(|model| OfferedModel {
-                id: model.id.clone(),
-                label: model.label.clone(),
-                context_window: model.context_window.map(i64::from),
-                max_output_tokens: model
-                    .request_limits
-                    .as_ref()
-                    .map(|limits| i64::from(limits.max_output_tokens))
-                    .or_else(|| model.max_output_tokens.map(i64::from)),
-                runtime_context_tokens: model
-                    .request_limits
-                    .as_ref()
-                    .and_then(|limits| limits.runtime_context_tokens)
-                    .map(i64::from),
-                plan_timeout_ms: model
-                    .request_limits
-                    .as_ref()
-                    .and_then(|limits| limits.plan_timeout_ms)
-                    .map(i64::from),
-                vision: model.vision,
-                tool_calling: model.tool_calling,
-                capabilities_from_person: model.capabilities_from
-                    == agent_provider_config::CapabilitySource::Person,
-                limits_set: model.request_limits.is_some(),
-            })
-            .collect(),
+        models: {
+            let mut display_models: Vec<_> = profile
+                .models
+                .iter()
+                .filter(|model| {
+                    model.capabilities_set_by_person()
+                        || !agent_provider_config::capabilities::is_excluded_chat_model(&model.id)
+                })
+                .cloned()
+                .map(|mut model| {
+                    agent_provider_config::capabilities::apply_family_reasoning_if_missing(
+                        &mut model,
+                    );
+                    model
+                })
+                .collect();
+            agent_provider_config::capabilities::sort_models_for_display(
+                &mut display_models,
+                profile.default_model.as_deref(),
+            );
+            display_models
+                .into_iter()
+                .map(|model| OfferedModel {
+                    id: model.id,
+                    label: model.label,
+                    context_window: model.context_window.map(i64::from),
+                    max_output_tokens: model
+                        .request_limits
+                        .as_ref()
+                        .map(|limits| i64::from(limits.max_output_tokens))
+                        .or_else(|| model.max_output_tokens.map(i64::from)),
+                    runtime_context_tokens: model
+                        .request_limits
+                        .as_ref()
+                        .and_then(|limits| limits.runtime_context_tokens)
+                        .map(i64::from),
+                    plan_timeout_ms: model
+                        .request_limits
+                        .as_ref()
+                        .and_then(|limits| limits.plan_timeout_ms)
+                        .map(i64::from),
+                    vision: model.vision,
+                    tool_calling: model.tool_calling,
+                    capabilities_from_person: model.capabilities_from
+                        == agent_provider_config::CapabilitySource::Person,
+                    limits_set: model.request_limits.is_some(),
+                    default_reasoning: model.default_reasoning,
+                    supported_reasoning: model.supported_reasoning,
+                })
+                .collect()
+        },
         default_model: profile.default_model.clone(),
         reasoning: profile
             .reasoning

@@ -25,7 +25,7 @@ use serde_json::Value;
 use crate::{CapabilitySource, ModelDescriptor};
 
 /// What one source says a model can do.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Capabilities {
     pub vision: Option<bool>,
     pub tool_calling: Option<bool>,
@@ -33,17 +33,86 @@ pub struct Capabilities {
     /// The model's own declared output limit: the most tokens one answer
     /// may take, reasoning and answer together.
     pub max_output_tokens: Option<u32>,
+    /// The model's declared default reasoning effort level (`"low"`, `"medium"`, etc.).
+    pub default_reasoning: Option<String>,
+    /// The reasoning effort levels the model declares it supports, ordered lightest to heaviest.
+    pub supported_reasoning: Option<Vec<String>>,
+    /// Provider-declared display rank (lower ranks first, e.g. `ChatGPT` `priority`).
+    pub priority: Option<i32>,
+    /// Whether the provider marked this entry hidden/non-listable (`visibility: "hide"` or
+    /// `supported_in_api: false`).
+    pub hidden: bool,
 }
 
 impl Capabilities {
-    const fn says_anything(self) -> bool {
+    const fn says_anything(&self) -> bool {
         self.vision.is_some() || self.tool_calling.is_some()
     }
+}
+
+/// Canonical reasoning effort ordering from lightest to heaviest.
+const EFFORT_ORDER: &[&str] = &["none", "minimal", "low", "medium", "high", "xhigh"];
+
+/// Normalize a provider reasoning effort token to Tilo's canonical level names.
+fn normalize_effort(raw: &str) -> Option<String> {
+    let trimmed = raw.trim().to_ascii_lowercase();
+    match trimmed.as_str() {
+        "none" | "off" | "disabled" => Some("none".to_string()),
+        "minimal" => Some("minimal".to_string()),
+        "low" => Some("low".to_string()),
+        "medium" | "med" | "normal" => Some("medium".to_string()),
+        "high" => Some("high".to_string()),
+        "xhigh" | "extra_high" | "extra-high" | "max" | "very_high" => Some("xhigh".to_string()),
+        _ => None,
+    }
+}
+
+fn effort_rank(level: &str) -> usize {
+    EFFORT_ORDER
+        .iter()
+        .position(|candidate| *candidate == level)
+        .unwrap_or(EFFORT_ORDER.len())
+}
+
+fn canonicalize_efforts(levels: impl IntoIterator<Item = String>) -> Vec<String> {
+    let mut out: Vec<String> = levels
+        .into_iter()
+        .filter_map(|raw| normalize_effort(&raw))
+        .collect();
+    out.sort_by_key(|level| effort_rank(level));
+    out.dedup();
+    out
+}
+
+/// Whether a model id names an internal, hidden-service, or retired non-selectable slug that
+/// should be dropped from provider model lists (e.g. `codex-auto-review`, `gpt-reserve`).
+/// Note: embedding/moderation/audio models stay in the provider list with `tool_calling: false`
+/// so Settings and search workloads can inspect them, while interactive chat pickers filter by
+/// `tool_calling`.
+#[must_use]
+pub fn is_excluded_chat_model(id: &str) -> bool {
+    const EXCLUDED_SUBSTRINGS: &[&str] = &["auto-review", "-reserve", "computer-use-preview"];
+    let lower = id.trim().to_ascii_lowercase();
+    let name = lower.rsplit('/').next().unwrap_or(&lower);
+    if name.is_empty() {
+        return true;
+    }
+    if EXCLUDED_SUBSTRINGS
+        .iter()
+        .any(|needle| name.contains(needle))
+    {
+        return true;
+    }
+    matches!(name, "codex-auto-review" | "gpt-reserve")
 }
 
 /// What a model-list `entry` says about its model, in whichever of the
 /// known shapes it uses. Fields it does not carry stay `None`.
 #[must_use]
+#[allow(
+    clippy::too_many_lines,
+    reason = "parses all known provider model-listing capability shapes in one pass"
+)]
 pub fn from_listing(entry: &Value) -> Capabilities {
     let strings = |value: Option<&Value>| -> Option<Vec<String>> {
         value.and_then(Value::as_array).map(|items| {
@@ -159,6 +228,80 @@ pub fn from_listing(entry: &Value) -> Capabilities {
     })
     .and_then(|tokens| u32::try_from(tokens).ok())
     .filter(|tokens| *tokens > 0);
+    // Visibility / listing filter (ChatGPT `/backend-api/codex/models` uses `visibility: "hide"`
+    // and `supported_in_api: false` for internal/retired slugs such as `codex-auto-review`).
+    if entry
+        .get("visibility")
+        .and_then(Value::as_str)
+        .is_some_and(|v| {
+            matches!(
+                v.trim().to_ascii_lowercase().as_str(),
+                "hide" | "hidden" | "internal"
+            )
+        })
+        || entry
+            .get("supported_in_api")
+            .and_then(Value::as_bool)
+            .is_some_and(|supported| !supported)
+    {
+        found.hidden = true;
+    }
+    found.priority = entry
+        .get("priority")
+        .and_then(Value::as_i64)
+        .and_then(|p| i32::try_from(p).ok());
+    let reasoning_obj = entry.get("reasoning");
+    found.default_reasoning = [
+        "default_reasoning_level",
+        "default_reasoning_effort",
+        "defaultReasoningLevel",
+        "defaultReasoningEffort",
+    ]
+    .iter()
+    .find_map(|key| entry.get(*key).and_then(Value::as_str))
+    .or_else(|| {
+        reasoning_obj.and_then(|obj| {
+            obj.get("default_effort")
+                .or_else(|| obj.get("default_level"))
+                .or_else(|| obj.get("default"))
+                .and_then(Value::as_str)
+        })
+    })
+    .and_then(normalize_effort);
+    let raw_supported = [
+        "supported_reasoning_levels",
+        "supported_reasoning_efforts",
+        "supportedReasoningLevels",
+        "supportedReasoningEfforts",
+    ]
+    .iter()
+    .find_map(|key| entry.get(*key).and_then(Value::as_array))
+    .or_else(|| {
+        reasoning_obj.and_then(|obj| {
+            obj.get("supported_efforts")
+                .or_else(|| obj.get("supported_levels"))
+                .or_else(|| obj.get("levels"))
+                .and_then(Value::as_array)
+        })
+    });
+    if let Some(items) = raw_supported {
+        let parsed: Vec<String> = items
+            .iter()
+            .filter_map(|item| {
+                item.as_str().map(str::to_owned).or_else(|| {
+                    item.get("effort")
+                        .or_else(|| item.get("level"))
+                        .or_else(|| item.get("id"))
+                        .and_then(Value::as_str)
+                        .map(str::to_owned)
+                })
+            })
+            .collect();
+        let levels = canonicalize_efforts(parsed);
+        if !levels.is_empty() {
+            found.supported_reasoning = Some(levels);
+        }
+    }
     found
 }
 
@@ -220,7 +363,7 @@ const FAMILIES: &[Family] = &[
     family_row("gpt-4-turbo", true, true),
     family_row("gpt-4", false, true),
     family_row("gpt-5", true, true),
-    family_row("gpt-6.2-sol", true, true),
+    family_row("gpt-6", true, true),
     family_row("codex", true, true),
     family_row("^o1", true, true),
     family_row("^o3", true, true),
@@ -278,9 +421,238 @@ pub fn family(id: &str) -> Option<Capabilities> {
         .map(|family| Capabilities {
             vision: Some(family.vision),
             tool_calling: Some(family.tool_calling),
-            context_window: None,
-            max_output_tokens: None,
+            ..Capabilities::default()
         })
+}
+
+/// Known reasoning effort defaults and supported levels for model families whose `/models`
+/// endpoint does not publish `default_reasoning_level` / `supported_reasoning_levels`.
+#[must_use]
+pub fn family_reasoning(id: &str) -> (Option<String>, Vec<String>) {
+    let lower = id.trim().to_ascii_lowercase();
+    let name = lower.rsplit('/').next().unwrap_or(&lower);
+    let levels = |items: &[&str]| items.iter().map(|s| (*s).to_string()).collect::<Vec<_>>();
+    // Non-reasoning chat models: no configurable effort picker.
+    if name.starts_with("gpt-4o")
+        || name.starts_with("gpt-4.1")
+        || name.starts_with("gpt-4-turbo")
+        || name.starts_with("gpt-4-")
+        || name == "gpt-4"
+        || name.starts_with("gpt-3.5")
+        || name.contains("claude-3-5")
+        || name.contains("claude-3.5")
+        || name.contains("claude-3-haiku")
+        || name.contains("claude-3-sonnet")
+        || name.contains("claude-3-opus")
+        || name.starts_with("gemini-1.5")
+        || name.starts_with("gemini-2.0")
+    {
+        return (None, Vec::new());
+    }
+    // OpenAI GPT-6 / GPT-5 / Codex reasoning families.
+    if name.starts_with("gpt-6") || name.starts_with("gpt-5") || name.contains("codex") {
+        if name.contains("mini") || name.contains("nano") {
+            return (
+                Some("medium".to_string()),
+                levels(&["minimal", "low", "medium", "high"]),
+            );
+        }
+        return (
+            Some("medium".to_string()),
+            levels(&["low", "medium", "high", "xhigh"]),
+        );
+    }
+    // OpenAI o-series reasoning models.
+    if name.starts_with("o3") || name.starts_with("o4") || name.starts_with("o1") {
+        return (
+            Some("medium".to_string()),
+            levels(&["low", "medium", "high"]),
+        );
+    }
+    // Anthropic Claude 3.7 / 4 / 4.5+ extended thinking models.
+    if name.contains("claude-4")
+        || name.contains("claude-opus-4")
+        || name.contains("claude-sonnet-4")
+        || name.contains("claude-haiku-4")
+        || name.contains("claude-3-7")
+        || name.contains("claude-3.7")
+    {
+        return (
+            Some("medium".to_string()),
+            levels(&["none", "low", "medium", "high", "xhigh"]),
+        );
+    }
+    // Google Gemini 2.5 / 3 thinking models.
+    if name.starts_with("gemini-3") || name.starts_with("gemini-2.5") {
+        return (
+            Some("medium".to_string()),
+            levels(&["none", "low", "medium", "high"]),
+        );
+    }
+    // DeepSeek R1 / Reasoner & xAI Grok reasoning models.
+    if name.contains("deepseek-r1")
+        || name.contains("deepseek-reasoner")
+        || name.starts_with("grok-4")
+        || name.starts_with("grok-3-mini")
+    {
+        return (
+            Some("medium".to_string()),
+            levels(&["low", "medium", "high"]),
+        );
+    }
+    (None, Vec::new())
+}
+
+/// Ensure `model`'s `default_reasoning` and `supported_reasoning` are populated from its family
+/// table when the provider listing (or an older cached profile on disk) omitted them.
+pub fn apply_family_reasoning_if_missing(model: &mut ModelDescriptor) {
+    if model.supported_reasoning.is_empty() && model.default_reasoning.is_none() {
+        let (default_level, supported) = family_reasoning(&model.id);
+        model.default_reasoning = default_level;
+        model.supported_reasoning = supported;
+    } else if !model.supported_reasoning.is_empty() {
+        model.supported_reasoning =
+            canonicalize_efforts(std::mem::take(&mut model.supported_reasoning));
+        if let Some(def) = model
+            .default_reasoning
+            .as_deref()
+            .and_then(normalize_effort)
+        {
+            if !model.supported_reasoning.iter().any(|l| l == &def) {
+                model.supported_reasoning.push(def.clone());
+                model.supported_reasoning =
+                    canonicalize_efforts(std::mem::take(&mut model.supported_reasoning));
+            }
+            model.default_reasoning = Some(def);
+        } else if let Some((Some(fam_def), _)) = Some(family_reasoning(&model.id))
+            && model.supported_reasoning.iter().any(|l| l == &fam_def)
+        {
+            model.default_reasoning = Some(fam_def);
+        } else {
+            model.default_reasoning = model.supported_reasoning.first().cloned();
+        }
+    }
+}
+
+/// Extract the primary numeric version tuple `(major, minor, patch)` from a model slug for
+/// newest-first sorting (e.g. `gpt-6.3-astra` -> `(6, 3, 0)`, `claude-opus-4-5` -> `(4, 5, 0)`).
+fn extract_model_version(id: &str) -> (u32, u32, u32) {
+    let lower = id.to_ascii_lowercase();
+    let name = lower.rsplit('/').next().unwrap_or(&lower);
+    let mut best = (0u32, 0u32, 0u32);
+    let bytes = name.as_bytes();
+    let mut i = 0;
+    while let Some(&b) = bytes.get(i) {
+        if b.is_ascii_digit() {
+            let start = i;
+            while bytes.get(i).is_some_and(u8::is_ascii_digit) {
+                i = i.saturating_add(1);
+            }
+            let Some(Ok(major)) = name.get(start..i).map(str::parse::<u32>) else {
+                continue;
+            };
+            // Skip dates (e.g. 20250514, 2025) and huge context/param counts (e.g. 70b, 128k).
+            if major >= 100 {
+                continue;
+            }
+            let mut minor = 0u32;
+            let mut patch = 0u32;
+            if let Some(&sep) = bytes.get(i)
+                && (sep == b'.' || sep == b'-')
+                && bytes
+                    .get(i.saturating_add(1))
+                    .is_some_and(u8::is_ascii_digit)
+            {
+                let m_start = i.saturating_add(1);
+                let mut j = m_start;
+                while bytes.get(j).is_some_and(u8::is_ascii_digit) {
+                    j = j.saturating_add(1);
+                }
+                if let Some(Ok(m_val)) = name.get(m_start..j).map(str::parse::<u32>)
+                    && m_val < 100
+                    && (sep == b'.' || (sep == b'-' && j.saturating_sub(m_start) <= 2))
+                {
+                    minor = m_val;
+                    i = j;
+                    if bytes.get(i) == Some(&b'.')
+                        && bytes
+                            .get(i.saturating_add(1))
+                            .is_some_and(u8::is_ascii_digit)
+                    {
+                        let p_start = i.saturating_add(1);
+                        let mut k = p_start;
+                        while bytes.get(k).is_some_and(u8::is_ascii_digit) {
+                            k = k.saturating_add(1);
+                        }
+                        if let Some(Ok(p_val)) = name.get(p_start..k).map(str::parse::<u32>)
+                            && p_val < 100
+                        {
+                            patch = p_val;
+                            i = k;
+                        }
+                    }
+                }
+            }
+            let tuple = (major, minor, patch);
+            if tuple > best {
+                best = tuple;
+            }
+        } else {
+            i = i.saturating_add(1);
+        }
+    }
+    best
+}
+
+/// Higher score = more flagship tier within the same version generation.
+fn tier_rank(id: &str) -> u8 {
+    let lower = id.to_ascii_lowercase();
+    let name = lower.rsplit('/').next().unwrap_or(&lower);
+    if name.contains("astra")
+        || name.contains("opus")
+        || name.contains("ultra")
+        || name.contains("max")
+        || name.contains("-pro")
+        || name.ends_with("pro")
+    {
+        5
+    } else if name.contains("sol") || name.contains("sonnet") || name.contains("large") {
+        4
+    } else if name.contains("terra") || name.contains("medium") || name.contains("codex") {
+        3
+    } else if name.contains("luna") || name.contains("flash") || name.contains("haiku") {
+        2
+    } else if name.contains("mini") || name.contains("nano") || name.contains("lite") {
+        1
+    } else {
+        3
+    }
+}
+
+/// Sort models for display in pickers: interactive tool-calling models before non-chat utility
+/// models, the provider's chosen `default_model` first when present, then provider-declared
+/// `priority` ascending when present, otherwise newest version descending, flagship tier
+/// descending, then `id` ascending.
+/// Deduplicates by `id` while keeping the highest-ranked entry.
+pub fn sort_models_for_display(models: &mut Vec<ModelDescriptor>, default_model: Option<&str>) {
+    models.sort_by(|a, b| {
+        let a_default = default_model.is_some_and(|d| d == a.id);
+        let b_default = default_model.is_some_and(|d| d == b.id);
+        b.tool_calling
+            .cmp(&a.tool_calling)
+            .then_with(|| b_default.cmp(&a_default))
+            .then_with(|| match (a.priority, b.priority) {
+                (Some(pa), Some(pb)) => pa.cmp(&pb).then_with(|| a.id.cmp(&b.id)),
+                (Some(_), None) => std::cmp::Ordering::Less,
+                (None, Some(_)) => std::cmp::Ordering::Greater,
+                (None, None) => extract_model_version(&b.id)
+                    .cmp(&extract_model_version(&a.id))
+                    .then_with(|| tier_rank(&b.id).cmp(&tier_rank(&a.id)))
+                    .then_with(|| a.id.cmp(&b.id)),
+            })
+    });
+    let mut seen = std::collections::BTreeSet::new();
+    models.retain(|m| seen.insert(m.id.clone()));
 }
 
 /// Fill `model`'s capabilities from what its list `entry` says, and from
@@ -293,6 +665,18 @@ pub fn apply_listing(model: &mut ModelDescriptor, entry: &Value) {
     if model.max_output_tokens.is_none() {
         model.max_output_tokens = listed.max_output_tokens;
     }
+    if listed.priority.is_some() {
+        model.priority = listed.priority;
+    }
+    if listed.default_reasoning.is_some() {
+        model
+            .default_reasoning
+            .clone_from(&listed.default_reasoning);
+    }
+    if let Some(supported) = listed.supported_reasoning.clone() {
+        model.supported_reasoning = supported;
+    }
+    apply_family_reasoning_if_missing(model);
     if model.capabilities_set_by_person() {
         return;
     }
@@ -324,6 +708,20 @@ pub fn refresh(stored: &mut ModelDescriptor, listed: &ModelDescriptor) {
     if stored.max_output_tokens.is_none() {
         stored.max_output_tokens = listed.max_output_tokens;
     }
+    if listed.priority.is_some() {
+        stored.priority = listed.priority;
+    }
+    if listed.default_reasoning.is_some() {
+        stored
+            .default_reasoning
+            .clone_from(&listed.default_reasoning);
+    }
+    if !listed.supported_reasoning.is_empty() {
+        stored
+            .supported_reasoning
+            .clone_from(&listed.supported_reasoning);
+    }
+    apply_family_reasoning_if_missing(stored);
     if stored.capabilities_set_by_person() {
         return;
     }

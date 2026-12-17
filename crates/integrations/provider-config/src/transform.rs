@@ -403,6 +403,10 @@ pub fn parse_models(body: &str) -> Result<Vec<ModelDescriptor>, String> {
         .iter()
         .filter_map(|entry| {
             let id = text(entry, &[id_key, "id", "name"])?;
+            let listed = crate::capabilities::from_listing(entry);
+            if listed.hidden || crate::capabilities::is_excluded_chat_model(&id) {
+                return None;
+            }
             let mut model = ModelDescriptor {
                 label: text(entry, &["display_name", "displayName", "name"])
                     .unwrap_or_else(|| id.clone()),
@@ -413,8 +417,7 @@ pub fn parse_models(body: &str) -> Result<Vec<ModelDescriptor>, String> {
         })
         .take(MAX_LISTED_MODELS)
         .collect();
-    models.sort_by(|a, b| a.id.cmp(&b.id));
-    models.dedup_by(|a, b| a.id == b.id);
+    crate::capabilities::sort_models_for_display(&mut models, None);
     Ok(models)
 }
 
@@ -956,6 +959,32 @@ mod tests {
         assert_eq!(parse_models(chatgpt).unwrap()[0].id, "gpt-5-codex");
         assert!(parse_models(r#"{"error":"nope"}"#).is_err());
         assert!(parse_models("<html>").is_err());
+
+        // ChatGPT real-world payload: hidden/auto-review/reserve models filtered out,
+        // flagship newest models ranked first, and reasoning defaults/supported levels parsed.
+        let chatgpt_real = r#"{
+            "models": [
+                {"slug":"codex-auto-review","display_name":"Codex Auto Review","visibility":"hide","priority":0},
+                {"slug":"gpt-reserve","display_name":"GPT-Reserve","visibility":"list","priority":99},
+                {"slug":"gpt-5.6-luna","display_name":"GPT-5.6-Luna","context_window":272000,"default_reasoning_level":"medium","supported_reasoning_levels":[{"effort":"low"},{"effort":"medium"},{"effort":"high"}]},
+                {"slug":"gpt-6.3-astra","display_name":"GPT-6.3-Astra","context_window":272000,"default_reasoning_level":"medium","supported_reasoning_levels":[{"effort":"low"},{"effort":"medium"},{"effort":"high"},{"effort":"xhigh"}]},
+                {"slug":"gpt-6.2-sol","display_name":"GPT-6.2-Sol","context_window":500000}
+            ]
+        }"#;
+        let parsed = parse_models(chatgpt_real).unwrap();
+        let parsed_ids: Vec<_> = parsed.iter().map(|m| m.id.as_str()).collect();
+        assert_eq!(parsed_ids, ["gpt-6.3-astra", "gpt-6.2-sol", "gpt-5.6-luna"]);
+        assert_eq!(parsed[0].default_reasoning.as_deref(), Some("medium"));
+        assert_eq!(
+            parsed[0].supported_reasoning,
+            ["low", "medium", "high", "xhigh"]
+        );
+        assert_eq!(parsed[1].default_reasoning.as_deref(), Some("medium"));
+        assert_eq!(
+            parsed[1].supported_reasoning,
+            ["low", "medium", "high", "xhigh"]
+        );
+        assert_eq!(parsed[2].supported_reasoning, ["low", "medium", "high"]);
     }
 
     #[test]

@@ -512,6 +512,9 @@ mod tests {
             vision,
             face_recognition: false,
             tool_calling: false,
+            default_reasoning: None,
+            supported_reasoning: Vec::new(),
+            priority: None,
             capabilities_from: agent_provider_config::CapabilitySource::Provider,
         }];
         ProviderConfig {

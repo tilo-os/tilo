@@ -754,12 +754,13 @@ async fn account_of(
 
 /// Keep `listed` models on the provider `id`, choose one where none is
 /// chosen, and make its provider the default where nothing answers yet.
-fn keep_listed(
+pub(super) fn keep_listed(
     root: &Path,
     id: &str,
     listed: Result<Vec<ModelDescriptor>, super::ListingProblem>,
 ) -> Result<ProviderView, String> {
     let mut config = provider_config(root);
+    let chosen = super::chosen_models(&config, id);
     let nothing_answers = !config.default_profile.as_ref().is_some_and(|chosen| {
         config
             .profiles
@@ -776,14 +777,47 @@ fn keep_listed(
         if let Ok(listed) = listed
             && !listed.is_empty()
         {
-            kept.models = merged(
-                std::mem::take(&mut kept.models),
-                listed,
-                &std::collections::BTreeSet::default(),
-            );
+            kept.models = merged(std::mem::take(&mut kept.models), listed, &chosen);
         }
         if kept.default_model.is_none() {
-            kept.default_model = kept.models.first().map(|model| model.id.clone());
+            kept.default_model = super::pick_default_model(kept);
+        }
+        view_of(kept)
+    };
+    if nothing_answers && view.default_model.is_some() {
+        config.default_profile = Some(id.to_owned());
+    }
+    save_provider_config(root, &config)?;
+    Ok(view)
+}
+
+/// Add dynamically discovered `listed` models onto provider `id` without dropping
+/// any models already added by hand (e.g. before a key was saved), choosing a
+/// default model only when none is set yet.
+pub(super) fn keep_listed_additive(
+    root: &Path,
+    id: &str,
+    listed: Vec<ModelDescriptor>,
+) -> Result<ProviderView, String> {
+    let mut config = provider_config(root);
+    let nothing_answers = !config.default_profile.as_ref().is_some_and(|chosen| {
+        config
+            .profiles
+            .iter()
+            .find(|profile| profile.id == *chosen)
+            .is_some_and(|profile| profile.default_model.is_some())
+    });
+    let view = {
+        let kept = config
+            .profiles
+            .iter_mut()
+            .find(|profile| profile.id == id)
+            .ok_or_else(|| "That provider is not kept here".to_owned())?;
+        let existing_ids: std::collections::BTreeSet<String> =
+            kept.models.iter().map(|m| m.id.clone()).collect();
+        kept.models = merged(std::mem::take(&mut kept.models), listed, &existing_ids);
+        if kept.default_model.is_none() {
+            kept.default_model = super::pick_default_model(kept);
         }
         view_of(kept)
     };

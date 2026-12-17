@@ -498,6 +498,12 @@ pub struct OfferedModel {
     /// Whether the person set its request limits.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub limits_set: bool,
+    /// The model's own default reasoning effort level (e.g. `"medium"`), from its provider or family.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default_reasoning: Option<String>,
+    /// Reasoning effort levels this model supports, ordered lightest to heaviest.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub supported_reasoning: Vec<String>,
 }
 
 /// One provider, as [`LIST`] and the changing actions answer it.
