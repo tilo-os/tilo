@@ -385,4 +385,152 @@ tilo_test_env::scenario! {
         );
         assert_ne!(value(&owner_copy), "beside");
     }
+
+    phase a_member_writes_nothing_before_a_deny_to_a_role_of_the_workspaces_own_they_hold;
+    // An editor is given a role the workspace defined, and the owner then keeps everyone holding
+    // it from changing anything.
+    {
+        let (mut owner_copy, key, guest) = workspace_with(Role::Editor);
+        define_role(&mut owner_copy, "kept-out");
+        give_role(&mut owner_copy, &guest, "kept-out", true);
+        let before = owner_copy.clone();
+        give(
+            &mut owner_copy,
+            "kept-out-denied",
+            tilo_action_policy::Grantee::CustomRole("kept-out".into()),
+            tilo_action_policy::Answer::Deny,
+        );
+        let now = under(edit(&before, &key, "now", 1), &heads(&owner_copy), &key);
+        refused(&mut owner_copy.clone(), &guest, now);
+        let beside = edit(&before, &key, "beside", 1);
+        assert!(
+            sent(&mut owner_copy, &guest, beside).is_err(),
+            "an edit naming governance from before the Deny to a role it holds was taken in"
+        );
+        assert_ne!(value(&owner_copy), "beside");
+    }
+
+    phase a_member_writes_nothing_before_their_roles_grant_is_taken_by_picking_old_parents;
+    // A viewer may edit only through a role the workspace defined. The owner takes that role's
+    // grant away; the role and its member stay.
+    {
+        let (mut owner_copy, key, guest) = workspace_with(Role::Viewer);
+        define_role(&mut owner_copy, "writers");
+        give_role(&mut owner_copy, &guest, "writers", true);
+        give(
+            &mut owner_copy,
+            "writers-edit",
+            tilo_action_policy::Grantee::CustomRole("writers".into()),
+            tilo_action_policy::Answer::Allow,
+        );
+        let first = edit(&owner_copy, &key, "first", 1);
+        sent(&mut owner_copy, &guest, first).expect("the role lets them edit");
+        let before = owner_copy.clone();
+        let (owner_key, _) = owner();
+        assert!(
+            owner_copy
+                .governance_mut()
+                .remove_member_grants(
+                    &[tilo_action_policy::GrantId("writers-edit".into())],
+                    &owner_key,
+                    at(),
+                )
+                .unwrap()
+        );
+        let now = under(edit(&before, &key, "now", 2), &heads(&owner_copy), &key);
+        refused(&mut owner_copy.clone(), &guest, now);
+        let beside = edit(&before, &key, "beside", 2);
+        assert!(
+            sent(&mut owner_copy, &guest, beside).is_err(),
+            "an edit naming governance from before its role's grant was taken was taken in"
+        );
+        assert_eq!(value(&owner_copy), "first");
+    }
+
+    phase a_deny_to_a_role_someone_does_not_hold_leaves_their_writes_as_they_were;
+    // A Deny to moderators, and to a role of the workspace's own nobody holds, takes nothing from
+    // an editor: an edit of theirs naming the governance from before both, which nothing of
+    // theirs was taken before, is judged by it and taken in.
+    {
+        let (mut owner_copy, key, guest) = workspace_with(Role::Editor);
+        define_role(&mut owner_copy, "others");
+        let before = owner_copy.clone();
+        give(
+            &mut owner_copy,
+            "moderators-kept-out",
+            tilo_action_policy::Grantee::role(Role::Moderator),
+            tilo_action_policy::Answer::Deny,
+        );
+        give(
+            &mut owner_copy,
+            "others-kept-out",
+            tilo_action_policy::Grantee::CustomRole("others".into()),
+            tilo_action_policy::Answer::Deny,
+        );
+        let beside = edit(&before, &key, "beside", 1);
+        sent(&mut owner_copy, &guest, beside).expect("an edit of a role no Deny reaches");
+        assert_eq!(value(&owner_copy), "beside");
+    }
+}
+
+/// The owner defines the workspace's own role `id`.
+fn define_role(peer: &mut StatePeer, id: &str) {
+    let (owner_key, _) = owner();
+    assert!(
+        peer.governance_mut()
+            .change_member_list(
+                tilo_action_policy::Change::DefineRole {
+                    id: id.into(),
+                    name: id.into(),
+                },
+                &owner_key,
+                at(),
+            )
+            .unwrap()
+    );
+}
+
+/// The owner gives `member` the workspace's own role `id`, or takes it.
+fn give_role(peer: &mut StatePeer, member: &DeviceCert, id: &str, assigned: bool) {
+    let (owner_key, _) = owner();
+    assert!(
+        peer.governance_mut()
+            .change_member_list(
+                tilo_action_policy::Change::SetMemberCustomRole {
+                    person: hex::encode(member.user_public_key),
+                    role: id.into(),
+                    assigned,
+                },
+                &owner_key,
+                at(),
+            )
+            .unwrap()
+    );
+}
+
+/// The owner gives `grantee` the answer `answer` to every change over the
+/// workspace, as the grant `id`.
+fn give(
+    peer: &mut StatePeer,
+    id: &str,
+    grantee: tilo_action_policy::Grantee,
+    answer: tilo_action_policy::Answer,
+) {
+    let (owner_key, owner) = owner();
+    assert!(
+        peer.governance_mut()
+            .put_member_grants(
+                &[tilo_action_policy::Grant::new(
+                    id,
+                    grantee,
+                    tilo_action_policy::TreePath::workspace(WORKSPACE),
+                    tilo_action_types::KindSet::UNDOABLE,
+                    answer,
+                    tilo_action_policy::Grantee::person(hex::encode(owner.user_public_key)),
+                )],
+                &owner_key,
+                at(),
+            )
+            .unwrap()
+    );
 }
