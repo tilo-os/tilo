@@ -523,15 +523,17 @@ impl Widget for Breadcrumb {
         };
         match self.pointer.handle(event, ctx, key, &targets) {
             Some(Act::Click(i)) => self.go(i),
+            Some(Act::Held(_)) => {}
             // A press on the empty space after the trail edits the path, as one in a field does.
-            None if matches!(
+            _ if matches!(
                 event,
                 WindowEvent::MouseInput {
                     state: ElementState::Pressed,
                     button: MouseButton::Left,
                     ..
                 }
-            ) && self.in_empty_space(self.pointer.cursor()) =>
+            ) && self.pointer.is_present()
+                && self.in_empty_space(self.pointer.cursor()) =>
             {
                 if let Some(cb) = self.on_edit_requested.as_mut() {
                     cb();

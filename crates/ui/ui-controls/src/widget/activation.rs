@@ -105,7 +105,6 @@ pub enum Act<T = ()> {
 pub struct Targets<T = ()> {
     acts: Acts,
     hovered: Option<T>,
-    pressed: Option<T>,
     held: HeldPress<T>,
     cursor: Point,
     /// The pointer is over the window: after a leave there is no place to hover again.
@@ -123,7 +122,6 @@ impl<T> Targets<T> {
         Self {
             acts,
             hovered: None,
-            pressed: None,
             held: HeldPress::default(),
             cursor: Point::ZERO,
             present: false,
@@ -140,8 +138,14 @@ impl<T: Copy + PartialEq> Targets<T> {
         self.hovered
     }
 
+    /// The target a press holds, while that press is still the window's.
     pub fn pressed(&self) -> Option<T> {
-        self.pressed
+        self.held.held()
+    }
+
+    /// The pointer is over the window.
+    pub fn is_present(&self) -> bool {
+        self.present
     }
 
     fn at(&self, targets: &[(T, Rect)]) -> Option<(T, Rect)> {
@@ -164,7 +168,8 @@ impl<T: Copy + PartialEq> Targets<T> {
         key: &str,
         targets: &[(T, Rect)],
     ) -> Option<Act<T>> {
-        let look = (self.hovered, self.pressed);
+        let ended = self.held.settle();
+        let look = (self.hovered, self.pressed());
         let act = match event {
             WindowEvent::CursorMoved { position, .. } => {
                 self.hover_at(Some(ctx.logical(position)), targets);
@@ -199,13 +204,6 @@ impl<T: Copy + PartialEq> Targets<T> {
                         Acts::WhileHeld => Act::Grab(target),
                     })
                 }
-                // A press elsewhere: the release of a click held here went to another control, so
-                // that click is over. The press the person makes now is not this control's to end.
-                None if self.acts == Acts::OnRelease => {
-                    self.held.forget();
-                    self.pressed = None;
-                    None
-                }
                 None => None,
             },
             WindowEvent::MouseInput {
@@ -213,10 +211,13 @@ impl<T: Copy + PartialEq> Targets<T> {
                 button: MouseButton::Left,
                 ..
             } => match self.acts {
-                Acts::WhileHeld => self.pressed.inspect(|_| *ctx.handled = true).map(|target| {
-                    self.cancel();
-                    Act::LetGo(target)
-                }),
+                Acts::WhileHeld => self
+                    .pressed()
+                    .inspect(|_| *ctx.handled = true)
+                    .map(|target| {
+                        self.cancel();
+                        Act::LetGo(target)
+                    }),
                 Acts::OnRelease => {
                     let release = self.release(key, self.at(targets));
                     *ctx.handled |= release.ended();
@@ -228,7 +229,7 @@ impl<T: Copy + PartialEq> Targets<T> {
             },
             _ => None,
         };
-        act.or_else(|| (look != (self.hovered, self.pressed)).then_some(Act::Look))
+        act.or_else(|| (ended || look != (self.hovered, self.pressed())).then_some(Act::Look))
     }
 
     /// Hover again where the pointer rests over `targets` as they are now (after a relayout, a
@@ -247,12 +248,10 @@ impl<T: Copy + PartialEq> Targets<T> {
 
     pub fn press(&mut self, target: T, key: &str, rect: Rect) {
         self.held.press(PressAt { target, key, rect });
-        self.pressed = Some(target);
     }
 
     /// A release over `over` (`None` when it is over none of the targets).
     pub fn release(&mut self, key: &str, over: Option<(T, Rect)>) -> Release<T> {
-        self.pressed = None;
         self.held
             .release(over.map(|(target, rect)| PressAt { target, key, rect }))
     }
@@ -260,7 +259,6 @@ impl<T: Copy + PartialEq> Targets<T> {
     /// The gesture ended without a release this control saw: forget the press.
     pub fn cancel(&mut self) {
         self.held.cancel();
-        self.pressed = None;
     }
 }
 
@@ -441,7 +439,7 @@ impl Activation {
             _ => {}
         }
         self.state.hovered = self.pointer.hovered.is_some();
-        self.state.pressed = self.pointer.pressed.is_some();
+        self.state.pressed = self.pointer.pressed().is_some();
         before != self.state
     }
 

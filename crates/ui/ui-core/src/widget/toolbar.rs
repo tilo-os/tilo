@@ -2020,7 +2020,9 @@ impl Widget for Toolbar {
         // The hover follows the pointer over the bar's own targets wherever the event goes on to.
         if matches!(
             event,
-            WindowEvent::CursorMoved { .. } | WindowEvent::CursorLeft { .. }
+            WindowEvent::CursorMoved { .. }
+                | WindowEvent::CursorLeft { .. }
+                | WindowEvent::Focused(false)
         ) {
             let targets = self.hit_targets();
             self.pointer.handle(event, ctx, TOOLBAR_KEY, &targets);

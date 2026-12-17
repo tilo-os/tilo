@@ -159,13 +159,17 @@ impl Widget for RevealToggle {
         // The reveal stands beside the field's text, so its eye is as large as the glyph beside a
         // title, not the one inside a dense control.
         let glyph = f64::from(metrics.icon_lg).min(side);
-        if self.enabled && (self.hovered || self.pressed.is_held()) {
+        if self.enabled && (self.hovered || self.pressed.held().is_some()) {
             scene.fill(
                 vello::peniko::Fill::NonZero,
                 transform,
                 theme.tokens.colors.lift_on(
                     theme.tokens.colors.surfaces.raised,
-                    if self.pressed.is_held() { 1.0 } else { 0.5 },
+                    if self.pressed.held().is_some() {
+                        1.0
+                    } else {
+                        0.5
+                    },
                 ),
                 None,
                 &face,

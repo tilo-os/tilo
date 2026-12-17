@@ -1387,16 +1387,14 @@ impl Widget for Chip {
         if self.removable {
             parts.push((Part::Remove, self.remove_hit_rect()));
         }
-        if self.pressable() {
+        // A disabled chip's body is not a target: its press goes on to what holds the chip.
+        if self.flips() || self.activation.takes_press() {
             parts.push((Part::Body, self.hit_rect()));
         }
         match self
             .pointer
             .handle(event, ctx, self.activation.id(), &parts)
         {
-            Some(Act::Held(Part::Body)) if !self.flips() && !self.activation.takes_press() => {
-                self.pointer.cancel();
-            }
             Some(Act::Held(Part::Body)) if self.flips() || self.activation.is_enabled() => {
                 *ctx.focus_target = Some(ctx.node_id);
             }
@@ -1908,6 +1906,21 @@ mod tests {
         }
     }
     use tilo_ui_base::synthetic_input::mouse_press;
+
+    /// A chip that cannot be pressed now is no target: its press and release go on to what
+    /// holds it, a row or a card, as a press on its label would.
+    #[test]
+    fn a_disabled_chip_leaves_its_press_to_what_holds_it() {
+        let mut chip = Chip::new("Admin").on_click(|| {}).with_enabled(false);
+        lay_out(&mut chip);
+        let body = Point::new(chip.rect.x0 + 8.0, chip.rect.center().y);
+        dispatch(&mut chip, &cursor(body));
+        assert!(!dispatch(&mut chip, &mouse_press()), "the press goes on");
+        assert!(
+            !dispatch(&mut chip, &tilo_ui_base::synthetic_input::mouse_release()),
+            "and so does its release"
+        );
+    }
 
     /// A press on a chip's "×" reaches its removal and one on its body its activation, never
     /// both; Enter on the chip runs its activation alone.

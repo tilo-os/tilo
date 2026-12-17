@@ -7,7 +7,7 @@ use std::cell::RefCell;
 
 use vello::kurbo::Rect;
 use winit::dpi::PhysicalPosition;
-use winit::event::{ElementState, WindowEvent};
+use winit::event::{ElementState, MouseButton, WindowEvent};
 
 /// The pointer's last position over one surface, and whether the widgets changed under it since.
 #[derive(Debug, Default)]
@@ -42,6 +42,7 @@ impl PointerReplay {
             event,
             WindowEvent::MouseInput {
                 state: ElementState::Pressed,
+                button: MouseButton::Left,
                 ..
             }
         ) {
@@ -77,6 +78,7 @@ impl PointerReplay {
             event,
             WindowEvent::MouseInput {
                 state: ElementState::Released,
+                button: MouseButton::Left,
                 ..
             }
         )
@@ -143,10 +145,13 @@ impl<T> Release<T> {
     }
 }
 
-/// The press a control took and has not seen released, carried across a rebuild.
+/// The press a control took and has not seen released, carried across a rebuild. It is the
+/// control's only while the window's record is still that press: the window ends the record at
+/// every release and every new press, so a press whose release went to another control is over
+/// even when this control never heard of it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct HeldPress<T = ()> {
-    held: Option<T>,
+    held: Option<(T, u64)>,
 }
 
 impl<T> Default for HeldPress<T> {
@@ -157,12 +162,24 @@ impl<T> Default for HeldPress<T> {
 
 impl<T: Copy + PartialEq> HeldPress<T> {
     pub fn press(&mut self, at: PressAt<'_, T>) {
-        record_press(at.key, at.rect);
-        self.held = Some(at.target);
+        self.held = Some((at.target, record_press(at.key, at.rect)));
     }
 
-    pub fn is_held(&self) -> bool {
-        self.held.is_some()
+    /// The target the press this control took is on, while that press is still the window's.
+    pub fn held(&self) -> Option<T> {
+        self.held
+            .filter(|(_, generation)| is_current(*generation))
+            .map(|(target, _)| target)
+    }
+
+    /// Drop a press the window has since ended (its release went to another control, or a press
+    /// elsewhere began): whether there was one, so the control stops looking pressed.
+    pub fn settle(&mut self) -> bool {
+        let over = self.held.is_some() && self.held().is_none();
+        if over {
+            self.held = None;
+        }
+        over
     }
 
     /// A left-button release with the pointer over `over` (`None` when it is over none of this
@@ -172,7 +189,9 @@ impl<T: Copy + PartialEq> HeldPress<T> {
             over.filter(|at| press_continues(at.key, at.rect))
                 .map(|at| at.target)
         };
-        let Some(held) = self.held.take().or_else(carried) else {
+        let own = self.held();
+        self.held = None;
+        let Some(held) = own.or_else(carried) else {
             return Release::NotHeld;
         };
         end_press();
@@ -182,37 +201,56 @@ impl<T: Copy + PartialEq> HeldPress<T> {
         }
     }
 
-    /// The press is over, but not the person's current one: a press elsewhere began after it, so
-    /// its record is that press's, kept.
-    pub fn forget(&mut self) {
-        self.held = None;
-    }
-
     /// The gesture ended without a release this control saw (the pointer left the window, the control
     /// was disabled): forget the press, here and for a control rebuilt in its place.
     pub fn cancel(&mut self) {
-        if self.held.take().is_some() {
+        if self.held().is_some() {
             end_press();
         }
+        self.held = None;
     }
 }
 
 struct Press {
     rect: Rect,
+    /// The control that took it has a name a rebuilt one can be matched by.
+    keyed: bool,
+    generation: u64,
 }
 
 thread_local! {
     /// Input is dispatched on the thread that owns the widgets, one physical pointer at a time, so one
     /// slot per thread holds the press.
     static PRESS: RefCell<Option<Press>> = const { RefCell::new(None) };
+    /// Counts the presses recorded, so a control tells its own press from a later one.
+    static GENERATION: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
 }
 
-/// The control `id`, placed at `rect`, took a press. A control with no id cannot be recognised after a
-/// rebuild, so its press is not recorded.
-fn record_press(id: &str, rect: Rect) {
-    PRESS.with(|press| {
-        *press.borrow_mut() = (!id.is_empty()).then_some(Press { rect });
+/// The control `id`, placed at `rect`, took a press: the press's generation. A control with no id
+/// cannot be recognised after a rebuild, so only its own state completes the press.
+fn record_press(id: &str, rect: Rect) -> u64 {
+    let generation = GENERATION.with(|count| {
+        count.set(count.get().wrapping_add(1));
+        count.get()
     });
+    PRESS.with(|press| {
+        *press.borrow_mut() = Some(Press {
+            rect,
+            keyed: !id.is_empty(),
+            generation,
+        });
+    });
+    generation
+}
+
+/// Whether the window's press is still the one of `generation`.
+fn is_current(generation: u64) -> bool {
+    PRESS.with(|press| {
+        press
+            .borrow()
+            .as_ref()
+            .is_some_and(|press| press.generation == generation)
+    })
 }
 
 /// Whether a control `id` placed at `rect` completes the current press, rebuilt since: one drawn
@@ -225,7 +263,7 @@ fn press_continues(id: &str, rect: Rect) -> bool {
         press
             .borrow()
             .as_ref()
-            .is_some_and(|press| press.rect == rect && !id.is_empty())
+            .is_some_and(|press| press.keyed && press.rect == rect && !id.is_empty())
     })
 }
 
@@ -237,7 +275,7 @@ fn end_press() {
 mod tests {
     use super::*;
     use vello::kurbo::Rect;
-    use winit::event::{DeviceId, MouseButton};
+    use winit::event::DeviceId;
 
     fn moved(x: f64, y: f64) -> WindowEvent {
         tilo_ui_base::synthetic_input::cursor_moved(x, y)

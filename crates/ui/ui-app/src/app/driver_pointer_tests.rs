@@ -387,3 +387,296 @@ fn a_press_slid_off_a_rows_switch_onto_the_row_runs_neither() {
     assert_eq!(flips.get(), 1, "a press and release on the switch flips it");
     assert_eq!(opened.get(), 0, "and leaves the row alone");
 }
+
+/// A pad that takes every press and release the pointer makes over it, as a text field or a
+/// table's drag does: a control that holds a press never hears a release that lands here.
+struct Sink {
+    rect: Rect,
+    cursor: Point,
+    took: u32,
+}
+
+impl Sink {
+    fn new() -> Self {
+        Self {
+            rect: Rect::ZERO,
+            cursor: Point::ZERO,
+            took: 0,
+        }
+    }
+}
+
+impl Widget for Sink {
+    fn build_layout(
+        &mut self,
+        taffy: &mut taffy::TaffyTree<()>,
+        _theme: &tilo_ui_base::Theme,
+        node_map: &mut std::collections::HashMap<taffy::NodeId, *mut dyn Widget>,
+    ) -> taffy::NodeId {
+        use tilo_ui_base::widget::TaffyTreeExt as _;
+        let style = taffy::Style {
+            size: taffy::Size::from_lengths(200.0, 60.0),
+            ..Default::default()
+        };
+        taffy.widget_leaf(style, node_map, self)
+    }
+
+    tilo_ui_base::rect_geometry!();
+
+    fn handle_event(
+        &mut self,
+        event: &winit::event::WindowEvent,
+        ctx: &mut tilo_ui_base::widget::EventCtx<'_>,
+    ) {
+        match event {
+            winit::event::WindowEvent::CursorMoved { position, .. } => {
+                self.cursor = ctx.logical(position);
+            }
+            winit::event::WindowEvent::MouseInput {
+                button: winit::event::MouseButton::Left,
+                ..
+            } if self.rect.contains(self.cursor) => {
+                self.took += 1;
+                *ctx.handled = true;
+            }
+            _ => {}
+        }
+    }
+
+    fn as_any_mut(&mut self) -> Option<&mut dyn std::any::Any> {
+        Some(self)
+    }
+
+    fn name(&self) -> &'static str {
+        "Sink"
+    }
+}
+
+#[test]
+fn a_checkbox_whose_release_went_elsewhere_is_not_checked_by_a_later_press() {
+    let checked = LocalState::new(false);
+    let mut window = Driver::for_root(
+        State::new(),
+        Column::new()
+            .with_no_padding()
+            .with_intrinsic_height()
+            .push(Box::new(Sink::new()))
+            .push(Box::new(Checkbox::from_state(&checked))),
+        VIEWPORT,
+        tilo_ui_base::Theme::dark().with_reduce_motion(true),
+    );
+    let check = rect_of::<Checkbox>(&mut window, Widget::get_rect).center();
+    let pad = rect_of::<Sink>(&mut window, Widget::get_rect).center();
+    // The box's press is released over the pad, which takes the release.
+    window.press_and_hold_at(check.x, check.y);
+    window.hover_at(pad.x, pad.y);
+    window.release_here();
+    // The next press begins on the pad, which takes it too, and ends over the box.
+    window.press_and_hold_at(pad.x, pad.y);
+    assert_eq!(
+        window.widget_mut::<Sink>().unwrap().took,
+        2,
+        "the pad took the release and the press after it"
+    );
+    window.hover_at(check.x, check.y);
+    window.release_here();
+    assert!(
+        !checked.get(),
+        "a press begun elsewhere checks nothing, though the box missed its last release"
+    );
+
+    window.click_at(check.x, check.y);
+    assert!(checked.get(), "a click on the box still checks it");
+}
+
+#[test]
+fn a_refused_checkbox_sends_its_press_on_the_release() {
+    use tilo_ui_base::widget::controls::refresh_control_action_availability;
+    let mut window = driver(Checkbox::bound("native", "checked").on_action(
+        tilo_ui_controls::widget::test_value_action_binding::<bool>(
+            tilo_actions::ParamType::Boolean,
+        ),
+    ));
+    refresh_control_action_availability(
+        window.app_mut().root_widget.as_mut(),
+        &std::collections::HashSet::new(),
+    );
+    let at = rect_of::<Checkbox>(&mut window, Widget::get_rect).center();
+    window.press_and_hold_at(at.x, at.y);
+    let _ = window.poll_frame();
+    assert_eq!(window.refusal(), None, "a press alone sends nothing");
+    window.hover_at(at.x, AWAY);
+    window.release_here();
+    let _ = window.poll_frame();
+    assert_eq!(window.refusal(), None, "a press slid off sends nothing");
+    window.press_and_hold_at(at.x, at.y);
+    window.release_here();
+    let _ = window.poll_frame();
+    assert!(
+        window.refusal().is_some(),
+        "the release sends the press, and the window says why it was refused"
+    );
+    assert!(!window.widget_mut::<Checkbox>().unwrap().is_checked());
+}
+
+#[test]
+fn a_chip_press_slid_between_its_cross_and_its_body_does_neither() {
+    let (flipped, flip) = counter();
+    let (removed, remove) = counter();
+    let chip = crate::widget::Chip::new("Ada")
+        .selectable()
+        .removable()
+        .on_toggle(move |_| flip())
+        .on_remove(remove);
+    let mut window = driver(chip);
+    let cross = rect_of::<crate::widget::Chip>(&mut window, crate::widget::Chip::remove_hit_rect);
+    let body = rect_of::<crate::widget::Chip>(&mut window, crate::widget::Chip::hit_rect);
+    let words = Point::new(body.x0 + 12.0, body.center().y);
+    assert!(!cross.contains(words));
+
+    window.press_and_hold_at(cross.center().x, cross.center().y);
+    window.hover_at(words.x, words.y);
+    window.release_here();
+    window.press_and_hold_at(words.x, words.y);
+    window.hover_at(cross.center().x, cross.center().y);
+    window.release_here();
+    assert_eq!(
+        (flipped.get(), removed.get()),
+        (0, 0),
+        "a press slid from the × to the body, or back, neither removes nor selects"
+    );
+
+    window.click_at(words.x, words.y);
+    assert_eq!(flipped.get(), 1, "a click on the body selects");
+}
+
+#[test]
+fn a_toolbar_overflow_opens_on_release_and_a_lost_focus_clears_the_hover() {
+    let ran = Rc::new(Cell::new(None));
+    let bar = (0..16).fold(Toolbar::new(Orientation::Horizontal), |bar, index| {
+        let ran = Rc::clone(&ran);
+        bar.push_button(&format!("Command {index}"), move || ran.set(Some(index)))
+    });
+    let mut window = driver(bar);
+    let more = {
+        let bar = window.widget_mut::<Toolbar>().unwrap();
+        assert!(bar.has_overflow(), "sixteen commands overflow the bar");
+        let shown = bar.visible_count();
+        Widget::synthetic_accessibility_rect(bar, &[shown])
+            .unwrap()
+            .center()
+    };
+    let open = |window: &mut Driver| window.widget_mut::<Toolbar>().unwrap().is_overflow_open();
+
+    window.press_and_hold_at(more.x, more.y);
+    assert!(!open(&mut window), "a press alone opens nothing yet");
+    window.hover_at(more.x, AWAY);
+    window.release_here();
+    assert!(!open(&mut window), "a press slid off More opens nothing");
+
+    window.click_at(more.x, more.y);
+    assert!(open(&mut window), "a click on More opens its menu");
+    window.key("Escape");
+    assert!(!open(&mut window), "Escape closes it");
+    assert_eq!(ran.get(), None, "opening and closing the menu runs nothing");
+
+    // The window losing the keys with the pointer resting on a command leaves it unhovered.
+    let first = rect_of::<Toolbar>(&mut window, |bar| bar.item_rect(0).unwrap()).center();
+    window.hover_at(first.x, AWAY);
+    let at_rest = window.render_rgba();
+    window.hover_at(first.x, first.y);
+    assert!(differ(&window.render_rgba(), &at_rest) > 0);
+    window.send(&winit::event::WindowEvent::Focused(false));
+    assert_eq!(
+        differ(&window.render_rgba(), &at_rest),
+        0,
+        "no command still looks hovered once the window lost the keys"
+    );
+}
+
+/// The window's tree built again, as an app's view is after its state changed: the controls in it
+/// are new ones standing where the old ones stood.
+fn rebuild(window: &mut Driver, control: impl Widget + 'static) {
+    window.app_mut().root_widget = Box::new(
+        Column::new()
+            .with_no_padding()
+            .with_intrinsic_height()
+            .push(Box::new(control)),
+    );
+    window.app_mut().layout.structure_dirty = true;
+    window.poll_frame().expect("the frame lays out");
+}
+
+#[test]
+fn a_switch_and_a_checkbox_built_again_mid_press_flip_once_on_the_release() {
+    let on = LocalState::new(false);
+    let mut window = driver(Toggle::from_state(&on));
+    let at = rect_of::<Toggle>(&mut window, Widget::get_rect).center();
+    window.press_and_hold_at(at.x, at.y);
+    rebuild(&mut window, Toggle::from_state(&on));
+    window.release_here();
+    assert!(
+        on.get(),
+        "the switch built again under the press flips on its release"
+    );
+
+    let checked = LocalState::new(false);
+    let mut window = driver(Checkbox::from_state(&checked));
+    let at = rect_of::<Checkbox>(&mut window, Widget::get_rect).center();
+    window.press_and_hold_at(at.x, at.y);
+    rebuild(&mut window, Checkbox::from_state(&checked));
+    window.release_here();
+    assert!(
+        checked.get(),
+        "the box built again under the press checks on its release"
+    );
+    window.click_at(at.x, at.y);
+    assert!(
+        !checked.get(),
+        "and the next click unchecks it: the press acted once"
+    );
+}
+
+#[test]
+fn a_slider_drag_goes_on_across_a_rebuild() {
+    let value = LocalState::new(0.5);
+    let mut window = driver(Slider::from_state(&value));
+    let track = rect_of::<Slider>(&mut window, Slider::track_rect);
+    let y = track.center().y;
+    window.press_and_hold_at(track.x0 + track.width() * 0.25, y);
+    rebuild(&mut window, Slider::from_state(&value));
+    assert!(
+        window.widget_mut::<Slider>().unwrap().is_held(),
+        "the slider built again holds the drag"
+    );
+    window.hover_at(track.x1 + 40.0, y);
+    assert!(
+        value.get() > 0.99,
+        "the drag follows the pointer after the rebuild: {}",
+        value.get()
+    );
+    window.release_here();
+    assert!(
+        !window.widget_mut::<Slider>().unwrap().is_held(),
+        "the release lets go"
+    );
+}
+
+#[test]
+fn a_disabled_control_takes_no_click() {
+    let checked = LocalState::new(false);
+    let mut window = driver(Checkbox::from_state(&checked).with_enabled(false));
+    let at = rect_of::<Checkbox>(&mut window, Widget::get_rect).center();
+    window.click_at(at.x, at.y);
+    assert!(!checked.get(), "a disabled box is not checked by a click");
+
+    let (clicked, click) = counter();
+    let mut window = driver(
+        crate::widget::Button::new("save", "Save")
+            .on_click(click)
+            .with_enabled(false),
+    );
+    let at = rect_of::<crate::widget::Button>(&mut window, Widget::get_rect).center();
+    window.click_at(at.x, at.y);
+    assert_eq!(clicked.get(), 0, "a disabled button runs nothing");
+}

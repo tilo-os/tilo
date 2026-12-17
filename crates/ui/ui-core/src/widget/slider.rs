@@ -1447,13 +1447,18 @@ impl Widget for Slider {
             }
             return;
         }
-        match self.pointer.handle(event, ctx, key, &band) {
+        // A finger holds the slider: the mouse's buttons neither take it nor let it go.
+        let finger = self.touch.is_active() && matches!(event, WindowEvent::MouseInput { .. });
+        match (!finger)
+            .then(|| self.pointer.handle(event, ctx, key, &band))
+            .flatten()
+        {
             Some(Act::Grab(())) => self.press_at(
                 self.pointer.cursor(),
                 tilo_ui_base::tokens::MotionSource::Pointer,
                 ctx,
             ),
-            Some(Act::LetGo(())) if !self.touch.is_active() => self.release(ctx),
+            Some(Act::LetGo(())) => self.release(ctx),
             _ => {}
         }
         match event {
@@ -1476,12 +1481,7 @@ impl Widget for Slider {
                         // does not move: it never scrolls what is beneath.
                         *ctx.handled = true;
                     }
-                    SliderTouchStep::Release => {
-                        if self.dragging() {
-                            self.release(ctx);
-                        }
-                        *ctx.handled = true;
-                    }
+                    SliderTouchStep::Release => self.release(ctx),
                     SliderTouchStep::Ignored => {}
                 }
             }
