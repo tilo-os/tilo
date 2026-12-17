@@ -1,6 +1,7 @@
 #if os(macOS)
 import AssistantClosed
 import AssistantCore
+@testable import AssistantMacContext
 @testable import AssistantTilo
 import ShellCore
 @testable import TiloLive
@@ -138,6 +139,9 @@ final class AsksHoldTests: XCTestCase {
           window.asks.push(kind);
           return planned(kind, async () => {
             switch (kind) {
+              case 'so.tilo.assistant/assistant.context status':
+                if (!window.contextStatus) noSuch();
+                return done(await window.contextStatus());
               case 'chat read':
                 if (!window.agents) noSuch();
                 return done({agents: window.agents});
@@ -366,6 +370,41 @@ final class AsksHoldTests: XCTestCase {
     }
 
     // MARK: Finding and making her assistant
+
+    func testMacRechecksPrimaryAfterStatusAndDropsTheOldPageOnReconnect() async throws {
+        try await start()
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        var localStarts = 0
+        let coordinator = MacContextCoordinator(engine: source.engine, defaults: defaults, startLocal: { _ in localStarts += 1 })
+        source.macContextCoordinator = coordinator
+        defer { coordinator.suspend() }
+        try await enter("""
+            window.agents = [kept('primary')];
+            window.emptyContext = {devices:[],hasContext:false,distillationPending:false,briefingReady:false,introHeld:false,lifeSummary:''};
+            window.contextStatus = () => new Promise(resolve => { window.releaseContext = () => resolve(emptyContext); });
+            """)
+        try await until("status in flight") { (try? await self.page("return typeof window.releaseContext")) == "function" }
+        XCTAssertEqual(coordinator.currentState.contextCheck, .checking)
+        XCTAssertEqual(localStarts, 0)
+        try await inPage("window.agents = [kept('other'), kept('primary',{state:'paused'})]; releaseContext()")
+        try await until("the roster changed during the read") { self.setups.last == .assistantStopped(.paused) }
+        XCTAssertEqual(localStarts, 0)
+        try await startOver("window.agents = [kept('primary')]; delete window.releaseContext")
+        try await until("next read in flight") { (try? await self.page("return typeof window.releaseContext")) == "function" }
+        try await startOver("window.contextStatus = () => ({...emptyContext, introHeld:true})")
+        try await until("new page is held") { coordinator.currentState.contextCheck == .held }
+        try await inPage("releaseContext()")
+        await coordinator.refreshRemoteStatus()
+        XCTAssertEqual(coordinator.currentState.contextCheck, .held)
+        XCTAssertEqual(localStarts, 0)
+        try await startOver("window.contextStatus = () => emptyContext")
+        try await until("only the current active owner gets fresh setup") { localStarts == 1 }
+        let writes = try await page("""
+            return window.asks.filter(k=>['chat create-agent','chat answer-for','chat retire-agent'].includes(k) ||
+              (k.startsWith('so.tilo.assistant/assistant.context ') && !k.endsWith(' status'))).join(',')
+            """)
+        XCTAssertEqual(writes, "")
+    }
 
     func testPausedOwnerSurvivesReconnectAndEmptyRosterOnLaterLaunch() async throws {
         try await start()

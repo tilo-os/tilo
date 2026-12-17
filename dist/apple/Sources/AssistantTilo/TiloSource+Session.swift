@@ -81,6 +81,9 @@ extension TiloSource {
     private func mark(reset: Bool) { wasReset = reset; if reset { defaults.set(true, forKey: Self.resetKey) } else { defaults.removeObject(forKey: Self.resetKey) } }
 
     func clearWorkspaceState() {
+        #if os(macOS)
+        macContextCoordinator?.suspend()
+        #endif
         rosterRevision += 1; primaryID = nil; signedRoster = false; provisioning = .readOnly; findingAgain.settle()
         sessionGen += 1; assistant = nil; recipient = nil
         threadList.set([])
@@ -172,6 +175,9 @@ extension TiloSource {
     }
 
     private func arrived(at route: String) async {
+        #if os(macOS)
+        let arrival = rosterRevision
+        #endif
         var root: String?, activeWorkspaceID: String?
         finds = true; starts = true; defer { finds = false; starts = false; endWaits() }; agentsRefused = 0
         if let whose = try? await engine.whose() {
@@ -198,6 +204,9 @@ extension TiloSource {
         case .conversation(let id, let name): feeds[.main, default: Feed()].conversation = id; recipient = ChatRecipient(.conversation, id: id, name: name)
         case .agent(let id, let name): assistant = id; feeds[.main, default: Feed()].conversation = me.map { direct($0, id) }; recipient = ChatRecipient(.agent, id: id, name: name)
         case .assistant:
+            #if os(macOS)
+            guard arrival == rosterRevision else { return }
+            #endif
             await findAssistant()
             guard assistant != nil, engine.state == .open(route: route) else { return }
         }
@@ -213,13 +222,31 @@ extension TiloSource {
         toldWanted = true; followTold(); await handAddress()
         if case .open = engine.state { await readThreads() }
         guard engine.state == .open(route: route), mainChat != .assistant || assistant != nil else { return }
-        let wsID = activeWorkspaceID ?? EngineAddress.workspace(of: route) ?? ""
         #if os(macOS)
-        macContextCoordinator?.handleSignedIn(personID: me ?? "", workspaceID: wsID)
+        startMacContext(after: arrival)
         #elseif os(iOS)
+        let wsID = activeWorkspaceID ?? EngineAddress.workspace(of: route) ?? ""
         phoneContextCoordinator?.handleSignedIn(personID: me ?? "", workspaceID: wsID)
         #endif
     }
+
+    #if os(macOS)
+    private func startMacContext(after revision: Int) {
+        guard revision == rosterRevision, mainChat == .assistant, signedRoster,
+              let owner = me, let workspace = person?.workspaceID, let selected = assistant,
+              primaryID == selected, case .open = engine.state else { return }
+        let route = engine.state
+        macContextCoordinator?.handleSignedIn(personID: owner, workspaceID: workspace) { [weak self] in
+            guard let self else { return false }
+            @MainActor func stillHere() -> Bool {
+                self.rosterRevision == revision && self.me == owner && self.person?.workspaceID == workspace &&
+                    self.engine.state == route && self.assistant == selected && self.primaryID == selected
+            }
+            guard stillHere(), await self.checkPrimary() else { return false }
+            return stillHere()
+        }
+    }
+    #endif
 
     private func ownAsked(of root: String) async -> String? {
         let first = person == nil; if first { person = Person(id: .init(root), name: "", workspace: ""); tell() }
@@ -498,8 +525,14 @@ extension TiloSource {
     private func findLater() {
         findingAgain.later(first: findingPause) { [weak self] in
             guard let self, case .open = self.engine.state, self.mainChat == .assistant, self.assistant == nil else { return }
+            #if os(macOS)
+            let revision = self.rosterRevision
+            #endif
             await self.findAssistant(quietly: true); guard self.assistant != nil else { return }
             for chat in Array(self.feeds.keys) { self.feeds[chat]?.told = false }; await self.look(); await self.survey(.everything)
+            #if os(macOS)
+            self.startMacContext(after: revision)
+            #endif
         }
     }
     func take(_ found: JSON, of me: String) {
@@ -512,10 +545,17 @@ extension TiloSource {
         guard case .open = engine.state else { throw person == nil ? SourceProblem.signedOut : SourceProblem.unreachable }
         guard mainChat == .assistant, !finding else { return }
         rosterRevision += 1
+        #if os(macOS)
+        let revision = rosterRevision
+        macContextCoordinator?.suspend()
+        #endif
         await findAssistant(quietly: true, explicit: true)
         guard assistant != nil else { return }
         for chat in Array(feeds.keys) { feeds[chat]?.told = false }
         await look(); await survey(.everything)
+        #if os(macOS)
+        startMacContext(after: revision)
+        #endif
     }
     private func direct(_ person: String, _ agent: String) -> String { ChatConversation.direct([ChatMember(namesKinds ? .person : nil, id: person), ChatMember(namesKinds ? .agent : nil, id: agent)]) }
 }

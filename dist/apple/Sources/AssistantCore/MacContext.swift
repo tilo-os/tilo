@@ -133,6 +133,11 @@ public struct MacContextState: Equatable, Sendable {
     public var enabledSources: Set<MacContextSource>; public var permissions: MacContextPermissions
     public var distillationStage, distillationDetail, lastError: String?; public var lastSyncedAt, lastDistilledAt: Date?
     package var reviewRetry: MacReviewRetry?
+    package enum ContextCheck: Sendable { case checking, unavailable, held, unfinished }
+    package var contextCheck: ContextCheck?
+    package var allowsLocalContext: Bool {
+        contextCheck == nil && !analysisFailed && !isAnalyzing && !distillationPending
+    }
     public var distilledFactsCount: Int; public var itemCounts: [MacContextSource: Int]; public var lifeSummary: String
     public var mcpConnections: [MacMCPConnectionItem]; public var devAuthItems: [MacDevAuthItem]; public var mailAccounts: [MacMailConnectItem]
     public var activeProjects: [MacProjectItem]; public var localBackups: [MacLocalBackupItem]; public var vaultImport: MacVaultImportState
@@ -157,10 +162,17 @@ public struct MacContextState: Equatable, Sendable {
     public var hasSyncedData: Bool { lastSyncedAt != nil || !itemCounts.isEmpty || !lifeSummary.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
     public var analysisFailed: Bool { distillationStage == "failed" }
     public var isAnalyzing: Bool {
-        guard !analysisFailed else { return false }
+        guard contextCheck == nil, !analysisFailed else { return false }
         return distillationPending || ["queued", "extract", "sort", "projects", "company", "ceo", "profile", "chairman", "review", "briefing"].contains(distillationStage ?? "")
     }
-    public var isBriefingReady: Bool { !isScanning && !analysisFailed && !isAnalyzing && (briefingReady || distillationStage == "ready") && !lifeSummary.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+    package var canReleaseIntroduction: Bool {
+        contextCheck == .held && !distillationPending && isBriefingReady
+    }
+    public var isBriefingReady: Bool {
+        (contextCheck == nil || contextCheck == .held) && !isScanning && !analysisFailed && !isAnalyzing &&
+            !distillationPending && (briefingReady || distillationStage == "ready") &&
+            !lifeSummary.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
     public var activeSourceCount: Int { enabledSources.filter { permissions.state(for: $0.permissionKind) == .granted }.count }
     public var totalItemsCount: Int { itemCounts.values.reduce(0, +) }
 }

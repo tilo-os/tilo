@@ -493,6 +493,117 @@ final class EngineTests: XCTestCase {
                                                   contentWorld: .page) as? String ?? ""
     }
 
+    // The real coordinator, with the point that would activate local Mac services
+    // replaced by a counter. Only the in-memory page ever receives an action.
+    func testMacStartupWaitsForThisPrimaryAndStopsOnUncertainOrFailedStatus() async throws {
+        let suite = "tilo.context.startup.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        var activations = 0, samePrimary = true
+        let coordinator = MacContextCoordinator(engine: engine, defaults: defaults, startLocal: { _ in activations += 1 })
+        defer { coordinator.suspend() }
+        try await run(#"""
+        location.hash = '#/w/ws-1/so.tilo.chat';
+        window.calls = [];
+        window.empty = {devices:[],hasContext:false,distillationPending:false,briefingReady:false,introHeld:false,lifeSummary:''};
+        const device = {deviceId:'fictional',contentHash:'version',distilledHash:'',presentSources:['notes'],distillationPending:true};
+        window.pending = {...empty,devices:[device],hasContext:true,distillationPending:true};
+        window.failed = {...pending,distillationStage:'failed',distillationDetail:'Analysis stopped.'};
+        window.eligible = {...failed,retryId:'fixture-A'};
+        window.ready = {...empty,hasContext:true,briefingReady:true,lifeSummary:'Ready',
+                        devices:[{...device,distilledHash:'version',distillationPending:false}]};
+        window.reply = empty;
+        window.delay = false;
+        tiloNativeHost.device({person:'owner',workspace:'ws-1',async invoke({provider,address:{resource,action}}, args) {
+          calls.push(action);
+          if(provider !== 'so.tilo.assistant' || resource !== 'assistant.context') throw Error('unexpected target');
+          if(action === 'distill' && reply === eligible && Object.keys(args).join() === 'retryId' && args.retryId === 'fixture-A') {
+            window.reply = {...pending,distillationStage:'queued'};
+          } else if(action === 'distill' && Object.keys(args).join() === 'holdIntro' && args.holdIntro === false && reply.introHeld) {
+            if(!window.allowRelease) throw Object.assign(Error('no release'),{code:'not_permitted'});
+            window.reply = ready;
+          } else if (action !== 'status' || args) throw Error('unexpected write');
+          const value = reply;
+          if (delay) await new Promise(resolve => { window.release = resolve; });
+          if (!value) throw Object.assign(Error('no status'), {code:'not_permitted'});
+          return {state:'succeeded',invocation:'test',output:{value}};
+        }});
+        enter()
+        """#)
+        try await until("signed in") { if case .open = self.engine.state { true } else { false } }
+        func connect(_ owner: String = "owner") {
+            coordinator.handleSignedIn(personID: owner, workspaceID: "ws-1", verifyPrimary: { samePrimary })
+        }
+        func settled() async throws {
+            try await until("status settled") { coordinator.currentState.contextCheck != .checking }
+        }
+        try await run("window.delay = true")
+        connect()
+        try await until("first read held") { (try? await self.said("return typeof window.release")) == "function" }
+        XCTAssertEqual(coordinator.currentState.contextCheck, .checking)
+        XCTAssertEqual(activations, 0)
+        // The same route can now belong to a different primary.
+        samePrimary = false
+        try await run("window.delay = false; release()")
+        try await settled()
+        XCTAssertEqual(coordinator.currentState.contextCheck, .unavailable)
+        samePrimary = true
+        for answer in ["null", "{}", "{...empty,introHeld:true}", "pending", "{...ready,distillationStage:'unknown'}",
+                       "{...ready,devices:pending.devices}", "failed", "eligible"] {
+            try await run("window.reply = \(answer)")
+            connect()
+            try await settled()
+            XCTAssertEqual(activations, 0)
+            XCTAssertFalse(coordinator.currentState.allowsLocalContext)
+            XCTAssertEqual(coordinator.currentState.reviewRetry != nil, answer == "eligible")
+        }
+        let old = try XCTUnwrap(coordinator.currentState.reviewRetry)
+        coordinator.handleSignedIn(personID: "owner", workspaceID: "ws-2", verifyPrimary: { true })
+        XCTAssertEqual(coordinator.currentState.contextCheck, .unavailable)
+        XCTAssertNil(coordinator.currentState.reviewRetry)
+        connect("someone-else")
+        try await settled()
+        XCTAssertNil(coordinator.currentState.reviewRetry)
+        XCTAssertEqual(coordinator.currentState.contextCheck, .unavailable)
+        connect()
+        try await settled()
+        let current = try XCTUnwrap(coordinator.currentState.reviewRetry)
+        try await coordinator.retryReview(old)
+        let reads = try await said("return calls.filter(a=>a !== 'status').join(',')")
+        XCTAssertEqual(reads, "")
+        try await coordinator.retryReview(current)
+        try await coordinator.retryReview(current)
+        let tail = try await said("return calls.slice(-2).join(',')")
+        XCTAssertEqual(tail, "distill,status")
+        XCTAssertNil(coordinator.currentState.reviewRetry)
+        XCTAssertEqual(coordinator.currentState.distillationStage, "queued")
+        XCTAssertEqual(activations, 0)
+        for answer in ["empty", "ready"] {
+            try await run("window.reply = \(answer)")
+            connect()
+            try await settled()
+            XCTAssertTrue(coordinator.currentState.allowsLocalContext)
+        }
+        XCTAssertEqual(activations, 2)
+        let writes = try await said("return calls.filter(a=>a !== 'status').join(',')")
+        XCTAssertEqual(writes, "distill")
+
+        try await run("window.reply = {...ready,introHeld:true}; window.calls = []")
+        connect()
+        try await settled()
+        XCTAssertTrue(coordinator.currentState.canReleaseIntroduction)
+        await coordinator.completeOnboardingStep()
+        let refused = try await said("return calls.join(',')")
+        XCTAssertEqual(refused, "status,distill,status")
+        XCTAssertFalse(coordinator.currentState.hasCompletedOnboardingStep)
+        XCTAssertEqual(activations, 2)
+        try await run("window.allowRelease = true")
+        await coordinator.completeOnboardingStep()
+        XCTAssertTrue(coordinator.currentState.hasCompletedOnboardingStep)
+        let releaseCalls = try await said("return calls.join(',')")
+        XCTAssertEqual(releaseCalls, "status,distill,status,distill,status")
+    }
+
     func testMacReviewOnlyRetriesTheDisplayedOwnersAttemptAndRereadsOnRefusal() async throws {
         try await run(#"""
         location.hash = '#/w/ws-1/so.tilo.chat';

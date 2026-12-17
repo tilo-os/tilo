@@ -35,6 +35,39 @@ struct MacContextScope: Equatable {
         return here == "/me" || here.split(separator: "/").last == workspace.split(separator: "/").last
     }
 
+    @MainActor
+    func status(using engine: TiloEngine) async throws -> DeviceContextStatusDTO {
+        try await engine.deviceContextStatus(person: person, workspace: workspace)
+    }
+
+    /// The status covers all of this person's devices. Only a complete, consistent
+    /// answer can establish fresh setup or a completed review. A cold server may
+    /// have lost the stage even though the input is still pending.
+    static func check(_ status: DeviceContextStatusDTO) -> MacContextState.ContextCheck? {
+        guard status.hasStatusFields,
+              Set(status.devices.map(\.deviceId)).count == status.devices.count,
+              status.devices.allSatisfy({ !$0.deviceId.isEmpty && $0.reportsPending }),
+              status.distillationPending == status.devices.contains(where: \.distillationPending),
+              status.hasContext == status.devices.contains(where: { !$0.presentSources.isEmpty })
+        else { return .unavailable }
+        if status.distillationStage == "failed" { return nil }
+        guard status.retryId == nil else { return .unavailable }
+        if status.distillationPending {
+            switch status.distillationStage {
+            case "queued", "extract", "sort", "projects", "company", "ceo", "profile", "chairman", "review", "briefing": return nil
+            default: return .unfinished
+            }
+        }
+        if status.devices.isEmpty && !status.hasContext && status.lifeSummary.isEmpty && !status.briefingReady &&
+            status.distillationStage == nil && status.distillationDetail == nil { return status.introHeld ? .held : nil }
+        guard status.hasContext, status.briefingReady,
+              status.distillationStage == nil || status.distillationStage == "ready",
+              !status.lifeSummary.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              status.devices.allSatisfy({ $0.presentSources.isEmpty || (!$0.contentHash.isEmpty && $0.contentHash != "uploading" && !$0.distilledHash.isEmpty) })
+        else { return .unavailable }
+        return status.introHeld ? .held : nil
+    }
+
     func retryOffer(for status: DeviceContextStatusDTO) -> MacReviewRetry? {
         guard status.distillationPending, status.distillationStage == "failed",
               let id = status.retryId, !id.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
@@ -47,9 +80,8 @@ struct MacContextScope: Equatable {
     func retryReview(_ attempt: MacReviewRetry, using engine: TiloEngine, isCurrent: () -> Bool,
                      update: (DeviceContextStatusDTO) -> Void) async throws {
         guard session == attempt.session, isCurrent(), matches(engine.state) else { return }
-        let reply: DeviceContextStatusDTO
         do {
-            reply = try await engine.distillDeviceContext(retryId: attempt.id, person: person, workspace: workspace)
+            _ = try await engine.distillDeviceContext(retryId: attempt.id, person: person, workspace: workspace)
         } catch {
             guard isCurrent() else { return }
             let latest = try? await engine.deviceContextStatus(person: person, workspace: workspace)
@@ -58,9 +90,9 @@ struct MacContextScope: Equatable {
             throw error
         }
         guard isCurrent() else { return }
-        let latest = try? await engine.deviceContextStatus(person: person, workspace: workspace)
+        let latest = try await engine.deviceContextStatus(person: person, workspace: workspace)
         guard isCurrent() else { return }
-        update(latest ?? reply)
+        update(latest)
     }
 
     func selected(in defaults: UserDefaults) -> Set<MacContextSource> {
@@ -134,12 +166,18 @@ public final class MacContextCoordinator {
 
     private var pendingBWCLI = false
     private var session: MacContextScope?
+    private var verifyPrimary: @MainActor () async -> Bool = { false }
+    private let startLocal: @MainActor (MacContextCoordinator) -> Void
+    private var localStarted = false
+    private var backgroundAllowed = false
+    private var readingStatus = false
+    private var introHeld = false
     private var current: MacContextScope? {
         guard !Task.isCancelled, let session, session.matches(engine.state) else { return nil }
         return session
     }
     private var backgroundScope: MacContextScope? {
-        guard let scope = current, state.hasCompletedOnboardingStep,
+        guard let scope = current, localStarted, backgroundAllowed, state.allowsLocalContext, state.hasCompletedOnboardingStep,
               scope.allowsBackground(state.enabledSources, in: defaults) else { return nil }
         return scope
     }
@@ -173,20 +211,31 @@ public final class MacContextCoordinator {
     private let minAutoScanGap: TimeInterval = 90
     private let walDebounceSeconds: UInt64 = 45
 
-    public init(engine: TiloEngine, defaults: UserDefaults = .standard) {
+    public convenience init(engine: TiloEngine, defaults: UserDefaults = .standard) {
+        self.init(engine: engine, defaults: defaults, startLocal: { $0.beginLocalWork() })
+    }
+
+    init(engine: TiloEngine, defaults: UserDefaults, startLocal: @escaping @MainActor (MacContextCoordinator) -> Void) {
+        self.startLocal = startLocal
         self.engine = engine; self.defaults = defaults
         self.deviceId = MacContextScraper.stableDeviceId(defaults: defaults)
         let enabled = defaults.stringArray(forKey: Self.enabledKey).map { Set($0.compactMap(MacContextSource.init(rawValue:))) } ?? Set(MacContextSource.allCases)
         self.state = MacContextState(isSupported: true, hasCompletedOnboardingStep: false, enabledSources: enabled)
+        self.state.contextCheck = .checking
     }
 
     isolated deinit {
         cancelBackgroundTasks()
         projectSyncTasks.values.forEach { $0.cancel() }
+        removeObservers()
+    }
+
+    private func removeObservers() {
         for token in observers {
             NotificationCenter.default.removeObserver(token)
             NSWorkspace.shared.notificationCenter.removeObserver(token)
         }
+        observers.removeAll()
     }
 
     private func cancelBackgroundTasks() {
@@ -255,51 +304,79 @@ public final class MacContextCoordinator {
         hashes[key] = hash; defaults.set(hashes, forKey: Self.lastHashesByWorkspaceKey)
     }
 
-    public func handleSignedIn(personID: String = "", workspaceID: String = "") {
-        if session != nil { handleSignedOut() }
+    public func handleSignedIn(personID: String, workspaceID: String,
+                               verifyPrimary: @escaping @MainActor () async -> Bool) {
+        if session != nil { suspend() }
         guard let scope = MacContextScope(personID: personID, workspaceID: workspaceID, deviceID: deviceId,
-                                          site: engine.settings.origin, route: engine.state) else { return }
+                                          site: engine.settings.origin, route: engine.state) else { unavailable(); return }
         session = scope
-        if observers.isEmpty { installSystemObservers() }
-        publish { $0.vaultImport.bwCLIAvailable = MacMigration.findBitwardenCLI() != nil }
+        self.verifyPrimary = verifyPrimary
         lastSyncedHash = (defaults.dictionary(forKey: Self.lastHashesByWorkspaceKey) as? [String: String])?[scope.key] ?? ""
         let onboarded = (defaults.stringArray(forKey: Self.onboardedWorkspacesKey) ?? []).contains(scope.key)
-        publish { $0.hasCompletedOnboardingStep = onboarded; $0.enabledSources = scope.selected(in: defaults) }
-        refreshPermissions()
-        updateSourceWatchers()
+        guard scope.matches(engine.state) else {
+            publish { $0.hasCompletedOnboardingStep = onboarded }
+            unavailable()
+            return
+        }
+        publish {
+            $0 = MacContextState(isSupported: true, hasCompletedOnboardingStep: onboarded, enabledSources: scope.selected(in: defaults))
+            $0.contextCheck = .checking
+        }
         Task { [weak self] in
             guard let self, self.current == scope else { return }
-            if !self.state.hasCompletedOnboardingStep, let held = try? await self.engine.setDeviceOnboardingHold(true) {
-                guard self.current == scope else { return }
-                self.applyRemoteStatus(held)
-            }
-            guard self.current == scope else { return }
-            if let status = try? await self.engine.deviceContextStatus(), self.current == scope {
-                self.applyRemoteStatus(status)
-                if self.state.isAnalyzing { self.pollDistillationCompletion() }
-            }
-            guard self.backgroundScope == scope else { return }
+            await self.refreshRemoteStatus()
+        }
+    }
+
+    private func beginLocalWork() {
+        guard let scope = current, state.allowsLocalContext else { return }
+        if backgroundAllowed { installSystemObservers() }
+        publish { $0.vaultImport.bwCLIAvailable = MacMigration.findBitwardenCLI() != nil }
+        refreshPermissions()
+        updateSourceWatchers()
+        guard backgroundScope == scope else { return }
+        Task { [weak self] in
+            guard let self, self.backgroundScope == scope else { return }
             await self.autoScanIfDue(forceIfEmpty: self.state.lastSyncedAt == nil)
         }
     }
 
+    private func stopLocalWork() {
+        localStarted = false
+        backgroundAllowed = false
+        stopWatchingSources()
+        removeObservers()
+    }
+
     public func suspend() {
-        session = nil; retryingReview = nil; cancelBackgroundTasks()
+        session = nil; retryingReview = nil; readingStatus = false; introHeld = false
+        verifyPrimary = { false }
+        statusRevision += 1
+        stopLocalWork()
+        cancelBackgroundTasks()
         projectSyncTasks.values.forEach { $0.cancel() }
         projectSyncTasks.removeAll()
+        clearSessionData()
     }
 
     public func handleSignedOut() {
         suspend()
+        defaults.removeObject(forKey: Self.legacyOnboardedKey)
+        defaults.removeObject(forKey: Self.legacyLastHashKey)
+    }
+
+    private func clearSessionData() {
         projectBlobCaches.removeAll()
         lastSyncedHash = ""; lastSyncedSectionHashes = [:]; lastAutoScanAt = nil
         lastGitEmail = ""; lastDisplayName = ""
         lastDiscoveredApps = []; lastDiscoveredDomains = []; lastDiscoveredMailDomains = []; lastMeEmails = []
-        defaults.removeObject(forKey: Self.legacyOnboardedKey); defaults.removeObject(forKey: Self.legacyLastHashKey)
         stagedDevAuth.removeAll(); devAuthBindings.removeAll(); stagedProjects.removeAll()
         resetVaultStaging(); stagedBackups.removeAll(); extractedBackups.removeAll(); lastContactsLookup.removeAll()
-        let enabled = state.enabledSources, perms = state.permissions
-        publish { $0 = MacContextState(isSupported: true, hasCompletedOnboardingStep: false, enabledSources: enabled, permissions: perms, vaultImport: MacVaultImportState(bwCLIAvailable: MacMigration.findBitwardenCLI() != nil)) }
+        confirmedGrants.removeAll()
+        publish {
+            $0 = MacContextState(isSupported: true, hasCompletedOnboardingStep: false)
+            $0.contextCheck = .unavailable
+        }
     }
 
     // MARK: Permissions & Source controls
@@ -309,7 +386,7 @@ public final class MacContextCoordinator {
     }
 
     public func refreshPermissions() {
-        guard current != nil else { return }
+        guard localStarted, state.allowsLocalContext, current != nil else { return }
         let rawOS = MacContextPermissionsManager.probe()
         if rawOS.contacts == .denied { confirmedGrants.remove(.contacts) }
         if rawOS.calendar == .denied { confirmedGrants.remove(.calendar) }
@@ -320,25 +397,48 @@ public final class MacContextCoordinator {
     }
 
     public func requestPermission(_ kind: MacContextPermissionKind) async {
-        if await MacContextPermissionsManager.request(kind) { confirmedGrants.insert(kind); eventStore?.reset() }
+        guard localStarted, state.allowsLocalContext, let scope = current else { return }
+        if await MacContextPermissionsManager.request(kind), current == scope { confirmedGrants.insert(kind); eventStore?.reset() }
         refreshPermissions()
     }
     public func openSettings(_ kind: MacContextPermissionKind) { MacContextPermissionsManager.openSettings(for: kind) }
 
-    public func completeOnboardingStep() {
-        // Both Skip and Continue arrive here. Neither authorizes a read of this Mac.
-        cancelScan()
-        markCurrentWorkspaceOnboarded(); publish { $0.hasCompletedOnboardingStep = true }
-        updateSourceWatchers()
-        guard let scope = current else { return }
-        Task { [weak self] in
-            guard let self, self.current == scope else { return }
-            _ = try? await self.engine.setDeviceOnboardingHold(false)
+    public func completeOnboardingStep() async {
+        guard let scope = current, !state.isScanning, !readingStatus else { return }
+        if state.allowsLocalContext {
+            finishOnboarding()
+            return
+        }
+        guard state.canReleaseIntroduction else { return }
+        // Only Continue on a verified briefing can release a hold. Never repeat
+        // a lost or refused write. Reconcile against a fresh signed read.
+        readingStatus = true
+        defer { if session == scope { readingStatus = false } }
+        guard await verifyPrimary(), current == scope, state.canReleaseIntroduction else {
+            if current == scope { unavailable() }
+            return
+        }
+        let receipt = try? await engine.setDeviceOnboardingHold(false)
+        guard current == scope else { return }
+        readingStatus = false
+        await refreshRemoteStatus()
+        if current == scope, receipt?.introHeld == false, state.allowsLocalContext, state.isBriefingReady {
+            finishOnboarding()
         }
     }
 
+    private func finishOnboarding() {
+        markCurrentWorkspaceOnboarded()
+        publish { $0.hasCompletedOnboardingStep = true }
+        if localStarted, !backgroundAllowed, let scope = current, scope.allowsBackground(state.enabledSources, in: defaults) {
+            backgroundAllowed = true
+            installSystemObservers()
+        }
+        updateSourceWatchers()
+    }
+
     public func setSource(_ source: MacContextSource, enabled: Bool) async throws {
-        guard let scope = current, state.enabledSources.contains(source) != enabled else { return }
+        guard let scope = current, state.allowsLocalContext, state.enabledSources.contains(source) != enabled else { return }
         cancelScan()
         var next = state.enabledSources
         if enabled { next.insert(source) } else { next.remove(source) }
@@ -376,7 +476,8 @@ public final class MacContextCoordinator {
     }
 
     private func scan(explicit: Bool, forceUpload: Bool) async throws {
-        guard let scope = current, !state.isScanning, !state.enabledSources.isEmpty,
+        guard let scope = current, localStarted, state.allowsLocalContext, !state.isScanning,
+              !readingStatus, !state.enabledSources.isEmpty,
               explicit || backgroundScope == scope else { return }
         let id = UUID()
         scanID = id
@@ -396,6 +497,17 @@ public final class MacContextCoordinator {
 
     private func performScan(in scope: MacContextScope, explicit: Bool, forceUpload: Bool) async throws {
         guard current == scope else { return }
+        // Hold the introduction only when the owner actually starts their first
+        // scan. Signing in and checking status must never wake analysis.
+        if explicit, !state.hasCompletedOnboardingStep, !introHeld {
+            guard await verifyPrimary(), current == scope, state.allowsLocalContext else { return }
+            let held = try await engine.setDeviceOnboardingHold(true)
+            guard current == scope else { return }
+            guard MacContextScope.check(held) == .held, held.introHeld, !held.distillationPending else {
+                applyRemoteStatus(held); return
+            }
+            introHeld = true
+        }
         let base = scope.baseHash(in: defaults)
         guard explicit || base != nil else { return }
         let enabled = state.enabledSources
@@ -519,7 +631,10 @@ public final class MacContextCoordinator {
             }
             lastSyncedHash = result.payload.contentHash; lastSyncedSectionHashes = curHashes; setLastSyncedHash(lastSyncedHash); lastAutoScanAt = Date()
             applyRemoteStatus(status)
-            if explicit { updateSourceWatchers() }
+            if explicit, state.allowsLocalContext {
+                if !backgroundAllowed { backgroundAllowed = true; installSystemObservers() }
+                updateSourceWatchers()
+            }
             if state.isAnalyzing { pollDistillationCompletion() }
         } catch {
             guard current == scope else { throw CancellationError() }
@@ -544,7 +659,7 @@ public final class MacContextCoordinator {
     }
 
     public func autoConnectServices() async {
-        guard let scope = current, !state.isAutoConnecting else { return }
+        guard let scope = current, localStarted, state.allowsLocalContext, !state.isAutoConnecting else { return }
         publish { $0.isAutoConnecting = true }
         defer { if session == scope { publish { $0.isAutoConnecting = false } } }
 
@@ -966,20 +1081,56 @@ public final class MacContextCoordinator {
 
     // MARK: Remote status, polling & live observers
 
+    private func unavailable() {
+        stopLocalWork()
+        introHeld = false
+        cancelScan()
+        publish {
+            $0.contextCheck = .unavailable
+            $0.reviewRetry = nil
+            $0.distillationDetail = nil
+            $0.distillationStage = nil
+            $0.briefingReady = false
+        }
+    }
+
     public func refreshRemoteStatus() async {
+        guard let scope = current, !readingStatus, retryingReview == nil, !state.isScanning else { return }
+        readingStatus = true
+        defer { if session == scope { readingStatus = false } }
         let revision = statusRevision
-        guard let scope = current, retryingReview == nil, let status = try? await engine.deviceContextStatus(),
-              current == scope, statusRevision == revision else { return }
+        let status = try? await scope.status(using: engine)
+        guard current == scope, statusRevision == revision else { return }
+        guard let status, await verifyPrimary() else {
+            if current == scope, statusRevision == revision { unavailable() }
+            return
+        }
+        guard current == scope, statusRevision == revision else { return }
+        let starting = state.contextCheck == .checking
         applyRemoteStatus(status)
+        if state.allowsLocalContext, !localStarted {
+            localStarted = true
+            // A status check after a stop must not resume a previous scan.
+            // A new launch or a newly approved local scan can restore watchers.
+            backgroundAllowed = starting
+            startLocal(self)
+        }
+        if starting, state.isAnalyzing { pollDistillationCompletion() }
     }
 
     public func retryReview(_ attempt: MacReviewRetry) async throws {
-        guard let scope = current, !state.isScanning, state.analysisFailed, state.distillationPending,
+        guard let scope = current, !state.isScanning, !readingStatus, state.analysisFailed, state.distillationPending,
               state.reviewRetry == attempt, retryingReview == nil else { return }
         retryingReview = attempt
         statusRevision += 1
         let revision = statusRevision
         defer { if retryingReview == attempt { retryingReview = nil } }
+        guard await verifyPrimary(), current == scope, statusRevision == revision else {
+            if current == scope, statusRevision == revision { unavailable() }
+            return
+        }
+        publish { $0.reviewRetry = nil }
+        defer { if current == scope, statusRevision == revision { unavailable() } }
         try await scope.retryReview(attempt, using: engine, isCurrent: {
             current == scope && statusRevision == revision && !state.isScanning
         }) { status in
@@ -990,9 +1141,13 @@ public final class MacContextCoordinator {
 
     private func applyRemoteStatus(_ status: DeviceContextStatusDTO) {
         statusRevision += 1
-        let offer = current?.retryOffer(for: status)
+        let check = MacContextScope.check(status)
+        guard check != .unavailable else { unavailable(); return }
+        let offer = check == nil ? current?.retryOffer(for: status) : nil
+        introHeld = status.introHeld
         let own = status.devices.first { $0.deviceId == deviceId }
-        if let scope = current, !state.isScanning, let base = scope.baseHash(in: defaults), own?.contentHash != base {
+        if let scope = current, !state.isScanning, !status.distillationPending, check == nil,
+           status.distillationStage != "failed", let base = scope.baseHash(in: defaults), own?.contentHash != base {
             // A remote deletion or replacement must not be reversed by an
             // automatic full upload. A new explicit scan can establish consent.
             scope.revoke(nil, in: defaults)
@@ -1002,7 +1157,7 @@ public final class MacContextCoordinator {
         let counts = Dictionary(uniqueKeysWithValues: (own?.itemCounts ?? [:]).compactMap { k, v in MacContextSource(rawValue: k).map { ($0, v) } })
         publish {
             $0.distillationPending = status.distillationPending; $0.distillationStage = status.distillationStage
-            $0.reviewRetry = offer
+            $0.contextCheck = check; $0.reviewRetry = offer
             $0.distillationDetail = status.distillationDetail; $0.briefingReady = status.briefingReady; $0.lifeSummary = status.lifeSummary
             if let own {
                 if own.updatedAtMs > 0 { $0.lastSyncedAt = Date(timeIntervalSince1970: Double(own.updatedAtMs) / 1000.0) }
@@ -1013,6 +1168,7 @@ public final class MacContextCoordinator {
                 $0.lastSyncedAt = nil; $0.lastDistilledAt = nil; $0.distilledFactsCount = 0; $0.itemCounts = [:]
             }
         }
+        if !state.allowsLocalContext { stopLocalWork() }
     }
 
     private func pollDistillationCompletion() {
@@ -1025,7 +1181,7 @@ public final class MacContextCoordinator {
                 guard let self, self.current == scope else { return }
                 await self.refreshRemoteStatus()
                 if self.current == scope, !self.state.isAnalyzing {
-                    if !self.state.analysisFailed { await self.onDistillationCompleted?() }
+                    if self.state.isBriefingReady { await self.onDistillationCompleted?() }
                     return
                 }
             }
@@ -1037,10 +1193,11 @@ public final class MacContextCoordinator {
             observers.append(c.addObserver(forName: n, object: nil, queue: .main) { [weak self] _ in Task { @MainActor [weak self] in if let self { await f(self) } } })
         }
         observe(.default, NSApplication.didBecomeActiveNotification) { me in
+            guard me.current != nil, me.localStarted else { return }
             me.refreshPermissions(); await me.refreshMCPConnectionStates()
             if let scope = me.current, me.state.isAnalyzing || me.state.distillationPending {
                 await me.refreshRemoteStatus()
-                if me.current == scope, !me.state.isAnalyzing, !me.state.analysisFailed { await me.onDistillationCompleted?() }
+                if me.current == scope, me.state.isBriefingReady { await me.onDistillationCompleted?() }
             }
         }
         observe(.default, .EKEventStoreChanged) { await $0.autoScanIfDue(forceIfEmpty: false) }

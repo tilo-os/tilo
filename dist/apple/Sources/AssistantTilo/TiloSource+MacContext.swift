@@ -27,7 +27,7 @@ extension TiloSource {
     public func refreshMacContextStatus() async { await macContextCoordinator?.refreshRemoteStatus() }
     public func requestMacContextPermission(_ kind: MacContextPermissionKind) async { await macContextCoordinator?.requestPermission(kind) }
     public func openMacContextSettings(_ kind: MacContextPermissionKind) async { macContextCoordinator?.openSettings(kind) }
-    public func completeMacContextOnboarding() async { macContextCoordinator?.completeOnboardingStep() }
+    public func completeMacContextOnboarding() async { await macContextCoordinator?.completeOnboardingStep() }
     public func cancelMacProjectSync(_ id: String) async { macContextCoordinator?.cancelProjectSync(id) }
     public func startMacVaultCLIImport() async { macContextCoordinator?.startBitwardenCLIImport() }
     public func toggleMacVaultCandidate(_ id: String, selected: Bool) async { macContextCoordinator?.toggleVaultCandidate(id, selected: selected) }

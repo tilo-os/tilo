@@ -31,6 +31,30 @@ final class MacReviewTests: XCTestCase {
         }
     }
 
+    func testUnverifiedMacStatusOnlyOffersACheck() async throws {
+        let source = Recording(MemorySource())
+        let model = AssistantModel(source: source, snapshots: cacheOfTheCheck())
+        model.macContext = MacContextState(isSupported: true, hasCompletedOnboardingStep: false)
+        model.macContext.contextCheck = .checking
+        let window = HeldWindow.make(NSRect(x: 0, y: 0, width: 410, height: 410), [.borderless])
+        defer { window.contentView = nil; window.close() }
+        window.contentView = NSHostingView(rootView: AssistantRoot(model: model) { MacProgressCard(mode: .onboarding) })
+        let drive = Drive(window), check = AssistantWords.checkAssistant.said
+        await drive.until("checking") { drive.shows(AssistantWords.macChecking.said) }
+        XCTAssertFalse(drive.has(check, role: "AXButton"))
+        let cases: [(MacContextState.ContextCheck, AssistantWords)] = [
+            (.unfinished, .macUnfinished), (.unavailable, .macUnavailable), (.held, .macHeld),
+        ]
+        for (state, words) in cases {
+            model.macContext.contextCheck = state
+            await drive.until("read-only check") { drive.shows(words.said) && drive.has(check, role: "AXButton") }
+            for forbidden in [AssistantWords.setupMacScanAndContinue, .setupSkipForNow, .tryAgain] {
+                XCTAssertFalse(drive.has(forbidden.said, role: "AXButton"))
+            }
+        }
+        XCTAssertTrue(source.calls.isEmpty)
+    }
+
     func testFailedPendingReviewNeedsAnExplicitPressForEachAttempt() async throws {
         for appearance in [NSAppearance.Name.aqua, .darkAqua] {
             let first = MacReviewRetry(id: "fixture-A", session: UUID())

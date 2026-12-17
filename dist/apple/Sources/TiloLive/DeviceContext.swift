@@ -5,6 +5,7 @@ public struct DeviceContextSummaryDTO: Sendable, Equatable, Decodable {
     public let updatedAtMs, distilledAtMs: Int64
     public let distilledFactsCount: Int
     public let distillationPending: Bool
+    package let reportsPending: Bool
     public let enabledSources, presentSources: [String]
     public let itemCounts: [String: Int]
 
@@ -18,7 +19,9 @@ public struct DeviceContextSummaryDTO: Sendable, Equatable, Decodable {
         platform = try c.value(.platform, or: ""); osVersion = try c.value(.osVersion, or: "")
         updatedAtMs = try c.value(.updatedAtMs, or: Int64(0)); contentHash = try c.value(.contentHash, or: "")
         distilledHash = try c.value(.distilledHash, or: ""); distilledAtMs = try c.value(.distilledAtMs, or: Int64(0))
-        distilledFactsCount = try c.value(.distilledFactsCount, or: 0); distillationPending = try c.value(.distillationPending, or: false)
+        distilledFactsCount = try c.value(.distilledFactsCount, or: 0)
+        let pending = try c.decodeIfPresent(Bool.self, forKey: .distillationPending)
+        reportsPending = pending != nil; distillationPending = pending ?? false
         enabledSources = try c.value(.enabledSources, or: []); presentSources = try c.value(.presentSources, or: [])
         itemCounts = try c.value(.itemCounts, or: [:]); lifeSummary = try c.value(.lifeSummary, or: "")
     }
@@ -29,6 +32,9 @@ public struct DeviceContextStatusDTO: Sendable, Equatable, Decodable {
     public let hasContext, distillationPending, briefingReady, introHeld: Bool
     public let lifeSummary: String
     public let distillationStage, distillationDetail, retryId: String?
+    // Older and partial replies remain displayable. Missing fields are not evidence
+    // of an empty store or of permission to resume background reads.
+    package let hasStatusFields: Bool
 
     private enum CodingKeys: String, CodingKey {
         case devices, hasContext, lifeSummary, distillationPending, distillationStage, distillationDetail, retryId, briefingReady, introHeld
@@ -41,6 +47,11 @@ public struct DeviceContextStatusDTO: Sendable, Equatable, Decodable {
         distillationDetail = try c.decodeIfPresent(String.self, forKey: .distillationDetail)
         retryId = try c.decodeIfPresent(String.self, forKey: .retryId)
         briefingReady = try c.value(.briefingReady, or: false); introHeld = try c.value(.introHeld, or: false)
+        let required: [CodingKeys] = [.devices, .hasContext, .lifeSummary, .distillationPending, .briefingReady, .introHeld]
+        hasStatusFields = try required.allSatisfy { key in
+            guard c.contains(key) else { return false }
+            return try !c.decodeNil(forKey: key)
+        }
     }
 }
 

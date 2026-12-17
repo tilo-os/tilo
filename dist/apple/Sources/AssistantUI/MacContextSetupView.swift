@@ -19,9 +19,11 @@ struct MacContextPanel: View {
                         .background(Token.youTint, in: RoundedRectangle(cornerRadius: Measure.rowRadius, style: .continuous))
                 } else if let problem = model.problem, !problem.isEmpty { SetupInlineProblem(problem: problem) }
             }
-            MacSnapshotSection(open: $open)
-            if mode == .onboarding { MacLiveSection(open: $open) }
-            MacBringSection(open: $open)
+            if model.macContext.allowsLocalContext || model.macContext.isScanning {
+                MacSnapshotSection(open: $open)
+                if mode == .onboarding { MacLiveSection(open: $open) }
+                MacBringSection(open: $open)
+            }
             if mode == .supervision { MacUnderstandsSection() }
         }.onAppear { model.refreshMacContextPermissions(); model.refreshMacContextStatus() }.pollMacAnalysis(model)
     }
@@ -43,8 +45,9 @@ struct MacProgressCard: View {
     let mode: MacContextPanel.Mode
     @Environment(AssistantModel.self) private var model; @Environment(\.wording) private var wording; @Environment(\.accessibilityReduceMotion) private var reduced
     private var state: MacContextState { model.macContext }
-    private enum Phase: Equatable { case idle, going(MacAnalysis), ready, stopped, kept }
+    private enum Phase: Equatable { case idle, going(MacAnalysis), ready, stopped, kept, check(MacContextState.ContextCheck) }
     private var phase: Phase {
+        if let check = state.contextCheck, !(mode == .onboarding && state.canReleaseIntroduction) { return .check(check) }
         if let step = MacAnalysis.now(state) { return .going(step) }
         if MacAnalysis.stopped(state) { return .stopped }
         if mode == .onboarding, state.isBriefingReady { return .ready }
@@ -56,6 +59,15 @@ struct MacProgressCard: View {
         let phase = phase
         VStack(alignment: .leading, spacing: 14) {
             switch phase {
+            case .check(let check):
+                let title: AssistantWords = switch check {
+                case .checking: .macChecking
+                case .held: .macHeld
+                case .unfinished: .macUnfinished
+                case .unavailable: .macUnavailable
+                }
+                Text(title.said).font(.tilo(15, .semibold)).accessibilityAddTraits(.isHeader)
+                if check != .checking { checkStatus }
             case .idle:
                 HStack(alignment: .top, spacing: 10) {
                     Glyph(.lock, side: 15).foregroundStyle(Token.ink3).padding(.top, 2)
@@ -85,14 +97,10 @@ struct MacProgressCard: View {
                     Text(AssistantWords.macFailedTitle.said).font(.tilo(15, .semibold)).foregroundStyle(Token.ink).accessibilityAddTraits(.isHeader)
                     if let why = MacAnalysis.detail(state) ?? state.lastError, !why.isEmpty { Text(why).font(.small125).foregroundStyle(Token.you).fixedSize(horizontal: false, vertical: true) }
                 }
-                if mode == .onboarding || state.reviewRetry != nil {
-                    presses {
-                        if let attempt = state.reviewRetry {
-                            Button(AssistantWords.tryAgain.said) { model.retryMacReview(attempt) }
-                                .buttonStyle(BoxButtonStyle(isMain: true)).disabled(model.retryingMacReview)
-                        }
-                    }
-                }
+                if let attempt = state.reviewRetry {
+                    Button(AssistantWords.tryAgain.said) { model.retryMacReview(attempt) }
+                        .buttonStyle(BoxButtonStyle(isMain: true)).disabled(model.retryingMacReview)
+                } else { checkStatus }
             case .kept:
                 VStack(alignment: .leading, spacing: 2) { Text(MacSnapshot.said(state, wording)).font(.tilo(15, .semibold)).foregroundStyle(Token.ink); Fine(words: (mode == .onboarding ? AssistantWords.macNoBriefingYet : AssistantWords.snapshotNote).said) }
                 if mode == .onboarding { presses { scanButton(.macScanAgain) } }
@@ -120,13 +128,18 @@ struct MacProgressCard: View {
         }
     }
 
+    private var checkStatus: some View {
+        Button(AssistantWords.checkAssistant.said) { model.refreshMacContextStatus() }
+            .buttonStyle(BoxButtonStyle(isMain: true))
+    }
+
     private func scanButton(_ words: AssistantWords) -> some View {
         Button(words.said) { if mode == .onboarding { model.scanMacContextAndContinue() } else { model.scanMacContextNow() } }.buttonStyle(BoxButtonStyle(isMain: true)).disabled(state.enabledSources.isEmpty)
     }
     private func presses<Buttons: View>(@ViewBuilder _ buttons: () -> Buttons) -> some View {
         HStack(spacing: 10) {
             buttons(); Spacer(minLength: 8)
-            if mode == .onboarding { Button(AssistantWords.setupSkipForNow.said) { model.completeMacContextOnboarding() }.buttonStyle(.plain).font(.small125).foregroundStyle(Token.ink2) }
+            if mode == .onboarding, state.allowsLocalContext { Button(AssistantWords.setupSkipForNow.said) { model.completeMacContextOnboarding() }.buttonStyle(.plain).font(.small125).foregroundStyle(Token.ink2) }
         }
     }
 }

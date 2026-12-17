@@ -193,17 +193,23 @@ final class MacContextTests: XCTestCase {
     }
 
     @MainActor
-    func testOnboardingStepIsScopedPerWorkspaceAndIgnoresLegacyGlobalFlag() throws {
+    func testOnboardingStepIsScopedPerWorkspaceAndIgnoresLegacyGlobalFlag() async throws {
         let suite = "tilo.test.mac-context.\(UUID().uuidString)", defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         defaults.set(true, forKey: "TiloMacContextOnboarded"); defaults.set("stale-hash", forKey: "TiloMacContextLastHash")
         let coord = MacContextCoordinator(engine: TiloEngine(settings: try ShellSettings(site: "https://tilo.example.com"), store: .keepsNothing), defaults: defaults)
         XCTAssertFalse(coord.currentState.hasCompletedOnboardingStep)
-        coord.handleSignedIn(personID: "person-1", workspaceID: "ws-old"); XCTAssertFalse(coord.currentState.hasCompletedOnboardingStep)
-        coord.completeOnboardingStep(); XCTAssertTrue(coord.currentState.hasCompletedOnboardingStep)
+        coord.handleSignedIn(personID: "person-1", workspaceID: "ws-old", verifyPrimary: { false })
+        XCTAssertFalse(coord.currentState.hasCompletedOnboardingStep)
+        await coord.completeOnboardingStep()
+        XCTAssertFalse(coord.currentState.hasCompletedOnboardingStep, "An unchecked session cannot release the hold")
+        defaults.set(["person-1:ws-old"], forKey: "TiloMacContextOnboardedWorkspaces")
         coord.handleSignedOut(); XCTAssertFalse(coord.currentState.hasCompletedOnboardingStep)
-        coord.handleSignedIn(personID: "person-1", workspaceID: "ws-old"); XCTAssertTrue(coord.currentState.hasCompletedOnboardingStep)
-        coord.handleSignedOut(); coord.handleSignedIn(personID: "person-1", workspaceID: "ws-fresh-after-wipe"); XCTAssertFalse(coord.currentState.hasCompletedOnboardingStep)
+        coord.handleSignedIn(personID: "person-1", workspaceID: "ws-old", verifyPrimary: { false })
+        XCTAssertTrue(coord.currentState.hasCompletedOnboardingStep)
+        coord.handleSignedOut()
+        coord.handleSignedIn(personID: "person-1", workspaceID: "ws-fresh-after-wipe", verifyPrimary: { false })
+        XCTAssertFalse(coord.currentState.hasCompletedOnboardingStep)
     }
 
     func testBroadenedMigrationMCPDevAuthMailAndProjectDiscovery() throws {
