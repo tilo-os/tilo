@@ -1133,7 +1133,7 @@ impl QuickFS {
     }
 
     /// [`Self::answers`], and the account the device's app host runs apps as
-    /// ([`Self::with_apps_account`]): a request of it is then answered only for the app its
+    /// ([`Self::with_hosted_apps`]): a request of it is then answered only for the app its
     /// launch is named as, decided by that app's grant ([`Self::reads`], [`Self::writing`]).
     ///
     /// # Errors

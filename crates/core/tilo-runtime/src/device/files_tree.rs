@@ -27,11 +27,13 @@ use super::workspaces::ServiceWorkspaces;
 pub(crate) struct FilesTree {
     _serving: Serving,
     access: tokio::task::JoinHandle<()>,
+    policy: tokio::task::JoinHandle<()>,
 }
 
 impl Drop for FilesTree {
     fn drop(&mut self) {
         self.access.abort();
+        self.policy.abort();
     }
 }
 
@@ -90,6 +92,13 @@ pub(crate) fn serve(
             }
         });
     }
+    // The shown workspace's policy, which the mount decides the apps the device hosts by.
+    let (told_policy, policy) = watch::channel(None);
+    let policies = tilo_rt::part().spawn(follow_policy(
+        workspaces.copies().clone(),
+        shown.clone(),
+        told_policy,
+    ));
     // Where each folder a mount holds stands: how much it has to send and to fetch.
     let folders = Folders::default();
     workspaces.copies().publish_own(
@@ -108,6 +117,7 @@ pub(crate) fn serve(
             daemons,
             keys,
             access,
+            policy,
             shown,
         },
         folders,
@@ -115,6 +125,7 @@ pub(crate) fn serve(
     Some(FilesTree {
         _serving: serving,
         access: follows,
+        policy: policies,
     })
 }
 
@@ -205,6 +216,53 @@ async fn tree_written(
             }
             Err(RecvError::Closed) => std::future::pending().await,
             Err(RecvError::Lagged(_)) => return,
+        }
+    }
+}
+
+/// Tell the mounts the policy of the workspace the session shows, with its id, each time
+/// either changes, as long as they listen.
+async fn follow_policy(
+    copies: tilo_workspace_service::workspaces::Workspaces,
+    mut shown: watch::Receiver<Option<String>>,
+    told: watch::Sender<Option<String>>,
+) {
+    let changed = Arc::new(Notify::new());
+    let watch = tilo_identity::policy_change::Watch::new({
+        let changed = Arc::clone(&changed);
+        move || changed.notify_one()
+    });
+    loop {
+        let seen = watch.arm();
+        let workspace = shown.borrow_and_update().clone();
+        if let Some(workspace) = workspace
+            && let Some(policy) = copies.policy_of(&workspace).await
+        {
+            match serde_json::to_string(&(&workspace, &policy)) {
+                Ok(json) => {
+                    told.send_if_modified(|was| {
+                        let new = was.as_deref() != Some(json.as_str());
+                        if new {
+                            *was = Some(json);
+                        }
+                        new
+                    });
+                }
+                Err(error) => tracing::warn!(%error, "the shown workspace's policy is not JSON"),
+            }
+        }
+        if told.is_closed() {
+            return;
+        }
+        if tilo_identity::policy_change::epoch() == seen {
+            tokio::select! {
+                () = changed.notified() => {}
+                moved = shown.changed() => {
+                    if moved.is_err() {
+                        return;
+                    }
+                }
+            }
         }
     }
 }

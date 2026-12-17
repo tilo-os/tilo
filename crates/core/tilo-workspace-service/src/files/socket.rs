@@ -51,6 +51,9 @@ pub struct Offers {
     /// The capability list (JSON) the mounts enforce, as the workspaces' member lists and the
     /// shell's grants decide it now; `None` until decided.
     pub access: watch::Receiver<Option<String>>,
+    /// The policy of the workspace this device's session shows, with its id (JSON): what the
+    /// apps the device hosts are decided by on the mount. `None` until one is shown.
+    pub policy: watch::Receiver<Option<String>>,
     /// The workspace this device's session shows, as its device keeps it: the mount serves this
     /// one's files. `None` until a session shows one.
     pub shown: watch::Receiver<Option<String>>,
@@ -312,7 +315,7 @@ async fn serve_one(
         shown: offers.shown,
         written,
     }
-    .run(asks, wakes, offers.access)
+    .run(asks, wakes, (offers.access, offers.policy))
     .await;
     match &served {
         // The mount said it was done: nothing of the folder stays shown.
@@ -514,12 +517,17 @@ impl Connection {
         self,
         mut asks: mpsc::UnboundedReceiver<Result<Ask, String>>,
         mut wakes: mpsc::UnboundedReceiver<tilo_fs::tree_sync::Wake>,
-        mut access: watch::Receiver<Option<String>>,
+        (mut access, mut policy): (
+            watch::Receiver<Option<String>>,
+            watch::Receiver<Option<String>>,
+        ),
     ) -> Result<Ended, String> {
         let mut look = tokio::time::interval(PEER_EVERY);
         // What the mount enforces goes first, before anything of the tree, and the workspace
         // the session shows with it.
         access.mark_changed();
+        policy.mark_changed();
+        let mut policed = true;
         let mut shown = self.shown.clone();
         shown.mark_changed();
         let mut deciding = true;
@@ -533,6 +541,18 @@ impl Connection {
                     }
                     let now = shown.borrow_and_update().clone();
                     if self.tell.send(Told::Shown(now)).is_err() {
+                        return Ok(Ended::Lost);
+                    }
+                }
+                changed = policy.changed(), if policed => {
+                    if changed.is_err() {
+                        policed = false;
+                        continue;
+                    }
+                    let now = policy.borrow_and_update().clone();
+                    if let Some(now) = now
+                        && self.tell.send(Told::Policy(now)).is_err()
+                    {
                         return Ok(Ended::Lost);
                     }
                 }

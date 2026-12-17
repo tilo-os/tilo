@@ -66,6 +66,13 @@ pub struct FileAdmission {
     names_apps: Mutex<Option<(Arc<WorkspacePolicy>, bool)>>,
     /// How long a write waits for a first policy ([`POLICY_WAIT`]).
     wait: Duration,
+    /// On a mount that decides the apps alone ([`Self::for_hosted_apps`]): the person whose
+    /// own requests the mount's access list decides, as their id.
+    apps_alone: Option<String>,
+    /// The policy the device daemon tells, where that is the source, and which telling of it
+    /// the policy held was read after: a newer one is read at once, not after
+    /// [`POLICY_FRESH`].
+    told: Option<(Arc<ToldPolicy>, std::sync::atomic::AtomicU64)>,
 }
 
 impl std::fmt::Debug for FileAdmission {
@@ -98,7 +105,45 @@ impl FileAdmission {
             held: Mutex::new(None),
             names_apps: Mutex::new(None),
             wait: POLICY_WAIT,
+            apps_alone: None,
+            told: None,
         }
+    }
+
+    /// The admission of the apps the device's app host runs, acting for `person` (their root
+    /// key, hex) on a mount whose access list decides the person's own requests: each app
+    /// decided by its own grant in the policy the device daemon told (`policy`), for the
+    /// workspace whose folder `layout` shows. Nothing an app asks is admitted while no policy is
+    /// told. `None` for a person key that is none.
+    #[must_use]
+    pub fn for_hosted_apps(
+        person: &str,
+        policy: Arc<ToldPolicy>,
+        layout: crate::fs::layout::Layout,
+    ) -> Option<Self> {
+        let person = MemberId::parsed_person(person)?;
+        let id = Acting::member(person.clone()).person_id()?.to_owned();
+        let told = Arc::clone(&policy);
+        let mut admission = Self::known_as(
+            Box::new(move || {
+                policy
+                    .of(layout.served())
+                    .map(|policy| (policy, person.clone()))
+            }),
+            access_invoked_by(),
+        )
+        .waiting_at_most(Duration::ZERO);
+        admission.apps_alone = Some(id);
+        admission.told = Some((told, std::sync::atomic::AtomicU64::new(0)));
+        Some(admission)
+    }
+
+    /// Whether this admission decides what `invoker` (the person at this device when `None`)
+    /// does: everyone's on a person's own mount, an app's alone on one whose access list
+    /// decides the person ([`Self::for_hosted_apps`]).
+    #[must_use]
+    pub fn decides(&self, invoker: Option<&Acting>) -> bool {
+        self.apps_alone.is_none() || invoker.is_some_and(|invoker| invoker.app.is_some())
     }
 
     /// The same admission, a write waiting at most `wait` for a first policy.
@@ -113,7 +158,7 @@ impl FileAdmission {
     fn policy(&self) -> Option<Held> {
         let held = self.held.lock_recover().clone();
         if let Some((read, policy)) = &held
-            && read.elapsed() < POLICY_FRESH
+            && self.fresh(*read)
         {
             return Some(policy.clone());
         }
@@ -133,8 +178,31 @@ impl FileAdmission {
         None
     }
 
+    /// [`Self::policy`] without waiting for a first one: `None` while none is held.
+    fn policy_now(&self) -> Option<Held> {
+        let held = self.held.lock_recover().clone();
+        if let Some((read, policy)) = &held
+            && self.fresh(*read)
+        {
+            return Some(policy.clone());
+        }
+        self.read().or_else(|| held.map(|(_, policy)| policy))
+    }
+
+    /// Whether a policy read at `read` still answers: read within [`POLICY_FRESH`], and after
+    /// the newest telling of a told policy.
+    fn fresh(&self, read: Instant) -> bool {
+        read.elapsed() < POLICY_FRESH
+            && self.told.as_ref().is_none_or(|(told, seen)| {
+                told.tellings() == seen.load(std::sync::atomic::Ordering::Acquire)
+            })
+    }
+
     /// The source's policy now, kept as the newest held.
     fn read(&self) -> Option<Held> {
+        if let Some((told, seen)) = &self.told {
+            seen.store(told.tellings(), std::sync::atomic::Ordering::Release);
+        }
         let (policy, person) = (self.source)()?;
         let policy = (Arc::new(policy), Acting::member(person));
         *self.held.lock_recover() = Some((Instant::now(), policy.clone()));
@@ -145,10 +213,13 @@ impl FileAdmission {
     /// writing in the folder writes for. Never waits; `None` while nothing names them.
     #[must_use]
     pub fn person(&self) -> Option<String> {
+        if let Some(person) = &self.apps_alone {
+            return Some(person.clone());
+        }
         let held = self.held.lock_recover().clone();
         let fresh = held
             .as_ref()
-            .filter(|(read, _)| read.elapsed() < POLICY_FRESH)
+            .filter(|(read, _)| self.fresh(*read))
             .map(|(_, held)| held.clone());
         let (_, acting) = fresh
             .or_else(|| self.read())
@@ -159,6 +230,9 @@ impl FileAdmission {
     /// Whether the filesystem may show this workspace's files to the device.
     #[must_use]
     pub fn reads(&self) -> bool {
+        if self.apps_alone.is_some() {
+            return true;
+        }
         self.policy().is_some_and(|(policy, signer)| {
             let access = MemberAccess::new(policy, signer);
             let document = access.node(
@@ -179,7 +253,7 @@ impl FileAdmission {
     /// ([`Self::app_reads`]). Asked on every lookup, so the answer is kept for the policy held.
     #[must_use]
     pub fn names_apps(&self) -> bool {
-        let Some((policy, _)) = self.policy() else {
+        let Some((policy, _)) = self.policy_now() else {
             return false;
         };
         let mut known = self.names_apps.lock_recover();
@@ -241,6 +315,9 @@ impl FileAdmission {
         (node, above): (Option<&str>, &[String]),
         verb: &str,
     ) -> bool {
+        if !self.decides(invoker) {
+            return true;
+        }
         let Some((policy, signer)) = self.policy() else {
             return false;
         };
@@ -282,11 +359,27 @@ impl FileAdmission {
     }
 }
 
+/// A file action naming an invoker decided by the device's own access in the workspace, and
+/// that access as the invoker acts through it: what a mount the device daemon does not serve
+/// decides by, holding none of the daemon's saved shortcuts.
+fn access_invoked_by() -> Box<Decides> {
+    Box::new(|access, invoker, _, (node, kind)| {
+        let cx = Context::at_time(tilo_clock::wall());
+        access.answer(node, kind, &cx).min(
+            access
+                .invoked_by(invoker)
+                .map_or(Answer::Deny, |access| access.answer(node, kind, &cx)),
+        )
+    })
+}
+
 /// The policy of the workspace a mount serves, as the device daemon last told the mount it:
 /// what a mount the daemon does not serve in its own process decides apps by.
 #[derive(Debug, Default)]
 pub struct ToldPolicy {
     held: Mutex<Option<(String, WorkspacePolicy)>>,
+    /// How many times a policy was told.
+    tellings: std::sync::atomic::AtomicU64,
 }
 
 impl ToldPolicy {
@@ -298,7 +391,15 @@ impl ToldPolicy {
     pub fn told(&self, json: &str) -> Result<(), serde_json::Error> {
         let told = serde_json::from_str(json)?;
         *self.held.lock_recover() = Some(told);
+        self.tellings
+            .fetch_add(1, std::sync::atomic::Ordering::AcqRel);
         Ok(())
+    }
+
+    /// How many times a policy was told: a holder of an older one reads it again.
+    #[must_use]
+    pub fn tellings(&self) -> u64 {
+        self.tellings.load(std::sync::atomic::Ordering::Acquire)
     }
 
     /// The policy last told, when it is the one of `served`, the workspace whose folder the
@@ -358,14 +459,7 @@ pub(crate) mod tests {
     /// A device's own access invoked by the invoker, as a workspace with no saved shortcuts
     /// decides it.
     pub(crate) fn invoked_by() -> Box<Decides> {
-        Box::new(|access, invoker, _, (node, kind)| {
-            let cx = Context::at_time(tilo_clock::wall());
-            access.answer(node, kind, &cx).min(
-                access
-                    .invoked_by(invoker)
-                    .map_or(Answer::Deny, |access| access.answer(node, kind, &cx)),
-            )
-        })
+        super::access_invoked_by()
     }
 
     fn admission(person: &str, policy: Option<WorkspacePolicy>) -> FileAdmission {

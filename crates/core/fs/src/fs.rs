@@ -693,7 +693,7 @@ pub struct QuickFS {
     /// Who the files on the mount are presented as owned by (`None`: each caller).
     owner: Option<(u32, u32)>,
     /// The account the device's app host runs apps as, and its group: the apps it hosts reach
-    /// the person's files through the mount by it ([`Self::with_apps_account`]).
+    /// the person's files through the mount by it ([`Self::with_hosted_apps`]).
     apps: Option<(u32, u32)>,
     open_file_handles: Mutex<HashMap<u64, OpenFileHandleState>>,
     next_file_handle: AtomicU64,
@@ -1779,26 +1779,30 @@ impl QuickFS {
         self
     }
 
-    /// Answer the apps the device's app host runs as `apps` (its account and group) too: each
-    /// request of that account is named for the app its launch is, and decided by that app's
-    /// grant; a process of it no launch names reaches nothing.
-    #[must_use]
-    pub fn with_apps_account(mut self, apps: Option<(u32, u32)>) -> Self {
-        self.apps = apps;
-        self
-    }
-
     /// The apps the device's app host runs, as the account `apps` runs them, reaching the
     /// person's files through this mount: each decided by its own grant in the workspace's
     /// policy, as the device daemon tells it (`policy`).
+    ///
+    /// A mount the workspace admits already decides them by its own admission. Without a
+    /// person to act for (no actor), the hosted apps are named and refused.
     #[must_use]
     pub fn with_hosted_apps(
-        self,
+        mut self,
         apps: Option<(u32, u32)>,
         policy: &Arc<crate::admission::ToldPolicy>,
     ) -> Self {
-        let _ = policy;
-        self.with_apps_account(apps)
+        if self.admission.is_none()
+            && let Some(actor) = &self.actor
+        {
+            self.admission = crate::admission::FileAdmission::for_hosted_apps(
+                &hex::encode(actor.person.0),
+                Arc::clone(policy),
+                self.layout.clone(),
+            )
+            .map(Arc::new);
+        }
+        self.apps = apps;
+        self
     }
 
     /// Offer kernel passthrough for read-only opens of fully local files, with backing
@@ -2250,7 +2254,7 @@ impl QuickFS {
         }
     }
 
-    /// The account the device's app host runs apps as ([`Self::with_apps_account`]), never
+    /// The account the device's app host runs apps as ([`Self::with_hosted_apps`]), never
     /// root.
     pub(crate) fn apps_uid(&self) -> Option<u32> {
         self.apps.map(|(uid, _)| uid).filter(|&uid| uid != 0)
@@ -2272,9 +2276,10 @@ impl QuickFS {
         };
         let account = self.account().ok_or(libc::EACCES)?;
         let apps = self.apps_uid();
-        // An app the device's app host runs writes as the app its launch is named, or not at all.
+        // An app the device's app host runs writes as the app its launch is named, decided by
+        // what decides apps here, or not at all.
         let hosted = |writer: crate::writer::Writer| match writer {
-            crate::writer::Writer::App { .. } => writer,
+            crate::writer::Writer::App { .. } if self.admission.is_some() => writer,
             _ => crate::writer::Writer::Unnamed,
         };
         // The kernel's header names the account of a request it sends with one; the process
@@ -2417,8 +2422,10 @@ impl QuickFS {
                 return if hosted { Err(libc::EACCES) } else { Ok(()) };
             }
         }
+        // An app the device hosts reads only by what decides it: with nothing to decide by,
+        // nothing.
         let Some(admission) = &self.admission else {
-            return Ok(());
+            return if hosted { Err(libc::EACCES) } else { Ok(()) };
         };
         let invoker = writer
             .invoker(admission.person().as_deref())
@@ -2470,7 +2477,11 @@ impl QuickFS {
         (ino, parent): (Option<u64>, Option<u64>),
         verb: &str,
     ) -> Result<(), i32> {
-        let Some(admission) = &self.admission else {
+        let Some(admission) = self
+            .admission
+            .as_ref()
+            .filter(|admission| admission.decides(invoker.map(|invoker| &invoker.acting)))
+        else {
             return Ok(());
         };
         let (node, above) = {

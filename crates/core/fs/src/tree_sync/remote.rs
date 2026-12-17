@@ -173,6 +173,9 @@ pub enum Told {
         ours: u32,
         theirs: Option<u32>,
     },
+    /// The policy of the workspace the session shows, with its id (JSON): what the apps the
+    /// device hosts are decided by on the mount ([`crate::admission::ToldPolicy`]).
+    Policy(String),
 }
 
 /// Hold `workspace`'s tree, kept in `kept_at` between runs, as the device whose key is `device`
@@ -354,6 +357,13 @@ impl Service {
         self.link.access.subscribe()
     }
 
+    /// The policy of the workspace the session shows, as the session tells it: what the apps
+    /// the device hosts are decided by on the mount.
+    #[must_use]
+    pub fn policy(&self) -> Arc<crate::admission::ToldPolicy> {
+        Arc::clone(&self.link.policy)
+    }
+
     /// Say that this mount is done with the workspace for good (it is unmounted, or the person
     /// left the workspace), and wait until the device daemon took the word: the folder this mount
     /// showed leaves the device's published folders rather than waiting for a link that will not
@@ -400,6 +410,8 @@ struct Link {
     store: Arc<crate::ContentStore>,
     /// The access the session said last.
     access: tokio::sync::watch::Sender<Option<String>>,
+    /// The policy of the workspace the session shows, as the session said it last.
+    policy: Arc<crate::admission::ToldPolicy>,
     /// Where the folder stood when it last said: what a new connection says first.
     shown: Mutex<Option<Status>>,
     /// The workspace this device's session shows, as its daemon said last.
@@ -430,6 +442,7 @@ impl Link {
             state: Mutex::new(PeerState::default()),
             store,
             access: tokio::sync::watch::channel(None).0,
+            policy: Arc::default(),
             shown: Mutex::new(None),
             shown_workspace: tokio::sync::watch::channel(None).0,
             unsaid: Mutex::new(BTreeMap::new()),
@@ -536,6 +549,12 @@ impl Link {
             Told::Wake(_) => return Ok(true),
             Told::Access(capabilities) => {
                 self.access.send_replace(Some(capabilities.clone()));
+                return Ok(true);
+            }
+            Told::Policy(policy) => {
+                if let Err(error) = self.policy.told(policy) {
+                    tracing::warn!(%error, "the session told no workspace's policy");
+                }
                 return Ok(true);
             }
             Told::Shown(workspace) => {
