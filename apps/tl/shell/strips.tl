@@ -345,7 +345,7 @@ view start_cards() {
                     on press: device.show_surface(device.overlays, surface: "launcher")
                 }
             }
-            grid(min: if short { 7rem } else { 15rem }, gap: .sibling) {
+            grid(min: if short { 10rem } else { 15rem }, gap: .sibling) {
                 ui.Card(accessible_name: "Notes") {
                     row(gap: .sibling, align: .center) {
                         ui.Icon(.notebook, size: .large, tile: true)
