@@ -33,10 +33,11 @@ fn captures() -> std::path::PathBuf {
 /// first — along the foot for `foot`, down the leading edge otherwise.
 fn tiles(targets: &HashMap<String, Rect>, foot: bool) -> Vec<Rect> {
     let mut out: Vec<Rect> = targets
-        .values()
-        .copied()
-        // The dock stands on the screen: a window the desktop scrolled past its edge draws its
-        // own square buttons there.
+        .iter()
+        // Include the tile and its controls, never square buttons in a scrolled
+        // app below the dock, such as the send button in a note's discussion.
+        .filter(|(path, _)| path.contains("/Magnify["))
+        .map(|(_, rect)| *rect)
         .filter(|rect| rect.x1 <= 1280.0 && rect.y1 <= 800.0)
         .filter(|rect| {
             (rect.width() - rect.height()).abs() < 1.5
@@ -386,7 +387,6 @@ fn the_docks_items_keep_its_floor_while_one_magnifies() {
     }
 }
 
-// A background window may also have a square control below 600px.
 // The macOS preset's dock rests just above the bottom of the display.
 fn dock(shell: &StagedWindow) -> Vec<Rect> {
     tiles(&shell.harness.targets(), true)

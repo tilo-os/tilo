@@ -1853,42 +1853,22 @@ template view note_page(
                 on act: archive(n, false)
             }
         }
-        stack(gap: .related) {
-            ui.TextInput(bind: n.title, title: true, placeholder: "Untitled")
-            note_details(n)
-            row(gap: .related, align: .center, wrap: true) {
-                if not n.tags.is_empty() or not nb.tags.is_empty() {
-                    for t in n.tags {
-                        // A tag deleted from the notebook is carried by no note any more.
-                        if nb.tags.any(x -> x.name == t) {
-                            ui.Chip(t) {
-                                on remove: untag(n, t)
-                            }
+        stack(gap: .tight) {
+            // Leave the full line to navigation. A short parent name must not
+            // disappear behind the word count on a narrow page.
+            if let parent = n.parent {
+                let places = if space.compact { [parent] } else { above(n) }
+                ui.Breadcrumb {
+                    for a in places {
+                        ui.BreadcrumbSegment(meta(a).title) {
+                            on activate: open(a)
                         }
                     }
-                    if not nb.tags.is_empty() {
-                        ui.MenuButton("Tag", icon: .tag, size: .small, role: .plain) {
-                            for t in nb.tags {
-                                ui.MenuItem(t.name, checked: n.tags.contains(t.name)) {
-                                    on choose: if n.tags.contains(t.name) {
-                                        untag(n, t.name)
-                                    } else { tag(n, t.name) }
-                                }
-                            }
-                        }
-                    }
-                }
-                ui.Reactions(reactions: n.reactions) {
-                    on toggle(e): react(n, e)
-                }
-                if n.reacted != "" {
-                    text(
-                        "Reacted in the native Notes: {n.reacted}",
-                        role: .caption,
-                        secondary: true,
-                    )
+                    ui.BreadcrumbSegment(meta(n).title)
                 }
             }
+            ui.TextInput(bind: n.title, title: true, placeholder: "Untitled")
+            note_details(n)
         }
         // What `[[` offers: the notebook's notes that hold what is typed in it, asked of the
         // store as it is typed and handed a page at a time, and none at all while the picker is
@@ -1995,14 +1975,9 @@ fn refused_pictures(n: Note) -> List<Text> {
     said
 }
 
-/// What a note says of itself, as one quiet line under its title: the notes it stands under,
-/// each opening it, and beside them when it was made, when it was last written and how many
-/// words it holds.
+/// Keep each date and its label together when the facts wrap.
 view note_details(n: Note) {
-    // The notes over `n`, the outermost first, ending at `n` itself: a trail opens every place
-    // before its last, so each note it stands under stays a press and nothing of the path is
-    // inert. A narrow window keeps the one place above it, the note it stands under.
-    let places = if space.compact { above(n).take(1) } else { above(n).sort_by(a -> depth_of(a)) }
+    let nb = root Notebook
     let made = created(n)?.at
     let edited = updated(n)?.at
     let count = n.body.text.words()
@@ -2017,78 +1992,84 @@ view note_details(n: Note) {
     // A page another service held before this notebook arrived here when it was imported: its
     // arrival is a move, which the line says rather than naming it a day it was written.
     let made_said = if n.service == "" { "Created" } else { "Moved here" }
-    row(gap: .related, align: .center) {
-        // The trail takes the room the facts leave, a line under the title rather than the
-        // window's own: what the page says of the note stands with the note.
-        if not places.is_empty() {
-            stack(fill: 1.0) {
-                ui.Breadcrumb {
-                    for a in places {
-                        ui.BreadcrumbSegment(meta(a).title) {
-                            on activate: open(a)
-                        }
-                    }
-                    ui.BreadcrumbSegment(meta(n).title)
-                }
+    row(gap: .related, align: .center, wrap: true) {
+        // A page brought over from another service says where it came from and whose words
+        // it is, once, before the facts of this notebook: it was not made here.
+        if n.service != "" {
+            if n.by == "" {
+                text("From {n.service}", role: .caption, secondary: true)
+            } else {
+                text("From {n.service} by {n.by}", role: .caption, secondary: true)
             }
         }
-        // The facts are as wide as their words (`fill: 0`), so the trail takes the room they
-        // leave and elides its middle where that is not enough, never the other way round. One
-        // fact never breaks: where the line is short of room the whole fact moves down to the
-        // next line, beside the trail.
-        // The gap separates one fact from the next; no glyph stands between them.
-        row(gap: .sibling, align: .center, fill: 0.0, wrap: true) {
-            // A page brought over from another service says where it came from and whose words
-            // it is, once, before the facts of this notebook: it was not made here.
-            if n.service != "" {
-                if n.by == "" {
-                    text("From {n.service}", role: .caption, secondary: true)
-                } else {
-                    text("From {n.service} by {n.by}", role: .caption, secondary: true)
-                }
+        // When it was made — and, for a page brought here from another service, when it
+        // arrived — then when it was written since; who made it is the window's History's
+        // to say.
+        if let at = made {
+            row(gap: .tight) {
+                text(made_said, role: .caption, secondary: true)
+                ui.Time(at, role: .caption, secondary: true)
             }
-            // When it was made — and, for a page brought here from another service, when it
-            // arrived — then when it was written since; who made it is the window's History's
-            // to say.
-            if let at = made {
+        }
+        if shows_edited {
+            if let at = edited {
                 row(gap: .tight) {
-                    text(made_said, role: .caption, secondary: true)
+                    text("Edited", role: .caption, secondary: true)
                     ui.Time(at, role: .caption, secondary: true)
                 }
             }
-            if shows_edited {
-                if let at = edited {
-                    row(gap: .tight) {
-                        text("Edited", role: .caption, secondary: true)
-                        ui.Time(at, role: .caption, secondary: true)
+        }
+        // A note nobody has written yet holds no words to count.
+        if count > 0 {
+            let mins = (count + 199) / 200
+            if count == 1 {
+                text("1 word", role: .caption, secondary: true)
+            } else {
+                text("{count} words", role: .caption, secondary: true)
+                if count >= 200 {
+                    text("{mins} min read", role: .caption, secondary: true)
+                }
+            }
+        }
+        if tasks_total > 0 {
+            row(gap: .tight, align: .center) {
+                ui.ProgressRing(tasks_done.to_float() / tasks_total.to_float(), size: .small)
+                text("{tasks_done}/{tasks_total} done", role: .caption, secondary: true)
+            }
+        }
+        if not n.tags.is_empty() or not nb.tags.is_empty() {
+            for t in n.tags {
+                // A tag deleted from the notebook is carried by no note any more.
+                if nb.tags.any(x -> x.name == t) {
+                    ui.Chip(t) {
+                        on remove: untag(n, t)
                     }
                 }
             }
-            // A note nobody has written yet holds no words to count.
-            if count > 0 {
-                let mins = (count + 199) / 200
-                if count == 1 {
-                    text("1 word", role: .caption, secondary: true)
-                } else {
-                    text("{count} words", role: .caption, secondary: true)
-                    if count >= 200 {
-                        text("{mins} min read", role: .caption, secondary: true)
+            if not nb.tags.is_empty() {
+                ui.MenuButton("Tag", icon: .tag, size: .small, role: .plain) {
+                    for t in nb.tags {
+                        ui.MenuItem(t.name, checked: n.tags.contains(t.name)) {
+                            on choose: if n.tags.contains(t.name) {
+                                untag(n, t.name)
+                            } else { tag(n, t.name) }
+                        }
                     }
                 }
             }
-            if tasks_total > 0 {
-                row(gap: .tight, align: .center) {
-                    ui.ProgressRing(tasks_done.to_float() / tasks_total.to_float(), size: .small)
-                    text("{tasks_done}/{tasks_total} done", role: .caption, secondary: true)
-                }
-            }
+        }
+        ui.Reactions(reactions: n.reactions) {
+            on toggle(e): react(n, e)
+        }
+        if n.reacted != "" {
+            text("Reacted in the native Notes: {n.reacted}", role: .caption, secondary: true)
         }
     }
 }
 
-/// The notes `n` stands under, the one it stands under first: the path its page shows above it.
+/// The ancestor path in reading order. Compact pages only read the direct parent.
 fn above(n: Note) -> List<Note> {
-    if let p = n.parent { [[p], above(p)].flat_map(notes -> notes) } else { [] }
+    if let p = n.parent { [above(p), [p]].flat_map(notes -> notes) } else { [] }
 }
 
 /// The files one note's export holds: its Markdown at `folder`/`name`, and each picture it shows
