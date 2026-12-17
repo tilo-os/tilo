@@ -782,6 +782,15 @@ fn switching_active_tiles_changes_only_paint_and_settles() {
 
 #[test]
 fn a_fixed_tile_tracks_light_without_moving_and_reduced_motion_keeps_a_stationary_cue() {
+    check_stationary_hover(None);
+}
+
+#[test]
+fn a_minimized_window_highlights_its_frame_even_without_magnification() {
+    check_stationary_hover(Some("mail-window"));
+}
+
+fn check_stationary_hover(destination: Option<&str>) {
     for reduced in [false, true] {
         let icon = Button::from_props(
             "tile",
@@ -795,6 +804,7 @@ fn a_fixed_tile_tracks_light_without_moving_and_reduced_motion_keeps_a_stationar
             "item",
             MagnifyProps {
                 tile: Some("mail".into()),
+                destination: destination.map(str::to_owned),
                 zoom: if reduced { 0.65 } else { 0.0 },
                 body: Some(Box::new(icon)),
                 ..Default::default()
@@ -819,6 +829,14 @@ fn a_fixed_tile_tracks_light_without_moving_and_reduced_motion_keeps_a_stationar
         let left = over(0.2);
         let right = over(0.8);
         assert!(left != idle, "hover must remain visible");
+        if destination.is_some() {
+            // A live preview may cover the well. Feedback must reach the
+            // window frame itself, above the app badge.
+            let rows = left.chunks_exact(240 * 4).zip(idle.chunks_exact(240 * 4));
+            assert!(rows.enumerate().any(|(y, (a, b))| {
+                f64::from(u32::try_from(y).unwrap()) < rest.center().y && a != b
+            }));
+        }
         assert_eq!(left == right, reduced);
         driver.hover_at(210., 90.);
         assert!(settle(&mut driver, &mut Vec::new()));

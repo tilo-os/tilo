@@ -188,9 +188,10 @@ impl Magnify {
     }
 
     fn lift_target(&self) -> f64 {
-        if (self.zoom == 0.0 || self.motion.reduced())
+        // A live window stays registered with the compositor. Highlight its
+        // frame only for a direct hover, even as neighbouring items grow.
+        if (self.destination.is_some() || self.zoom == 0.0 || self.motion.reduced())
             && self.tile.is_some()
-            && self.destination.is_none()
             && self.pointer().is_some_and(|p| self.rect.contains(p))
         {
             1.0
@@ -203,7 +204,6 @@ impl Magnify {
     // the face settles, so leaving the window never flips the highlight.
     fn shoulder(&self) -> (f64, f64) {
         if self.tile.is_none()
-            || self.destination.is_some()
             || self.motion.reduced()
             || (self.applied == 0.0 && self.painted_lift == 0.0)
             || self.rect.is_zero_area()
@@ -580,7 +580,8 @@ impl Widget for Magnify {
             && self.destination.is_some()
         {
             let mini = Miniature::new(self.rect);
-            mini.paint(scene, transform, theme);
+            let hover = tilo_ui_base::motion::unit_opacity(self.painted_lift);
+            mini.paint(scene, transform, theme, hover);
             // The full button still handles input. Only its badge compresses,
             // leaving the compositor picture registered to the window frame.
             let badge = transform
@@ -589,13 +590,15 @@ impl Widget for Magnify {
                     0.48 * (1.0 - self.painted_compression),
                     self.rect.center(),
                 );
-            tilo_ui_base::icons::tile::background(
+            self.light_at = self.shoulder();
+            tilo_ui_base::icons::tile::lit_background(
                 scene,
                 badge,
                 self.rect,
                 theme,
                 identity,
-                self.applied,
+                self.applied.max(f64::from(hover)),
+                self.light_at,
             );
             self.child.draw_child(scene, badge, text, theme, &env);
             return;
@@ -767,7 +770,13 @@ impl Miniature {
         }
     }
 
-    fn paint(&self, scene: &mut vello::Scene, transform: vello::kurbo::Affine, theme: &Theme) {
+    fn paint(
+        &self,
+        scene: &mut vello::Scene,
+        transform: vello::kurbo::Affine,
+        theme: &Theme,
+        hover: f32,
+    ) {
         use vello::kurbo::{Circle, RoundedRect, Stroke};
         use vello::peniko::Fill;
         let colors = &theme.tokens.colors;
@@ -778,14 +787,12 @@ impl Miniature {
         let frame = self.well.inflate(5. * unit, 12. * unit);
         let radius = unit * 10.;
         let body = RoundedRect::from_rect(frame, radius);
-        if !theme.colors_are_forced() && !colors.palette.high_contrast {
-            tilo_ui_base::surface::shadow(
-                scene,
-                transform,
-                frame,
-                radius,
-                &theme.tokens.elevation.contact,
-            );
+        let contrast = theme.colors_are_forced() || colors.palette.high_contrast;
+        if !contrast {
+            let mut shade = theme.tokens.elevation.contact;
+            shade.blur *= 1.0 + hover;
+            shade.offset_y *= 1.0 + hover;
+            tilo_ui_base::surface::shadow(scene, transform, frame, radius, &shade);
         }
         scene.fill(
             Fill::NonZero,
@@ -801,6 +808,16 @@ impl Miniature {
             None,
             &body,
         );
+        if hover > 0.0 {
+            // Only paint the bezel. A session may supply the live picture
+            // above the well, or withhold it at any point during the hover.
+            let rim = if contrast {
+                colors.text_primary
+            } else {
+                colors.intent.accent_ink.with_alpha(0.78 * hover)
+            };
+            scene.stroke(&Stroke::new(1.5), transform, rim, None, &body);
+        }
         let fill = colors.surfaces.content;
         scene.fill(Fill::NonZero, transform, fill, None, &self.well);
         for index in 0..3 {
