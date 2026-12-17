@@ -1553,15 +1553,23 @@ test('a dock and its editor preview the move, scroll at the edge and drop once',
   const start = await tab.evaluate("point(document.querySelector('.w-run-grip'))");
   const end = await tab.evaluate("document.querySelector('.w-scroll').getBoundingClientRect().bottom-4");
   await touch('touchStart',start);
-  await touch('touchMove',{x:start.x,y:end});
-  assert.ok(await tab.evaluate(`(async () => {
+  // One pixel into the edge zone gives less than half a pixel per
+  // frame at 60 Hz. A stationary finger should still advance the list.
+  await touch('touchMove',{x:start.x,y:end-25});
+  const waitForScroll = async atEnd => tab.evaluate(`(async () => {
     const lane = document.querySelector('.w-scroll');
-    for (let i=0; i<90; i++) {
+    const target = ${atEnd} ? lane.scrollHeight-lane.clientHeight-2 : 3;
+    const deadline = performance.now()+3000;
+    while (lane.scrollTop < target && performance.now() < deadline) {
       await new Promise(requestAnimationFrame);
-      if (lane.scrollTop >= lane.scrollHeight-lane.clientHeight-2) return true;
     }
-    return false;
-  })()`));
+    return {offset:lane.scrollTop,target};
+  })()`);
+  const slow = await waitForScroll(false);
+  assert.ok(slow.offset >= slow.target, JSON.stringify(slow));
+  await touch('touchMove',{x:start.x,y:end});
+  const fast = await waitForScroll(true);
+  assert.ok(fast.offset >= fast.target, JSON.stringify(fast));
   assert.equal(await tab.evaluate('ops.length'),0);
   assert.ok(await tab.evaluate("parseFloat(tile('A').closest('[data-run-item]').style.translate) > 0"));
   await touch('touchEnd');

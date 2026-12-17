@@ -1293,13 +1293,23 @@ function runGestures(surface, send, restDock) {
       const distance = Math.max(0,point-viewport[vertical?'bottom':'right']+30) -
         Math.max(0,viewport[vertical?'top':'left']+30-point);
       const before = lane[scroll];
-      const dt = Math.min(32,now-(held.time ?? now-16));
+      const dt = Math.max(0,Math.min(32,now-(held.time ?? now-16)));
       held.time = now;
-      if (distance) {
-        const dest = before + Math.max(-1,Math.min(1,distance/30))*dt*.55;
-        lane[scroll] = Math.max(held.min, Math.min(held.max,dest));
+      // Follow the fractional destination across frames. At the slow edge
+      // of the zone a single frame can move less than one device pixel.
+      const limit = distance > 0 ? held.max : held.min;
+      if (distance && (limit-before)*distance > 0) {
+        const step = Math.max(-1,Math.min(1,distance/30))*dt*.55;
+        const dest = Math.max(held.min,Math.min(held.max,before + step + (held.remainder ?? 0)));
+        lane[scroll] = dest;
+        const remainder = dest-lane[scroll];
+        held.remainder = Math.abs(remainder) < 1 ? remainder : 0;
+        if (dest !== limit && (lane[scroll] !== before || Math.abs(remainder) < 1)) {
+          frame = win.requestAnimationFrame(paint);
+        }
+      } else {
+        held.remainder = 0;
       }
-      if (before !== lane[scroll]) frame = win.requestAnimationFrame(paint);
     }
     const delta = point-origin + (lane ? lane[scroll]-held.initial : 0);
     const centre = Math.max(Math.min(centres[0],centres.at(-1)),
