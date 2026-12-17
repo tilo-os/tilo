@@ -82,6 +82,10 @@ pub struct Caller {
     pub holds_connection: bool,
     /// What bounds the caller beside its person when it is a Shortcut's unattended run.
     pub run: Option<ShortcutRun>,
+    /// The full admitted acting tree from the API (`invoker.acting`), preserving bounding owners
+    /// (e.g. an agent's owner when answering another workspace member), sub-agent starter chains,
+    /// `agent_session`, and `cause` when writing CRDT stamps.
+    pub acting: Option<tilo_actions::Acting>,
 }
 
 /// What bounds a Shortcut's unattended run beside the person it runs for, as the API admitted it.
@@ -117,6 +121,9 @@ impl Caller {
     /// an id that is none.
     #[must_use]
     pub fn acting_for(&self) -> Option<tilo_actions::Acting> {
+        if let Some(acting) = &self.acting {
+            return acting.acted_for_person().map(|_| acting.clone());
+        }
         let person = tilo_actions::PersonId::parse(self.on_behalf_of.as_deref()?).ok()?;
         let by = tilo_actions::Acting::from(self.actor.clone());
         let by = if self.handed { by.handed() } else { by };
@@ -146,6 +153,7 @@ impl From<&tilo_actions::ActionInvoker> for Caller {
                 through: invoker.acting.acting_agent().cloned(),
                 grant: invoker.grant.clone(),
             }),
+            acting: Some(invoker.acting.clone()),
         }
     }
 }
@@ -3561,4 +3569,28 @@ fn block_edit_type(
     .of_kind(tilo_actions::ActionKind::Undoable)
     .for_audience(tilo_actions::Audience::Agents);
     Arc::clone(spec.action_type())
+}
+
+#[cfg(test)]
+mod caller_acting_tests {
+    use super::Caller;
+
+    #[test]
+    fn caller_from_invoker_preserves_agent_owner_and_session() {
+        let owner = "54cf7451568ca0f0c0d5afb0c8274a65798ead43342fc8f203522fe670e0f318";
+        let asker = "f8daf149ac8f6a2e28b71b2bb4ce98d393ce306dd373dbd4c2fac9862db4cc4d";
+        let acting = tilo_actions::Acting::handed_agent("assistant-8", owner)
+            .acting_for(tilo_actions::Acting::person(asker))
+            .agent_of(owner)
+            .in_session("agent-session:host-1");
+        let invoker = tilo_actions::ActionInvoker::admitted(&acting);
+        let caller = Caller::from(&invoker);
+        let kept = caller.acting_for().expect("agent acting_for preserved");
+        assert!(kept.people().contains(&asker), "asker missing: {kept:?}");
+        assert!(kept.people().contains(&owner), "owner missing: {kept:?}");
+        assert_eq!(
+            kept.agent_session.as_ref().map(|s| s.0.as_str()),
+            Some("agent-session:host-1")
+        );
+    }
 }

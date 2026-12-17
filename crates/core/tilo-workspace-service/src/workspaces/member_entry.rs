@@ -67,7 +67,7 @@ impl Workspaces {
             name: name
                 .map(str::trim)
                 .filter(|name| !name.is_empty())
-                .unwrap_or(&device.cert.device_label)
+                .unwrap_or("")
                 .to_owned(),
             request_id: rand::random(),
             through: Through::Entry,

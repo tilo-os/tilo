@@ -73,6 +73,7 @@ fn draft(host: &Host, message: &ResourceRef, body: &str) -> Result<(), String> {
         app: None,
         holds_connection: false,
         run: None,
+        acting: None,
     };
     let request = PlanRequest {
         app: APP,

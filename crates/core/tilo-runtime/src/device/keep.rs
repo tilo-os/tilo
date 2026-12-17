@@ -490,7 +490,7 @@ fn web_config(
             cfg.web_entry.as_deref(),
             std::env::var(ALLOWED_ORIGINS_ENV).ok().as_deref(),
         ),
-        plain_listen: None,
+        plain_listen: plain_listen_from_env(std::env::var(WEB_PLAIN_LISTEN_ENV).ok().as_deref()),
         fetch_proxy: None,
         site: cfg.web_entry.clone(),
     }
@@ -498,6 +498,27 @@ fn web_config(
 
 /// The further browser origins a deployment's pages come from, comma-separated.
 const ALLOWED_ORIGINS_ENV: &str = "TILO_SERVER_ALLOWED_ORIGINS";
+
+/// Optional loopback address for a plain HTTP mirror of the web listener (local development).
+const WEB_PLAIN_LISTEN_ENV: &str = "TILO_WEB_PLAIN_LISTEN";
+
+fn plain_listen_from_env(value: Option<&str>) -> Option<SocketAddr> {
+    let raw = value.map(str::trim).filter(|s| !s.is_empty())?;
+    match raw.parse::<SocketAddr>() {
+        Ok(addr) if addr.ip().is_loopback() => Some(addr),
+        Ok(addr) => {
+            tracing::warn!(
+                %addr,
+                "{WEB_PLAIN_LISTEN_ENV} must be a loopback address; ignoring"
+            );
+            None
+        }
+        Err(error) => {
+            tracing::warn!(raw, %error, "ignoring invalid {WEB_PLAIN_LISTEN_ENV}");
+            None
+        }
+    }
+}
 
 /// The origins whose pages call this server cross-origin: the site its web entry is served
 /// from, whose pages sign in and set up through it, and whatever else the deployment names
@@ -842,5 +863,22 @@ mod tests {
         );
         keeping.runtime.block_on(endpoint.close());
         keeping.runtime.block_on(relay.shutdown());
+    }
+
+    #[test]
+    fn plain_listen_env_accepts_loopback_and_rejects_public_addresses() {
+        assert_eq!(
+            plain_listen_from_env(Some("127.0.0.1:24196")),
+            Some("127.0.0.1:24196".parse().unwrap())
+        );
+        assert_eq!(
+            plain_listen_from_env(Some(" [::1]:24196 ")),
+            Some("[::1]:24196".parse().unwrap())
+        );
+        assert_eq!(plain_listen_from_env(Some("0.0.0.0:24196")), None);
+        assert_eq!(plain_listen_from_env(Some("192.168.1.2:24196")), None);
+        assert_eq!(plain_listen_from_env(Some("not-an-addr")), None);
+        assert_eq!(plain_listen_from_env(Some("   ")), None);
+        assert_eq!(plain_listen_from_env(None), None);
     }
 }

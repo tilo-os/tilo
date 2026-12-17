@@ -84,6 +84,7 @@ fn assistant_of(person: &str) -> Caller {
         app: None,
         holds_connection: false,
         run: None,
+        acting: None,
     }
 }
 

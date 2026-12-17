@@ -146,6 +146,7 @@ fn an_agent_passing_done_explicitly_wins() {
         app: None,
         holds_connection: false,
         run: None,
+        acting: None,
     };
     let unchecked = plan(
         &ada,

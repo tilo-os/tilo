@@ -243,6 +243,9 @@ pub(crate) struct DeviceWork {
     /// What this device keeps of its workspaces' content, as a turn it may
     /// take is asked about its inputs.
     content: std::sync::RwLock<Option<Arc<dyn KeepsContent>>>,
+    /// Content uploads and reads answered for certified workspace peers over this device's action service.
+    content_puts: std::sync::RwLock<Option<Arc<dyn tilo_actions::remote::ContentPuts>>>,
+    content_gets: std::sync::RwLock<Option<Arc<dyn tilo_actions::remote::ContentGets>>>,
     /// How this device dispatches a call: its apps and the providers registered
     /// on it, which it hands the turns it takes.
     answers: std::sync::OnceLock<std::sync::Weak<Answers>>,
@@ -454,6 +457,16 @@ impl DeviceWork {
         *self.content.write_recover() = Some(content);
     }
 
+    /// Answer workspace content uploads and reads for certified peers on this device's action service.
+    pub(super) fn serve_content(
+        &self,
+        puts: Option<Arc<dyn tilo_actions::remote::ContentPuts>>,
+        gets: Option<Arc<dyn tilo_actions::remote::ContentGets>>,
+    ) {
+        *self.content_puts.write_recover() = puts;
+        *self.content_gets.write_recover() = gets;
+    }
+
     /// Dispatch the calls this device takes through `answers` from now on.
     pub(crate) fn dispatch_with(&self, answers: &Arc<Answers>) {
         let _ = self.answers.set(Arc::downgrade(answers));
@@ -550,6 +563,8 @@ impl DeviceWork {
     ) -> Arc<Self> {
         Arc::new_cyclic(|this| Self {
             content: std::sync::RwLock::default(),
+            content_puts: std::sync::RwLock::default(),
+            content_gets: std::sync::RwLock::default(),
             answers: std::sync::OnceLock::default(),
             dispatched: std::sync::Mutex::default(),
             linux: std::sync::RwLock::default(),
@@ -1574,6 +1589,14 @@ impl ActionProvider for Answers {
         #[cfg(all(feature = "apps", not(target_arch = "wasm32")))]
         let reads = reads.with_invocations(self.work.providers.invocations());
         Some(Arc::new(reads))
+    }
+
+    fn content_puts(&self) -> Option<Arc<dyn tilo_actions::remote::ContentPuts>> {
+        self.work.content_puts.read_recover().clone()
+    }
+
+    fn content_gets(&self) -> Option<Arc<dyn tilo_actions::remote::ContentGets>> {
+        self.work.content_gets.read_recover().clone()
     }
 
     fn serves(&self, provider: &str) -> bool {

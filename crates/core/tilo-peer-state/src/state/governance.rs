@@ -908,10 +908,14 @@ impl Naming {
         if !theirs || capabilities.agent.is_some() || capabilities.stand_in {
             return;
         }
-        // The stand-in a device nobody named carries ("Primary device") is no name of the person's.
+        // The stand-in a device nobody named carries ("Primary device") and auto-generated browser
+        // device labels ("Chrome on Linux", "Browser") name the device, never the person.
         let Some(name) = name.and_then(tilo_user_identity::device_name) else {
             return;
         };
+        if name == identity.device_label && is_generated_browser_label(name) {
+            return;
+        }
         let issued = identity.issued_at_ns;
         let device = identity.device_public_key;
         if self
@@ -928,6 +932,33 @@ impl Naming {
     pub(super) fn name(&self) -> Option<&str> {
         self.own.as_ref().map(|(_, _, name)| name.as_str())
     }
+}
+
+/// Auto-generated browser device labels (`"Chrome on Linux"`, `"Safari on Mac"`, `"Browser"`)
+/// identify the device a person connected from, never the person's display name.
+fn is_generated_browser_label(name: &str) -> bool {
+    let trimmed = name.trim();
+    if trimmed.eq_ignore_ascii_case("browser") {
+        return true;
+    }
+    let Some((browser, os)) = trimmed.split_once(" on ") else {
+        return false;
+    };
+    matches!(
+        browser,
+        "Chrome"
+            | "Chromium"
+            | "Firefox"
+            | "Safari"
+            | "Edge"
+            | "Brave"
+            | "Opera"
+            | "Vivaldi"
+            | "Arc"
+    ) && matches!(
+        os,
+        "Linux" | "Mac" | "macOS" | "Windows" | "Android" | "iOS" | "iPad" | "iPhone" | "ChromeOS"
+    )
 }
 /// What the workspace's own record of a device decides about admitting it.
 enum Decision {

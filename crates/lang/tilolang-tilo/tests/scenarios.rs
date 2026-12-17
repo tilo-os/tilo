@@ -281,6 +281,7 @@ fn only_a_seed_runs_a_scenario() {
         app: None,
         holds_connection: false,
         run: None,
+        acting: None,
     };
     for caller in [None, Some(&agent)] {
         let refused = replica

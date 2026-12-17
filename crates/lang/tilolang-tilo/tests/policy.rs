@@ -26,6 +26,7 @@ fn agent() -> Caller {
         app: None,
         holds_connection: false,
         run: None,
+        acting: None,
     }
 }
 

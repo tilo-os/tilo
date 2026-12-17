@@ -127,6 +127,7 @@ fn agent_field_edit(
         app: None,
         holds_connection: false,
         run: None,
+        acting: None,
     };
     let done = r.carry_out(&PlanRequest {
         app: APP,

@@ -187,6 +187,9 @@ pub struct MemberRecordReads {
     /// The person a window's records are read and placed as when it keeps no access: what its
     /// device synced to it is theirs ([`Self::as_window`]).
     window: std::sync::Mutex<Option<PersonId>>,
+    /// Authoritatively served workspace agents from `Host::serve_member_reading` when a window
+    /// keeps no local policy access (such as a browser window). Cleared on `clear_member_reading`.
+    served_agents: std::sync::Mutex<std::collections::HashSet<MemberId>>,
 }
 
 struct MemberReadState {
@@ -215,6 +218,14 @@ impl MemberRecordReads {
                 .member_id()
                 .and_then(MemberId::person_id)
                 .map(PersonId::from);
+        }
+    }
+
+    /// Update the set of authoritatively served workspace agents for windows without local access.
+    pub(crate) fn follow_served_agents(&self, agents: impl IntoIterator<Item = MemberId>) {
+        if let Ok(mut served) = self.served_agents.lock() {
+            served.clear();
+            served.extend(agents);
         }
     }
 
@@ -247,9 +258,22 @@ impl tilo_resource_store::RecordReader for MemberRecordReads {
         let guard = self.state.lock().ok()?;
         let Some(state) = guard.as_ref() else {
             drop(guard);
-            let window = self.window.lock().ok()?.clone()?;
-            return (actor.member_id().and_then(MemberId::person_id) == Some(window.as_str()))
-                .then_some(window);
+            return match actor.member_id()? {
+                MemberId::Person(person) => {
+                    let window = self.window.lock().ok()?.clone()?;
+                    (person.as_str() == window.as_str()).then_some(window)
+                }
+                member @ MemberId::Agent { person, .. }
+                    if self
+                        .served_agents
+                        .lock()
+                        .ok()
+                        .is_some_and(|agents| agents.contains(member)) =>
+                {
+                    Some(person.clone())
+                }
+                _ => None,
+            };
         };
         let workspace = TreePath::workspace(state.access.workspace());
         let node = match state.kinds.get(kind) {
@@ -461,6 +485,9 @@ impl Host {
     /// never persists.
     pub fn clear_member_reading(&self) {
         *self.inner.member_rows.borrow_mut() = Rc::new(HashMap::new());
+        self.inner
+            .record_reads
+            .follow_served_agents(std::iter::empty());
         let _ = self
             .runtime()
             .set_absent(&crate::platform::workspace_members());
@@ -471,6 +498,17 @@ impl Host {
     /// reads them: who is in the workspace, and the reading of them a view reads. Whether the
     /// reading moved.
     fn serve_rows(&self, rows: &[collab_types::Member]) -> bool {
+        if self.inner.window.get() || self.inner.members_elsewhere.get() {
+            self.inner.record_reads.follow_served_agents(
+                rows.iter()
+                    .filter(|row| row.id.is_agent())
+                    .map(|row| row.id.clone()),
+            );
+        } else {
+            self.inner
+                .record_reads
+                .follow_served_agents(std::iter::empty());
+        }
         let before = Rc::clone(&self.inner.member_rows.borrow());
         let now: HashMap<MemberId, collab_types::Member> = rows
             .iter()

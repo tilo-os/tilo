@@ -2741,6 +2741,15 @@ impl Workspaces {
         self.inner.jobs.serve(content);
     }
 
+    /// Answer workspace content uploads and reads for certified peers reaching this device's action service.
+    pub fn serve_action_content(
+        &self,
+        puts: Option<Arc<dyn tilo_actions::remote::ContentPuts>>,
+        gets: Option<Arc<dyn tilo_actions::remote::ContentGets>>,
+    ) {
+        self.inner.jobs.serve_content(puts, gets);
+    }
+
     /// Take the Linux turns of this device's workspaces' devices on `linux`
     /// ([`crate::work::Turn::Linux`]): a workspace's shell commands, terminals,
     /// machine and Browser.

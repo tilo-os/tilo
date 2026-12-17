@@ -269,6 +269,7 @@ fn the_api_decides_the_bridges_requirement_for_the_caller_it_admitted() {
             app: Some(APP.to_owned()),
             holds_connection,
             run: None,
+            acting: None,
         };
         ada.carry_out(&tilolang_tilo::publish::PlanRequest {
             app: APP,

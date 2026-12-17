@@ -4726,6 +4726,7 @@ fn start_broker(
         Arc::clone(parts.workspaces) as Arc<dyn super::local_files::Folders>,
     ))
     .register(&parts.workspaces.copies().providers());
+    let workspaces_for_content = Arc::clone(parts.workspaces);
     let broker = tilo_app_host::collab_broker::spawn_with_services(
         parts.sockets.collab.clone(),
         Some(Arc::new(parts.workspaces.copies().clone()) as Arc<dyn WorkspaceAuthority>),
@@ -4735,6 +4736,33 @@ fn start_broker(
         broker_services(parts, policy_time),
         fanout,
     )?;
+    let peer_puts: Option<Arc<dyn tilo_actions::remote::ContentPuts>> = broker
+        .app_action_broker()
+        .and_then(|b| b.state().content_puts())
+        .map(|content| {
+            Arc::new(WorkspacePeerContent {
+                workspace: None,
+                workspaces: Arc::clone(&workspaces_for_content),
+                content,
+            }) as Arc<dyn tilo_actions::remote::ContentPuts>
+        });
+    let peer_gets: Option<Arc<dyn tilo_actions::remote::ContentGets>> =
+        workspaces_for_content.content_shelf().map(|shelf| {
+            let content = tilo_workspace_service::files::OpenedFiles::new(
+                workspaces_for_content.copies().clone(),
+                shelf,
+            )
+            .asking(workspaces_for_content.record_content_service())
+            .into_gets();
+            Arc::new(WorkspacePeerContent {
+                workspace: None,
+                workspaces: Arc::clone(&workspaces_for_content),
+                content,
+            }) as Arc<dyn tilo_actions::remote::ContentGets>
+        });
+    workspaces_for_content
+        .copies()
+        .serve_action_content(peer_puts, peer_gets);
     Ok((policy_origin, broker))
 }
 
@@ -9602,12 +9630,21 @@ impl ActionProvider for RuntimeActionProvider {
     }
 
     /// The workspace's content, put into the shelf its records' content is kept on once the
-    /// workspace's grants allow the put: for the run this runtime admitted, as that run.
+    /// workspace's grants allow the put: for the run this runtime admitted, or for a certified
+    /// workspace peer directly connected to this runtime's workspace.
     fn content_puts(&self) -> Option<Arc<dyn tilo_actions::remote::ContentPuts>> {
-        Some(Arc::new(AdmittedContent {
-            session: Arc::clone(self.session.as_ref()?),
+        let content = self.broker.state().content_puts()?;
+        if let Some(session) = self.session.as_ref() {
+            return Some(Arc::new(AdmittedContent {
+                session: Arc::clone(session),
+                workspaces: Arc::clone(&self.workspaces),
+                content,
+            }));
+        }
+        Some(Arc::new(WorkspacePeerContent {
+            workspace: Some(self.workspace.clone()),
             workspaces: Arc::clone(&self.workspaces),
-            content: self.broker.state().content_puts()?,
+            content,
         }))
     }
 
@@ -9653,20 +9690,28 @@ impl ActionProvider for RuntimeActionProvider {
         ))
     }
 
-    /// What the workspace keeps here, read back by the run this runtime admitted: what was put
-    /// into it, and its files as the tree names them.
+    /// What the workspace keeps here, read back by the run this runtime admitted or a certified
+    /// peer of this workspace: what was put into it, and its files as the tree names them.
     fn content_gets(&self) -> Option<Arc<dyn tilo_actions::remote::ContentGets>> {
-        Some(Arc::new(AdmittedContent {
-            session: Arc::clone(self.session.as_ref()?),
+        let content = tilo_workspace_service::files::OpenedFiles::new(
+            self.workspaces.copies().clone(),
+            self.workspaces.content_shelf()?,
+        )
+        // What this device does not keep is asked of the workspace's other devices, through
+        // the one content route: a member's device reads the file its host put.
+        .asking(self.workspaces.record_content_service())
+        .into_gets();
+        if let Some(session) = self.session.as_ref() {
+            return Some(Arc::new(AdmittedContent {
+                session: Arc::clone(session),
+                workspaces: Arc::clone(&self.workspaces),
+                content,
+            }));
+        }
+        Some(Arc::new(WorkspacePeerContent {
+            workspace: Some(self.workspace.clone()),
             workspaces: Arc::clone(&self.workspaces),
-            content: tilo_workspace_service::files::OpenedFiles::new(
-                self.workspaces.copies().clone(),
-                self.workspaces.content_shelf()?,
-            )
-            // What this device does not keep is asked of the workspace's other devices, through
-            // the one content route: a member's device reads the file its host put.
-            .asking(self.workspaces.record_content_service())
-            .into_gets(),
+            content,
         }))
     }
 }
@@ -9812,6 +9857,88 @@ impl tilo_actions::remote::ContentGets for AdmittedContent<dyn tilo_actions::rem
         length: u64,
     ) -> Result<tilo_actions::remote::ContentPiece, ActionCallError> {
         self.content.get(self.run(caller)?, content, offset, length)
+    }
+}
+
+/// A workspace's content for a certified peer connected directly to this runtime's workspace:
+/// enforces strict cross-workspace isolation and active workspace membership before delegating
+/// to the broker's grant-checked content store.
+struct WorkspacePeerContent<T: ?Sized> {
+    workspace: Option<String>,
+    workspaces: Arc<ServiceWorkspaces>,
+    content: Arc<T>,
+}
+
+impl<T: ?Sized> WorkspacePeerContent<T> {
+    fn peer(&self, caller: &Caller) -> Result<Caller, ActionCallError> {
+        let named = caller.workspace().ok_or(ActionCallError::NotPermitted)?;
+        if let Some(expected) = self.workspace.as_deref()
+            && named != expected
+        {
+            return Err(ActionCallError::Refused {
+                reason: "caller is not admitted to this workspace".into(),
+            });
+        }
+        let now = tilo_clock::unix_now_ms() / 1_000;
+        let authority: &dyn WorkspaceAuthority = self.workspaces.copies();
+        let admitted = authority
+            .decide_in_workspace(named, |workspace| {
+                workspace.is_some_and(|ws| {
+                    tilo_workspace_service::workspaces::app_invocations::may_act_in(caller, ws, now)
+                })
+            })
+            .unwrap_or(false);
+        if !admitted {
+            return Err(ActionCallError::NotPermitted);
+        }
+        Ok(on_this_device(caller))
+    }
+}
+
+impl tilo_actions::remote::ContentPuts
+    for WorkspacePeerContent<dyn tilo_actions::remote::ContentPuts>
+{
+    fn begin(
+        &self,
+        caller: &Caller,
+        size: u64,
+    ) -> Result<Box<dyn tilo_actions::remote::ContentPut>, ActionCallError> {
+        let caller = self.peer(caller)?;
+        self.content.begin(&caller, size)
+    }
+
+    fn put_many(&self, caller: &Caller, files: &[Vec<u8>]) -> Result<Vec<String>, ActionCallError> {
+        let caller = self.peer(caller)?;
+        self.content.put_many(&caller, files)
+    }
+
+    fn have(&self, caller: &Caller, hashes: &[String]) -> Result<Vec<bool>, ActionCallError> {
+        let caller = self.peer(caller)?;
+        self.content.have(&caller, hashes)
+    }
+
+    fn finish(
+        &self,
+        caller: &Caller,
+        put: Box<dyn tilo_actions::remote::ContentPut>,
+    ) -> Result<String, ActionCallError> {
+        let caller = self.peer(caller)?;
+        self.content.finish(&caller, put)
+    }
+}
+
+impl tilo_actions::remote::ContentGets
+    for WorkspacePeerContent<dyn tilo_actions::remote::ContentGets>
+{
+    fn get(
+        &self,
+        caller: &Caller,
+        content: &str,
+        offset: u64,
+        length: u64,
+    ) -> Result<tilo_actions::remote::ContentPiece, ActionCallError> {
+        let caller = self.peer(caller)?;
+        self.content.get(&caller, content, offset, length)
     }
 }
 

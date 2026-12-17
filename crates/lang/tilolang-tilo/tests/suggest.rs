@@ -46,6 +46,7 @@ fn agent(who: &str) -> Caller {
         app: None,
         holds_connection: false,
         run: None,
+        acting: None,
     }
 }
 

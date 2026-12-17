@@ -360,15 +360,13 @@ pub(crate) fn admit_entered_member(
             automerge::ScalarValue::Bytes(identity.encode().map_err(|error| error.to_string())?),
         )
         .map_err(|error| error.to_string())?;
+    // A device's label names the device, never its person: leave the member unnamed until
+    // they or their identity give a display name.
     let known = name
         .map(str::to_owned)
         .or_else(|| known_person_name(held, cert.user_public_key));
     candidate
-        .put(
-            &names,
-            &id,
-            known.as_deref().unwrap_or(cert.device_label.as_str()),
-        )
+        .put(&names, &id, known.as_deref().unwrap_or(""))
         .map_err(|error| error.to_string())?;
     *document = candidate;
     Ok(AdmissionOutcome::Applied)

@@ -747,6 +747,7 @@ fn program(message: &Json) -> Result<(String, bool, tilolang_tilo::publish::Call
         app: None,
         holds_connection: false,
         run: None,
+        acting: None,
     };
     Ok((source.to_owned(), go_ahead, author))
 }

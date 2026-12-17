@@ -248,5 +248,6 @@ fn task_caller() -> tilolang_tilo::publish::Caller {
         app: None,
         holds_connection: false,
         run: None,
+        acting: None,
     }
 }
