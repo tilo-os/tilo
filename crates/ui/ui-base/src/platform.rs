@@ -178,7 +178,7 @@ impl PlatformConventions {
 }
 
 /// A semantic shortcut whose display and matching use platform conventions.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Shortcut {
     key: String,
     command: bool,

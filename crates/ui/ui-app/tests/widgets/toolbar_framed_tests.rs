@@ -91,6 +91,78 @@ fn held_activation_keys_do_not_repeat_admitted_toolbar_commands() {
     }
 }
 
+/// A toolbar nothing touches draws no frame. What it shows changing (the pointer over a command,
+/// a press, a command turned on, its More menu opening) asks for the frames that show it, and the
+/// bar is still again once they have.
+#[test]
+fn a_still_toolbar_draws_no_frame_until_what_it_shows_changes() {
+    let _settled = tilo_ui_base::motion::testing::settled();
+    let toolbar = || {
+        Toolbar::new(Orientation::Horizontal)
+            .push_toggle("Bold", false, || {})
+            .push_button("Share", || {})
+            .push_button("Export", || {})
+            .push_button("Print", || {})
+    };
+    let shows = |host: &mut Driver, what: &str| {
+        assert!(host.frame_owed(), "{what} asks for the frame that shows it");
+        let drawn = host.frames();
+        host.idle();
+        assert!(host.frames() > drawn, "{what} is drawn");
+        assert!(
+            !host.frame_owed(),
+            "{what} shown, the toolbar owes no frame"
+        );
+    };
+    let mut host = Driver::new(tilo_ui_app::State::new(), Box::new(toolbar()), (900, 120));
+    host.set_coalesce_input_frames(true);
+    host.idle();
+    assert!(
+        !host.frame_owed(),
+        "a toolbar nothing touches owes no frame"
+    );
+
+    let share = host
+        .widget_mut::<Toolbar>()
+        .and_then(|bar| bar.item_rect(1))
+        .expect("Share is shown")
+        .center();
+    host.hover_at(share.x, share.y);
+    shows(&mut host, "the pointer over Share");
+    host.send(&tilo_ui_base::synthetic_input::mouse_input(
+        ElementState::Pressed,
+        MouseButton::Left,
+    ));
+    shows(&mut host, "a press on Share");
+    host.send(&tilo_ui_base::synthetic_input::mouse_input(
+        ElementState::Released,
+        MouseButton::Left,
+    ));
+    shows(&mut host, "the press let go");
+    host.widget_mut::<Toolbar>()
+        .expect("the toolbar")
+        .set_active(0, true);
+    shows(&mut host, "Bold turned on");
+
+    let mut narrow = Driver::new(tilo_ui_app::State::new(), Box::new(toolbar()), (100, 120));
+    narrow.idle();
+    assert!(
+        !narrow.frame_owed(),
+        "a folded toolbar nothing touches owes no frame"
+    );
+    narrow
+        .widget_mut::<Toolbar>()
+        .expect("the toolbar")
+        .open_overflow();
+    assert!(
+        narrow
+            .widget_mut::<Toolbar>()
+            .is_some_and(|bar| bar.is_overflow_open()),
+        "the More menu is open"
+    );
+    shows(&mut narrow, "the More menu opening");
+}
+
 /// A toolbar holding a control of its own (a clock) under a page keeps the height of its row,
 /// and the control stands at its own width among the commands rather than across the toolbar.
 #[test]

@@ -1957,6 +1957,10 @@ impl Widget for Toolbar {
     }
     fn mark_drawn(&mut self) {
         self.shown.present();
+        self.menu.mark_drawn();
+        if let Some((_, menu)) = self.item_menu.as_mut() {
+            menu.mark_drawn();
+        }
         tilo_ui_base::widget::defaults::mark_drawn(self.children_mut());
     }
     fn draw_overlay(&mut self, ctx: &mut tilo_ui_base::draw::DrawCtx<'_>) {
@@ -2177,8 +2181,22 @@ impl Widget for Toolbar {
     fn layout_needs_measure(&self) -> bool {
         self.is_layout_dirty()
     }
+    /// The menus it opens stand outside its children: their frames are asked for here.
     fn needs_redraw(&self) -> bool {
-        true
+        self.shows_anew()
+            || self.menu.needs_redraw()
+            || self
+                .item_menu
+                .as_ref()
+                .is_some_and(|(_, menu)| menu.needs_redraw())
+            || tilo_ui_base::widget::defaults::needs_redraw(&|visit| self.for_each_child(visit))
+    }
+    fn needs_animation_frame(&self) -> bool {
+        self.menu.needs_animation_frame()
+            || (self.item_menu.as_ref()).is_some_and(|(_, menu)| menu.needs_animation_frame())
+            || tilo_ui_base::widget::defaults::needs_animation_frame(&|visit| {
+                self.for_each_child(visit)
+            })
     }
     fn is_focusable(&self) -> bool {
         self.items

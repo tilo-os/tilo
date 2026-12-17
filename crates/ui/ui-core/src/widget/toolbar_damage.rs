@@ -24,7 +24,8 @@ fn bits(rect: Rect) -> [u64; 4] {
 }
 
 impl Toolbar {
-    pub(super) fn note_shown(&self, transform: Affine, theme: &Theme) {
+    /// Each command, separator and the More button, by where it stands and what its face shows.
+    fn pieces(&self) -> Vec<Piece> {
         let face = |target: Target, hasher: &mut rustc_hash::FxHasher| {
             (
                 self.hovered == Some(target),
@@ -58,6 +59,8 @@ impl Toolbar {
                         command.is_enabled(),
                         command.dot,
                         &command.accessible_name,
+                        &command.shortcut,
+                        command.labelled,
                         self.item_menu.as_ref().is_some_and(|(i, _)| *i == index),
                     )
                         .hash(&mut hasher);
@@ -82,6 +85,19 @@ impl Toolbar {
                 paint: hasher.finish(),
             });
         }
+        pieces
+    }
+
+    /// Whether the bar paints other than the frame on screen: a hover, a press or the focus moved,
+    /// a command's face changed, or the commands stand elsewhere (folded into More, or out of it).
+    pub(super) fn shows_anew(&self) -> bool {
+        self.shown
+            .presented()
+            .is_none_or(|shown| shown.look.rect != self.rect || shown.pieces != self.pieces())
+    }
+
+    pub(super) fn note_shown(&self, transform: Affine, theme: &Theme) {
+        let pieces = self.pieces();
         let colors = &theme.tokens.colors;
         self.shown.note(Showing {
             scroll: Vec2::ZERO,

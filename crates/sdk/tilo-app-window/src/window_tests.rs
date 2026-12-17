@@ -3769,6 +3769,61 @@ fn listed_rows(items: &[(&str, &str)]) -> Vec<ToUi> {
     }]
 }
 
+/// A list waiting on the rows it asked its app for draws no frame while they have not come; their
+/// arrival asks for the frame that shows them, and the list is still again once it has.
+#[test]
+fn a_list_waiting_on_its_rows_draws_no_frame_until_they_come() {
+    let _settled = tilo_ui_base::motion::testing::settled();
+    let (mut app, mut window) = window();
+    let mut list = list_node("list");
+    list.props.insert("fill".to_owned(), Value::Float(1.0));
+    let mut page = UiNode::empty("stack", "page");
+    page.children = vec![list];
+    send(
+        &mut app,
+        &[ToUi::Open {
+            level: Level::Root,
+            target: doc(),
+            tree: page,
+            front: None,
+            capture_protected: false,
+        }],
+    );
+    window.receive();
+    let mut harness = ui::headless::Driver::new(ui::State::new(), Box::new(window), (800, 600));
+    harness.idle();
+    drawn_window(&mut harness).flush();
+    assert!(
+        sent(&mut app)
+            .iter()
+            .any(|message| matches!(message, ToApp::Rows { .. })),
+        "the list asks its app for the rows it shows"
+    );
+    harness.idle();
+    assert!(
+        !harness.frame_owed(),
+        "a list waiting on rows that have not come owes no frame"
+    );
+
+    send(&mut app, &listed_rows(&[("a", "Alpha"), ("b", "Beta")]));
+    drawn_window(&mut harness).receive();
+    assert!(
+        harness.frame_owed(),
+        "the rows arriving ask for the frame that shows them"
+    );
+    let drawn = harness.frames();
+    harness.idle();
+    assert!(harness.frames() > drawn, "the rows are drawn");
+    // What the frame that showed them owes the app goes, as a window's host sends it.
+    drawn_window(&mut harness).flush();
+    harness.idle();
+    assert!(!harness.frame_owed(), "once shown, the list owes no frame");
+    assert!(
+        bounds_named(&harness, "Alpha").height() > 0.0,
+        "the row that came is shown"
+    );
+}
+
 /// A call inside a list's row is a boundary of its own: the app names it, and the window measures
 /// the slot the list gave the row.
 #[test]
