@@ -277,6 +277,12 @@ d-t6uhjun5 = Arbeitsbereich
     .w-no-response-arrived-yet = Noch keine Antwort eingetroffen
     .w-the-model-may-be-unreachable-or = Das Modell ist möglicherweise nicht erreichbar oder ausgelastet. Du kannst es erneut versuchen oder das Modell wechseln.
     .w-dismiss = Schließen
+    .w-undo = Rückgängig
+    .w-open-item = Element öffnen
+    .w-workspace-updated = Arbeitsbereich aktualisiert
+    .w-workspace-changes = { $edited_count } Änderungen im Arbeitsbereich
+    .w-1-workspace-change = 1 Änderung im Arbeitsbereich
+    .w-turn-output = Ausgabe des Durchlaufs
 
 d-yepoa7rt = Modell-Untertitel
     .w-vision = Bildverständnis
@@ -298,14 +304,6 @@ d-zdupooaz = Einrichten
     .w-set-up-the-assistant = Assistenten einrichten
     .w-your-assistant-isn-t-set-up = Dein Assistent ist nicht eingerichtet
     .w-try-again = Erneut versuchen
-
-d-sjvcshki = Durchlauf-Protokoll
-    .w-turn-output = Ausgabe des Durchlaufs
-    .w-1-workspace-change = 1 Änderung im Arbeitsbereich
-    .w-workspace-changes = { $edited_count } Änderungen im Arbeitsbereich
-    .w-workspace-updated = Arbeitsbereich aktualisiert
-    .w-open-item = Element öffnen
-    .w-undo = Rückgängig
 
 d-ulgil2l5 = Status-Abzeichen
 

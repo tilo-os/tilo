@@ -1005,6 +1005,10 @@ fn assert_failed_step(ada: &Replica, open: &mut ViewInstance) {
     open.poll_patches()
         .expect("the failure reaches the conversation");
     assert_shows(open, "Try again");
+    assert!(
+        !shown(open).iter().any(|text| text == "Retry"),
+        "a failed step already has a retry action in the reply"
+    );
     let messages = rows(open);
     let reply = messages.last().expect("the answer with the failed step");
     let words = crate::fixtures::text_words(reply);

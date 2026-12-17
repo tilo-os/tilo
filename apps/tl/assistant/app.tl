@@ -2409,7 +2409,7 @@ view answer(
     }
     chat.attachments(m)
     if m.turn != "" and not same_next {
-        turn_trace(m, held, thread)
+        turn_trace(m, held, thread, place)
         let non_field = linked(m).filter(l -> l.how != .field)
         if not non_field.is_empty() {
             std.linked(m, compact: true)
@@ -2470,7 +2470,12 @@ view answer(
 /// Calm, de-slopped trace of one assistant turn: nothing for plain-text replies with zero tool
 /// calls; live progress and inline approvals while active; one compact collapsible activity row
 /// with human summaries, Undo, and Retry/Continue once finished.
-view turn_trace(m: chat.Message, held: Option<chat.Direct>, thread: Option<chat.Thread>) {
+view turn_trace(
+    m: chat.Message,
+    held: Option<chat.Direct>,
+    thread: Option<chat.Thread>,
+    place: State<Text>,
+) {
     if let t = invoked(m.turn) {
         let total = t.calls.count()
         let active = t.state == "running" or t.state == "waiting"
@@ -2581,6 +2586,17 @@ view turn_trace(m: chat.Message, held: Option<chat.Direct>, thread: Option<chat.
                                     )
                                 }
                             }
+                            if t.state == "failed"
+                                and not t.calls.any(c -> invoked(c)?.state == .some("failed")) {
+                                ui.Button(
+                                    "Switch model",
+                                    icon: .sparkles,
+                                    role: .plain,
+                                    size: .small,
+                                ) {
+                                    on press: set(place, "/models")
+                                }
+                            }
                         }
                     }
                 }
@@ -2655,7 +2671,7 @@ view working_hint(
 ) {
     state wait_secs: Int = 0
     if let t = turn {
-        if t.state == "waiting" {
+        if t.state == "waiting" and t.calls.is_empty() {
             row(gap: .tight, align: .center, padding: .related) {
                 ui.Icon(.hand, size: .small, tone: .warning)
                 ui.Text("Waiting for your answer", role: .caption, secondary: true)
@@ -2694,26 +2710,32 @@ view working_hint(
             }
         }
     } else if let ft = failed_turn {
-        let reason = if ft.failure != "" {
-            chat.human_failure(ft.failure)
-        } else if ft.state == "cancelled" {
-            std.say("This reply was stopped before finishing.")
-        } else {
-            std.say("The assistant couldn't finish this reply.")
-        }
-        stack(gap: .tight, padding: .related) {
-            ui.EmptyState(reason, icon: .triangle_alert, error: true, inline: true)
-            row(gap: .tight, align: .center, wrap: true) {
-                ui.Button("Retry", icon: .refresh, role: .primary, size: .small) {
-                    on press: host
-                        .retry(ft.record)
-                        .then(set(pending_timed_out, ""))
-                        .then(set(pending_scope, scope))
-                }
-                ui.Button("Switch model", icon: .sparkles, role: .plain, size: .small) {
-                    on press: set(pending_scope, "")
-                        .then(set(pending_timed_out, ""))
-                        .then(set(place, "/models"))
+        // The reply already owns retry, the failure reason and its recovery actions.
+        let shown_in_reply = if let message = last {
+            message.turn != "" and invoked(message.turn)?.record == .some(ft.record)
+        } else { false }
+        if not shown_in_reply {
+            let reason = if ft.failure != "" {
+                chat.human_failure(ft.failure)
+            } else if ft.state == "cancelled" {
+                std.say("This reply was stopped before finishing.")
+            } else {
+                std.say("The assistant couldn't finish this reply.")
+            }
+            stack(gap: .tight, padding: .related) {
+                ui.EmptyState(reason, icon: .triangle_alert, error: true, inline: true)
+                row(gap: .tight, align: .center, wrap: true) {
+                    ui.Button("Retry", icon: .refresh, role: .primary, size: .small) {
+                        on press: host
+                            .retry(ft.record)
+                            .then(set(pending_timed_out, ""))
+                            .then(set(pending_scope, scope))
+                    }
+                    ui.Button("Switch model", icon: .sparkles, role: .plain, size: .small) {
+                        on press: set(pending_scope, "")
+                            .then(set(pending_timed_out, ""))
+                            .then(set(place, "/models"))
+                    }
                 }
             }
         }
