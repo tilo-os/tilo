@@ -254,15 +254,6 @@ sleep 2
 # The session that sign-in started is on screen, fully painted.
 at 'the painted desktop after sign-in'
 "$vm" check-frame 05-after-login "$out/greeter"
-# What a person who signs in again waits: the ask their sign-in stack makes, with
-# the account's person already here and their services running. The device's
-# journal times each answer (`a sign-in was answered`), so this one stands beside
-# the sign-in above as the second.
-at 'the sign-in a person makes again'
-repeat=$(TILO_SSH_BOUND=180 "$vm" ssh "printf '%s\n' '$TILO_PASS' | sudo -S -p '' /usr/bin/tilo do seats#signed-in 'uid=1000' --json") \
-  || die "the sign-in a person makes again was refused"
-grep -q '"token"' <<<"$repeat" \
-  || die "a sign-in again answered no token for the person's shell: $repeat"
 # Password fields refuse Copy and Cut. Typed and copied with the real
 # keyboard, ordinary chrome text reaches the session clipboard while the
 # backup passphrase leaves it holding what it held.
@@ -307,6 +298,16 @@ done
 "$vm" test native-atspi-smoke.sh oobe-finish-focused
 "$vm" keys ret
 "$vm" test native-atspi-smoke.sh oobe-finished
+
+# Before first use the account can only found an identity. A repeat sign-in
+# must now find the person without being told who they are. The shell link
+# travels as a file descriptor alongside the reply, never as a JSON token.
+at 'the sign-in a person makes again'
+repeat=$(TILO_SSH_BOUND=180 "$vm" ssh "printf '%s\n' '$TILO_PASS' | sudo -S -p '' /usr/bin/tilo do seats#signed-in \"uid=\$(id -u)\" --json") \
+  || die "the sign-in a person makes again was refused"
+jq -e '.status == "ok" and .result.shell == true and .result.founding != true
+       and (.result.person | strings | test("^[0-9a-f]{64}$"))' <<<"$repeat" >/dev/null \
+  || die "repeat sign-in did not grant the registered person a shell"
 
 # The device admin drives the session over SSH through the action model.
 # The focused run uses the same login and checks as the full desktop run.
