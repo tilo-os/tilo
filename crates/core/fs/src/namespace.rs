@@ -47,6 +47,8 @@ mod index_walk_tests;
 mod journey_tests;
 mod kernel_changes;
 mod leases;
+#[cfg(test)]
+mod placing_tests;
 mod posix;
 mod trash;
 mod verbs;
@@ -1990,12 +1992,16 @@ impl Namespace {
         )
     }
 
-    /// A record id for a node made now: in the newest chunk while it has room, else in the
-    /// next ([`fs_protocol::tree::chunk_for_new`]).
+    /// A record id for a node made now: in the newest chunk every member reads while it has
+    /// room, else in the next ([`fs_protocol::tree::chunk_for_new_beside`]).
     fn document_id_for_new(&self) -> FileDocumentId {
         let newest = self.doc.newest_chunk();
         let nodes = newest.map_or(0, |chunk| self.doc.nodes_in(chunk));
-        FileDocumentId::in_chunk(fs_protocol::tree::chunk_for_new(newest, nodes))
+        FileDocumentId::in_chunk(fs_protocol::tree::chunk_for_new_beside(
+            newest,
+            nodes,
+            self.doc.last_chunk(),
+        ))
     }
 
     /// [`Self::create_node`] as the record `document_id`; `opened` makes a file opened as it is

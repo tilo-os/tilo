@@ -188,12 +188,13 @@ pub fn tree_readers(text: &str) -> Option<Readers> {
     })
 }
 
-/// Whether the member of root key `person` reads `readers` ([`tree_readers`]).
+/// Whether the member of root key `person` reads `readers` ([`tree_readers`]). A tree's sets
+/// name no role, so any role a member holds reads one as every other does.
 #[must_use]
 pub fn tree_readers_include(readers: &Readers, person: &[u8; 32]) -> bool {
     readers
         .named()
-        .is_none_or(|named| named.includes(person, None))
+        .is_none_or(|named| named.includes(person, Some(tilo_action_policy::Role::Viewer)))
 }
 
 #[cfg(test)]

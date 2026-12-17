@@ -314,3 +314,38 @@ tilo_test_env::scenario! {
         );
     }
 }
+
+tilo_test_env::scenario! {
+    fn a_file_whose_readers_the_policy_changed_is_due_to_move;
+
+    phase the_owners_device_is_told_where_the_file_goes_and_no_one_elses;
+    {
+        let (mut peer, owner, (_, kept), reader, now) = kept_from_one_file();
+        let due = |peer: &StatePeer, person: &DeviceCert, now| {
+            peer.tree_readers_due(FILES, &person.user_public_key, now)
+        };
+        assert_eq!(
+            due(&peer, &owner.1, now),
+            vec![(SECRET.to_owned(), Some(all_but(&kept)))],
+            "the file kept from the member is due to move away from them"
+        );
+        assert!(due(&peer, &kept, now).is_empty(), "a member who may not grant moves nothing");
+        assert!(due(&peer, &reader, now).is_empty());
+        let message = move_secret(&peer, &owner, &all_but(&kept), now);
+        take(&mut peer, message, now).expect("the owner moves the file");
+        assert!(due(&peer, &owner.1, now).is_empty(), "a moved file is where it is due");
+        let later = now.checked_add(Duration::from_secs(1)).unwrap();
+        peer.governance_mut()
+            .remove_member_grants(
+                &[tilo_action_policy::GrantId("kept-from-secret".to_owned())],
+                &owner.0,
+                later,
+            )
+            .unwrap();
+        assert_eq!(
+            due(&peer, &owner.1, later),
+            vec![(SECRET.to_owned(), None)],
+            "a file every member reads again is due back where every member reads"
+        );
+    }
+}

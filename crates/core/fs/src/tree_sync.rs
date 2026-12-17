@@ -230,6 +230,9 @@ pub enum Wake {
     /// content no device had is asked for again, the folder's state is said again, and no record
     /// is read for it.
     Holders,
+    /// The workspace's policy changed who reads these files, each named by its node: each moves
+    /// to a chunk of the reader set named beside it (`None`: every member).
+    Readers(Vec<(String, Option<String>)>),
 }
 
 /// Where the replica stands, as `tilo status` says it.
@@ -920,13 +923,8 @@ fn may_go_out(chunk: TreeChunk, unheld: &BTreeSet<TreeChunk>) -> bool {
 /// Read each document `due`: what the peer holds of it past the heads this namespace merged.
 fn read_due(documents: &dyn Records, workspace: &str, due: Vec<DueRead>) -> Vec<DueReading> {
     due.into_iter()
-        .map(|(chunk, merged)| {
-            let reading = documents.read(
-                workspace,
-                FILES_APP,
-                &document_for(chunk),
-                merged.as_deref(),
-            );
+        .map(|(chunk, record, merged)| {
+            let reading = documents.read(workspace, FILES_APP, &record, merged.as_deref());
             (chunk, reading)
         })
         .collect()
@@ -946,9 +944,9 @@ fn same_heads(since: &[[u8; 32]], heads: &[[u8; 32]]) -> bool {
 /// A document of the tree read: its chunk, and the read.
 type DueReading = (TreeChunk, Result<Reading, String>);
 
-/// A document of the tree due a read: its chunk and the heads it is asked past, which the peer
-/// and this namespace both hold.
-type DueRead = (TreeChunk, Option<Vec<[u8; 32]>>);
+/// A document of the tree due a read: its chunk, the record it travels as, and the heads it is
+/// asked past, which the peer and this namespace both hold.
+type DueRead = (TreeChunk, String, Option<Vec<[u8; 32]>>);
 
 /// What this device knows of one record of the tree at the workspace.
 #[derive(Default)]
@@ -1254,9 +1252,10 @@ impl Sync {
         if self.refresh.swap(false, Ordering::Relaxed) {
             *session_moved = true;
             *holders_alone = false;
+            let person = self.peer.acting_as();
             let listed = self
                 .namespace_now()
-                .map(|namespace| namespace.listed_chunks());
+                .map(|namespace| namespace.readable_chunks(person.as_ref()));
             for chunk in listed.unwrap_or_default() {
                 self.unread.insert(chunk);
             }
@@ -1535,6 +1534,14 @@ impl Sync {
             // again, with all made since, once the record's wait is over. What the host holds
             // is what was last merged from it.
             Wake::Refused { chunk, reason } => self.refused(chunk, &reason),
+            Wake::Readers(files) => {
+                let mut namespace = self.namespace.lock_recover();
+                for (node, readers) in files {
+                    if let Err(error) = namespace.place_readers(&node, readers.as_deref()) {
+                        tracing::warn!(%error, workspace = %self.workspace, "a file whose readers changed did not move to a chunk of its readers");
+                    }
+                }
+            }
             // The host's answer to this session's open of a record of the tree: whether the
             // workspace holds any of it decides whether this device founds it, and one it holds
             // that has not read here is read again now: the checkpoint that completes a record
@@ -1679,7 +1686,10 @@ impl Sync {
         if due.is_empty() {
             return;
         }
-        let asked: BTreeMap<TreeChunk, Option<Vec<[u8; 32]>>> = due.iter().cloned().collect();
+        let asked: BTreeMap<TreeChunk, Option<Vec<[u8; 32]>>> = due
+            .iter()
+            .map(|(chunk, _, since)| (*chunk, since.clone()))
+            .collect();
         // The reads happen away from the runtime's workers: opening a sealed history takes as long
         // as it is, and a worker inside it leaves the tasks it would take up next (the session's) waiting.
         let read =
@@ -1820,7 +1830,15 @@ impl Sync {
     /// another device wrote. Asked past what it merged, it hands back this device's own writes,
     /// to be merged again for nothing.
     fn due_reads(&mut self) -> Vec<DueRead> {
-        std::mem::take(&mut self.unread)
+        let unread = std::mem::take(&mut self.unread);
+        let records: BTreeMap<TreeChunk, String> = {
+            let namespace = self.namespace.lock_recover();
+            unread
+                .iter()
+                .map(|chunk| (*chunk, namespace.record_of(*chunk)))
+                .collect()
+        };
+        unread
             .into_iter()
             .map(|chunk| {
                 let held = self.documents.get(&chunk);
@@ -1832,7 +1850,8 @@ impl Sync {
                     sent.sort_unstable();
                     Some(sent)
                 });
-                (chunk, since)
+                let record = records.get(&chunk).cloned().unwrap_or_default();
+                (chunk, record, since)
             })
             .collect()
     }
@@ -1884,6 +1903,7 @@ impl Sync {
     /// The records' heads and the chunks the tree lists, read under one hold of the namespace:
     /// what a pass reads to find what changed here. `None` when the mount holds the namespace.
     fn heads_and_listed(&self) -> Option<HeadsAndListed> {
+        let person = self.peer.acting_as();
         let mut namespace = self.namespace_now()?;
         let _holding = tracing::trace_span!(
             target: HOLD_TARGET,
@@ -1894,7 +1914,7 @@ impl Sync {
         .entered();
         Some((
             namespace.publishable_heads(),
-            namespace.listed_chunks(),
+            namespace.readable_chunks(person.as_ref()),
             namespace.document_revision(0),
         ))
     }

@@ -19,6 +19,42 @@ use super::Route;
 use super::StatePeer;
 
 impl StatePeer {
+    /// The record chunk `chunk` of `app`'s files tree travels as, as the tree's own record this
+    /// peer keeps lists who reads it.
+    #[must_use]
+    pub fn tree_chunk_record(&self, app: &str, chunk: u32) -> String {
+        let readers = self
+            .core
+            .documents
+            .get(&Route {
+                app: app.into(),
+                record: tree_placement::tree_chunk_record(0),
+            })
+            .map_or(ChunkReaders::Unlisted, |index| {
+                tree_placement::chunk_readers(&*index.doc, chunk)
+            });
+        tree_placement::chunk_record(chunk, readers.set())
+    }
+
+    /// The reader set a write of `record`, a chunk of `app`'s files tree sealed to one, is
+    /// sealed for, as the tree's own record this peer keeps lists it; `None` for any other
+    /// record.
+    #[must_use]
+    pub fn tree_chunk_readers(&self, app: &str, record: &str) -> Option<String> {
+        let (chunk, Some(_)) = tree_placement::chunk_of_record(record)? else {
+            return None;
+        };
+        (self.tree_chunk_record(app, chunk) == record).then(|| {
+            let index = self.core.documents.get(&Route {
+                app: app.into(),
+                record: tree_placement::tree_chunk_record(0),
+            })?;
+            tree_placement::chunk_readers(&*index.doc, chunk)
+                .set()
+                .map(str::to_owned)
+        })?
+    }
+
     /// Why the cleartext changes of `record` (read by `changes` only for a record of the tree), a record of the workspace's files tree read over
     /// `held`, are refused by where the tree places its nodes; `None` when they are not, or when
     /// `record` is no part of the tree.
@@ -72,6 +108,92 @@ impl StatePeer {
             return refused();
         }
         None
+    }
+
+    /// The files of `app`'s tree whose readers the workspace's policy changed since they were
+    /// placed, each with the reader set it is to move to (`None`: every member), when the person
+    /// of root key `person` may change who reads them; none otherwise. A file the policy keeps
+    /// from some members by denying them goes to a set of everyone but them, so a member who
+    /// joins later reads it; one only some members are let into goes to a set of those people.
+    #[must_use]
+    pub fn tree_readers_due(
+        &self,
+        app: &str,
+        person: &[u8; 32],
+        now: SystemTime,
+    ) -> Vec<(String, Option<String>)> {
+        use tilo_action_policy::{Answer, roles};
+        let governance = self.governance();
+        let (Ok(policy), Ok(members)) =
+            (governance.member_policy(), governance.current_members(now))
+        else {
+            return Vec::new();
+        };
+        let workspace = &self.core.workspace;
+        let cx = tilo_action_policy::Context::at_time(now);
+        let grants = policy
+            .party(&hex::encode(person))
+            .decide(
+                &roles::governance_action(workspace, roles::governance::GRANT),
+                roles::GOVERNANCE_KIND,
+                &cx,
+            )
+            .answer
+            == Answer::Allow;
+        if !grants {
+            return Vec::new();
+        }
+        let index = self.core.documents.get(&Route {
+            app: app.into(),
+            record: tree_placement::tree_chunk_record(0),
+        });
+        let placed = index
+            .map(|index| tree_placement::placements(&*index.doc))
+            .unwrap_or_default();
+        let shared = policy.grants.iter().filter_map(|grant| {
+            let node = grant.node.segments().last()?.id()?;
+            (collab_types::node_scope(workspace, node) == grant.node).then(|| node.to_owned())
+        });
+        let nodes: std::collections::BTreeSet<String> =
+            shared.chain(placed.keys().cloned()).collect();
+        nodes
+            .into_iter()
+            .filter_map(|node| {
+                let scope = collab_types::node_scope(workspace, &node);
+                let (readers, kept): (Vec<[u8; 32]>, Vec<[u8; 32]>) =
+                    members.iter().partition(|member| {
+                        policy
+                            .party(&hex::encode(member))
+                            .decide(&scope, ActionKind::Read, &cx)
+                            .answer
+                            == Answer::Allow
+                    });
+                let denied = |member: &[u8; 32]| {
+                    policy.grants.iter().any(|grant| {
+                        grant.answer == Answer::Deny
+                            && grant.node == scope
+                            && grant.kinds.contains(ActionKind::Read)
+                            && grant.grantee
+                                == tilo_action_policy::Grantee::person(hex::encode(member))
+                    })
+                };
+                let wanted = if kept.is_empty() {
+                    None
+                } else if kept.iter().all(denied) {
+                    Some(collab_types::Readers::EveryoneBut(kept.into_iter().collect()).text())
+                } else {
+                    Some(collab_types::Readers::people(readers)?.text())
+                };
+                let current = placed.get(&node).and_then(|chunk| {
+                    index.and_then(|index| {
+                        tree_placement::chunk_readers(&*index.doc, *chunk)
+                            .set()
+                            .map(str::to_owned)
+                    })
+                });
+                (wanted != current).then_some((node, wanted))
+            })
+            .collect()
     }
 
     /// Whether the members who read `readers` are the members the workspace's policy lets read

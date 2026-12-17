@@ -374,6 +374,53 @@ impl Namespace {
         fs_protocol::tree::listed_chunks(&**self.doc.index())
     }
 
+    /// [`Self::listed_chunks`] that the person of root key `person` reads: a chunk sealed to a
+    /// set they are not in is never opened here, and one sealed to any set is not opened before
+    /// the workspace says whose device this is.
+    #[must_use]
+    pub fn readable_chunks(&self, person: Option<&[u8; 32]>) -> Vec<TreeChunk> {
+        use collab_types::tree_placement::{self, ChunkReaders};
+        let index = &**self.doc.index();
+        fs_protocol::tree::listed_chunks(index)
+            .into_iter()
+            .filter(|chunk| match tree_placement::chunk_readers(index, *chunk) {
+                ChunkReaders::Every | ChunkReaders::Unlisted => true,
+                ChunkReaders::Set(text) => person.is_some_and(|person| {
+                    tree_placement::tree_readers(&text).is_some_and(|readers| {
+                        tree_placement::tree_readers_include(&readers, person)
+                    })
+                }),
+                ChunkReaders::Unreadable => false,
+            })
+            .collect()
+    }
+
+    /// The record chunk `chunk` travels as: its own for a chunk every member reads, else the
+    /// record of the reader set the tree's own record lists it for.
+    #[must_use]
+    pub fn record_of(&self, chunk: TreeChunk) -> String {
+        self.doc.record_of(chunk)
+    }
+
+    /// Move the node `id` to a chunk sealed to `readers` (`None`: every member), keeping its id,
+    /// name and content: what changing who reads a file after it is made does. Answers the
+    /// chunk it lives in now; `None` for a node the tree does not hold.
+    ///
+    /// # Errors
+    /// A record of the tree refused the change.
+    pub fn place_readers(
+        &mut self,
+        id: &str,
+        readers: Option<&str>,
+    ) -> Result<Option<TreeChunk>, String> {
+        let placed = self
+            .doc
+            .place(id, readers)
+            .map_err(|error| error.to_string())?;
+        self.doc.index().announce();
+        Ok(placed)
+    }
+
     /// Each record's heads: the tree's own (0) and every chunk's.
     pub fn document_heads(&mut self) -> BTreeMap<TreeChunk, Vec<automerge::ChangeHash>> {
         self.doc.heads()

@@ -255,10 +255,19 @@ impl DeviceWrites for HeldDocuments {
             && !self
                 .replica
                 .read(|peer| peer.holds_document(writing.app, writing.record));
-        let readers = self.keys.as_ref().and_then(|keys| {
-            collab_types::WorkspaceId::parse(workspace)
-                .and_then(|id| keys.named_readers(id, writing.record))
-        });
+        // A chunk of the files tree sealed to readers names them only by their set's digest:
+        // who they are is what the tree's own record lists it for.
+        let readers = self
+            .keys
+            .as_ref()
+            .and_then(|keys| {
+                collab_types::WorkspaceId::parse(workspace)
+                    .and_then(|id| keys.named_readers(id, writing.record))
+            })
+            .or_else(|| {
+                self.replica
+                    .read(|peer| peer.tree_chunk_readers(writing.app, writing.record))
+            });
         let keys = self.keys.clone();
         let workspace = workspace.to_owned();
         let seals_for = readers

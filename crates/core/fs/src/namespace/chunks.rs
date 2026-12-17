@@ -405,8 +405,11 @@ impl Chunks {
                 self.located.remove(&id);
             }
         }
+        let placed = collab_types::tree_placement::placements(&*self.index);
         for id in doc.keys(&nodes) {
-            self.located.insert(id, chunk);
+            if placed.get(&id).is_none_or(|placed| *placed == chunk) {
+                self.located.insert(id, chunk);
+            }
         }
         self.held.insert(
             chunk,
@@ -505,7 +508,8 @@ impl Chunks {
         let held = self
             .held
             .get(&chunk)
-            .is_some_and(|held| map_object(&held.doc, &held.nodes, id).is_some());
+            .is_some_and(|held| map_object(&held.doc, &held.nodes, id).is_some())
+            && self.lives_in(id, chunk);
         if held {
             self.located.insert(id.to_owned(), chunk);
         } else if self.located.get(id) == Some(&chunk) {
@@ -517,9 +521,12 @@ impl Chunks {
     pub(super) fn locate_all(&mut self) {
         self.forget_node_count();
         self.located.clear();
+        let placed = collab_types::tree_placement::placements(&*self.index);
         for (&chunk, held) in &self.held {
             for id in held.doc.keys(&held.nodes) {
-                self.located.insert(id, chunk);
+                if placed.get(&id).is_none_or(|placed| *placed == chunk) {
+                    self.located.insert(id, chunk);
+                }
             }
         }
         for id in self.opened.nodes.keys() {
@@ -844,11 +851,7 @@ impl Chunks {
                 tilo_actions::ActionError::Refused(format!("the tree holds no node {node}"))
             })?,
         };
-        let document = if chunk == 0 {
-            fs_protocol::tree::document_id()
-        } else {
-            fs_protocol::tree::chunk_document_id(chunk)
-        };
+        let document = self.record_of(chunk);
         // A chunk's map of nodes is where the chunk says it is, not looked up for every action.
         let (doc, nodes) = if chunk == 0 {
             (&mut self.index, None)
@@ -916,9 +919,167 @@ impl Chunks {
         count
     }
 
-    /// The chunk a new node goes in: the newest one this tree holds.
+    /// The chunk a new node goes in: the newest one this tree holds that every member reads.
     pub(super) fn newest_chunk(&self) -> Option<TreeChunk> {
-        self.held.keys().next_back().copied()
+        self.held
+            .keys()
+            .rev()
+            .find(|chunk| !self.sealed(**chunk))
+            .copied()
+    }
+
+    /// The newest chunk this tree holds or lists, whoever reads it: a chunk made next is
+    /// numbered after it.
+    pub(super) fn last_chunk(&self) -> Option<TreeChunk> {
+        let listed = fs_protocol::tree::listed_chunks(&*self.index)
+            .last()
+            .copied();
+        self.held.keys().next_back().copied().max(listed)
+    }
+
+    /// Whether the tree's own record lists chunk `chunk` as sealed to a reader set.
+    fn sealed(&self, chunk: TreeChunk) -> bool {
+        !matches!(
+            collab_types::tree_placement::chunk_readers(&*self.index, chunk),
+            collab_types::tree_placement::ChunkReaders::Every
+                | collab_types::tree_placement::ChunkReaders::Unlisted
+        )
+    }
+
+    /// Whether node `id` lives in chunk `chunk`, as the tree's own record places it: where its
+    /// placement says, or anywhere a node with none is held.
+    fn lives_in(&self, id: &str, chunk: TreeChunk) -> bool {
+        collab_types::tree_placement::placed_chunk(&*self.index, id)
+            .is_none_or(|placed| placed == chunk)
+    }
+
+    /// The record chunk `chunk` travels as, as the tree's own record lists who reads it.
+    pub(super) fn record_of(&self, chunk: TreeChunk) -> String {
+        fs_protocol::tree::chunk_record(&*self.index, chunk)
+    }
+
+    /// Move node `id` to a chunk `readers` read (`None`: every member), keeping its id and
+    /// everything it holds: the tree's own record lists the chunk for them and places the node
+    /// there, and the chunk it leaves deletes its entry, so its readers there are sent none of
+    /// what it is from now on. Answers the chunk it lives in now, `None` when the tree holds no
+    /// such node; a node already in a chunk of `readers` stays.
+    ///
+    /// # Errors
+    /// A document refused the change.
+    pub(super) fn place(
+        &mut self,
+        id: &str,
+        readers: Option<&str>,
+    ) -> Result<Option<TreeChunk>, tilo_actions::ActionError> {
+        use collab_types::tree_placement::ChunkReaders;
+        let refused = |error: AutomergeError| tilo_actions::ActionError::Refused(error.to_string());
+        if self.is_opened(id) {
+            self.write_opened(id)?;
+        }
+        self.write_closed();
+        let Some(from) = self.located.get(id).copied() else {
+            return Ok(None);
+        };
+        let wanted = readers.map_or(ChunkReaders::Every, |readers| {
+            ChunkReaders::Set(readers.to_owned())
+        });
+        let readers_of =
+            |chunk| match collab_types::tree_placement::chunk_readers(&*self.index, chunk) {
+                ChunkReaders::Unlisted => ChunkReaders::Every,
+                readers => readers,
+            };
+        if readers_of(from) == wanted {
+            return Ok(Some(from));
+        }
+        // A chunk of these readers with room, else a new one after every chunk there is.
+        let to = self
+            .held
+            .keys()
+            .rev()
+            .copied()
+            .find(|chunk| {
+                readers_of(*chunk) == wanted
+                    && self.nodes_held_in(*chunk) < fs_protocol::tree::CHUNK_NODES
+            })
+            .unwrap_or_else(|| {
+                self.last_chunk()
+                    .map_or(fs_protocol::FIRST_TREE_CHUNK, |last| last.saturating_add(1))
+            });
+        let Some(left) = self.held.get(&from) else {
+            return Ok(None);
+        };
+        let node = map_object(&left.doc, &left.nodes, id)
+            .ok_or_else(|| tilo_actions::ActionError::Refused(format!("no node {id}")))?;
+        let fields = left.doc.hydrate(&node, None).map_err(refused)?;
+        let moved = tilo_actions::Did::Verb(tilo_actions::VerbCall::new(
+            tilo_actions::ActionKey::new(
+                fs_protocol::tree::FILES_APP,
+                fs_protocol::tree::TREE_KIND,
+                fs_protocol::file_action::verbs::MOVE,
+            ),
+            [],
+        ));
+        // The chunk it goes to holds it first, then the tree's own record names it there, then
+        // the chunk it left lets it go: each goes out after what it names.
+        let record = self.record_of(to);
+        let target = self.chunk_or_made(to, false).map_err(refused)?;
+        let nodes = target.nodes.clone();
+        let made = target
+            .doc
+            .put_object(&nodes, id, ObjType::Map)
+            .map_err(refused)?;
+        target
+            .doc
+            .update_object(&made, &fields)
+            .map_err(|error| tilo_actions::ActionError::Refused(error.to_string()))?;
+        target.doc.name_as(&record, moved.clone(), id, None);
+        target.doc.commit_named();
+        self.index.commit_named();
+        let listing = match &wanted {
+            ChunkReaders::Set(readers) => automerge::ScalarValue::Str(readers.as_str().into()),
+            _ => automerge::ScalarValue::Boolean(true),
+        };
+        let chunks = fs_protocol::tree::root_map(&mut *self.index, fs_protocol::tree::CHUNKS_KEY)
+            .map_err(refused)?;
+        if self
+            .index
+            .get(&chunks, to.to_string())
+            .map_err(refused)?
+            .is_none()
+        {
+            self.index
+                .put(&chunks, to.to_string(), listing)
+                .map_err(refused)?;
+        }
+        let placements = fs_protocol::tree::root_map(
+            &mut *self.index,
+            collab_types::tree_placement::FILES_TREE_PLACEMENTS,
+        )
+        .map_err(refused)?;
+        self.index
+            .put(&placements, id, u64::from(to))
+            .map_err(refused)?;
+        let list_chunk = tilo_actions::Did::Verb(tilo_actions::VerbCall::new(
+            tilo_actions::ActionKey::new(
+                fs_protocol::tree::FILES_APP,
+                fs_protocol::tree::TREE_KIND,
+                fs_protocol::file_action::verbs::LIST_CHUNK,
+            ),
+            [],
+        ));
+        self.index
+            .name_as(&fs_protocol::tree::document_id(), list_chunk, id, None);
+        self.index.commit_named();
+        let from_record = self.record_of(from);
+        if let Some(left) = self.held.get_mut(&from) {
+            let nodes = left.nodes.clone();
+            left.doc.delete(&nodes, id).map_err(refused)?;
+            left.doc.name_as(&from_record, moved, id, None);
+            left.doc.commit_named();
+        }
+        self.forget_node_count();
+        self.located.insert(id.to_owned(), to);
+        Ok(Some(to))
     }
 
     /// Forget the kept node count: nodes arrived from somewhere other than a create here.

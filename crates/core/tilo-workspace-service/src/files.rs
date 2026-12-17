@@ -194,7 +194,7 @@ impl Copy {
         if !caught_up {
             return None;
         }
-        let document = tilo_fs::tree_sync::document_for(chunk);
+        let document = record_for(self, chunk);
         if !self.documents.holds(&self.name, FILES_APP, &document) {
             return match self.documents.read(&self.name, FILES_APP, &document, None) {
                 Ok(DocumentRead::Absent) => Some(DocumentAnswer::Sent { frames: 0 }),
@@ -280,11 +280,8 @@ impl tilo_fs::tree_sync::TreePeer for Copy {
     }
 
     fn holds(&self, chunk: TreeChunk) -> bool {
-        self.documents.holds(
-            &self.name,
-            FILES_APP,
-            &tilo_fs::tree_sync::document_for(chunk),
-        )
+        self.documents
+            .holds(&self.name, FILES_APP, &record_for(self, chunk))
     }
 
     /// A write of this device's is in the copy, and read back, the moment it is made.
@@ -363,7 +360,7 @@ impl tilo_fs::tree_sync::TreeWriter for Writer {
             let written = write_as_device(&self.copy, chunk, changes).await;
             match &written {
                 Ok(()) => {
-                    count_until_served(&self.copy, &tilo_fs::tree_sync::document_for(chunk));
+                    count_until_served(&self.copy, &record_for(&self.copy, chunk));
                 }
                 // A write the copy does not take waits as one the workspace refused would, rather
                 // than going again at every look.
@@ -392,7 +389,7 @@ fn served(copy: &Copy, chunks: &[TreeChunk]) -> Option<tilo_fs::tree_sync::Serve
     }
     let documents: Vec<String> = chunks
         .iter()
-        .map(|chunk| tilo_fs::tree_sync::document_for(*chunk))
+        .map(|chunk| record_for(copy, *chunk))
         .collect();
     let named: Vec<(&str, &str)> = documents
         .iter()
@@ -407,6 +404,17 @@ fn served(copy: &Copy, chunks: &[TreeChunk]) -> Option<tilo_fs::tree_sync::Serve
     }))
 }
 
+/// The record chunk `chunk` of the tree travels as in `copy`: one sealed to readers as the
+/// tree's own record lists it, else its own.
+fn record_for(copy: &Copy, chunk: TreeChunk) -> String {
+    copy.workspaces
+        .read_now(&copy.name, |peer| peer.tree_chunk_record(FILES_APP, chunk))
+        .map_or_else(
+            || tilo_fs::tree_sync::document_for(chunk),
+            |(_, record)| record,
+        )
+}
+
 /// Write `changes` to record `chunk` of the tree in `copy` as this device, through the workspace's
 /// store: the write founds the record when the workspace holds none of it.
 async fn write_as_device(copy: &Copy, chunk: TreeChunk, changes: &[u8]) -> Result<(), Refusal> {
@@ -417,7 +425,7 @@ async fn write_as_device(copy: &Copy, chunk: TreeChunk, changes: &[u8]) -> Resul
             tilo_peer_state::workspace_documents::DocumentWriting {
                 app: FILES_APP,
                 kind: Some(fs_protocol::tree::TREE_KIND),
-                record: &tilo_fs::tree_sync::document_for(chunk),
+                record: &record_for(copy, chunk),
             },
         )
         .await
@@ -455,6 +463,8 @@ async fn follow(
     let mut taken_in = copy.workspaces.holds_changed();
     let mut caught_up: Option<tokio::sync::watch::Receiver<bool>> = None;
     let mut waiting = copy.content.as_ref().map(|it| it.waiting.subscribe());
+    // The files whose readers the policy changed, as last told: told again only when it moves.
+    let mut readers_told: Vec<(String, Option<String>)> = Vec::new();
     let (mut was_caught_up, mut waited) = (copy.hosted(), false);
     if was_caught_up && wakes.send(Wake::HostReady).is_err() {
         return;
@@ -527,6 +537,22 @@ async fn follow(
         // An answer may read a record, which waits for the service: off the runtime's workers.
         if let Ok(answers) = tokio::task::spawn_blocking(move || answering.answer_opened()).await {
             told.extend(answers);
+        }
+        // A file whose readers changed moves where its new readers read: this device moves it
+        // when its person may change who reads it.
+        let readers_due = tilo_fs::tree_sync::TreePeer::acting_as(&*copy)
+            .and_then(|person| {
+                copy.workspaces.read_now(&copy.name, |peer| {
+                    peer.tree_readers_due(FILES_APP, &person, tilo_clock::wall())
+                })
+            })
+            .map(|(_, due)| due)
+            .unwrap_or_default();
+        if readers_due != readers_told {
+            if !readers_due.is_empty() {
+                told.push(Wake::Readers(readers_due.clone()));
+            }
+            readers_told = readers_due;
         }
         for wake in told {
             if wakes.send(wake).is_err() {
