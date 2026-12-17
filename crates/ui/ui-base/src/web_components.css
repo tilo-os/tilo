@@ -964,6 +964,9 @@ html, body {
   box-shadow: 0 0 0 2px color-mix(in srgb, var(--tilo-focus, var(--tilo-accent)) 18%, transparent);
 }
 .w-input.invalid { border-color: var(--tilo-danger); }
+.w-input.invalid:focus {
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--tilo-danger) 18%, transparent);
+}
 .w-input.mono { font-family: var(--tilo-font-mono); font-size: 12.5px; }
 textarea.w-input { resize: vertical; min-height: 64px; }
 
@@ -996,8 +999,17 @@ textarea.w-input { resize: vertical; min-height: 64px; }
   background-repeat: no-repeat;
 }
 .w-select.fill { width: 100%; }
-.w-field-wrap { display: flex; flex-direction: column; gap: 4px; width: 100%; }
-.w-field-msg { font-size: 12px; color: var(--tilo-text-dim); }
+.w-field-wrap { display: flex; flex-direction: column; gap: 4px; width: 100%; min-width: 0; }
+.w-field-msg {
+  display: flex; align-items: flex-start; gap: 5px; min-height: 18px;
+  padding-inline: 10px; font-size: 12px; line-height: 18px;
+  color: var(--tilo-text-dim); overflow-wrap: anywhere;
+}
+.w-field-msg > .tilo-glyph { width: 14px; height: 14px; margin-block-start: 2px; flex: none; }
+@media (prefers-reduced-motion: no-preference) {
+  .w-field-msg > * { animation: field-feedback var(--tilo-fade, 120ms) ease-out; }
+  @keyframes field-feedback { from { opacity: 0; translate: 0 -2px; } }
+}
 .w-field-msg.tone-danger { color: var(--tilo-danger); }
 .w-number-wrap { display: inline-flex; align-items: center; gap: 6px; }
 .w-number-wrap .w-input { width: 96px; }

@@ -794,6 +794,43 @@ fn ready_workspace_shows_sidebar_places_and_validates_actions() {
 }
 
 #[test]
+fn a_blank_job_is_explained_on_the_field_until_the_description_is_valid() {
+    let ada = workspace(Arc::new(AtomicBool::new(false)));
+    models(&ada, true);
+    agents(&ada, true);
+    let mut open = window(&ada);
+    select(&mut open, "Sub-agents");
+    let empty = key_of(&open, "ui.EmptyState");
+    open.fire(&empty, "act").unwrap();
+    open.poll_patches().unwrap();
+    let field = key_of(&open, "ui.TextInput");
+    let submit = open
+        .tree()
+        .of_kind("ui.Button")
+        .into_iter()
+        .find(|button| button.props.get("label") == Some(&Value::text("Start")))
+        .expect("the job can be submitted")
+        .key
+        .clone();
+    open.fire(&submit, "press").unwrap();
+    open.poll_patches().unwrap();
+    assert_shows(&mut open, "Say what the job is first");
+    for (text, invalid) in [("   ", true), ("Draft a release summary", false)] {
+        open.edit(&field, &Value::text(text)).unwrap();
+        open.poll_patches().unwrap();
+        let input = open.tree().first_of_kind("ui.TextInput").unwrap();
+        assert_eq!(input.key, field);
+        assert_eq!(input.props.get("invalid"), Some(&Value::Bool(invalid)));
+        let expected = if invalid {
+            "Say what the job is first"
+        } else {
+            ""
+        };
+        assert_eq!(input.props.get("message"), Some(&Value::text(expected)));
+    }
+}
+
+#[test]
 fn separate_chats_keep_their_messages_in_their_own_threads() {
     fn select(open: &mut ViewInstance, path: &str) {
         let row = open

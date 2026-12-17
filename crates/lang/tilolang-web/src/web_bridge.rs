@@ -1057,6 +1057,52 @@ mod tests {
     use super::*;
 
     #[test]
+    fn field_feedback_tracks_edits_and_preserves_the_live_region() {
+        let files = serde_json::json!({"apps/tl/feedback/app.tl": r#"app so.tilo.feedback "Feedback" ()
+type Root {}
+root r: Root
+default view window for Root
+view window(r: Root) {
+    state job: Text = ""
+    ui.TextInput(
+        bind: job, lines: 4, placeholder: "Task",
+        message: if job == "" { "Describe A & B" } else { "" },
+        message_tone: .error, message_icon: .triangle_alert,
+    )
+}
+"#});
+        let opened: Json = serde_json::from_str(&crate::web_open_app(
+            &files.to_string(),
+            "apps/tl/feedback",
+            "{}",
+        ))
+        .unwrap();
+        assert_eq!(opened["ok"], true, "{opened}");
+        let handle = u32::try_from(opened["handle"].as_u64().unwrap()).unwrap();
+        let body = opened["body"].as_str().unwrap();
+        let field = body.split_once("<textarea").unwrap().1;
+        assert!(field.contains(r#"aria-invalid="true""#));
+        assert!(field.contains(r#"aria-description="Describe A &amp; B""#));
+        let status = field.split_once(r#"role="status">"#).unwrap().1;
+        assert!(status.contains("<svg") && status.contains("Describe A &amp; B"));
+        let key = field
+            .split_once("data-k=\"")
+            .unwrap()
+            .1
+            .split('"')
+            .next()
+            .unwrap();
+        let edit = serde_json::json!({"kind":"edit","key":key,"text":"Plan"});
+        let edited: Json =
+            serde_json::from_str(&crate::web_act(handle, &edit.to_string())).unwrap();
+        crate::web_close_app(handle);
+        assert_eq!(edited["ok"], true, "{edited}");
+        let valid = edited["body"].as_str().unwrap();
+        assert!(valid.contains(r#"role="status"></div>"#));
+        assert!(!valid.contains("aria-invalid") && !valid.contains("Describe A"));
+    }
+
+    #[test]
     fn live_steps_follow_the_turn_and_disappear_on_revocation() {
         let turn = "dca44647-9067-4781-8a47-d2db5a713feb";
         let step = "7dd61b4a-ea68-46fe-a13a-b54cd870fadc";

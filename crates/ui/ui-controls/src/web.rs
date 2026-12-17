@@ -321,9 +321,20 @@ impl WebRender for TextInput {
         if props.title {
             cls.push_str(" title");
         }
-        if props.invalid {
+        let message = props.message.as_deref().filter(|text| !text.is_empty());
+        let error = matches!(props.message_tone, Some(crate::widget::MessageTone::Error));
+        let invalid = props.invalid || (error && message.is_some());
+        if invalid {
             cls.push_str(" invalid");
         }
+        let write_feedback = |out: &mut String| {
+            if invalid {
+                out.push_str(" aria-invalid=\"true\"");
+            }
+            if let Some(text) = message {
+                let _ = write!(out, " aria-description=\"{}\"", escape(text));
+            }
+        };
         if props.verbatim {
             cls.push_str(" mono");
         }
@@ -338,6 +349,7 @@ impl WebRender for TextInput {
             let rows = props.lines.unwrap_or(3).clamp(2, 24);
             let _ = write!(out, "<textarea class=\"{cls}\" rows=\"{rows}\"");
             ctx.write_key_attr(out);
+            write_feedback(out);
             out.push_str(" data-a=\"edit\"");
             if ctx.has_event("submit") {
                 out.push_str(" data-submit=\"1\"");
@@ -371,6 +383,7 @@ impl WebRender for TextInput {
             let input_type = if props.secret { "password" } else { "text" };
             let _ = write!(out, "<input type=\"{input_type}\" class=\"{cls}\"");
             ctx.write_key_attr(out);
+            write_feedback(out);
             out.push_str(" data-a=\"edit\"");
             if ctx.has_event("submit") {
                 out.push_str(" data-submit=\"1\"");
@@ -397,17 +410,16 @@ impl WebRender for TextInput {
                 out.push_str("</div>");
             }
         }
-        if let Some(msg) = props.message.as_deref() {
-            let tone = match props.message_tone {
-                Some(crate::widget::MessageTone::Error) => " tone-danger",
-                _ => "",
-            };
-            let _ = write!(
-                out,
-                "<div class=\"w-field-msg{tone}\">{}</div>",
-                escape(msg)
-            );
-            out.push_str("</div>");
+        if has_wrap {
+            let tone = if error { " tone-danger" } else { "" };
+            let _ = write!(out, "<div class=\"w-field-msg{tone}\" role=\"status\">");
+            if let Some(text) = message {
+                if let Some(icon) = props.message_icon {
+                    out.push_str(&ctx.icon_svg(icon));
+                }
+                let _ = write!(out, "<span>{}</span>", escape(text));
+            }
+            out.push_str("</div></div>");
         }
     }
 }
