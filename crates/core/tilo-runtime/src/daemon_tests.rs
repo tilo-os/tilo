@@ -804,6 +804,101 @@ fn an_unclaimed_device_answers_its_own_actions_at_once_and_says_it_has_no_person
     );
 }
 
+/// A process the daemon started is its app, and its connection is served as that app alone: while
+/// the app's services are not up it is refused before anything reads its first line, the device's
+/// own actions and the device key's routing among what it never reaches. The same call from the
+/// same account, from a process no launch record names, is the device's own: the launch record
+/// alone diverted the app's.
+#[test]
+fn an_apps_connection_is_refused_before_the_device_key_is_routed() {
+    use io::{BufRead as _, Write as _};
+    use serde_json::json;
+    use std::os::unix::net::UnixStream;
+    use std::sync::atomic::{AtomicU32, Ordering};
+
+    const APP: u32 = 40_002;
+    /// The process the next connection comes from.
+    static PID: AtomicU32 = AtomicU32::new(0);
+    #[expect(
+        clippy::unnecessary_wraps,
+        reason = "it stands in for the kernel's answer, which can fail"
+    )]
+    fn peer(_: &UnixStream) -> io::Result<crate::seats::Peer> {
+        Ok(crate::seats::Peer {
+            uid: rustix::process::geteuid().as_raw(),
+            pid: Some(PID.load(Ordering::SeqCst)),
+        })
+    }
+
+    let dir = tempfile::tempdir().unwrap();
+    let keys = tilo_device_identity::IdentityPaths::under(dir.path().join("identity"));
+    let (key, _) = tilo_device_identity::persist::load_or_create_device_key(&keys).unwrap();
+    let place = tilo_device_identity::login::Place::at(dir.path().join("login"), keys);
+    let native = std::sync::Arc::new(super::Native::new(
+        crate::device::unclaimed::DeviceOnly::new(key, place),
+        peer,
+        tilo_api::daemon::admission::here(|| rustix::process::geteuid().as_raw()),
+    ));
+    // The process at `APP` is one the daemon started, as an app of the person's.
+    native.seats.follow_launches(std::sync::Arc::new(|pid| {
+        (pid == APP).then(|| {
+            (
+                "so.tilo.notes".to_owned(),
+                "a-workspace".to_owned(),
+                crate::seats::ActsFor::App,
+            )
+        })
+    }));
+    let socket = dir.path().join("native.sock");
+    let listener = tilo_files::native::private::bind_socket(&socket).unwrap();
+    {
+        let native = std::sync::Arc::clone(&native);
+        std::thread::spawn(move || native.accept(&listener));
+    }
+    let message = b"the app asks the device to sign this";
+    let signing = json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+        "params": {"name": "tilo_do", "arguments": {"path": "devices#sign",
+        "args": {"message": hex::encode(message)}}}});
+    let answer = |pid: u32, request: Option<&serde_json::Value>| {
+        PID.store(pid, Ordering::SeqCst);
+        let stream = UnixStream::connect(&socket).unwrap();
+        stream
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .unwrap();
+        if let Some(request) = request {
+            writeln!(stream.try_clone().unwrap(), "{request}").unwrap();
+        }
+        let mut line = String::new();
+        io::BufReader::new(stream.try_clone().unwrap())
+            .read_line(&mut line)
+            .expect("the daemon answers at once");
+        serde_json::from_str::<serde_json::Value>(&line).unwrap()
+    };
+
+    // The app's connection asks nothing of the device key's routing: it is refused on the seat
+    // alone, with no app's services to serve it.
+    let refused = answer(APP, None);
+    assert_eq!(refused["err"]["code"], "not_permitted", "{refused}");
+    assert!(
+        refused["err"]["message"]
+            .as_str()
+            .is_some_and(|why| why.contains("not serving its apps' workspaces yet")),
+        "an app's connection is refused until its services run: {refused}"
+    );
+
+    // The same call from the same account, from a process no launch record names, is the device's
+    // own actions: the device key's routing is reached there, which asks the person before a
+    // program uses the key (here with no person to ask, in words that say so).
+    let theirs = answer(APP + 1, Some(&signing));
+    let text = theirs["result"]["content"][0]["text"]
+        .as_str()
+        .unwrap_or_default();
+    assert!(
+        text.contains("Tilo asks you on your devices"),
+        "a plain program of the account reaches the device key's routing: {theirs}"
+    );
+}
+
 /// Before anyone logs a device in, an account on it changes its package cache over the native
 /// endpoint the way it would after: it puts the host files a runtime is built from, then asks the
 /// cache to build the runtime from them, and the runtime is installed. A host path that leaves

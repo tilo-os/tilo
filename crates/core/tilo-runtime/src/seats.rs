@@ -1893,15 +1893,14 @@ impl Seated {
         *self.received.lock_recover() = descriptors;
     }
 
-    /// Whether this connection is the person or Tilo itself: their linked shell, an app Tilo
-    /// launched, root, or anything the system daemon admits. Any other process of the account is
-    /// a program the person is asked about before the device key serves it. Stronger proofs of
-    /// the caller (its login session, its code signature) are decided here too.
+    /// Whether this connection is the person or Tilo itself: their linked shell, root, or
+    /// anything the system daemon admits. Any other process of the account is a program the
+    /// person is asked about before the device key serves it, an app Tilo launched among them:
+    /// the launch record decides where an app's connection is served, never that it may use the
+    /// key unasked. Stronger proofs of the caller (its login session, its code signature) are
+    /// decided here too.
     pub(crate) fn proven(&self) -> bool {
-        self.seats.admission.system()
-            || self.seat.linked
-            || self.seat.app.is_some()
-            || self.seat.uid == ROOT
+        self.seats.admission.system() || self.seat.linked || self.seat.uid == ROOT
     }
 
     /// The seat action `action` with `args`, as this connection asks it.

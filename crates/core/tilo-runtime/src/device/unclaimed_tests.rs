@@ -193,7 +193,8 @@ fn this_account(_: &std::os::unix::net::UnixStream) -> std::io::Result<crate::se
 /// The device key signs as the device for another program only through the daemon: a connection of
 /// this device's own account or of its person is answered with a signature under the device's
 /// public key, and a stranger's account, another person's key and a founding link are refused.
-/// The request names no device: the daemon's own key is the only one it can sign with.
+/// The request names no device: the daemon's own key is the only one it can sign with. A program
+/// of the account, an app Tilo launched among them, is asked about instead.
 /// This device's own actions, as a connection of this account admitted as what it says asks them.
 #[cfg(unix)]
 fn seated_by(
@@ -246,7 +247,7 @@ fn request(
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn the_device_key_signs_only_for_its_own_system_and_its_person() {
     use tilo_actions::remote::{ActionCallError, ReceiptStatus};
-    use tilo_device_identity::login::SIGN;
+    use tilo_device_identity::login::{OPEN_VAULT, SIGN};
 
     let dir = tempfile::tempdir().unwrap();
     let key = SigningKey::from_bytes(&[0x2f; 32]);
@@ -258,20 +259,19 @@ async fn the_device_key_signs_only_for_its_own_system_and_its_person() {
         seat(admitted, None, linked, app).invoke(&Caller::local_system(), signs)
     };
 
-    // This device's own account and its person, from their linked shell or an app Tilo launched:
-    // answered with the device's signature, asking nobody.
-    let app = crate::seats::AppAt {
+    // This device's own account and its person, from their linked shell: answered with the
+    // device's signature, asking nobody.
+    let launched = crate::seats::AppAt {
         app: "so.tilo.notes".to_owned(),
         workspace: String::new(),
         pid: 1,
         acts_for: crate::seats::ActsFor::App,
     };
-    for (admitted, linked, app) in [
-        (Admitted::Device, true, None),
-        (Admitted::Device, false, Some(app)),
-        (Admitted::Person([0x31; 32]), true, None),
+    for (admitted, linked) in [
+        (Admitted::Device, true),
+        (Admitted::Person([0x31; 32]), true),
     ] {
-        let receipt = ask(admitted, linked, app)
+        let receipt = ask(admitted, linked, None)
             .await
             .expect("a call is answered")
             .expect("the device signs for its own system and its person");
@@ -292,16 +292,33 @@ async fn the_device_key_signs_only_for_its_own_system_and_its_person() {
             .expect("the signature is the device key's");
     }
 
-    // Any other program of the account is asked about on the person's devices: with no person
-    // here to ask, it is refused in words that say where it would have been asked.
-    let unasked = ask(Admitted::Device, false, None).await.unwrap().unwrap();
-    let ReceiptStatus::Failed { error } = unasked.status else {
-        panic!("a program nobody can be asked about is refused: {unasked:?}");
-    };
-    assert!(
-        error.message.contains("Tilo asks you on your devices"),
-        "{error:?}"
-    );
+    // Any other program of the account, an app Tilo launched among them, is asked about on the
+    // person's devices before the key serves it: with no person here to ask, it is refused in
+    // words that say where it would have been asked, and neither signs nor opens the vault.
+    let vault = json!({
+        "salt": hex::encode([0u8; 32]),
+        "account": "ada",
+        "sealed": hex::encode(b"the vault"),
+    });
+    for (action, args) in [(SIGN, &signing), (OPEN_VAULT, &vault)] {
+        for app in [None, Some(launched.clone())] {
+            let unasked = seat(Admitted::Device, None, false, app)
+                .invoke(
+                    &Caller::local_system(),
+                    request(action, args, tilo_actions::InvocationId::new()),
+                )
+                .await
+                .unwrap()
+                .unwrap();
+            let ReceiptStatus::Failed { error } = unasked.status else {
+                panic!("a program nobody can be asked about is refused: {unasked:?}");
+            };
+            assert!(
+                error.message.contains("Tilo asks you on your devices"),
+                "{error:?}"
+            );
+        }
+    }
 
     // Any other account, another person's key and a founding link: refused, and no signature.
     for admitted in [
