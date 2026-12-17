@@ -107,6 +107,113 @@ export function extractReadingRecord(reading) {
   return reading.value ?? reading.fields ?? reading.data ?? null;
 }
 
+// The session's workspace.activity#feed is a live view. Observe its items
+// under one invocation until this window stops displaying that exact page.
+export function followHistory(client, mod, handle, paint) {
+  const workspace = client.workspace, actions = client.peer?.actions;
+  let page, stop, disposed = false;
+
+  function show(key, feed) {
+    const result = JSON.parse(mod.web_set_reading(handle, key, JSON.stringify(feed ? {feed} : null)));
+    if (result.ok) paint(result.body, {preserveInputValue:true});
+  }
+
+  function follow(key) {
+    let closed = false, ticket, timer, sequence;
+    const deadline = setTimeout(unavailable, 15000);
+    function close() {
+      if (closed) return;
+      closed = true;
+      clearTimeout(deadline);
+      clearTimeout(timer);
+      if (ticket) void ticket.done.then(receipt => {
+        if (receipt.state === 'accepted') return ticket.cancel();
+      }).catch(() => {});
+    }
+    function unavailable() {
+      if (closed) return;
+      close();
+      show(key, null);
+    }
+    function current() {
+      if (workspace !== client.workspace || actions !== client.peer?.actions) unavailable();
+      return !closed;
+    }
+    async function observe() {
+      try {
+        const update = await actions.observe(ticket.id, {waitMs:5000, strict:true});
+        if (!current()) return;
+        if (update.state === 'item') {
+          if (update.sequence !== sequence && Array.isArray(update.value?.entries)) {
+            sequence = update.sequence;
+            clearTimeout(deadline);
+            show(key, update.value);
+          } else if (!update.value?.pending && !Array.isArray(update.value?.entries)) {
+            return unavailable();
+          }
+        } else if (update.state !== 'accepted' && update.state !== 'progress') {
+          return unavailable();
+        }
+        // A host can return the same item immediately, even for a waiting read.
+        if (!closed) timer = setTimeout(observe, 1000);
+      } catch { unavailable(); }
+    }
+    async function start() {
+      const match = /^workspace\.activity\/feed~(this|all)~(all-time|today|week|month)~([^~]*)~(\d+)(?:~(.*))?$/s.exec(key);
+      if (!match) return unavailable();
+      const [,scope,period,lens,limit,path] = match;
+      // A signed browser does not inherit the desktop's seat. Only follow a
+      // feed the current workspace actually published to this connection.
+      const catalogue = await client.catalogue({refresh:true});
+      if (!current()) return;
+      const offered = catalogue.providers?.some(p => p.provider === 'tilo.activity');
+      const rows = offered ? await client.catalogue({provider:'tilo.activity', refresh:true}) : catalogue;
+      const target = (rows.rows ?? rows.actions ?? []).map(row => row.target ?? {
+        provider:row.provider, address:row.action?.address ?? row.address,
+      }).find(t => t.provider === 'tilo.activity' && t.address?.resource === 'workspace.activity' &&
+        t.address.action === 'feed');
+      if (!current()) return;
+      if (!target) return unavailable();
+      ticket = actions.invoke(target, {
+        scope:scope === 'this' ? 'this-workspace' : 'all-workspaces',
+        period, limit:Number(limit), ...(lens === '-' ? {} : {lens}), ...(path ? {path} : {}),
+      });
+      const receipt = await ticket.done;
+      if (!current()) return;
+      if (receipt.state !== 'accepted') return unavailable();
+      await observe();
+    }
+    void start().catch(unavailable);
+    return close;
+  }
+
+  function dispose() {
+    disposed = true;
+    stop?.();
+    actions?.retired?.removeEventListener('abort', revoke);
+  }
+  function revoke() {
+    dispose();
+    if (page) show(page, null);
+  }
+  actions?.retired?.addEventListener('abort', revoke);
+  return {
+    refresh() {
+      if (disposed) return;
+      if (workspace !== client.workspace || actions !== client.peer?.actions) return revoke();
+      const next = JSON.parse(mod.web_history_page(handle)).page;
+      if (next === page) return;
+      stop?.();
+      page = next;
+      stop = page ? follow(page) : null;
+    },
+    dispose,
+    changed(events) {
+      if (events.some(e => e?.app === 'workspace/access' && e.reason === 'refused')) revoke();
+    },
+  };
+}
+
 export function formatFriendlyError(action, raw) {
   let text = String(raw ?? '').trim();
   if (!text) return 'Something went wrong. Please try again.';
@@ -2321,7 +2428,7 @@ export function mountTilolangApp({
   let hydrateDebounceTimer = null;
   let editForwardTimer = null;
   let pendingEditPressed = [];
-  let activity = null;
+  let activity = null, historyFeed = null;
   let unsubChanges = null;
   let unsubDurable = null;
   let hydrating = false;
@@ -3443,6 +3550,7 @@ export function mountTilolangApp({
 
   function applyWebBody(html, {preserveInputValue = false, submitted = null} = {}) {
     if (typeof html !== 'string') return;
+    historyFeed?.refresh();
     activity?.refresh();
     if (!submitted && html === lastRenderedHtml && surface.childNodes.length > 0) {
       positionOpenMenus();
@@ -4759,6 +4867,10 @@ export function mountTilolangApp({
       if (!documentView && client?.workspace && client.read && engine.mod.web_invocation_reads && engine.mod.web_set_invocations) {
         activity = followInvocations(doc, client, engine.mod, handle, applyWebBody);
       }
+      if (resolvedAppId === 'so.tilo.activity' && client?.workspace && engine.mod.web_history_page) {
+        historyFeed = followHistory(client, engine.mod, handle, applyWebBody);
+        historyFeed.refresh();
+      }
       initialized = true;
       reportDocument();
 
@@ -4766,6 +4878,7 @@ export function mountTilolangApp({
       if (client && !unsubChanges) {
         unsubChanges = client.onChanges(changed => {
           activity?.changed(changed);
+          historyFeed?.changed(changed);
           const hit = changed.some(c => isHydrationRelevantApp(c?.app, watchedApps));
           if (changed.some(c => isHydrationRelevantApp(c?.app, null))) replyModels?.clear();
           if (hit) scheduleHydrate(80);
@@ -4774,6 +4887,7 @@ export function mountTilolangApp({
       if (client && !unsubDurable && typeof client.onDurable === 'function') {
         unsubDurable = client.onDurable(ev => {
           activity?.changed([ev?.record]);
+          historyFeed?.changed([ev?.record]);
           const app = ev?.record?.app;
           if (!app || isHydrationRelevantApp(app, null)) replyModels?.clear();
           if (!app || isHydrationRelevantApp(app, watchedApps)) scheduleHydrate(80);
@@ -4879,6 +4993,7 @@ export function mountTilolangApp({
       disposed = true;
       replyModels?.dispose();
       activity?.dispose();
+      historyFeed?.dispose();
       closeDrawer(false);
       for (const state of following.values()) state.dispose();
       following.clear();

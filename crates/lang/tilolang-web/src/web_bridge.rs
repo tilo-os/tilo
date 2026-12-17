@@ -208,6 +208,7 @@ pub struct WebUiPage {
     history_start: BTreeMap<(Level, String), u32>,
     activity: BTreeMap<String, tilolang_runtime::Invoked>,
     store_generation: u64,
+    history_page: Option<tilolang_runtime::ResourceRef>,
     foreign_calls: Rc<RefCell<Vec<Json>>>,
     pending_calls: Rc<RefCell<BTreeMap<String, Invocation>>>,
     callees: Rc<Callees>,
@@ -284,6 +285,7 @@ impl WebUiPage {
             history_start: BTreeMap::new(),
             activity: BTreeMap::new(),
             store_generation: 1,
+            history_page: None,
             foreign_calls,
             pending_calls,
             callees,
@@ -614,7 +616,63 @@ impl WebUiPage {
         Some(self.render())
     }
 
+    // Only follow keyed pages the visible view reads, under the declared Activity type.
+    fn history_pages(&self) -> impl Iterator<Item = tilolang_runtime::ResourceRef> {
+        self.protocol
+            .instance
+            .foreign_reads()
+            .into_iter()
+            .filter(|target| {
+                target.ty == "so.tilo.history#FeedReading"
+                    && target.id_string().starts_with("workspace.activity/feed~")
+            })
+    }
+
+    pub fn history_page(&mut self) -> Option<String> {
+        let page = self.history_pages().next();
+        // A filter change or leaving History retires the old reading. Returning to
+        // that filter must wait for a new authorized read.
+        if self.history_page != page {
+            if let Some(old) = self.history_page.take()
+                && let Some(host) = self.protocol.instance.host()
+            {
+                let _ = host.runtime().set_absent(&old);
+            }
+            self.history_page = page;
+        }
+        self.history_page
+            .as_ref()
+            .map(tilolang_runtime::ResourceRef::id_string)
+    }
+
     pub fn set_reading(&mut self, resource: &str, reading_json: &str) -> Result<String, String> {
+        if resource.starts_with("workspace.activity/feed~") {
+            let page = self
+                .history_pages()
+                .find(|page| page.id_string() == resource);
+            let Some(page) = page else {
+                return Err("History page no longer requested".into());
+            };
+            let host = self.protocol.instance.host().ok_or("No window host")?;
+            let value: Json = serde_json::from_str(reading_json).map_err(|e| e.to_string())?;
+            let reading = if value
+                .get("feed")
+                .and_then(|feed| feed.get("entries"))
+                .is_some_and(Json::is_array)
+            {
+                value
+            } else {
+                serde_json::json!({
+                    (tilolang_runtime::store::UNREADABLE): "History is unavailable on this device."
+                })
+            };
+            host.runtime()
+                .set_reading(&page, &reading.to_string())
+                .map_err(|e| e.to_string())?;
+            self.protocol.instance.sync();
+            self.exchange();
+            return Ok(self.render());
+        }
         let normalized = normalize_platform_reading(resource, reading_json);
         let payload = normalized.as_deref().unwrap_or(reading_json);
         self.protocol.set_reading(resource, payload)?;
@@ -1240,6 +1298,65 @@ view window(r: Root) {{
         let latest = page(680);
         assert!(latest.contains("Message 679<") && !latest.contains("Message 0<"));
         crate::web_close_app(handle);
+    }
+
+    #[test]
+    fn history_page_reads_the_visible_filter_and_replaces_a_lost_feed() {
+        let files = serde_json::json!({"apps/tl/activity/app.tl": r#"app so.tilo.activity "Activity" ()
+use so.tilo.history as history
+type Root {}
+root r: Root
+default view window for Root
+view window(r: Root) {
+    let page = resource("workspace.activity/feed~this~all-time~-~0", of: history.FeedReading)
+    if let why = unreadable(page) {
+        ui.Text(why)
+    } else if let f = page.feed {
+        for change in f.entries {
+            ui.Text(change.summary)
+        }
+    } else {
+        ui.Text("Loading changes")
+    }
+}
+"#});
+        let parse = |raw: String| -> Json {
+            let result: Json = serde_json::from_str(&raw).unwrap();
+            assert_eq!(result["ok"], true, "{result}");
+            result
+        };
+        let opened = parse(crate::web_open_app(
+            &files.to_string(),
+            "apps/tl/activity",
+            "{}",
+        ));
+        let handle = u32::try_from(opened["handle"].as_u64().unwrap()).unwrap();
+        let page = "workspace.activity/feed~this~all-time~-~0";
+        assert_eq!(parse(crate::web_history_page(handle))["page"], page);
+        let read = |data: Json| {
+            parse(crate::web_set_reading(handle, page, &data.to_string()))["body"]
+                .as_str()
+                .unwrap()
+                .to_owned()
+        };
+        let feed = serde_json::json!({"feed":{
+            "workspace":"Garden", "scope":"this-workspace", "total":1,
+            "groups":[], "people":["Editor"], "lenses":[], "pending":false,
+            "mutations":false, "unread":[], "capped":0,
+            "entries":[{
+                "id":"00112233445566778899aabbccddeeff",
+                "author":{"name":"Editor", "rgb":[200,120,90], "identity":"editor",
+                          "relation":"reader", "for_reader":true},
+                "kind":"comment", "at_ms":1_700_000_000_000_i64, "app":"Notes",
+                "redacted":false, "summary":"Added a comment"
+            }]
+        }});
+        assert!(read(feed.clone()).contains("Added a comment"));
+        let lost = read(Json::Null);
+        assert!(lost.contains("History is unavailable"), "{lost}");
+        assert!(!lost.contains("Added a comment"));
+        assert!(read(feed).contains("Added a comment"));
+        assert!(crate::web_close_app(handle));
     }
 
     #[test]

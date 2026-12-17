@@ -570,6 +570,12 @@ pub fn app_take_pressed(handle: u32) -> String {
     web_take_pressed(handle)
 }
 
+/// Keyed Activity pages requested by the visible view.
+#[wasm_bindgen]
+pub fn web_history_page(handle: u32) -> String {
+    with_web_page(handle, |page| Ok(json!({"page": page.history_page()})))
+}
+
 /// Return the addresses actually requested by `invoked` and their provider record ids.
 #[wasm_bindgen]
 pub fn web_invocation_reads(handle: u32) -> String {
