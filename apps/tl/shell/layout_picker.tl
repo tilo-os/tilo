@@ -174,7 +174,9 @@ view preview_bar(preset: ChromePreset) {
         if preset == .macos or preset == .windows_desktop {
             ui.Text("File", role: .caption)
             ui.Text("Edit", role: .caption)
-            ui.Text("View", role: .caption)
+            if not space.compact {
+                ui.Text("View", role: .caption)
+            }
         }
         spacer
         ui.Text("4:28", role: .caption, numeric: true)
