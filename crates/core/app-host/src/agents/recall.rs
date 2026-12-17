@@ -181,7 +181,7 @@ pub(super) async fn direct(
             for row in rows {
                 if is_ask(row, &place.item) {
                     let mut history = summary(read);
-                    history.extend(prior.drain(..).flatten());
+                    history.extend(std::mem::take(&mut prior).into_iter().flatten());
                     anchored = Some(history);
                     break;
                 }
@@ -248,6 +248,17 @@ mod tests {
         );
     }
 
+    fn direct_question() -> tilo_workspace_service::work::Where {
+        tilo_workspace_service::work::Where {
+            app: CHAT.into(),
+            kind: tilo_workspace_service::agent_shortcuts::MESSAGE.into(),
+            item: "root/ask".into(),
+            record: "root/direct".into(),
+            change: "change".into(),
+            assignment_generation: None,
+        }
+    }
+
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn a_direct_read_is_scoped_bounded_and_discards_partial_history_on_refusal() {
         use super::super::{EngineActions, FixedKeys, WorkspaceActionProvider};
@@ -259,14 +270,7 @@ mod tests {
             .on_roster(1, [7; 32])
             .in_workspace(workspace.to_string());
         let agent = MemberId::agent("scout", hex::encode([7; 32]));
-        let place = tilo_workspace_service::work::Where {
-            app: CHAT.into(),
-            kind: tilo_workspace_service::agent_shortcuts::MESSAGE.into(),
-            item: "root/ask".into(),
-            record: "root/direct".into(),
-            change: "change".into(),
-            assignment_generation: None,
-        };
+        let place = direct_question();
         for (refuse, retry) in [(false, false), (true, false), (false, true)] {
             let responder = TestProvider::new().answering(move |who, request| {
                 assert_eq!(who.acting().agent_id(), Some("scout"));
