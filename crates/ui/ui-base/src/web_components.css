@@ -838,7 +838,9 @@ html, body {
 }
 /* A centered introduction followed by a column of choices. Keep the
    symbols aligned while longer labels wrap inside the available width. */
-.w-empty.inline:has(+ .w-col > .w-btn[data-fill]) .w-empty-icon {
+.w-empty.inline:has(+ .w-col > .w-btn[data-fill]) .w-empty-icon,
+.w-nav-content > .w-empty:only-child .w-empty-icon,
+:where(.w-scroll.fill > .w-col:has(> .w-spacer:first-child)) > .w-empty.inline .w-empty-icon {
   display: grid;
   place-items: center;
   width: 56px;
@@ -871,6 +873,59 @@ html, body {
     @starting-style { translate: 0 6px; opacity: 0; }
   }
   .w-empty.inline + .w-col > .w-btn[data-fill]:active:enabled { scale: .985; }
+}
+/* The final choice can be a menu. Open into the space the choices
+   occupy, even when the list ends at the bottom of a small pane. */
+.w-nav-content > .w-scroll.fill:has(> .w-col > .w-empty.inline + .w-col > .w-btn[data-fill]) {
+  container: introduction / size;
+  & .w-empty.inline + .w-col > .w-menu-wrap {
+    flex: none; width: 100%;
+    & > .w-btn {
+      height: auto; min-height: 46px; padding: 8px 16px; gap: 12px;
+      background: transparent; border-color: transparent;
+      justify-content: flex-start; text-align: start; white-space: normal;
+      font-size: 14px;
+      &:hover, &[aria-expanded="true"] { background: var(--tilo-hover); }
+      & > .tilo-glyph { flex: none; width: 18px; height: 18px; }
+      &::after {
+        content: ""; margin-inline-start: auto; flex: none;
+        border: solid currentColor; border-width: 0 1.5px 1.5px 0;
+        width: 6px; height: 6px; rotate: 45deg;
+      }
+      &[aria-expanded="true"]::after { rotate: 225deg; }
+    }
+    & > .w-menu-popup {
+      box-sizing: border-box; min-width: 0; width: 100%;
+      max-height: min(330px, 60cqh); max-width: none; top: auto; bottom: calc(100% + 4px);
+      overscroll-behavior: contain;
+      & > .w-menu-item { flex: none; min-height: 38px; overflow-wrap: anywhere; }
+      @media (pointer: coarse) { & > .w-menu-item { min-height: 44px; } }
+    }
+  }
+}
+@container introduction (height < 535px) {
+  .w-col:has(> .w-empty.inline + .w-col > .w-btn[data-fill]) {
+    justify-content: safe center;
+    & > .w-spacer { display: none; }
+  }
+  .w-empty.inline:has(+ .w-col > .w-btn[data-fill]) {
+    padding: 0; gap: 5px;
+    & .w-empty-icon { width: 42px; height: 42px; margin: 0; border-radius: 14px; }
+    & .w-empty-icon .tilo-glyph { width: 26px; height: 26px; }
+    & .w-empty-title { font-size: 18px; }
+  }
+}
+@container introduction (height < 445px) {
+  .w-empty.inline:has(+ .w-col > .w-btn[data-fill]) .w-empty-icon { display: none; }
+}
+@container introduction (height < 380px) and (width >= 480px) {
+  .w-col:has(> .w-empty.inline + .w-col > .w-btn[data-fill]) { padding-block: 4px !important; }
+  .w-empty.inline + .w-col:has(> .w-btn[data-fill]):not(:has(> .w-input)) {
+    display: grid; grid-template-columns: repeat(2, minmax(0, 1fr));
+    max-width: 42rem !important;
+    & > .w-menu-wrap { grid-column: 1 / -1; }
+    & > .w-btn[data-fill] { padding-inline: 10px; gap: 8px; height: 100%; }
+  }
 }
 /* Measure the space left above the composer, including when typing
    several lines or sharing a short window with the on-screen keyboard. */
@@ -1924,6 +1979,32 @@ textarea.w-input { resize: vertical; min-height: 64px; }
   padding: 40px 24px;
   text-align: center;
   color: var(--tilo-text-dim);
+}
+/* A page with one empty state should have the same centre as the
+   introduction it replaces. Leave room to scroll when the keyboard opens. */
+.w-nav-content > .w-empty:only-child {
+  flex: 1 0 auto; padding: 24px 8px; overflow-wrap: anywhere;
+  & > .w-btn {
+    height: auto; min-height: 40px; padding: 8px 16px;
+    white-space: normal; max-width: 100%;
+    @media (pointer: coarse) { min-height: 44px; }
+  }
+  & > .w-btn.primary { margin-top: 12px; }
+}
+.w-empty.error:is(.inline, :only-child) :is(.w-empty-msg, .w-empty-icon) {
+  color: var(--tilo-danger);
+}
+.w-scroll.fill > .w-col:has(> .w-spacer:first-child) > .w-empty.inline + .w-col:has(> input.w-input) {
+  & > input.w-input { box-sizing: border-box; min-height: 46px; padding-inline: 14px; font-size: 16px; }
+  & > .w-btn[data-fill] { justify-content: center; }
+  & > .w-btn.plain { min-height: 40px; height: auto; white-space: normal; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .w-nav-content > .w-empty:only-child,
+  .w-scroll.fill > .w-col:has(> .w-spacer:first-child) > .w-empty.inline {
+    transition: translate var(--tilo-move, 160ms) var(--tilo-settle, ease-out), opacity var(--tilo-fade, 120ms) ease;
+    @starting-style { opacity: 0; translate: 0 5px; }
+  }
 }
 .w-empty.inline { padding: 16px; }
 .w-empty-icon .tilo-glyph { width: 36px; height: 36px; opacity: 0.78; }

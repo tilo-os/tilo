@@ -1409,7 +1409,7 @@ export function mountWebShell({
       }
     }
     if (action === 'open-settings') {
-      openApp('settings', {section: arg.section || arg.page || ''});
+      openApp('settings', {section: arg.section || arg.page || arg.link || ''});
       return true;
     }
     if (action === 'workspace-settings' || action === 'show-invite') {

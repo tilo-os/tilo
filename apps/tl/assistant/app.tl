@@ -322,7 +322,17 @@ fn is_own_assistant_thread(me: Actor, thread: chat.Thread) -> Bool {
 /// it has.
 view window(a: Assistant) {
     let p = models.models
-    if not has_model(p) {
+    if let why = unreadable(p) {
+        ui.EmptyState(
+            "Couldn’t load models",
+            icon: .triangle_alert,
+            message: why,
+            error: true,
+            action: "Models & API keys",
+        ) {
+            on act: open_model_settings(a)
+        }
+    } else if not has_model(p) {
         ui.NavShell(content_kind: .page, title: std.say("Assistant")) {
             content: {
                 ui.Scroll(fill_height: true) {
@@ -330,36 +340,43 @@ view window(a: Assistant) {
                 }
             }
         }
+    } else if let why = unreadable(workspace.agents) {
+        ui.EmptyState(
+            "The workspace's agents could not be read",
+            message: why,
+            icon: .triangle_alert,
+            error: true,
+        )
     } else {
-        std.readable(of: workspace.agents, message: "The workspace's agents could not be read") {
-            match main_assistant(workspace.agents) {
-                .none => ui.NavShell(content_kind: .page, title: std.say("Assistant")) {
+        match main_assistant(workspace.agents) {
+            .none => ui.NavShell(content_kind: .page, title: std.say("Assistant")) {
+                content: {
+                    making(a)
+                }
+            },
+            .some(ag) => match chat.agent_member(ag) {
+                .none => ui.NavShell(
+                    content_kind: .page,
+                    title: std.say("Assistant"),
+                ) {
                     content: {
-                        making(a)
+                        if let why = unreadable(workspace.members) {
+                            ui.EmptyState(
+                                "Couldn’t load workspace members",
+                                message: why,
+                                icon: .triangle_alert,
+                                error: true,
+                            )
+                        } else {
+                            ui.EmptyState(
+                                "{ag.name} is unavailable",
+                                icon: .bot,
+                            )
+                        }
                     }
                 },
-                .some(ag) => match chat.agent_member(ag) {
-                    .none => ui.NavShell(
-                        content_kind: .page,
-                        title: std.say("Assistant"),
-                    ) {
-                        content: {
-                            if let why = unreadable(workspace.members) {
-                                std.unreadable_row(
-                                    "The workspace's agents could not be read",
-                                    why,
-                                )
-                            } else {
-                                ui.EmptyState(
-                                    "{ag.name} is unavailable",
-                                    icon: .bot,
-                                )
-                            }
-                        }
-                    },
-                    .some(who) => workspace_view(a, ag, who),
-                },
-            }
+                .some(who) => workspace_view(a, ag, who),
+            },
         }
     }
 }
@@ -1900,8 +1917,10 @@ view making(a: Assistant) {
             icon: .sparkles,
             message: "Your workspace has a model to answer with.",
             action: "Set up the assistant",
+            hint: "Models & API keys",
         ) {
             on act: make_assistant(a)
+            on hint_act: open_model_settings(a)
         } as set_up
     } else {
         ui.EmptyState(
@@ -3658,17 +3677,35 @@ view setup(a: Assistant, p: models.ModelProviders, onboarding: Bool = true) {
     stack(gap: .group, padding: .group, align: .center, fill: 1.0) {
         if onboarding {
             spacer()
-            ui.EmptyState(
-                "Choose the AI your assistant uses",
-                icon: .sparkles,
-                message: if note != "" {
-                    note
-                } else {
-                    "Sign in with an account you already have, or use an API key."
-                },
-                error: note != "",
-                inline: true,
-            )
+            if let provider = keyless {
+                ui.EmptyState(
+                    "Connect {provider.name}",
+                    icon: .key,
+                    message: if note != "" { note } else { "Paste your API key to continue." },
+                    error: note != "",
+                    inline: true,
+                )
+            } else if sign_in != "" {
+                ui.EmptyState(
+                    "Finish signing in",
+                    icon: .key,
+                    message: note,
+                    error: note != "",
+                    inline: true,
+                )
+            } else {
+                ui.EmptyState(
+                    "Choose the AI your assistant uses",
+                    icon: .sparkles,
+                    message: if note != "" {
+                        note
+                    } else {
+                        "Sign in with an account you already have, or use an API key."
+                    },
+                    error: note != "",
+                    inline: true,
+                )
+            }
         } else if note != "" {
             ui.Text(note, role: .caption)
         }
@@ -3713,42 +3750,26 @@ view setup(a: Assistant, p: models.ModelProviders, onboarding: Bool = true) {
                 }
             }
         } else if let provider = keyless {
-            stack(gap: .related, align: .center) {
-                row(gap: .related, align: .center) {
-                    ui.TextInput(
-                        bind: key,
-                        placeholder: "Your {provider.name} API key",
-                        secret: true,
-                    ) {
-                        on submit: {
-                            if key.trim() == "" {
-                                set(note, "Paste your {provider.name} API key first")
-                            } else {
-                                models
-                                    .set_key(
-                                        provider: provider.id,
-                                        key: key,
-                                    )
-                                    .then(set(key, ""))
-                                    .then(set(note, ""))
-                            }
-                        }
+            let save = models
+                .set_key(provider: provider.id, key: key)
+                .then(set(key, ""))
+                .then(set(note, ""))
+            stack(gap: .related, align: .center, max: 22rem) {
+                ui.TextInput(bind: key, placeholder: "Your {provider.name} API key", secret: true) {
+                    on submit: if key.trim() != "" {
+                        save
+                    } else {
+                        set(note, "Paste your {provider.name} API key first")
                     }
-                    ui.Button("Use this key", role: .primary) {
-                        on press: {
-                            if key.trim() == "" {
-                                set(note, "Paste your {provider.name} API key first")
-                            } else {
-                                models
-                                    .set_key(
-                                        provider: provider.id,
-                                        key: key,
-                                    )
-                                    .then(set(key, ""))
-                                    .then(set(note, ""))
-                            }
-                        }
-                    }
+                }
+                ui.Button(
+                    "Use this key",
+                    role: .primary,
+                    enabled: key.trim() != "",
+                    description: "Enter an API key first",
+                    fill,
+                ) {
+                    on press: save
                 }
                 ui.Button("Choose another way", role: .plain, size: .small) {
                     on press: models

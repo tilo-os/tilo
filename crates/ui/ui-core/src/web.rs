@@ -1028,7 +1028,13 @@ impl WebRender for EmptyState {
             let _ = write!(out, ">{}</button>", escape(act));
         }
         if let Some(hint) = props.hint.as_deref().filter(|s| !s.is_empty()) {
-            let _ = write!(out, "<div class=\"w-empty-hint\">{}</div>", escape(hint));
+            if ctx.has_event("hint_act") {
+                out.push_str("<button type=\"button\" class=\"w-empty-hint w-btn plain\"");
+                ctx.write_event_attrs("hint_act", out);
+                let _ = write!(out, ">{}</button>", escape(hint));
+            } else {
+                let _ = write!(out, "<div class=\"w-empty-hint\">{}</div>", escape(hint));
+            }
         }
         out.push_str("</div>");
     }

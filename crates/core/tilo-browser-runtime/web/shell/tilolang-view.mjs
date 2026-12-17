@@ -64,7 +64,8 @@ const SETTINGS_PANE_LABELS = Object.freeze({
 });
 
 export function resolveSettingsPane(section) {
-  const raw = String(section ?? '').trim().toLowerCase().replace(/-/g, '_');
+  const raw = String(section ?? '').trim().toLowerCase()
+    .replace(/^settings:\/\//, '').split(/[/?#]/, 1)[0].replace(/-/g, '_');
   if (!raw) return '';
   if (raw === 'models' || raw === 'agent_models') return 'agent_models';
   if (raw === 'external_accounts' || raw === 'accounts') return 'accounts';
@@ -2954,8 +2955,7 @@ export function mountTilolangApp({
     }
     followReplies();
     if (pendingSection && resolvedAppId === 'so.tilo.settings') {
-      const sec = pendingSection;
-      if (selectSectionNow(sec)) pendingSection = '';
+      selectSectionNow(pendingSection);
     }
     onNoticesChanged?.();
     reportDocument();
@@ -3973,13 +3973,16 @@ export function mountTilolangApp({
     if (!pane || !engine || handle == null || disposed) return false;
     const expectedLabel = (SETTINGS_PANE_LABELS[pane] || pane.replace(/_/g, ' ')).toLowerCase();
     const items = [...surface.querySelectorAll('.w-nav-item[data-k]')];
-    const match = items.find(btn => {
+    const match = items.find(btn => btn.dataset.navKey === pane) ?? items.find(btn => {
       const k = String(btn.dataset.k || '').toLowerCase();
       if (k === pane || k.endsWith(`/${pane}`) || k.endsWith(`:${pane}`) || k.includes(`"${pane}"`)) return true;
       const lbl = (btn.querySelector('.w-nav-item-label')?.textContent || btn.textContent || '').trim().toLowerCase();
       return lbl === expectedLabel;
     });
     if (!match) return false;
+    // The command synchronously renders another page with the same sidebar.
+    // Consume its destination before that render can select it again.
+    pendingSection = '';
     sendWebCmd({kind: 'fire', level: match.dataset.lvl || 'root', key: match.dataset.k, event: match.dataset.ev || 'select'});
     return true;
   }
@@ -4120,8 +4123,7 @@ export function mountTilolangApp({
         await onReady({engine, handle, setReading, selectSection: selectSectionNow});
       }
       if (pendingSection) {
-        const sec = pendingSection;
-        if (selectSectionNow(sec)) pendingSection = '';
+        selectSectionNow(pendingSection);
       }
     } catch (err) {
       if (disposed) return;
@@ -4155,11 +4157,7 @@ export function mountTilolangApp({
     setReading,
     selectSection(section) {
       pendingSection = String(section || '').trim();
-      if (pendingSection && selectSectionNow(pendingSection)) {
-        pendingSection = '';
-        return true;
-      }
-      return false;
+      return selectSectionNow(pendingSection);
     },
     getActiveThreadId() {
       const sel = surface.querySelector('.w-nav-item.selected[data-k], .w-list-row.selected[data-k], [data-active-thread], [data-conversation-id]');

@@ -1773,6 +1773,34 @@ test('the Music package clip keeps playing through updates and releases its URL 
   assert.equal(result.commands.filter(e=>e==='ended').length,1);
 });
 
+test('Assistant settings links open the localized model pane once per navigation', async t => {
+  const tab = await fixture(t, `
+    const body = '<button class="w-nav-item" data-k="node-1" data-nav-key="agent_models">Agentenmodelle</button>';
+    export default function init(){ window.selections=[]; }
+    export function web_open_app(){return JSON.stringify({ok:true,handle:1,body})}
+    export function web_act(h,raw){
+      const cmd=JSON.parse(raw);
+      window.selections.push([cmd.key,cmd.event]);
+      if(window.selections.length>2) return JSON.stringify({ok:true});
+      return JSON.stringify({ok:true,body});
+    }
+    export function web_close_app(){}
+  `);
+  const result = await tab.evaluate(`(async()=>{
+    const {mountTilolangApp}=await import('/shell/tilolang-view.mjs');
+    let pane;
+    await new Promise(onReady=>{
+      pane=mountTilolangApp({container:document.body,appDir:'apps/tl/settings',appId:'so.tilo.settings',
+        initialSection:'settings://agent_models',client:{onChanges(){return ()=>{};}},onReady});
+    });
+    const opened=window.selections.length;
+    pane.selectSection('models');
+    pane.dispose();
+    return [opened,window.selections];
+  })()`);
+  assert.deepEqual(result,[1,[['node-1','select'],['node-1','select']]]);
+});
+
 test('compact toolbar opens chat actions in place and keeps the contextual New chat', async t => {
   const css = readFileSync(new URL('../../../../ui/ui-base/src/web_components.css', import.meta.url), 'utf8');
   const body = `<div class="w-nav-head"><div class="w-nav-actions">

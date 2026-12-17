@@ -722,6 +722,39 @@ fn assistant_setup_has_one_window_header_and_one_set_of_commands() {
     assert!(html.contains("Sign in with ChatGPT"));
     assert_eq!(html.matches(r#"<header class="w-nav-head">"#).count(), 1);
     assert_eq!(html.matches(r#"class="w-overflow-menu""#).count(), 1);
+    let h = handle(&assistant);
+    let models = |configured| {
+        let reading = serde_json::json!({"providers": [{
+            "id":"test","name":"Test","enabled":true,"configured":configured,
+            "protocol":"open-ai-compatible","endpoint":"http://127.0.0.1:1/v1",
+            "signs_in":false,"models":[],"default_model":"test-model",
+            "account":null,"reasoning":null,"headers":[],
+        }],"defaultProvider":null,"assignments":[],"presets":[],"local":null});
+        let update: Json = serde_json::from_str(&tilolang_web::web_set_reading(
+            h,
+            "models",
+            &reading.to_string(),
+        ))
+        .expect("model update");
+        update["body"].as_str().expect("setup step").to_owned()
+    };
+    let key = models(false);
+    assert!(key.contains("Connect Test") && key.contains(r#"type="password""#));
+    let ready = models(true);
+    assert!(ready.contains("Your assistant is almost ready"));
+    let settings = ready
+        .split_once(">Models &amp; API keys</button>")
+        .expect("model settings hint")
+        .0
+        .rsplit_once("<button")
+        .expect("hint is a button")
+        .1;
+    let answer = fire(h, settings);
+    let call = &answer["pressed"][0];
+    assert_eq!(
+        call["argument"]["link"], "settings://agent_models",
+        "{call}"
+    );
     assert!(tilolang_web::web_close_app(handle(&assistant)));
 }
 
