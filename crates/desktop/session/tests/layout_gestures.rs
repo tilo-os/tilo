@@ -163,6 +163,7 @@ fn three_fingers_carry_the_strip_and_it_glides_on() {
     // The row in front is drawn at the pan the desktop presents, which lands a pass after the
     // windows are placed: the gesture starts from where the person sees the row.
     settle(&mut session);
+    // Single-place windows expose the full window name, including the app.
     // The row keeps the window in front in view, so a window picked by its place among six may
     // stand off the screen with its bar out of reach: the marker is one of the windows the shell
     // draws, and the direction it moves when the fingers carry the row is what is asserted.
@@ -170,10 +171,10 @@ fn three_fingers_carry_the_strip_and_it_glides_on() {
         crate::common::places(session)
             .into_iter()
             .map(|place| {
-                if place.title.is_empty() {
-                    place.name
-                } else {
+                if place.name.is_empty() {
                     place.title
+                } else {
+                    place.name
                 }
             })
             .find(|name| on_screen(session, name).is_some())
@@ -289,10 +290,10 @@ fn the_strip_in_front_presents_its_pan_and_the_pan_verb_moves_it() {
             crate::common::places(session)
                 .into_iter()
                 .map(|place| {
-                    if place.title.is_empty() {
-                        place.name
-                    } else {
+                    if place.name.is_empty() {
                         place.title
+                    } else {
+                        place.name
                     }
                 })
                 .filter_map(|name| on_screen(session, &name).map(|(x, ..)| (name, x)))
