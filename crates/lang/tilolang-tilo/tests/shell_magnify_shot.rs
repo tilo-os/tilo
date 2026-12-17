@@ -420,9 +420,25 @@ fn pinned_icons_stay_centred_when_resized_from_either_end() {
             icons.first().unwrap().x0 - 6.
         };
         let y = icons.first().unwrap().center().y;
+        settle(&mut shell);
+        let idle = shell.harness.render_rgba();
         shell.harness.hover_at(x, y);
         shell.exchange();
+        settle(&mut shell);
         let resting = shell.harness.render_rgba();
+        let rails = (usize_of_f64(y) - 12..usize_of_f64(y) + 12)
+            .filter(|row| {
+                let start = (row * 1280 + usize_of_f64(x) - 4) * 4;
+                idle[start..start + 32] != resting[start..start + 32]
+            })
+            .count();
+        assert!(rails >= 12, "only {rails} rows of grip feedback at {x},{y}");
+        assert_eq!(dock(&shell), icons, "aiming at the grip moved the apps");
+        if cancel {
+            let out = captures();
+            std::fs::create_dir_all(&out).expect("the captures' directory");
+            shell.harness.render_png(&out.join("dock-resize-hover.png"));
+        }
         shell.harness.press_and_hold_at(x, y);
         shell.exchange();
         let pressed = shell.harness.render_rgba();

@@ -323,6 +323,42 @@ tilo_test_env::scenario! {
         );
     }
 
+    phase captured_moves_keep_hover_in_sync_across_the_edge;
+    {
+        use std::cell::RefCell;
+        use std::rc::Rc;
+        use winit::event::{DeviceId, ElementState, MouseButton, WindowEvent};
+
+        let hits = Rc::new(RefCell::new(Vec::new()));
+        let sink = Rc::clone(&hits);
+        let mut drawing = Drawing {
+            rect: Rect::new(0., 0., 12., 48.),
+            shapes: vec![Shape::Rect {
+                x: 0., y: 0., w: 1., h: 1., round: 0.,
+                fill: None, stroke: None, weight: Weight::Regular,
+            }],
+            on_hover: Some(Box::new(move |at| sink.borrow_mut().push(at))),
+            on_drag: Some(Box::new(|_, _| {})),
+            ..Drawing::default()
+        };
+        let moved = |y| WindowEvent::CursorMoved {
+            device_id: DeviceId::dummy(),
+            position: winit::dpi::PhysicalPosition::new(12., y),
+        };
+        let press = WindowEvent::MouseInput {
+            device_id: DeviceId::dummy(),
+            state: ElementState::Pressed,
+            button: MouseButton::Left,
+        };
+        drawing.gesture(&moved(48.), 2.);
+        drawing.gesture(&press, 2.);
+        for y in [-4., -16., 6., 48.] {
+            assert!(drawing.gesture(&moved(y), 2.));
+        }
+        drawing.gesture(&WindowEvent::Focused(false), 2.);
+        assert_eq!(*hits.borrow(), [Some(0), None, Some(0), None]);
+    }
+
     phase a_pen_presses_and_middles_pan;
     {
         use std::cell::RefCell;

@@ -254,6 +254,8 @@ pub enum Shape {
 }
 
 enum Lowered {
+    // Common chart bars and resize handles can be hit-tested directly.
+    Box(RoundedRect),
     Area(BezPath),
     Outline(BezPath),
 }
@@ -278,9 +280,7 @@ impl Shape {
             } => {
                 let rect = Rect::from_points(at(*x, *y), at(x + w, y + h));
                 let radius = round.clamp(0.0, 0.5) * rect.width().min(rect.height());
-                Some(Lowered::Area(
-                    RoundedRect::from_rect(rect, radius).to_path(0.1),
-                ))
+                Some(Lowered::Box(RoundedRect::from_rect(rect, radius)))
             }
             Self::Ellipse { cx, cy, rx, ry, .. } | Self::Oval { cx, cy, rx, ry, .. } => {
                 Some(Lowered::Area(
@@ -626,6 +626,7 @@ impl Drawing {
             .rev()
             .find_map(|(index, shape)| {
                 let hit = match shape.lowered(self.rect) {
+                    Some(Lowered::Box(rect)) => rect.contains(point),
                     Some(Lowered::Area(path)) => path.contains(point),
                     Some(Lowered::Outline(path)) => {
                         path.bounding_box().inflate(reach, reach).contains(point)
@@ -875,9 +876,20 @@ impl Drawing {
                     }
                     return None;
                 }
-                let Some(Lowered::Area(path) | Lowered::Outline(path)) = shape.lowered(bounds)
-                else {
+                // A transparent hit region needs no paint geometry.
+                if matches!(
+                    shape,
+                    Shape::Rect {
+                        fill: None,
+                        stroke: None,
+                        ..
+                    }
+                ) {
                     return None;
+                }
+                let path = match shape.lowered(bounds)? {
+                    Lowered::Box(rect) => rect.to_path(0.1),
+                    Lowered::Area(path) | Lowered::Outline(path) => path,
                 };
                 match shape {
                     Shape::Area {
@@ -963,6 +975,12 @@ impl Drawing {
     /// drag from press to release, a wheel turn, a pinch. Answers whether it is one this drawing
     /// takes, so a window can stop the event there instead of scrolling or panning under it.
     pub(crate) fn gesture(&mut self, event: &WindowEvent, scale_factor: f64) -> bool {
+        if matches!(
+            event,
+            WindowEvent::CursorLeft { .. } | WindowEvent::Focused(false)
+        ) {
+            self.hover(None);
+        }
         if self.drag.held
             && let Some(cancel) = self.on_drag_cancel.as_mut()
             && (matches!(event, WindowEvent::Focused(false))
@@ -980,6 +998,16 @@ impl Drawing {
                     && let Some(pointer) = self.on_pointer.as_mut()
                 {
                     pointer(x, y);
+                }
+                // Captured moves end here, before handle_event sees them. Keep the
+                // shape under the pointer current even when a drag leaves the box.
+                if self.on_hover.is_some() {
+                    let under = if self.rect.contains(self.drag.cursor) {
+                        self.shape_at(self.drag.cursor, 1.0)
+                    } else {
+                        None
+                    };
+                    self.hover(under);
                 }
                 // A pan goes on where the pointer goes, and a drag with it, past the drawing's
                 // edge as well: what it moves follows the hand.
@@ -1194,33 +1222,18 @@ impl Widget for Drawing {
             *ctx.handled = true;
             return;
         }
-        match event {
-            // The place it came to is the gesture's, read before this: what is left is the shape
-            // under it.
-            WindowEvent::CursorMoved { .. } => {
-                if self.on_hover.is_some() {
-                    let under = if self.rect.contains(self.drag.cursor) {
-                        self.shape_at(self.drag.cursor, 1.0)
-                    } else {
-                        None
-                    };
-                    self.hover(under);
-                }
-            }
-            WindowEvent::CursorLeft { .. } => self.hover(None),
-            WindowEvent::MouseInput {
-                state: ElementState::Pressed,
-                button: MouseButton::Left,
-                ..
-            } if self.rect.contains(self.drag.cursor) => {
-                if let Some(index) = self.shape_at(self.drag.cursor, 1.0)
-                    && let Some(press) = self.on_press.as_mut()
-                {
-                    press(index);
-                    *ctx.handled = true;
-                }
-            }
-            _ => {}
+        if let WindowEvent::MouseInput {
+            state: ElementState::Pressed,
+            button: MouseButton::Left,
+            ..
+        } = event
+            && self.on_press.is_some()
+            && self.rect.contains(self.drag.cursor)
+            && let Some(index) = self.shape_at(self.drag.cursor, 1.0)
+            && let Some(press) = self.on_press.as_mut()
+        {
+            press(index);
+            *ctx.handled = true;
         }
     }
 

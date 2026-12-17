@@ -416,6 +416,7 @@ dock_destination = idaug3yx
 dock_drop@Shell = aelkxtn4
 dock_focus = hqhmrsgp
 dock_grip = twvrg2s5
+dock_grip.hovered = kk5cr46e
 dock_grip.origin = lnbbvkgn
 dock_ground = gb3g4lte
 dock_item_name = y45hdphl

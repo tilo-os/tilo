@@ -65,6 +65,7 @@ view dock_grip(
     cap: Bool = false,
 ) {
     state origin: Float = 0.0
+    state hovered: Option<Int> = .none
     let element = if let d = extra { d.id() } else { "dock" }
     let edge = extra?.edge ?? s.dock_edge
     let side = edge == .left or edge == .right
@@ -75,27 +76,42 @@ view dock_grip(
     let breadth = if cap { 12.0 } else { 16.0 }
     let active = preview > 0.0
     let extent = if s.dock_size == .large { (40.0 * scale).max(36.0).min(48.0) } else { 36.0 }
-    let stroke = if active or cap { 2.0 } else { 1.5 } / breadth
-    let length = if active { 0.8 } else if cap { 12.0 / extent } else { 0.62 }
-    let split = if active { 0.14 } else { 0.0 }
+    let aimed = hovered != .none
+    let stroke = if active { 2.0 } else if aimed { 1.5 } else if cap { 3.0 } else { 1.0 } / breadth
+    let length = if active { 0.8 } else if aimed { 0.54 } else if cap { 3.0 / extent } else { 0.62 }
+    let split = if active { 0.17 } else if aimed { 0.12 } else { 0.0 }
+    // Keep the last shape unpainted. It receives hover across the entire
+    // handle, including the space between the rails as they separate.
     ui.Drawing(
-        [-1.0, 1.0]
+        [-1.0, 1.0, 0.0]
             .map(
-                i -> ui.Shape.rect(
-                    x: if side { (1.0 - length) / 2.0 } else { 0.5 + i * split - stroke / 2.0 },
-                    y: if side { 0.5 + i * split - stroke / 2.0 } else { (1.0 - length) / 2.0 },
-                    w: if side { length } else { stroke },
-                    h: if side { stroke } else { length },
-                    round: 0.5,
-                    fill: .some(if active { .accent } else { .track }),
-                ),
+                i -> if i == 0.0 {
+                    ui.Shape.rect(x: 0.0, y: 0.0, w: 1.0, h: 1.0, fill: .none, stroke: .none)
+                } else {
+                    ui.Shape.rect(
+                        x: if side {
+                            (1.0 - length) / 2.0
+                        } else { 0.5 + i * split - stroke / 2.0 },
+                        y: if side {
+                            0.5 + i * split - stroke / 2.0
+                        } else { (1.0 - length) / 2.0 },
+                        w: if side { length } else { stroke },
+                        h: if side { stroke } else { length },
+                        round: 0.5,
+                        fill: .some(
+                            if active { .accent } else if aimed { .muted } else { .track },
+                        ),
+                    )
+                },
             ),
+        motion: .brisk,
         cursor: if side { .resize_horizontal } else { .resize_vertical },
         meaning: .picture,
         label: .some("Resize dock"),
         width: .some(if side { extent } else { breadth }),
         height: .some(if side { breadth } else { extent }),
     ) {
+        on hover(at): set(hovered, at)
         on drag_start(x, y): set(origin, scale - grip_position(edge, x, y))
             .then(set(preview, scale))
         on drag_cancel: set(preview, 0.0)
