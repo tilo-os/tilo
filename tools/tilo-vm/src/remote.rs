@@ -72,10 +72,8 @@ impl Machine {
             .map_err(|error| login_error(&anyhow::anyhow!("{error}")))?;
         let native = tilo_device_identity::login::daemon::native_in(&sockets);
         // A computer a ticket logged in acts in its person's own workspace, as the certificate the
-        // login filed names them.
-        if let Some(device) = tilo_device_identity::login::served_device_key(place.keys())
-            && let Some(cert) = tilo_device_identity::login::ticket_cert(place.keys(), &device)
-        {
+        // login filed for `user-identity/pubkey.bin` names them.
+        if let Some(cert) = tilo_device_identity::login::served_cert(place.keys()) {
             return Ok(Some(Self {
                 device: cert.device_public_key,
                 user: cert.user_public_key,

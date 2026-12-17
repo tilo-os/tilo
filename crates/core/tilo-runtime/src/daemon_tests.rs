@@ -2376,6 +2376,65 @@ fn the_persons_own_daemon_starts_their_shell_when_their_account_asks() {
     assert!(refused["error"].is_string(), "{refused}");
 }
 
+/// A daemon that runs as its person's own account says who it serves from the one record of the
+/// device's person: the person its account filed first, and the name their certificate gives the
+/// device, though another person's certificate names the device's key too.
+#[test]
+fn the_persons_own_daemon_serves_the_person_filed_first() {
+    use io::{BufRead as _, Write as _};
+    use serde_json::{Value, json};
+    use tilo_api::daemon::admission::Admission;
+    const DAEMON: u32 = 1000;
+
+    let dir = tempfile::tempdir().unwrap();
+    let keys = tilo_device_identity::IdentityPaths::under(dir.path().join("identity"));
+    let (key, _) = tilo_device_identity::persist::load_or_create_device_key(&keys).unwrap();
+    let _taken = tilo_device_identity::persist::take_device_key(&keys).unwrap();
+    let place = tilo_device_identity::login::Place::at(dir.path().join("login"), keys);
+    let (person, other) = (
+        ed25519_dalek::SigningKey::from_bytes(&[0x72; 32]),
+        ed25519_dalek::SigningKey::from_bytes(&[0x71; 32]),
+    );
+    for root in [&person, &other] {
+        let mut cert = tilo_user_identity::DeviceCert {
+            user_public_key: root.verifying_key().to_bytes(),
+            device_public_key: key.verifying_key().to_bytes(),
+            device_label: "laptop".to_owned(),
+            capabilities: tilo_user_identity::DeviceCapabilities::member(),
+            issued_at_ns: tilo_clock::unix_now_ns(),
+            expires_at_ns: None,
+            signature: [0; 64],
+            issuer: None,
+        };
+        tilo_user_identity::sign_device_cert(&mut cert, root).unwrap();
+        tilo_device_identity::login::file_certificate(&place, &cert).unwrap();
+    }
+    let answers = crate::device::unclaimed::DeviceOnly::new(key, place);
+    let admission: &'static Admission = Box::leak(Box::new(Admission::new(DAEMON, false)));
+    let native = std::sync::Arc::new(super::Native::new(answers, test_peer, admission));
+    let socket = dir.path().join("native.sock");
+    let listener = tilo_files::native::private::bind_socket(&socket).unwrap();
+    std::thread::spawn(move || native.accept(&listener));
+
+    PEER.store(DAEMON, std::sync::atomic::Ordering::SeqCst);
+    let mut stream = std::os::unix::net::UnixStream::connect(&socket).unwrap();
+    stream
+        .set_read_timeout(Some(Duration::from_secs(10)))
+        .unwrap();
+    writeln!(stream, "{}", json!({"native": "account#who"})).unwrap();
+    let mut line = String::new();
+    io::BufReader::new(stream)
+        .read_line(&mut line)
+        .expect("the daemon answers");
+    let who: Value = serde_json::from_str(&line).unwrap();
+    assert_eq!(
+        who["person"],
+        hex::encode(person.verifying_key().to_bytes()),
+        "the account's person is the device's: {who}"
+    );
+    assert_eq!(who["label"], "laptop", "{who}");
+}
+
 /// Names the test below when this executable runs as the shell a session asked the daemon to
 /// start with it.
 const NESTED_SHELL: &str = "TILO_NESTED_SHELL_HELPER";

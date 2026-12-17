@@ -572,6 +572,7 @@ fn a_login_stopped_between_its_certificate_and_identity_is_finished_at_the_next_
 
     // The cut is the identity's own first write: the person's key path is taken by a directory,
     // so the login stops there, with everything it filed before it.
+    std::fs::remove_file(&keys.user_pubkey).unwrap();
     std::fs::create_dir_all(&keys.user_pubkey).unwrap();
     let cut = tilo_identity::provisioning::adopt_login_certificate(
         &crate::device::services::this_accounts_root_dir().unwrap(),
@@ -642,5 +643,75 @@ fn a_certificate_with_no_entry_beside_it_is_said_and_dropped() {
     assert!(
         super::unclaimed::finish_stopped_sign_in(&place, &key, &profile, own).is_ok(),
         "a computer that never signed in is waited on for one, not failed"
+    );
+}
+
+/// A device whose daemon took its key, its key and certificates kept in `dir`: its key, its
+/// place, and the hold on its key, which certificates are filed under.
+fn a_device_in(
+    dir: &std::path::Path,
+) -> (
+    SigningKey,
+    Place,
+    tilo_device_identity::persist::DeviceKeyLock,
+) {
+    let keys = tilo_device_identity::IdentityPaths::under(dir.join("identity"));
+    keys.ensure_directories().unwrap();
+    let key = SigningKey::from_bytes(&[0x5d; 32]);
+    let taken = super::ticket_tests::the_daemons_key(&keys, &key);
+    (key, Place::at(dir.join("login"), keys), taken)
+}
+
+/// A computer's person is the first person whose certificate for its key was filed: a second
+/// person's sign-in on it files their certificate beside the first's and never takes the device
+/// over, whichever of the two is filed first: the device is served as the first's certificate.
+#[test]
+fn the_first_person_filed_stays_the_devices_person() {
+    let ada = SigningKey::from_bytes(&[0x61; 32]);
+    let bo = SigningKey::from_bytes(&[0x62; 32]);
+    for (first, second) in [(&ada, &bo), (&bo, &ada)] {
+        let dir = tempfile::tempdir().unwrap();
+        let (key, place, _taken) = a_device_in(dir.path());
+        for person in [first, second] {
+            tilo_device_identity::login::file_certificate(&place, &signed_for(person, &key, "pc"))
+                .unwrap();
+        }
+        let device = crate::device::unclaimed::DeviceOnly::new(key.clone(), place.clone());
+        assert_eq!(
+            tilo_device_identity::login::certified_by(&place, &device.public_key()).len(),
+            2,
+            "both people's certificates name the key"
+        );
+        let first = first.verifying_key().to_bytes();
+        assert_eq!(
+            device.person(),
+            Some(first),
+            "the person filed first is the device's"
+        );
+        let served = tilo_device_identity::login::served_cert(place.keys());
+        assert_eq!(served.map(|cert| cert.user_public_key), Some(first));
+    }
+}
+
+/// A certificate for this computer's key that was filed with no person named beside it is
+/// nobody's: the device has no person, and is nobody's device yet.
+#[test]
+fn a_certificate_filed_with_no_person_named_is_nobodys() {
+    let dir = tempfile::tempdir().unwrap();
+    let keys = tilo_device_identity::IdentityPaths::under(dir.path().join("identity"));
+    keys.ensure_directories().unwrap();
+    let key = SigningKey::from_bytes(&[0x5e; 32]);
+    let cert = signed_for(&SigningKey::from_bytes(&[0x63; 32]), &key, "pc");
+    tilo_device_identity::persist::write_device_cert(
+        &keys.device_cert_for_user(&cert.user_public_key),
+        &cert,
+    )
+    .unwrap();
+    let place = Place::at(dir.path().join("login"), keys);
+    let device = crate::device::unclaimed::DeviceOnly::new(key.clone(), place.clone());
+    assert_eq!(device.person(), None, "the certificate names no person");
+    assert!(
+        !tilo_device_identity::login::claimed(&place, &key.verifying_key().to_bytes()),
+        "a device with no person is nobody's"
     );
 }

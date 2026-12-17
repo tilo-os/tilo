@@ -711,16 +711,20 @@ pub(crate) fn finish_stopped_sign_in(
 }
 
 /// Whether this computer's identity is one its person's services can start as: the account's
-/// identity store names a person this device holds a certificate for, naming its key
-/// ([`tilo_identity::trusted_device::serving_in`]). This is the one answer the daemon asks before
+/// identity store names this device's person ([`tilo_device_identity::login::person`]), whose
+/// certificate names its key ([`tilo_identity::trusted_device::serving_in`]). This is the one answer the daemon asks before
 /// it starts the person's services and the services ask when they start, so a certificate no
 /// identity names and an identity no certificate backs both leave the daemon serving its device
 /// alone.
 #[must_use]
 pub(crate) fn claimed(place: &Place, key: &SigningKey, profile: &Path, own: u32) -> bool {
+    let device = key.verifying_key().to_bytes();
     let serving = crate::device::services::device_identity_dir(profile, own, place.keys())
         .and_then(|dir| tilo_identity::trusted_device::serving_in(&dir, place.keys()));
-    serving.is_ok_and(|(device, _)| device.verifying_key() == key.verifying_key())
+    serving.is_ok_and(|(key, cert)| {
+        key.verifying_key().to_bytes() == device
+            && tilo_device_identity::login::person(place, &device) == Some(cert.user_public_key)
+    })
 }
 
 /// Spend the ticket in `credentials`' [`TICKET_CREDENTIAL`] to make this computer, whose device
@@ -951,19 +955,14 @@ impl DeviceOnly {
         self.0.key.verifying_key().to_bytes()
     }
 
-    /// The person whose certificate names this device first, when one does.
+    /// This device's person, once it has one ([`tilo_device_identity::login::person`]).
     pub(crate) fn person(&self) -> Option<[u8; 32]> {
-        tilo_device_identity::login::certified_by(&self.0.place, &self.public_key())
-            .first()
-            .copied()
+        tilo_device_identity::login::person(&self.0.place, &self.public_key())
     }
 
-    /// The name its person's certificate gives this device, once one names it.
+    /// The name its person's certificate gives this device, once it has a person.
     pub(crate) fn label(&self) -> Option<String> {
-        let keys = self.0.place.keys();
-        tilo_device_identity::persist::read_owner_cert(keys)
-            .ok()
-            .flatten()
+        tilo_device_identity::login::served_cert(self.0.place.keys())
             .filter(|cert| cert.device_public_key == self.public_key())
             .map(|cert| cert.device_label)
     }

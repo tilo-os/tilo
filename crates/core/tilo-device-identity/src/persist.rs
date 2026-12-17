@@ -624,6 +624,21 @@ pub fn write_public_key(path: &Path, pubkey: &[u8; 32]) -> io::Result<()> {
     write_public_file(path, pubkey)
 }
 
+/// Write `pubkey` at `path` only while nothing is there, never replacing a key another writer
+/// published first, even concurrently; `false` when the name was taken.
+///
+/// # Errors
+/// The key cannot be written.
+pub fn create_public_key(path: &Path, pubkey: &[u8; 32]) -> io::Result<bool> {
+    tilo_files::native::atomic::create_with_temp_opener(path, pubkey, |tmp| {
+        let mut options = fs::OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        std::os::unix::fs::OpenOptionsExt::mode(&mut options, PUBLIC_FILE_MODE);
+        options.open(tmp)
+    })
+}
+
 /// Most revocations one device's list holds.
 pub const MAX_REVOCATIONS: usize = 4096;
 /// Largest revocation list file this reads.

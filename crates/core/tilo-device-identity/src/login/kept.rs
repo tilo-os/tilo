@@ -84,12 +84,22 @@ impl Place {
     }
 }
 
-/// Whether a person's certificate names this computer's device key `device`, among the device's
-/// certificates in `place`. A computer no certificate names yet is served with its key alone, and
-/// a ticket logs it in through its daemon.
+/// Whether this computer, whose device key is `device`, is a person's device ([`person`]). A
+/// computer that is nobody's yet is served with its key alone, and a ticket logs it in through
+/// its daemon.
 #[must_use]
 pub fn claimed(place: &Place, device: &[u8; 32]) -> bool {
-    !certified_by(place, device).is_empty()
+    person(place, device).is_some()
+}
+
+/// The person this computer is the device of, by their root key: the one
+/// `user-identity/pubkey.bin` names, once the certificate filed for them names the device key
+/// `device`. A certificate filed for anyone else makes the device theirs too, never its person.
+#[must_use]
+pub fn person(place: &Place, device: &[u8; 32]) -> Option<[u8; 32]> {
+    served_cert(&place.keys)
+        .filter(|cert| cert.device_public_key == *device)
+        .map(|cert| cert.user_public_key)
 }
 
 /// The people, by their root keys, whose certificates among the device's certificates in `place`
@@ -245,7 +255,9 @@ pub fn file_login(place: &Place, device: &Device) -> Result<()> {
 }
 
 /// File `cert`, the certificate a person's root signed for this computer's device key, among the
-/// device's certificates in `place`: it makes the device theirs ([`claimed`]).
+/// device's certificates in `place`, and name its person the device's when it is nobody's yet
+/// ([`person`]). The person is named after the certificate is written, so the name never stands
+/// without it.
 ///
 /// # Errors
 /// The certificate is for another key than this computer's, or it cannot be written.
@@ -253,10 +265,13 @@ pub fn file_certificate(place: &Place, cert: &DeviceCert) -> Result<()> {
     if cert.device_public_key != this_device(&place.keys)? {
         bail!("the certificate is for another device key than this computer's");
     }
-    write_device_cert(
-        &place.keys.device_cert_for_user(&cert.user_public_key),
-        cert,
-    )?;
+    let keys = &place.keys;
+    write_device_cert(&keys.device_cert_for_user(&cert.user_public_key), cert)?;
+    // Only while the device has no person: a second account's sign-in, even one filing at the
+    // same moment, files its own certificate beside the first person's and never takes the
+    // device over.
+    keys.ensure_directories()?;
+    crate::persist::create_public_key(&keys.user_pubkey, &cert.user_public_key)?;
     Ok(())
 }
 
@@ -313,50 +328,16 @@ pub fn agent_of(label: &str) -> &str {
         .trim()
 }
 
-/// The certificate a ticket's login filed for the device key `device` among the certificates in
-/// `keys` ([`file_certificate`]): one naming it for another person than the identity founded
-/// there, if any was, the newest when several do. `None` where no ticket logged it in.
-#[must_use]
-pub fn ticket_cert(keys: &IdentityPaths, device: &[u8; 32]) -> Option<DeviceCert> {
-    let founded = crate::persist::read_public_key(&keys.user_pubkey).ok();
-    let persons = keys.device_cert_for_user(&[0; 32]);
-    std::fs::read_dir(persons.parent()?)
-        .ok()?
-        .filter_map(Result::ok)
-        .filter_map(|entry| {
-            let cert = read_device_cert(&entry.path()).ok()?;
-            Some((entry.metadata().ok()?.modified().ok()?, cert))
-        })
-        .filter(|(_, cert)| {
-            cert.device_public_key == *device && Some(cert.user_public_key) != founded
-        })
-        .max_by_key(|(modified, _)| *modified)
-        .map(|(_, cert)| cert)
-}
-
-/// The certificate this computer's device key is served as, read without the key: the device's
-/// own, else the newest of those it holds for its persons. `None` before anything certifies it.
+/// The certificate this computer's device key is served as, read without the key: the one filed
+/// for the person `user-identity/pubkey.bin` names ([`person`]). `None` before anyone is its
+/// person.
 #[must_use]
 pub fn served_cert(keys: &IdentityPaths) -> Option<DeviceCert> {
-    if let Ok(Some(cert)) = crate::persist::read_owner_cert(keys) {
-        return Some(cert);
-    }
-    let persons = keys.device_cert_for_user(&[0; 32]);
-    std::fs::read_dir(persons.parent()?)
-        .ok()?
-        .filter_map(Result::ok)
-        .filter_map(|entry| {
-            let cert = read_device_cert(&entry.path()).ok()?;
-            Some((entry.metadata().ok()?.modified().ok()?, cert))
-        })
-        .max_by_key(|(modified, _)| *modified)
-        .map(|(_, cert)| cert)
+    crate::persist::read_owner_cert(keys).ok().flatten()
 }
 
 /// The device key this computer's daemon serves as, from a certificate of it in `keys`
-/// ([`served_cert`]), so the secret is not read. A computer whose device certificate went (one in
-/// an encoding no build reads) has its key certified for its person beside it, and every one of
-/// those names the same key. `None` before anything certifies it.
+/// ([`served_cert`]), so the secret is not read. `None` before anyone is its person.
 #[must_use]
 pub fn served_device_key(keys: &IdentityPaths) -> Option<[u8; 32]> {
     served_cert(keys).map(|cert| cert.device_public_key)
@@ -438,6 +419,7 @@ mod tests {
                 };
                 tilo_user_identity::sign_device_cert(&mut cert, &root_key).unwrap();
                 write_device_cert(&keys.device_cert_for_user(&user), &cert).unwrap();
+                crate::persist::write_public_key(&keys.user_pubkey, &user).unwrap();
                 assert!(
                     !keys.device_privkey.exists(),
                     "this computer keeps no device key here, so naming its daemon must not need one"
@@ -476,6 +458,7 @@ mod tests {
         };
         tilo_user_identity::sign_device_cert(&mut cert, &root_key).unwrap();
         write_device_cert(&keys.device_cert_for_user(&cert.user_public_key), &cert).unwrap();
+        crate::persist::write_public_key(&keys.user_pubkey, &cert.user_public_key).unwrap();
         assert!(
             served_device_key(&keys).is_some(),
             "a device of its own is served by its daemon"
