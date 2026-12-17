@@ -2692,7 +2692,7 @@ impl ResourceStore {
             value,
         };
         if let Some(content) = held.content.as_mut() {
-            apply_edit(content, &edit);
+            apply_edit(content, &edit)?;
         }
         self.write(txn, doc, Some(held), |dirty| dirty.edits.push(edit))
     }
@@ -3616,11 +3616,11 @@ impl ResourceStore {
     /// map each made of their own would keep only one of them. So with a counter: two people
     /// counting at once both add to the one made here, where each making their own would keep
     /// only one count.
-    fn initial_edits(&self, ty: &TypeId, held: &mut Held) -> Vec<Edit> {
+    fn initial_edits(&self, ty: &TypeId, held: &mut Held) -> Result<Vec<Edit>, StoreError> {
         let made: Vec<(String, FieldKind)> = {
             let kinds = self.inner.kinds.borrow();
             let Some(entry) = kinds.get(ty) else {
-                return Vec::new();
+                return Ok(Vec::new());
             };
             entry
                 .fields
@@ -3643,11 +3643,11 @@ impl ResourceStore {
                 }
             };
             if let Some(content) = held.content.as_mut() {
-                apply_edit(content, &edit);
+                apply_edit(content, &edit)?;
             }
             edits.push(edit);
         }
-        edits
+        Ok(edits)
     }
 
     /// The item ids of the collection `field` of `at` as they read now, with each one's order key.
@@ -4342,7 +4342,7 @@ impl ResourceStore {
         };
         let mut held = self.new_held(item, Some(id), order)?;
         self.stand_in(&mut held, &at.ty, field);
-        let edits = self.initial_edits(&item.ty, &mut held);
+        let edits = self.initial_edits(&item.ty, &mut held)?;
         let child = at.item(item_id, item.ty.clone());
         self.write(txn, &id_of(&child), Some(held), |dirty| {
             dirty.put = true;
@@ -4498,7 +4498,7 @@ impl ResourceStore {
             self.content(&mut held, &id)?;
             if let Some(content) = held.content.as_mut() {
                 for edit in &edits {
-                    apply_edit(content, edit);
+                    apply_edit(content, edit)?;
                 }
             }
         }
@@ -6172,9 +6172,13 @@ fn for_each_block(json: &mut Json, each: &mut EachBlock<'_>) -> Result<(), Strin
 }
 
 /// Makes `edit` in a resource's `content` as read here.
-fn apply_edit(content: &mut serde_json::Map<String, Json>, edit: &Edit) {
+fn apply_edit(content: &mut serde_json::Map<String, Json>, edit: &Edit) -> Result<(), StoreError> {
     match edit {
-        Edit::SpliceBlocks { .. } => unreachable!("only narrowed after applying locally"),
+        Edit::SpliceBlocks { .. } => {
+            return Err(StoreError::Invalid(
+                "A paragraph splice requires the original text.".into(),
+            ));
+        }
         Edit::Set { field, value } | Edit::Merge { field, value, .. } => {
             content.insert(field.clone(), value.clone());
         }
@@ -6219,6 +6223,7 @@ fn apply_edit(content: &mut serde_json::Map<String, Json>, edit: &Edit) {
             content.remove(field);
         }
     }
+    Ok(())
 }
 
 /// What a read the store has not answered yet fails with: its answer is on its way.
@@ -6708,7 +6713,7 @@ impl Store for ResourceStore {
             return Err(StoreError::Invalid(format!("{id} is there already")));
         }
         let mut held = self.new_held(record, None, None)?;
-        let edits = self.initial_edits(&record.ty, &mut held);
+        let edits = self.initial_edits(&record.ty, &mut held)?;
         self.write(txn, id, Some(held), |dirty| {
             dirty.put = true;
             dirty.edits.extend(edits);

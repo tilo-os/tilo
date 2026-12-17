@@ -18,39 +18,47 @@ pub fn splice(blocks: &[Block], before: &str, written: &str) -> Result<Vec<Block
         if next.kind != block.kind || next.attrs != block.attrs {
             return Err(CONFLICT);
         }
-        let offset = block.text.chars().count() + 1;
+        let offset = block.text.chars().count().checked_add(1).ok_or(CONFLICT)?;
         block.text.push('\n');
         block.text.push_str(&next.text);
-        block.marks.extend(next.marks.iter().cloned().map(|mut m| {
-            m.start += offset;
-            m.end += offset;
-            m
-        }));
+        for mut m in next.marks.iter().cloned() {
+            m.start = m.start.checked_add(offset).ok_or(CONFLICT)?;
+            m.end = m.end.checked_add(offset).ok_or(CONFLICT)?;
+            block.marks.push(m);
+        }
     }
     let remote = diff(before, &block.text);
     for change in diff(before, written).iter().rev() {
         let mut at = change.at;
         for other in &remote {
-            if other.at + other.delete <= change.at {
-                at = at + other.insert.chars().count() - other.delete;
-            } else if other.at < change.at + change.delete {
+            if other.at.checked_add(other.delete).ok_or(CONFLICT)? <= change.at {
+                at = at
+                    .checked_add(other.insert.chars().count())
+                    .and_then(|n| n.checked_sub(other.delete))
+                    .ok_or(CONFLICT)?;
+            } else if other.at < change.at.checked_add(change.delete).ok_or(CONFLICT)? {
                 return Err(CONFLICT);
             }
         }
-        let end = at + change.delete;
+        let end = at.checked_add(change.delete).ok_or(CONFLICT)?;
         let count = change.insert.chars().count();
-        block.marks.retain_mut(|mark| {
+        let shift = |n: usize| {
+            n.checked_sub(change.delete)
+                .and_then(|v| v.checked_add(count))
+                .ok_or(CONFLICT)
+        };
+        for mark in &mut block.marks {
             if mark.end <= at {
-                return true;
+                continue;
             }
             if mark.start >= end {
-                mark.start = mark.start - change.delete + count;
+                mark.start = shift(mark.start)?;
             } else {
                 mark.start = mark.start.min(at);
             }
-            mark.end = mark.end.max(end) - change.delete + count;
-            mark.start < mark.end
-        });
+            mark.end = shift(mark.end.max(end))?;
+        }
+        block.marks.retain(|mark| mark.start < mark.end);
         let byte = |i| {
             block
                 .text
@@ -62,12 +70,12 @@ pub fn splice(blocks: &[Block], before: &str, written: &str) -> Result<Vec<Block
             .text
             .replace_range(byte(at)..byte(end), &change.insert);
     }
-    let mut offset = 0;
+    let mut offset: usize = 0;
     Ok(block
         .text
         .split('\n')
         .map(|line| {
-            let end = offset + line.chars().count();
+            let end = offset.saturating_add(line.chars().count());
             let mut part = Block {
                 kind: block.kind.clone(),
                 attrs: block.attrs.clone(),
@@ -78,11 +86,11 @@ pub fn splice(blocks: &[Block], before: &str, written: &str) -> Result<Vec<Block
                 if mark.start.max(offset) < mark.end.min(end) {
                     let mut m = mark.clone();
                     m.start = m.start.saturating_sub(offset);
-                    m.end = m.end.min(end) - offset;
+                    m.end = m.end.min(end).saturating_sub(offset);
                     part.marks.push(m);
                 }
             }
-            offset = end + 1;
+            offset = end.saturating_add(1);
             part
         })
         .collect())

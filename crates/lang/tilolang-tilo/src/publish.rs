@@ -3363,40 +3363,8 @@ pub fn edit_block_action(
     let before = args.get("before").and_then(Json::as_str);
     let mut passage = None;
     let value = if let Some(before) = before {
-        use tilolang_runtime::rich::{value_of, wire_of};
-        if edit.kind != BlockEditKind::Replace
-            || rich
-                .blocks
-                .iter()
-                .any(|b| !b.children.is_empty() || b.text.contains('\n'))
-        {
-            return Err("The passage is no longer a flat paragraph range.".to_owned());
-        }
-        let count = before.split('\n').count();
-        let end = if rich.blocks.is_empty() && before.is_empty() {
-            place
-        } else {
-            place.saturating_add(count)
-        };
-        let wire = wire_of(&rich);
-        let affected = wire.blocks.get(place..end).ok_or("The passage moved.")?;
-        let blocks = crate::paragraph::splice(affected, before, text)?;
-        let mut replacement = value_of(&tilo_ui_graph::rich::RichText {
-            blocks,
-            ..Default::default()
-        })
-        .blocks;
-        let mut value = rich.clone();
-        if let Some(first) = value.blocks.get(place) {
-            replacement[0].id.clone_from(&first.id);
-        }
-        passage = Some(crate::resources::Passage {
-            total: rich.blocks.len(),
-            start: place,
-            before: affected.iter().map(|b| b.text.clone()).collect(),
-            inserted: replacement.len(),
-        });
-        value.blocks.splice(place..end, replacement);
+        let (value, range) = edited_passage(&rich, edit.kind, place, before, text)?;
+        passage = Some(range);
         value
     } else {
         let change = match edit.kind {
@@ -3431,6 +3399,54 @@ pub fn edit_block_action(
             invoker,
         },
     )
+}
+
+fn edited_passage(
+    rich: &tilolang_runtime::rich::RichValue,
+    kind: BlockEditKind,
+    place: usize,
+    before: &str,
+    text: &str,
+) -> Result<(tilolang_runtime::rich::RichValue, crate::resources::Passage), String> {
+    use tilolang_runtime::rich::{value_of, wire_of};
+    if kind != BlockEditKind::Replace
+        || rich
+            .blocks
+            .iter()
+            .any(|b| !b.children.is_empty() || b.text.contains('\n'))
+    {
+        return Err("The passage is no longer a flat paragraph range.".to_owned());
+    }
+    let count = before.split('\n').count();
+    let end = if rich.blocks.is_empty() && before.is_empty() {
+        place
+    } else {
+        place.saturating_add(count)
+    };
+    let wire = wire_of(rich);
+    let affected = wire.blocks.get(place..end).ok_or("The passage moved.")?;
+    let blocks = crate::paragraph::splice(affected, before, text)?;
+    let mut replacement = value_of(&tilo_ui_graph::rich::RichText {
+        blocks,
+        ..Default::default()
+    })
+    .blocks;
+    let mut value = rich.clone();
+    if let Some(first) = value.blocks.get(place) {
+        replacement
+            .first_mut()
+            .ok_or("The passage moved.")?
+            .id
+            .clone_from(&first.id);
+    }
+    let passage = crate::resources::Passage {
+        total: rich.blocks.len(),
+        start: place,
+        before: affected.iter().map(|b| b.text.clone()).collect(),
+        inserted: replacement.len(),
+    };
+    value.blocks.splice(place..end, replacement);
+    Ok((value, passage))
 }
 
 /// The field and the place a paragraph address names (`tl:<app>:<id>#<field>.<place>`), checked
