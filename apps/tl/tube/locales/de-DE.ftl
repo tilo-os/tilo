@@ -312,7 +312,7 @@ d-mufcicuu = Feed
     .w-playlists = Wiedergabelisten
     .w-clear-queue = Warteschlange leeren
     .w-no-playlists-yet = Noch keine Wiedergabelisten
-    .w-playlists-you-open-from-channels-or = Wiedergabelisten, die du aus Kanälen oder der Suche öffnest, erscheinen hier.
+    .w-open-a-playlist-from-a-channel = Öffne eine Wiedergabeliste in einem Kanal oder in den Suchergebnissen.
     .w-videos = { $video_count } Videos
 
 d-dfz6u5sa = Videoraster

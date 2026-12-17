@@ -1381,7 +1381,7 @@ view queue_page(lib: Library) {
         }
         ui.Section("Listening history") {
             if lib.history.is_empty() {
-                text("Songs you play will appear here.", role: .caption, secondary: true)
+                text("No songs played yet.", role: .caption, secondary: true)
             } else {
                 stack(gap: .tight) {
                     row(gap: .related, align: .center) {

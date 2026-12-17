@@ -248,7 +248,7 @@ view whats_new(h: history.Activity, place: State<Text>, first: State<Text>, last
     } else {
         ui.EmptyState(
             "Nothing changed yet",
-            message: "Edits by people and AI agents will appear here as they happen.",
+            message: "No edits by people or AI agents yet.",
             icon: .sparkles,
         )
     }

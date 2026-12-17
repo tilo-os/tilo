@@ -762,7 +762,7 @@ view past(c: Calculator, expr: State<Text>, fresh: State<Bool>) {
     stack(gap: .related) {
         ui.Text("Earlier", role: .heading)
         if c.calculations.is_empty() {
-            ui.Text("Past calculations appear here.", role: .caption, secondary: true)
+            ui.Text("No previous calculations.", role: .caption, secondary: true)
         } else {
             ui.VirtualList(in_column: false) {
                 // A past calculation goes back on the display, to work on again here.

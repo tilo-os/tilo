@@ -69,8 +69,8 @@ d-aszvpyyd = Kartenfelder
     .w-answer = Antwort
     .w-add-an-example-or-memory-aid = Beispiel oder Merkhilfe hinzufügen
     .w-subject = Fach
-    .w-spanish-travel = Spanisch / Reisen
-    .w-use-to-nest-one-subject-inside = Trenne Fach und Unterthema mit einem Schrägstrich.
+    .w-spanish-travel = Spanisch/Reisen
+    .w-use-a-slash-to-nest-one = Trenne Fach und Unterthema mit einem Schrägstrich.
 
 d-wko3xtwd = Sammlung
     .w-all-cards = Alle Karten
@@ -94,4 +94,4 @@ d-wko3xtwd = Sammlung
     .w-study = Üben ({ $len })
     .w-back-first = Rückseite zuerst
     .w-make-your-first-card = Erstelle deine erste Karte
-    .w-add-a-prompt-and-an-answer = Füge eine Frage und eine Antwort hinzu. Sortiere deine Karten nach Fächern wie Spanisch / Reisen.
+    .w-add-a-prompt-and-an-answer = Füge eine Frage und eine Antwort hinzu. Sortiere deine Karten nach Fächern wie Spanisch/Reisen.

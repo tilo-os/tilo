@@ -925,7 +925,7 @@ d-jbq7i7mc = Warteschlange
     .w-this-item-is-already-last-in = Dieser Eintrag steht schon am Ende der Warteschlange
     .w-remove-from-queue = Aus der Warteschlange entfernen
     .w-listening-history = Hörverlauf
-    .w-songs-you-play-will-appear-here = Abgespielte Titel erscheinen hier.
+    .w-no-songs-played-yet = Noch keine Titel abgespielt.
     .w-clear-history = Verlauf löschen
 
 d-hvtbb6jk = Equalizer-Voreinstellung setzen~present

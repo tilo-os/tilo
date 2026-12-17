@@ -176,7 +176,7 @@ view devices_pane() {
     if not listed.signed_in {
         ui.Section("Sign in to Tilo") {
             ui.Text(
-                "On a device where you’re signed in, open Settings → Devices and access → Add a device. Paste the one-time code here. Keep it private.",
+                "On a device where you’re signed in, open Settings, then choose Add a device under Devices and access. Paste the one-time code here. Keep it private.",
                 secondary: true,
             )
             ui.TextInput(bind: ticket, placeholder: "One-time code", secret: true) {

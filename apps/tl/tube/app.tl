@@ -1962,7 +1962,7 @@ view feed(yt: YouTube) {
                         if yt.playlists.is_empty() {
                             ui.EmptyState(
                                 "No playlists yet",
-                                message: "Playlists you open from channels or search appear here.",
+                                message: "Open a playlist from a channel or search results.",
                                 icon: .list,
                             )
                         } else {

@@ -4825,7 +4825,7 @@ view sent_view_card(m: Message) {
         }
         row(gap: .tight, align: .center, wrap: true) {
             ui.Button(
-                if existing_saved != "" { "Saved" } else { "Save to Views" },
+                if existing_saved != "" { "In Views" } else { "Save to Views" },
                 icon: .bookmark,
                 role: .plain,
                 size: .small,

@@ -69,7 +69,7 @@ d-qlpt7vlt = Ausgeführt von
 
 d-k5cpej2o = Aktivität
     .w-nothing-changed-yet = Noch keine Änderungen
-    .w-edits-by-people-and-ai-agents = Änderungen von Personen und KI-Agenten erscheinen hier, sobald sie passieren.
+    .w-no-edits-by-people-or-ai = Noch keine Änderungen von Personen oder KI-Agenten.
     .w-activity = Aktivität
     .w-what-s-new = Was neu ist
     .w-history = Verlauf

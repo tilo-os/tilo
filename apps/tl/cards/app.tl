@@ -131,8 +131,12 @@ view card_fields(card: Flashcard) {
             ui.TextInput(bind: card.example, placeholder: "Add an example or memory aid")
         }
         ui.Card(title: "Subject") {
-            ui.TextInput(bind: card.subject, placeholder: "Spanish / Travel")
-            ui.Text("Use / to nest one subject inside another.", role: .caption, secondary: true)
+            ui.TextInput(bind: card.subject, placeholder: "Spanish/Travel")
+            ui.Text(
+                "Use a slash to nest one subject inside another.",
+                role: .caption,
+                secondary: true,
+            )
         }
     }
 }
@@ -336,7 +340,7 @@ view library_window(lib: Library) {
                         if lib.cards.is_empty() {
                             "Make your first card"
                         } else { "No cards here" },
-                        message: "Add a prompt and an answer. Organize cards with subjects like Spanish / Travel.",
+                        message: "Add a prompt and an answer. Organize cards with subjects like Spanish/Travel.",
                         icon: .layers,
                         action: "New card",
                     ) {
