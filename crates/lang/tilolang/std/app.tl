@@ -1387,7 +1387,7 @@ view thread_chip<T, M>(thread: T, count: Int, last: Option<M> = .none, archived:
             ui.Text(phrase("tilolang-thread-archived"), role: .caption, secondary: true)
         }
         if let m = last, made = created(m) {
-            row(fill, min: 12rem, gap: .tight, align: .center) {
+            row(fill, min: if space.compact { 9rem } else { 12rem }, gap: .tight, align: .center) {
                 ui.Avatar(who: made.who, size: .small)
                 ui.Text(
                     meta(m).title,
