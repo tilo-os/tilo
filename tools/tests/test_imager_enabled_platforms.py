@@ -20,8 +20,15 @@ def checks():
     found = {}
     for check in tomllib.loads((ROOT / "t.toml").read_text())["check"]:
         arches = check.get("matrix", {}).get("arch", [None])
-        for arch in arches:
-            expand = (lambda text: text) if arch is None else (lambda text: text.replace("{arch}", arch))
+        for row in arches:
+            values = row if isinstance(row, dict) else {"arch": row}
+
+            def expand(text):
+                for key, value in values.items():
+                    if value is not None:
+                        text = text.replace("{" + key + "}", value)
+                return text
+
             found[expand(check["name"])] = {**check, "needs": [expand(need) for need in check.get("needs", [])]}
     return found
 
