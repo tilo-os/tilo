@@ -125,4 +125,24 @@ tilo_test_env::scenario! {
             .unwrap();
         assert!(lost.unwrap_err().to_string().contains("no inhibitor"));
     }
+
+    phase a_refusal_shows_its_own_words_and_only_a_dead_link_shows_no_answer;
+    {
+        let words = "not granted: the grant on devices/0202/vm#status is missing";
+        let device = Device::refusing(words);
+        let refused = Remote::connect("dev", &device.machine, &device.route).err().unwrap();
+        let shown = crate::app::connect_failure("dev", Some(true), &[], &refused);
+        // What `vm status` prints of it: the state's words, the error and its hint.
+        let printed = format!("{} {refused} {}", shown.summary, refused.hint());
+        assert_ne!(shown.state, "no-answer", "{printed}");
+        assert!(printed.contains(words), "{printed}");
+        assert!(!printed.contains("does not answer"), "{printed}");
+        assert!(!printed.contains("cannot reach"), "{printed}");
+
+        let (machine, route) = (device.machine.clone(), device.route.clone());
+        drop(device);
+        let dead = Remote::connect("dev", &machine, &route).err().unwrap();
+        let silent = crate::app::connect_failure("dev", Some(true), &[], &dead);
+        assert_eq!(silent.state, "no-answer", "{dead:?}");
+    }
 }

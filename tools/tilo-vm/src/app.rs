@@ -5918,6 +5918,12 @@ pub fn connect_failure(
             true,
             vec!["tilo-vm guide devices".into()],
         ),
+        CliError::Refused { .. } => fail(
+            "refused",
+            "running, but it refused what this machine asked".into(),
+            true,
+            vec!["tilo-vm guide devices".into()],
+        ),
         CliError::DeviceTooOld { .. } => fail(
             "outdated",
             "running, but its image predates a step this tilo-vm asks for".into(),

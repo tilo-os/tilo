@@ -258,6 +258,11 @@ impl Remote {
                 vm: self.vm.clone(),
                 resource: self.resource.clone(),
             },
+            ActionCallError::Refused { reason } => CliError::Refused {
+                vm: self.vm.clone(),
+                action: action.into(),
+                reason,
+            },
             other => CliError::Unreachable {
                 vm: self.vm.clone(),
                 detail: other.to_string(),

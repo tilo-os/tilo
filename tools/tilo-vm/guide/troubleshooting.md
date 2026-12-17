@@ -12,11 +12,12 @@ Start with `tilo-vm doctor`: it checks each prerequisite and prints the fix.
 | not known as a device yet | a VM that has not joined this computer's person yet | `tilo-vm vm start <name>`; a real machine: `tilo-vm vm add <name> --device <key>` |
 | this computer has no Tilo login | nothing to sign requests with | on a device of yours `tilo device add`, then here `tilo login <ticket>` |
 | running, but it does not let this machine act on it | your workspace has no grant on `devices/<key>/vm` for this computer | `tilo grant devices/<key>/vm <this computer's key>` (`tilo-vm doctor` names it) |
+| running, but it refused what this machine asked | it said why in its own words, often a grant it is missing | what those words name; a grant is given as above |
 | running, but its image predates a step | its device steps are older than this tilo-vm | `tilo-vm vm upgrade <name>` |
 | running, but its device does not answer | still booting, stuck, or not a Tilo dev image | `tilo-vm vm serial <name>`, `tilo-vm vm shot <name>`, `tilo-vm doctor`; last resort `tilo-vm vm reset` |
 
 With `--json` the report carries `vm.state` (`ready`, `off`, `asleep`,
-`not-joined`, `no-login`, `not-granted`, `outdated`, `no-answer`) and, when it
+`not-joined`, `no-login`, `not-granted`, `refused`, `outdated`, `no-answer`) and, when it
 is not ready, the same top-level `error`, `hint` and `see` as any failed
 command; the exit status is then non-zero.
 

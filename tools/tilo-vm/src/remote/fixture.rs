@@ -47,6 +47,9 @@ struct Provider {
     steps: Arc<Steps>,
     asked: Arc<Mutex<Vec<Asked>>>,
     content: Arc<Store>,
+    /// What the device refuses every step with, `status` too, as it would a caller its grants do
+    /// not let in.
+    refusal: Option<String>,
 }
 
 #[derive(Default)]
@@ -128,6 +131,11 @@ impl ActionProvider for Provider {
                 reason: "a step takes an object".into(),
             }));
         };
+        if let Some(reason) = &self.refusal {
+            return Pending::ready(Err(ActionCallError::Refused {
+                reason: reason.clone(),
+            }));
+        }
         let argument = Value::Object(argument);
         let action = request.target.address.action.clone();
         if action == "status" {
@@ -218,10 +226,24 @@ impl Device {
         )
     }
 
+    /// A device that refuses every step, `status` too, in `reason`'s words.
+    pub fn refusing(reason: &str) -> Self {
+        // It refuses before any step runs, so no step answers.
+        Self::answering(Value::Null, |_, _| Ok(Value::Null), Some(reason.to_owned()))
+    }
+
     /// [`Self::serving`], answering `status` with `status`.
     pub fn with_status(
         status: Value,
         steps: impl Fn(&str, &Value) -> Answer + Send + Sync + 'static,
+    ) -> Self {
+        Self::answering(status, steps, None)
+    }
+
+    fn answering(
+        status: Value,
+        steps: impl Fn(&str, &Value) -> Answer + Send + Sync + 'static,
+        refusal: Option<String>,
     ) -> Self {
         let (person, device) = ([1; 32], [2; 32]);
         let asked = Arc::new(Mutex::new(Vec::new()));
@@ -231,6 +253,7 @@ impl Device {
             steps: Arc::new(steps),
             asked: Arc::clone(&asked),
             content: Arc::clone(&content),
+            refusal,
         };
         let sockets = tempfile::tempdir().unwrap();
         let native = sockets.path().join("native");

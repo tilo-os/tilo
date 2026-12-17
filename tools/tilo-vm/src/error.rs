@@ -57,6 +57,12 @@ pub enum CliError {
     NotJoined { vm: String, physical: bool },
     #[error("'{vm}' does not let this machine act on {resource}")]
     NotGranted { vm: String, resource: String },
+    #[error("'{vm}' refused {action}: {reason}")]
+    Refused {
+        vm: String,
+        action: String,
+        reason: String,
+    },
     #[error("'{vm}' runs an image that predates the {action} step")]
     DeviceTooOld { vm: String, action: String },
     #[error("sent {vm}'s magic packet ({sent}), but it did not answer within {seconds}s")]
@@ -275,6 +281,7 @@ impl CliError {
             Self::NotGranted { resource, .. } => format!(
                 "grant this machine {resource} in your workspace, from a device that may grant it: tilo grant {resource} <this machine's device key>   (tilo-vm doctor names the key; tilo-vm guide devices)"
             ),
+            Self::Refused { .. } => "its own words above name why; a missing grant is given from a device that may give it: tilo grant <resource> <this machine's device key>   (tilo-vm doctor names the key; tilo-vm guide devices)".into(),
             Self::DeviceTooOld { vm, .. } => format!(
                 "move it onto a current dev image: tilo-vm vm upgrade {vm}   |   or create a new VM: tilo-vm vm create <name>"
             ),
@@ -478,7 +485,8 @@ impl CliError {
             | Self::WakeTimeout { .. }
             | Self::NotLoggedIn { .. }
             | Self::NotJoined { .. }
-            | Self::NotGranted { .. } => "devices",
+            | Self::NotGranted { .. }
+            | Self::Refused { .. } => "devices",
             Self::NotInWorktree | Self::AccountName { .. } | Self::Branch { .. } => "concepts",
             Self::Remote(error) => return error.see.clone(),
             Self::NoManifest { .. }
@@ -741,6 +749,11 @@ mod tests {
                 vm: "yoga".into(),
                 resource: "devices/ab/vm".into(),
             },
+            CliError::Refused {
+                vm: "yoga".into(),
+                action: "status".into(),
+                reason: "not granted: devices/ab/vm".into(),
+            },
             CliError::DeviceTooOld {
                 vm: "dev".into(),
                 action: "tree-sync".into(),
@@ -857,6 +870,7 @@ mod tests {
                 | CliError::NotLoggedIn { .. }
                 | CliError::NotJoined { .. }
                 | CliError::NotGranted { .. }
+                | CliError::Refused { .. }
                 | CliError::DeviceTooOld { .. }
                 | CliError::WakeTimeout { .. }
                 | CliError::NotBootc { .. }
