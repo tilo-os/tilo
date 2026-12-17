@@ -1025,6 +1025,37 @@ mod tests {
     }
 
     #[test]
+    fn embedded_navigation_requires_a_local_owner_and_an_explicit_operation() {
+        let owner = ActionInvoker::person("ada");
+        let other = ActionInvoker::person("bea");
+        let window = Window::default();
+        let asked = Rc::clone(&window.asked);
+        let mut station = PageStation::new(Rc::new(RefCell::new(Box::new(window))), || None);
+        station.owner = Some(owner.acting.by.clone());
+        station.embedded.set(true);
+        let page = SharedPage(Rc::new(station));
+        let navigate = r#"{"op":"navigate","url":"https://garden.example/"}"#;
+        let result = page.call_for(navigate, &owner.acting.by).unwrap();
+        let answer: serde_json::Value = serde_json::from_str(&result).unwrap();
+        assert_eq!(
+            answer.get("code").and_then(serde_json::Value::as_str),
+            Some("web_view_only")
+        );
+        for request in [
+            r#"{"url":"https://garden.example/"}"#,
+            r#"{"op":null}"#,
+            "[]",
+            "bad",
+        ] {
+            assert!(page.call_for(request, &owner.acting.by).is_err());
+        }
+        assert!(page.call_for(navigate, &other.acting.by).is_err());
+        assert!(unadmitted(|| page.call_for(navigate, &owner.acting.by)).is_err());
+        assert!(page.call(navigate).is_err());
+        assert!(asked.borrow().is_empty());
+    }
+
+    #[test]
     fn only_a_proven_local_person_reaches_the_private_page() {
         let owner = ActionInvoker::person("ada");
         let agent = ActionInvoker::agent("reviewer", "ada");
