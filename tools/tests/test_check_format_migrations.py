@@ -737,6 +737,22 @@ class FormatMigrationTests(unittest.TestCase):
             (src / path).write_text(original)
             self.assertEqual(formats.pin(root), [])
 
+    def test_a_qualified_variant_tracks_its_enum_and_payload_not_a_namesake(self):
+        codec = (
+            "enum Kind { Copy, Data(Payload) }\n"
+            "struct Payload(u64);\n"
+            "fn frame() -> u8 { match read() { Kind::Copy => 0, Kind::Data(_) => 1 } }\n"
+        )
+        root = self.stored({"codec.rs": codec, "other.rs": "struct Copy(u32);\n"}, "")
+        pin = self.pinned(root, "crates/x/src/codec.rs:frame")
+        (root / "tools/policy/stored_layouts.toml").write_text(pin)
+        src = root / "crates/x/src"
+        (src / "other.rs").write_text("struct Copy(u64);\n")
+        self.assertEqual(formats.check(root), [])
+        for changed in (codec.replace("u64", "u16"), codec.replace("Copy,", "Copy, More,")):
+            (src / "codec.rs").write_text(changed)
+            self.assertTrue(formats.check(root))
+
     def test_an_ambiguous_name_reaches_no_definition(self):
         # A name two crates use is no type the root means; a field added to
         # either is not a change of the root's bytes.

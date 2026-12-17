@@ -443,31 +443,53 @@ def definition_region(text: str) -> tuple[str, str]:
     return "".join(kept), pruned.code
 
 
-def without_variant_names(body: str) -> str:
-    """An enum's body without each variant's name: its payloads and fields are
-    left, and their types are what the enum names."""
-    opening = body.find("{")
-    closing = body.rfind("}")
-    if opening < 0 or closing < opening:
-        return body
+def enum_parts(body: str) -> list[tuple[str, str]]:
+    """Each variant's name and the payload where stored types can occur."""
     parts = []
-    for part in split_top_level(body[opening + 1 : closing]):
-        part = re.sub(r"^(?:\s*#\[[^\]]*\]\s*)*", "", part)
-        name = re.match(r"[A-Za-z_][A-Za-z0-9_]*", part)
-        parts.append(part[name.end() :] if name else part)
-    return body[: opening + 1] + ",".join(parts) + body[closing:]
+    for part in split_fields(body[body.index("{") + 1 : body.rindex("}")]):
+        _, rest = leading_attributes(part)
+        name = re.match(r"[A-Za-z_][A-Za-z0-9_]*", rest)
+        parts.append((name.group(), rest[name.end() :]) if name else ("", rest))
+    return parts
 
 
-def item_references(body: str, kind: str) -> list[str]:
+@lru_cache(maxsize=256)
+def local_variants(source: str, owner: str) -> frozenset[str]:
+    """The variants declared by an enum in this file, if it has one."""
+    span = item_span(source, owner)
+    if span is None:
+        return frozenset()
+    _, scan, found, end = span
+    if found.group("kind") != "enum":
+        return frozenset()
+    return frozenset(name for name, _ in enum_parts(scan[found.start("kind") : end]))
+
+
+def item_references(body: str, kind: str, source: str) -> list[str]:
     """The type names a definition's body uses: its fields' and parameters'
     types, its return type, the types of its variants' payloads and the types
     it constructs. Field names, variant names and calls are no types."""
+    # Split Data(Payload) before removing calls: removing Data( first would
+    # leave Payload looking like the variant's own name.
+    if kind == "enum":
+        header = body[: body.index("{") + 1]
+        body = header + ",".join(payload for _, payload in enum_parts(body)) + "}"
+    owners = []
+
+    def variant(match: re.Match[str]) -> str:
+        # Kind::Copy names Kind, not a type called Copy. Only replace a path
+        # we can prove is a variant. Keep module-qualified types intact.
+        owner, name = match.groups()
+        if name in local_variants(source, owner):
+            owners.append(owner)
+            return " "
+        return match.group()
+
     text = re.sub(r"#\[[^\]]*\]", " ", body)
+    text = re.sub(r"(?<!:)\b([A-Z]\w*)\s*::\s*([A-Z]\w*)\b", variant, text)
     text = re.sub(r"\b[A-Za-z_][A-Za-z0-9_]*\s*:", " ", text)
     text = re.sub(r"\b[A-Za-z_][A-Za-z0-9_]*\s*\(", " ", text)
-    if kind == "enum":
-        text = without_variant_names(text)
-    return TYPE_NAME.findall(text)
+    return owners + TYPE_NAME.findall(text)
 
 
 def item_span(text: str, name: str) -> tuple[str, str, re.Match[str], int] | None:
@@ -521,7 +543,7 @@ def item(text: str, name: str) -> tuple[str | None, list[str]]:
     )
     body = code[found.start("kind") : end]
     definition = re.sub(r"\s+", " ", f"{attrs} {body}").strip()
-    return definition, item_references(scan[found.start("kind") : end], found.group("kind"))
+    return definition, item_references(scan[found.start("kind") : end], found.group("kind"), text)
 
 
 # A path's crate and module are where a type lives, never what it stores: the

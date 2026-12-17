@@ -1,4 +1,5 @@
-schema = 4
+# Schema 5 follows local Enum::Variant paths to their enums and includes tuple variant payloads.
+schema = 5
 
 # Rust types, functions and constants a build stores in its own bytes and a
 # later build reads back, beside the bytes a format's golden file pins, read by
@@ -748,7 +749,7 @@ types = [
 [[layout]]
 format = "peer store frames"
 version = 17
-digest = "53d22ab73a659e1a"
+digest = "0d960c301f80322f"
 what = """the frames a store device keeps for its workspaces: one postcard NeighbourMsg per file in a store's workspaces directory, named by workspace, resource and author, under the version its frames-version file records (version 17 is version 16's layout, whose messages may be a write asked to be made again ([`NeighbourMsg::WriteRemakeWanted`]), which this build appends, so a build of version 16 refuses a frame that carries one and a store of version 16 is relabelled and keeps its segments; version 16 is version 15's layout, a piece's bytes written as one byte string rather than a sequence, which changes no byte a frame holds)"""
 types = [
   "tilo-neighbour-wire/src/lib.rs:NeighbourMsg",
@@ -799,7 +800,7 @@ types = [
 [[layout]]
 format = "peer durable state"
 version = 28
-digest = "b6a8ca12e6747294"
+digest = "079e02b70a4d8eba"
 what = """a replica's durable state: its workspace, documents, certificates, receipts, the writes it holds for a prerequisite (each a NeighbourMsg, a document write ending with its reader set) and each sealed document's writes, and the keys those writes are sealed under, derived from the document and its reader set (version 28 is version 27's layout, whose waiting writes may be a write asked to be made again ([`NeighbourMsg::WriteRemakeWanted`]), which this build appends, so a build of version 27 refuses a state that carries one and a state version 27 wrote reads the same here; version 27 is version 26's layout, whose document's bytes and its coverage snapshot are read as one byte string rather than a sequence, which changes no byte it holds; version 26 is version 25's layout, whose piece's bytes are written as one byte string rather than a sequence, which changes no byte it holds)"""
 types = [
   "tilo-peer-state/src/state/durable.rs:Durable",
@@ -837,7 +838,7 @@ format = "workspace change log"
 version = 2
 # Removing store_frames::Appending made the unchanged peer_parts enum unambiguous.
 newly_resolved = ["tilo-workspace-service/src/workspaces/peer_parts.rs:Appending"]
-digest = "7192aeef496d713c"
+digest = "7a8d61efef42933e"
 what = """a record of a workspace's change log (`<workspace>.changes/<n>`): its length with its kind in the top bits, its check, and its body; a change of the host's record is the copy's steps and the record's own change, its join log those receipts added since the change before"""
 types = [
   "tilo-workspace-service/src/workspaces/change_log.rs:frame",
@@ -896,7 +897,7 @@ types = [
 [[layout]]
 format = "process link"
 version = 12
-digest = "52652d3ab82d81f5"
+digest = "866be4f56d6591fe"
 what = """Window processes can resume an ordinary page on a verified link. ToProcess carries a replacement patch connection, a fresh press signer, a one-use acknowledgment and a renewed page service. An opening request can name the retained item. Earlier peers refuse the new version before reading the packet."""
 types = [
   "tilo-runtime-portal/src/process_link.rs:ToProcess",
