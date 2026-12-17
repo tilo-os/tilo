@@ -118,3 +118,31 @@ fn a_thousand_writes_commit_and_admit_as_fast_as_they_are_made() {
     );
     println!("a governance write: median {} µs", median(memberships));
 }
+
+#[test]
+fn a_copy_report_survives_restart_without_changing_an_earlier_snapshot() {
+    let a = device(1, 2);
+    let b = device(1, 3);
+    let founding = Founding::by(&a).with([&b.1]);
+    let mut writer = founding.peer();
+    let reader = caught_up_as(&mut writer, &founding, &b);
+    assert_eq!(reader.workspace_heads(), writer.workspace_heads());
+
+    let report = |peer: &mut tilo_peer_state::StatePeer, n| {
+        peer.workspace_mut()
+            .report_copy(&a.1, &held(n), at())
+            .unwrap()
+    };
+    assert!(report(&mut writer, 1));
+    let earlier = writer.clone();
+    let bytes = earlier.durable().unwrap();
+    for n in 2..=8 {
+        assert!(report(&mut writer, n));
+        let mut reopened = tilo_peer_state::fixture::restored(&writer, at()).unwrap();
+        assert_eq!(reopened.workspace_heads(), writer.workspace_heads());
+        assert!(!report(&mut reopened, n));
+    }
+    assert_eq!(earlier.durable().unwrap(), bytes);
+    let mut reopened = tilo_peer_state::fixture::restored(&earlier, at()).unwrap();
+    assert!(!report(&mut reopened, 1));
+}

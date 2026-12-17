@@ -341,14 +341,15 @@ pub fn caught_up_as(
     founding: &Founding,
     device: &(SigningKey, DeviceCert),
 ) -> StatePeer {
-    let mut peer = StatePeer::new(
+    let mut peer = StatePeer::joined(
         &founding.workspace,
-        device.1.clone(),
+        founding.authority.1.clone(),
         founding.roster.clone(),
         RevocationList::new(),
         founding.now,
     )
     .unwrap();
+    peer.write_as_device(device.1.device_public_key);
     peer.select_exact_admissions().unwrap();
     let frames = native
         .publication_mut()
