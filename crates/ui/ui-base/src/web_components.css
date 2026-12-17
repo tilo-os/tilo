@@ -196,6 +196,48 @@ html, body {
   background: var(--tilo-ground);
 }
 
+/* The draft and its attached tools form one focusable surface. */
+.w-docked-foot .w-col:has(> .w-row > textarea.w-rich-input):has(> .w-row + .w-row) {
+  background: var(--tilo-ground);
+  border: 1px solid var(--tilo-field-edge, var(--tilo-border));
+  border-radius: 20px;
+  padding: 8px;
+  box-shadow: 0 3px 12px rgb(0 0 0 / 7%);
+  transition: border-color var(--tilo-fade) ease, box-shadow var(--tilo-fade) ease;
+}
+.w-docked-foot .w-col:has(> .w-row > textarea.w-rich-input):has(> .w-row + .w-row):focus-within {
+  border-color: var(--tilo-focus);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--tilo-focus) 13%, transparent);
+}
+.w-docked-foot .w-col > .w-row:has(> textarea.w-rich-input):has(+ .w-row) {
+  background: transparent;
+  border: 0;
+  box-shadow: none;
+  padding: 0;
+  padding-inline-start: 8px;
+}
+.w-docked-foot .w-row:has(> textarea.w-rich-input) + .w-row .w-btn.secondary:not(:hover, :active) {
+  background: var(--tilo-raised);
+  border-color: transparent;
+  color: var(--tilo-text-dim);
+}
+.w-docked-foot .w-row:has(> textarea.w-rich-input) + .w-row .w-btn {
+  border-radius: 999px;
+  font-size: 12px;
+}
+.w-docked-content .w-empty.inline + .w-col > .w-btn[data-fill] {
+  justify-content: space-between;
+  flex-direction: row-reverse;
+  overflow-wrap: anywhere;
+}
+.w-docked-content .w-empty.inline + .w-col > .w-btn[data-fill] > .tilo-glyph {
+  color: var(--tilo-text-dim);
+  flex: none;
+}
+.w-docked-content .w-col:has(> .w-empty.inline + .w-col > .w-btn[data-fill]) {
+  min-height: min-content;
+}
+
 /* ── Composer ── */
 .w-docked-foot .w-row:has(> textarea.w-input),
 .w-docked-foot .w-col:has(> textarea.w-input) {
@@ -433,7 +475,7 @@ html, body {
 .w-nav-sidebar .w-nav-pane-actions {
   gap: 2px;
 }
-.w-nav-shell[data-sidebar-collapsed="1"] .w-nav-sidebar { display: none; }
+.w-nav-shell[data-sidebar-collapsed="1"] > .w-nav-columns > .w-nav-sidebar { display: none; }
 .w-nav-overview {
   flex: 0 0 340px;
   width: 340px;
@@ -628,7 +670,6 @@ html, body {
   background: var(--tilo-sidebar, var(--tilo-raised));
   padding: 8px 16px;
 }
-.w-nav-shell.compact .w-nav-sidebar,
 .w-nav-shell.compact .w-nav-inspector { display: none; }
 .w-nav-shell.compact .w-nav-overview { flex: 1 1 100%; width: 100%; border-right: 0; }
 
@@ -2038,15 +2079,59 @@ button.w-quote-lines:hover .w-quote-body { color: inherit; }
 /* Each hosted page gets the width of its own window. Keep navigation in
    reach without letting a pinned sidebar squeeze out the whole list. */
 .w-window-frame { position: relative; container: app-window / inline-size; }
-@container app-window (width <= 768px) {
-  .w-nav-shell:has(.w-sidebar-toggle) .w-nav-sidebar { display: none; }
-  .w-nav-shell:has(.w-sidebar-toggle) .w-sidebar-toggle { display: inline-flex; }
-  .w-nav-shell[data-drawer-open="true"] .w-drawer-backdrop {
-    display: block; position: absolute; inset: 0; background: rgb(0 0 0 / 28%); z-index: 50;
+/* A split pane and an embedded window can both be narrower than the page. */
+.w-nav-shell.has-sidebar { container: navigation / inline-size; }
+@container navigation (width <= 768px) {
+  .w-nav-shell.has-sidebar > .w-drawer-backdrop {
+    display: block;
+    position: absolute;
+    inset: 0;
+    background: rgb(0 0 0 / 36%);
+    opacity: 0;
+    visibility: hidden;
+    z-index: 50;
   }
-  .w-nav-shell[data-drawer-open="true"]:has(.w-sidebar-toggle) .w-nav-sidebar {
-    display: flex; position: absolute; inset: 0 auto 0 0; width: min(300px, 84%); z-index: 55;
+  .w-nav-shell.has-sidebar > .w-nav-columns > .w-nav-sidebar {
+    display: flex;
+    position: absolute;
+    inset-block: 0;
+    inset-inline-start: 0;
+    width: min(300px, 86%);
+    z-index: 55;
+    visibility: hidden;
+    translate: -100% 0;
     box-shadow: var(--tilo-floating-lift);
+  }
+  .w-nav-shell.has-sidebar > .w-nav-columns > .w-nav-sidebar:dir(rtl) { translate: 100% 0; }
+  .w-nav-shell.has-sidebar[data-drawer-open="true"] > .w-nav-columns > .w-nav-sidebar {
+    visibility: visible;
+    translate: 0 0;
+  }
+  .w-nav-shell.has-sidebar[data-drawer-open="true"] > .w-drawer-backdrop {
+    visibility: visible;
+    opacity: 1;
+  }
+  .w-nav-shell.has-sidebar:not([data-drawer-open="true"]) > .w-nav-columns > .w-nav-sidebar {
+    pointer-events: none;
+    interactivity: inert;
+  }
+  .w-nav-shell[data-drawer-open="true"] > .w-nav-columns > :not(.w-nav-sidebar) {
+    interactivity: inert;
+  }
+  .w-nav-sidebar .w-nav-item { min-height: 44px; }
+  .w-sidebar-toggle { display: inline-flex; }
+  @media (prefers-reduced-motion: no-preference) {
+    .w-nav-shell.has-sidebar[data-drawer-open="true"] > .w-nav-columns > .w-nav-sidebar,
+    .w-nav-shell.has-sidebar[data-drawer-open="true"] > .w-drawer-backdrop {
+      transition-delay: 0s;
+    }
+    .w-nav-shell.has-sidebar > .w-nav-columns > .w-nav-sidebar {
+      transition: translate var(--tilo-move, 190ms) var(--tilo-settle, ease-out),
+                  visibility 0s linear var(--tilo-move, 190ms);
+    }
+    .w-nav-shell.has-sidebar > .w-drawer-backdrop {
+      transition: opacity var(--tilo-fade, 130ms) ease, visibility 0s linear var(--tilo-fade, 130ms);
+    }
   }
 }
 /* A document with its own toolbar shares one band with the window
@@ -2737,30 +2822,6 @@ button.w-quote-lines:hover .w-quote-body { color: inherit; }
   .w-notice {
     max-width: none;
     width: 100%;
-  }
-  .w-nav-shell .w-nav-sidebar {
-    display: none;
-  }
-  .w-nav-shell[data-drawer-open="true"] .w-drawer-backdrop {
-    display: block;
-    position: fixed;
-    inset: 0;
-    background: rgba(0, 0, 0, 0.48);
-    z-index: 50;
-  }
-  .w-nav-shell[data-drawer-open="true"] .w-nav-sidebar {
-    display: flex;
-    position: fixed;
-    top: 0;
-    bottom: 0;
-    left: 0;
-    width: min(300px, 84vw);
-    max-width: 84vw;
-    z-index: 55;
-    box-shadow: var(--tilo-floating-lift, 0 16px 40px rgba(0, 0, 0, 0.45));
-  }
-  .w-nav-shell .w-sidebar-toggle {
-    display: inline-flex;
   }
   .w-nav-shell .w-nav-inspector {
     display: none;

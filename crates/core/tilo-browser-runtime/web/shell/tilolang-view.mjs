@@ -2073,6 +2073,38 @@ export function mountTilolangApp({
     }
   }
 
+  let drawer = null;
+  const drawerQuery = ':scope > .w-nav-columns > .w-nav-sidebar';
+  const focusable = 'button:enabled, summary, [href], input:enabled, select:enabled, textarea:enabled, [tabindex]:not([tabindex="-1"])';
+  function closeDrawer(restore = true) {
+    if (!drawer) return;
+    const {shell, trigger, observer} = drawer;
+    drawer = null;
+    observer.disconnect();
+    shell.removeAttribute('data-drawer-open');
+    trigger.removeAttribute('aria-expanded');
+    if (restore && trigger.isConnected) trigger.focus({preventScroll:true});
+  }
+  function openDrawer(shell, trigger) {
+    if (!shell) return;
+    closeDrawer(false);
+    shell.dataset.drawerOpen = 'true';
+    trigger.setAttribute('aria-expanded', 'true');
+    const observer = new ResizeObserver(([entry]) => {
+      if (drawer?.shell === shell && entry.contentRect.width > 768) closeDrawer(false);
+    });
+    drawer = {shell, trigger, observer};
+    observer.observe(shell);
+    const panel = shell.querySelector(drawerQuery);
+    if (!panel) return;
+    const selected = panel.querySelector('.w-nav-item[aria-current], .w-nav-item.selected');
+    const first = [...panel.querySelectorAll(focusable)].find(el => el.getClientRects().length);
+    const item = selected?.getClientRects().length ? selected : first;
+    if (!item) panel.tabIndex = -1;
+    (item ?? panel).focus({preventScroll:true});
+    item?.scrollIntoView({block:'nearest', inline:'nearest'});
+  }
+
   function applyWebBody(html, {preserveInputValue = false} = {}) {
     if (typeof html !== 'string') return;
     if (html === lastRenderedHtml && surface.childNodes.length > 0) {
@@ -2107,6 +2139,10 @@ export function mountTilolangApp({
     tickLiveWidgets();
     enableEditableBlocks();
     positionOpenMenus();
+    if (drawer) {
+      if (!surface.contains(drawer.trigger) || !surface.contains(drawer.shell)) closeDrawer(false);
+      else drawer.trigger.setAttribute('aria-expanded', 'true');
+    }
     followReplies();
     if (pendingSection && resolvedAppId === 'so.tilo.settings') {
       const sec = pendingSection;
@@ -2336,13 +2372,13 @@ export function mountTilolangApp({
     const drawerOpenBtn = ev.target?.closest?.('[data-drawer-open="true"]:not(.w-nav-shell)');
     if (drawerOpenBtn) {
       const shell = drawerOpenBtn.closest('.w-nav-shell') || surface.querySelector('.w-nav-shell');
-      shell?.setAttribute('data-drawer-open', 'true');
+      openDrawer(shell, drawerOpenBtn);
       return;
     }
 
     const drawerClose = ev.target?.closest?.('[data-drawer-close="true"]');
     if (drawerClose) {
-      (drawerClose.closest('.w-nav-shell') || surface.querySelector('.w-nav-shell'))?.removeAttribute('data-drawer-open');
+      closeDrawer();
       return;
     }
 
@@ -2350,11 +2386,9 @@ export function mountTilolangApp({
     if (drawerToggle) {
       const shell = drawerToggle.closest('.w-nav-shell.has-sidebar');
       if (shell) {
-        const isMobile = (doc.defaultView?.innerWidth ?? 1200) <= 768
-          || (shell.closest('.w-window-frame')?.clientWidth ?? Infinity) <= 768;
-        if (isMobile) {
-          if (shell.getAttribute('data-drawer-open') === 'true') shell.removeAttribute('data-drawer-open');
-          else shell.setAttribute('data-drawer-open', 'true');
+        if (shell.clientWidth <= 768) {
+          if (drawer?.shell === shell) closeDrawer();
+          else openDrawer(shell, drawerToggle);
         } else {
           const cur = shell.getAttribute('data-sidebar-collapsed');
           if (cur === '1' || cur === 'true') shell.removeAttribute('data-sidebar-collapsed');
@@ -2458,7 +2492,7 @@ export function mountTilolangApp({
       else if (evEl.dataset.val !== undefined) cmd.value = evEl.dataset.val;
       else if (evEl.dataset.evInt !== undefined) cmd.value = Number(evEl.dataset.evInt);
       if (evEl.classList.contains('w-nav-item')) {
-        evEl.closest('.w-nav-shell')?.removeAttribute('data-drawer-open');
+        if (drawer?.shell.contains(evEl)) closeDrawer();
       }
       sendWebCmd(cmd);
       return;
@@ -2887,12 +2921,6 @@ export function mountTilolangApp({
         openOverflow.querySelector('summary')?.focus();
         return;
       }
-      const openDrawer = surface.querySelector('.w-nav-shell[data-drawer-open="true"]');
-      if (openDrawer) {
-        ev.preventDefault();
-        openDrawer.removeAttribute('data-drawer-open');
-        return;
-      }
       const modalBackdrop = surface.querySelector('.w-modal-backdrop');
       if (modalBackdrop && dismissModalBackdrop(modalBackdrop)) {
         ev.preventDefault();
@@ -2903,6 +2931,11 @@ export function mountTilolangApp({
     if (ev.key === 'Escape' && surface.querySelector('.w-menu-wrap.open, .w-menu-popup[data-menu-for]')) {
       ev.preventDefault();
       sendWebCmd({kind: 'menu_close'});
+      return;
+    }
+    if (ev.key === 'Escape' && drawer) {
+      ev.preventDefault();
+      closeDrawer();
       return;
     }
     if (ev.key === 'ArrowDown' || ev.key === 'ArrowUp') {
@@ -2958,9 +2991,9 @@ export function mountTilolangApp({
   // Keyboard accessibility: Tab focus trap in modals, Tab indent in code editors, Enter/Space on custom interactive rows
   surface.addEventListener('keydown', ev => {
     if (ev.key === 'Tab') {
-      const modal = surface.querySelector('.w-modal-backdrop');
+      const modal = surface.querySelector('.w-modal-backdrop') ?? drawer?.shell.querySelector(drawerQuery);
       if (modal) {
-        const focusables = [...modal.querySelectorAll('button:not(:disabled), [href], input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex="-1"])')];
+        const focusables = [...modal.querySelectorAll(focusable)].filter(el => el.getClientRects().length);
         if (focusables.length > 0) {
           const first = focusables[0];
           const last = focusables[focusables.length - 1];
@@ -3259,6 +3292,7 @@ export function mountTilolangApp({
     },
     dispose() {
       disposed = true;
+      closeDrawer(false);
       for (const state of following.values()) state.dispose();
       following.clear();
       flights?.dispose();

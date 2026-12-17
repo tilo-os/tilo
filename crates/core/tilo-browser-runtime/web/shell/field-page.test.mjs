@@ -1595,3 +1595,51 @@ test('Assistant follows replies and a growing draft until the reader scrolls up'
     assert.deepEqual(result, {initial:0, grew:true, once:true, streamed:0, held:true, resumed:0, kept:true, nativeKeys:true});
   }
 });
+
+test('a narrow pane opens its own sidebar, keeps focus inside and releases it on close', async t => {
+  const css = readFileSync(new URL('../../../../ui/ui-base/src/web_components.css', import.meta.url), 'utf8');
+  const body = `<div class="w-nav-shell has-sidebar" style="width:390px;height:500px">
+    <div class="w-drawer-backdrop" data-drawer-close="true"></div>
+    <div class="w-nav-columns">
+      <aside class="w-nav-sidebar"><button>Tasks</button><button class="w-nav-item selected">Chats</button></aside>
+      <main class="w-nav-main"><button class="w-sidebar-toggle" data-a="toggle_sidebar">Open</button></main>
+    </div></div>`;
+  const tab = await fixture(t, `
+    export default function init() {}
+    export function web_open_app(){return JSON.stringify({ok:true,handle:1,body:${JSON.stringify(body)}})}
+    export function web_close_app(){}
+  `);
+  await tab.send('Emulation.setDeviceMetricsOverride',{width:1200,height:720,deviceScaleFactor:1,mobile:false});
+  await tab.evaluate(`(async()=>{
+    const {mountTilolangApp}=await import('/shell/tilolang-view.mjs');
+    const style=document.createElement('style');
+    style.textContent=${JSON.stringify(css)};
+    document.head.append(style);
+    await new Promise(onReady=>window.pane=mountTilolangApp({container:document.body,appDir:'apps/tl/assistant',
+      appId:'so.tilo.assistant',client:{onChanges(){return ()=>{};}},onReady}));
+    window.shell=document.querySelector('.w-nav-shell');
+    window.toggle=shell.querySelector('.w-sidebar-toggle');
+    window.panel=shell.querySelector('aside');
+    window.settle=()=>Promise.all(shell.getAnimations({subtree:true}).map(a=>a.finished));
+  })()`);
+  for (const reduced of [false,true]) {
+    await tab.send('Emulation.setEmulatedMedia',{features:[{name:'prefers-reduced-motion',value:reduced?'reduce':'no-preference'}]});
+    const result=await tab.evaluate(`(async()=>{
+      const width=shell.querySelector('main').clientWidth;
+      toggle.click();
+      const moving=panel.getAnimations().some(a=>a.transitionProperty==='translate');
+      await settle();
+      const selected=document.activeElement.textContent;
+      document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{key:'Tab',bubbles:true,cancelable:true}));
+      const wrapped=document.activeElement.textContent;
+      const fits=panel.getBoundingClientRect().width<=390 && shell.querySelector('main').clientWidth===width;
+      document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true}));
+      await settle();
+      return {moving,selected,wrapped,fits,closed:getComputedStyle(panel).visibility==='hidden',restored:document.activeElement===toggle};
+    })()`);
+    assert.deepEqual(result,{moving:!reduced,selected:'Chats',wrapped:'Tasks',fits:true,closed:true,restored:true});
+  }
+  await tab.evaluate("toggle.click();shell.style.width='960px'");
+  await tab.waitFor("!shell.dataset.drawerOpen && getComputedStyle(panel).position!=='absolute'");
+  await tab.evaluate('pane.dispose()');
+});

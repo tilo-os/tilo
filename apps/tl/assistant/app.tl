@@ -1800,7 +1800,7 @@ view welcome(
 }
 
 view suggestion(a: Assistant, thread: Option<chat.Thread>, prompt: Text) {
-    ui.Button(prompt, icon: .sparkles, size: .small) {
+    ui.Button(prompt, icon: .arrow_up_right, fill) {
         on press: if let t = thread {
             ask_in_thread(a, t, RichText(prompt))
         } else { ask(a, RichText(prompt)) }

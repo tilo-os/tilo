@@ -278,7 +278,7 @@ fn an_agent_missing_from_membership_is_not_an_invitation_to_create_another() {
     models(&ada, true);
     agents(&ada, true);
     let mut open = window(&ada);
-    assert_shows(&mut open, "Give Assistant a first task");
+    assert_shows(&mut open, "Draft a Tilo setup checklist");
     // Agent membership comes from policy, independently of the roster reading.
     let mut members = ada.host.runtime().member_policy();
     members.retain(|member| member.who() != assistant());
@@ -330,7 +330,7 @@ fn assignments_are_independent_tasks_and_follow_changes_outside_assistant() {
     models(&ada, true);
     agents(&ada, true);
     let mut open = window(&ada);
-    assert_shows(&mut open, "Give Assistant a first task");
+    assert_shows(&mut open, "Draft a Tilo setup checklist");
     for title in ["Review launch notes", "Check the invoice"] {
         let input = key_of(&open, "ui.TextInput");
         open.edit(&input, &Value::text(title)).unwrap();
