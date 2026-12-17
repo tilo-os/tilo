@@ -232,8 +232,15 @@ impl Scrollable {
         use tilo_ui_base::surface::{ContentEdge, content_edge_fade_band};
         let mut band = content_edge_fade_band(area, edge);
         if self.strip {
-            // Only the outer spacing of a fully visible control should fade.
-            let inset = self.bar_thickness.max(1.0);
+            // The mask recedes with the last tile, independent of scrollbar
+            // thickness. A small overflow should never dim a whole control.
+            let inset = f64::from(match edge {
+                ContentEdge::Top => self.offset_y,
+                ContentEdge::Bottom => self.max_offset_y() - self.offset_y,
+                ContentEdge::Leading => self.offset_x,
+                ContentEdge::Trailing => self.content_w - self.viewport_w - self.offset_x,
+            })
+            .max(0.0);
             match edge {
                 ContentEdge::Top => band.y1 = band.y1.min(band.y0 + inset),
                 ContentEdge::Bottom => band.y0 = band.y0.max(band.y1 - inset),
@@ -252,14 +259,16 @@ impl Scrollable {
             .flatten()
             .collect();
         if self.edge_fade {
-            use tilo_ui_base::surface::ContentEdge;
+            // A copied frame can contain any part of the previous mask,
+            // including a wider band than the current scroll distance.
+            use tilo_ui_base::surface::{ContentEdge, content_edge_fade_band};
             if self.axis_has_vertical() {
-                overlays.push(self.fade_band(clip, ContentEdge::Top));
-                overlays.push(self.fade_band(clip, ContentEdge::Bottom));
+                overlays.push(content_edge_fade_band(clip, ContentEdge::Top));
+                overlays.push(content_edge_fade_band(clip, ContentEdge::Bottom));
             }
             if self.axis_has_horizontal() {
-                overlays.push(self.fade_band(clip, ContentEdge::Leading));
-                overlays.push(self.fade_band(clip, ContentEdge::Trailing));
+                overlays.push(content_edge_fade_band(clip, ContentEdge::Leading));
+                overlays.push(content_edge_fade_band(clip, ContentEdge::Trailing));
             }
         }
         overlays
@@ -279,13 +288,23 @@ impl Scrollable {
         }
         let ground = theme.tokens.colors.surfaces.content;
         for edge in edges {
-            tilo_ui_base::surface::paint_content_edge_fade(
-                scene,
-                transform,
-                self.fade_band(area, edge),
-                edge,
-                ground,
-            );
+            let band = self.fade_band(area, edge);
+            if self.strip {
+                // Erase only the overflowing strip's ink. A dock can stand
+                // on glass, over wallpaper or on a contrasting taskbar.
+                use vello::peniko::{BlendMode, Compose, Fill, Mix};
+                scene.push_layer(
+                    Fill::NonZero,
+                    BlendMode::new(Mix::Normal, Compose::DestOut),
+                    1.0,
+                    transform,
+                    &band,
+                );
+            }
+            tilo_ui_base::surface::paint_content_edge_fade(scene, transform, band, edge, ground);
+            if self.strip {
+                scene.pop_layer();
+            }
         }
     }
 

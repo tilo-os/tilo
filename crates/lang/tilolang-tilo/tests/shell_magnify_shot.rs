@@ -843,6 +843,34 @@ fn hovering_a_fixed_taskbar_lifts_only_the_artwork() {
     }
 }
 
+// Files begins at the cut edge, then moves into the middle when
+// Tasks comes forward. Compare the same strip of blue artwork.
+fn files_ink(shell: &StagedWindow, start: Rect) -> u32 {
+    let files = shell
+        .accessible()
+        .into_iter()
+        .find_map(|node| {
+            let r = node.bounds?.to_rect();
+            (node.name.as_deref() == Some("Files") && r.y0 > 480.).then_some(r)
+        })
+        .expect("Files on the taskbar");
+    assert!(
+        (files.center().y - start.center().y).abs() <= 0.5,
+        "launcher and scrolling apps must share a baseline: {start:?} {files:?}"
+    );
+    let pixels = shell.harness.render_rgba();
+    let x = usize_of_f64(files.x1 - 11.);
+    pixels
+        .chunks_exact(320 * 4)
+        .take(usize_of_f64(files.y1))
+        .skip(usize_of_f64(files.y0))
+        .map(|row| {
+            let pixel = row.as_chunks::<4>().0[x];
+            u32::from(pixel[2].saturating_sub(pixel[0]))
+        })
+        .sum::<u32>()
+}
+
 /// Moving between windows also moves the taskbar when the next app is
 /// outside its viewport. Minimizing there must bring the restore tile back.
 #[test]
@@ -888,6 +916,7 @@ fn a_crowded_taskbar_follows_the_front_place_and_reveals_restore() {
         rect
     };
     let start = launcher(&shell);
+    let edge = files_ink(&shell, start.to_rect());
     assert!(visible(&shell, "Notes"));
     assert!(!visible(&shell, "Tasks"));
     // The layout change a window switch publishes, without touching the dock.
@@ -913,6 +942,11 @@ fn a_crowded_taskbar_follows_the_front_place_and_reveals_restore() {
         .render_png(&out.join("taskbar-active-dark.png"));
     assert_eq!(launcher(&shell), start);
     assert!(visible(&shell, "Tasks"), "{:?}", shell.said());
+    let middle = files_ink(&shell, start.to_rect());
+    assert!(
+        edge > 0 && edge * 4 < middle * 3,
+        "Files at the cut edge {edge}, in the middle {middle}"
+    );
     let tap = |shell: &mut StagedWindow, label: &str| {
         let r = shell
             .accessible()

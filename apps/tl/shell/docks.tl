@@ -268,6 +268,7 @@ view dock_run(s: Shell, compact_width: Float, span: Float) {
                 strip: true,
                 keep: reveal,
                 across: true,
+                centre: true,
                 fill: if centered { 0 } else { 1 },
                 height: extent,
             ) {

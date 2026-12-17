@@ -473,12 +473,23 @@ impl Scrollable {
     /// `c` as the child, in the wrapper that keeps it at least the viewport's height when the
     /// view asks for one.
     fn content(&self, c: Element) -> Element {
-        if self.content_fills_viewport || self.centre {
+        if self.content_fills_viewport || (self.centre && !self.horizontal_strip()) {
             Box::new(ViewportContent::new(c).centred(self.centre))
         } else {
             c
         }
     }
+
+    fn horizontal_strip(&self) -> bool {
+        self.strip && self.axis_has_horizontal()
+    }
+
+    // A persistent or high-contrast track needs the full gutter. Leave
+    // that room to the controls instead of doubling the reservation.
+    fn balance_track(&self) -> bool {
+        self.centre && self.horizontal_strip() && self.bar_margin == 0.0
+    }
+
     /// Let auto-height content fill at least the measured viewport height,
     /// retaining its intrinsic height when it overflows. This does not change
     /// an explicitly sized child's authored height. Ordinary form fields stay
@@ -501,7 +512,8 @@ impl Scrollable {
 
     /// Stand the content in the middle of the view when it fits in it: a prompt or an empty state
     /// whose few lines sit centred in the room, while content taller than the view starts at its
-    /// top and scrolls as ever.
+    /// top and scrolls as ever. A horizontal strip balances its compact
+    /// track so its buttons stay level with controls beside the strip.
     #[must_use]
     pub fn centred(mut self, on: bool) -> Self {
         self.centre = on;
@@ -1915,7 +1927,11 @@ impl Widget for Scrollable {
             padding: taffy::Rect {
                 left: taffy::LengthPercentage::length(0.0),
                 right: pad_right,
-                top: taffy::LengthPercentage::length(0.0),
+                top: if self.balance_track() {
+                    pad_bottom
+                } else {
+                    taffy::LengthPercentage::length(0.0)
+                },
                 bottom: pad_bottom,
             },
             ..Default::default()
@@ -2001,6 +2017,11 @@ impl Widget for Scrollable {
             taffy::LengthPercentage::length(if vertical { self.content_gutter } else { 0.0 });
         style.padding.bottom =
             taffy::LengthPercentage::length(if horizontal { self.content_gutter } else { 0.0 });
+        // A centred strip shares a baseline with controls outside its
+        // viewport. Balance the track below it as overflow comes and goes.
+        if self.balance_track() {
+            style.padding.top = style.padding.bottom;
+        }
         styles.set_style(node, style);
         true
     }
@@ -2248,8 +2269,13 @@ impl Widget for Scrollable {
             scene.pop_layer();
         }
         env.pop_viewport(previous_viewport);
+        if self.strip {
+            self.draw_edge_fades(scene, transform, theme);
+        }
         scene.pop_layer();
-        self.draw_edge_fades(scene, transform, theme);
+        if !self.strip {
+            self.draw_edge_fades(scene, transform, theme);
+        }
         self.draw_scrollbars(scene, transform, theme);
     }
 
