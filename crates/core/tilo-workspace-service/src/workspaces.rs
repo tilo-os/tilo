@@ -4236,9 +4236,10 @@ impl Workspaces {
         Ok(())
     }
 
-    /// Replay what the device store keeps each time an app surface arrives:
-    /// the writes held for it, those let go past the held queue's bound
-    /// included, are taken in then rather than when the next write lands.
+    /// Replay what the device store keeps each time an app surface arrives, on a
+    /// copy this device hosts or a member's copy alike: the writes held for it,
+    /// those let go past the held queue's bound included, are taken in then
+    /// rather than when the next write lands.
     fn follow(&self, workspace: String) {
         let workspaces = Arc::downgrade(&self.inner);
         let mut arrivals = crate::surfaces::arrivals();

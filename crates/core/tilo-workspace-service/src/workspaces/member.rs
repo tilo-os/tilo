@@ -3335,7 +3335,7 @@ impl Workspaces {
     pub(super) async fn bind_member(&self, hosted: &HostedWorkspace) -> Result<(), String> {
         let services = &self.inner.host;
         let workspace_id = hosted.workspace_id();
-        crate::workspace_io::get_or_initialize(
+        let runtime = crate::workspace_io::get_or_initialize(
             &services.workspaces,
             services.access.state_root().to_path_buf(),
             workspace_id,
@@ -3343,6 +3343,14 @@ impl Workspaces {
         )
         .await
         .map_err(|error| error.to_string())?;
+        // A member's copy keeps a write whose kind no surface here declares yet, as a host's
+        // does, and takes it in as the surface arrives.
+        let mut runtime = runtime.lock().await;
+        if !runtime.followed {
+            runtime.followed = true;
+            self.follow(hosted.workspace().to_owned());
+        }
+        drop(runtime);
         // This device's apps call their records here, and this service admits those calls: the
         // receipts are signed as this device from now on, as a host signs for every workspace it
         // serves. Without it a member copy signed nothing, and no app on this device could open.

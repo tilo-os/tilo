@@ -3174,7 +3174,7 @@ impl Workspaces {
             // A kind whose app version has not reached this copy yet is no refusal of the
             // write: it is kept, as a write sealed under a key not here yet is, and taken in
             // once the version the workspace runs is here, which asks for a replay as the app
-            // list moves ([`Self::follow_apps`]) or its surface arrives.
+            // list moves ([`Self::follow_apps`]) or its surface arrives ([`Self::follow`]).
             Ok(Taken::Refused(Some(tilo_resource_store::Refusal::Undeclared(_)))) => {
                 match envelope.encryption {
                     Some(metadata) => Restored::Waiting(metadata),

@@ -1861,13 +1861,11 @@ async fn a_store_verdict_reaching_its_writer_moves_the_records_reach() {
 /// A follower takes in one write that founds a record of an app surface it has not declared and
 /// writes the record's content on that founding. The founding is refused for its kind and the
 /// content waits behind it: the write is not taken in while it lacks its founding, so once the
-/// follower holds the surface and the workspace's apps move, the replay that asks for takes it in
-/// again, and the follower reads what the write says.
+/// surface arrives at the follower, the replay its arrival asks for takes the write in, and the
+/// follower reads what the write says.
 #[tokio::test]
 async fn a_joined_device_reads_a_record_founded_in_one_write_with_its_content_once_declared() {
     const LATER: &str = "tl.test.own.Later";
-    const OTHER: &str = "test.other";
-    const OTHERS: &str = "tl.test.other.Its";
     let dirs = [(); 3].map(|()| tempfile::tempdir().unwrap());
     let home_keys = Arc::new(TestGroupKeys::of_reader_sets());
     let (home, workspace) = home(dirs[0].path(), Arc::clone(&home_keys)).await;
@@ -1917,37 +1915,30 @@ async fn a_joined_device_reads_a_record_founded_in_one_write_with_its_content_on
             .expect("the record's content document")
     };
 
-    // The laptop is handed the write over its link, and keeps it.
-    let (author, message) = tilo_test_env::within("the laptop keeps the record's frame", async {
-        loop {
-            if let Some(frame) = retained_frame(laptop.workspaces(), &workspace, &document).await {
-                return frame;
-            }
+    // The laptop is handed the write over its link, and keeps it; taken in now, it reads nothing
+    // of the record, whose kind it cannot judge.
+    tilo_test_env::within("the laptop keeps the record's frame", async {
+        while retained_frame(laptop.workspaces(), &workspace, &document)
+            .await
+            .is_none()
+        {
             tokio::time::sleep(std::time::Duration::from_millis(20)).await;
         }
     })
     .await;
-    let restored = {
-        let state = laptop.workspaces().workspace(&workspace).await.unwrap();
-        let mut hosted = state.lock().await;
-        laptop
-            .workspaces()
-            .replay_resource_write(&mut hosted, author, &message)
-            .await
-    };
-    assert!(
-        matches!(restored, Restored::Waiting(_)),
-        "a write whose founding the laptop refused for its kind, and whose content waits behind \
-         that founding, came back as {restored:?}: it waits for the version that declares the kind"
+    replayed(laptop.workspaces(), &workspace).await;
+    assert_eq!(
+        content_text(laptop.workspaces(), &workspace, (LATER, "later")).await,
+        None,
+        "the laptop reads a record of a kind no surface it holds declares"
     );
 
-    // The laptop is told the surface, and the workspace's apps move: that is all that takes the
-    // write in again, nothing here asks for it.
-    declare_app(&laptop, APP, &later);
-    declare_app(&home, OTHER, &surface_of(OTHERS));
-    crate::workspaces::fixtures::install_app(home.workspaces(), &workspace, OTHER)
-        .await
-        .expect("the person installs another app");
+    // The surface's bytes arrive at the laptop, as they do from the devices that hold them: that
+    // is all that takes the write in again, nothing here asks for it.
+    assert!(
+        crate::surfaces::keep(&hash, &later),
+        "the surface is new here"
+    );
     tilo_test_env::within(
         "the laptop reads what the write founding the record says once its kind is declared",
         async {
