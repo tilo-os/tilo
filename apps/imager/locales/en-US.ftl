@@ -828,7 +828,7 @@ installer-preview-storage-capacity = { $capacity } disk
 
 installer-preview-storage-size-label = Installation size
 installer-review-allocation = { $size } GiB for Tilo.
-installer-review-unallocated = Tilo will use free space outside your existing partitions.
+installer-review-unallocated = Installation uses free space outside your existing partitions.
 installer-review-resize = Your current system’s partition will shrink from { $before } to { $after }. Its files stay in place.
 installer-review-not-ready = Finish your setup choices before reviewing installation.
 installer-review-storage-pending = Storage is not ready. Edit Space for Tilo and check capacity again.
@@ -1059,7 +1059,7 @@ installer-property-method = Install method
 installer-property-disk = Disk
 installer-type-to-confirm = Type { $expected } to confirm the { $operation }
 installer-install-alongside = Install Tilo alongside { $host }
-installer-prepared-space = Tilo will use only the space you set aside. Your existing files and partitions will stay in place.
+installer-prepared-space = Only the space you set aside is used for installation. Your existing files and partitions stay in place.
 installer-prepared-boot = Boot partitions
 installer-prepared-drive = Live installer
 installer-prepared-total = Space for Tilo
