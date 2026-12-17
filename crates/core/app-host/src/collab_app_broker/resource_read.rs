@@ -213,6 +213,7 @@ impl AppBrokerState {
         super::action_provider::check_execution(caller)?;
         // A file or folder of the workspace's tree is read as the one decision on that item
         // answers it, read from the tree on a thread of its own as every read of it is.
+        #[cfg(feature = "files")]
         let item = (app == fs_protocol::tree::FILES_APP)
             .then(|| {
                 fs_protocol::tree::file_of_resource(resource)
@@ -224,11 +225,21 @@ impl AppBrokerState {
         let decided = self.decide_for(caller, workspace, |workspace, actor, now| {
             let node = tilo_actions::resource_node(&workspace.policy.node(), app, kind, resource);
             let whole = actor.answer_in(workspace, &node, ActionKind::Read, now) == Answer::Allow;
-            (
-                whole,
-                item.is_some().then(|| (actor.access_in(workspace), now)),
-            )
+            #[cfg(not(feature = "files"))]
+            {
+                whole
+            }
+            #[cfg(feature = "files")]
+            {
+                (
+                    whole,
+                    item.is_some().then(|| (actor.access_in(workspace), now)),
+                )
+            }
         });
+        #[cfg(not(feature = "files"))]
+        let allowed = decided.ok_or(ActionCallError::NotPermitted)?;
+        #[cfg(feature = "files")]
         let allowed = match (decided, item) {
             (None, _) => return Err(ActionCallError::NotPermitted),
             (Some((_, Some((access, now)))), Some(((path, puts), id))) => {
