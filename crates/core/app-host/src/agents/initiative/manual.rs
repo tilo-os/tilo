@@ -12,6 +12,7 @@ use tilo_actions::remote::{
     InvokeRequest, RemoteActionTarget, WORKSPACE_GOVERNANCE_KIND, WORKSPACE_GOVERNANCE_PROVIDER,
     workspace_governance_child, workspace_governance_resource,
 };
+use tilo_person_services::person_device_context::ReviewEligibility;
 use tilo_person_services::{PersonServices, hosted_use};
 use tilo_server_protocol::WorkspaceId;
 use tilo_user_identity::DeviceCert;
@@ -42,6 +43,7 @@ impl Initiative {
             Some(actions),
             None,
         ));
+        PersonServices::of(workspaces).bind_review_consent(service.clone());
         let decisions = Arc::new(Decisions {
             service: Arc::downgrade(&service.inner),
             certify: Box::new(certify),
@@ -165,8 +167,19 @@ impl Initiative {
             )
         } else {
             // Stopping publication must still work if the assistant has gone.
+            PersonServices::of(&self.inner.workspaces)
+                .set_context_retry_enabled(&asked.person, &asked.owner.0, false)
+                .await
+                .map_err(unavailable)?;
             None
         };
+        let old = self.kept(&asked.owner);
+        if choice.enabled && (old.context_suggestions != grant || old.draft_seconds != seconds) {
+            PersonServices::of(&self.inner.workspaces)
+                .invalidate_recovered_retries(&asked.person, &asked.owner.0)
+                .await
+                .map_err(unavailable)?;
+        }
         self.change(&asked.owner, |kept| {
             if kept.context_suggestions != grant || seconds == 0 {
                 kept.after_work.clear();
@@ -174,7 +187,14 @@ impl Initiative {
             kept.context_suggestions = grant;
             kept.draft_seconds = seconds;
         })
-        .map_err(unavailable)
+        .map_err(unavailable)?;
+        if choice.enabled {
+            PersonServices::of(&self.inner.workspaces)
+                .set_context_retry_enabled(&asked.person, &asked.owner.0, true)
+                .await
+                .map_err(unavailable)?;
+        }
+        Ok(())
     }
 
     async fn context_grant(
@@ -187,6 +207,26 @@ impl Initiative {
         let saved = kept.context_suggestions?;
         let current = self.eligible_for_context(workspace, person).await?;
         (saved == current).then_some((saved, kept.draft_seconds))
+    }
+
+    /// Use only an existing, still-current owner grant. Serialize the check
+    /// with opt-out. A settings notification or a reader cannot grant scope.
+    pub(crate) async fn recover_upload_scope(&self, workspace: &str, person: &[u8; 32]) {
+        let services = PersonServices::of(&self.inner.workspaces);
+        if !services.needs_upload_scope(person, workspace) {
+            return;
+        }
+        let lock = self.proposal_lock(&(workspace.to_owned(), hex::encode(person)));
+        let _guard = lock.lock().await;
+        if self.context_grant(workspace, person).await.is_some()
+            && services.owns_private_workspace(person, workspace).await
+            && services
+                .recover_upload_scope(person, workspace)
+                .await
+                .is_err()
+        {
+            tracing::warn!("Unable to verify an unfinished context upload");
+        }
     }
 
     /// None keeps the observation private. Zero is the earlier, suggestions-only choice.
@@ -226,6 +266,114 @@ impl Initiative {
         };
         caller.acting().member_id() == Some(&grant.assistant)
             && caller.roster_created_at() == Some(grant.created_at)
+    }
+}
+
+/// A newly made Active agent has no state scalar. Its creation operation
+/// is the initial activation only when the identity fields were made with
+/// the row and its history has never written state. A deletion is not a
+/// return to that initial activation.
+fn activation(doc: &automerge::Automerge, agent: &str) -> Option<String> {
+    use automerge::ReadDoc as _;
+
+    if doc.queued_changes().next().is_some() {
+        return None;
+    }
+    let mut row = automerge::ROOT;
+    for key in ["agents", agent] {
+        let entries = doc.get_all(&row, key).ok()?;
+        let [(_, id)] = entries.as_slice() else {
+            return None;
+        };
+        row = id.clone();
+    }
+    let made = doc.hash_for_opid(&row)?;
+    for key in ["id", "created_at", "acts_for"] {
+        let entries = doc.get_all(&row, key).ok()?;
+        let [(_, id)] = entries.as_slice() else {
+            return None;
+        };
+        if doc.hash_for_opid(id)? != made {
+            return None;
+        }
+    }
+    let versions = doc.get_all(&row, "state").ok()?;
+    let op = match versions.as_slice() {
+        [(_, op)] => op,
+        [] => {
+            // Inspect only writes within this row, stopping at its creation.
+            // Refuse a missing history or a formerly explicit state.
+            let mut history = doc.change_hashes().iter().rev();
+            loop {
+                let hash = history.next()?;
+                if doc.change_writes_within(hash, &row) {
+                    let touches = doc.change_touches(&doc.get_change_by_hash(hash)?)?;
+                    if touches
+                        .writes
+                        .iter()
+                        .any(|(obj, key)| *obj == row && key.as_deref() == Some("state"))
+                    {
+                        return None;
+                    }
+                }
+                if *hash == made {
+                    break;
+                }
+            }
+            &row
+        }
+        _ => return None,
+    };
+    // Display is counter@actor and omits the transient actor-table index.
+    let identity = format!("{}:{op}", doc.hash_for_opid(op)?);
+    Some(blake3::hash(identity.as_bytes()).to_hex().to_string())
+}
+
+impl tilo_person_services::person_device_context::ReviewConsent for Initiative {
+    fn current<'a>(
+        &'a self,
+        workspace: &'a str,
+        person: &'a [u8; 32],
+    ) -> std::pin::Pin<Box<dyn Future<Output = Option<ReviewEligibility>> + Send + 'a>> {
+        Box::pin(async move {
+            use tilo_resource::Resource as _;
+            use tilo_workspace_agent::WorkspaceAgents;
+
+            let (grant, seconds) = self.context_grant(workspace, person).await?;
+            // Read the typed roster and the state operation from the same snapshot.
+            // A resume restores the value, but never the earlier operation.
+            let record = collab_types::workspace_document_id(tilo_workspace_agent::KIND);
+            let bytes = self
+                .inner
+                .workspaces
+                .resource_document(workspace, tilo_workspace_agent::OWNER, &record)
+                .await
+                .ok()??;
+            let mut doc = automerge::AutoCommit::load(&bytes).ok()?;
+            // Never derive authority from a field synthesized during a read.
+            if tilo_resource::founding::bring_up_resource::<WorkspaceAgents>(
+                workspace, &record, &mut doc,
+            )
+            .ok()?
+            {
+                return None;
+            }
+            let roster = WorkspaceAgents::read(&doc)
+                .ok()?
+                .agents
+                .into_iter()
+                .map(|agent| (agent.id.0.clone(), agent))
+                .collect();
+            let primary = discovery::primary_assistants(&roster).remove(person)?;
+            if primary.member() != grant.assistant || primary.created_at != grant.created_at {
+                return None;
+            }
+            let choice = serde_json::to_vec(&(workspace, person, grant, seconds)).ok()?;
+            Some(ReviewEligibility {
+                grant: blake3::hash(&choice).to_hex().to_string(),
+                state: activation(doc.document(), &primary.id.0)?,
+            })
+        })
     }
 }
 

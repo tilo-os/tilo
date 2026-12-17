@@ -1,9 +1,10 @@
-//! A timed review gets one dispatch for this source and obligation. A
+//! An upload or timed review gets one dispatch for this source and obligation. A
 //! provider accepting the request says nothing about completing the work.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+use super::initial::{Attempt, State};
 use serde_json::json;
 
 use super::{
@@ -112,8 +113,13 @@ struct Dispatch {
     workspace: Option<String>,
     device: String,
     revision: String,
-    key: String,
+    claim: Claim,
     started: AtomicBool,
+}
+
+pub(super) enum Claim {
+    Scheduled(String),
+    Upload(Attempt),
 }
 
 impl std::fmt::Debug for ReviewDispatch {
@@ -128,36 +134,95 @@ impl ReviewDispatch {
         workspace: Option<&str>,
         device: &str,
         revision: &str,
-        wake: &Wake,
+        claim: Claim,
     ) -> Self {
         Self(Arc::new(Dispatch {
             person: *person,
             workspace: workspace.map(str::to_owned),
             device: device.to_owned(),
             revision: revision.to_owned(),
-            key: wake.key.clone(),
+            claim,
             started: AtomicBool::new(false),
         }))
+    }
+
+    pub(crate) fn scheduled(&self) -> bool {
+        matches!(self.0.claim, Claim::Scheduled(_))
+    }
+
+    pub(super) fn owns(&self, attempt: &Attempt) -> bool {
+        matches!(&self.0.claim, Claim::Upload(a)
+            if a.id == attempt.id && a.workspace == attempt.workspace
+                && (a.state == attempt.state || self.0.started.load(Ordering::Relaxed)))
+    }
+
+    /// Recheck the retry's original scope both before provider handoff
+    /// and after waiting for a result, before it can reach local work.
+    pub async fn retry_authorized(&self, services: &PersonServices) -> bool {
+        let dispatch = &self.0;
+        if matches!(&dispatch.claim, Claim::Upload(a) if a.state == State::Requested) {
+            let Some(scope) = dispatch.workspace.as_deref() else {
+                return false;
+            };
+            if let Claim::Upload(a) = &dispatch.claim
+                && !a.authorized(
+                    services
+                        .current_review_consent(&dispatch.person, scope)
+                        .await
+                        .as_ref(),
+                )
+            {
+                return false;
+            }
+            return services
+                .owns_private_workspace(&dispatch.person, scope)
+                .await;
+        }
+        true
     }
 
     pub(crate) async fn start(
         &self,
         services: &PersonServices,
         workspace: Option<&str>,
+        deadline: tilo_clock::time::Instant,
     ) -> Result<bool, String> {
         let dispatch = &self.0;
-        if dispatch.workspace.as_deref() != workspace {
+        if dispatch.workspace.as_deref() != workspace || !self.retry_authorized(services).await {
             return Ok(false);
         }
         let person = &dispatch.person;
+        // Capture authority before the first provider handoff. Status reads
+        // cannot mint authority after a pause or a replacement assistant.
+        let initial_grant = match (&dispatch.claim, workspace) {
+            (Claim::Upload(a), Some(scope)) if a.state == State::Fresh => {
+                services.current_review_consent(person, scope).await
+            }
+            _ => None,
+        };
         let lock = person_sections_lock(person);
         let _guard = lock.lock().await;
+        if services.stopped() || tilo_clock::now() >= deadline {
+            return Ok(false);
+        }
         // Serialize all stages with sync and withdrawal. Only the claim is
         // shared. Permission to use an earlier source is never cached.
         if dispatch.started.load(Ordering::Relaxed) {
             let state = services.load_device_context_store(person)?;
             return Ok(state.has_version(&dispatch.device, &dispatch.revision)
-                && state.review_attempts.contains_key(&dispatch.key));
+                && match &dispatch.claim {
+                    Claim::Scheduled(key) => state.review_attempts.contains_key(key),
+                    Claim::Upload(_) => {
+                        state
+                            .upload_attempts
+                            .get(&dispatch.revision)
+                            .is_some_and(|a| self.owns(a))
+                            && state
+                                .devices
+                                .get(&dispatch.device)
+                                .is_some_and(|d| d.distillation_pending)
+                    }
+                });
         }
         let (first, _, _) = services.inner.device_context.mutate_strict(
             person,
@@ -166,14 +231,42 @@ impl ReviewDispatch {
             ERR_META_TOO_LARGE,
             |state| {
                 state.validate()?;
-                if !state.has_version(&dispatch.device, &dispatch.revision)
-                    || state.review_attempts.contains_key(&dispatch.key)
-                {
+                if !state.has_version(&dispatch.device, &dispatch.revision) {
                     return Ok((false, false));
                 }
-                state
-                    .review_attempts
-                    .insert(dispatch.key.clone(), DeviceContextRuntime::now_ms());
+                match &dispatch.claim {
+                    Claim::Upload(upload) => {
+                        // A missing attempt is an ambiguous legacy upload.
+                        // Both a fresh dispatch and a retry require positive proof.
+                        if !matches!(upload.state, State::Fresh | State::Requested) {
+                            return Ok((false, false));
+                        }
+                        if !state
+                            .devices
+                            .get(&dispatch.device)
+                            .is_some_and(|d| d.distillation_pending)
+                            || state.upload_attempts.get(&dispatch.revision) != Some(upload)
+                        {
+                            return Ok((false, false));
+                        }
+                        let mut sent = upload.clone();
+                        if sent.state == State::Fresh {
+                            sent.eligibility.clone_from(&initial_grant);
+                        }
+                        sent.state = State::Sent;
+                        state
+                            .upload_attempts
+                            .insert(dispatch.revision.clone(), sent);
+                    }
+                    Claim::Scheduled(key) => {
+                        if state.review_attempts.contains_key(key) {
+                            return Ok((false, false));
+                        }
+                        state
+                            .review_attempts
+                            .insert(key.clone(), DeviceContextRuntime::now_ms());
+                    }
+                }
                 Ok((true, true))
             },
         )?;

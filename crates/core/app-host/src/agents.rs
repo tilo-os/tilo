@@ -1217,6 +1217,10 @@ impl ServerAgents {
 
     /// Trigger background device-context distillation for eligible synced contexts in `workspace`.
     pub async fn maybe_distill_device_contexts(&self, workspace: &str) {
+        self.review_workspace_context(workspace, false).await;
+    }
+
+    async fn review_workspace_context(&self, workspace: &str, uploads_only: bool) {
         let record = collab_types::workspace_document_id(tilo_workspace_agent::KIND);
         let agents: BTreeMap<String, Agent> = match self
             .read::<WorkspaceAgents>(workspace, AGENTS_OWNER, &record)
@@ -1233,7 +1237,7 @@ impl ServerAgents {
                 return;
             }
         };
-        self.maybe_distill_device_contexts_in(workspace, &agents)
+        self.review_device_contexts(workspace, &agents, uploads_only)
             .await;
     }
 
@@ -1362,11 +1366,13 @@ impl ServerAgents {
             return;
         };
         let mut writes = self.workspaces.document_writes();
-        let mut device_context = PersonServices::of(&self.workspaces).device_context_changes();
+        let services = PersonServices::of(&self.workspaces);
+        let mut device_context = services.device_context_changes();
+        let mut settings = services.person_settings_changes();
         let mut known = None;
         Box::pin(self.read_answering(&mut known)).await;
         Box::pin(self.recover_draft_changes()).await;
-        Box::pin(self.distill_all_device_contexts()).await;
+        Box::pin(self.distill_all_device_contexts(false)).await;
         // Where agents run is looked at again now and then, with nothing written meanwhile: a
         // certificate this device's person issued is renewed before it runs out.
         let mut again = tokio::time::interval(RUNS_ON_AGAIN);
@@ -1377,15 +1383,18 @@ impl ServerAgents {
             tokio::select! {
                 _ = reviews.tick() => {
                     if PersonServices::of(&self.workspaces).take_due_device_reviews() {
-                        Box::pin(self.distill_all_device_contexts()).await;
+                        Box::pin(self.distill_all_device_contexts(false)).await;
                     }
                 }
                 _ = again.tick() => {
                     Box::pin(self.read_answering(&mut known)).await;
-                    Box::pin(self.distill_all_device_contexts()).await;
+                    Box::pin(self.distill_all_device_contexts(false)).await;
+                }
+                Ok(()) = settings.changed() => {
+                    Box::pin(self.distill_all_device_contexts(true)).await;
                 }
                 Ok(()) = device_context.changed() => {
-                    Box::pin(self.distill_all_device_contexts()).await;
+                    Box::pin(self.distill_all_device_contexts(false)).await;
                 }
                 answer = asked.recv() => {
                     let Some(Answer { workspace, agent, place, event, saver, invocation, started, reports, explicit_retry }) = answer else {
@@ -1408,10 +1417,10 @@ impl ServerAgents {
         }
     }
 
-    async fn distill_all_device_contexts(&self) {
+    async fn distill_all_device_contexts(&self, uploads_only: bool) {
         for workspace in self.workspaces.described().await {
             let id = workspace.id().to_string();
-            self.maybe_distill_device_contexts(&id).await;
+            self.review_workspace_context(&id, uploads_only).await;
         }
     }
 

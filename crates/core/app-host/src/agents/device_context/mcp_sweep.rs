@@ -180,13 +180,13 @@ impl Sweep {
         out: &mut String,
     ) -> bool {
         let services = &PersonServices::of(&runner.host.workspaces);
-        if !runner.is_current() {
+        if !runner.is_current().await {
             return false;
         }
         let ready = self.plan(calls, ceiling);
         let mut results = stream::iter(ready)
             .map(|mut read| async move {
-                if !runner.is_current() {
+                if !runner.is_current().await {
                     return (read, Err("Context changed".to_owned()));
                 }
                 let args = std::mem::take(&mut read.call.arguments);

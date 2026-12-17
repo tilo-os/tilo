@@ -530,7 +530,7 @@ pub struct ProviderCall<'a> {
     pub request: &'a ModelRequest,
     /// The caller consumes one JSON object, without tools.
     pub json_object: bool,
-    /// The person reviewed the input and destination for one private call.
+    /// Use the private single-delivery transport. Never resend this evidence.
     pub protected: bool,
     /// When the answer is due.
     pub deadline: Instant,
@@ -929,7 +929,7 @@ impl std::fmt::Debug for ModelAnswerer {
 }
 
 impl ModelAnswerer {
-    /// Share the first dispatch of one scheduled context review across its
+    /// Share the first dispatch of one device context review across its
     /// model stages. A local refusal must leave that opportunity unused.
     #[must_use]
     pub fn for_scheduled_review(
@@ -954,7 +954,10 @@ impl ModelAnswerer {
             .upgrade()
             .ok_or(ModelRefusal::SettingsUnreadable)?;
         let workspace = self.workspace.as_ref().map(ToString::to_string);
-        match review.start(&services, workspace.as_deref()).await {
+        match review
+            .start(&services, workspace.as_deref(), deadline)
+            .await
+        {
             Ok(true) => Ok(()),
             Ok(false) => Err(ModelRefusal::Provider(ModelError::new(
                 ErrorKind::Cancelled,
@@ -1215,6 +1218,10 @@ impl ModelAnswerer {
         // An access token the backend turned away is refreshed once and
         // asked with again: it may have been revoked before it ran out.
         if signed_in
+            && self
+                .scheduled
+                .as_ref()
+                .is_none_or(crate::person_device_context::ReviewDispatch::scheduled)
             && self.reviewed.is_none()
             && let Some(workspace) = self.workspace.as_ref().map(ToString::to_string)
             && let Err(error) = &answered
@@ -1627,7 +1634,11 @@ impl ModelAnswerer {
             model: &resolved.model,
             request,
             json_object: self.json_object && request.tools.is_empty(),
-            protected: self.reviewed.is_some(),
+            protected: self.reviewed.is_some()
+                || self
+                    .scheduled
+                    .as_ref()
+                    .is_some_and(|review| !review.scheduled()),
             deadline,
             private_addresses: self.models.private_addresses.load(Ordering::Acquire),
             quiet: self.quiet_now(),

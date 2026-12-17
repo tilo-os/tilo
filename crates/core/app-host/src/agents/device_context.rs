@@ -1282,9 +1282,17 @@ pub(super) enum Prompt<'a> {
 
 impl DistillRunner<'_> {
     /// A later upload or a removal invalidates the evidence this run was built on.
-    fn is_current(&self) -> bool {
-        PersonServices::of(&self.host.workspaces)
-            .is_current_device_distillation(&self.keeper, self.pending)
+    async fn is_current(&self) -> bool {
+        let services = PersonServices::of(&self.host.workspaces);
+        if let Some(dispatch) = &self.pending.dispatch
+            && !dispatch.retry_authorized(&services).await
+        {
+            self.host
+                .fail_distillation(&self.keeper, self.pending, "Analysis stopped.")
+                .await;
+            return false;
+        }
+        services.is_current_device_distillation(&self.keeper, self.pending)
     }
 
     pub(super) async fn ask_and_charge(
@@ -1295,7 +1303,7 @@ impl DistillRunner<'_> {
         input: String,
         max_output_tokens: u32,
     ) -> Option<String> {
-        if !self.is_current() {
+        if !self.is_current().await {
             return None;
         }
         let (spender, prior) = super::spending_day(self.workspace, self.assistant, self.day);
@@ -2078,6 +2086,15 @@ impl ServerAgents {
         workspace: &str,
         agents: &BTreeMap<String, Agent>,
     ) {
+        self.review_device_contexts(workspace, agents, false).await;
+    }
+
+    pub(super) async fn review_device_contexts(
+        &self,
+        workspace: &str,
+        agents: &BTreeMap<String, Agent>,
+        uploads_only: bool,
+    ) {
         let Some(workspace_id) = WorkspaceId::parse(workspace) else {
             return;
         };
@@ -2086,11 +2103,33 @@ impl ServerAgents {
             if !owns_workspace(&self.workspaces, &keeper, workspace).await {
                 continue;
             }
-            let pending = if let Some(upload) = services
+            if let Some(initiative) = &self.initiative {
+                initiative.recover_upload_scope(workspace, &keeper).await;
+            }
+            let owner_hex = hex::encode(keeper);
+            let attempt_key = |work: &PendingDeviceDistillation| {
+                (
+                    owner_hex.clone(),
+                    work.device_id.clone(),
+                    work.content_hash.clone(),
+                )
+            };
+            // A local refusal paces this upload alone. Keep checking the
+            // person's other obligations, including their next wake time.
+            let upload = services
                 .person_pending_device_distillation(&keeper, Some(workspace))
                 .await
-            {
+                .filter(|work| {
+                    !self
+                        .caches
+                        .device_distill_attempted
+                        .contains_at(&attempt_key(work), tilo_clock::now())
+                });
+            let pending = if let Some(upload) = upload {
                 upload
+            } else if uploads_only {
+                // An account/settings notification never starts a live poll.
+                continue;
             } else {
                 let corrections = if let Some(initiative) = &self.initiative
                     && initiative.has_deferred_question(workspace, &keeper)
@@ -2114,17 +2153,12 @@ impl ServerAgents {
                 };
                 pending
             };
-            let owner_hex = hex::encode(keeper);
             let inflight_key = (owner_hex.clone(), pending.device_id.clone());
             {
                 let Ok(mut inflight) = self.caches.device_distill_inflight.lock() else {
                     continue;
                 };
-                let key = (
-                    owner_hex,
-                    pending.device_id.clone(),
-                    pending.content_hash.clone(),
-                );
+                let key = attempt_key(&pending);
                 let now = tilo_clock::now();
                 if inflight.iter().any(|(owner, _)| *owner == inflight_key.0) {
                     drop(inflight);
@@ -2199,7 +2233,7 @@ impl ServerAgents {
             day: &day,
             pending: &pending,
         };
-        if !runner.is_current() {
+        if !runner.is_current().await {
             return;
         }
         let now_ms = i64::try_from(tilo_clock::unix_now_ms()).unwrap_or(i64::MAX);
@@ -2235,7 +2269,7 @@ impl ServerAgents {
                 &existing_loops.ai_chat_decision_scores
             ),
         );
-        if !runner.is_current() {
+        if !runner.is_current().await {
             return;
         }
         if !newly_scored_ai_chats.is_empty()
@@ -2275,7 +2309,7 @@ impl ServerAgents {
             questions::INSTRUCTIONS
         };
 
-        if !runner.is_current() {
+        if !runner.is_current().await {
             return;
         }
         let mut stage_audit = truth_audit::DeterministicAudit::analyze(&pending.sections);
@@ -2400,7 +2434,7 @@ impl ServerAgents {
                 base_evidence.push_str(&format_stage2_sort_block(&sorted_universe));
             }
 
-            if !runner.is_current() {
+            if !runner.is_current().await {
                 return;
             }
             // ── STAGE 3/5: Company Diagram & Proposed Tilo Assistant Agent Org (ALWAYS built FIRST!) ──
@@ -2429,7 +2463,7 @@ impl ServerAgents {
                 company_blueprint = Some(parsed_company);
             }
 
-            if !runner.is_current() {
+            if !runner.is_current().await {
                 return;
             }
             // ── STAGE 4/5: CEO / Chief of Staff Operational Plan (built on Stage 2 + Stage 3 Company Diagram!) ──
@@ -2483,9 +2517,12 @@ impl ServerAgents {
             stage_audit.audit_distill_output(&mut draft);
 
             // Recheck against the remaining read allowance before the final review.
+            if !runner.is_current().await {
+                return;
+            }
             let verify_mcp_block = sweep.verify(&runner, fast_model, &draft).await;
 
-            if !runner.is_current() {
+            if !runner.is_current().await {
                 return;
             }
             // ── STAGE 5/5: Board Chairman Debate, Ownership Challenge & Final Red-Team Sign-Off ──
@@ -2548,7 +2585,7 @@ impl ServerAgents {
         stage_audit.include_reads(&sweep);
         stage_audit.audit_distill_output(&mut parsed);
 
-        if !runner.is_current() {
+        if !runner.is_current().await {
             return;
         }
         let (kept_count, failed_count) = self
@@ -2562,13 +2599,13 @@ impl ServerAgents {
             )
             .await;
 
-        if !runner.is_current() {
+        if !runner.is_current().await {
             return;
         }
         let accepted = runner
             .accepted_selections(&existing_loops.items, &parsed.calls_to_action)
             .await;
-        if !runner.is_current() {
+        if !runner.is_current().await {
             return;
         }
         // A promise can fall due while the model is answering. This is the
@@ -2662,7 +2699,7 @@ impl ServerAgents {
                 evidence: r.evidence.clone(),
             })
             .collect();
-        if !runner.is_current() {
+        if !runner.is_current().await {
             return;
         }
         let reconciled = match services
@@ -2739,7 +2776,7 @@ impl ServerAgents {
                         .map(|p| format!("Top focus: {}", p.title))
                 })
                 .unwrap_or_default();
-            if !runner.is_current() {
+            if !runner.is_current().await {
                 return;
             }
             if let Err(error) = services
@@ -2755,7 +2792,7 @@ impl ServerAgents {
             {
                 tracing::warn!(%workspace, %error, "could not persist distilled plans/blockers");
             }
-            if !runner.is_current() {
+            if !runner.is_current().await {
                 return;
             }
             let executive_dossier = ExecutiveDossierRecord {
@@ -2785,7 +2822,7 @@ impl ServerAgents {
                 tracing::warn!(%workspace, %error, "could not persist 5-stage company diagram & executive dossier");
             }
         }
-        if !runner.is_current() {
+        if !runner.is_current().await {
             return;
         }
         let (mut proposed_ctas, mut withdrawn_proposals) = (0_u32, 0_usize);
@@ -2795,7 +2832,7 @@ impl ServerAgents {
                 || !reconciled.newly_resolved.is_empty()
                 || (draft_seconds > 0 && !reconciled.follow_up.is_empty()))
             && let Ok((caller, _run)) = self.context_session(workspace_id, &assistant, keeper).await
-            && runner.is_current()
+            && runner.is_current().await
         {
             if !reconciled.newly_resolved.is_empty() {
                 let ids: Vec<String> = reconciled
@@ -2806,7 +2843,7 @@ impl ServerAgents {
                 withdrawn_proposals = initiative
                     .resolve_context_proposals(workspace_id, &caller, &ids)
                     .await;
-                if draft_seconds > 0 && runner.is_current() {
+                if draft_seconds > 0 && runner.is_current().await {
                     initiative
                         .resolve_context_drafts(
                             workspace_id,
@@ -2839,7 +2876,7 @@ impl ServerAgents {
             });
             let mut started = false;
             for item in ordered.into_iter().take(MAX_WAITING) {
-                if !runner.is_current() {
+                if !runner.is_current().await {
                     return;
                 }
                 let Some(wanted) = proposal_for_item(&item) else {
@@ -2902,7 +2939,7 @@ impl ServerAgents {
             }
         }
 
-        if !runner.is_current() {
+        if !runner.is_current().await {
             return;
         }
         let open_ctas = u32::try_from(reconciled.active.len()).unwrap_or(u32::MAX);
@@ -2919,16 +2956,20 @@ impl ServerAgents {
         match services
             .record_device_context_review(
                 &keeper,
-                &pending.device_id,
-                &pending.record_hash,
+                (&pending.device_id, &pending.record_hash),
+                pending.dispatch.as_ref(),
                 &summary,
                 kept_count,
                 reviewed_at_ms,
             )
             .await
         {
-            Ok(_) => {
-                if !runner.is_current() {
+            Ok(status) => {
+                if !runner.is_current().await {
+                    return;
+                }
+                if pending.is_live_reconcile && status.distillation_pending {
+                    services.set_device_distillation_progress(&keeper, None, None, false);
                     return;
                 }
                 tracing::info!(
@@ -2947,7 +2988,7 @@ impl ServerAgents {
                 }
             }
             Err(error) => {
-                if !runner.is_current() {
+                if !runner.is_current().await {
                     return;
                 }
                 tracing::warn!(target: "tilo_app_host::agents", %workspace, %error, "failed to persist device context distillation watermark");

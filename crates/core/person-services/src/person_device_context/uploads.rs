@@ -26,7 +26,159 @@ pub(super) struct Receipt {
     batches: Vec<String>,
 }
 
+/// The Swift sender includes these non-optional defaults in its sorted
+/// JSON hash. The Rust wire format elides them when sealing the sections.
+/// Restore the sender's single canonical shape for this comparison only.
+fn mac_scan_defaults(fields: &mut serde_json::Map<String, serde_json::Value>) {
+    use serde_json::{Value, json};
+    fn fill(value: &mut Value, names: &[&str], default: Value) {
+        if let Some(object) = value.as_object_mut() {
+            for &name in names {
+                object.entry(name).or_insert_with(|| default.clone());
+            }
+        }
+    }
+    if let Some(profile) = fields.get_mut("profile") {
+        fill(profile, &["walletSignals", "devAuth"], json!([]));
+        fill(
+            profile,
+            &["longitudinalReport", "companySignals"],
+            json!(""),
+        );
+        if let Some(bindings) = profile.get_mut("devAuth").and_then(Value::as_array_mut) {
+            for binding in bindings {
+                fill(binding, &["places"], json!([]));
+                fill(binding, &["vaultRef"], json!(""));
+            }
+        }
+    }
+    if let Some(mail) = fields.get_mut("mail").and_then(Value::as_array_mut) {
+        for item in mail {
+            fill(item, &["snippet", "direction", "body"], json!(""));
+        }
+    }
+    if let Some(files) = fields.get_mut("files").and_then(Value::as_array_mut) {
+        for item in files {
+            fill(
+                item,
+                &["branch", "remoteUrl", "readmeExcerpt", "localPath"],
+                json!(""),
+            );
+            fill(item, &["stack", "recentCommits"], json!([]));
+            fill(
+                item,
+                &[
+                    "dirtyFiles",
+                    "unpushedCommits",
+                    "cleanFileCount",
+                    "cleanBytes",
+                ],
+                json!(0),
+            );
+        }
+    }
+    if let Some(calendar) = fields.get_mut("calendar").and_then(Value::as_object_mut) {
+        calendar.retain(|_, v| !v.is_null());
+    }
+}
+
 impl Receipt {
+    /// For a full multi-part Mac scan, match the *entire*
+    /// original receipt. An enabled section omitted on sync can still be in
+    /// the merged store, so a matching first batch alone proves too little.
+    pub(super) fn proves_full_transfer(
+        &self,
+        workspace: &str,
+        device: &super::DeviceSummary,
+        load: impl FnOnce() -> Result<DeviceContextSections, String>,
+    ) -> Result<bool, String> {
+        use sha2::{Digest as _, Sha256};
+        use tilo_actions::remote::person_device_context::DeviceContextTransfer;
+        let count = self.batches.len();
+        if !(2..=MAX_TRANSFER_BATCHES as usize).contains(&count)
+            || !is_valid_device_id(&self.id)
+            || device.platform != "macos"
+            || !device
+                .enabled_sources
+                .windows(2)
+                .all(|s| s[0].as_str() < s[1].as_str())
+            || device
+                .present_sources
+                .iter()
+                .any(|s| !device.enabled_sources.contains(s))
+        {
+            return Ok(false);
+        }
+        let Some((last, partial)) = self.batches.split_last() else {
+            return Ok(false);
+        };
+        let sections = load()?;
+        // MacCollectors.computeContentHash uses sorted JSON and the enabled
+        // source names. Differences in encoding or omitted fields fail closed.
+        let mut value = serde_json::to_value(&sections).map_err(|e| e.to_string())?;
+        let Some(fields) = value.as_object_mut() else {
+            return Ok(false);
+        };
+        fields.retain(|_, v| !v.is_null());
+        mac_scan_defaults(fields);
+        if fields.len() < count || sections.present_sources() != device.present_sources {
+            return Ok(false);
+        }
+        value.sort_all_objects();
+        let bytes = serde_json::to_string(&value)
+            .map_err(|e| e.to_string())?
+            .replace('/', "\\/");
+        let sources = device
+            .enabled_sources
+            .iter()
+            .map(|s| s.as_str())
+            .collect::<Vec<_>>()
+            .join(",");
+        let final_hash = hex::encode(
+            Sha256::new()
+                .chain_update(bytes)
+                .chain_update(sources)
+                .finalize(),
+        );
+        let mut batch = SyncDeviceContext {
+            device_id: device.device_id.clone(),
+            device_name: device.device_name.clone(),
+            platform: device.platform.clone(),
+            os_version: device.os_version.clone(),
+            content_hash: PARTIAL_UPLOAD_HASH.to_owned(),
+            enabled_sources: device.enabled_sources.clone(),
+            clear_disabled: true,
+            sections: DeviceContextSections::default(),
+            base_hash: None,
+            transfer: Some(DeviceContextTransfer {
+                id: self.id.clone(),
+                index: 0,
+                count: count as u32,
+            }),
+        };
+        // The sender packs whole sections in declaration order. Advance only
+        // on an exact original partial digest. At most eleven prefixes.
+        let mut index = 0;
+        macro_rules! prefix {
+            ($($field:ident),+) => {$(
+                if let Some(value) = sections.$field {
+                    batch.sections.$field = Some(value);
+                    if index < partial.len() && digest(Some(workspace), &batch)? == partial[index] {
+                        index += 1;
+                        batch.sections = DeviceContextSections::default();
+                        batch.clear_disabled = false;
+                        batch.transfer.as_mut().unwrap().index = index as u32;
+                    }
+                }
+            )+};
+        }
+        for_section_fields!(prefix);
+        batch.content_hash = final_hash;
+        Ok(index == partial.len()
+            && batch.sections != DeviceContextSections::default()
+            && digest(Some(workspace), &batch)? == *last)
+    }
+
     fn replay(&self, index: usize, digest: &str) -> Result<bool, String> {
         match self.batches.get(index) {
             Some(seen) if seen == digest => Ok(true),
@@ -129,6 +281,43 @@ fn already_committed(
         return Ok(true);
     }
     Ok(false)
+}
+
+/// A changed transfer or device name is not permission to ship a held
+/// section as part of a new upload. Check only at publication.
+pub(super) fn retains_section(first: &DeviceContextSections, next: &DeviceContextSections) -> bool {
+    fn meaningful<T: Default + PartialEq>(value: &T) -> bool {
+        *value != T::default()
+    }
+    macro_rules! same {
+        ($($field:ident),+) => {
+            $(first.$field.as_ref().is_some_and(meaningful)
+                && first.$field == next.$field)||+
+        };
+    }
+    if for_section_fields!(same) {
+        return true;
+    }
+    // A scan can append to or reorder a held list. Compare individual
+    // records too, including lists nested inside a section such as calendar.
+    fn records(value: &serde_json::Value, visit: &mut impl FnMut(blake3::Hash) -> bool) -> bool {
+        match value {
+            serde_json::Value::Object(fields) => fields.values().any(|v| records(v, visit)),
+            serde_json::Value::Array(items) => items.iter().any(|item| {
+                (item.is_object() && visit(blake3::hash(item.to_string().as_bytes())))
+                    || records(item, visit)
+            }),
+            _ => false,
+        }
+    }
+    let mut held = std::collections::HashSet::new();
+    records(&serde_json::to_value(first).unwrap(), &mut |key| {
+        held.insert(key);
+        false
+    });
+    records(&serde_json::to_value(next).unwrap(), &mut |key| {
+        held.contains(&key)
+    })
 }
 
 fn overlap(first: &DeviceContextSections, next: &DeviceContextSections) -> bool {
@@ -288,5 +477,79 @@ impl PersonServices {
         let receipt = (update.first.transfer.is_some() || update.first.base_hash.is_some())
             .then_some(update.receipt);
         Ok(Some((update.first, receipt)))
+    }
+}
+
+#[cfg(test)]
+mod recovery_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn an_empty_section_alone_does_not_carry_a_hold() {
+        let old: DeviceContextSections =
+            serde_json::from_value(json!({"contacts":[],"notes":[{"title":"First"}]})).unwrap();
+        let other: DeviceContextSections =
+            serde_json::from_value(json!({"contacts":[],"notes":[{"title":"Second"}]})).unwrap();
+        assert!(!retains_section(&old, &other));
+        assert!(retains_section(&old, &old));
+        let combined =
+            serde_json::from_value(json!({"notes":[{"title":"Second"},{"title":"First"}]}))
+                .unwrap();
+        assert!(retains_section(&old, &combined));
+    }
+
+    #[test]
+    fn a_full_scan_needs_every_part_in_the_same_workspace() {
+        let note = json!({"title":"Reading room shelf labels","folder":"Library / East","modifiedIso":"","excerpt":"Read / label"});
+        let sections: DeviceContextSections =
+            serde_json::from_value(json!({"contacts":[],"reminders":[],"notes":[note]})).unwrap();
+        // Independently encoded sorted Apple JSON followed by the source names.
+        let hash = "43d5a40edd8d2aabbb759e0c86c7ba5c12f2e8bd7ccaaf1158deb0859929bba2";
+        let device = serde_json::from_value(json!({
+            "deviceId":"notebook","deviceName":"Notebook","platform":"macos","osVersion":"",
+            "updatedAtMs":0,"contentHash":"","distilledHash":"","distilledAtMs":0,
+            "distilledFactsCount":0,"distillationPending":true,"itemCounts":{},"lifeSummary":"",
+            "enabledSources":["contacts","notes","reminders"],"presentSources":["notes"]
+        }))
+        .unwrap();
+        for groups in [
+            vec![
+                json!({"contacts":[],"reminders":[]}),
+                json!({"notes":[note]}),
+            ],
+            vec![
+                json!({"contacts":[]}),
+                json!({"reminders":[]}),
+                json!({"notes":[note]}),
+            ],
+        ] {
+            let mut receipt = Receipt {
+                id: "upload".into(),
+                batches: Vec::new(),
+            };
+            for (index, group) in groups.iter().enumerate() {
+                let part: SyncDeviceContext = serde_json::from_value(json!({
+                    "deviceId":"notebook","deviceName":"Notebook","platform":"macos","osVersion":"",
+                    "enabledSources":["contacts","notes","reminders"],"sections":group,"clearDisabled":index==0,
+                    "transfer":{"id":"upload","count":groups.len(),"index":index},
+                    "contentHash":if index+1==groups.len(){hash}else{PARTIAL_UPLOAD_HASH}
+                })).unwrap();
+                receipt.batches.push(digest(Some("home"), &part).unwrap());
+            }
+            let matches = |scope, sections| {
+                receipt
+                    .proves_full_transfer(scope, &device, || Ok(sections))
+                    .unwrap()
+            };
+            assert!(matches("home", sections.clone()));
+            assert!(!matches("away", sections.clone()));
+            let mut changed = sections.clone();
+            changed.notes.as_mut().unwrap()[0].excerpt.push('!');
+            assert!(!matches("home", changed));
+            let mut omitted = sections.clone();
+            omitted.reminders = None;
+            assert!(!matches("home", omitted));
+        }
     }
 }

@@ -218,7 +218,7 @@ wire_structs! {
     camel_def ClearDeviceContext { device_id: Option<String>, source: Option<ContextSource> }
     camel_def ReadDeviceContext { device_id: Option<String>, section: Option<String> }
     camel SearchDeviceContext { query: String, @def source: Option<ContextSource>, @def limit: Option<u32> }
-    camel_def DistillDeviceContext { hold_intro: Option<bool> }
+    camel_strict DistillDeviceContext { @opt hold_intro: Option<bool>, @opt retry_id: Option<String> }
     camel DeviceSummary {
         device_id: String, device_name: String, platform: String, os_version: String, updated_at_ms: i64,
         content_hash: String, distilled_hash: String, distilled_at_ms: i64, distilled_facts_count: u32,
@@ -227,7 +227,7 @@ wire_structs! {
     }
     camel DeviceContextStatus {
         devices: Vec<DeviceSummary>, has_context: bool, life_summary: String, distillation_pending: bool,
-        @opt distillation_stage: Option<String>, @opt distillation_detail: Option<String>, @def briefing_ready: bool, @def intro_held: bool,
+        @opt distillation_stage: Option<String>, @opt distillation_detail: Option<String>, @def briefing_ready: bool, @def intro_held: bool, @opt retry_id: Option<String>,
     }
     camel DeviceContextView { summary: DeviceSummary, sections: DeviceContextSections }
     camel DeviceContextRead { devices: Vec<DeviceContextView> }

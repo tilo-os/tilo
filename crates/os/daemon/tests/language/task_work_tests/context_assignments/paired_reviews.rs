@@ -22,7 +22,7 @@ const SECOND: &str = "Update Leon about the wetland survey";
 const RESULT: &str = "Leon, we are still waiting for the wetland survey results.";
 const MODEL: &str = "fieldwork-script";
 
-async fn fieldwork(host: &Host) -> String {
+pub(super) async fn fieldwork(host: &Host) -> String {
     let (status, made) = host
         .key("Workspace manager")
         .post(

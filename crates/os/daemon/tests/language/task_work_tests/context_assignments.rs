@@ -3,6 +3,7 @@
 
 mod early_fact;
 mod facts;
+mod initial_review;
 mod late_changes;
 mod paired_reviews;
 mod promise_clock;

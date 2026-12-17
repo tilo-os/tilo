@@ -296,3 +296,69 @@ async fn withdrawal_after_the_first_classifier_stops_the_queued_provider_calls()
     assert!(script.asked().is_empty());
     server.shutdown().await;
 }
+
+#[tokio::test]
+async fn a_local_refusal_cannot_spend_or_consume_the_upload() {
+    let dir = tempfile::tempdir().unwrap();
+    let local = Linking {
+        name: "Fieldbook",
+        protocol: ProviderProtocol::OpenAiCompatible,
+        endpoint: "http://127.0.0.1:9/v1",
+        key: None,
+        models: &["fieldbook"],
+    };
+    let (host, model, script) =
+        spend_model(dir.path(), &local, [Reply::text("{}").costing(7)]).await;
+    let services = crate::PersonServices::of(host.workspaces());
+    // Only the in-process scripted provider handles this keyless test route.
+    services.call_private_model_addresses(true);
+    let person = services.device_cert().user_public_key;
+    let workspace = ADA.to_string();
+    let data = serde_json::from_value(serde_json::json!({
+        "deviceId":"fieldbook","deviceName":"Fieldbook","enabledSources":["notes"],
+        "sections":{"notes":[{"title":"Service","excerpt":"Check the quote."}]}
+    }))
+    .unwrap();
+    services
+        .sync_device_context((&person, Some(&workspace)), data)
+        .await
+        .unwrap();
+    let pending = || services.person_pending_device_distillation(&person, Some(&workspace));
+    let day = scout("2027-04-06", Some(50_000));
+    let denied = model
+        .clone()
+        .spending_as(scout("2027-04-06", Some(0)))
+        .for_scheduled_review(pending().await.unwrap().dispatch);
+    assert!(matches!(
+        denied.answer(&asking("Work"), soon(), &mut |_| {}).await,
+        Err(ModelRefusal::DayLimitReached { .. })
+    ));
+    let model = model.spending_as(day.clone()).reserving(20);
+    let first = model
+        .clone()
+        .for_scheduled_review(pending().await.unwrap().dispatch);
+    let request = asking("Work");
+    let expired = first
+        .answer(&request, tilo_clock::now(), &mut |_| {})
+        .await
+        .unwrap_err();
+    assert_eq!(expired.model_error().kind, ErrorKind::TimedOut);
+    assert_eq!(model.reserved_by(&day), 0);
+    assert_eq!(model.spent_by(&day), 0);
+    assert!(script.asked().is_empty());
+    let other = model
+        .clone()
+        .for_scheduled_review(pending().await.unwrap().dispatch);
+    let (mut left, mut right) = (|_| {}, |_| {});
+    let (a, b) = tokio::join!(
+        first.answer(&request, soon(), &mut left),
+        other.answer(&request, soon(), &mut right)
+    );
+    assert_ne!(a.is_ok(), b.is_ok());
+    assert_eq!(model.reserved_by(&day), 0);
+    assert_eq!(model.try_spent_by(&day), Ok(7));
+    assert_eq!(script.asked().len(), 1);
+    assert!(script.asked().first().unwrap().protected);
+    assert!(pending().await.is_none());
+    host.shutdown().await;
+}
