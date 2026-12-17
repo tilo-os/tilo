@@ -2058,6 +2058,10 @@ button.w-quote-lines:hover .w-quote-body { color: inherit; }
   position: absolute; box-sizing: border-box; pointer-events: none; border-radius: var(--tilo-radius, 12px);
   border: 1.5px solid var(--tilo-accent); background: var(--tilo-selection-tint);
 }
+/* Let the moving frame cross the band between the desktop and its dock. */
+.w-layer:has(.w-window-frame:is([data-flight-to],[data-restoring])),
+.w-map.canvas:has(.w-window-frame:is([data-flight-to],[data-restoring])) { overflow: visible; }
+.w-map-pin:has(> .w-window-frame:is([data-flight-to],[data-restoring])) { z-index: 1; }
 .w-map-pin[data-grows] { animation: pin-arrive var(--tilo-move, 160ms) var(--tilo-settle, ease-out); }
 @keyframes pin-arrive { from { opacity: 0; scale: .96; } }
 .w-window-frame, .w-canvas-place { display: flex; flex-direction: column; min-height: 0; }
@@ -2136,21 +2140,30 @@ button.w-quote-lines:hover .w-quote-body { color: inherit; }
 }
 /* A document with its own toolbar shares one band with the window
    actions. Leave a clear drag target between the tools and controls. */
-@container app-window (width >= 480px) {
+.w-window-frame {
+  --window-controls: 188px;
+  --window-insets: 10px var(--window-controls);
+}
+.w-window-frame:has(> .w-window-bar > .w-row > :last-child:nth-child(-n+3)) {
+  --window-controls: 144px;
+}
+.w-window-frame.controls-leading { --window-insets: var(--window-controls) 10px; }
+@container app-window (width >= 320px) {
   .w-window-bar:has(+ .w-window-body > .w-layer > .w-nav-shell:not(.has-sidebar,.has-overview) > .w-nav-columns > .w-nav-main > .w-nav-head > .w-nav-head-lead:empty + .w-toolbar) {
     position: absolute; inset: 0 0 auto auto; z-index: 2;
     .controls-leading > & { inset: 0 auto auto 0; }
-    width: 188px; height: 56px; border: none; background: transparent;
+    width: var(--window-controls); height: 56px; border: none; background: transparent;
     & > .w-window-title {
       position: absolute; width: 1px; height: 1px; clip-path: inset(50%);
     }
   }
   .w-window-body > .w-layer > .w-nav-shell:not(.has-sidebar,.has-overview) > .w-nav-columns > .w-nav-main > .w-nav-head:has(> .w-nav-head-lead:empty + .w-toolbar) {
-    height: 56px; padding-inline: 10px 188px; justify-content: start; gap: 0;
-    .controls-leading > & { padding-inline: 188px 10px; }
+    height: 56px; padding-inline: var(--window-insets); justify-content: start; gap: 0;
+    & > .w-nav-head-lead:empty { display: none; }
     & > .w-toolbar {
       gap: 2px; padding-inline: 0; flex-wrap: nowrap; overflow-x: auto;
-      scrollbar-width: thin; border: none; background: transparent;
+      scrollbar-width: none; border: none; background: transparent;
+      @media (forced-colors: active) { scrollbar-width: auto; }
     }
   }
 }
@@ -2166,6 +2179,7 @@ button.w-quote-lines:hover .w-quote-body { color: inherit; }
       position: absolute; width: 1px; height: 1px; clip-path: inset(50%);
     }
   }
+  .w-nav-pane-head.shares-window { gap: 6px; padding-inline: 10px; }
   .w-nav-pane-head.shares-window .w-kbd { display: none; }
   .w-nav-pane-head.shares-window::after { content: ""; flex: 0 0 174px; }
   .controls-leading > .w-window-body .w-nav-pane-head.shares-window::after { order: -1; }

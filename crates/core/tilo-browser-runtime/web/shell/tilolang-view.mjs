@@ -240,7 +240,7 @@ function morphNode(existing, next, activeEl, preserveInputValue) {
   const nextNames = new Set(next.getAttributeNames());
   for (const attr of existing.getAttributeNames()) {
     if (attr === 'open' && existing.matches('details.w-overflow-menu')) continue;
-    if (attr === 'data-sidebar-collapsed' || attr === 'data-drawer-open') continue;
+    if (attr === 'data-sidebar-collapsed' || attr === 'data-drawer-open' || attr === 'data-restoring') continue;
     if (attr === 'contenteditable' && existing.dataset?.a === 'edit') continue;
     if (!nextNames.has(attr)) existing.removeAttribute(attr);
   }
@@ -582,7 +582,7 @@ export function refreshTimeWidgets(surface, locale, nowMs = Date.now()) {
 // Compose a titleless navigation wrapper with the page it contains.
 // Move the real controls before reconciliation, keeping keys and menus.
 function composePageHeaders(root) {
-  for (const bar of root.querySelectorAll('.w-window-bar:has(> .w-window-title + .w-row:last-child)')) {
+  for (const bar of root.querySelectorAll('.w-window-bar:has(> .w-window-title + .w-row:last-child, > .w-row:first-child + .w-window-title:last-child)')) {
     const shell = bar.parentElement?.querySelector(':scope > .w-window-body > .w-layer > .w-nav-shell.overview-only');
     const head = shell?.querySelector(':scope > .w-nav-columns > .w-nav-overview > .w-nav-pane-head');
     if (head?.querySelector('.w-sidebar-toggle') && head.querySelector('.w-view-tabs')) {
@@ -991,17 +991,85 @@ function canvasMotion(surface, send) {
   };
 }
 
-// Only measure on departure. The compositor can then move the window without
+// Only measure at handoff. The compositor can then move the window without
 // running layout on each frame, even when its canvas is zoomed.
 function windowFlights(surface, send) {
   const doc = surface.ownerDocument;
   const reduced = doc.defaultView.matchMedia('(prefers-reduced-motion: reduce)');
   const active = new Map();
+  const arriving = new Map();
+  const starts = new Map();
+  function sample(el) {
+    return {rect: el.getBoundingClientRect(), opacity: Number(doc.defaultView.getComputedStyle(el).opacity)};
+  }
+  // Read the departing tile before the keyed update removes it. If a gesture
+  // reverses an unfinished animation, start at the exact pose on screen.
+  function before(next) {
+    starts.clear();
+    if (reduced.matches || doc.hidden) return;
+    const tiles = surface.querySelectorAll('[data-landing]');
+    if (tiles.length || active.size) {
+      const restored = new Set([...next.querySelectorAll('[data-flight-from]')].map(el => el.dataset.flightFrom));
+      for (const tile of tiles) {
+        const id = tile.dataset.landing;
+        if (restored.has(id)) starts.set(id, {rect: tile.getBoundingClientRect(), opacity: 0});
+      }
+      for (const [frame, flight] of active) {
+        if (flight.animation && restored.has(flight.to)) starts.set(flight.to, sample(frame));
+      }
+    }
+    if (arriving.size) {
+      const leaving = new Set([...next.querySelectorAll('[data-flight-to]')].map(el => el.dataset.flightTo));
+      for (const [frame, flight] of arriving) {
+        if (leaving.has(flight.from)) starts.set(flight.from, sample(frame));
+      }
+    }
+  }
+  function restore(frame, start) {
+    // Map pins normally grow into place. A restore owns the whole movement.
+    for (const motion of frame.closest('.w-map-pin')?.getAnimations() ?? []) {
+      if (motion.animationName === 'pin-arrive') motion.cancel();
+    }
+    const box = frame.getBoundingClientRect();
+    const {rect, opacity} = start;
+    if (!box.width || !box.height || !rect.width || !rect.height) return;
+    frame.setAttribute('data-restoring','');
+    const animation = frame.animate([
+      {transform: pose(box, rect), opacity},
+      {opacity: 1, offset: 0.32},
+      {transform: 'none', opacity: 1},
+    ], {duration: 270, easing: 'cubic-bezier(.2,.75,.22,1)'});
+    arriving.set(frame, {animation, from: frame.dataset.flightFrom});
+    animation.onfinish = () => {
+      if (arriving.get(frame)?.animation !== animation) return;
+      arriving.delete(frame);
+      frame.removeAttribute('data-restoring');
+    };
+  }
+  function pose(box, rect, fallbackScale = 1) {
+    const x = rect && box.width ? (rect.x + rect.width / 2 - box.x) / box.width * 100 - 50 : 0;
+    const y = rect && box.height ? (rect.y + rect.height / 2 - box.y) / box.height * 100 - 50 : 0;
+    const scale = rect?.width && rect.height && box.width && box.height
+      ? Math.min(1, rect.width / box.width, rect.height / box.height) : fallbackScale;
+    return 'translate(' + x + '%, ' + y + '%) scale(' + scale + ')';
+  }
   function refresh() {
+    for (const [frame, flight] of arriving) {
+      if (surface.contains(frame) && frame.dataset.flightFrom === flight.from) continue;
+      arriving.delete(frame);
+      frame.removeAttribute('data-restoring');
+      flight.animation.cancel();
+    }
     for (const [frame, flight] of active) {
       if (surface.contains(frame) && frame.dataset.flightTo === flight.to && frame.dataset.k === flight.key) continue;
       active.delete(frame);
       flight.animation?.cancel();
+    }
+    if (starts.size && !reduced.matches && !doc.hidden) {
+      for (const frame of surface.querySelectorAll('[data-flight-from]')) {
+        const start = starts.get(frame.dataset.flightFrom);
+        if (start && frame.animate) restore(frame, start);
+      }
     }
     const pending = [...surface.querySelectorAll('[data-flight-to]')].filter(frame => !active.has(frame));
     if (!pending.length) return;
@@ -1023,23 +1091,31 @@ function windowFlights(surface, send) {
       const tile = targets.get(to)?.getBoundingClientRect();
       const point = controlPoint?.split(',').map(Number);
       const root = point && !tile ? surface.getBoundingClientRect() : null;
-      const dx = tile ? tile.x + tile.width / 2 : root && root.x + point[0];
-      const dy = tile ? tile.y + tile.height / 2 : root && root.y + point[1];
-      const x = dx == null || !from.width ? 0 : (dx - from.x) / from.width * 100 - 50;
-      const y = dy == null || !from.height ? 0 : (dy - from.y) / from.height * 100 - 50;
-      const scale = tile && from.width && from.height
-        ? Math.min(1, tile.width / from.width, tile.height / from.height) : to ? 0.06 : 0.92;
+      const landing = tile ?? (root && {x: root.x + point[0], y: root.y + point[1], width: 0, height: 0});
+      const start = starts.get(to);
       flight.animation = frame.animate([
-        {transform: 'translate(0%, 0%) scale(1)', opacity: 1},
-        {opacity: 0.96, offset: 0.68},
-        {transform: 'translate(' + x + '%, ' + y + '%) scale(' + scale + ')', opacity: 0},
+        {transform: pose(from, start?.rect), opacity: start?.opacity ?? 1},
+        {opacity: Math.min(0.96, start?.opacity ?? 1), offset: 0.68},
+        {transform: pose(from, landing, to ? 0.06 : 0.92), opacity: 0},
       ], {duration: to ? 270 : 160, easing: 'cubic-bezier(.32,0,.18,1)', fill: 'forwards'});
       flight.animation.onfinish = finish;
     }
   }
+  function settle() {
+    if (!reduced.matches && !doc.hidden) return;
+    for (const flight of arriving.values()) flight.animation.finish();
+    for (const flight of active.values()) flight.animation?.finish();
+  }
+  reduced.addEventListener('change', settle);
+  doc.addEventListener('visibilitychange', settle);
   return {
+    before,
     refresh,
     dispose() {
+      reduced.removeEventListener('change', settle);
+      doc.removeEventListener('visibilitychange', settle);
+      for (const flight of arriving.values()) flight.animation.cancel();
+      arriving.clear();
       for (const flight of active.values()) flight.animation?.cancel();
       active.clear();
     },
@@ -2122,13 +2198,14 @@ export function mountTilolangApp({
       const tpl = doc.createElement('template');
       tpl.innerHTML = html;
       if (html.includes('w-nav-head')) composePageHeaders(tpl.content);
+      flights?.before(tpl.content);
       morphChildren(surface, tpl.content, active, preserveInputValue);
     }
     if (!dock && html.includes('w-magnify')) dock = dockMotion(surface);
     dock?.refresh();
     if (!canvases && html.includes('w-map canvas')) canvases = canvasMotion(surface, sendWebCmd);
     canvases?.refresh();
-    if (!flights && html.includes('data-flight-to')) flights = windowFlights(surface, sendWebCmd);
+    if (!flights && (html.includes('data-flight-to') || html.includes('data-landing'))) flights = windowFlights(surface, sendWebCmd);
     flights?.refresh();
     if (!drawings && html.includes('w-drawing')) drawings = drawingGestures(surface, sendWebCmd);
     drawings?.refresh();

@@ -1430,7 +1430,7 @@ test('a channel toolbar keeps the workspace drawer and both sets of actions acro
   assert.deepEqual(result,['team',false,1,'true',['channel','team']]);
 });
 
-test('minimize follows its dock tile, cancels on restore and acknowledges reduced motion', async t => {
+test('minimize follows its dock tile, reverses in place and respects reduced motion', async t => {
   const tab = await fixture(t, `
     export default function init() {}
     const buttons = '<button data-k="min" data-ev="press">Minimize</button><button data-k="restore" data-ev="press">Restore</button>';
@@ -1444,7 +1444,7 @@ test('minimize follows its dock tile, cancels on restore and acknowledges reduce
     export function web_act(handle, raw) {
       const {key,event} = JSON.parse(raw);
       if (key === 'win' && event === 'departed') { window.done++; return page(tile); }
-      if (key === 'restore') return page(frame + '></section>');
+      if (key === 'restore') return page(frame + 'data-flight-from="tile"></section>');
       return page(frame + 'inert data-flight-to="tile" data-departed></section>' + tile);
     }
     export function web_close_app() {}
@@ -1460,23 +1460,50 @@ test('minimize follows its dock tile, cancels on restore and acknowledges reduce
     window.press = key => document.querySelector('[data-k="' + key + '"]').click();
     press('min');
     const first = document.querySelector('[data-flight-to]').getAnimations()[0];
+    window.windowPose = () => {
+      const el = document.querySelector('section');
+      const r = el.getBoundingClientRect();
+      return [r.x, r.y, r.width, r.height, Number(getComputedStyle(el).opacity)];
+    };
+    window.samePose = before => windowPose().every((n,i) => Math.abs(n-before[i]) < .01);
+    window.resting=windowPose();
+    first.pause();
+    first.currentTime = 115;
+    const outgoing = windowPose();
     press('restore');
-    if (first.playState !== 'idle') throw Error('stale flight');
+    if (first.playState !== 'idle' || !samePose(outgoing)) throw Error('jump on restore');
+    const reverse = document.querySelector('section').getAnimations()[0];
+    reverse.pause();
+    reverse.currentTime = 95;
+    const incoming = windowPose();
     press('min');
+    if (reverse.playState !== 'idle' || !samePose(incoming)) throw Error('jump on minimize');
     const frame = document.querySelector('[data-flight-to]');
     const flight = frame.getAnimations()[0];
     flight.finish();
     const box = frame.getBoundingClientRect();
     const tile = document.querySelector('[data-landing]').getBoundingClientRect();
+    window.folded = [tile.x,tile.y + tile.height / 4,tile.width,tile.height / 2,0];
     window.landed = Math.abs(box.x + box.width / 2 - tile.x - tile.width / 2) < 1
       && Math.abs(box.y + box.height / 2 - tile.y - tile.height / 2) < 1;
   })()`);
   assert.equal(await tab.evaluate('landed'), true);
   await tab.evaluate('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true))))');
   assert.equal(await tab.evaluate('done'), 1);
+  await tab.evaluate(`(() => {
+    press('restore');
+    const restore = document.querySelector('section').getAnimations()[0];
+    restore.pause();
+    restore.currentTime = 0;
+    if (!samePose(folded)) throw Error('missed dock tile: ' + windowPose());
+    restore.finish();
+    if (!samePose(resting)) throw Error('missed window bounds');
+  })()`);
   await tab.send('Emulation.setEmulatedMedia', {features: [{name: 'prefers-reduced-motion', value: 'reduce'}]});
-  await tab.evaluate("press('restore'); press('min')");
+  await tab.evaluate("press('min')");
   assert.equal(await tab.evaluate('done'), 2);
+  await tab.evaluate("press('restore')");
+  assert.equal(await tab.evaluate("document.querySelector('section').getAnimations().length"), 0);
   assert.equal(await tab.evaluate("document.querySelector('[data-flight-to]') === null"), true);
   await tab.evaluate('pane.dispose()');
 });

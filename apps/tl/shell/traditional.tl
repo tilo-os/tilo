@@ -49,13 +49,12 @@ view minimized_windows(places: List<LayoutPlace>, scale: Float) {
         // Restore targets grow with the dock. A fixed small button beside a
         // magnifying app can move out from under the pointer on approach.
         let side = shell.dock_edge == .left or shell.dock_edge == .right
-        let held = shell.minimized.find(m -> m.place == p.key and m.resource == p.resource)
         let window = shown_window(p)
         let icon = window?.icon ?? p.shows
         layers(fill: 0) {
             ui.Magnify(
                 keep: "restore",
-                destination: held?.id() ?? "",
+                destination: p.key,
                 tile: icon,
                 preview: if window?.preview == .some("live")
                     and window?.elsewhere == .some(false) {
@@ -179,7 +178,7 @@ view front_window(a: Layout, lists: Bool) {
 }
 
 view minimizing_frame(p: LayoutPlace, m: MinimizedWindow, finished: State<List<Text>>) {
-    ui.WindowFrame(leaving: true, destination: m.id(), control: dock_destination(shell), fill) {
+    ui.WindowFrame(leaving: true, destination: p.key, control: dock_destination(shell), fill) {
         on departed: set(
             finished,
             finished.filter(id -> shell.minimized.any(held -> held.id() == id)) + [m.id()],
@@ -253,6 +252,7 @@ view desktop_frame(
 view frame_classic(a: Layout, p: LayoutPlace, focused: Bool, lists: Bool, floating: Bool) {
     ui.WindowFrame(
         name: place_title(p),
+        destination: p.key,
         glyph: window_glyph(.some(p)),
         focused: focused,
         controls_leading: shell.window_buttons == .macos,
@@ -260,6 +260,8 @@ view frame_classic(a: Layout, p: LayoutPlace, focused: Bool, lists: Bool, floati
         carries: if shell.editing == "" { place_carries(p) } else { "" },
         fill,
     ) {
+        // The place outlives its minimized record, so a restore can follow
+        // the same dock tile even after the record has been removed.
         // The document its place shows, or the place itself when it shows none (a foreign
         // window), so every frame's bar can be picked up and carried.
         // A press on the window's bar brings it forward, the keyboard in it.

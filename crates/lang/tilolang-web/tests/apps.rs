@@ -874,6 +874,7 @@ fn minimize_and_restore(width: u32, height: u32) {
         .expect("restore tile");
     let restored = fire(shell, restore);
     assert!(!body(&restored).contains("data-landing="));
+    assert!(body(&restored).contains(&format!("data-flight-from=\"{target}\"")));
     assert_eq!(
         body(&restored).matches("window-light minimize").count(),
         body(&initial).matches("window-light minimize").count()

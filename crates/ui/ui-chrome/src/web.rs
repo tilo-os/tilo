@@ -198,6 +198,8 @@ impl WebRender for WindowFrame {
             if ctx.has_event("departed") {
                 out.push_str(" data-departed");
             }
+        } else if let Some(target) = props.destination.as_deref().filter(|s| !s.is_empty()) {
+            let _ = write!(out, r#" data-flight-from="{}""#, escape(target));
         }
         out.push('>');
         if !props.bar_in_shell
