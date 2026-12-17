@@ -1073,3 +1073,86 @@ fn device_of_the_owner(device: &ed25519_dalek::SigningKey) -> tilo_user_identity
     tilo_user_identity::sign_device_cert(&mut certificate, &root()).unwrap();
     certificate
 }
+
+/// A member whose role lets them read the whole workspace, denied one file of it, finds that
+/// file missing from the workspace's listing: the folder's rows leave it out, and a read of it
+/// made as the owner's row offers it never reaches the folder. The folder holding it still
+/// lists.
+#[tokio::test]
+async fn a_role_member_denied_one_file_finds_it_missing_from_the_listing() {
+    let fixture = fixture_with(Recorder::default(), |workspace| {
+        use tilo_action_policy::{Answer, Grant, Grantee};
+        let id = workspace.id().to_string();
+        workspace
+            .policy
+            .members
+            .insert(BO.to_owned(), tilo_action_policy::Role::Viewer.into());
+        workspace.policy = workspace.policy.clone().with_current_roles();
+        workspace.policy.grant(Grant::new(
+            "bo-not-the-plan",
+            Grantee::person(BO),
+            fs_protocol::file_action::node_scope(&id, "Inbox/plan.md"),
+            tilo_action_types::KindSet::ALL,
+            Answer::Deny,
+            Grantee::person(owner_id()),
+        ));
+    });
+    let folder = format!(
+        "{APPLICATION_RESOURCE_PREFIX}{}",
+        fs_protocol::tree::FILES_APP
+    );
+    let bo = person_in(BO, &fixture.workspace);
+    let labels = |caller: &Caller| -> Vec<String> {
+        listed(&fixture.state, caller, &fixture.workspace, Some(&folder))
+            .into_iter()
+            .map(|row| row.resource.label)
+            .collect()
+    };
+    assert!(
+        labels(&owner(&fixture.workspace)).contains(&"Inbox/plan.md".to_owned()),
+        "the owner's listing holds the file"
+    );
+    assert_eq!(labels(&bo), ["Inbox"], "Bo's listing leaves the file out");
+
+    let owners = listed(
+        &fixture.state,
+        &owner(&fixture.workspace),
+        &fixture.workspace,
+        Some(&folder),
+    );
+    let plan = owners
+        .iter()
+        .find(|row| row.resource.label == "Inbox/plan.md")
+        .expect("the owner's row of the file");
+    let request = offered(plan);
+    if settled(fixture.state.action_invoke(&bo, None, None, &request))
+        .await
+        .is_ok()
+    {
+        tilo_test_env::within("Bo's read of the file ends", async {
+            loop {
+                let ended = fixture
+                    .state
+                    .action_observe(&bo, &request.invocation)
+                    .is_some_and(|seen| {
+                        matches!(
+                            seen.update,
+                            InvocationUpdate::Succeeded { .. }
+                                | InvocationUpdate::Failed { .. }
+                                | InvocationUpdate::Cancelled { .. }
+                        )
+                    });
+                if ended {
+                    break;
+                }
+                tokio::task::yield_now().await;
+            }
+        })
+        .await;
+    }
+    let reads = fixture.recorder.0.lock().unwrap();
+    assert!(
+        !(reads.iter()).any(|(action, _)| action == fs_protocol::tree::READ_TEXT),
+        "the denied file was not read for Bo: {reads:?}"
+    );
+}

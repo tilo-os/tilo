@@ -1071,4 +1071,76 @@ mod tests {
         let own = reading(&folders, &caller(&id), "files/folder~Trip").unwrap();
         assert_eq!(entry_paths(&own), ["Trip/notes.md", "Trip/private"]);
     }
+
+    /// A workspace whose viewer role is [`ME`]'s, with a Deny to them on the one file
+    /// `Trip/secret.md`, and the tree holding it beside `Trip/notes.md`.
+    fn role_member_denied_secret() -> (WorkspacePolicy, Vec<(String, String, bool)>) {
+        let id = WorkspaceId::new().to_string();
+        let mut policy = WorkspacePolicy::new(id.clone(), OWNER);
+        policy
+            .members
+            .insert(ME.to_owned(), tilo_action_policy::Role::Viewer.into());
+        policy = policy.with_current_roles();
+        policy.grants.push(Grant::new(
+            "deny:secret",
+            tilo_action_policy::Grantee::person(ME),
+            fs_protocol::file_action::node_scope(&id, "record:secret"),
+            KindSet::ALL,
+            tilo_action_policy::Answer::Deny,
+            tilo_action_policy::Grantee::person(OWNER),
+        ));
+        let tree = vec![
+            ("record:trip".into(), "Trip".into(), true),
+            ("record:notes".into(), "Trip/notes.md".into(), false),
+            ("record:secret".into(), "Trip/secret.md".into(), false),
+        ];
+        (policy, tree)
+    }
+
+    /// A member whose role lets them read the whole workspace, denied one file of it, finds that
+    /// file missing from the folder: it is neither listed nor counted. The file beside it still
+    /// reads.
+    #[test]
+    fn a_role_member_denied_one_file_finds_it_missing() {
+        let (policy, tree) = role_member_denied_secret();
+        let id = policy.workspace.clone();
+        let folders = Folders::new(policy, tree);
+        let listing =
+            reading(&folders, &caller(&id), "files/folder~Trip").expect("the viewer reads Trip");
+        assert_eq!(entry_paths(&listing), ["Trip/notes.md"], "{listing}");
+        assert_eq!(listing["total"], 1, "{listing}");
+    }
+
+    /// The mount does not reach a file a Deny keeps from a member whose role lets them read the
+    /// whole workspace, and still reaches the file beside it.
+    #[test]
+    fn a_role_member_denied_one_file_is_not_reached_by_the_mount() {
+        let (policy, tree) = role_member_denied_secret();
+        let id = policy.workspace.clone();
+        let mut workspace = Workspace::new(WorkspaceId::parse(&id).unwrap(), "Home");
+        workspace.policy = policy;
+        let trees = std::collections::BTreeMap::from([(id.clone(), tree)]);
+        let listed = access::list(std::slice::from_ref(&workspace), ME, None, &trees);
+        let root =
+            tilo_paths::workspace_tree(std::path::Path::new(access::WORKSPACE_FILES), &id).unwrap();
+        let reached = |path: &str| {
+            tilo_capabilities::decide_capability(
+                &tilo_member_types::Acting::person(ME),
+                &tilo_capabilities::ResourceRef::FsPath(
+                    root.join(path).to_string_lossy().into_owned(),
+                ),
+                tilo_capabilities::Access::Read,
+                &listed.authority.capabilities,
+                None,
+            ) == tilo_capabilities::CapDecision::Allow
+        };
+        assert!(
+            reached("Trip/notes.md"),
+            "the mount reaches the file beside it"
+        );
+        assert!(
+            !reached("Trip/secret.md"),
+            "the mount does not reach the denied file"
+        );
+    }
 }
