@@ -35,7 +35,7 @@
     },
     {
       "id": "provider",
-      "said": "The person gives the provider its key in the Assistant, then presses to make the assistant",
+      "said": "Set up Assistant with a local model, then add the key this provider requires in Models & keys",
       "ops": [
         {
           "do": {
@@ -55,13 +55,17 @@
         {"do": ["tilo.models", "models", "add-model", {"provider": {"served": "provider.id"}, "model": "fake-model"}]},
         {"do": ["tilo.models", "models", "add-model", {"provider": {"served": "provider.id"}, "model": "fake-model-pro"}]},
         {"do": ["tilo.models", "models", "set-default", {"provider": {"served": "provider.id"}, "model": "fake-model"}]},
-        {"must": {"see": ["Your Fake API key", "Use this key"], "within": 20}},
-        {"click_any": [{"prefix": "Your Fake API key"}]},
-        {"type": "sk-fake-api-walk"},
-        {"click_any": [{"prefix": "Use this key"}]},
         {"must": {"see": ["Your assistant is almost ready", "Set up the assistant"], "within": 20}},
         {"click_any": [{"prefix": "Set up the assistant"}]},
         {"must": {"see": ["What can I do for you?", "Assigned work", "Ask your assistant"], "within": 40}},
+        {"click_any": [{"prefix": "Models & keys"}]},
+        {"click_any": [{"prefix": "Manage Fake"}]},
+        {"click_any": [{"prefix": "Set API key"}]},
+        {"must": {"see": ["Your Fake API key", "Save key"], "within": 20}},
+        {"click_any": [{"prefix": "Your Fake API key"}]},
+        {"type": "sk-fake-api-walk"},
+        {"click_any": [{"prefix": "Save key"}]},
+        {"must_not": {"see": [{"prefix": "Save key"}]}},
         {"click_any": [{"prefix": "Assigned work"}]},
         {"must": {"see": ["Assign checklist in this workspace", "Give Assistant a task", "Ask a question"], "within": 40}},
         {"click_any": [{"prefix": "Ask a question"}]},
