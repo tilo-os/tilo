@@ -239,3 +239,27 @@ fn capture(shell: &mut StagedWindow, name: &str) {
         );
     }
 }
+
+/// The last shortcut must fit above the dock even on a short phone.
+/// Drive both the shortcut row and a card through their painted positions.
+#[test]
+fn empty_workspace_opens_the_chosen_shortcut_without_scrolling() {
+    for size in [(320, 568), (1280, 800)] {
+        let mut shell = StagedWindow::staged(
+            "the default shell",
+            size,
+            tilo_ui_base::Theme::dark().with_reduce_motion(true),
+        );
+        for (label, slug) in [("Catch up", "activity"), ("Tasks", "tasks")] {
+            shell.called.take();
+            shell.press(label);
+            let calls = shell.called.calls();
+            assert!(
+                calls.iter().any(|(name, args)| name.ends_with("launchpad")
+                    && args.iter().any(|(key, value)| key == "card"
+                        && matches!(value, tilolang_runtime::Value::Text(card) if card == slug))),
+                "{label} at {size:?}: {calls:?}"
+            );
+        }
+    }
+}

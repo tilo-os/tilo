@@ -322,23 +322,38 @@ view start_cards() {
     // it, so a phone scrolls the whole page down to the way in at its foot. A scroll of the page's
     // own would nest inside that one, and a scroller asked to fill a page that hugs its content
     // has no room to take.
+    let short = space.compact and space.height < 40.0
     page {
         stack(gap: .section) {
-            stack(gap: .tight) {
-                ui.Text("Start something", role: .title)
-                ui.Text(
-                    "Open an app or invite someone to this workspace.",
-                    role: .caption,
-                    secondary: true,
-                )
+            row(gap: .sibling, align: .center, wrap: true) {
+                stack(gap: .tight, fill, min: 12rem) {
+                    ui.Text("Start something", role: .large_title)
+                    if not short {
+                        ui.Text(
+                            "Open an app or invite someone to this workspace.",
+                            role: .body,
+                            secondary: true,
+                        )
+                    }
+                }
+                ui.Button(
+                    "Open an app",
+                    icon: .layout_grid,
+                    role: .primary,
+                    description: "Browse all apps",
+                ) {
+                    on press: device.show_surface(device.overlays, surface: "launcher")
+                }
             }
-            grid(min: 15rem, gap: .sibling) {
+            grid(min: if short { 7rem } else { 15rem }, gap: .sibling) {
                 ui.Card(accessible_name: "Notes") {
                     row(gap: .sibling, align: .center) {
                         ui.Icon(.notebook, size: .large, tile: true)
                         stack(fill, gap: .tight) {
                             ui.Text("Notes", role: .subheading)
-                            ui.Text("Write ideas down", role: .caption, secondary: true)
+                            if not short {
+                                ui.Text("Write ideas down", role: .caption, secondary: true)
+                            }
                         }
                     }
                     on activate: session.launchpad(card: "notes")
@@ -348,55 +363,41 @@ view start_cards() {
                         ui.Icon(.list_checks, size: .large, tile: true)
                         stack(fill, gap: .tight) {
                             ui.Text("Tasks", role: .subheading)
-                            ui.Text("Plan what to do next", role: .caption, secondary: true)
+                            if not short {
+                                ui.Text("Plan what to do next", role: .caption, secondary: true)
+                            }
                         }
                     }
                     on activate: session.launchpad(card: "tasks")
                 }
-                // A person on their own can let an agent in: the launchpad offers this card in
-                // place of talking and calling, and the empty shell is where they start.
-                ui.Card(accessible_name: "Connect an agent") {
-                    row(gap: .sibling, align: .center) {
-                        ui.Icon(.bot, size: .large, tile: true)
-                        stack(fill, gap: .tight) {
-                            ui.Text("Connect an agent", role: .subheading)
-                            ui.Text("Give an agent a task", role: .caption, secondary: true)
-                        }
-                    }
+            }
+            stack(gap: .tight) {
+                ui.ListRow(
+                    "Connect an agent",
+                    secondary: if not short { "Give an agent a task" },
+                    icon: .bot,
+                    disclosure: true,
+                ) {
                     on activate: session.launchpad(card: "agent")
                 }
-                ui.Card(accessible_name: "Invite people") {
-                    row(gap: .sibling, align: .center) {
-                        ui.Icon(.user_plus, size: .large, tile: true)
-                        stack(fill, gap: .tight) {
-                            ui.Text("Invite people", role: .subheading)
-                            ui.Text("Share the workspace", role: .caption, secondary: true)
-                        }
-                    }
+                ui.ListRow(
+                    "Invite people",
+                    secondary: if not short { "Share the workspace" },
+                    icon: .user_plus,
+                    disclosure: true,
+                ) {
                     on activate: session.launchpad(card: "invite")
                 }
-                ui.Card(accessible_name: "Catch up") {
-                    row(gap: .sibling, align: .center) {
-                        ui.Icon(.history, size: .large, tile: true)
-                        stack(fill, gap: .tight) {
-                            ui.Text("Catch up", role: .subheading)
-                            ui.Text("Review recent changes", role: .caption, secondary: true)
-                        }
-                    }
+                ui.ListRow(
+                    "Catch up",
+                    secondary: if not short { "Review recent changes" },
+                    icon: .history,
+                    disclosure: true,
+                ) {
                     on activate: session.launchpad(card: "activity")
                 }
-                ui.Card(accessible_name: "Open an app") {
-                    row(gap: .sibling, align: .center) {
-                        ui.Icon(.layout_grid, size: .large, tile: true)
-                        stack(fill, gap: .tight) {
-                            ui.Text("Open an app", role: .subheading)
-                            ui.Text("Browse all apps", role: .caption, secondary: true)
-                        }
-                    }
-                    on activate: device.show_surface(device.overlays, surface: "launcher")
-                }
             }
-            row(gap: .section, align: .center, wrap: true) {
+            if not space.compact {
                 ui.KeyHints {
                     ui.KeyHint(["Arrows"], "Move")
                     ui.KeyHint(["Enter"], "Open")
