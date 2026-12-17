@@ -494,22 +494,31 @@ def open_in_session(address: str, app_name: str, *, action: str | None = None) -
         if field_text(shell, field) != query:
             shell.set_text(field, query)
         time.sleep(POLL_SECONDS * 4)
-        tree = shell_tree(shell)
-        rows = shell.clickable(tree, query)
-        if rows:
-            break
-        fields = shell.named(tree, APP_QUERY)
-        if fields:
-            field = fields[0]
-    else:
-        raise CheckError(f"the app palette offered no launch row for {query!r}")
-    # The windows the session exports before the launch, with the palette
-    # open: the app's window is the one that joins them.
-    before_windows = session_windows(shell)
-    for row in rows:
-        result = shell.call(row, "org.a11y.atspi.Action.DoAction", "0", check=False)
-        if "true" not in result:
+        # Autocomplete publishes its suggestions under the editable field.
+        # A shortcut behind the palette can have the same name and leave
+        # the palette covering the window it opens.
+        palette = AtspiClient(address, f"{shell.bus_name}@{field}")
+        try:
+            tree = palette.tree(SHELL_TREE_NODE_LIMIT)
+        except CheckError:
+            _, field = wait_for_shell_node(shell, APP_QUERY, editable=True)
             continue
+        rows = palette.clickable(tree, query)
+        if not rows:
+            continue
+        # Live search can replace the initial local result. Re-read the
+        # list only when AT-SPI explicitly refused or removed that row.
+        before_windows = session_windows(shell)
+        try:
+            result = shell.call(rows[0], "org.a11y.atspi.Action.DoAction", "0")
+        except CheckError as error:
+            if "org.freedesktop.DBus.Error.UnknownObject" in str(error):
+                continue
+            raise
+        if "false" in result:
+            continue
+        if "true" not in result:
+            raise CheckError(f"unexpected activation reply for {query!r}: {result}")
         # One accepted activation launches the app; wait for it rather than
         # launching a second copy from another row.
         return opened_window(
