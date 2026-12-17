@@ -7,10 +7,10 @@
 //! names them). Taken alone, that would let a member who was demoted or removed
 //! go on writing as they were, by building on governance from before the
 //! change. So a change that takes standing away from a person (their ownership,
-//! a role, a grant naming them) or from a device (the copy of the workspace a
-//! server keeps) writes its *cut* in the same change: for every device of
-//! theirs and every document, the number of their last write the change's
-//! writer had taken, and the standing they held before.
+//! a role, a grant naming them or a role they hold) or from a device (the copy
+//! of the workspace a server keeps) writes its *cut* in the same change: for
+//! every device of theirs and every document, the number of their last write
+//! the change's writer had taken, and the standing they held before.
 //!
 //! - A write the cut keeps is judged as written before the change: by the
 //!   governance it names.
@@ -36,7 +36,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use automerge::transaction::Transactable;
 use automerge::{AutoCommit, ChangeHash, ObjId, ObjType, ROOT, ReadDoc, ScalarValue, Value};
 use serde::{Deserialize, Serialize};
-use tilo_action_policy::{Answer, Grant, Role, WorkspacePolicy};
+use tilo_action_policy::{Answer, Grant, Grantee, Role, WorkspacePolicy};
 
 use crate::removals::Held;
 
@@ -44,15 +44,37 @@ use crate::removals::Held;
 /// away.
 pub const FIELD_V1: &str = "standing_cuts_v1";
 
-/// What a person holds in a workspace's governance on their own: whether they
-/// own it, their role, the workspace's own roles they are given and the grants
-/// naming them.
+/// What a person holds in a workspace's governance: whether they own it, their
+/// role, the workspace's own roles they are given, the grants naming them, and
+/// the grants that reach them through a role they hold.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct Standing {
     owner: bool,
     role: Option<Role>,
     assigned: BTreeSet<String>,
     grants: Vec<Grant>,
+    /// The grants given to a role they hold ([`reaches`]): a Deny given to
+    /// their role takes standing from them as surely as one naming them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    by_role: Vec<Grant>,
+}
+
+/// Whether `grant`, given to a role, reaches someone holding `role` over the
+/// whole workspace and the workspace's own roles `assigned`, as admission
+/// names them ([`tilo_action_policy::WorkspacePolicy::grantees_of`]). A
+/// built-in role's own grants are left out: the code defines them, so they
+/// change with the role, which the standing holds already.
+fn reaches(grant: &Grant, role: Option<Role>, assigned: &BTreeSet<String>) -> bool {
+    let Some(role) = role else {
+        return false;
+    };
+    match &grant.grantee {
+        Grantee::Role(wanted) => {
+            !tilo_action_policy::roles::is_role_grant(grant) && role.includes(*wanted)
+        }
+        Grantee::CustomRole(id) => assigned.contains(id),
+        _ => false,
+    }
 }
 
 impl Standing {
@@ -79,15 +101,26 @@ impl Standing {
                     .push(grant.clone());
             }
         }
+        let by_role: Vec<&Grant> = policy
+            .grants
+            .iter()
+            .filter(|grant| matches!(grant.grantee, Grantee::Role(_) | Grantee::CustomRole(_)))
+            .collect();
         for standing in all.values_mut() {
+            standing.by_role = by_role
+                .iter()
+                .filter(|grant| reaches(grant, standing.role, &standing.assigned))
+                .map(|grant| (*grant).clone())
+                .collect();
             standing.grants.sort_by(|a, b| a.id.cmp(&b.id));
+            standing.by_role.sort_by(|a, b| a.id.cmp(&b.id));
         }
         all
     }
 
     /// Whether `after` holds everything this standing held: no ownership, role,
-    /// assigned role or allowing grant taken, and no refusal added. An owner holds
-    /// everything.
+    /// assigned role or allowing grant taken, whether it named them or their
+    /// role, and no refusal added. An owner holds everything.
     pub(crate) fn kept_by(&self, after: &Self) -> bool {
         if after.owner {
             return true;
@@ -100,21 +133,24 @@ impl Standing {
             (Some(_), None) => false,
             (Some(before), Some(after)) => after.includes(before),
         };
+        let kept = |before: &[Grant], after: &[Grant]| {
+            before
+                .iter()
+                .all(|grant| grant.answer != Answer::Allow || after.contains(grant))
+                && after
+                    .iter()
+                    .all(|grant| grant.answer == Answer::Allow || before.contains(grant))
+        };
         role && self.assigned.is_subset(&after.assigned)
-            && self
-                .grants
-                .iter()
-                .all(|grant| grant.answer != Answer::Allow || after.grants.contains(grant))
-            && after
-                .grants
-                .iter()
-                .all(|grant| grant.answer == Answer::Allow || self.grants.contains(grant))
+            && kept(&self.grants, &after.grants)
+            && kept(&self.by_role, &after.by_role)
     }
 
     /// `policy` with `person` holding this standing in it, whatever it says of
     /// them: what judges a write of theirs that a cut keeps, when the
-    /// governance it was written under went into a base. Everything else of
-    /// the policy, the roles' own grants included, is the policy's.
+    /// governance it was written under went into a base: the grants reaching
+    /// them through a role are those they held too. Everything else of the
+    /// policy, the built-in roles' own grants included, is the policy's.
     pub(crate) fn held_in(&self, mut policy: WorkspacePolicy, person: &str) -> WorkspacePolicy {
         if self.owner {
             policy.owner = Some(person.to_owned());
@@ -134,10 +170,11 @@ impl Standing {
                 .assigned_roles
                 .insert(person.to_owned(), self.assigned.clone());
         }
-        policy
-            .grants
-            .retain(|grant| grant.grantee.person_id() != Some(person));
+        policy.grants.retain(|grant| {
+            grant.grantee.person_id() != Some(person) && !reaches(grant, self.role, &self.assigned)
+        });
         policy.grants.extend(self.grants.iter().cloned());
+        policy.grants.extend(self.by_role.iter().cloned());
         policy
     }
 }
@@ -643,5 +680,137 @@ mod tests {
             "a refusal given takes standing away"
         );
         assert!(refused.kept_by(&editor));
+    }
+
+    /// A grant over the workspace `w` to `grantee`, answering `answer`.
+    fn given(id: &str, grantee: Grantee, answer: Answer) -> Grant {
+        Grant::new(
+            id,
+            grantee,
+            tilo_action_policy::TreePath::workspace("w"),
+            tilo_action_types::KindSet::ALL,
+            answer,
+            Grantee::person("8".repeat(64)),
+        )
+    }
+
+    /// A workspace of `editors` editors, each given the workspace's own role
+    /// `crew`, and one viewer.
+    fn crew(editors: usize) -> WorkspacePolicy {
+        let mut policy = WorkspacePolicy::new("w", "owner");
+        for n in 0..editors {
+            let person = format!("{n:064x}");
+            policy.members.insert(person.clone(), Role::Editor.into());
+            policy
+                .assigned_roles
+                .insert(person, BTreeSet::from(["crew".to_owned()]));
+        }
+        policy.members.insert("f".repeat(64), Role::Viewer.into());
+        policy.custom_roles.insert("crew".into(), "Crew".into());
+        policy
+    }
+
+    /// Whom the change from `before` to `after` takes standing from.
+    fn losing(before: &WorkspacePolicy, after: &WorkspacePolicy) -> BTreeSet<String> {
+        let is = Standing::all(after);
+        Standing::all(before)
+            .into_iter()
+            .filter(|(person, prior)| !prior.kept_by(&is.get(person).cloned().unwrap_or_default()))
+            .map(|(person, _)| person)
+            .collect()
+    }
+
+    #[test]
+    fn a_change_to_what_a_role_holds_takes_standing_from_everyone_holding_it_and_no_one_else() {
+        let before = crew(3);
+        let editors: BTreeSet<String> = (0..3).map(|n| format!("{n:064x}")).collect();
+        let with = |grants: &[Grant]| {
+            let mut policy = before.clone();
+            policy.grants.extend(grants.iter().cloned());
+            policy
+        };
+        // A Deny to a built-in role reaches its members and those of every role holding it.
+        let editors_denied = with(&[given("e", Grantee::role(Role::Editor), Answer::Deny)]);
+        assert_eq!(losing(&before, &editors_denied), editors);
+        let viewers_denied = with(&[given("v", Grantee::role(Role::Viewer), Answer::Deny)]);
+        assert_eq!(
+            losing(&before, &viewers_denied).len(),
+            4,
+            "a Deny to viewers reaches every member"
+        );
+        // A Deny to a role above theirs, or to a role of the workspace's own nobody holds,
+        // reaches no one.
+        let mut others = with(&[
+            given("m", Grantee::role(Role::Moderator), Answer::Deny),
+            given("o", Grantee::CustomRole("others".into()), Answer::Deny),
+        ]);
+        others.custom_roles.insert("others".into(), "Others".into());
+        assert!(losing(&before, &others).is_empty());
+        // A Deny to the workspace's own role reaches whoever it is given to.
+        let crew_denied = with(&[given("c", Grantee::CustomRole("crew".into()), Answer::Deny)]);
+        assert_eq!(losing(&before, &crew_denied), editors);
+        // The role's own grant narrowed, or taken with the role, takes what it allowed.
+        let allowed = with(&[given(
+            "c",
+            Grantee::CustomRole("crew".into()),
+            Answer::Allow,
+        )]);
+        let narrowed = with(&[Grant {
+            kinds: tilo_action_types::KindSet::UNDOABLE,
+            ..given("c", Grantee::CustomRole("crew".into()), Answer::Allow)
+        }]);
+        assert_eq!(losing(&allowed, &narrowed), editors);
+        assert_eq!(losing(&allowed, &before), editors);
+        let mut unassigned = allowed.clone();
+        unassigned.assigned_roles.remove(&format!("{:064x}", 0));
+        assert_eq!(
+            losing(&allowed, &unassigned),
+            BTreeSet::from([format!("{:064x}", 0)])
+        );
+        // A grant given to a role takes nothing.
+        assert!(losing(&before, &allowed).is_empty());
+    }
+
+    #[test]
+    fn a_deny_to_a_role_of_a_thousand_members_cuts_each_of_them_once() {
+        let before = crew(1_000);
+        let mut after = before.clone();
+        after
+            .grants
+            .push(given("e", Grantee::role(Role::Editor), Answer::Deny));
+        let lost = losing(&before, &after);
+        assert_eq!(lost.len(), 1_000);
+        assert!(!lost.contains(&"f".repeat(64)));
+        let routes: BTreeMap<String, Held> = (0..20)
+            .map(|n| {
+                (
+                    crate::coverage::route_key("app", &format!("note-{n}")),
+                    Held {
+                        last: 3,
+                        compactions: Vec::new(),
+                    },
+                )
+            })
+            .collect();
+        let mut doc = AutoCommit::new();
+        doc.put(ROOT, "name", "Workspace").unwrap();
+        doc.commit();
+        let held = doc.clone();
+        let mut priors = Standing::all(&before);
+        for person in &lost {
+            let root: [u8; 32] = hex::decode(person).unwrap().try_into().unwrap();
+            let devices = (0..2_u8)
+                .map(|device| {
+                    let mut key = root;
+                    key[0] = device.wrapping_add(1);
+                    (key, routes.clone())
+                })
+                .collect();
+            let prior = priors.remove(person).unwrap();
+            write(&mut doc, &root, "cut", &prior, &devices).unwrap();
+        }
+        doc.commit();
+        assert_eq!(subjects_cut(&held, &doc).unwrap().len(), 1_000);
+        assert_eq!(monotonic(Some(&held), &doc), Ok(()));
     }
 }

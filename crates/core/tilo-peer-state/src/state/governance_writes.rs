@@ -334,7 +334,8 @@ impl StatePeer {
     /// Write into `doc`, the governance a change of `key`'s device leaves, the
     /// cut of every standing the change takes away ([`crate::standing`]): of
     /// each person it takes ownership, a role, an assigned role or a grant
-    /// from, or gives a refusal, with what this copy had taken of each device
+    /// from, or gives a refusal, whether the grant names them or a role they
+    /// hold, with what this copy had taken of each device
     /// of theirs; of each server it no longer has keep the workspace; and of
     /// each agent whose delegation it withdraws (`withdrawn`). `admitted` is
     /// the person an admission lets in. Whether it wrote any.
