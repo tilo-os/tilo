@@ -1773,6 +1773,52 @@ test('the Music package clip keeps playing through updates and releases its URL 
   assert.equal(result.commands.filter(e=>e==='ended').length,1);
 });
 
+test('compact toolbar opens chat actions in place and keeps the contextual New chat', async t => {
+  const css = readFileSync(new URL('../../../../ui/ui-base/src/web_components.css', import.meta.url), 'utf8');
+  const body = `<div class="w-nav-head"><div class="w-nav-actions">
+    <details class="w-overflow-menu"><summary>More</summary><div class="w-menu-popup">
+      <button class="w-btn icon-only" aria-label="New chat" data-record="A" data-k="start" data-ev="press"><svg></svg></button>
+      <div class="w-menu-wrap"><button class="w-btn icon-only" aria-label="Chat actions" data-a="menu_toggle" data-k="chat"></button></div>
+      <button class="w-btn secondary" data-k="bar~actions~action-1" data-record="A"><svg></svg><span>New chat</span></button>
+      <button class="w-btn secondary" data-k="bar~actions~action-2" data-record="B"><svg></svg><span>New chat</span></button>
+    </div></details></div></div>`;
+  const nested = body.replace('w-menu-wrap"', 'w-menu-wrap open"').replace('</button></div>',
+    '</button><div class="w-menu-popup" data-menu-for="chat"><button data-ev="press" data-k="fork">Fork</button></div></div>');
+  const tab = await fixture(t, `
+    export default function init(){window.events=[]}
+    export function web_open_app(){return JSON.stringify({ok:true,handle:1,css:${JSON.stringify(css)},body:${JSON.stringify(body)}})}
+    export function web_act(h,raw){
+      const cmd=JSON.parse(raw);
+      window.events.push(cmd.kind==='menu_toggle' || cmd.kind==='menu_close' ? cmd.kind : cmd.key);
+      return JSON.stringify({ok:true,body:cmd.kind==='menu_toggle' ? ${JSON.stringify(nested)} : ${JSON.stringify(body)}});
+    }
+    export function web_close_app(){}
+  `);
+  await tab.send('Emulation.setDeviceMetricsOverride',{width:320,height:568,deviceScaleFactor:1,mobile:false});
+  await tab.send('Emulation.setTouchEmulationEnabled',{enabled:true});
+  const result = await tab.evaluate(`(async()=>{
+    const {mountTilolangApp}=await import('/shell/tilolang-view.mjs');
+    await new Promise(onReady=>mountTilolangApp({container:document.body,appDir:'apps/tl/assistant',
+      appId:'so.tilo.assistant',client:{onChanges(){return ()=>{};}},onReady}));
+    const menu=document.querySelector('details');
+    menu.querySelector('summary').click();
+    const chat=menu.querySelector('[data-k="chat"]');
+    if(!getComputedStyle(chat,'::after').content.includes('Chat actions') || chat.offsetHeight<44) throw Error('missing touch label');
+    const records=[...menu.querySelectorAll('[data-record]')].map(b=>b.dataset.record);
+    const key=k=>document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{key:k,bubbles:true,cancelable:true}));
+    chat.focus();
+    chat.click();
+    key('ArrowDown');
+    if(document.activeElement.dataset.k!=='fork' || !document.activeElement.offsetHeight) throw Error('submenu unreachable');
+    key('Escape');
+    if(!menu.open || document.activeElement!==chat) throw Error('lost parent');
+    chat.click();
+    menu.querySelector('[data-k="fork"]').click();
+    return [records,menu.open,window.events];
+  })()`);
+  assert.deepEqual(result,[['A','B'],false,['menu_toggle','menu_close','menu_toggle','fork']]);
+});
+
 test('a channel toolbar keeps the workspace drawer and both sets of actions across updates', async t => {
   const head = (lead, action) => `<div class="w-nav-head"><div class="w-nav-head-lead">${lead}</div>
     <div class="w-nav-actions"><details class="w-overflow-menu"><summary>More</summary><div class="w-menu-popup">

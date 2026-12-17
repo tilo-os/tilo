@@ -3386,6 +3386,40 @@ button.w-quote-lines:hover .w-quote-body { color: inherit; }
   display: flex; flex-direction: column; gap: 2px;
 }
 .w-overflow-menu[open] > .w-menu-popup .w-btn { width: 100%; justify-content: flex-start; }
+/* Compact toolbars put icon buttons alongside commands. Give each its
+   accessible name and keep submenus inside the same scrollable surface. */
+.w-nav-actions .w-overflow-menu[open] > .w-menu-popup {
+  width: min(292px, 88vw); min-width: 0; box-sizing: border-box;
+  scrollbar-width: thin; overscroll-behavior: contain;
+  & > .w-menu-sep { flex: none; }
+  & > .w-menu-wrap { flex: none; flex-direction: column; }
+  & > .w-menu-wrap.open > .w-menu-popup {
+    position: static; min-width: 0; max-height: none; overflow: visible;
+    border: none; box-shadow: none; background: transparent; padding: 2px 0;
+  }
+  &:has(> .w-menu-wrap.open) > :not(.w-menu-wrap.open) { display: none; }
+  & > .w-btn, & > .w-menu-wrap > .w-btn, & .w-menu-item {
+    flex: none; gap: 10px; padding: 7px 10px; min-height: 34px; height: auto;
+    text-align: start; white-space: normal; overflow-wrap: anywhere;
+    border-color: transparent; background: transparent;
+    &:hover:enabled { background: var(--tilo-hover); }
+    &:active:enabled { background: var(--tilo-selected); }
+    &.icon-only::after { content: attr(aria-label); }
+    & > .tilo-glyph { flex: none; }
+    & > .w-kbd { margin-inline-start: auto; }
+    @media (pointer: coarse) { min-height: 44px; font-size: 14px; }
+  }
+  & > .w-menu-wrap > .w-btn::before {
+    content: ""; order: 1; margin-inline-start: auto;
+    width: 6px; height: 6px; flex: none; border: solid currentColor;
+    border-width: 0 1.5px 1.5px 0; rotate: -45deg;
+  }
+  & > .w-menu-wrap.open > .w-btn::before { rotate: 45deg; }
+  @media (prefers-reduced-motion: no-preference) {
+    transition: opacity var(--tilo-fade, 120ms) ease, translate var(--tilo-move, 160ms) var(--tilo-settle, ease-out);
+    @starting-style { opacity: 0; translate: 0 -5px; }
+  }
+}
 
 /* ── Dark-mode cartographic tile styling + MenuButton popup ── */
 [data-theme="dark"] .w-map-tile {

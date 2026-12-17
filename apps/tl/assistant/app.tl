@@ -513,7 +513,7 @@ view workspace_view(a: Assistant, ag: workspace.Agent, who: Actor) {
                     }
                 }
                 if let t = thread {
-                    ui.MenuButton("Chat actions", icon: .more_horizontal, icon_only: true) {
+                    ui.MenuButton("Chat actions", icon: .message_circle, icon_only: true) {
                         ui.MenuItem(std.say("Rename chat"), icon: .pencil) {
                             on choose: set(rename_draft, t.name)
                                 .then(
@@ -561,7 +561,7 @@ view workspace_view(a: Assistant, ag: workspace.Agent, who: Actor) {
                         }
                     }
                 } else if let t = archived_thread {
-                    ui.MenuButton("Chat actions", icon: .more_horizontal, icon_only: true) {
+                    ui.MenuButton("Chat actions", icon: .message_circle, icon_only: true) {
                         ui.MenuItem(std.say("Restore chat"), icon: .rotate_ccw) {
                             on choose: chat
                                 .archive_thread(t, archived: false)
@@ -594,22 +594,8 @@ view workspace_view(a: Assistant, ag: workspace.Agent, who: Actor) {
                         }
                     }
                 } else if let d = direct {
-                    ui.MenuButton("Chat actions", icon: .more_horizontal, icon_only: true) {
-                        ui.MenuItem(std.say("New chat"), icon: .plus) {
-                            on choose: {
-                                let t = new_chat(a)
-                                let path = "/thread/{t.id()}"
-                                set(thread_draft, RichText(""))
-                                    .then(
-                                        set(draft_thread, path),
-                                    )
-                                    .then(
-                                        set(renaming_thread, .none),
-                                    )
-                                    .then(set(place, path))
-                            }
-                        }
-                        if not d.messages.is_empty() {
+                    if not d.messages.is_empty() {
+                        ui.MenuButton("Chat actions", icon: .message_circle, icon_only: true) {
                             ui.MenuItem(std.say("Fork chat"), icon: .git_branch) {
                                 on choose: {
                                     let created = fork_chat(a)

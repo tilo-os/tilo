@@ -616,6 +616,27 @@ function composePageHeaders(root) {
     }
   }
   for (const header of root.querySelectorAll('.w-nav-head')) {
+    // Prefer the toolbar shortcut (which can also navigate to the new
+    // resource) over its generated command in this same header.
+    const toolbar = header.querySelector(':scope > .w-nav-actions');
+    const overflow = toolbar?.querySelector(':scope > .w-overflow-menu > .w-menu-popup');
+    if (overflow) {
+      const shortcuts = [...toolbar.querySelectorAll('button.icon-only[data-record][data-ev="press"][aria-label]:enabled')];
+      for (const command of overflow.querySelectorAll(':scope > button.secondary[data-record][data-k*="~actions~action-"]')) {
+        const name = command.querySelector(':scope > span')?.textContent;
+        const icon = command.querySelector(':scope > svg');
+        if (name && icon && shortcuts.some(b => b.dataset.record === command.dataset.record &&
+          b.getAttribute('aria-label') === name && icon.isEqualNode(b.querySelector(':scope > svg')))) command.remove();
+      }
+      const first = overflow.querySelector(':scope > button[data-k*="~actions~action-"]');
+      if (first?.matches(':not(.w-menu-sep) + button')) {
+        const divider = root.ownerDocument.createElement('div');
+        divider.className = 'w-menu-sep';
+        divider.setAttribute('role','separator');
+        first.before(divider);
+      }
+      if (!overflow.childElementCount) overflow.parentElement.remove();
+    }
     const search = header.querySelectorAll(':scope > .w-nav-actions > button[data-a="search"]');
     const seen = new Set();
     for (const item of search) {
@@ -3025,7 +3046,16 @@ export function mountTilolangApp({
   // Close native overflow menus even when the action handler returns early.
   surface.addEventListener('click', ev => {
     for (const menu of surface.querySelectorAll('details.w-overflow-menu[open]')) {
-      if (!menu.contains(ev.target) || ev.target.closest('button')) menu.open = false;
+      if (menu.contains(ev.target)) {
+        if (ev.target.closest('[data-a="menu_toggle"], [data-menu-toggle]')) continue;
+        if (!ev.target.closest('button')) {
+          if (ev.target.closest('summary') && menu.querySelector('.w-menu-wrap.open')) sendWebCmd({kind:'menu_close'});
+          continue;
+        }
+      } else if (menu.querySelector('.w-menu-wrap.open')) {
+        sendWebCmd({kind:'menu_close'});
+      }
+      menu.open = false;
     }
   }, true);
 
@@ -3777,6 +3807,13 @@ export function mountTilolangApp({
     if (ev.isComposing || ev.keyCode === 229 || ev.defaultPrevented) return;
     if (ev.key === 'Escape') {
       const openOverflow = surface.querySelector('details.w-overflow-menu[open]');
+      const nested = openOverflow?.querySelector('.w-menu-wrap.open > button');
+      if (nested) {
+        ev.preventDefault();
+        sendWebCmd({kind:'menu_close'});
+        nested.focus();
+        return;
+      }
       if (openOverflow) {
         ev.preventDefault();
         openOverflow.open = false;
@@ -3802,7 +3839,8 @@ export function mountTilolangApp({
       return;
     }
     if (ev.key === 'ArrowDown' || ev.key === 'ArrowUp') {
-      const menu = surface.querySelector('.w-menu-wrap.open > .w-menu-popup, .w-menu-popup[data-menu-for], details.w-overflow-menu[open] > .w-menu-popup');
+      const menu = surface.querySelector('.w-menu-wrap.open > .w-menu-popup, .w-menu-popup[data-menu-for]')
+        ?? surface.querySelector('details.w-overflow-menu[open] > .w-menu-popup');
       const items = menu ? [...menu.querySelectorAll('button:not(:disabled)')] : [];
       if (items.length > 0) {
         ev.preventDefault();
