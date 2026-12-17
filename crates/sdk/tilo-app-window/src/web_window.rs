@@ -1979,6 +1979,10 @@ impl WebWindow {
         }
         write_node_drag_attrs(node, None, None, out);
         write_node_key(node, out);
+        // The key a list tells this row by when it is on screen: the item it shows, as
+        // `reveal` takes it, else its own.
+        let told = presented_id(node, None).unwrap_or(&node.key);
+        let _ = write!(out, " data-row=\"{}\"", escape(told));
         out.push('>');
         let write_time = |out: &mut String, extra_cls: &str, label: &str| {
             let _ = write!(out, "<time class=\"w-msg-time{extra_cls}\"");

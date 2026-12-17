@@ -524,6 +524,15 @@ impl<M: ListModel + 'static> VirtualList<M> {
             .set_on_revealed(move |key: ListKey| callback(key.typed()));
     }
 
+    /// Tell the view the first and last row on screen, by key, as frames show other rows: once a
+    /// frame at most, and nothing while the same rows stay on screen, whatever arrives above
+    /// them. `None` when the list shows no row.
+    pub fn set_on_in_view(&mut self, mut callback: impl FnMut(Option<(M::Key, M::Key)>) + 'static) {
+        self.rows.set_on_in_view(Some(Box::new(move |shown| {
+            callback(shown.map(|(first, last): (ListKey, ListKey)| (first.typed(), last.typed())));
+        })));
+    }
+
     /// Tell the view the person read the list to its end: once per arrival there.
     pub fn set_on_end_reached(&mut self, callback: Option<Box<dyn FnMut()>>) {
         self.rows.set_on_end_reached(callback);

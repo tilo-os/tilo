@@ -123,6 +123,11 @@ pub struct Scrollable {
     /// Told once a link's place is shown ([`Self::when_shown`]), so the view that asked lets go of
     /// it.
     shown_event: tilo_ui_base::component::Event,
+    /// Told the part of the content on screen when a frame shows another part
+    /// ([`Self::set_on_in_view`]).
+    on_in_view: Option<Box<dyn FnMut(Rect)>>,
+    /// The part of the content last told as on screen.
+    in_view_told: Option<Rect>,
     /// Device pixels per logical pixel on the display the last input came
     /// from: glides and jumps step in whole ones.
     device_scale: f64,
@@ -376,6 +381,8 @@ impl Scrollable {
             keep_once: false,
             landed: false,
             shown_event: tilo_ui_base::component::Event::None,
+            on_in_view: None,
+            in_view_told: None,
             device_scale: 1.0,
             motion: tilo_ui_base::tokens::EffectiveMotion::default(),
             fade_drawn: Cell::new(1.0),
@@ -1151,6 +1158,42 @@ impl Scrollable {
     /// later.
     pub fn when_shown(&mut self, event: tilo_ui_base::component::Event) {
         self.shown_event = event;
+    }
+
+    /// Tell the view the part of the content on screen, in the content's own logical pixels
+    /// from its top left corner: once a frame at most, and only when it is another part than the
+    /// one last told. A view built again hands it its callback again; what it was told stays.
+    pub fn set_on_in_view(&mut self, callback: Option<Box<dyn FnMut(Rect)>>) {
+        self.on_in_view = callback;
+    }
+
+    /// The part of the content the viewport shows, in the content's own coordinates.
+    fn content_in_view(&self) -> Rect {
+        let (x, y) = (self.offset_x.max(0.0), self.offset_y.max(0.0));
+        let width = self.viewport_w.min(self.content_w - x).max(0.0);
+        let height = self.effective_viewport_h().min(self.content_h - y).max(0.0);
+        Rect::new(
+            f64::from(x),
+            f64::from(y),
+            f64::from(x + width),
+            f64::from(y + height),
+        )
+    }
+
+    /// Tell the view the part of the content this frame shows, when it is not the one it was
+    /// last told.
+    fn tell_in_view(&mut self) {
+        if self.on_in_view.is_none() {
+            return;
+        }
+        let shown = self.content_in_view();
+        if self.in_view_told == Some(shown) {
+            return;
+        }
+        self.in_view_told = Some(shown);
+        if let Some(told) = self.on_in_view.as_mut() {
+            told(shown);
+        }
     }
 
     /// Draw at the offset `target` this view is a view of, or scroll itself again with `None`:
@@ -2326,6 +2369,8 @@ impl Widget for Scrollable {
             self.corners = corners;
             self.bar_dirty = true;
         }
+        // A frame is drawn once: the part of the content it shows is told once, when it moved.
+        self.tell_in_view();
         let clip = self.paint_clip_rect(theme);
         self.shown.note(Shown {
             offset: self.drawn_offset(),

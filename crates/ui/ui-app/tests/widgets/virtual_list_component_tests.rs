@@ -1611,3 +1611,74 @@ fn a_row_of_a_choosing_list_is_a_control_of_the_list() {
         "pressing it runs the list's own press for the row"
     );
 }
+
+/// A list tells the rows on screen by the key `reveal` takes: the item a row shows, not the
+/// row's own key, so a view hands what it was told straight back to show it again.
+#[test]
+fn a_list_tells_the_rows_on_screen_by_the_items_they_show() {
+    let queue = tilo_ui_base::Intents::<Fired>::default();
+    let props = VirtualListProps {
+        in_view: Event::View(Intent::new(&queue, "list", "in_view")),
+        most: Some(300.0),
+        rows: rows_with_documents(200),
+        ..VirtualListProps::default()
+    };
+    let mut list = DescribedList::from_props("list", props);
+    let theme = Theme::dark();
+    let frame = |list: &mut DescribedList| {
+        lay_out(list.list_mut().expect("the list stands"), 300.0);
+        let mut text = tilo_ui_base::text_render::TextRenderer::new();
+        Widget::draw(
+            list,
+            &mut tilo_ui_base::draw::DrawCtx::new(
+                &mut Scene::new(),
+                Affine::IDENTITY,
+                &mut text,
+                &theme,
+                PresenceCtx::empty().draw_env(),
+            ),
+        );
+    };
+    let told = |queue: &tilo_ui_base::Intents<Fired>| {
+        queue
+            .take()
+            .into_iter()
+            .map(|fired| {
+                assert_eq!(fired.event, "in_view");
+                match fired.value {
+                    Some(Value::List(keys)) => keys
+                        .into_iter()
+                        .map(|key| match key {
+                            Value::Text(key) => key,
+                            other => panic!("a row is told by its key: {other:?}"),
+                        })
+                        .collect::<Vec<_>>(),
+                    other => panic!("the rows are told as a list: {other:?}"),
+                }
+            })
+            .collect::<Vec<_>>()
+    };
+
+    // The rows mount and settle their heights over the first frames: each frame that shows
+    // other rows tells them, once, and a frame that shows the same rows tells nothing.
+    let mut first = Vec::new();
+    for _ in 0..60 {
+        frame(&mut list);
+        let now = told(&queue);
+        assert!(now.len() <= 1, "once a frame at most: {now:?}");
+        if now.is_empty() && !first.is_empty() {
+            break;
+        }
+        first.extend(now);
+    }
+    let shown = first.last().expect("the rows shown are told");
+    assert_eq!(shown.first().map(String::as_str), Some("task-0"));
+    let last = shown.last().cloned().expect("a last row");
+    assert!(last.starts_with("task-") && last != "task-0", "{first:?}");
+    frame(&mut list);
+    let again = told(&queue);
+    assert!(
+        again.is_empty(),
+        "the same rows tell nothing: {first:?} then {again:?}"
+    );
+}

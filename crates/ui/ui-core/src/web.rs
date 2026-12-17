@@ -340,6 +340,10 @@ impl WebRender for Scrollable {
         if let Some(l) = props.label.as_deref() {
             let _ = write!(out, " aria-label=\"{}\"", escape(l));
         }
+        // The page tells the part of the content on screen as it moves, as the native scroll does.
+        if ctx.has_event("in_view") {
+            out.push_str(" data-in-view");
+        }
         out.push('>');
         if ctx.has_part("content") {
             ctx.render_part("content", out);
@@ -623,6 +627,10 @@ impl WebRender for DescribedList {
                 out,
                 " data-row-start=\"{start}\" data-row-count=\"{count}\" data-row-total=\"{total}\""
             );
+        }
+        // The page tells the first and last row on screen as they change, as the native list does.
+        if ctx.has_event("in_view") {
+            out.push_str(" data-in-view");
         }
         if let Some(n) = props.name.as_deref() {
             let _ = write!(out, " aria-label=\"{}\"", escape(n));

@@ -3682,6 +3682,15 @@
           "default": true
         }
       ],
+      "events": [
+        {
+          "name": "in_view",
+          "doc": "Another part of the content came on screen: carries the part shown, in the content's own logical pixels from its top left corner, as its left, top, width and height. It fires once a frame at most and only when that part moved ([`Scrollable::set_on_in_view`]).",
+          "value": {
+            "list": "float"
+          }
+        }
+      ],
       "semantics": {
         "role": "ScrollView",
         "label": "label"
@@ -4991,6 +5000,13 @@
         {
           "name": "end",
           "doc": "The person read the list to its end: the last screen of its rows came into view. It fires once each time they arrive at the end and not while they stay there, so a list that shows one page of a longer thing asks for the page after it once per reading ([`VirtualList::set_on_end_reached`])."
+        },
+        {
+          "name": "in_view",
+          "doc": "Other rows came on screen: carries the first and the last row shown, by the key `reveal` takes (the item a row shows, else the row's own key), and none when no row shows. It fires once a frame at most and only when those rows changed, so rows someone else adds above the view tell nothing while the person sees the same rows ([`VirtualList::set_on_in_view`]).",
+          "value": {
+            "list": "text"
+          }
         },
         {
           "name": "reorder",

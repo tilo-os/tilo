@@ -1,7 +1,8 @@
 //! [`Scrollable`] as a described component: a column's body that scrolls.
 
 use tilo_ui_base::widget::Element;
-use tilo_ui_base::{component::Component, component::Described, component::PartViews};
+use tilo_ui_base::{component::Component, component::Described, component::Event};
+use tilo_ui_base::{component::PartViews, component::Value};
 
 use super::Scrollable;
 
@@ -50,9 +51,30 @@ pub struct ScrollProps {
     /// left; while it stands for the same one, an edit keeps the place the person scrolled to.
     #[component(data)]
     pub shows: Option<String>,
+    /// Another part of the content came on screen: carries the part shown, in the content's
+    /// own logical pixels from its top left corner, as its left, top, width and height. It fires
+    /// once a frame at most and only when that part moved
+    /// ([`Scrollable::set_on_in_view`]).
+    #[component(event(value = Vec<f64>))]
+    pub in_view: Event,
     /// What scrolls.
     #[component(part(default))]
     pub content: Option<Element>,
+}
+
+/// Have `scroll` tell `in_view` the part of its content on screen as it moves.
+fn wire_in_view(scroll: &mut Scrollable, in_view: Event) {
+    if in_view.is_none() {
+        return;
+    }
+    scroll.set_on_in_view(Some(Box::new(move |shown| {
+        in_view.fire(Some(Value::List(
+            [shown.x0, shown.y0, shown.width(), shown.height()]
+                .into_iter()
+                .map(Value::Float)
+                .collect(),
+        )));
+    })));
 }
 
 impl Described for Scrollable {
@@ -72,6 +94,7 @@ impl Described for Scrollable {
             keep,
             asks,
             shows,
+            in_view,
             content,
         } = props;
         let mut scroll = if both {
@@ -116,6 +139,7 @@ impl Described for Scrollable {
             scroll.keep_in_view_asked(keep, asks);
         }
         scroll.shows(shows);
+        wire_in_view(&mut scroll, in_view);
         match content {
             Some(content) => scroll.with_child(content),
             None => scroll,
@@ -150,6 +174,7 @@ impl Described for Scrollable {
             self.keep_in_view_asked(keep.clone(), props.asks);
         }
         self.shows(props.shows);
+        wire_in_view(self, props.in_view);
         props.follow_end == self.follow_end && same_axis
     }
 
@@ -301,6 +326,89 @@ mod tests {
         assert!(
             scroll.set_props(ScrollProps::default()),
             "the same height is no rebuild"
+        );
+    }
+
+    /// A view is told the part of the content on screen once a frame at most, only when it
+    /// moved, and not again for a view built again over the same scroll.
+    #[test]
+    fn a_scroll_tells_the_part_of_its_content_on_screen_as_it_moves() {
+        use crate::widget::scrollable::test_support::host_solve;
+        use tilo_ui_base::component::{Event, Intent, Value};
+        use tilo_ui_controls::widget::Container;
+
+        fn find(widget: &mut dyn Widget) -> Option<&mut Scrollable> {
+            if widget.name() == "Scrollable" {
+                return widget.as_any_mut()?.downcast_mut::<Scrollable>();
+            }
+            widget.children_mut().into_iter().find_map(find)
+        }
+
+        let queue = tilo_ui_base::Intents::default();
+        let props = || ScrollProps {
+            fill_height: true,
+            in_view: Event::View(Intent::new(&queue, "body", "in_view")),
+            content: Some(Box::new(tilo_ui_base::widget::Spacer::fixed(1_000.0))),
+            ..ScrollProps::default()
+        };
+        let mut host = Container::new()
+            .with_no_padding()
+            .with_size(200.0, 300.0)
+            .with_child(Box::new(Scrollable::from_props("body", props())));
+        let theme = tilo_ui_base::theme::Theme::dark();
+        let frame = |host: &mut Container| {
+            host_solve(host, 200.0, 300.0);
+            let _ = crate::test_support::draw_widget(host, &theme);
+        };
+        let told = |queue: &tilo_ui_base::Intents<tilo_ui_base::component::Fired>| {
+            queue
+                .take()
+                .into_iter()
+                .map(|fired| match fired.value {
+                    Some(Value::List(values)) => values
+                        .into_iter()
+                        .map(|value| match value {
+                            Value::Float(number) => number,
+                            other => panic!("a part is told in numbers: {other:?}"),
+                        })
+                        .collect::<Vec<_>>(),
+                    other => panic!("a part is told as a list: {other:?}"),
+                })
+                .collect::<Vec<_>>()
+        };
+
+        frame(&mut host);
+        let first = told(&queue);
+        assert_eq!(first.len(), 1, "the first frame tells its part: {first:?}");
+        let [x, y, width, height] = first[0][..] else {
+            panic!("a part is its left, top, width and height: {first:?}");
+        };
+        assert_eq!((x, y), (0.0, 0.0));
+        assert!(width > 0.0 && height > 0.0 && height < 1_000.0, "{first:?}");
+
+        frame(&mut host);
+        assert!(
+            told(&queue).is_empty(),
+            "a frame that moved nothing tells nothing"
+        );
+
+        let scroll = find(&mut host).expect("the scroll stands");
+        scroll.set_offset_y(100.0);
+        scroll.set_offset_y(300.0);
+        frame(&mut host);
+        frame(&mut host);
+        let moved = told(&queue);
+        assert_eq!(moved.len(), 1, "once a frame at most: {moved:?}");
+        assert_eq!(moved[0][1], 300.0, "told where it landed: {moved:?}");
+
+        // The view is built again over the same scroll: it hands the scroll its event again,
+        // and the part on screen has not moved.
+        let scroll = find(&mut host).expect("the scroll stands");
+        assert!(scroll.set_props(props()));
+        frame(&mut host);
+        assert!(
+            told(&queue).is_empty(),
+            "a view built again is not told again"
         );
     }
 }

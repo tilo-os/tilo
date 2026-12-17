@@ -2380,6 +2380,74 @@ function edgeGestures(surface, send) {
 const dockGrip = '.w-chrome-body:has(.w-magnify) .w-drawing[data-drag-start][data-hover][aria-label]';
 const gripDwell = 110;
 
+// A list or scroll that handles `in_view` is told what is on screen as it
+// changes, once a frame at most, as the native widgets tell it: a list the
+// first and last row by the key `reveal` takes, a scroll the part of its
+// content shown as its left, top, width and height.
+function inViewReports(surface, send) {
+  const win = surface.ownerDocument.defaultView;
+  const controller = new win.AbortController();
+  const told = new WeakMap();
+  let frame = 0;
+  // A row showing less of itself than this is not on screen.
+  const SLIVER = 0.5;
+  function clipOf(el) {
+    let {top, bottom} = el.getBoundingClientRect();
+    top = Math.max(top, 0);
+    bottom = Math.min(bottom, win.innerHeight);
+    for (let at = el.parentElement; at && at !== surface.parentElement; at = at.parentElement) {
+      if (win.getComputedStyle(at).overflowY === 'visible') continue;
+      const box = at.getBoundingClientRect();
+      top = Math.max(top, box.top);
+      bottom = Math.min(bottom, box.bottom);
+    }
+    return {top, bottom};
+  }
+  function listShown(list) {
+    const rows = [...list.querySelectorAll('[data-row]')].filter(row => row.closest('.w-vlist') === list);
+    const {top, bottom} = clipOf(list);
+    if (bottom - top <= SLIVER) return [];
+    // Rows stand in order down the list: find the first one reaching into view.
+    let low = 0;
+    let high = rows.length;
+    while (low < high) {
+      const mid = (low + high) >> 1;
+      if (rows[mid].getBoundingClientRect().bottom - SLIVER > top) high = mid;
+      else low = mid + 1;
+    }
+    let last = -1;
+    for (let at = low; at < rows.length && rows[at].getBoundingClientRect().top + SLIVER < bottom; at++) last = at;
+    return last < low ? [] : [rows[low].dataset.row, rows[last].dataset.row];
+  }
+  function scrollShown(el) {
+    const x = Math.max(0, el.scrollLeft);
+    const y = Math.max(0, el.scrollTop);
+    return [
+      x,
+      y,
+      Math.max(0, Math.min(el.clientWidth, el.scrollWidth - x)),
+      Math.max(0, Math.min(el.clientHeight, el.scrollHeight - y)),
+    ];
+  }
+  function tell() {
+    frame = 0;
+    for (const el of surface.querySelectorAll('[data-in-view][data-k]')) {
+      const shown = el.matches('.w-vlist') ? listShown(el) : scrollShown(el);
+      const said = JSON.stringify(shown);
+      if (told.get(el)?.said === said && told.get(el)?.key === el.dataset.k) continue;
+      told.set(el, {said, key: el.dataset.k});
+      send({kind: 'fire', key: el.dataset.k, event: 'in_view', value: shown});
+    }
+  }
+  const schedule = () => { if (!frame) frame = win.requestAnimationFrame(tell); };
+  surface.addEventListener('scroll', schedule, {capture: true, passive: true, signal: controller.signal});
+  win.addEventListener('resize', schedule, {signal: controller.signal});
+  return {
+    refresh: schedule,
+    dispose() { win.cancelAnimationFrame(frame); controller.abort(); },
+  };
+}
+
 // Drawings use fractions of the drawing, including coordinates outside
 // the box. Keep the original box for a grip that moves during its drag.
 function drawingGestures(surface, send) {
@@ -4419,7 +4487,7 @@ export function mountTilolangApp({
   surface.addEventListener('pointerdown', noteSwapInput, true);
   surface.addEventListener('keydown', noteSwapInput, true);
   surface.addEventListener('click', noteSwapInput, true);
-  let dock, runs, flights, canvases, drawings, edges, disposeDrops, dragPane, audio, tools;
+  let dock, runs, flights, canvases, drawings, inView, edges, disposeDrops, dragPane, audio, tools;
   surface.style.cssText = 'flex:1;min-height:0;width:100%;height:100%;position:relative;display:flex;flex-direction:column;';
 
   // The desktop scrolls its canvas, documents and docks independently.
@@ -5962,6 +6030,8 @@ export function mountTilolangApp({
     flights?.refresh();
     if (!drawings && html.includes('w-drawing')) drawings = drawingGestures(surface, sendWebCmd);
     drawings?.refresh();
+    if (!inView && html.includes('data-in-view')) inView = inViewReports(surface, sendWebCmd);
+    inView?.refresh();
     if (html.includes('data-drop-ev') || html.includes('w-drag-source')) {
       disposeDrops ??= resourceDrops(surface, sendWebCmd, dragPane, handle);
     } else if (disposeDrops) {
@@ -7502,6 +7572,7 @@ export function mountTilolangApp({
       dock?.dispose();
       canvases?.dispose();
       drawings?.dispose();
+      inView?.dispose();
       disposeDrops?.();
       edges?.dispose();
       runs?.dispose();

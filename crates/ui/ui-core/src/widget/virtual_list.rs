@@ -217,6 +217,17 @@ impl fmt::Display for DuplicateListKey {
 
 impl std::error::Error for DuplicateListKey {}
 
+/// What a list tells of the rows on screen: the first and the last, by key.
+type InViewCallback = Box<dyn FnMut(Option<(ListKey, ListKey)>)>;
+
+/// What a list last told of the rows on screen.
+#[derive(Clone, PartialEq)]
+enum InViewTold {
+    /// Nothing yet: the first frame tells what it shows.
+    Untold,
+    /// The first and last row on screen, by key; `None` when none was.
+    Told(Option<(ListKey, ListKey)>),
+}
 type RowBuilder = Box<dyn FnMut(&dyn AnyModel, usize, &ListKey, RowBuild) -> Element>;
 type KeyCallback<K> = Box<dyn FnMut(K)>;
 type ShortcutCallback<K> = Box<dyn FnMut(&K, &tilo_ui_base::platform::Shortcut) -> bool>;
@@ -375,6 +386,11 @@ pub struct VirtualRows {
     on_end_reached: Option<Box<dyn FnMut()>>,
     /// The end was told and the person has not read away from it since.
     end_told: bool,
+    /// Told the first and last row on screen, by key, when a frame shows other rows than the
+    /// last one told of; `None` when the list shows none.
+    on_in_view: Option<InViewCallback>,
+    /// The rows last told as on screen: a frame that shows the same ones tells nothing.
+    in_view_told: InViewTold,
     open: Option<ListKey>,
     rereading_open: Option<ListKey>,
     held_open: Option<String>,
@@ -611,6 +627,8 @@ impl VirtualRows {
             on_closed: None,
             on_end_reached: None,
             end_told: false,
+            on_in_view: None,
+            in_view_told: InViewTold::Untold,
             open: None,
             rereading_open: None,
             held_open: None,
@@ -1238,6 +1256,64 @@ impl VirtualRows {
     /// It is told once per arrival, not again while the person stays at the end.
     pub fn set_on_end_reached(&mut self, callback: Option<Box<dyn FnMut()>>) {
         self.on_end_reached = callback;
+    }
+
+    /// Tell the view which rows are on screen, by the keys of the first and the last: once a
+    /// frame at most, and only when they are other rows than the ones last told. A row inserted
+    /// or removed above them moves every index but tells nothing, since the person still sees
+    /// the same rows. A view built again hands the list its callback again, and the rows it was
+    /// told stay told.
+    pub fn set_on_in_view(&mut self, callback: Option<InViewCallback>) {
+        self.on_in_view = callback;
+    }
+
+    /// The rows the frame shows, as the indexes of the first and the last: the rows the list's
+    /// own view shows, or the band of a list as tall as its rows that the view around it shows.
+    /// `None` while that is not known yet.
+    fn rows_in_view(&self) -> Option<std::ops::Range<usize>> {
+        /// A row showing less of itself than this is not on screen.
+        const SLIVER: f64 = 0.5;
+        let count = self.model.len();
+        let (top, bottom) = if self.scrolls_itself() {
+            let top = self.viewport.offset() + self.give();
+            (top, top + self.viewport.viewport())
+        } else {
+            match self.fit_shown {
+                FitShown::Unplaced => return None,
+                FitShown::Whole => return Some(0..count),
+                FitShown::Band(top, bottom) => (top, bottom),
+            }
+        };
+        if bottom - top <= SLIVER {
+            return Some(0..0);
+        }
+        let range = self.viewport.range_between(top + SLIVER, bottom - SLIVER);
+        Some(self.whole_lines(range.start.min(count)..range.end.min(count)))
+    }
+
+    /// Tell the view the rows this frame shows, when they are not the ones it was last told.
+    fn tell_in_view(&mut self) {
+        if self.on_in_view.is_none() {
+            return;
+        }
+        let Some(range) = self.rows_in_view() else {
+            return;
+        };
+        let shown = if range.is_empty() {
+            None
+        } else {
+            self.model
+                .key_at(range.start)
+                .zip(self.model.key_at(range.end - 1))
+        };
+        let told = InViewTold::Told(shown.clone());
+        if self.in_view_told == told {
+            return;
+        }
+        self.in_view_told = told;
+        if let Some(told) = self.on_in_view.as_mut() {
+            told(shown);
+        }
     }
 
     #[must_use]

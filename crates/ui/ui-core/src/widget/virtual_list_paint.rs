@@ -21,6 +21,8 @@ impl VirtualRows {
         let (scene, transform, text_renderer, theme, mut env) = ctx.parts();
         self.painted_lifts.clear();
         self.painted_chevrons.clear();
+        // A frame is drawn once: what it shows is told once, when it shows other rows.
+        self.tell_in_view();
         self.corners = tilo_ui_base::scroll::scrollbar::SurfaceCorners::seen(theme, transform);
         self.reduce_motion = theme.reduce_motion;
         if self.reduce_motion {

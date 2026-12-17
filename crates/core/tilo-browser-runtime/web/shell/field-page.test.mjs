@@ -7342,3 +7342,59 @@ test('preview motion follows selection and leaves live updates and reduced motio
     return preview.getAnimations().length === 0 && preview.textContent === 'e';
   })()`), true);
 });
+
+test('a list tells the rows on screen once a frame, and nothing for rows added above them', async t => {
+  const tab = await fixture(t, `
+    window.actions = [];
+    const rows = (prefix, count) => Array.from({length: count}, (_, at) =>
+      '<div class="w-list-item" data-k="list/' + prefix + at + '" data-row="' + prefix + at + '" style="height:20px">' + at + '</div>').join('');
+    export default function init() {}
+    export function web_open_app() {
+      return JSON.stringify({ok:true, handle:1, body:
+        '<div class="w-scroll" data-k="body" style="height:200px;overflow-y:auto">' +
+        '<div class="w-vlist" role="list" data-k="list" data-in-view style="display:block">' + rows('r', 10000) + '</div></div>'});
+    }
+    export function web_act(handle, raw) {
+      const {event,key,value} = JSON.parse(raw);
+      window.actions.push([event,key,value ?? null]);
+      return JSON.stringify({ok:true});
+    }
+    export function web_close_app() {}
+  `);
+  assert.deepEqual(await tab.evaluate(`(async () => {
+    const {mountTilolangApp} = await import('/shell/tilolang-view.mjs');
+    await new Promise(onReady => {
+      window.pane = mountTilolangApp({
+        container: document.body, appDir: 'apps/tl/files', appId: 'so.tilo.files',
+        client: {onChanges() { return () => {}; }}, onReady,
+      });
+    });
+    const frames = count => new Promise(done => {
+      const step = left => left ? requestAnimationFrame(() => step(left - 1)) : done();
+      step(count);
+    });
+    await frames(3);
+    const opened = actions.splice(0);
+    const scroller = document.querySelector('.w-scroll');
+    // Two steps of the wheel before a frame are one frame: told once, of where it landed.
+    scroller.scrollTop = 4000 * 20;
+    scroller.scrollTop = 5000 * 20;
+    await frames(3);
+    const reading = actions.splice(0);
+    // Someone else adds fifty rows above: the page keeps the rows read where they stand.
+    const added = Array.from({length: 50}, (_, at) =>
+      '<div class="w-list-item" data-k="list/a' + at + '" data-row="a' + at + '" style="height:20px">a</div>').join('');
+    document.querySelector('.w-vlist').insertAdjacentHTML('afterbegin', added);
+    scroller.dispatchEvent(new Event('scroll'));
+    await frames(3);
+    const above = actions.splice(0);
+    const kept = scroller.scrollTop;
+    pane.dispose();
+    return {opened, reading, above, kept};
+  })()`), {
+    opened: [['in_view', 'list', ['r0', 'r9']]],
+    reading: [['in_view', 'list', ['r5000', 'r5009']]],
+    above: [],
+    kept: 5050 * 20,
+  });
+});

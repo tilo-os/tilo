@@ -1810,3 +1810,106 @@ fn grid_menu_targets_the_named_cell_and_leaves_empty_space_alone() {
     ));
     assert_eq!(chosen.take(), Some(1));
 }
+
+// USER REQUIREMENT: a view is told which rows are on screen by their keys, once a frame at most
+// and only when they change: someone else adding rows above what a person reads tells it nothing,
+// and what it was told is still what the person sees.
+#[test]
+fn rows_added_above_the_view_leave_the_rows_told_on_screen_and_tell_nothing() {
+    type Rows = VirtualList<VecListModel<u64, u64>>;
+    let theme = tilo_ui_base::theme::Theme::dark();
+    let frame = |list: &mut Rows| {
+        let _ = lay_out(list, 300.0);
+        let _ = crate::test_support::draw_widget(list, &theme);
+    };
+    // The first and last row the list's box shows, read from where the rows were placed.
+    let on_screen = |list: &Rows| {
+        let view = Widget::get_rect(list);
+        let mut shown = list
+            .mounted_rows()
+            .filter_map(|index| {
+                let key = list.model().key_at(index)?;
+                let row = list.row_rect(&key)?;
+                (row.y1.min(view.y1) - row.y0.max(view.y0) > 0.5).then_some((index, key))
+            })
+            .collect::<Vec<_>>();
+        shown.sort_unstable();
+        shown
+            .first()
+            .map(|(_, first)| *first)
+            .zip(shown.last().map(|(_, last)| *last))
+    };
+
+    let mut list = probe_list((0..10_000).collect(), 20.0, 200.0);
+    let told: Rc<RefCell<Vec<Option<(u64, u64)>>>> = Rc::default();
+    let telling = Rc::clone(&told);
+    list.set_on_in_view(move |shown| telling.borrow_mut().push(shown));
+    frame(&mut list);
+    assert_eq!(
+        *told.borrow(),
+        vec![Some((0, 9))],
+        "the first frame tells its rows"
+    );
+
+    // The person reads in the middle of ten thousand rows.
+    list.set_scroll_offset(5_000.0 * 20.0);
+    frame(&mut list);
+    assert_eq!(told.borrow().last(), Some(&Some((5_000, 5_009))));
+    assert_eq!(on_screen(&list), Some((5_000, 5_009)));
+    let reading = told.borrow().len();
+
+    // Someone else adds fifty rows above, then fifty more: every index under them moves, the
+    // rows on screen stay, and nothing is told.
+    for batch in 0..2_u64 {
+        list.update_model_changes(
+            &[ListModelChange::RowsInserted {
+                index: 0,
+                count: 50,
+            }],
+            |model| {
+                for at in 0..50_u64 {
+                    let key = 10_000 + batch * 50 + at;
+                    model.push(key, key).unwrap();
+                    let last = model.len() - 1;
+                    assert!(model.move_item(last, usize::try_from(at).unwrap()));
+                }
+            },
+        );
+        for _ in 0..3 {
+            frame(&mut list);
+        }
+        assert_eq!(
+            on_screen(&list),
+            Some((5_000, 5_009)),
+            "the rows read stay on screen"
+        );
+        assert_eq!(
+            told.borrow().len(),
+            reading,
+            "rows added above tell nothing: {:?}",
+            told.borrow()
+        );
+        let moved = 5_000 + 50 * usize::try_from(batch + 1).unwrap();
+        assert_eq!(
+            list.model().index_of(&5_000),
+            Some(moved),
+            "the row read moved down the list's indexes"
+        );
+    }
+
+    // Frames with nothing changed tell nothing.
+    for _ in 0..5 {
+        frame(&mut list);
+    }
+    assert_eq!(told.borrow().len(), reading);
+
+    // Two steps of the wheel before a frame are one frame: told once, of where it landed.
+    let at = list.scroll_offset();
+    list.set_scroll_offset(at + 20.0);
+    list.set_scroll_offset(at + 40.0);
+    frame(&mut list);
+    frame(&mut list);
+    assert_eq!(told.borrow().len(), reading + 1, "once a frame at most");
+    assert_eq!(told.borrow().last(), Some(&Some((5_002, 5_011))));
+    assert_eq!(on_screen(&list), Some((5_002, 5_011)));
+}

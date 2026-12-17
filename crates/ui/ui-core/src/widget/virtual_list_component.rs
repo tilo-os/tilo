@@ -378,6 +378,13 @@ pub struct VirtualListProps {
     /// ([`VirtualList::set_on_end_reached`]).
     #[component(event)]
     pub end: Event,
+    /// Other rows came on screen: carries the first and the last row shown, by the key `reveal`
+    /// takes (the item a row shows, else the row's own key), and none when no row shows. It
+    /// fires once a frame at most and only when those rows changed, so rows someone else adds
+    /// above the view tell nothing while the person sees the same rows
+    /// ([`VirtualList::set_on_in_view`]).
+    #[component(event(value = Vec<String>))]
+    pub in_view: Event,
     /// A row was dropped in another place: carries the row's id and the id of the row it was
     /// dropped on, in that order. The app moves its own list; the list keeps no order of its own.
     #[component(event(value = Vec<String>))]
@@ -1112,6 +1119,35 @@ fn item_of(rows: &DescribedRows, key: &str) -> Option<Value> {
 /// The value the row `key` stands for, when it stands for one.
 fn value_of(rows: &DescribedRows, key: &str) -> Option<String> {
     rows.with_facts(key, |item| item.value).flatten()
+}
+
+/// The key a row is told by: the item it shows, as `reveal` names it, else its own.
+fn told_key(rows: &DescribedRows, key: &str) -> String {
+    rows.with_facts(key, |item| item.item.map(|id| id.0))
+        .flatten()
+        .unwrap_or_else(|| key.to_owned())
+}
+
+/// Have `list` tell `in_view` the first and last row on screen as other rows come on screen.
+fn wire_in_view(
+    list: &mut VirtualList<DescribedRows>,
+    reading: &Rc<RefCell<DescribedRows>>,
+    in_view: &Event,
+) {
+    if in_view.is_none() {
+        return;
+    }
+    let (told, rows) = (in_view.clone(), Rc::clone(reading));
+    list.set_on_in_view(move |shown| {
+        let rows = rows.borrow();
+        let keys = shown.map_or_else(Vec::new, |(first, last)| {
+            vec![
+                Value::Text(told_key(&rows, &first)),
+                Value::Text(told_key(&rows, &last)),
+            ]
+        });
+        told.fire(Some(Value::List(keys)));
+    });
 }
 
 /// Have `list` report its edit and Delete keys with the item of the row they were pressed on,
@@ -1898,6 +1934,7 @@ impl Described for DescribedList {
             closed: closed_changed,
             revealed: revealed_changed,
             end: end_reached,
+            in_view,
             reorder,
         } = props;
         rows.removed = removed.0;
@@ -1938,6 +1975,7 @@ impl Described for DescribedList {
                 list.set_on_revealed(move |key| told.fire(item_of(&reading.borrow(), &key)));
             }
             list.set_on_end_reached(end_reached.handler());
+            wire_in_view(&mut list, &reading, &in_view);
             wire_keys(&mut list, &reading, &edit, &delete);
             wire_row_shortcuts(&mut list, &reading);
             let list = reorderable(list, &reorder);
@@ -2082,6 +2120,7 @@ impl Described for DescribedList {
                 .on_closed(move || closed.fire(None));
         }
         list.set_on_end_reached(end_reached.handler());
+        wire_in_view(&mut list, &reading, &in_view);
         if let Some(offset) = scroll {
             list.set_scroll_offset(offset);
         }
@@ -2134,6 +2173,7 @@ impl Described for DescribedList {
             reveal,
             revealed: revealed_changed,
             end: end_reached,
+            in_view,
             ..
         } = props;
         let feel = motion.unwrap_or(tilo_ui_base::motion::Feel::Standard);
@@ -2231,6 +2271,7 @@ impl Described for DescribedList {
             fired.fire(Some(Value::List(items)));
             valued.fire(Some(Value::List(values)));
         });
+        wire_in_view(list, &opening, &in_view);
         if !opened_changed.is_none() {
             list.set_on_opened(move |key| {
                 opened_changed.fire(item_of(&opening.borrow(), &key));
