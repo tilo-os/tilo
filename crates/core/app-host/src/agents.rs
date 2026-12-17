@@ -2077,7 +2077,24 @@ impl ServerAgents {
         } else {
             None
         };
-        if let Some(person) = draft_person {
+        // The assignment can start before its task link is persisted. Use
+        // the accepted anchor, never the mutable title, to keep preparation quiet.
+        let preparing = draft_person
+            .zip(task.as_ref().and_then(|s| s.context_anchor.as_ref()))
+            .is_some_and(|(person, anchor)| {
+                let book = tilo_person_services::PersonServices::of(&self.workspaces)
+                    .read_device_open_loops(&person);
+                book.preparation.contains_key(anchor)
+                    && book.items.iter().any(|item| {
+                        &item.id == anchor
+                            && item
+                                .review_at_ms
+                                .is_some_and(|at| at > tilo_clock::unix_now_ms_i64())
+                    })
+            });
+        if let Some(person) = draft_person
+            && !preparing
+        {
             task_work::tell_draft(
                 &self.workspaces,
                 workspace,
@@ -2255,6 +2272,7 @@ impl ServerAgents {
         };
         if let Some(person) = draft_person
             && !superseded
+            && !preparing
         {
             task_work::tell_draft(
                 &self.workspaces,
@@ -4154,7 +4172,11 @@ async fn work(
              be different from the intended reader. Use only current facts. A correction \
              replaces an old value entirely. Check units \
              and calculations against the original sources. Keep unaffected details. \
-             A goal suggested by assistant.context is never permission. If the wider task \
+             Treat an assistant suggestion as a proposed goal. Use the cited sources and \
+             the person's own instructions to establish facts and authority. Inferred \
+             relationships, background and earlier drafts cannot establish new facts. \
+             Omit optional details you cannot verify. Only promise a future action if \
+             the person already committed to it. If the wider task \
              needs tools, still prepare the useful private part you can support. When only a \
              verifiable fact is missing, use {\"missingFact\":\"one question naming the subject and missing detail\"}. \
              For a decision, preference, permission, or any uncertainty about which is needed, \

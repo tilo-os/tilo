@@ -2,6 +2,11 @@
 //! source-conflict surfacing, hard-vs-soft deadline classification, and banned-imperative audit
 //! for the 5-stage device-context distillation pipeline.
 
+mod replies;
+#[cfg(test)]
+mod reply_tests;
+mod review;
+
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use tilo_actions::remote::person_device_context::{
@@ -230,7 +235,11 @@ pub(super) fn completion_passage(text: &str, quote: &str) -> bool {
     let sentence = format!("{before}{quote}{after}")
         .replace('’', "'")
         .to_lowercase();
-    if sentence.contains('?') || sentence.contains("n't ") || sentence.contains("'ll ") {
+    if review::outstanding(&sentence)
+        || sentence.contains('?')
+        || sentence.contains("n't ")
+        || sentence.contains("'ll ")
+    {
         return false;
     }
     !sentence.split(|c: char| !c.is_alphabetic()).any(|word| {
@@ -1021,8 +1030,8 @@ impl DeterministicAudit {
         audit
     }
 
-    /// Format the authoritative deterministic ledger fed into Stages 2-5 so models CANNOT invert
-    /// thread direction, resurrect closed items, or silently pick one side of a raw conflict.
+    /// Report which side wrote last. A group message, receipt, or FYI
+    /// can arrive last without transferring any responsibility.
     #[must_use]
     pub(super) fn format_prompt_ledger(&self) -> String {
         let mut lines = Vec::new();
@@ -1046,15 +1055,11 @@ impl DeterministicAudit {
             .collect();
 
         if !counterparty_owes.is_empty() {
-            lines.push(
-                "### COUNTERPARTY OWES REPLY (User sent last — NEVER assign as user-owes-reply CTA!)"
-                    .to_owned(),
-            );
+            lines.push("### The person sent the last message".to_owned());
             for t in counterparty_owes {
                 lines.push(format!(
-                    "- [{} | {}] {} — \"{}\" (lastOut={} [{}], lastIn={} [{}])",
+                    "- [{}] {} — \"{}\" (lastOut={} [{}], lastIn={} [{}])",
                     t.channel,
-                    t.whose_move,
                     t.counterparty,
                     t.subject,
                     t.last_outbound_iso,
@@ -1065,16 +1070,11 @@ impl DeterministicAudit {
             }
         }
         if !principal_owes.is_empty() {
-            lines.push("### PRINCIPAL OWES REPLY (Inbound last from counterparty)".to_owned());
+            lines.push("### The last message was incoming".to_owned());
             for t in principal_owes {
                 lines.push(format!(
-                    "- [{} | {}] {} — \"{}\" (lastIn={} [{}])",
-                    t.channel,
-                    t.whose_move,
-                    t.counterparty,
-                    t.subject,
-                    t.last_inbound_iso,
-                    t.last_inbound_ref
+                    "- [{}] {} — \"{}\" (lastIn={} [{}])",
+                    t.channel, t.counterparty, t.subject, t.last_inbound_iso, t.last_inbound_ref
                 ));
             }
         }
@@ -1114,8 +1114,8 @@ impl DeterministicAudit {
         format!(
             "\n## Latest messages and completed work\n\
              Cite original [src:...] IDs. Leave [CLOSED] items alone. \
-             A sent message usually means waiting for the other person. Check whether \
-             the sender promised to do something next and quote that promise.\n{}\n",
+             Message direction alone establishes no obligation. Check who agreed to act. \
+             If the person promised a follow-up, quote their sent promise.\n{}\n",
             lines.join("\n")
         )
     }
@@ -1165,6 +1165,25 @@ impl DeterministicAudit {
         self.promise_sources(item).next().is_some()
     }
 
+    /// A model can omit the clock or propose an earlier one. A cited
+    /// instruction to check at a time still constrains the worker.
+    pub(super) fn exact_check(&self, item: &super::CallToAction) -> bool {
+        item.source_refs
+            .iter()
+            .filter_map(|id| self.outgoing.get(id))
+            .any(|sent| {
+                let text = sent.to_lowercase().replace('’', "'");
+                [
+                    "i will check at ",
+                    "i'll check at ",
+                    "i will check back at ",
+                    "i'll check back at ",
+                ]
+                .iter()
+                .any(|start| text.contains(start))
+            })
+    }
+
     pub(super) fn promised_review(
         &self,
         item: &super::CallToAction,
@@ -1207,24 +1226,38 @@ impl DeterministicAudit {
         hint: &super::ResolvedLoopHint,
         now_ms: i64,
     ) -> bool {
+        self.completion_sources(sections, item, hint, now_ms)
+            .next()
+            .is_some()
+    }
+
+    // Report the actual supporting source. A different, unrelated citation
+    // in the same model answer must never grant permission to revise a reply.
+    fn completion_sources(
+        &self,
+        sections: &DeviceContextSections,
+        item: &tilo_actions::remote::person_device_context::OpenLoopItem,
+        hint: &super::ResolvedLoopHint,
+        now_ms: i64,
+    ) -> impl Iterator<Item = String> {
         let quote = hint.quote.trim();
-        if quote.chars().count() < 8 || quote.ends_with('?') {
-            return false;
-        }
+        let valid_quote = quote.chars().count() >= 8 && !quote.ends_with('?');
         let original = topic_tokens(&format!("{} {}", item.title, item.opened_evidence));
-        scan_src_tokens(&hint.evidence).iter().any(|id| {
-            if !self.is_valid_ref(id) {
-                return false;
-            }
-            let Some(source) = super::sources::passage(sections, id) else {
-                return false;
-            };
-            source
-                .observed_ms
-                .is_some_and(|at| item.updated_at_ms < at && at <= now_ms)
-                && completion_passage(&source.text, quote)
-                && shares_entity_topic(&original, &topic_tokens(&source.text))
-        })
+        scan_src_tokens(&hint.evidence)
+            .into_iter()
+            .filter(move |id| {
+                if !valid_quote || !self.is_valid_ref(id) {
+                    return false;
+                }
+                let Some(source) = super::sources::passage(sections, id) else {
+                    return false;
+                };
+                source
+                    .observed_ms
+                    .is_some_and(|at| item.updated_at_ms < at && at <= now_ms)
+                    && completion_passage(&source.text, quote)
+                    && shares_entity_topic(&original, &topic_tokens(&source.text))
+            })
     }
 
     #[must_use]
@@ -1898,6 +1931,42 @@ mod tests {
             "We were not sure before. The supplies arrived! Thank you.",
             "The supplies arrived!"
         ));
+    }
+
+    #[test]
+    fn a_message_can_arrive_last_without_assigning_work() {
+        let sections = DeviceContextSections {
+            mail: Some(vec![
+                MailThreadItem {
+                    sender: "Workshop".into(),
+                    direction: "inbound".into(),
+                    subject: "For information only".into(),
+                    body: "The registrar will handle this.".into(),
+                    date_iso: "2027-05-17T11:17:00Z".into(),
+                    ..Default::default()
+                },
+                MailThreadItem {
+                    sender: "Me".into(),
+                    direction: "outbound".into(),
+                    subject: "Delivery status".into(),
+                    body: "I will follow up today at 13:00.".into(),
+                    date_iso: "2027-05-17T11:20:00Z".into(),
+                    ..Default::default()
+                },
+            ]),
+            ..Default::default()
+        };
+        let audit = DeterministicAudit::analyze(&sections);
+        let prompt = audit.format_prompt_ledger();
+        assert!(prompt.contains("lastIn=2027-05-17T11:17:00Z [src:mail-001]"));
+        assert!(prompt.contains("lastOut=2027-05-17T11:20:00Z [src:mail-002]"));
+        assert!(!prompt.to_lowercase().contains("owes reply"));
+        assert!(!prompt.contains("-owes-reply"));
+        assert!(audit.cites_sent_promise(&CallToAction {
+            promised: "I will follow up today at 13:00.".into(),
+            source_refs: vec!["src:mail-002".into()],
+            ..Default::default()
+        }));
     }
 
     #[test]

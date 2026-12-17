@@ -1273,10 +1273,15 @@ impl PersonServices {
         let state = self.load_device_context_store(person).ok()?;
         let chosen = Self::live_review_device(&state, workspace)?;
         let now_ms = DeviceContextRuntime::now_ms();
-        let active = self
-            .read_device_open_loops(person)
-            .view(false, now_ms)
-            .active;
+        let book = self.read_device_open_loops(person);
+        let mut active = book.view(false, now_ms).active;
+        for item in &mut active {
+            if let Some(at) = book.preparation.get(&item.id)
+                && item.review_at_ms.is_some_and(|due| *at < due)
+            {
+                item.review_at_ms = Some(*at);
+            }
+        }
         let pending = state.next_reviews(&active, chosen, workspace, min_interval_ms, questions);
         let due = pending.first().filter(|wake| wake.at <= now_ms);
         let runtime = &self.inner.device_context_runtime;

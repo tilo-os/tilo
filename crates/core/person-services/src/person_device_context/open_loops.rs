@@ -43,6 +43,8 @@ pub struct DistilledOpenLoop {
     /// Only from a signed read of the actual selection held by Tasks.
     pub accepted: Option<AcceptedMaterial>,
     pub review_at_ms: Option<i64>,
+    /// Verified outgoing delivery promise, distinct from an exact check time.
+    pub delivery: bool,
     pub source_refs: Vec<String>,
     pub provenance: String,
     pub whose_move: String,
@@ -144,6 +146,9 @@ pub struct OpenLoopsBook {
     pub withdrawn_through: u64,
     #[serde(default)]
     pub items: Vec<OpenLoopItem>,
+    /// Private scheduler metadata. Preserve the actual deadline in the public ledger.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub preparation: BTreeMap<String, i64>,
     #[serde(default)]
     pub initialized: bool,
     #[serde(default)]
@@ -559,6 +564,14 @@ fn parse_iso_day(raw: &str) -> Option<i64> {
 fn later_evidence(item: &OpenLoopItem, cand: &DistilledOpenLoop, now_ms: i64) -> bool {
     item.resolved_at_ms
         .is_some_and(|at| evidence_after(item, cand, at, now_ms))
+}
+
+// Reserve five minutes for private preparation, or half the remaining
+// window for a short promise. Re-reading the same promise cannot slide it.
+fn preparation_time(item: &OpenLoopItem, next: &DistilledOpenLoop) -> Option<i64> {
+    let due = next.review_at_ms?;
+    let lead = (due.saturating_sub(item.opened_at_ms) / 2).clamp(0, 300_000);
+    next.delivery.then(|| due.saturating_sub(lead))
 }
 
 /// A routine restatement cannot wake a promise early. New evidence can
@@ -1204,8 +1217,23 @@ impl OpenLoopsBook {
             if unqualified(&domain(&ex.area, &ex.sub_area)).is_none() {
                 (ex.area, ex.sub_area) = (area, sub_area);
             }
+            let preparing = cand.delivery
+                && cand.review_at_ms == ex.review_at_ms
+                && self.preparation.get(&ex.id).is_some_and(|at| *at <= now_ms)
+                && cand.passages.keys().any(|p| ex.passage_digests.contains(p));
             apply_review_time(ex, cand, now_ms);
-            ex.title = title;
+            if preparing && ex.state == OpenLoopState::WaitingOnOther {
+                ex.state = OpenLoopState::Open;
+            }
+            if ex.linked_task.is_none() {
+                ex.title = title;
+            }
+            if cand.review_at_ms.is_some() {
+                self.preparation.remove(&ex.id);
+                if let Some(at) = preparation_time(ex, cand) {
+                    self.preparation.insert(ex.id.clone(), at);
+                }
+            }
             apply_non_empty(&mut ex.source, source);
             // An observation cannot borrow a previous citation or its verification
             // status. These three fields describe one piece of evidence.
@@ -1216,7 +1244,11 @@ impl OpenLoopsBook {
             apply_non_empty(&mut ex.watch_for, watch_for);
             ex.suggested_action = suggested_action;
             apply_non_empty(&mut ex.evidence_date_iso, evidence_date_iso);
-            apply_non_empty(&mut ex.whose_move, clean_line(&cand.whose_move, 32));
+            if preparing {
+                "principal-owes-reply".clone_into(&mut ex.whose_move);
+            } else {
+                apply_non_empty(&mut ex.whose_move, clean_line(&cand.whose_move, 32));
+            }
             apply_non_empty(&mut ex.deadline_kind, clean_line(&cand.deadline_kind, 32));
             (ex.updated_at_ms, ex.last_verified_at_ms) = (now_ms, now_ms);
             matched.insert(ex.id.clone());
@@ -1254,6 +1286,9 @@ impl OpenLoopsBook {
                 whose_move: clean_line(&cand.whose_move, 32),
                 deadline_kind: clean_line(&cand.deadline_kind, 32),
             };
+            if let Some(at) = preparation_time(&item, cand) {
+                self.preparation.insert(item.id.clone(), at);
+            }
             record_passages(&mut item, cand);
             matched.insert(item.id.clone());
             self.items.push(item);
@@ -1560,6 +1595,11 @@ impl OpenLoopsBook {
         rest.truncate(MAX_RESOLVED_LOOPS);
         self.items = active;
         self.items.extend(rest);
+        self.preparation.retain(|id, _| {
+            self.items
+                .iter()
+                .any(|item| item.id == *id && item.review_at_ms.is_some() && item.state.is_active())
+        });
     }
 }
 

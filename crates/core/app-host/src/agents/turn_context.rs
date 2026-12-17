@@ -234,19 +234,9 @@ pub fn root_agent_of(turn: &Turn) -> Option<String> {
 /// private context where this host serves them and they are the sole active owner
 /// with no other people holding the records. Unknown membership is never private.
 pub async fn owns_workspace(workspaces: &Workspaces, person: &[u8; 32], workspace: &str) -> bool {
-    if !PersonServices::of(workspaces).owns_for_person(person, workspace) {
-        return false;
-    }
-    let Ok((_, people)) = workspaces.membership(workspace).await else {
-        return false;
-    };
-    let person = hex::encode(person);
-    people
-        .get(&person)
-        .is_some_and(|mark| !mark.removed && !mark.banned && mark.role == "owner")
-        && people
-            .iter()
-            .all(|(who, mark)| *who == person || mark.removed)
+    PersonServices::of(workspaces)
+        .owns_private_workspace(person, workspace)
+        .await
 }
 
 pub(super) const fn weekday_name(weekday: jiff::civil::Weekday) -> &'static str {

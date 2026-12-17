@@ -4,6 +4,38 @@
 use jiff::tz::TimeZone;
 use jiff::{Timestamp, Zoned};
 
+/// Only a definite delivery verb and a directly attached "by" qualify.
+/// A name, an earlier "by", or an instruction to check at a particular
+/// time must never advance the review.
+pub(super) fn delivery(promise: &str, phrase: Option<&str>) -> bool {
+    let text = promise.to_lowercase().replace('’', "'");
+    let when = phrase.unwrap_or_default().trim().to_lowercase();
+    let Some((action, tail)) = text.split_once(" by ") else {
+        return false;
+    };
+    let Some(verb) = action
+        .strip_prefix("i will ")
+        .or_else(|| action.strip_prefix("i'll "))
+    else {
+        return false;
+    };
+    matches!(
+        verb.split_whitespace().next(),
+        Some("send" | "deliver" | "reply" | "update" | "share" | "report")
+    ) && !verb
+        .split_whitespace()
+        .any(|w| matches!(w, "at" | "check" | "after" | "when" | "and"))
+        && if when.is_empty() {
+            tail.split_whitespace().next().is_some_and(|word| {
+                word.trim_end_matches(['.', ','])
+                    .parse::<Timestamp>()
+                    .is_ok()
+            })
+        } else {
+            tail.starts_with(when.strip_prefix("by ").unwrap_or(&when))
+        }
+}
+
 /// Match the sent sentence before trusting either model quotation. In
 /// particular, the model cannot end its quote just before a time or zone.
 /// Other sentences can have their own, unrelated dates.
@@ -26,22 +58,90 @@ pub(super) fn quotes_sentence(sent: &str, quote: &str) -> bool {
             .is_some_and(|after| after.is_empty() || after.starts_with(char::is_whitespace))
 }
 
-/// Only use a relative clock phrase when its date and all its qualifiers
-/// were included. An unfamiliar suffix may be a time zone. Never assume
-/// that the sender meant the person's local zone in that case.
+/// The time must stand on its own in the quoted sentence. A trailing
+/// clause can make a commitment unconditional. It cannot add a second
+/// clock, an omitted zone, or a condition on whether to act.
 fn complete_local_phrase(promise: &str, phrase: &str) -> bool {
     let text = promise.trim_end_matches(['.', '!']).trim_end();
     let phrase = phrase.trim_end_matches(['.', '!']).trim_end();
-    let Some(prefix) = text.strip_suffix(phrase) else {
+    let Some((before, after)) = text.split_once(phrase) else {
         return false;
     };
-    if phrase.is_empty() || prefix.is_empty() || prefix.ends_with(char::is_alphanumeric) {
+    !phrase.is_empty()
+        && !before.trim().is_empty()
+        && !before.ends_with(char::is_alphanumeric)
+        && !after.starts_with(char::is_alphanumeric)
+        && !has_other_time(before)
+        && definite(before)
+        && unconditional_tail(after)
+}
+
+fn definite(prefix: &str) -> bool {
+    if contingent(prefix) {
         return false;
     }
-    !has_other_time(prefix)
+    // A negation in an earlier concession ("even if it isn't ready, ...")
+    // does not negate the actual promise.
+    let clause = prefix.rsplit([',', ';']).next().unwrap_or_default();
+    !clause
+        .to_lowercase()
+        .replace('’', "'")
+        .split(|c: char| !c.is_alphabetic() && c != '\'')
+        .any(|word| {
+            word.ends_with("n't")
+                || matches!(
+                    word,
+                    "not"
+                        | "never"
+                        | "cannot"
+                        | "might"
+                        | "maybe"
+                        | "perhaps"
+                        | "unless"
+                        | "nicht"
+                        | "vielleicht"
+                )
+        })
+}
+
+fn contingent(text: &str) -> bool {
+    let mut last = "";
+    for word in text
+        .split(|c: char| !c.is_alphabetic())
+        .filter(|w| !w.is_empty())
+    {
+        if (word.eq_ignore_ascii_case("if") && !last.eq_ignore_ascii_case("even"))
+            || (word.eq_ignore_ascii_case("wenn") && !last.eq_ignore_ascii_case("auch"))
+            || matches!(
+                word.to_ascii_lowercase().as_str(),
+                "unless" | "provided" | "assuming" | "falls" | "sofern"
+            )
+        {
+            return true;
+        }
+        last = word;
+    }
+    false
+}
+
+fn unconditional_tail(after: &str) -> bool {
+    let tail = after.trim_matches(|c: char| c.is_whitespace() || matches!(c, ',' | '—' | '–'));
+    if tail.is_empty() {
+        return true;
+    }
+    if has_other_time(tail) || contingent(tail) {
+        return false;
+    }
+    let tail = tail.to_lowercase();
+    matches!(tail.as_str(), "either way" | "regardless" | "in any case")
+        || ["even if ", "even though ", "regardless of ", "auch wenn "]
+            .iter()
+            .any(|lead| tail.starts_with(lead))
+        || (tail.starts_with("whether ") && tail.contains(" or "))
 }
 
 fn has_other_time(text: &str) -> bool {
+    let mut hour = false;
     text.split_whitespace().any(|word| {
         // A quantity is not a clock, and an arbitrary acronym is not a
         // zone. Check recognizable date and time forms before trimming
@@ -50,12 +150,15 @@ fn has_other_time(text: &str) -> bool {
         let lower = word
             .trim_matches(|c: char| !c.is_alphanumeric())
             .to_lowercase();
+        let meridiem = hour && matches!(lower.as_str(), "am" | "pm" | "a.m" | "p.m" | "uhr");
+        hour = lower.parse::<u8>().is_ok_and(|h| h < 24);
         let numbered = word.chars().any(char::is_numeric);
-        (numbered
-            && (word.contains([':', '/', '-'])
-                || word.starts_with('+')
-                || lower.ends_with("am")
-                || lower.ends_with("pm")))
+        meridiem
+            || (numbered
+                && (word.contains([':', '/', '-'])
+                    || word.starts_with('+')
+                    || lower.ends_with("am")
+                    || lower.ends_with("pm")))
             || word.contains('/') && jiff::tz::TimeZone::get(word).is_ok()
             || matches!(
                 lower.as_str(),
@@ -75,6 +178,19 @@ fn has_other_time(text: &str) -> bool {
                     | "saturday"
                     | "sunday"
                     | "next"
+                    | "yesterday"
+                    | "january"
+                    | "february"
+                    | "march"
+                    | "april"
+                    | "may"
+                    | "june"
+                    | "july"
+                    | "august"
+                    | "september"
+                    | "october"
+                    | "november"
+                    | "december"
                     | "week"
                     | "month"
                     | "heute"
@@ -157,6 +273,8 @@ pub(super) fn supported(
             && absolute.next().is_none()
             && (when.is_empty() || when.contains(stamp))
             && !has_other_time(before)
+            && definite(before)
+            && !contingent(after)
             && !has_other_time(after);
     }
     let (Some(zone), Ok(sent)) = (zone, Timestamp::from_millisecond(sent_ms)) else {
@@ -184,50 +302,53 @@ pub(super) fn supported(
         .filter(|word| !word.is_empty())
         .filter(|word| !matches!(*word, "by" | "at" | "on" | "um" | "bis" | "this"))
         .collect();
-    let Some((first, rest)) = words.split_first() else {
-        return false;
+    // A day can precede or follow the clock. Account for every word,
+    // including the meridiem. A day alone supplies no time of day.
+    (1..=2).any(|size| {
+        let Some((clock, date)) = words.split_at_checked(size) else {
+            return false;
+        };
+        let (leading, trailing) = words.split_at(words.len().saturating_sub(size));
+        (matches_clock(clock, &local) && matches_date(date, day, &local))
+            || (matches_clock(trailing, &local) && matches_date(leading, day, &local))
+    })
+}
+
+fn matches_date(words: &[&str], sent: jiff::civil::Date, at: &Zoned) -> bool {
+    let date = at.date();
+    let weekday = |name: &str| {
+        name.eq_ignore_ascii_case(super::super::turn_context::weekday_name(at.weekday()))
+            && sent
+                .checked_add(jiff::Span::new().days(7))
+                .is_ok_and(|end| date < end)
     };
-    let (date, clock) = match *first {
-        "today" | "heute" => (day, rest),
-        "tomorrow" | "morgen" => {
-            let Ok(next) = day.tomorrow() else {
-                return false;
-            };
-            (next, rest)
+    match words {
+        [] | ["today" | "heute"] => date == sent,
+        ["tomorrow" | "morgen"] => sent.tomorrow().is_ok_and(|next| date == next),
+        [name] => weekday(name) || date.to_string() == *name,
+        // The weekday already fixes the date within the next seven days.
+        // A written day and month must independently agree with it.
+        [name, number, month] => {
+            weekday(name)
+                && number.parse::<i8>().is_ok_and(|day| day == date.day())
+                && date.strftime("%B").to_string().eq_ignore_ascii_case(month)
         }
-        text => {
-            if let Ok(date) = text.parse::<jiff::civil::Date>()
-                && date.to_string() == text
-            {
-                (date, rest)
-            } else if text
-                .eq_ignore_ascii_case(super::super::turn_context::weekday_name(local.weekday()))
-            {
-                // An unqualified weekday never licenses an arbitrary later week.
-                if !day
-                    .checked_add(jiff::Span::new().days(7))
-                    .is_ok_and(|end| local.date() < end)
-                {
-                    return false;
-                }
-                (local.date(), rest)
-            } else {
-                (day, words.as_slice())
-            }
-        }
-    };
-    date == local.date() && matches_clock(clock, &local)
+        _ => false,
+    }
 }
 
 fn matches_clock(words: &[&str], at: &Zoned) -> bool {
     let hour = at.hour();
     match words {
-        [] => true,
         ["morning" | "vormittag"] => (6..12).contains(&hour),
         ["afternoon" | "nachmittag"] => (12..18).contains(&hour),
         ["evening" | "abend" | "tonight"] => (18..24).contains(&hour),
-        ["noon" | "mittag"] => hour == 12 && at.minute() == 0,
-        ["midnight" | "mitternacht"] => hour == 0 && at.minute() == 0,
+        ["noon" | "mittag"] => {
+            hour == 12 && at.minute() == 0 && at.second() == 0 && at.subsec_nanosecond() == 0
+        }
+        ["midnight" | "mitternacht"] => {
+            hour == 0 && at.minute() == 0 && at.second() == 0 && at.subsec_nanosecond() == 0
+        }
         [clock] | [clock, "uhr" | "am" | "pm"] => {
             if at.second() != 0 || at.subsec_nanosecond() != 0 {
                 return false;
@@ -270,6 +391,27 @@ fn matches_clock(words: &[&str], at: &Zoned) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_delivery_deadline_allows_preparation() {
+        assert!(delivery("I will update you by 2027-11-06T19:00:00Z.", None));
+        assert!(delivery(
+            "I’ll send it by noon tomorrow.",
+            Some("by noon tomorrow")
+        ));
+        assert!(!delivery(
+            "I'll check at noon tomorrow.",
+            Some("noon tomorrow")
+        ));
+        assert!(!delivery(
+            "I'll send it by mail at noon tomorrow.",
+            Some("noon tomorrow")
+        ));
+        assert!(!delivery(
+            "I'll check and send by noon tomorrow.",
+            Some("by noon tomorrow")
+        ));
+    }
 
     #[test]
     fn relative_dates_follow_the_authenticated_local_day_and_do_not_slide() {
@@ -344,6 +486,138 @@ mod tests {
             None,
             "2027-11-06T19:00:00Z".parse().unwrap(),
             None
+        ));
+    }
+
+    #[test]
+    fn a_clock_can_precede_its_date_in_an_unconditional_update() {
+        // Tuesday at 10:00 local. The earlier date in UTC must not choose
+        // the day for a time in the sender's zone.
+        let zone = TimeZone::get("Pacific/Auckland").unwrap();
+        let sent = "2027-04-05T22:00:00Z"
+            .parse::<Timestamp>()
+            .unwrap()
+            .as_millisecond();
+        let check = |sentence: &str, when: &str, at: &str| {
+            let body = format!("The results will be published later. {sentence}");
+            quotes_sentence(&body, sentence)
+                && supported(sent, sentence, Some(when), at.parse().unwrap(), Some(&zone))
+        };
+        let noon = "2027-04-06T00:00:00Z";
+        let next = "2027-04-07T03:30:00Z";
+        for (when, suffix, due) in [
+            (
+                "by 12:00 today",
+                " even if the results are incomplete",
+                noon,
+            ),
+            ("today at noon", ", either way", noon),
+            (
+                "at noon on Tuesday 6 April",
+                " regardless of the verdict",
+                noon,
+            ),
+            (
+                "12:00 on 2027-04-06",
+                ", even though the desk is closed",
+                noon,
+            ),
+            (
+                "by 3:30 pm tomorrow",
+                " whether the lab responds or not",
+                next,
+            ),
+            ("tomorrow at 15:30", "", next),
+            ("15:30 on Wednesday", " even if the courier is late", next),
+            ("bis 15:30 Uhr morgen", ", auch wenn das Paket fehlt", next),
+        ] {
+            let sentence = format!("I will send a status report {when}{suffix}.");
+            assert!(check(&sentence, when, due), "{sentence}");
+        }
+        for (sentence, when, at) in [
+            (
+                "I'll call by 15:30 tomorrow.",
+                "15:30",
+                "2027-04-06T03:30:00Z",
+            ),
+            ("I'll call by 15:30 tomorrow.", "tomorrow", next),
+            (
+                "I'll call by 15:30 tomorrow.",
+                "by 15:30 tomorrow",
+                "2027-05-07T03:30:00Z",
+            ),
+            ("I'll call by 3:30 pm tomorrow.", "3:30 pm", next),
+            (
+                "I'll call by noon today, if they approve.",
+                "noon today",
+                noon,
+            ),
+            (
+                "If they approve, I'll call by noon today.",
+                "noon today",
+                noon,
+            ),
+            (
+                "I'll call by noon today unless cancelled.",
+                "noon today",
+                noon,
+            ),
+            ("I'll call by noon today London time.", "noon today", noon),
+            (
+                "I'll call by noon today CET, either way.",
+                "noon today",
+                noon,
+            ),
+            (
+                "I'll call by noon today even if we meet at 16:00.",
+                "noon today",
+                noon,
+            ),
+            (
+                "I'll call by noon today or 3 pm tomorrow.",
+                "noon today",
+                noon,
+            ),
+            (
+                "I'll call by noon today even if the truck is due at 3 pm.",
+                "noon today",
+                noon,
+            ),
+            ("I won't call by noon today.", "noon today", noon),
+            ("I might call you at noon today.", "noon today", noon),
+            (
+                "I will not send a message at noon today.",
+                "noon today",
+                noon,
+            ),
+            ("I'll call tomorrow.", "tomorrow", next),
+            (
+                "I'll call at noon on Thursday 6 April.",
+                "noon on Thursday 6 April",
+                noon,
+            ),
+            (
+                "I'll call at noon on Tuesday 7 April.",
+                "noon on Tuesday 7 April",
+                noon,
+            ),
+            (
+                "I'll call at noon on Tuesday 6 April.",
+                "noon on Tuesday 6 April",
+                "2027-04-06T00:00:19Z",
+            ),
+            (
+                "I'll call by noon today.",
+                "noon today",
+                "2027-04-07T00:00:00Z",
+            ),
+            ("I'll call by noon today.", "noon", noon),
+        ] {
+            assert!(!check(sentence, when, at), "{sentence} / {when} / {at}");
+        }
+        assert!(!quotes_sentence(
+            "I'll call by noon today if you approve.",
+            "I'll call by noon today."
         ));
     }
 }

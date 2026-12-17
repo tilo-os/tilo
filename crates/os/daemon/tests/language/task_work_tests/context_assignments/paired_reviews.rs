@@ -139,7 +139,7 @@ async fn check(host: &Host, process: OwnProcess) {
         iso(first)
     );
     let survey = format!(
-        "I will report back by {} even if the survey is pending.",
+        "I will report back at {} even if the survey is pending.",
         iso(later)
     );
     let (data, review) = sent_mail(

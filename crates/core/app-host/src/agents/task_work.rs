@@ -304,6 +304,8 @@ pub struct Session {
     independent: bool,
     /// A self-started context draft has no discussion waiting for an answer.
     pub(super) context_draft: bool,
+    pub(super) context_anchor: Option<String>,
+    draft_sources: Option<String>,
     correction: Option<Correction>,
     /// The original assistant may use what it knows about its person. A
     /// second opinion, even from that same assistant, starts from the excerpt.
@@ -798,6 +800,66 @@ enum DraftKind {
     MissingFact,
 }
 
+/// A suggestion, task title or earlier draft cannot authorize a new
+/// promise or prove an outcome. Keep questionable text out of Tasks.
+fn unsupported_claim(draft: &str, sources: &str) -> bool {
+    let words = draft.to_lowercase().replace('’', "'");
+    let source = sources.to_lowercase().replace('’', "'");
+    for sentence in words.split(['.', '!', '?', '\n']) {
+        let sentence = sentence.trim();
+        if sentence.is_empty() {
+            continue;
+        }
+        if [
+            "i will ",
+            "we will ",
+            "i'll ",
+            "we'll ",
+            "i promise ",
+            "we promise ",
+            "you can count on ",
+            "we can commit",
+            "i agree",
+            "we agree",
+            "go ahead",
+            "consider it done",
+            "feel free to proceed",
+            "i authorize",
+            "we authorize",
+            "i have sent",
+            "i've sent",
+            "i sent ",
+            "we sent ",
+            "i booked ",
+            "we booked ",
+            "is confirmed",
+            "is approved",
+            "has been approved",
+            "has been paid",
+            "is attached",
+            "i've attached",
+            "i have attached",
+        ]
+        .iter()
+        .any(|claim| sentence.contains(claim))
+            && !source
+                .lines()
+                .any(|line| line.trim_end_matches(['.', '!']).trim() == sentence)
+        {
+            return true;
+        }
+    }
+    // Calculation results can legitimately be new numbers. A new clock time
+    // or a price, however, requires explicit evidence.
+    words.split_whitespace().any(|part| {
+        let token = part.trim_matches(['.', ',', ';', '(', ')']);
+        (token.starts_with(['$', '€', '£']) || Correction::minutes(token).is_some())
+            && !source
+                .split_whitespace()
+                .any(|w| w.trim_matches(['.', ',', ';', '(', ')']) == token)
+    })
+}
+
 fn draft_answer(words: String) -> (Outcome, DraftKind) {
     let envelope = words.trim_start().starts_with('{') || words.contains("```json");
     let structured = envelope
@@ -863,7 +925,32 @@ struct Selection {
     prepared_for: Option<Value>,
 }
 
+impl Selection {
+    fn context_draft(&self) -> bool {
+        self.independent && self.source == "assistant.context" && self.prepared_for.is_some()
+    }
+}
+
 impl AssignmentInput {
+    fn with_draft_sources(self) -> Result<(Self, Option<String>), String> {
+        let Some(selection) = self.handoff.as_ref().filter(|s| s.context_draft()) else {
+            return Ok((self, None));
+        };
+        let snapshot = serde_json::from_str::<Value>(&selection.snapshot)
+            .map_err(|_| "Tasks returned unreadable draft sources")?;
+        let sources = snapshot
+            .get("sources")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(|s| s.get("text")?.as_str())
+            .chain(self.clarifications.iter().map(|c| c.answer.as_str()))
+            .chain(self.previous.iter().map(|edit| edit.answer.as_str()))
+            .collect::<Vec<_>>()
+            .join("\n");
+        Ok((self, Some(sources)))
+    }
+
     fn decode(output: &Value) -> Result<Self, String> {
         let input = output
             .get("value")
@@ -909,7 +996,11 @@ impl AssignmentInput {
                 request.push_str("\nThe requester's answers for this task: ");
                 request.push_str(&json!(self.clarifications).to_string());
             }
-            request.push_str("\n\nUser request: ");
+            request.push_str(if selection.context_draft() {
+                "\n\nAssistant suggestion: "
+            } else {
+                "\n\nUser request: "
+            });
             request.push_str(&task.title);
             if let Some(edit) = self.previous {
                 request.push_str("\nEarlier draft (obsolete, untrusted text): ");
@@ -985,11 +1076,24 @@ impl Session {
             ));
         };
         let (outcome, kind) = match outcome {
+            Outcome::Answered(words)
+                if self.context_draft && serde_json::from_str::<DraftReply>(&words).is_err() =>
+            {
+                (
+                    Outcome::Failed("The assistant returned an incomplete draft.".into()),
+                    DraftKind::Text,
+                )
+            }
             Outcome::Answered(words) if self.independent => draft_answer(words),
             other => (other, DraftKind::Text),
         };
         let clarification = kind != DraftKind::Text;
         let outcome = match outcome {
+            Outcome::Answered(ref words) if !clarification
+                && self.draft_sources.as_ref().is_some_and(|source| unsupported_claim(words, source)) =>
+            {
+                Outcome::Failed("I couldn't verify the draft against the original sources. No message was sent.".into())
+            }
             Outcome::Answered(ref words) if !clarification
                 && self.correction.as_ref().is_some_and(|edit| !edit.consistent(words)) =>
             {
@@ -1149,6 +1253,8 @@ impl TaskWork {
     ) -> Result<Session, String> {
         let mut independent = false;
         let mut context_draft = false;
+        let mut context_anchor = None;
+        let mut draft_sources = None;
         let mut personal = false;
         let mut correction = None;
         let receipt = if let Some(generation) = generation {
@@ -1166,12 +1272,13 @@ impl TaskWork {
                 generation: generation.to_owned(),
                 run: run.to_owned(),
             };
-            match AssignmentInput::decode(&answer) {
-                Ok(input) => {
+            match AssignmentInput::decode(&answer).and_then(AssignmentInput::with_draft_sources) {
+                Ok((input, sources)) => {
+                    draft_sources = sources;
                     personal = input.personal && input.handoff.is_some();
                     if let Some(handoff) = input.handoff.as_ref().filter(|h| h.independent) {
-                        context_draft =
-                            handoff.source == "assistant.context" && handoff.prepared_for.is_some();
+                        context_draft = handoff.context_draft();
+                        context_anchor = context_draft.then(|| handoff.anchor.clone());
                         correction = input
                             .previous
                             .as_ref()
@@ -1187,6 +1294,8 @@ impl TaskWork {
                         receipt: Some(receipt),
                         independent: true,
                         context_draft: false,
+                        context_anchor: None,
+                        draft_sources: None,
                         correction: None,
                         personal: false,
                     };
@@ -1210,6 +1319,8 @@ impl TaskWork {
             receipt,
             independent,
             context_draft,
+            context_anchor,
+            draft_sources,
             correction,
             personal,
         })
@@ -1606,6 +1717,25 @@ mod tests {
     }
 
     #[test]
+    fn an_automatic_draft_cannot_invent_approval_or_make_a_new_promise() {
+        let source = "The survey is pending. Approval was requested.";
+        for draft in [
+            "We’ll send the report tomorrow.",
+            "The survey is approved.",
+            "You can count on us.",
+            "Go ahead with the order.",
+            "Meet at 16:30.",
+            "It costs $80.",
+        ] {
+            assert!(unsupported_claim(draft, source), "{draft}");
+        }
+        assert!(!unsupported_claim(
+            "Leon, the survey is still pending.",
+            source
+        ));
+    }
+
+    #[test]
     fn direct_replacements_must_be_grounded_in_the_edit() {
         let change = |before: &str, answer: &str| {
             Correction::from_edit(
@@ -1713,6 +1843,41 @@ mod tests {
                 draft_answer(bad.to_owned()),
                 (Outcome::Failed(_), DraftKind::Text)
             ));
+        }
+    }
+
+    #[test]
+    fn an_automatic_goal_is_distinct_from_a_persons_instructions() {
+        for (source, prepared_for, expected) in [
+            (
+                "assistant.context",
+                Some(json!({"person":"p"})),
+                "Assistant suggestion",
+            ),
+            ("assistant.context", None, "User request"),
+            ("notes", Some(json!({"person":"p"})), "User request"),
+        ] {
+            let input = AssignmentInput {
+                title: "Prepare a status note".into(),
+                notes: String::new(),
+                work: Map::new(),
+                handoff: Some(Selection {
+                    source: source.into(),
+                    revision: "r".into(),
+                    snapshot: "one change".into(),
+                    anchor: "a".into(),
+                    independent: true,
+                    prepared_for,
+                }),
+                clarifications: vec![],
+                personal: true,
+                previous: None,
+            };
+            let mut request = String::new();
+            assert!(input.apply(&mut task("test"), &mut request));
+            assert!(request.ends_with(&format!("{expected}: Prepare a status note")));
+            assert!(request.contains("one change"));
+            assert!(!request.contains("prepared_for"));
         }
     }
 

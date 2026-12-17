@@ -283,7 +283,7 @@ impl ModelProvider for TwoUpdates {
                 .iter()
                 .flat_map(|m| &m.content)
                 .any(|part| matches!(part, Content::Text { text }
-                    if text.lines().any(|line| line.strip_prefix("User request: ") == Some(subject))))
+                    if text.lines().any(|line| line.strip_prefix("Assistant suggestion: ") == Some(subject))))
         };
         let script = match (has(LATER), has(PIER)) {
             (true, false) => &self.cabins,
@@ -451,7 +451,7 @@ fn a_charged_malformed_review_does_not_repeat_or_block_the_next_promise() {
             let first = now.saturating_add(120_000);
             let later = first.saturating_add(120_000);
             let pier = format!(
-                "I will update you on the pier inspection by {}.",
+                "I will update you on the pier inspection at {}.",
                 iso(later)
             );
             let (data, review) = sent_mail(
@@ -598,7 +598,8 @@ fn a_future_promise_wakes_once_after_restart_without_another_sync() {
             host.daemon().workspaces().stop();
             host.restart().await;
             PersonServices::of(host.daemon().workspaces()).answer_models_with(model.clone());
-            let _due = pin(process, due);
+            // Return with time to read the private draft before delivery.
+            let _preparation = pin(process, due.saturating_sub(30_000));
             let status = on_return(&host, "in_review", None).await;
             assert_eq!(status["finding"], MESSAGE);
             assert_eq!(model.script.asked().len(), 3);
