@@ -12,6 +12,7 @@ first_party_apps! {
     CAMERA => "so.tilo.camera",
     CANVAS => "so.tilo.canvas",
     CAPTURES => "so.tilo.captures",
+    CARDS => "so.tilo.cards",
     CHAT => "so.tilo.chat",
     CHIP_DESIGN => "so.tilo.chip-design",
     CLOCKS => "so.tilo.clocks",

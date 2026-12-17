@@ -3,10 +3,22 @@
 # check per scenario and reruns only the scenarios a change reaches.
 
 [[scenario]]
+name = "activity/what-changed"
+app = "activity"
+file = "apps/tl/activity/0001-what-changed.scenario.tl"
+title = "what changed"
+
+[[scenario]]
 name = "api-tester/a-users-api"
 app = "api-tester"
 file = ""
 title = "a users API"
+
+[[scenario]]
+name = "assistant/an-assistant-window"
+app = "assistant"
+file = "apps/tl/assistant/0001-an-assistant-window.scenario.tl"
+title = "an assistant window"
 
 [[scenario]]
 name = "backups/nothing-set-up-yet"
@@ -85,6 +97,36 @@ name = "calendar/a-new-event"
 app = "calendar"
 file = "apps/tl/calendar/0006-a-new-event.scenario.tl"
 title = "a new event"
+
+[[scenario]]
+name = "camera/a-camera-with-recent-captures"
+app = "camera"
+file = ""
+title = "a camera with recent captures"
+
+[[scenario]]
+name = "canvas/a-library-with-artworks"
+app = "canvas"
+file = ""
+title = "a library with artworks"
+
+[[scenario]]
+name = "captures/a-capture-being-marked-up"
+app = "captures"
+file = ""
+title = "a capture being marked up"
+
+[[scenario]]
+name = "cards/travel-vocabulary"
+app = "cards"
+file = "apps/tl/cards/0001-travel-vocabulary.scenario.tl"
+title = "Travel vocabulary"
+
+[[scenario]]
+name = "cards/empty-library"
+app = "cards"
+file = "apps/tl/cards/0002-empty-library.scenario.tl"
+title = "Empty library"
 
 [[scenario]]
 name = "chat/a-team-s-channels"
@@ -183,6 +225,18 @@ file = ""
 title = "a morning of alarms"
 
 [[scenario]]
+name = "code-editor/a-python-project"
+app = "code-editor"
+file = "apps/tl/code-editor/0001-a-python-project.scenario.tl"
+title = "a python project"
+
+[[scenario]]
+name = "console/agent-console"
+app = "console"
+file = "apps/tl/console/0001-agent-console.scenario.tl"
+title = "agent console"
+
+[[scenario]]
 name = "contacts/a-shared-address-book"
 app = "contacts"
 file = "apps/tl/contacts/0001-a-shared-address-book.scenario.tl"
@@ -213,10 +267,28 @@ file = "apps/tl/contacts/0005-a-contact.scenario.tl"
 title = "a contact"
 
 [[scenario]]
+name = "containers/a-workspace-with-containers"
+app = "containers"
+file = ""
+title = "a workspace with containers"
+
+[[scenario]]
 name = "counter/a-busy-morning"
 app = "counter"
 file = ""
 title = "a busy morning"
+
+[[scenario]]
+name = "db-client/a-connected-database"
+app = "db-client"
+file = ""
+title = "a connected database"
+
+[[scenario]]
+name = "diffmerge/a-two-way-comparison"
+app = "diffmerge"
+file = ""
+title = "a two-way comparison"
 
 [[scenario]]
 name = "discussion/what-people-said-lately"
@@ -253,6 +325,12 @@ name = "disk-usage/a-folder-that-cannot-be-read"
 app = "disk-usage"
 file = "apps/tl/disk-usage/0004-a-folder-that-cannot-be-read.scenario.tl"
 title = "a folder that cannot be read"
+
+[[scenario]]
+name = "disks/a-computer-with-two-drives"
+app = "disks"
+file = ""
+title = "a computer with two drives"
 
 [[scenario]]
 name = "ebook/a-shelf-with-a-book"
@@ -301,6 +379,12 @@ name = "files/a-grid-of-files"
 app = "files"
 file = "apps/tl/files/0004-a-grid-of-files.scenario.tl"
 title = "a grid of files"
+
+[[scenario]]
+name = "firewall/an-active-firewall-with-zones"
+app = "firewall"
+file = ""
+title = "an active firewall with zones"
 
 [[scenario]]
 name = "gallery/basics"
@@ -373,6 +457,12 @@ name = "git-client/a-week-of-changes"
 app = "git-client"
 file = ""
 title = "a week of changes"
+
+[[scenario]]
+name = "hex-editor/a-binary-buffer"
+app = "hex-editor"
+file = ""
+title = "a binary buffer"
 
 [[scenario]]
 name = "lock/plain"
@@ -453,6 +543,12 @@ file = "apps/tl/lock/0013-small-and-large.scenario.tl"
 title = "a small screen beside a large one"
 
 [[scenario]]
+name = "logs/a-busy-system-journal"
+app = "logs"
+file = ""
+title = "a busy system journal"
+
+[[scenario]]
 name = "mail/a-busy-inbox"
 app = "mail"
 file = "apps/tl/mail/0001-a-busy-inbox.scenario.tl"
@@ -523,6 +619,12 @@ name = "mail/a-conversation-in-the-trash"
 app = "mail"
 file = "apps/tl/mail/0012-a-conversation-in-the-trash.scenario.tl"
 title = "a conversation in the trash"
+
+[[scenario]]
+name = "maps/a-map-with-saved-places"
+app = "maps"
+file = ""
+title = "a map with saved places"
 
 [[scenario]]
 name = "migrate/a-migration-halfway"
@@ -657,6 +759,12 @@ file = "apps/tl/poker/0002-a-hand-under-way.scenario.tl"
 title = "a hand under way"
 
 [[scenario]]
+name = "print-centre/printers-and-jobs-ready"
+app = "print-centre"
+file = ""
+title = "printers and jobs ready"
+
+[[scenario]]
 name = "publisher/no-key-yet"
 app = "publisher"
 file = "apps/tl/publisher/0001-no-key-yet.scenario.tl"
@@ -769,6 +877,12 @@ name = "settings/recording-at-a-desk"
 app = "settings"
 file = "apps/tl/settings/0010-recording-at-a-desk.scenario.tl"
 title = "recording at a desk"
+
+[[scenario]]
+name = "sheets/a-budget-sheet"
+app = "sheets"
+file = "apps/tl/sheets/0001-a-budget-sheet.scenario.tl"
+title = "a budget sheet"
 
 [[scenario]]
 name = "shell/the-default-shell"
@@ -1587,6 +1701,12 @@ file = "apps/tl/shortcuts/0003-a-saved-shortcut-waiting-for-a-device.scenario.tl
 title = "a saved shortcut waiting for a device"
 
 [[scenario]]
+name = "slides/a-product-deck"
+app = "slides"
+file = "apps/tl/slides/0001-a-product-deck.scenario.tl"
+title = "a product deck"
+
+[[scenario]]
 name = "snippets/a-small-library"
 app = "snippets"
 file = ""
@@ -1791,6 +1911,24 @@ file = "apps/tl/tube/0007-a-watch-history.scenario.tl"
 title = "a watch history"
 
 [[scenario]]
+name = "typst-editor/a-typeset-report"
+app = "typst-editor"
+file = ""
+title = "a typeset report"
+
+[[scenario]]
+name = "video/a-library-with-videos"
+app = "video"
+file = ""
+title = "a library with videos"
+
+[[scenario]]
+name = "video-editor/a-project-on-the-timeline"
+app = "video-editor"
+file = "apps/tl/video-editor/0001-a-project-on-the-timeline.scenario.tl"
+title = "a project on the timeline"
+
+[[scenario]]
 name = "views/a-release-answer"
 app = "views"
 file = ""
@@ -1801,6 +1939,12 @@ name = "weather/a-week-in-three-places"
 app = "weather"
 file = ""
 title = "a week in three places"
+
+[[scenario]]
+name = "windows/windows-apps"
+app = "windows"
+file = "apps/tl/windows/0001-windows-apps.scenario.tl"
+title = "windows apps"
 
 [[scenario]]
 name = "word-processor/a-letter"
@@ -1831,3 +1975,9 @@ name = "word-processor/reactions"
 app = "word-processor"
 file = "apps/tl/word-processor/0005-reactions.scenario.tl"
 title = "reactions"
+
+[[scenario]]
+name = "word-processor/projected-document"
+app = "word-processor"
+file = "apps/tl/word-processor/0006-projected-document.scenario.tl"
+title = "a projected document"
