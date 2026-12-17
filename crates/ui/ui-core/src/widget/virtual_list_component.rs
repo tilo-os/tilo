@@ -253,6 +253,10 @@ pub struct VirtualListProps {
     /// ([`MEASURE_REM`]), centred in the width the list is given. Without it they fill that
     /// width, as a conversation's messages do.
     pub at_measure: bool,
+    /// A one-to-one dialogue transcript (such as an assistant or direct conversation): the
+    /// viewer's own messages align to the trailing edge as compact prompt pills without a
+    /// repeated self-header, while the other party's messages flow cleanly on the leading edge.
+    pub dialogue: bool,
     /// The title over the list's tail group: the rows whose item says it is one of those done
     /// with ([`ListItemProps::tail`]) stand after every group, under it, closed until the
     /// person opens them. `None` leaves those rows among the others.
@@ -972,6 +976,7 @@ struct Face {
     follow_end: bool,
     page_column: bool,
     at_measure: bool,
+    dialogue: bool,
     /// The rows stand in a tree: each under the row of the item it names.
     tree: bool,
     /// The rows the host renders as they are shown, by identity: they then change through
@@ -995,6 +1000,7 @@ impl Face {
             follow_end: props.follow_end,
             page_column: props.page_column,
             at_measure: props.at_measure,
+            dialogue: props.dialogue,
             tree: props.tree,
             rendered: rendered(&props.rows),
             removed: props.removed.keys(),
@@ -1862,6 +1868,7 @@ impl Described for DescribedList {
             narrow,
             page_column,
             at_measure,
+            dialogue: _,
             tail_title,
             tree,
             ungrouped_title,

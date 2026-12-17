@@ -44,7 +44,6 @@ action ask(a: Assistant, body: RichText, reply_to: Option<chat.Message> = .none)
 action new_chat(a: Assistant, title: Text = std.say("New chat")) -> chat.Thread (
     icon: .plus,
     label: "New chat",
-    key: "Ctrl+N",
 ) {
     require main_assistant(workspace.agents) != .none "Your assistant isn't set up yet"
     require main_assistant_member() != .none "Your assistant is unavailable"
@@ -90,6 +89,41 @@ action archive_chat(a: Assistant, thread: chat.Thread, archived: Bool = true) (
     chat.archive_thread(thread, archived: archived)
 }
 
+/// Permanently deletes an assistant chat thread.
+destructive action delete_chat(a: Assistant, thread: chat.Thread) (
+    icon: .trash_2,
+    label: "Delete chat",
+) {
+    require main_assistant(workspace.agents) != .none "Your assistant isn't set up yet"
+    require main_assistant_member() != .none "Your assistant is unavailable"
+    require is_own_assistant_thread(invoker.principal(), thread) "That chat doesn't belong to your assistant conversation"
+    let who = main_assistant_member() ?? invoker.principal()
+    let d = chat.message_person(chat.conversations, who)
+    chat.delete_thread(d, thread)
+}
+
+/// Forks the current assistant chat (or branches from a specific message) into a new thread.
+action fork_chat(
+    a: Assistant,
+    thread: Option<chat.Thread> = .none,
+    up_to: Option<chat.Message> = .none,
+    name: Text = "",
+) -> chat.Thread (icon: .git_branch, label: "Fork chat") {
+    require main_assistant(workspace.agents) != .none "Your assistant isn't set up yet"
+    require main_assistant_member() != .none "Your assistant is unavailable"
+    require match thread {
+        .some(t) => is_own_assistant_thread(invoker.principal(), t),
+        .none => true,
+    } "That chat doesn't belong to your assistant conversation"
+    let who = main_assistant_member() ?? invoker.principal()
+    let d = chat.message_person(chat.conversations, who)
+    if let t = thread {
+        chat.fork_thread(d, t, up_to: up_to, name: name)
+    } else {
+        chat.fork_thread(d, d, up_to: up_to, name: name)
+    }
+}
+
 /// Writes `body` to a sub-agent identified by `agent_id`, in that sub-agent's own direct
 /// conversation.
 action ask_sub_agent(a: Assistant, agent_id: Text, body: RichText) (
@@ -113,7 +147,8 @@ action start_sub_agent(a: Assistant, job: Text) (
     key: "Ctrl+Shift+N",
 ) {
     require job.trim() != "" "Say what the job is first"
-    require chat.assistant(workspace.agents) != .none "Your assistant isn't set up yet"
+    require main_assistant(workspace.agents) != .none "Your assistant isn't set up yet"
+    require chat.assistant(workspace.agents) != .none "Resume your assistant before starting a sub-agent"
     if let ag = chat.assistant(workspace.agents) {
         let _ = chat.ask_for_sub_agent(chat.conversations, agent: ag, job: job)
     }
@@ -196,6 +231,74 @@ fn main_assistant_member() -> Option<Actor> {
     if let ag = main_assistant(workspace.agents) { chat.agent_member(ag) } else { .none }
 }
 
+/// Recursive helper for [`descends_from`], bounded to `remaining` hops so cyclic graphs never loop.
+fn descends_from_depth(
+    agents: List<workspace.Agent>,
+    root_id: Text,
+    candidate: workspace.Agent,
+    remaining: Int,
+) -> Bool {
+    if remaining <= 0 {
+        return false
+    }
+    let parent_id = match candidate.sub {
+        .none => "",
+        .some(s) => s.started_by,
+    }
+    if parent_id == "" {
+        return false
+    }
+    if parent_id == root_id {
+        return true
+    }
+    if let parent = agents.find(x -> x.id == parent_id) {
+        descends_from_depth(agents, root_id, parent, remaining - 1)
+    } else { false }
+}
+
+/// Whether `candidate` descends from `root_id` through `sub.started_by` (up to 8 levels deep).
+fn descends_from(agents: List<workspace.Agent>, root_id: Text, candidate: workspace.Agent) -> Bool {
+    descends_from_depth(agents, root_id, candidate, 8)
+}
+
+/// Depth of `candidate` under `root_id` (1 for direct sub-agents, 2 for sub-agents of sub-agents,
+/// etc.), bounded to 8 hops so parents always precede children in [`all_subs_of`].
+fn sub_depth_from(
+    agents: List<workspace.Agent>,
+    root_id: Text,
+    candidate: workspace.Agent,
+    remaining: Int,
+) -> Int {
+    if remaining <= 0 {
+        return 8
+    }
+    let parent_id = match candidate.sub {
+        .none => "",
+        .some(s) => s.started_by,
+    }
+    if parent_id == "" or parent_id == root_id {
+        return 1
+    }
+    if let parent = agents.find(x -> x.id == parent_id) {
+        1 + sub_depth_from(agents, root_id, parent, remaining - 1)
+    } else {
+        match candidate.sub {
+            .some(s) => if s.depth > 0 { s.depth } else { 1 },
+            .none => 1,
+        }
+    }
+}
+
+/// Every sub-agent started by `root` or by any of its sub-agents, ordered by hierarchy depth and
+/// creation time so `NavItem(parent: ...)` builds the full multi-level tree cleanly.
+fn all_subs_of(roster: workspace.WorkspaceAgent, root: workspace.Agent) -> List<workspace.Agent> {
+    roster.agents
+        .filter(a -> descends_from(roster.agents, root.id, a))
+        .sort_by(
+            a -> sub_depth_from(roster.agents, root.id, a, 8) * 1000000000000 + a.created_at,
+        )
+}
+
 /// The direct conversation of the person looking with the assistant `who`, none before the first
 /// message.
 fn conversation_with(me: Actor, who: Actor) -> Option<chat.Direct> {
@@ -263,7 +366,7 @@ view window(a: Assistant) {
 
 /// A task starts its own agent turn. Reuse Tasks' entry and live list so that an
 /// assignment made elsewhere and one made here have the same controls and history.
-view assigned_work(ag: workspace.Agent, who: Actor) {
+view assigned_work(a: Assistant, ag: workspace.Agent, who: Actor) {
     on show(t: tasks.Task): open(t, view: tasks.task_page)
     std.readable(of: tasks.tasks, message: "Assigned tasks could not be read") {
         let assigned = tasks.tasks.items.filter(
@@ -273,7 +376,18 @@ view assigned_work(ag: workspace.Agent, who: Actor) {
             foot: {
                 stack {
                     if ag.state == .paused {
-                        ui.Text("{ag.name} is paused", role: .caption)
+                        row(gap: .related, align: .center, padding: .tight) {
+                            ui.Badge("Paused", tone: .warning)
+                            ui.Text(
+                                "{ag.name} is paused",
+                                role: .caption,
+                                secondary: true,
+                                fill: 1.0,
+                            )
+                            ui.Button("Resume", icon: .play, size: .small, role: .primary) {
+                                on press: toggle_pause_assistant(a)
+                            }
+                        }
                     } else {
                         std.add_entry(
                             "Give {ag.name} a task",
@@ -301,7 +415,11 @@ view assigned_work(ag: workspace.Agent, who: Actor) {
                     )
                 }
             } else if assigned.is_empty() {
-                ui.EmptyState("No open tasks", icon: .list_checks)
+                ui.EmptyState(
+                    "No open tasks",
+                    icon: .list_checks,
+                    message: "Assign a task below and {ag.name} will pick it up and track progress here.",
+                )
             } else {
                 ui.VirtualList {
                     for t in assigned {
@@ -318,7 +436,7 @@ view assigned_work(ag: workspace.Agent, who: Actor) {
 /// The ready Assistant workspace: sidebar for the main conversation, sub-agents, skills and
 /// supervision, with the active pane beside it.
 view workspace_view(a: Assistant, ag: workspace.Agent, who: Actor) {
-    state place: Text = "/work"
+    state place: Text = "/chat"
     state selected_skill: Option<chat.Skill> = .none
     state main_draft: RichText = RichText("")
     state thread_draft: RichText = RichText("")
@@ -326,6 +444,8 @@ view workspace_view(a: Assistant, ag: workspace.Agent, who: Actor) {
     state renaming_thread: Option<chat.Thread> = .none
     state rename_draft: Text = ""
     state show_archived: Bool = false
+    state inspector_open: Bool = true
+    state quick_task: Text = ""
     on show work "Assigned work": set(place, "/work")
     on show main_chat "Main chat": set(place, "/chat")
     on show sub_agents "Sub-agents": set(place, "/sub-agents")
@@ -334,17 +454,30 @@ view workspace_view(a: Assistant, ag: workspace.Agent, who: Actor) {
     on show supervision "Supervision": set(place, "/supervision")
     on show models_and_keys "Models & keys": set(place, "/models")
     on show(s: chat.Skill): set(selected_skill, s).then(set(place, "/skills"))
-    let subs = chat.subs_of(workspace.agents, ag)
+    on show(t: chat.Thread): set(thread_draft, RichText(""))
+        .then(set(draft_thread, "/thread/{t.id()}"))
+        .then(set(place, "/thread/{t.id()}"))
+    let subs = all_subs_of(workspace.agents, ag)
     let active_subs = subs.filter(s -> is_sub_active(s)).count()
     let skill_count = chat.conversations.skills.count()
+    let open_tasks = tasks.tasks.items
+        .filter(t -> t.assignee == .some(who) and not tasks.closed(t.status))
+        .count()
     let direct = conversation_with(invoker.principal(), who)
     let all_threads: List<chat.Thread> = if let d = direct { d.threads } else { [] }
-    let threads: List<chat.Thread> = all_threads.filter(t -> not t.archived)
-    let archived_threads: List<chat.Thread> = all_threads.filter(t -> t.archived)
+    let threads: List<chat.Thread> = all_threads
+        .filter(t -> not t.archived)
+        .sort_by(t -> thread_recency_key(t), desc)
+    let archived_threads: List<chat.Thread> = all_threads
+        .filter(t -> t.archived)
+        .sort_by(t -> thread_recency_key(t), desc)
     let thread = threads.find(t -> place == "/thread/{t.id()}")
-    let in_chat = place == "/chat" or thread != .none
+    let archived_thread = archived_threads.find(t -> place == "/archived/{t.id()}")
+    let active_sub = if place.starts_with("/sub/") {
+        subs.find(s -> "/sub/{s.id}" == place)
+    } else { .none }
+    let in_chat = place == "/chat" or thread != .none or archived_thread != .none
     ui.NavShell(
-        content_kind: .document,
         title: if place == "/work" {
             std.say("Assigned work")
         } else if place == "/sub-agents" {
@@ -357,7 +490,14 @@ view workspace_view(a: Assistant, ag: workspace.Agent, who: Actor) {
             std.say("Supervision")
         } else if place == "/models" {
             std.say("Models & keys")
-        } else if let t = thread { t.name } else { std.say("Assistant") },
+        } else if let sub_ag = active_sub {
+            match sub_ag.sub {
+                .some(sub) => sub.job,
+                .none => sub_ag.name,
+            }
+        } else if let t = thread {
+            t.name
+        } else if let t = archived_thread { t.name } else { std.say("Ask a question") },
         sidebar_title: std.say("Assistant"),
     ) {
         actions: {
@@ -374,55 +514,143 @@ view workspace_view(a: Assistant, ag: workspace.Agent, who: Actor) {
                 }
                 if let t = thread {
                     ui.MenuButton("Chat actions", icon: .more_horizontal, icon_only: true) {
-                        ui.MenuItem("Rename chat", icon: .pencil) {
+                        ui.MenuItem(std.say("Rename chat"), icon: .pencil) {
                             on choose: set(rename_draft, t.name)
                                 .then(
                                     set(renaming_thread, .some(t)),
                                 )
                         }
+                        if let d = direct {
+                            ui.MenuItem(std.say("Fork chat"), icon: .git_branch) {
+                                on choose: {
+                                    let created = fork_chat(a, thread: .some(t))
+                                    let path = "/thread/{created.id()}"
+                                    set(thread_draft, RichText(""))
+                                        .then(
+                                            set(draft_thread, path),
+                                        )
+                                        .then(
+                                            set(renaming_thread, .none),
+                                        )
+                                        .then(
+                                            set(place, path),
+                                        )
+                                }
+                            }
+                        }
                         if not t.messages.is_empty() {
-                            ui.MenuItem("Export markdown", icon: .download) {
+                            ui.MenuItem(std.say("Export markdown"), icon: .download) {
                                 on choose: chat.export_markdown(t)
                             }
                         }
-                        ui.MenuItem("Archive chat", icon: .archive) {
-                            on choose: archive_chat(a, t)
-                                .then(set(renaming_thread, .none))
+                        ui.MenuSeparator()
+                        ui.MenuItem(std.say("Archive chat"), icon: .archive) {
+                            on choose: chat
+                                .archive_thread(t, archived: true)
                                 .then(set(place, "/chat"))
+                        }
+                        if let d = direct {
+                            ui.MenuItem(std.say("Delete chat"), icon: .trash_2, destructive: true) {
+                                on choose: chat
+                                    .delete_thread(d, t)
+                                    .then(
+                                        set(renaming_thread, .none),
+                                    )
+                                    .then(set(place, "/chat"))
+                            }
+                        }
+                    }
+                } else if let t = archived_thread {
+                    ui.MenuButton("Chat actions", icon: .more_horizontal, icon_only: true) {
+                        ui.MenuItem(std.say("Restore chat"), icon: .rotate_ccw) {
+                            on choose: chat
+                                .archive_thread(t, archived: false)
+                                .then(set(show_archived, false))
+                                .then(
+                                    set(place, "/thread/{t.id()}"),
+                                )
+                        }
+                        if let d = direct {
+                            ui.MenuItem(std.say("Fork chat"), icon: .git_branch) {
+                                on choose: {
+                                    let created = fork_chat(a, thread: .some(t))
+                                    let path = "/thread/{created.id()}"
+                                    set(thread_draft, RichText(""))
+                                        .then(
+                                            set(draft_thread, path),
+                                        )
+                                        .then(
+                                            set(renaming_thread, .none),
+                                        )
+                                        .then(
+                                            set(place, path),
+                                        )
+                                }
+                            }
+                            ui.MenuSeparator()
+                            ui.MenuItem(std.say("Delete chat"), icon: .trash_2, destructive: true) {
+                                on choose: chat.delete_thread(d, t).then(set(place, "/chat"))
+                            }
                         }
                     }
                 } else if let d = direct {
-                    if not d.messages.is_empty() {
-                        ui.Button(
-                            "Export markdown",
-                            icon: .download,
-                            icon_only: true,
-                            role: .plain,
-                        ) {
-                            on press: chat.export_markdown(d)
+                    ui.MenuButton("Chat actions", icon: .more_horizontal, icon_only: true) {
+                        ui.MenuItem(std.say("New chat"), icon: .plus) {
+                            on choose: {
+                                let t = new_chat(a)
+                                let path = "/thread/{t.id()}"
+                                set(thread_draft, RichText(""))
+                                    .then(
+                                        set(draft_thread, path),
+                                    )
+                                    .then(
+                                        set(renaming_thread, .none),
+                                    )
+                                    .then(set(place, path))
+                            }
+                        }
+                        if not d.messages.is_empty() {
+                            ui.MenuItem(std.say("Fork chat"), icon: .git_branch) {
+                                on choose: {
+                                    let created = fork_chat(a)
+                                    let path = "/thread/{created.id()}"
+                                    set(thread_draft, RichText(""))
+                                        .then(
+                                            set(draft_thread, path),
+                                        )
+                                        .then(
+                                            set(renaming_thread, .none),
+                                        )
+                                        .then(
+                                            set(place, path),
+                                        )
+                                }
+                            }
+                            ui.MenuItem(std.say("Export markdown"), icon: .download) {
+                                on choose: chat.export_markdown(d)
+                            }
                         }
                     }
                 }
-                ui.Button(
-                    "Open the model settings",
-                    icon: .settings,
-                    icon_only: true,
-                    role: .plain,
-                ) {
-                    on press: open_model_settings(a)
-                }
             }
-            ui.SearchButton()
+            ui.Button(
+                if inspector_open {
+                    std.say("Hide workspace panel")
+                } else { std.say("Show workspace panel") },
+                icon: .panel_right,
+                icon_only: true,
+                role: .plain,
+            ) {
+                on press: set(inspector_open, not inspector_open)
+            }
         }
         sidebar: {
             ui.NavList(
-                selected: if place.starts_with("/thread/") and thread == .none {
+                selected: if place.starts_with("/thread/") and thread == .none
+                    or place.starts_with("/archived/") and archived_thread == .none {
                     "/chat"
                 } else { place },
             ) {
-                ui.NavItem("/work", std.say("Assigned work"), icon: .list_checks) {
-                    on select: set(place, "/work")
-                }
                 ui.NavSection(std.say("Chats"), collapsible: true) {
                     ui.NavItem(
                         "/chat",
@@ -431,6 +659,85 @@ view workspace_view(a: Assistant, ag: workspace.Agent, who: Actor) {
                         secondary: if ag.state == .paused { std.say("Paused") } else { "" },
                     ) {
                         on select: set(renaming_thread, .none).then(set(place, "/chat"))
+                        menu: {
+                            ui.MenuItem(std.say("New chat"), icon: .plus) {
+                                on choose: {
+                                    let t = new_chat(a)
+                                    let path = "/thread/{t.id()}"
+                                    set(thread_draft, RichText(""))
+                                        .then(
+                                            set(draft_thread, path),
+                                        )
+                                        .then(
+                                            set(renaming_thread, .none),
+                                        )
+                                        .then(
+                                            set(place, path),
+                                        )
+                                }
+                            }
+                            if let d = direct {
+                                if not d.messages.is_empty() {
+                                    ui.MenuItem(std.say("Fork chat"), icon: .git_branch) {
+                                        on choose: {
+                                            let created = fork_chat(a)
+                                            let path = "/thread/{created.id()}"
+                                            set(thread_draft, RichText(""))
+                                                .then(
+                                                    set(draft_thread, path),
+                                                )
+                                                .then(
+                                                    set(renaming_thread, .none),
+                                                )
+                                                .then(
+                                                    set(place, path),
+                                                )
+                                        }
+                                    }
+                                    ui.MenuItem(std.say("Export markdown"), icon: .download) {
+                                        on choose: chat.export_markdown(d)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    for s in subs {
+                        if let sub = s.sub {
+                            let key = "/sub/{s.id}"
+                            let parent_key = if sub.started_by == ag.id {
+                                "/chat"
+                            } else { "/sub/{sub.started_by}" }
+                            ui.NavItem(
+                                key,
+                                sub.job,
+                                icon: if sub.stands == .needs_person {
+                                    .hand
+                                } else if sub.stands == .failed {
+                                    .triangle_alert
+                                } else if sub.stands == .done { .circle_check } else { .bot },
+                                secondary: chat.standing(sub),
+                                parent: parent_key,
+                            ) {
+                                on select: set(renaming_thread, .none).then(set(place, key))
+                                menu: {
+                                    if sub.stands == .working or sub.stands == .needs_person {
+                                        ui.MenuItem(
+                                            std.say("Stop sub-agent"),
+                                            icon: .square,
+                                            destructive: true,
+                                        ) {
+                                            on choose: workspace.stop_sub_agent(
+                                                workspace.agents,
+                                                agent: s.id,
+                                            )
+                                        }
+                                    }
+                                    ui.MenuItem(std.say("All sub-agents"), icon: .users) {
+                                        on choose: set(place, "/sub-agents")
+                                    }
+                                }
+                            }
+                        }
                     }
                     for t in threads {
                         let path = "/thread/{t.id()}"
@@ -455,7 +762,7 @@ view workspace_view(a: Assistant, ag: workspace.Agent, who: Actor) {
                                     .then(set(place, path))
                             }
                             menu: {
-                                ui.MenuItem("Rename chat", icon: .pencil) {
+                                ui.MenuItem(std.say("Rename chat"), icon: .pencil) {
                                     on choose: set(rename_draft, t.name)
                                         .then(
                                             set(renaming_thread, .some(t)),
@@ -464,14 +771,64 @@ view workspace_view(a: Assistant, ag: workspace.Agent, who: Actor) {
                                             set(place, path),
                                         )
                                 }
-                                ui.MenuItem("Archive chat", icon: .archive) {
-                                    on choose: archive_chat(a, t)
+                                if let d = direct {
+                                    ui.MenuItem(std.say("Fork chat"), icon: .git_branch) {
+                                        on choose: {
+                                            let created = fork_chat(a, thread: .some(t))
+                                            let path = "/thread/{created.id()}"
+                                            set(thread_draft, RichText(""))
+                                                .then(
+                                                    set(draft_thread, path),
+                                                )
+                                                .then(
+                                                    set(renaming_thread, .none),
+                                                )
+                                                .then(
+                                                    set(place, path),
+                                                )
+                                        }
+                                    }
+                                }
+                                if not t.messages.is_empty() {
+                                    ui.MenuItem(std.say("Export markdown"), icon: .download) {
+                                        on choose: chat.export_markdown(t)
+                                    }
+                                }
+                                ui.MenuSeparator()
+                                ui.MenuItem(std.say("Archive chat"), icon: .archive) {
+                                    on choose: chat
+                                        .archive_thread(
+                                            t,
+                                            archived: true,
+                                        )
                                         .then(
                                             set(renaming_thread, .none),
                                         )
                                         .then(
                                             set(place, if place == path { "/chat" } else { place }),
                                         )
+                                }
+                                if let d = direct {
+                                    ui.MenuItem(
+                                        std.say("Delete chat"),
+                                        icon: .trash_2,
+                                        destructive: true,
+                                    ) {
+                                        on choose: chat
+                                            .delete_thread(
+                                                d,
+                                                t,
+                                            )
+                                            .then(
+                                                set(renaming_thread, .none),
+                                            )
+                                            .then(
+                                                set(
+                                                    place,
+                                                    if place == path { "/chat" } else { place },
+                                                ),
+                                            )
+                                    }
                                 }
                             }
                         }
@@ -503,16 +860,14 @@ view workspace_view(a: Assistant, ag: workspace.Agent, who: Actor) {
                         for t in archived_threads {
                             let path = "/archived/{t.id()}"
                             ui.NavItem(path, t.name, icon: .archive, item: t) {
-                                on select: archive_chat(a, t, archived: false)
-                                    .then(
-                                        set(show_archived, false),
-                                    )
-                                    .then(
-                                        set(place, "/thread/{t.id()}"),
-                                    )
+                                on select: set(renaming_thread, .none).then(set(place, path))
                                 menu: {
-                                    ui.MenuItem("Restore chat", icon: .rotate_ccw) {
-                                        on choose: archive_chat(a, t, archived: false)
+                                    ui.MenuItem(std.say("Restore chat"), icon: .rotate_ccw) {
+                                        on choose: chat
+                                            .archive_thread(
+                                                t,
+                                                archived: false,
+                                            )
                                             .then(
                                                 set(show_archived, false),
                                             )
@@ -520,53 +875,73 @@ view workspace_view(a: Assistant, ag: workspace.Agent, who: Actor) {
                                                 set(place, "/thread/{t.id()}"),
                                             )
                                     }
+                                    if let d = direct {
+                                        ui.MenuItem(std.say("Fork chat"), icon: .git_branch) {
+                                            on choose: {
+                                                let created = fork_chat(a, thread: .some(t))
+                                                let path = "/thread/{created.id()}"
+                                                set(thread_draft, RichText(""))
+                                                    .then(
+                                                        set(draft_thread, path),
+                                                    )
+                                                    .then(
+                                                        set(renaming_thread, .none),
+                                                    )
+                                                    .then(
+                                                        set(place, path),
+                                                    )
+                                            }
+                                        }
+                                        ui.MenuSeparator()
+                                        ui.MenuItem(
+                                            std.say("Delete chat"),
+                                            icon: .trash_2,
+                                            destructive: true,
+                                        ) {
+                                            on choose: chat
+                                                .delete_thread(
+                                                    d,
+                                                    t,
+                                                )
+                                                .then(
+                                                    set(renaming_thread, .none),
+                                                )
+                                                .then(
+                                                    set(
+                                                        place,
+                                                        if place == path {
+                                                            "/chat"
+                                                        } else { place },
+                                                    ),
+                                                )
+                                        }
+                                    }
                                 }
                             }
                         }
                     }
                 }
-                ui.NavSection(std.say("Sub-agents"), collapsible: true) {
-                    ui.NavItem(
-                        "/sub-agents",
-                        std.say("All sub-agents"),
-                        icon: .users,
-                        secondary: if active_subs > 0 {
-                            std.say("{active_subs} active")
-                        } else if not subs.is_empty() { "{subs.count()}" } else { "" },
-                    ) {
-                        on select: set(place, "/sub-agents")
-                    }
-                    for s in subs {
-                        if let sub = s.sub {
-                            let key = "/sub/{s.id}"
-                            ui.NavItem(
-                                key,
-                                sub.job,
-                                icon: if sub.stands == .needs_person {
-                                    .hand
-                                } else if sub.stands == .failed {
-                                    .triangle_alert
-                                } else if sub.stands == .done { .circle_check } else { .users },
-                                secondary: chat.standing(sub),
-                            ) {
-                                on select: set(place, key)
-                            }
-                        }
-                    }
-                    ui.NavItem("/start-sub-agent", std.say("Start a sub-agent"), icon: .plus) {
-                        on select: set(place, "/start-sub-agent")
-                    }
+                ui.NavItem(
+                    "/work",
+                    std.say("Assigned work"),
+                    icon: .list_checks,
+                    count: open_tasks,
+                ) {
+                    on select: set(place, "/work")
                 }
                 ui.NavSection(std.say("Manage"), collapsible: true) {
+                    ui.NavItem(
+                        "/sub-agents",
+                        std.say("Sub-agents"),
+                        icon: .users,
+                        count: active_subs,
+                    ) {
+                        on select: set(renaming_thread, .none).then(set(place, "/sub-agents"))
+                    }
                     ui.NavItem("/models", std.say("Models & keys"), icon: .key) {
                         on select: set(place, "/models")
                     }
-                    ui.NavItem(
-                        "/skills",
-                        std.say("Skills"),
-                        icon: .book_open,
-                        secondary: if skill_count > 0 { "{skill_count}" } else { "" },
-                    ) {
+                    ui.NavItem("/skills", std.say("Skills"), icon: .book_open, count: skill_count) {
                         on select: set(place, "/skills").then(set(selected_skill, .none))
                     }
                     ui.NavItem(
@@ -582,7 +957,7 @@ view workspace_view(a: Assistant, ag: workspace.Agent, who: Actor) {
         }
         content: {
             if place == "/work" {
-                assigned_work(ag, who)
+                assigned_work(a, ag, who)
             } else if place == "/sub-agents" {
                 sub_agents_panel(a, ag, subs, place)
             } else if place == "/start-sub-agent" {
@@ -596,7 +971,7 @@ view workspace_view(a: Assistant, ag: workspace.Agent, who: Actor) {
             } else if place.starts_with("/sub/") {
                 let sub_id = place.replace("/sub/", "")
                 match subs.find(s -> s.id == sub_id) {
-                    .some(sub_ag) => sub_agent_pane(a, sub_ag, place),
+                    .some(sub_ag) => sub_agent_pane(a, ag, sub_ag, subs, place),
                     .none => conversation(
                         a,
                         ag,
@@ -608,6 +983,7 @@ view workspace_view(a: Assistant, ag: workspace.Agent, who: Actor) {
                         main_draft,
                         renaming_thread,
                         rename_draft,
+                        false,
                     ),
                 }
             } else if let t = thread {
@@ -622,6 +998,21 @@ view workspace_view(a: Assistant, ag: workspace.Agent, who: Actor) {
                     thread_draft,
                     renaming_thread,
                     rename_draft,
+                    false,
+                )
+            } else if let t = archived_thread {
+                conversation(
+                    a,
+                    ag,
+                    who,
+                    direct,
+                    .some(t),
+                    subs,
+                    place,
+                    thread_draft,
+                    renaming_thread,
+                    rename_draft,
+                    true,
                 )
             } else {
                 conversation(
@@ -635,7 +1026,284 @@ view workspace_view(a: Assistant, ag: workspace.Agent, who: Actor) {
                     main_draft,
                     renaming_thread,
                     rename_draft,
+                    false,
                 )
+            }
+        }
+        inspector: {
+            if inspector_open {
+                workspace_inspector(a, ag, who, subs, active_sub, place, quick_task)
+            }
+        }
+    }
+}
+
+/// Contextual right-hand cockpit inspired by the Roster workspace inspector: shows sub-agent
+/// details when focused on a sub-agent, otherwise live Sub-Agents, Tasks & Reviews, quick task
+/// capture, and recent workspace briefs.
+view workspace_inspector(
+    a: Assistant,
+    ag: workspace.Agent,
+    who: Actor,
+    subs: List<workspace.Agent>,
+    active_sub: Option<workspace.Agent>,
+    place: State<Text>,
+    quick_task: State<Text>,
+) {
+    state inspector_tab: Text = "active"
+    let assigned_open = tasks.tasks.items.filter(
+        t -> t.assignee == .some(who) and not tasks.closed(t.status) and t.title.trim() != "",
+    )
+    let other_open = tasks.tasks.items.filter(
+        t -> t.assignee != .some(who) and not tasks.closed(t.status) and t.title.trim() != "",
+    )
+    let live_subs = subs.filter(s -> is_sub_active(s)).count()
+    ui.Scroll(fill_height: true) {
+        stack(gap: .group, padding: .group) {
+            ui.ToggleGroup(
+                selected: if inspector_tab == "up_next" {
+                    1
+                } else if inspector_tab == "sub_agents" { 2 } else { 0 },
+                fill: true,
+            ) {
+                ui.Segment(std.say("Active")) {
+                    on press: set(inspector_tab, "active")
+                }
+                ui.Segment(std.say("Up next")) {
+                    on press: set(inspector_tab, "up_next")
+                }
+                ui.Segment(std.say("Agents")) {
+                    on press: set(inspector_tab, "sub_agents")
+                }
+            }
+            if let sub_ag = active_sub {
+                if let sub = sub_ag.sub {
+                    row(gap: .tight, align: .center) {
+                        ui.Text(std.say("Sub-agent"), role: .label)
+                        spacer()
+                        sub_badge(sub)
+                    }
+                    ui.Text(sub.job, role: .title)
+                    let model_label = if let m = sub_ag.model {
+                        friendly_model_name("", m)
+                    } else { active_model_display(ag) }
+                    if model_label != "" {
+                        row(gap: .tight, align: .center) {
+                            ui.Icon(.sparkles, size: .small)
+                            ui.Text(model_label, role: .caption, secondary: true)
+                        }
+                    }
+                    row(gap: .tight, align: .center, wrap: true) {
+                        if sub.stands == .working or sub.stands == .needs_person {
+                            ui.Button(
+                                std.say("Stop"),
+                                icon: .square,
+                                role: .destructive,
+                                size: .small,
+                            ) {
+                                on press: workspace.stop_sub_agent(
+                                    workspace.agents,
+                                    agent: sub_ag.id,
+                                )
+                            }
+                        }
+                        ui.Button(
+                            std.say("All sub-agents"),
+                            icon: .users,
+                            role: .plain,
+                            size: .small,
+                        ) {
+                            on press: set(place, "/sub-agents")
+                        }
+                    }
+                    produced_items(sub.produced)
+                    ui.Rule()
+                }
+            }
+            if inspector_tab == "sub_agents" {
+                stack(gap: .tight) {
+                    row(gap: .tight, align: .center) {
+                        ui.Text(std.say("Sub-agents"), role: .label)
+                        if live_subs > 0 {
+                            ui.Badge("{live_subs}", tone: .info)
+                        }
+                        spacer()
+                        ui.Button(std.say("Delegate"), icon: .plus, role: .plain, size: .small) {
+                            on press: set(place, "/start-sub-agent")
+                        }
+                    }
+                    if subs.is_empty() {
+                        ui.Text(
+                            std.say("No active sub-agents. Delegate background work anytime."),
+                            role: .caption,
+                            secondary: true,
+                        )
+                    } else {
+                        for s in subs.take(10) {
+                            if let sub = s.sub {
+                                ui.ListRow(
+                                    sub.job,
+                                    secondary: chat.standing(sub),
+                                    icon: if sub.stands == .needs_person {
+                                        .hand
+                                    } else if sub.stands == .failed {
+                                        .triangle_alert
+                                    } else if sub.stands == .done { .circle_check } else { .bot },
+                                    selected: place == "/sub/{s.id}",
+                                    dense: true,
+                                ) {
+                                    on activate: set(place, "/sub/{s.id}")
+                                }
+                            }
+                        }
+                    }
+                }
+            } else if inspector_tab == "up_next" {
+                stack(gap: .tight) {
+                    row(gap: .tight, align: .center) {
+                        ui.Text(std.say("Up next"), role: .label)
+                        if not other_open.is_empty() {
+                            ui.Badge("{other_open.count()}", tone: .neutral)
+                        }
+                        spacer()
+                        ui.Button(
+                            std.say("All"),
+                            icon: .arrow_up_right,
+                            role: .plain,
+                            size: .small,
+                        ) {
+                            on press: set(place, "/work")
+                        }
+                    }
+                    row(gap: .tight, align: .center) {
+                        ui.TextInput(bind: quick_task, placeholder: std.say("Assign a task…")) {
+                            on submit: if quick_task.trim() != "" {
+                                tasks
+                                    .new_task(
+                                        tasks.tasks,
+                                        title: quick_task.trim(),
+                                        assignee: .some(who),
+                                    )
+                                    .then(set(quick_task, ""))
+                            } else { set(quick_task, "") }
+                        }
+                    }
+                    if other_open.is_empty() {
+                        ui.Text(
+                            std.say("No open tasks in this workspace."),
+                            role: .caption,
+                            secondary: true,
+                        )
+                    } else {
+                        for t in other_open.take(10) {
+                            ui.ListRow(t.title, icon: .circle, dense: true) {
+                                on activate: open(t, view: tasks.task_page)
+                            }
+                        }
+                    }
+                }
+            } else {
+                // Active tab: live sub-agents + assigned assistant tasks + recent activity (Xaver RosterInspector)
+                stack(gap: .tight) {
+                    row(gap: .tight, align: .center) {
+                        ui.Text(std.say("Tasks"), role: .label)
+                        if not assigned_open.is_empty() {
+                            ui.Badge("{assigned_open.count()}", tone: .info)
+                        }
+                        spacer()
+                        ui.Button(
+                            std.say("All"),
+                            icon: .arrow_up_right,
+                            role: .plain,
+                            size: .small,
+                        ) {
+                            on press: set(place, "/work")
+                        }
+                    }
+                    row(gap: .tight, align: .center) {
+                        ui.TextInput(bind: quick_task, placeholder: std.say("Assign a task…")) {
+                            on submit: if quick_task.trim() != "" {
+                                tasks
+                                    .new_task(
+                                        tasks.tasks,
+                                        title: quick_task.trim(),
+                                        assignee: .some(who),
+                                    )
+                                    .then(set(quick_task, ""))
+                            } else { set(quick_task, "") }
+                        }
+                    }
+                    if assigned_open.is_empty() {
+                        ui.Text(
+                            std.say("No open tasks in this workspace."),
+                            role: .caption,
+                            secondary: true,
+                        )
+                    } else {
+                        for t in assigned_open.take(6) {
+                            ui.ListRow(t.title, icon: .bot, dense: true) {
+                                on activate: open(t, view: tasks.task_page)
+                            }
+                        }
+                    }
+                }
+                if not subs.is_empty() {
+                    ui.Rule()
+                    stack(gap: .tight) {
+                        row(gap: .tight, align: .center) {
+                            ui.Text(std.say("Sub-agents"), role: .label)
+                            if live_subs > 0 {
+                                ui.Badge("{live_subs}", tone: .info)
+                            }
+                            spacer()
+                            ui.Button(
+                                std.say("Delegate"),
+                                icon: .plus,
+                                role: .plain,
+                                size: .small,
+                            ) {
+                                on press: set(place, "/start-sub-agent")
+                            }
+                        }
+                        for s in subs.take(4) {
+                            if let sub = s.sub {
+                                ui.ListRow(
+                                    sub.job,
+                                    secondary: chat.standing(sub),
+                                    icon: if sub.stands == .needs_person {
+                                        .hand
+                                    } else if sub.stands == .failed {
+                                        .triangle_alert
+                                    } else if sub.stands == .done { .circle_check } else { .bot },
+                                    selected: place == "/sub/{s.id}",
+                                    dense: true,
+                                ) {
+                                    on activate: set(place, "/sub/{s.id}")
+                                }
+                            }
+                        }
+                    }
+                }
+                if let summary = history.history.summary {
+                    let recent_briefs = summary.briefs.filter(b -> b.title.trim() != "").take(3)
+                    if not recent_briefs.is_empty() {
+                        ui.Rule()
+                        stack(gap: .tight) {
+                            ui.Text(std.say("Recent activity"), role: .label)
+                            for b in recent_briefs {
+                                ui.ListRow(b.title, icon: .clock, dense: true) {
+                                    on activate: ask(
+                                            a,
+                                            RichText(std.say("Catch me up on {b.title}")),
+                                        )
+                                        .then(
+                                            set(place, "/chat"),
+                                        )
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
     }
@@ -678,6 +1346,20 @@ view sub_agents_panel(
                 role: .caption,
                 secondary: true,
             )
+            if ag.state == .paused {
+                row(gap: .related, align: .center, padding: .tight) {
+                    ui.Badge("Paused", tone: .warning)
+                    ui.Text(
+                        "{ag.name} is paused. Resume it to start new sub-agents.",
+                        role: .caption,
+                        secondary: true,
+                        fill: 1.0,
+                    )
+                    ui.Button("Resume assistant", icon: .play, size: .small, role: .primary) {
+                        on press: toggle_pause_assistant(a)
+                    }
+                }
+            }
             if subs.is_empty() {
                 ui.EmptyState(
                     "No sub-agents yet",
@@ -781,11 +1463,27 @@ view start_sub_agent_pane(a: Assistant, ag: workspace.Agent, place: State<Text>)
                 role: .caption,
                 secondary: true,
             )
+            if ag.state == .paused {
+                row(gap: .related, align: .center, padding: .tight) {
+                    ui.Badge("Paused", tone: .warning)
+                    ui.Text(
+                        "{ag.name} is paused. Resume it to start new sub-agents.",
+                        role: .caption,
+                        secondary: true,
+                        fill: 1.0,
+                    )
+                    ui.Button("Resume assistant", icon: .play, size: .small, role: .primary) {
+                        on press: toggle_pause_assistant(a)
+                    }
+                }
+            }
             if trouble != "" {
                 ui.EmptyState(trouble, icon: .triangle_alert, error: true, inline: true)
             }
             ui.TextInput(bind: job, lines: 3, placeholder: "Describe the task", autofocus: true) {
-                on submit: if job.trim() == "" {
+                on submit: if ag.state == .paused {
+                    set(trouble, "Resume your assistant before starting a sub-agent")
+                } else if job.trim() == "" {
                     set(trouble, "Say what the job is first")
                 } else {
                     start_sub_agent(a, job: job)
@@ -793,10 +1491,19 @@ view start_sub_agent_pane(a: Assistant, ag: workspace.Agent, place: State<Text>)
                         .then(set(job, ""))
                         .then(set(place, "/chat"))
                 }
+                on cancel: set(trouble, "").then(set(place, "/sub-agents"))
             }
             row(gap: .related, align: .center) {
-                ui.Button("Start", icon: .plus, role: .primary) {
-                    on press: if job.trim() == "" {
+                ui.Button(
+                    "Start",
+                    icon: .plus,
+                    role: .primary,
+                    enabled: ag.state != .paused,
+                    description: "Resume your assistant before starting a sub-agent",
+                ) {
+                    on press: if ag.state == .paused {
+                        set(trouble, "Resume your assistant before starting a sub-agent")
+                    } else if job.trim() == "" {
                         set(trouble, "Say what the job is first")
                     } else {
                         start_sub_agent(a, job: job)
@@ -806,22 +1513,30 @@ view start_sub_agent_pane(a: Assistant, ag: workspace.Agent, place: State<Text>)
                     }
                 }
                 ui.Button("Cancel", role: .plain) {
-                    on press: set(trouble, "").then(set(place, "/chat"))
+                    on press: set(trouble, "").then(set(place, "/sub-agents"))
                 }
             }
         }
     }
 }
 
-/// One sub-agent's own view: its job, role, live status, current step, stop control, and direct
-/// conversation reusing the shared transcript and composer bar.
-view sub_agent_pane(a: Assistant, s: workspace.Agent, place: State<Text>) {
+/// One sub-agent's own view: its job, role, live status, current step, stop control, parent
+/// breadcrumb, child sub-agents, and direct conversation reusing the shared transcript and composer.
+view sub_agent_pane(
+    a: Assistant,
+    root_ag: workspace.Agent,
+    s: workspace.Agent,
+    all_subs: List<workspace.Agent>,
+    place: State<Text>,
+) {
     state typed: RichText = RichText("")
     state replying: Option<chat.Message> = .none
     state reply_scope: Text = ""
     state editing: Option<chat.Message> = .none
     state edit_scope: Text = ""
     state revised: RichText = RichText("")
+    state pending_scope: Text = ""
+    state pending_timed_out: Text = ""
     let scope: Text = place
     let active_reply: Option<chat.Message> = if reply_scope == scope { replying } else { .none }
     let active_edit: Option<chat.Message> = if edit_scope == scope { editing } else { .none }
@@ -832,8 +1547,16 @@ view sub_agent_pane(a: Assistant, s: workspace.Agent, place: State<Text>) {
     let said: List<chat.Message> = if let d = held { d.messages } else { [] }
     let unseen = if let d = held { first_unseen(d) } else { .none }
     let turn = active_turn(said)
+    let failed_turn = last_failed_turn(said)
     let cost = recent_cost(said)
+    let tokens = recent_tokens(said)
     let stop: Option<Action> = if let t = turn { .some(host.cancel(t.record)) } else { .none }
+    let children = all_subs.filter(
+        c -> match c.sub {
+            .some(cs) => cs.started_by == s.id,
+            .none => false,
+        },
+    )
     ui.Docked {
         foot: {
             if let who = member {
@@ -867,7 +1590,10 @@ view sub_agent_pane(a: Assistant, s: workspace.Agent, place: State<Text>) {
                     said.last(),
                     turn,
                     cost,
+                    tokens,
                     place,
+                    pending_scope,
+                    pending_timed_out,
                     active_reply,
                     replying,
                 )
@@ -876,10 +1602,18 @@ view sub_agent_pane(a: Assistant, s: workspace.Agent, place: State<Text>) {
         stack(gap: .related, fill) {
             if let sub = s.sub {
                 let active = sub.stands == .working or sub.stands == .needs_person
+                let parent_sub = all_subs.find(p -> p.id == sub.started_by)
+                let back_label = if let ps = parent_sub {
+                    match ps.sub {
+                        .some(psub) => psub.job,
+                        .none => ps.name,
+                    }
+                } else { root_ag.name }
+                let back_path = if let ps = parent_sub { "/sub/{ps.id}" } else { "/chat" }
                 stack(gap: .tight, padding: .group) {
                     row(gap: .tight, align: .center, wrap: true) {
-                        ui.Button("All sub-agents", icon: .arrow_left, role: .plain, size: .small) {
-                            on press: set(place, "/sub-agents")
+                        ui.Button(back_label, icon: .arrow_left, role: .plain, size: .small) {
+                            on press: set(place, back_path)
                         }
                         spacer()
                         sub_badge(sub)
@@ -897,6 +1631,28 @@ view sub_agent_pane(a: Assistant, s: workspace.Agent, place: State<Text>) {
                         ui.Text(sub.line, role: .caption, secondary: true)
                     }
                     produced_items(sub.produced)
+                    if not children.is_empty() {
+                        stack(gap: .tight) {
+                            ui.Text(std.say("Sub-agents"), role: .caption, secondary: true)
+                            for kid in children {
+                                if let ksub = kid.sub {
+                                    ui.ListRow(
+                                        ksub.job,
+                                        secondary: chat.standing(ksub),
+                                        icon: if ksub.stands == .needs_person {
+                                            .hand
+                                        } else if ksub.stands == .failed {
+                                            .triangle_alert
+                                        } else if ksub.stands == .done {
+                                            .circle_check
+                                        } else { .bot },
+                                    ) {
+                                        on activate: set(place, "/sub/{kid.id}")
+                                    }
+                                }
+                            }
+                        }
+                    }
                     ui.Text(
                         "It cannot read the main chat. Its conversation here is its own.",
                         role: .caption,
@@ -918,12 +1674,27 @@ view sub_agent_pane(a: Assistant, s: workspace.Agent, place: State<Text>) {
                     unseen,
                     who,
                     scope,
+                    place,
                     replying,
                     reply_scope,
                     active_edit,
                     editing,
                     edit_scope,
                     revised,
+                )
+                working_hint(
+                    a,
+                    s,
+                    who,
+                    held,
+                    .none,
+                    said.last(),
+                    turn,
+                    failed_turn,
+                    pending_scope,
+                    pending_timed_out,
+                    scope,
+                    place,
                 )
             }
         }
@@ -1019,7 +1790,6 @@ view supervision_pane(
                         secondary: true,
                     )
                     row(gap: .tight, wrap: true, align: .center) {
-                        ui.Badge("Acts for {ag.acts_for}", tone: .neutral)
                         if let at_once = ag.sub_at_once {
                             ui.Badge("Up to {at_once} sub-agents", tone: .neutral)
                         }
@@ -1053,7 +1823,9 @@ view supervision_pane(
                             lines: 5,
                             placeholder: "Enter workspace instructions",
                             autofocus: true,
-                        )
+                        ) {
+                            on cancel: set(editing_instruction, false)
+                        }
                         row(gap: .tight, align: .center) {
                             ui.Button(
                                 "Save instructions",
@@ -1161,12 +1933,15 @@ view conversation(
     typed: State<RichText>,
     renaming_thread: State<Option<chat.Thread>>,
     rename_draft: State<Text>,
+    archived_view: Bool = false,
 ) {
     state replying: Option<chat.Message> = .none
     state reply_scope: Text = ""
     state editing: Option<chat.Message> = .none
     state edit_scope: Text = ""
     state revised: RichText = RichText("")
+    state pending_scope: Text = ""
+    state pending_timed_out: Text = ""
     let scope: Text = place
     let active_reply: Option<chat.Message> = if reply_scope == scope { replying } else { .none }
     let active_edit: Option<chat.Message> = if edit_scope == scope { editing } else { .none }
@@ -1177,62 +1952,88 @@ view conversation(
         first_unseen(t)
     } else if let d = held { first_unseen(d) } else { .none }
     let turn = active_turn(said)
+    let failed_turn = last_failed_turn(said)
     let cost = recent_cost(said)
+    let tokens = recent_tokens(said)
     let stop: Option<Action> = if let t = turn { .some(host.cancel(t.record)) } else { .none }
     ui.Docked {
         foot: {
-            stack(gap: .tight) {
-                if ag.state == .paused {
-                    row(gap: .related, align: .center, padding: .tight) {
-                        ui.Badge("Paused", tone: .warning)
+            if archived_view {
+                if let t = thread {
+                    row(gap: .related, align: .center, padding: .related) {
+                        ui.Icon(.archive, size: .small, secondary: true)
                         ui.Text(
-                            "{ag.name} is paused and will not answer new messages.",
+                            "This chat is archived. Restore it to keep writing.",
                             role: .caption,
                             secondary: true,
                             fill: 1.0,
                         )
-                        ui.Button("Resume", icon: .play, size: .small, role: .primary) {
-                            on press: toggle_pause_assistant(a)
+                        ui.Button("Restore chat", icon: .rotate_ccw, size: .small, role: .primary) {
+                            on press: chat
+                                .archive_thread(t, archived: false)
+                                .then(
+                                    set(place, "/thread/{t.id()}"),
+                                )
                         }
                     }
                 }
-                composer_bar(
-                    ag,
-                    who,
-                    held,
-                    thread,
-                    typed,
-                    "Ask your assistant",
-                    if let t = thread {
-                        ask_in_thread(a, t, typed, reply_to: active_reply)
-                            .then(set(replying, .none))
-                    } else if let d = held {
-                        chat
-                            .send_with_files(
-                                chat.conversations,
-                                d,
-                                typed,
-                                reply_to: active_reply,
+            } else {
+                stack(gap: .tight) {
+                    if ag.state == .paused {
+                        row(gap: .related, align: .center, padding: .tight) {
+                            ui.Badge("Paused", tone: .warning)
+                            ui.Text(
+                                "{ag.name} is paused and will not answer new messages.",
+                                role: .caption,
+                                secondary: true,
+                                fill: 1.0,
                             )
-                            .then(set(replying, .none))
-                    } else {
-                        chat
-                            .write_to(
-                                chat.conversations,
-                                who,
-                                typed,
-                                reply_to: active_reply,
-                            )
-                            .then(set(replying, .none))
-                    },
-                    stop,
-                    said.last(),
-                    turn,
-                    cost,
-                    place,
-                    active_reply,
-                    replying,
-                )
+                            ui.Button("Resume", icon: .play, size: .small, role: .primary) {
+                                on press: toggle_pause_assistant(a)
+                            }
+                        }
+                    }
+                    composer_bar(
+                        ag,
+                        who,
+                        held,
+                        thread,
+                        typed,
+                        "Ask your assistant",
+                        if let t = thread {
+                            ask_in_thread(a, t, typed, reply_to: active_reply)
+                                .then(set(replying, .none))
+                        } else if let d = held {
+                            chat
+                                .send_with_files(
+                                    chat.conversations,
+                                    d,
+                                    typed,
+                                    reply_to: active_reply,
+                                )
+                                .then(set(replying, .none))
+                        } else {
+                            chat
+                                .write_to(
+                                    chat.conversations,
+                                    who,
+                                    typed,
+                                    reply_to: active_reply,
+                                )
+                                .then(set(replying, .none))
+                        },
+                        stop,
+                        said.last(),
+                        turn,
+                        cost,
+                        tokens,
+                        place,
+                        pending_scope,
+                        pending_timed_out,
+                        active_reply,
+                        replying,
+                    )
+                }
             }
         }
         stack(gap: .none, fill) {
@@ -1245,11 +2046,14 @@ view conversation(
                             autofocus: true,
                             fill,
                         ) {
-                            on submit: rename_chat(a, t, rename_draft)
+                            on submit: chat
+                                .rename_thread(t, rename_draft)
                                 .then(set(renaming_thread, .none))
+                            on cancel: set(renaming_thread, .none)
                         }
                         ui.Button("Save", icon: .check, role: .primary, size: .small) {
-                            on press: rename_chat(a, t, rename_draft)
+                            on press: chat
+                                .rename_thread(t, rename_draft)
                                 .then(set(renaming_thread, .none))
                         }
                         ui.Button("Cancel", role: .plain, size: .small) {
@@ -1269,6 +2073,7 @@ view conversation(
                     unseen,
                     who,
                     scope,
+                    place,
                     replying,
                     reply_scope,
                     active_edit,
@@ -1276,14 +2081,35 @@ view conversation(
                     edit_scope,
                     revised,
                 )
+                if turn == .none and pending_scope != scope {
+                    let prev_label = last_assistant_model_label(said)
+                    let next_label = active_agent_model_label(ag)
+                    if prev_label != "" and next_label != "" and prev_label != next_label {
+                        ui.SectionDivider(std.say("Handover ready: {prev_label} → {next_label}"))
+                    }
+                }
+                working_hint(
+                    a,
+                    ag,
+                    who,
+                    held,
+                    thread,
+                    said.last(),
+                    turn,
+                    failed_turn,
+                    pending_scope,
+                    pending_timed_out,
+                    scope,
+                    place,
+                )
             }
         }
     }
 }
 
 /// Shared prompt bar for both main Assistant chats and sub-agent chats: reply banner, queued
-/// attachment chips, calm pre-reply/approval hint, rich composer, file attach, model & effort
-/// pickers, quick skill launcher, and session cost.
+/// attachment chips, rich composer, file attach, model & effort pickers, quick skill launcher,
+/// and session cost.
 view composer_bar(
     ag: workspace.Agent,
     who: Actor,
@@ -1296,7 +2122,10 @@ view composer_bar(
     last_msg: Option<chat.Message>,
     turn: Option<host.Invoked>,
     cost: Float,
+    tokens: Int,
     place: State<Text>,
+    pending_scope: State<Text>,
+    pending_timed_out: State<Text>,
     active_reply: Option<chat.Message>,
     replying: State<Option<chat.Message>>,
 ) {
@@ -1321,58 +2150,75 @@ view composer_bar(
                 }
             }
         }
-        working_hint(last_msg, turn)
-        std.composer(typed, placeholder, send_action, speakers: [who], stop: stop)
-        row(gap: .tight, align: .center, wrap: true) {
-            ui.Button(
-                "Attach files",
-                icon: .paperclip,
-                icon_only: true,
-                role: .plain,
-                size: .small,
-            ) {
-                on press: if let t = thread {
-                    file.choose(chat.attach_to(chat.conversations, t))
-                } else if let d = held {
-                    file.choose(chat.attach_to(chat.conversations, d))
-                } else {
-                    file.choose(chat.attach_to_person(chat.conversations, who))
+        stack(gap: .tight) {
+            std.composer(
+                typed,
+                placeholder,
+                send_action.then(set(pending_timed_out, "")).then(set(pending_scope, place)),
+                speakers: [who],
+                stop: stop,
+            )
+            row(gap: .tight, align: .center, wrap: true) {
+                ui.Button(
+                    "Attach files",
+                    icon: .paperclip,
+                    icon_only: true,
+                    role: .plain,
+                    size: .small,
+                ) {
+                    on press: if let t = thread {
+                        file.choose(chat.attach_to(chat.conversations, t))
+                    } else if let d = held {
+                        file.choose(chat.attach_to(chat.conversations, d))
+                    } else {
+                        file.choose(chat.attach_to_person(chat.conversations, who))
+                    }
                 }
-            }
-            model_controls(ag, place)
-            if not skills.is_empty() {
-                ui.PopoverButton("Skills", icon: .book_open, side: .above, trailing: true) {
-                    stack(gap: .tight) {
-                        ui.Scroll(max: 16rem) {
-                            stack(gap: .tight) {
-                                for sk in skills {
-                                    ui.ListRow(sk.name, icon: .book_open) {
-                                        on activate: {
-                                            let prefix = std.say("Use the {sk.name} skill: ")
-                                            let cur = typed.text.trim()
-                                            set(
-                                                typed,
-                                                RichText(
-                                                    if cur == "" {
-                                                        prefix
-                                                    } else { "{prefix}{cur}" },
-                                                ),
-                                            )
+                model_controls(ag, place)
+                if not skills.is_empty() {
+                    ui.PopoverButton("Skills", icon: .book_open, side: .above) {
+                        stack(gap: .tight) {
+                            ui.Scroll(max: 16rem) {
+                                stack(gap: .tight) {
+                                    for sk in skills {
+                                        ui.ListRow(sk.name, icon: .book_open) {
+                                            on activate: {
+                                                let prefix = std.say("Use the {sk.name} skill: ")
+                                                let cur = typed.text.trim()
+                                                set(
+                                                    typed,
+                                                    RichText(
+                                                        if cur == "" {
+                                                            prefix
+                                                        } else { "{prefix}{cur}" },
+                                                    ),
+                                                )
+                                            }
                                         }
                                     }
                                 }
                             }
-                        }
-                        ui.Rule()
-                        ui.Button("Manage skills", icon: .book_open, role: .plain, size: .small) {
-                            on press: set(place, "/skills")
+                            ui.Rule()
+                            ui.Button(
+                                "Manage skills",
+                                icon: .book_open,
+                                role: .plain,
+                                size: .small,
+                            ) {
+                                on press: set(place, "/skills")
+                            }
                         }
                     }
                 }
-            }
-            spacer()
-            if cost > 0.0 {
-                ui.Text("${cost.round(4)}", role: .caption, secondary: true)
+                spacer()
+                if tokens > 0 or cost > 0.0 {
+                    let tok_part = if tokens > 0 {
+                        "{format_token_count(tokens)} tokens"
+                    } else { "" }
+                    let cost_part = if cost > 0.0 { "${cost.round(4)}" } else { "" }
+                    let sep = if tok_part != "" and cost_part != "" { " · " } else { "" }
+                    ui.Text("{tok_part}{sep}{cost_part}", role: .caption, secondary: true)
+                }
             }
         }
     }
@@ -1387,6 +2233,7 @@ view transcript(
     unseen: Option<chat.Message>,
     who: Actor,
     scope: Text,
+    place: State<Text>,
     replying: State<Option<chat.Message>>,
     reply_scope: State<Text>,
     active_edit: Option<chat.Message>,
@@ -1394,22 +2241,35 @@ view transcript(
     edit_scope: State<Text>,
     revised: State<RichText>,
 ) {
-    ui.VirtualList(follow_end: true, page_column: true, unseen_from: unseen) {
+    ui.VirtualList(follow_end: true, page_column: true, dialogue: true, unseen_from: unseen) {
         for m in said {
             let made = created(m)
             let prev_model = previous_assistant_model(said, m)
+            let prev_model_label = previous_assistant_model_label(said, m)
             let same_prev = is_same_turn_prev(said, m)
             let same_next = is_same_turn_next(said, m)
+            let mine = made?.owner == invoker
+            let from_agent = m.turn != ""
+                or if let created_by = made { created_by.who.kind() == .agent } else { false }
+            let ended_turn: Option<host.Invoked> = if m.turn != "" and not same_next {
+                if let t = invoked(m.turn) {
+                    if t.state == "ended" or t.state == "failed" or t.state == "cancelled" {
+                        .some(t)
+                    } else { .none }
+                } else { .none }
+            } else { .none }
             ui.ListItem(item: m, author: chat.writer_of(m), time: made?.at) {
                 answer(
                     m,
                     held,
                     thread,
                     prev_model,
+                    prev_model_label,
                     same_prev,
                     same_next,
                     who,
                     scope,
+                    place,
                     replying,
                     reply_scope,
                     active_edit,
@@ -1417,6 +2277,70 @@ view transcript(
                     edit_scope,
                     revised,
                 )
+                menu: {
+                    ui.MenuItem(std.say("Reply"), icon: .reply) {
+                        on choose: set(reply_scope, scope).then(set(replying, .some(m)))
+                    }
+                    if not m.body.is_empty() {
+                        ui.MenuItem(std.say("Copy"), icon: .copy) {
+                            on choose: chat.copy_text(m)
+                        }
+                    }
+                    if let d = held {
+                        ui.MenuItem(std.say("Fork from here"), icon: .git_branch) {
+                            on choose: if let th = thread {
+                                chat.fork_thread(d, th, up_to: .some(m))
+                            } else { chat.fork_thread(d, d, up_to: .some(m)) }
+                        }
+                    }
+                    if mine and not from_agent and not m.body.is_empty() {
+                        ui.MenuItem(std.say("Edit message"), icon: .pencil) {
+                            on choose: set(edit_scope, scope)
+                                .then(set(revised, m.body))
+                                .then(set(editing, .some(m)))
+                        }
+                    }
+                    if let t = ended_turn {
+                        ui.MenuItem(std.say("Regenerate"), icon: .refresh) {
+                            on choose: host.retry(t.record)
+                        }
+                        if let th = thread {
+                            ui.MenuItem(std.say("Continue"), icon: .arrow_right) {
+                                on choose: chat.continue_answer(th, m)
+                            }
+                        } else if let d = held {
+                            ui.MenuItem(std.say("Continue"), icon: .arrow_right) {
+                                on choose: chat.continue_answer(d, m)
+                            }
+                        }
+                    }
+                    ui.MenuItem(
+                        if m.pinned { std.say("Unpin") } else { std.say("Pin") },
+                        icon: if m.pinned { .pin_off } else { .pin },
+                    ) {
+                        on choose: chat.pin(m)
+                    }
+                    if mine {
+                        ui.MenuSeparator()
+                        if let th = thread {
+                            ui.MenuItem(
+                                std.say("Delete message"),
+                                icon: .trash_2,
+                                destructive: true,
+                            ) {
+                                on choose: chat.delete(th, m)
+                            }
+                        } else if let d = held {
+                            ui.MenuItem(
+                                std.say("Delete message"),
+                                icon: .trash_2,
+                                destructive: true,
+                            ) {
+                                on choose: chat.delete(d, m)
+                            }
+                        }
+                    }
+                }
             }
         }
     }
@@ -1424,16 +2348,18 @@ view transcript(
 
 /// One message of the conversation: optional model-switch banner, reply quote, pinned indicator,
 /// live/folded reasoning, Markdown body or inline editor, attachments, calm tool trace, linked
-/// workspace items, and hover quick actions (Copy, Reply, Edit, Regenerate, Continue, Pin, Delete).
+/// workspace items, and hover quick actions (Copy, Reply, Fork, Edit, Regenerate, Continue, Pin, Delete).
 view answer(
     m: chat.Message,
     held: Option<chat.Direct>,
     thread: Option<chat.Thread>,
     prev_model: Text,
+    prev_model_label: Text,
     same_prev: Bool,
     same_next: Bool,
     who: Actor,
     scope: Text,
+    place: State<Text>,
     replying: State<Option<chat.Message>>,
     reply_scope: State<Text>,
     active_edit: Option<chat.Message>,
@@ -1446,10 +2372,7 @@ view answer(
             let cur_key = turn_model_key(t)
             if cur_key != "" and prev_model != "" and cur_key != prev_model {
                 let cur_label = friendly_model_name(t.provider, t.model)
-                row(gap: .tight, align: .center) {
-                    ui.Icon(.sparkles, size: .small, tone: .info)
-                    ui.Text(std.say("Switched to {cur_label}"), role: .caption, secondary: true)
-                }
+                ui.SectionDivider(std.say("Switched to {cur_label}"))
             }
         }
     }
@@ -1493,6 +2416,8 @@ view answer(
         }
     }
     let mine = created(m)?.owner == invoker
+    let from_agent = m.turn != ""
+        or if let made = created(m) { made.who.kind() == .agent } else { false }
     let ended_turn: Option<host.Invoked> = if m.turn != "" and not same_next {
         if let t = invoked(m.turn) {
             if t.state == "ended" or t.state == "failed" or t.state == "cancelled" {
@@ -1504,10 +2429,17 @@ view answer(
         if not m.body.is_empty() {
             button(chat.copy_text(m), icon_only: true)
         }
-        ui.Button("Reply", icon: .reply, icon_only: true) {
+        ui.Button(std.say("Reply"), icon: .reply, icon_only: true) {
             on press: set(reply_scope, scope).then(set(replying, .some(m)))
         }
-        if mine and not m.body.is_empty() {
+        if let d = held {
+            ui.Button(std.say("Fork from here"), icon: .git_branch, icon_only: true) {
+                on press: if let th = thread {
+                    chat.fork_thread(d, th, up_to: .some(m))
+                } else { chat.fork_thread(d, d, up_to: .some(m)) }
+            }
+        }
+        if mine and not from_agent and not m.body.is_empty() {
             ui.Button("Edit message", icon: .pencil, icon_only: true) {
                 on press: set(edit_scope, scope)
                     .then(set(revised, m.body))
@@ -1544,13 +2476,25 @@ view turn_trace(m: chat.Message, held: Option<chat.Direct>, thread: Option<chat.
         let active = t.state == "running" or t.state == "waiting"
         let finished = t.calls.filter(c -> is_step_done(c)).count()
         let edited_count = turn_change_count(t)
-        let has_changes = edited_count > 0 or not t.made.is_empty()
+        let made_items = if not t.made.is_empty() {
+            t.made
+        } else {
+            t.calls.flat_map(
+                c -> match invoked(c) {
+                    .some(s) => s.made,
+                    .none => [],
+                },
+            )
+        }
+        let has_changes = edited_count > 0 or not made_items.is_empty()
+        let meta_line = if not active { turn_meta_caption(t) } else { "" }
         let show_trace = total > 0
             or t.failure != ""
             or t.output != ""
             or has_changes
             or t.state == "failed"
             or t.state == "cancelled"
+            or meta_line != ""
         if show_trace {
             stack(gap: .tight) {
                 if active and total > 0 {
@@ -1564,6 +2508,7 @@ view turn_trace(m: chat.Message, held: Option<chat.Direct>, thread: Option<chat.
                                 label: turn_progress_label(t, finished, total),
                                 beside: .caption,
                             )
+                            ui.Text(turn_progress_label(t, finished, total), role: .caption)
                         }
                         ui.Text("{finished} of {total} steps", role: .caption, secondary: true)
                         if t.duration_ms > 0 {
@@ -1644,8 +2589,12 @@ view turn_trace(m: chat.Message, held: Option<chat.Direct>, thread: Option<chat.
                             role: .caption,
                             secondary: true,
                         )
-                        for res in t.made {
-                            ui.Chip("Open", icon: .arrow_up_right) {
+                        for res in made_items {
+                            let info = meta(res)
+                            ui.Chip(
+                                if info.title != "" { info.title } else { std.say("Open item") },
+                                icon: .arrow_up_right,
+                            ) {
                                 on press: session.open(res)
                             }
                         }
@@ -1655,6 +2604,19 @@ view turn_trace(m: chat.Message, held: Option<chat.Direct>, thread: Option<chat.
                                 on press: host.undo(t.record)
                             }
                         }
+                    }
+                }
+                if meta_line != ""
+                    and total == 0
+                    and t.output == ""
+                    and t.state != "failed"
+                    and t.state != "cancelled" {
+                    row(gap: .tight, align: .center, wrap: true) {
+                        ui.Text(meta_line, role: .caption, secondary: true)
+                    }
+                } else if active and total == 0 and t.duration_ms >= 1000 {
+                    row(gap: .tight, align: .center, wrap: true) {
+                        ui.Text(format_duration(t.duration_ms), role: .caption, secondary: true)
                     }
                 }
             }
@@ -1706,7 +2668,11 @@ view step_trace_card(call_id: Text, s: host.Invoked, turn_undoable: Bool) {
                     }
                 }
             } else if let made = s.made.first() {
-                ui.Chip("Open", icon: .arrow_up_right) {
+                let info = meta(made)
+                ui.Chip(
+                    if info.title != "" { info.title } else { std.say("Open item") },
+                    icon: .arrow_up_right,
+                ) {
                     on press: session.open(made)
                 }
             }
@@ -1745,15 +2711,201 @@ view step_trace_card(call_id: Text, s: host.Invoked, turn_undoable: Bool) {
     }
 }
 
-/// Calm status hint above the composer ONLY when the assistant is waiting for user approval or
-/// between sending a prompt and the assistant's reply appearing (never duplicating the inline
-/// reasoning/thinking spinner once the reply message is live).
-view working_hint(last: Option<chat.Message>, turn: Option<host.Invoked>) {
+/// Calm in-stream status indicator rendered inside the conversation stream (never glued naked
+/// above the prompt input): shows approval prompts while waiting, a clear inline error banner
+/// with Retry and Switch model whenever a turn fails, is stopped, or times out (never staying
+/// stuck on "Thinking…"), or a subtle spinner immediately after sending a prompt.
+view working_hint(
+    a: Assistant,
+    ag: workspace.Agent,
+    who: Actor,
+    held: Option<chat.Direct>,
+    thread: Option<chat.Thread>,
+    last: Option<chat.Message>,
+    turn: Option<host.Invoked>,
+    failed_turn: Option<host.Invoked>,
+    pending_scope: State<Text>,
+    pending_timed_out: State<Text>,
+    scope: Text,
+    place: State<Text>,
+) {
+    state wait_secs: Int = 0
     if let t = turn {
         if t.state == "waiting" {
-            row(gap: .tight, align: .center) {
+            row(gap: .tight, align: .center, padding: .related) {
                 ui.Icon(.hand, size: .small, tone: .warning)
                 ui.Text("Waiting for your answer", role: .caption, secondary: true)
+                if t.duration_ms >= 1000 {
+                    ui.Text(format_duration(t.duration_ms), role: .caption, secondary: true)
+                }
+            }
+        } else if t.state == "running"
+            and t.calls.is_empty()
+            and match last {
+                .some(lm) => lm.body.is_empty(),
+                .none => true,
+            } {
+            every 1s: set(wait_secs, wait_secs + 1)
+            let live_ms = if t.duration_ms >= 1000 { t.duration_ms } else { wait_secs * 1000 }
+            let model_name = if t.model != "" {
+                friendly_model_name(t.provider, t.model)
+            } else { active_model_display(ag) }
+            let status_copy = if live_ms >= 12000 and model_name != "" {
+                std.say("{model_name} is still working…")
+            } else if model_name != "" {
+                std.say("Thinking… ({model_name})")
+            } else { std.say("Thinking…") }
+            row(gap: .tight, align: .center, padding: .related) {
+                chat.pending_status(status_copy)
+                if live_ms >= 2000 {
+                    ui.Text(format_duration(live_ms), role: .caption, secondary: true)
+                }
+                spacer()
+                ui.Button("Stop", icon: .square, role: .plain, size: .small) {
+                    on press: host
+                        .cancel(t.record)
+                        .then(set(pending_scope, ""))
+                        .then(set(wait_secs, 0))
+                }
+            }
+        }
+    } else if let ft = failed_turn {
+        let reason = if ft.failure != "" {
+            human_failure(ft.failure)
+        } else if ft.state == "cancelled" {
+            std.say("This reply was stopped before finishing.")
+        } else {
+            std.say("The assistant couldn't finish this reply.")
+        }
+        stack(gap: .tight, padding: .related) {
+            ui.EmptyState(reason, icon: .triangle_alert, error: true, inline: true)
+            row(gap: .tight, align: .center, wrap: true) {
+                ui.Button("Retry", icon: .refresh, role: .primary, size: .small) {
+                    on press: host
+                        .retry(ft.record)
+                        .then(set(pending_timed_out, ""))
+                        .then(set(pending_scope, scope))
+                }
+                ui.Button("Switch model", icon: .sparkles, role: .plain, size: .small) {
+                    on press: set(pending_scope, "")
+                        .then(set(pending_timed_out, ""))
+                        .then(set(place, "/models"))
+                }
+            }
+        }
+    } else if pending_scope == scope {
+        if let m = last {
+            if m.turn == "" and created(m)?.who == invoker.principal() {
+                if ag.state == .paused {
+                } else if not has_model(models.models) {
+                    // The paused banner in the foot explains why no reply is coming.
+                    stack(gap: .tight, padding: .related) {
+                        ui.EmptyState(
+                            "No AI model is connected",
+                            icon: .triangle_alert,
+                            message: "Connect or enable a model provider so the assistant can reply.",
+                            error: true,
+                            inline: true,
+                        )
+                        row(gap: .tight, align: .center, wrap: true) {
+                            ui.Button(
+                                "Switch model",
+                                icon: .sparkles,
+                                role: .primary,
+                                size: .small,
+                            ) {
+                                on press: set(pending_scope, "")
+                                    .then(
+                                        set(pending_timed_out, ""),
+                                    )
+                                    .then(set(place, "/models"))
+                            }
+                        }
+                    }
+                } else if pending_timed_out == scope {
+                    stack(gap: .tight, padding: .related) {
+                        ui.EmptyState(
+                            "No response arrived yet",
+                            icon: .triangle_alert,
+                            message: "The model may be unreachable or busy. You can retry or switch models.",
+                            error: true,
+                            inline: true,
+                        )
+                        row(gap: .tight, align: .center, wrap: true) {
+                            ui.Button("Retry", icon: .refresh, role: .primary, size: .small) {
+                                on press: if let th = thread {
+                                    chat
+                                        .send_with_files(
+                                            chat.conversations,
+                                            th,
+                                            m.body,
+                                        )
+                                        .then(
+                                            set(pending_timed_out, ""),
+                                        )
+                                        .then(
+                                            set(pending_scope, scope),
+                                        )
+                                } else if let d = held {
+                                    chat
+                                        .send_with_files(
+                                            chat.conversations,
+                                            d,
+                                            m.body,
+                                        )
+                                        .then(
+                                            set(pending_timed_out, ""),
+                                        )
+                                        .then(
+                                            set(pending_scope, scope),
+                                        )
+                                } else {
+                                    chat
+                                        .write_to(
+                                            chat.conversations,
+                                            who,
+                                            m.body,
+                                        )
+                                        .then(
+                                            set(pending_timed_out, ""),
+                                        )
+                                        .then(
+                                            set(pending_scope, scope),
+                                        )
+                                }
+                            }
+                            ui.Button("Switch model", icon: .sparkles, role: .plain, size: .small) {
+                                on press: set(pending_scope, "")
+                                    .then(
+                                        set(pending_timed_out, ""),
+                                    )
+                                    .then(set(place, "/models"))
+                            }
+                            ui.Button("Dismiss", role: .plain, size: .small) {
+                                on press: set(pending_scope, "").then(set(pending_timed_out, ""))
+                            }
+                        }
+                    }
+                } else {
+                    after 45s: set(pending_timed_out, scope)
+                    every 1s: set(wait_secs, wait_secs + 1)
+                    let model_name = active_model_display(ag)
+                    let status_copy = if wait_secs >= 12 and model_name != "" {
+                        std.say("{model_name} is still working…")
+                    } else if model_name != "" {
+                        std.say("Thinking… ({model_name})")
+                    } else { std.say("Thinking…") }
+                    row(gap: .tight, align: .center, padding: .related) {
+                        chat.pending_status(status_copy)
+                        if wait_secs >= 2 {
+                            ui.Text(
+                                format_duration(wait_secs * 1000),
+                                role: .caption,
+                                secondary: true,
+                            )
+                        }
+                    }
+                }
             }
         }
     } else if let m = last {
@@ -1823,8 +2975,24 @@ fn ideas() -> List<Text> {
     ]
 }
 
-/// The model and reasoning effort pickers shared by Assistant's composers.
-view model_controls(ag: workspace.Agent, place: State<Text>) {
+/// Formats a model's subtitle cleanly: context window + real capabilities, without echoing
+/// a redundant lowercase copy of the label (e.g. never `gpt-6.3-astra` under `GPT-6.3-Astra`).
+fn model_subtitle(m: models.OfferedModel) -> Text {
+    let same_name = m.id.lower().replace("-", " ") == m.label.lower().replace("-", " ")
+    let base = if not same_name { m.id } else { "" }
+    let ctx = if let w = m.context_window {
+        let millions = w / 1000000
+        let thousands = w / 1000
+        if w >= 1000000 { "{millions}M" } else if w >= 1000 { "{thousands}K" } else { "" }
+    } else { "" }
+    let vis = if m.vision { std.say("Vision") } else { "" }
+    let reason = if not m.supported_reasoning.is_empty() { std.say("Reasoning") } else { "" }
+    let parts = [base, ctx, vis, reason].filter(s -> s != "")
+    parts.join(" · ")
+}
+
+/// Resolves the friendly display name of the model currently active for `ag`.
+fn active_model_display(ag: workspace.Agent) -> Text {
     let p = models.models
     let offered = p.providers.filter(x -> x.enabled and x.configured)
     let pinned = (ag.model ?? "").trim()
@@ -1846,43 +3014,107 @@ view model_controls(ag: workspace.Agent, place: State<Text>) {
         }
     }
     let active_model = if model != "" { model } else { active_provider?.default_model ?? "" }
-    let label = if let provider = active_provider {
+    if let provider = active_provider {
         let entry = provider.models.find(m -> m.id == active_model or m.label == active_model)
         entry?.label ?? active_model
     } else { active_model }
+}
+
+/// The model and reasoning effort pickers shared by Assistant's composers.
+view model_controls(ag: workspace.Agent, place: State<Text>) {
+    state refresh_note: Text = ""
+    let p = models.models
+    let offered = p.providers.filter(x -> x.enabled and x.configured)
+    let pinned = (ag.model ?? "").trim()
+    let prefix = pinned.split("/").first() ?? ""
+    let named_provider = offered.find(x -> x.id.lower() == prefix.lower())
+        ?? offered.find(x -> x.name.lower() == prefix.lower())
+    let pinned_provider = if pinned.starts_with("{prefix}/") { named_provider } else { .none }
+    let model = if pinned_provider != .none {
+        pinned.slice(prefix.len() + 1, pinned.len()).trim()
+    } else { pinned }
+    let active_provider = if pinned_provider != .none {
+        pinned_provider
+    } else {
+        let by_model = offered.find(x -> x.models.any(m -> m.id == model or m.label == model))
+        if by_model != .none {
+            by_model
+        } else {
+            offered.find(x -> p.default_provider == .some(x.id)) ?? offered.first()
+        }
+    }
+    let active_model = if model != "" { model } else { active_provider?.default_model ?? "" }
+    let active_entry = if let provider = active_provider {
+        provider.models.find(m -> m.id == active_model or m.label == active_model)
+    } else { .none }
+    let label = active_entry?.label ?? active_model
     ui.PopoverButton(
         if label != "" { label } else { std.say("Model") },
         icon: .sparkles,
         side: .above,
-        trailing: true,
     ) {
         stack(gap: .tight) {
-            ui.Scroll(max: 22rem) {
+            if refresh_note != "" {
+                ui.Text(refresh_note, role: .caption, secondary: true)
+            }
+            ui.Scroll(max: 17rem) {
                 stack(gap: .related) {
                     for provider in offered {
-                        ui.Text(provider.name, role: .label)
-                        for m in provider.models {
+                        let chat_models = if provider.models.any(m -> m.tool_calling) {
+                            provider.models.filter(m -> m.tool_calling)
+                        } else { provider.models }
+                        if not chat_models.is_empty() {
+                            ui.Text(provider.name, role: .label)
+                            for m in chat_models {
+                                ui.ListRow(
+                                    m.label,
+                                    secondary: model_subtitle(m),
+                                    selected: active_provider?.id == .some(provider.id)
+                                        and (active_model == m.id or active_model == m.label),
+                                ) {
+                                    on activate: if ag.model != .none {
+                                        models
+                                            .set_default(
+                                                provider: provider.id,
+                                                model: m.id,
+                                            )
+                                            .then(
+                                                workspace.set_agent_model(
+                                                    workspace.agents,
+                                                    agent: ag.id,
+                                                    model: .none,
+                                                ),
+                                            )
+                                            .then(
+                                                set(refresh_note, ""),
+                                            )
+                                    } else {
+                                        models
+                                            .set_default(
+                                                provider: provider.id,
+                                                model: m.id,
+                                            )
+                                            .then(
+                                                set(refresh_note, ""),
+                                            )
+                                    }
+                                }
+                            }
+                        } else {
+                            ui.Text(provider.name, role: .label)
                             ui.ListRow(
-                                m.label,
-                                secondary: if m.id != m.label { m.id } else { "" },
-                                selected: active_provider?.id == .some(provider.id)
-                                    and (active_model == m.id or active_model == m.label),
+                                std.say("Load models"),
+                                secondary: std.say("Fetch live catalog from {provider.name}"),
+                                icon: .refresh,
                             ) {
-                                on activate: if ag.model != .none {
-                                    models
-                                        .set_default(
-                                            provider: provider.id,
-                                            model: m.id,
-                                        )
-                                        .then(
-                                            workspace.set_agent_model(
-                                                workspace.agents,
-                                                agent: ag.id,
-                                                model: .none,
-                                            ),
-                                        )
-                                } else {
-                                    models.set_default(provider: provider.id, model: m.id)
+                                on activate: {
+                                    let listed = models.refresh_models(provider: provider.id)
+                                    set(
+                                        refresh_note,
+                                        if listed.problem != .none {
+                                            std.say("Couldn't refresh models for {provider.name}")
+                                        } else { "" },
+                                    )
                                 }
                             }
                         }
@@ -1890,36 +3122,67 @@ view model_controls(ag: workspace.Agent, place: State<Text>) {
                 }
             }
             ui.Rule()
-            ui.Button("Models & API keys", icon: .key, role: .plain, size: .small) {
-                on press: set(place, "/models")
+            row(gap: .tight, align: .center) {
+                if let provider = active_provider {
+                    ui.Button(
+                        std.say("Refresh models"),
+                        icon: .refresh,
+                        role: .plain,
+                        size: .small,
+                    ) {
+                        on press: {
+                            let listed = models.refresh_models(provider: provider.id)
+                            set(
+                                refresh_note,
+                                if listed.problem != .none {
+                                    std.say("Couldn't refresh models for {provider.name}")
+                                } else { "" },
+                            )
+                        }
+                    }
+                }
+                spacer()
+                ui.Button("Models & API keys", icon: .key, role: .plain, size: .small) {
+                    on press: set(place, "/models")
+                }
             }
         }
     }
     if let provider = active_provider {
-        let current = effort_label(provider.reasoning)
-        ui.PopoverButton(
-            std.say("Effort: {current}"),
-            icon: .sliders_horizontal,
-            side: .above,
-            trailing: true,
-        ) {
-            stack(gap: .tight) {
-                let efforts: List<Option<Text>> = [
-                    .none,
-                    .some("none"),
-                    .some("minimal"),
-                    .some("low"),
-                    .some("medium"),
-                    .some("high"),
-                    .some("xhigh"),
-                ]
-                for effort in efforts {
-                    ui.ListRow(
-                        effort_label(effort),
-                        secondary: effort_description(effort),
-                        selected: provider.reasoning == effort,
-                    ) {
-                        on activate: models.set_reasoning(provider: provider.id, effort: effort)
+        let listed_reasoning = active_entry?.supported_reasoning ?? []
+        let supported = if not listed_reasoning.is_empty() {
+            listed_reasoning
+        } else { ["low", "medium", "high"] }
+        let model_default: Option<Text> = active_entry?.default_reasoning
+        if not supported.is_empty() {
+            let chosen_effort: Option<Text> = if let r = provider.reasoning {
+                if supported.any(x -> x == r) { .some(r) } else { .none }
+            } else { .none }
+            let default_level = model_default ?? ""
+            let effective_effort = chosen_effort ?? model_default ?? supported.first() ?? "medium"
+            let effort_name = effort_label(.some(effective_effort))
+            ui.PopoverButton(
+                std.say("Effort: {effort_name}"),
+                icon: .sliders_horizontal,
+                side: .above,
+            ) {
+                stack(gap: .tight) {
+                    for level in supported {
+                        let is_default = default_level != "" and level == default_level
+                        let base_label = effort_label(.some(level))
+                        let row_label = if is_default {
+                            std.say("{base_label} (Default)")
+                        } else { base_label }
+                        ui.ListRow(
+                            row_label,
+                            secondary: effort_description(.some(level)),
+                            selected: effective_effort == level,
+                        ) {
+                            on activate: models.set_reasoning(
+                                provider: provider.id,
+                                effort: if is_default { .none } else { .some(level) },
+                            )
+                        }
                     }
                 }
             }
@@ -2044,6 +3307,80 @@ fn previous_assistant_model(said: List<chat.Message>, m: chat.Message) -> Text {
     ""
 }
 
+/// Friendly model label of the preceding assistant turn before `m`, for handover banners.
+fn previous_assistant_model_label(said: List<chat.Message>, m: chat.Message) -> Text {
+    if m.turn == "" {
+        return ""
+    }
+    let pos = said.index_of(m)
+    if let idx = pos {
+        for step in [1, 2, 3, 4, 5, 6] {
+            if idx >= step {
+                if let prev = said.at(idx - step) {
+                    if prev.turn != "" and prev.turn != m.turn {
+                        if let t = invoked(prev.turn) {
+                            let label = friendly_model_name(t.provider, t.model)
+                            if label != "" {
+                                return label
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    ""
+}
+
+/// Friendly model label of the most recent assistant turn in `said` (O(1) bounded tail scan).
+fn last_assistant_model_label(said: List<chat.Message>) -> Text {
+    let n = said.len()
+    for offset in [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12] {
+        if n >= offset {
+            if let m = said.at(n - offset) {
+                if m.turn != "" {
+                    if let t = invoked(m.turn) {
+                        let label = friendly_model_name(t.provider, t.model)
+                        if label != "" {
+                            return label
+                        }
+                    }
+                }
+            }
+        }
+    }
+    ""
+}
+
+/// Friendly model label currently selected for `ag` (pinned agent override or workspace default).
+fn active_agent_model_label(ag: workspace.Agent) -> Text {
+    let p = models.models
+    let offered = p.providers.filter(x -> x.enabled and x.configured)
+    let pinned = (ag.model ?? "").trim()
+    let prefix = pinned.split("/").first() ?? ""
+    let named_provider = offered.find(x -> x.id.lower() == prefix.lower())
+        ?? offered.find(x -> x.name.lower() == prefix.lower())
+    let pinned_provider = if pinned.starts_with("{prefix}/") { named_provider } else { .none }
+    let model = if pinned_provider != .none {
+        pinned.slice(prefix.len() + 1, pinned.len()).trim()
+    } else { pinned }
+    let active_provider = if pinned_provider != .none {
+        pinned_provider
+    } else {
+        let by_model = offered.find(x -> x.models.any(m -> m.id == model or m.label == model))
+        if by_model != .none {
+            by_model
+        } else {
+            offered.find(x -> p.default_provider == .some(x.id)) ?? offered.first()
+        }
+    }
+    let active_model = if model != "" { model } else { active_provider?.default_model ?? "" }
+    if let provider = active_provider {
+        let entry = provider.models.find(m -> m.id == active_model or m.label == active_model)
+        entry?.label ?? active_model
+    } else { active_model }
+}
+
 /// Active assistant turn in `said` (same-module O(1) tail scan so `Collection<Message>` is never
 /// materialized across a cross-package argument list on 100k-message conversations).
 fn active_turn(said: List<chat.Message>) -> Option<host.Invoked> {
@@ -2081,6 +3418,30 @@ fn active_turn(said: List<chat.Message>) -> Option<host.Invoked> {
                         if t.state == "running" or t.state == "waiting" {
                             return .some(t)
                         }
+                    }
+                }
+            }
+        }
+    }
+    .none
+}
+
+/// Most recent failed or stopped assistant turn at the tail of `said` (stopping as soon as a
+/// newer user prompt or a successful turn is encountered, bounded O(1) tail scan).
+fn last_failed_turn(said: List<chat.Message>) -> Option<host.Invoked> {
+    let n = said.len()
+    for offset in [1, 2, 3, 4, 5, 6, 7, 8] {
+        if n >= offset {
+            if let m = said.at(n - offset) {
+                if m.turn == "" {
+                    return .none
+                }
+                if let t = invoked(m.turn) {
+                    if t.state == "failed" or t.state == "cancelled" {
+                        return .some(t)
+                    }
+                    if t.state == "ended" or t.state == "running" or t.state == "waiting" {
+                        return .none
                     }
                 }
             }
@@ -2140,6 +3501,63 @@ fn recent_cost(said: List<chat.Message>) -> Float {
     total
 }
 
+/// Recent token count across the last 32 messages in `said` (O(1) bounded tail scan, skipping
+/// consecutive messages from the same turn so multi-message turns are counted once).
+fn recent_tokens(said: List<chat.Message>) -> Int {
+    let n = said.len()
+    let total = 0
+    let last_turn = ""
+    for offset in [
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9,
+        10,
+        11,
+        12,
+        13,
+        14,
+        15,
+        16,
+        17,
+        18,
+        19,
+        20,
+        21,
+        22,
+        23,
+        24,
+        25,
+        26,
+        27,
+        28,
+        29,
+        30,
+        31,
+        32,
+    ] {
+        if n >= offset {
+            if let m = said.at(n - offset) {
+                if m.turn != "" and m.turn != last_turn {
+                    last_turn = m.turn
+                    if let t = invoked(m.turn) {
+                        let used = if t.tokens > 0 {
+                            t.tokens
+                        } else { t.input_tokens + t.output_tokens }
+                        total = total + used
+                    }
+                }
+            }
+        }
+    }
+    total
+}
+
 view model_management(a: Assistant, p: models.ModelProviders) {
     state key_for: Text = ""
     state key: Text = ""
@@ -2152,23 +3570,32 @@ view model_management(a: Assistant, p: models.ModelProviders) {
             if not p.providers.is_empty() {
                 ui.Section("Providers") {
                     for provider in p.providers {
+                        let acct = (provider.account ?? "").trim()
+                        let def = (provider.default_model ?? "").trim()
+                        let prov_secondary = if not provider.configured {
+                            std.say("Not connected")
+                        } else if acct != "" and def != "" {
+                            "{acct} · {def}"
+                        } else if def != "" { def } else { acct }
                         ui.ListRow(
                             provider.name,
-                            secondary: if provider.configured {
-                                provider.account ?? ""
-                            } else { std.say("Not connected") },
+                            secondary: prov_secondary,
                             icon: if provider.signs_in { .fingerprint } else { .cloud },
                         ) {
                             trailing: {
                                 row(gap: .tight, align: .center) {
-                                    ui.Toggle(
-                                        shown: provider.enabled,
-                                        label: "Enable {provider.name}",
-                                    ) {
-                                        on check(enabled): models.set_enabled(
-                                            provider: provider.id,
-                                            enabled: enabled,
-                                        )
+                                    if provider.configured {
+                                        ui.Toggle(
+                                            shown: provider.enabled,
+                                            label: "Enable {provider.name}",
+                                        ) {
+                                            on check(enabled): models.set_enabled(
+                                                provider: provider.id,
+                                                enabled: enabled,
+                                            )
+                                        }
+                                    } else {
+                                        ui.Badge("Not connected", tone: .warning)
                                     }
                                     ui.MenuButton(
                                         "Manage {provider.name}",
@@ -2245,7 +3672,9 @@ view provider_key(provider: models.ProviderView, key: State<Text>, key_for: Stat
         .then(set(key, ""))
         .then(set(key_for, ""))
     row(gap: .related, align: .center, wrap: true) {
-        ui.TextInput(bind: key, placeholder: "Your {provider.name} API key", secret: true, fill)
+        ui.TextInput(bind: key, placeholder: "Your {provider.name} API key", secret: true, fill) {
+            on submit: if key.trim() != "" { save } else { set(key, "") }
+        }
         ui.Button(
             "Save key",
             role: .primary,
@@ -2380,7 +3809,12 @@ view setup(a: Assistant, p: models.ModelProviders, onboarding: Bool = true) {
             }
         } else {
             stack(gap: .related, align: .center, max: 22rem) {
-                ui.Button("Sign in with ChatGPT", icon: .openai, role: .primary, fill) {
+                ui.Button(
+                    "Sign in with ChatGPT",
+                    icon: .openai,
+                    role: if onboarding { .primary } else { .secondary },
+                    fill,
+                ) {
                     on press: {
                         let step = models.begin_sign_in(using: .subscription)
                         set(sign_in, step.sign_in)
@@ -2439,6 +3873,16 @@ fn auto_thread_title(raw: Text) -> Text {
     if first_line.len() > 48 { "{first_line.slice(0, 47).trim()}…" } else { first_line }
 }
 
+/// Sort key for ordering assistant threads by most recent message (falling back to thread creation).
+fn thread_recency_key(t: chat.Thread) -> Text {
+    if let last = t.messages.last() {
+        if let made = created(last) {
+            return "{made.at}"
+        }
+    }
+    if let made = created(t) { "{made.at}" } else { "" }
+}
+
 /// Whether a step invocation id has finished.
 fn is_step_done(call_id: Text) -> Bool {
     if let s = invoked(call_id) {
@@ -2468,11 +3912,50 @@ fn turn_header(t: host.Invoked, steps: Int) -> Text {
     } else if steps == 1 {
         std.say("1 step")
     } else if steps > 1 { std.say("{steps} steps") } else { turn_state_label(t.state) }
-    let dur = if t.duration_ms > 0 { " · {format_duration(t.duration_ms)}" } else { "" }
+    let meta_text = turn_meta_caption(t)
+    if meta_text != "" { "{lead} · {meta_text}" } else { lead }
+}
+
+/// Compact metadata line for a completed turn: model name, working duration, used tokens, and cost.
+fn turn_meta_caption(t: host.Invoked) -> Text {
     let model_name = friendly_model_name(t.provider, t.model)
-    let model = if model_name != "" { " · {model_name}" } else { "" }
-    let cost = if t.cost > 0.0 { " · ${t.cost.round(4)}" } else { "" }
-    "{lead}{dur}{model}{cost}"
+    let dur = if t.duration_ms > 0 { format_duration(t.duration_ms) } else { "" }
+    let tok = format_turn_tokens(t.tokens, t.input_tokens, t.output_tokens)
+    let cost = if t.cost > 0.0 { "${t.cost.round(4)}" } else { "" }
+    let out = model_name
+    if dur != "" {
+        out = if out != "" { "{out} · {dur}" } else { dur }
+    }
+    if tok != "" {
+        out = if out != "" { "{out} · {tok}" } else { tok }
+    }
+    if cost != "" {
+        out = if out != "" { "{out} · {cost}" } else { cost }
+    }
+    out
+}
+
+/// Compact token counter (`420`, `1.8k`, `1.2M`).
+fn format_token_count(count: Int) -> Text {
+    if count >= 1000000 {
+        let whole = count / 1000000
+        let tenths = (count - whole * 1000000) / 100000
+        if tenths == 0 { "{whole}M" } else { "{whole}.{tenths}M" }
+    } else if count >= 1000 {
+        let whole = count / 1000
+        let tenths = (count - whole * 1000) / 100
+        if tenths == 0 { "{whole}k" } else { "{whole}.{tenths}k" }
+    } else { "{count}" }
+}
+
+/// Compact token summary for one turn (`1.8k tokens` or `1.8k tokens (1.2k in / 620 out)`).
+fn format_turn_tokens(total: Int, input: Int, output: Int) -> Text {
+    let used = if total > 0 { total } else { input + output }
+    if used <= 0 {
+        ""
+    } else if input > 0 and output > 0 {
+        "{format_token_count(used)} tokens ({format_token_count(input)} in / {format_token_count(output)} out)"
+    } else { "{format_token_count(used)} tokens" }
 }
 
 /// Progress bar label for a turn's plan card.
@@ -2511,10 +3994,15 @@ fn turn_state_label(state: Text) -> Text {
 fn format_duration(ms: Int) -> Text {
     if ms < 1000 {
         "{ms} ms"
-    } else {
+    } else if ms < 60000 {
         let secs = ms / 1000
         let tenths = (ms - secs * 1000) / 100
         if tenths == 0 { "{secs}s" } else { "{secs}.{tenths}s" }
+    } else {
+        let total_secs = ms / 1000
+        let mins = total_secs / 60
+        let rem_secs = total_secs - mins * 60
+        if rem_secs == 0 { "{mins}m" } else { "{mins}m {rem_secs}s" }
     }
 }
 
@@ -2528,5 +4016,17 @@ fn human_failure(code: Text) -> Text {
         std.say("This step was stopped before it finished.")
     } else if code == "timeout" {
         std.say("This step timed out before answering.")
+    } else if code == "rate_limited" {
+        std.say(
+            "The model provider rate-limited this request. Try again in a moment or switch models.",
+        )
+    } else if code == "auth_failed" or code == "unauthorized" {
+        std.say("The provider rejected your credentials. Check your API key or sign in again.")
+    } else if code == "model_unavailable" {
+        std.say("The selected model is currently unavailable. Try switching to another model.")
+    } else if code == "network_error" {
+        std.say("Could not reach the model provider. Check your connection and retry.")
+    } else if code == "budget_exceeded" {
+        std.say("The assistant reached its daily spend limit.")
     } else { code }
 }

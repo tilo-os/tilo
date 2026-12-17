@@ -268,7 +268,64 @@ export function createWorkspaceClient(peer, {route = null, entry = null} = {}) {
       return resolvedApp;
     }
 
-    // 3. Action published under workspace governance (`tilo.workspace`, e.g. agents/models/vault/accounts).
+    // 3. Targeted lookup for child-resource actions (e.g. `delete_thread`, `fork_thread`,
+    //    `rename_thread`, `archive_thread`) that are not returned in the default root catalogue page.
+    if (canonicalApp && !canonicalApp.startsWith('tilo.')) {
+      const api = actions();
+      const candidateProviderSet = new Set();
+      if (canonicalApp) candidateProviderSet.add(canonicalApp);
+      if (rawApp && rawApp !== canonicalApp) candidateProviderSet.add(rawApp);
+      const providers = Array.isArray(cat?.providers) ? cat.providers : [];
+      for (const p of providers) {
+        const pid = String(p?.provider ?? p?.id ?? p ?? '').trim();
+        if (pid && (pid === canonicalApp || pid.endsWith(`:${canonicalApp}`) || pid.endsWith(`.${rawApp}`))) {
+          candidateProviderSet.add(pid);
+        }
+      }
+      const actionVariants = [...new Set([actionName, normAction].filter(Boolean))];
+      for (const prov of candidateProviderSet) {
+        if (resource) {
+          for (const act of actionVariants) {
+            try {
+              const targeted = await api.catalogue({
+                provider: prov,
+                target: {resource, action: act},
+                max_results: 16,
+              });
+              const rows = targeted?.rows ?? targeted?.actions ?? [];
+              const hit = rows.find(entry => matchesAction(entryAddr(entry), entry)) ?? rows[0];
+              const resolved = extractTarget(hit);
+              if (resolved) return resolved;
+            } catch {}
+          }
+        }
+        for (const act of actionVariants) {
+          try {
+            const byAction = await api.catalogue({
+              provider: prov,
+              app_id: canonicalApp,
+              action: act,
+              max_results: 64,
+            });
+            const rows = byAction?.rows ?? byAction?.actions ?? [];
+            const exact = resource
+              ? rows.find(entry => entryAddr(entry)?.resource === resource && matchesAction(entryAddr(entry), entry))
+              : null;
+            const hit = exact ?? rows.find(entry => matchesAction(entryAddr(entry), entry));
+            const resolved = extractTarget(hit);
+            if (resolved) {
+              const targetIsPackage = /^tl:[^:]+$/.test(String(resolved.address?.resource || ''));
+              if (resource && resolved.address?.resource !== resource && !targetIsPackage) {
+                return {provider: resolved.provider, address: {...resolved.address, resource}};
+              }
+              return resolved;
+            }
+          } catch {}
+        }
+      }
+    }
+
+    // 4. Action published under workspace governance (`tilo.workspace`, e.g. agents/models/vault/accounts).
     // Governance children (`workspace.permissions:<id>/agents`, `/models`, `/vault`, `/accounts`) live under
     // the workspace's root governance resource, so query its children when not in the top-level page.
     if (canonicalApp.startsWith('tilo.')) {

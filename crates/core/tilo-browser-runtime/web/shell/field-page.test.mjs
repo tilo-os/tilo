@@ -1933,3 +1933,102 @@ test('activity details follow the reader, trailing actions and explicit app togg
   assert.deepEqual(result, {updated:true,stillOpen:true,expanded:true,collapsed:true,reset:true,
     calls:[['undo','press',null],['panel','toggle',true],['panel','toggle',false]]});
 });
+
+test('focused composer keeps typed draft across stale empty renders and clears on app reset', async t => {
+  const tab = await fixture(t, `
+    export default function init() {}
+    export function web_open_app() {
+      return JSON.stringify({ok:true, handle:1, body:'<textarea data-k="draft" data-a="edit"></textarea>'});
+    }
+    export function web_set_reading(handle, key, body) {
+      return JSON.stringify({ok:true, body});
+    }
+    export function web_close_app() {}
+  `);
+  const result = await tab.evaluate(`(async () => {
+    const {mountTilolangApp} = await import('/shell/tilolang-view.mjs');
+    let app;
+    await new Promise(onReady => {
+      app = mountTilolangApp({
+        container: document.body, appDir: 'apps/tl/assistant', appId: 'so.tilo.assistant',
+        client: {onChanges() { return () => {}; }}, onReady,
+      });
+    });
+    const ta = document.querySelector('textarea[data-k="draft"]');
+    ta.focus();
+    ta.value = 'Draft in progress';
+    // Background reading arrives while server snapshot is still empty: must NOT wipe local input
+    app.setReading('tick', '<textarea data-k="draft" data-a="edit"></textarea>');
+    const keptAfterStaleEmpty = ta.value;
+    // Server acknowledges non-empty draft, then explicitly clears it on submit
+    app.setReading('ack', '<textarea data-k="draft" data-a="edit">Draft in progress</textarea>');
+    app.setReading('submit', '<textarea data-k="draft" data-a="edit"></textarea>');
+    const clearedAfterSubmit = ta.value;
+    app.dispose();
+    return {keptAfterStaleEmpty, clearedAfterSubmit};
+  })()`);
+  assert.deepEqual(result, {keptAfterStaleEmpty: 'Draft in progress', clearedAfterSubmit: ''});
+});
+
+test('right-click opens a cursor-anchored context menu, autofocuses inline rename, and dismisses cleanly', async t => {
+  const css = readFileSync(new URL('../../../../ui/ui-base/src/web_components.css', import.meta.url), 'utf8');
+  const tab = await fixture(t, `
+    export default function init() {}
+    let openMenu = '';
+    let renaming = false;
+    function render() {
+      const popup = openMenu === 'thread-1'
+        ? '<div class="w-menu-popup w-ctx-popup" role="menu" data-menu-for="thread-1">' +
+          '<button type="button" class="w-menu-item" data-ev="choose" data-k="rename-1">Rename</button>' +
+          '<button type="button" class="w-menu-item destructive" data-ev="choose" data-k="delete-1">Delete</button>' +
+          '</div>'
+        : '';
+      const renameBox = renaming
+        ? '<input class="w-input" data-k="rename-input" data-a="edit" value="Weekly plan" autofocus>'
+        : '';
+      return '<div class="w-nav-item-wrap" data-ctx-menu="thread-1">' +
+        '<button type="button" class="w-nav-item" data-k="thread-1">Weekly plan</button>' +
+        '<button type="button" class="w-nav-item-more" data-menu-toggle="thread-1" aria-label="More">…</button>' +
+        popup + '</div>' + renameBox;
+    }
+    export function web_open_app() {
+      return JSON.stringify({ok:true, handle:1, body:render()});
+    }
+    export function web_act(handle, raw) {
+      const cmd = JSON.parse(raw);
+      window.cmds = window.cmds || [];
+      window.cmds.push(cmd);
+      if (cmd.kind === 'menu_open') openMenu = cmd.key;
+      else if (cmd.kind === 'menu_close') openMenu = '';
+      else if (cmd.kind === 'fire' && cmd.key === 'rename-1') { openMenu = ''; renaming = true; }
+      return JSON.stringify({ok:true, body:render()});
+    }
+    export function web_close_app() {}
+  `);
+  const result = await tab.evaluate(`(async () => {
+    const {mountTilolangApp} = await import('/shell/tilolang-view.mjs');
+    document.head.appendChild(document.createElement('style')).textContent = ${JSON.stringify(css)};
+    let app;
+    await new Promise(onReady => {
+      app = mountTilolangApp({
+        container: document.body, appDir: 'apps/tl/assistant', appId: 'so.tilo.assistant',
+        client: {onChanges() { return () => {}; }}, onReady,
+      });
+    });
+    const item = document.querySelector('[data-k="thread-1"]');
+    item.dispatchEvent(new MouseEvent('contextmenu', {bubbles:true, cancelable:true, clientX:140, clientY:90}));
+    const popup = document.querySelector('.w-ctx-popup[data-menu-for="thread-1"]');
+    const positioned = Boolean(popup) && parseInt(popup.style.left, 10) === 140 && parseInt(popup.style.top, 10) === 90;
+    // Escape closes the context menu cleanly
+    document.dispatchEvent(new KeyboardEvent('keydown', {key:'Escape', bubbles:true, cancelable:true}));
+    const closedOnEsc = !document.querySelector('.w-ctx-popup');
+    // Re-open via right-click and choose Rename -> inline input autofocuses and selects text
+    item.dispatchEvent(new MouseEvent('contextmenu', {bubbles:true, cancelable:true, clientX:140, clientY:90}));
+    document.querySelector('[data-k="rename-1"]').click();
+    const input = document.querySelector('[data-k="rename-input"]');
+    const renameFocused = document.activeElement === input && input.selectionStart === 0 && input.selectionEnd === 'Weekly plan'.length;
+    app.dispose();
+    return {positioned, closedOnEsc, renameFocused};
+  })()`);
+  assert.deepEqual(result, {positioned: true, closedOnEsc: true, renameFocused: true});
+});

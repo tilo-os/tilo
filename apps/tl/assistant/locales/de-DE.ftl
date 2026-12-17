@@ -35,6 +35,7 @@ d-vsn7ukip = Unterassistenten starten
     .doc = Bittet den Assistenten des Arbeitsbereichs, einen Unterassistenten für `job` zu starten.
     .w-say-what-the-job-is-first = Zuerst beschreiben, was erledigt werden soll
     .w-your-assistant-isn-t-set-up = Dein Assistent ist noch nicht eingerichtet
+    .w-resume-your-assistant-before-starting-a = Setze deinen Assistenten fort, bevor du einen Unterassistenten startest
 
 d-vsn7ukip-job = Aufgabe
 
@@ -96,12 +97,25 @@ d-7wpxobct = Dauer
     .w-ms = { $ms } ms
     .w-s = { $secs } s
     .w-s-2 = { $secs },{ $tenths } s
+    .w-m = { $mins } Min.
+    .w-m-s = { $mins } Min. { $rem_secs } s
+
+d-gua2ghc2 = Token-Zähler
+    .w-m = { $whole }M
+    .w-m-2 = { $whole },{ $tenths }M
+    .w-k = { $whole }k
+    .w-k-2 = { $whole },{ $tenths }k
 
 d-iyttr7wy = Fehlermeldung
     .w-this-action-needed-your-confirmation-before = Diese Aktion erforderte vor der Ausführung deine Bestätigung.
     .w-the-workspace-s-permissions-did-not = Die Berechtigungen des Arbeitsbereichs haben diese Aktion nicht erlaubt.
     .w-this-step-was-stopped-before-it = Dieser Schritt wurde vor dem Abschluss angehalten.
     .w-this-step-timed-out-before-answering = Dieser Schritt hat das Zeitlimit vor einer Antwort überschritten.
+    .w-the-model-provider-rate-limited-this = Der Modellanbieter hat diese Anfrage begrenzt. Versuche es gleich erneut oder wechsle das Modell.
+    .w-the-provider-rejected-your-credentials-check = Der Anbieter hat deine Zugangsdaten abgelehnt. Prüfe deinen API-Schlüssel oder melde dich erneut an.
+    .w-the-selected-model-is-currently-unavailable = Das gewählte Modell ist derzeit nicht verfügbar. Wechsle zu einem anderen Modell.
+    .w-could-not-reach-the-model-provider = Der Modellanbieter konnte nicht erreicht werden. Prüfe deine Verbindung und versuche es erneut.
+    .w-the-assistant-reached-its-daily-spend = Der Assistent hat sein tägliches Ausgabenlimit erreicht.
 
 d-6nibwphv = Fragen
 
@@ -138,19 +152,21 @@ d-k3y3wvcj = Fenster
 
 d-krslqnkk = Zugewiesene Aufgaben
     .w-assigned-tasks-could-not-be-read = Zugewiesene Aufgaben konnten nicht gelesen werden
+    .w-paused = Pausiert
     .w-is-paused = { $name } ist pausiert
+    .w-resume = Fortsetzen
     .w-give-a-task = Aufgabe für { $name }
     .w-draft-a-tilo-setup-checklist = Checkliste für die Einrichtung von Tilo entwerfen
     .w-show-me-how-to-back-up = Zeig mir, wie ich meine Identität sichere, prüfe, wer importierte Dateien sehen kann, Konten verbinde und ein weiteres Gerät hinzufüge. Lass Dateien und Einstellungen unverändert.
     .w-assign-checklist-in-this-workspace = Checkliste in diesem Arbeitsbereich zuweisen
     .w-no-open-tasks = Keine offenen Aufgaben
+    .w-assign-a-task-below-and-will = Weise unten eine Aufgabe zu, und { $name } übernimmt sie und verfolgt den Fortschritt hier.
 
 d-qwsxr3mv = Zugewiesene Aufgaben
 
 d-t6uhjun5 = Arbeitsbereich
     .w-chat-actions = Chat-Aktionen
     .w-export-markdown = Als Markdown exportieren
-    .w-open-the-model-settings = Modelleinstellungen öffnen
     .w-assigned-work = Zugewiesene Aufgaben
     .w-ask-a-question = Frage stellen
     .w-sub-agents = Unterassistenten
@@ -160,9 +176,8 @@ d-t6uhjun5 = Arbeitsbereich
     .w-assistant = Assistent
     .w-paused = Pausiert
     .w-all-sub-agents = Alle Unterassistenten
-    .w-active = { $active_subs } aktiv
     .w-manage = Verwalten
-    .w-active-2 = { $active_count } aktiv
+    .w-active = { $active_count } aktiv
     .w-needs-you = { $waiting_count } warten auf dich
     .w-sub-agents-work-in-parallel-on = Unterassistenten arbeiten parallel an gezielten Aufgaben und übernehmen deine Arbeitsbereichs-Freigaben.
     .w-no-sub-agents-yet = Noch keine Unterassistenten
@@ -174,9 +189,9 @@ d-t6uhjun5 = Arbeitsbereich
     .w-start = Starten
     .w-cancel = Abbrechen
     .w-all-skills = Alle Fähigkeiten
-    .w-active-3 = { $count } aktiv
+    .w-active-2 = { $count } aktiv
     .w-skills-define-repeatable-workflows-output-formats = Fähigkeiten beschreiben wiederkehrende Abläufe, Ausgabeformate und bevorzugte Modelle für deinen Assistenten und seine Unterassistenten.
-    .w-active-4 = Aktiv
+    .w-active-3 = Aktiv
     .w-resume-assistant = Assistenten fortsetzen
     .w-pause-assistant = Assistenten pausieren
     .w-is-paused = { $name } ist pausiert
@@ -186,7 +201,6 @@ d-t6uhjun5 = Arbeitsbereich
     .w-spent-today = Heute ausgegeben
     .w-capabilities-and-grants = Fähigkeiten und Freigaben
     .w-the-assistant-acts-within-your-workspace = Der Assistent handelt im Rahmen deiner Arbeitsbereichs-Berechtigungen und fragt vor Aktionen nach, die eine Freigabe erfordern.
-    .w-acts-for = Handelt für { $acts_for }
     .w-up-to-sub-agents = Bis zu { $at_once } Unterassistenten
     .w-depth = Tiefe { $depth }
     .w-approved-devices = { $approved_devices } freigegebene Geräte
@@ -215,6 +229,16 @@ d-t6uhjun5 = Arbeitsbereich
     .w-chats = Chats
     .w-working = Arbeitet…
     .w-rename-chat = Chat umbenennen
+    .w-fork-chat = Chat verzweigen
+    .w-delete-chat = Chat löschen
+    .w-fork-from-here = Ab hier verzweigen
+    .w-copy = Kopieren
+    .w-continue = Fortsetzen
+    .w-pin = Anheften
+    .w-unpin = Lösen
+    .w-delete-message = Nachricht löschen
+    .w-stop-sub-agent = Unterassistenten anhalten
+    .w-agents = Agenten
     .w-archive-chat = Chat archivieren
     .w-hide-archived = Archivierte ausblenden
     .w-archived = Archiviert ({ $count })
@@ -225,16 +249,56 @@ d-t6uhjun5 = Arbeitsbereich
     .w-attach-files = Dateien anhängen
     .w-manage-skills = Fähigkeiten verwalten
     .w-switched-to = Gewechselt zu { $cur_label }
+    .w-handover-ready = Übergabe bereit: { $prev_label } → { $next_label }
+    .w-tokens = { $format_token_count } Token
     .w-pinned = Angepinnt
     .w-edit-message = Nachricht bearbeiten
     .w-reply = Antworten
     .w-regenerate = Neu generieren
     .w-models-api-keys = Modelle und API-Schlüssel
-    .w-effort = Denktiefe: { $current }
+    .w-load-models = Modelle laden
+    .w-fetch-live-catalog-from = Aktuelle Modellliste von { $name } laden
+    .w-refresh-models = Modelle aktualisieren
+    .w-couldn-t-refresh-models-for = Modelle für { $name } konnten nicht aktualisiert werden
+    .w-default = { $base_label } (Standard)
+    .w-is-still-working = { $model_name } arbeitet noch…
+    .w-hide-workspace-panel = Arbeitsbereich-Leiste ausblenden
+    .w-show-workspace-panel = Arbeitsbereich-Leiste einblenden
+    .w-sub-agent = Unterassistent
+    .w-delegate = Delegieren
+    .w-no-active-sub-agents-delegate-background = Keine aktiven Unterassistenten. Delegiere jederzeit Hintergrundarbeit.
+    .w-tasks = Aufgaben
+    .w-all = Alle
+    .w-assign-a-task = Aufgabe zuweisen…
+    .w-no-open-tasks-in-this-workspace = Keine offenen Aufgaben in diesem Arbeitsbereich.
+    .w-up-next = Als Nächstes
+    .w-recent-activity = Letzte Aktivitäten
+    .w-this-chat-is-archived-restore-it = Dieser Chat ist archiviert. Stelle ihn wieder her, um weiterzuschreiben.
     .w-review = { $job } prüfen
     .w-catch-me-up-on = Bring mich zu { $title } auf den neuesten Stand
     .w-use-the-skill = Nutze die Fähigkeit { $name }
     .w-use-the-skill-2 = Nutze die Fähigkeit { $name }
+    .w-chat = /chat
+    .w-sub = /sub/{ $started_by }
+    .w-is-paused-resume-it-to-start = { $name } ist pausiert. Setze ihn fort, um neue Unterassistenten zu starten.
+    .w-resume-your-assistant-before-starting-a = Setze deinen Assistenten fort, bevor du einen Unterassistenten startest
+    .w-waiting-for-your-answer = Wartet auf deine Antwort
+    .w-thinking = Denkt nach… ({ $model_name })
+    .w-thinking-2 = Denkt nach…
+    .w-effort = Denktiefe: { $effort_name }
+    .w-this-reply-was-stopped-before-finishing = Diese Antwort wurde vor dem Abschluss angehalten.
+    .w-the-assistant-couldn-t-finish-this = Der Assistent konnte diese Antwort nicht abschließen.
+    .w-retry = Erneut versuchen
+    .w-switch-model = Modell wechseln
+    .w-no-ai-model-is-connected = Kein KI-Modell verbunden
+    .w-connect-or-enable-a-model-provider = Verbinde oder aktiviere einen Modellanbieter, damit der Assistent antworten kann.
+    .w-no-response-arrived-yet = Noch keine Antwort eingetroffen
+    .w-the-model-may-be-unreachable-or = Das Modell ist möglicherweise nicht erreichbar oder ausgelastet. Du kannst es erneut versuchen oder das Modell wechseln.
+    .w-dismiss = Schließen
+
+d-yepoa7rt = Modell-Untertitel
+    .w-vision = Bildverständnis
+    .w-reasoning = Denktiefe
 
 d-7l6dljrc = Hauptchat
 
@@ -259,11 +323,11 @@ d-sjvcshki = Durchlauf-Protokoll
     .w-1-workspace-change = 1 Änderung im Arbeitsbereich
     .w-workspace-changes = { $edited_count } Änderungen im Arbeitsbereich
     .w-workspace-updated = Arbeitsbereich aktualisiert
-    .w-open = Öffnen
+    .w-open-item = Element öffnen
     .w-undo = Rückgängig
 
 d-5bgkdcjd = Schritt-Karte
-    .w-open = Öffnen
+    .w-open-item = Element öffnen
     .w-undo = Rückgängig
     .w-failed = Fehlgeschlagen
     .w-details = Details
@@ -271,10 +335,6 @@ d-5bgkdcjd = Schritt-Karte
 d-ulgil2l5 = Status-Abzeichen
 
 d-udrhls6f = Ergebnisse
-
-d-mvm5t6pp = Arbeitshinweis
-    .w-waiting-for-your-answer = Wartet auf deine Antwort
-    .w-thinking = Denkt nach…
 
 d-byxs7gw6 = Neuer Chat
     .doc = Startet einen neuen Chat mit dem Assistenten.
@@ -379,3 +439,27 @@ d-3hkxlhd4 = Code kopieren
     .doc = Kopiert einen Einmal-Anmeldecode in die Zwischenablage.
 
 d-3hkxlhd4-code = Code
+
+d-crebz4h4 = Chat löschen
+    .doc = Löscht einen Assistenten-Chat dauerhaft.
+    .w-your-assistant-isn-t-set-up = Dein Assistent ist noch nicht eingerichtet
+    .w-your-assistant-is-unavailable = Dein Assistent ist nicht verfügbar
+    .w-that-chat-doesn-t-belong-to = Dieser Chat gehört nicht zu deiner Unterhaltung mit dem Assistenten
+
+d-crebz4h4-thread = Chat
+
+d-m7iyynu4 = Chat löschen
+
+d-d4cmskxa = Chat verzweigen
+    .doc = Verzweigt den aktuellen Assistenten-Chat oder ab einer bestimmten Nachricht in einen neuen Chat.
+    .w-your-assistant-isn-t-set-up = Dein Assistent ist noch nicht eingerichtet
+    .w-your-assistant-is-unavailable = Dein Assistent ist nicht verfügbar
+    .w-that-chat-doesn-t-belong-to = Dieser Chat gehört nicht zu deiner Unterhaltung mit dem Assistenten
+
+d-d4cmskxa-thread = Chat
+
+d-d4cmskxa-up_to = Bis Nachricht
+
+d-d4cmskxa-name = Name
+
+d-i5nh7c74 = Chat verzweigen

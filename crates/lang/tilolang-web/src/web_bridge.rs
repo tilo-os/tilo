@@ -190,12 +190,16 @@ impl Invoker for WebForeignInvoker {
     }
 }
 
+/// Rows fetched per virtual list window request.
+const VIRTUAL_WINDOW: u32 = 200;
+
 /// One open tilolang app rendered through the unified `crates/ui/*` [`WebWindow`].
 pub struct WebUiPage {
     pub(crate) media: BTreeMap<String, Vec<u8>>,
     protocol: ProtocolWindow,
     window: WebWindow,
-    requested_lists: BTreeSet<(Level, String)>,
+    list_windows: BTreeMap<(Level, String), (u32, u32)>,
+    pinned_tail: BTreeSet<(Level, String)>,
     store_generation: u64,
     foreign_calls: Rc<RefCell<Vec<Json>>>,
     pending_calls: Rc<RefCell<BTreeMap<String, Invocation>>>,
@@ -256,11 +260,14 @@ impl WebUiPage {
             });
         }
 
+        let mut window = WebWindow::new(staging.viewport, theme);
+        window.set_viewer_id(staging.viewer_id);
         let mut page = Self {
             media: BTreeMap::new(),
             protocol,
-            window: WebWindow::new(staging.viewport, theme),
-            requested_lists: BTreeSet::new(),
+            window,
+            list_windows: BTreeMap::new(),
+            pinned_tail: BTreeSet::new(),
             store_generation: 1,
             foreign_calls,
             pending_calls,
@@ -337,24 +344,66 @@ impl WebUiPage {
             if !dirty.is_empty() {
                 self.store_generation = self.store_generation.saturating_add(1);
                 for key in dirty {
-                    self.requested_lists.remove(&key);
+                    self.list_windows.remove(&key);
                 }
             }
-            let active_lists = self.window.virtual_list_keys();
-            let active_set: BTreeSet<(Level, String)> = active_lists.iter().cloned().collect();
-            self.requested_lists.retain(|k| active_set.contains(k));
-            for (level, list) in active_lists {
-                if self.requested_lists.insert((level, list.clone())) {
+            let active_specs = self.window.virtual_list_specs();
+            let active_set: BTreeSet<(Level, String)> = active_specs
+                .iter()
+                .map(|(lvl, k, _)| (*lvl, k.clone()))
+                .collect();
+            self.list_windows.retain(|k, _| active_set.contains(k));
+            self.pinned_tail.retain(|k| active_set.contains(k));
+            for (level, list, follow_end) in active_specs {
+                let key = (level, list.clone());
+                let cur_win = self.window.row_window(level, &list);
+                if !self.list_windows.contains_key(&key) {
+                    if follow_end {
+                        self.pinned_tail.insert(key.clone());
+                    }
+                    let (start, end) = if follow_end && self.pinned_tail.contains(&key) {
+                        if let Some((_, _, total)) = cur_win {
+                            let s = total.saturating_sub(VIRTUAL_WINDOW);
+                            (s, total.saturating_add(VIRTUAL_WINDOW))
+                        } else {
+                            (0, VIRTUAL_WINDOW)
+                        }
+                    } else if let Some((prev_start, _, _)) = cur_win {
+                        (prev_start, prev_start.saturating_add(VIRTUAL_WINDOW))
+                    } else {
+                        (0, VIRTUAL_WINDOW)
+                    };
+                    self.list_windows.insert(key, (start, end));
                     self.send_app(ToApp::Rows {
                         level,
                         list,
-                        start: 0,
-                        end: 200,
+                        start,
+                        end,
                         open: None,
                         menu: None,
                         store: self.store_generation,
                     });
                     progress = true;
+                } else if follow_end
+                    && self.pinned_tail.contains(&key)
+                    && let Some((got_start, got_len, total)) = cur_win
+                    && got_start.saturating_add(got_len) < total
+                {
+                    let start = total.saturating_sub(VIRTUAL_WINDOW);
+                    let end = total;
+                    if self.list_windows.get(&key) != Some(&(start, end)) {
+                        self.list_windows.insert(key, (start, end));
+                        self.send_app(ToApp::Rows {
+                            level,
+                            list,
+                            start,
+                            end,
+                            open: None,
+                            menu: None,
+                            store: self.store_generation,
+                        });
+                        progress = true;
+                    }
                 }
             }
             if !progress {
@@ -494,7 +543,7 @@ impl WebUiPage {
     ) -> Result<String, String> {
         self.protocol.hydrate_and_forget(docs, forget)?;
         self.store_generation = self.store_generation.saturating_add(1);
-        self.requested_lists.clear();
+        self.list_windows.clear();
         self.window.clear_rows();
         self.exchange();
         Ok(self.render())
@@ -612,6 +661,10 @@ impl WebUiPage {
         match action {
             "menu_toggle" => {
                 self.window.toggle_menu(key);
+                return Ok(self.render());
+            }
+            "menu_open" => {
+                self.window.open_menu(key);
                 return Ok(self.render());
             }
             "menu_close" => {
@@ -872,6 +925,282 @@ impl WebUiPage {
     pub fn set_catalogue_actions(&mut self, _offered: Vec<(String, String)>) -> String {
         self.render()
     }
+
+    /// Return every invocation id read by the open views via `invoked(id)`.
+    #[must_use]
+    pub fn wanted_invocations(&self) -> Vec<String> {
+        self.protocol.instance.invoked_read()
+    }
+
+    /// Stage one or more live invocation records (daemon `tilo.invocations` format) so views
+    /// reading `invoked(m.turn)` render live reasoning, tool call steps, approvals, and telemetry.
+    pub fn set_invoked_json(&mut self, payload_json: &str) -> Result<String, String> {
+        let parsed: Json = serde_json::from_str(payload_json)
+            .map_err(|error| format!("bad invocation payload: {error}"))?;
+        let items: Vec<&Json> = match &parsed {
+            Json::Array(arr) => arr.iter().collect(),
+            Json::Object(_) => vec![&parsed],
+            _ => return Err("invocation payload must be an object or array".to_owned()),
+        };
+        let mut changed = false;
+        for entry in items {
+            let Some(obj) = entry.as_object() else {
+                continue;
+            };
+            let Some(id) = obj
+                .get("id")
+                .and_then(Json::as_str)
+                .filter(|s| !s.is_empty())
+            else {
+                continue;
+            };
+            if obj.get("absent").and_then(Json::as_bool).unwrap_or(false)
+                || obj.get("record").is_some_and(Json::is_null)
+            {
+                self.protocol.instance.set_invoked(id, None);
+                changed = true;
+                continue;
+            }
+            let record_val = obj.get("record").unwrap_or(entry);
+            if let Some(invoked) = parse_web_invoked(id, obj, record_val) {
+                self.protocol.instance.set_invoked(id, Some(&invoked));
+                changed = true;
+            }
+        }
+        if changed {
+            self.store_generation = self.store_generation.saturating_add(1);
+            self.list_windows.clear();
+            self.exchange();
+        }
+        Ok(self.render())
+    }
+}
+
+struct WebInvokedBilling {
+    provider: String,
+    model: String,
+    cost: f64,
+    duration_ms: i64,
+    tokens: i64,
+    input_tokens: i64,
+    output_tokens: i64,
+    started_ms: i64,
+}
+
+fn parse_web_invoked_billing(
+    wrapper: &serde_json::Map<String, Json>,
+    obj: &serde_json::Map<String, Json>,
+    state: &str,
+) -> WebInvokedBilling {
+    let output_val = obj.get("output");
+    let spend_val = obj.get("spend");
+    let provider = output_val
+        .and_then(|o| o.get("provider"))
+        .and_then(Json::as_str)
+        .or_else(|| {
+            spend_val
+                .and_then(|s| s.get("provider"))
+                .and_then(Json::as_str)
+        })
+        .or_else(|| obj.get("provider").and_then(Json::as_str))
+        .unwrap_or("")
+        .to_owned();
+    let model = output_val
+        .and_then(|o| o.get("model"))
+        .and_then(Json::as_str)
+        .or_else(|| {
+            spend_val
+                .and_then(|s| s.get("model"))
+                .and_then(Json::as_str)
+        })
+        .or_else(|| obj.get("model").and_then(Json::as_str))
+        .unwrap_or("")
+        .to_owned();
+    #[allow(
+        clippy::cast_precision_loss,
+        reason = "display cost in USD is formatted to cents and never summed back into ledger units"
+    )]
+    let cost = output_val
+        .and_then(|o| o.get("cost_usd"))
+        .and_then(Json::as_f64)
+        .or_else(|| obj.get("cost").and_then(Json::as_f64))
+        .or_else(|| {
+            spend_val
+                .and_then(|s| s.get("cost_micros"))
+                .and_then(Json::as_i64)
+                .map(|m| m as f64 / 1_000_000.0)
+        })
+        .unwrap_or(0.0);
+    let input_tokens = spend_val
+        .and_then(|s| s.get("input_tokens"))
+        .and_then(Json::as_i64)
+        .or_else(|| {
+            output_val
+                .and_then(|o| o.get("input_tokens"))
+                .and_then(Json::as_i64)
+        })
+        .or_else(|| obj.get("input_tokens").and_then(Json::as_i64))
+        .unwrap_or(0)
+        .max(0);
+    let output_tokens = spend_val
+        .and_then(|s| s.get("output_tokens"))
+        .and_then(Json::as_i64)
+        .or_else(|| {
+            output_val
+                .and_then(|o| o.get("output_tokens"))
+                .and_then(Json::as_i64)
+        })
+        .or_else(|| obj.get("output_tokens").and_then(Json::as_i64))
+        .unwrap_or(0)
+        .max(0);
+    let tokens = output_val
+        .and_then(|o| o.get("tokens"))
+        .and_then(Json::as_i64)
+        .or_else(|| obj.get("tokens").and_then(Json::as_i64))
+        .filter(|&n| n > 0)
+        .unwrap_or_else(|| input_tokens.saturating_add(output_tokens));
+    let started_ms = obj
+        .get("started_ms")
+        .and_then(Json::as_i64)
+        .unwrap_or(0)
+        .max(0);
+    let duration_ms = obj
+        .get("duration_ms")
+        .and_then(Json::as_i64)
+        .filter(|&d| d > 0)
+        .unwrap_or_else(|| {
+            if let Some(ended) = obj.get("ended_ms").and_then(Json::as_i64) {
+                ended.saturating_sub(started_ms).max(0)
+            } else if started_ms > 0 && matches!(state, "running" | "waiting") {
+                wrapper
+                    .get("now_ms")
+                    .and_then(Json::as_i64)
+                    .map_or(0, |now| now.saturating_sub(started_ms).max(0))
+            } else {
+                0
+            }
+        });
+    WebInvokedBilling {
+        provider,
+        model,
+        cost,
+        duration_ms,
+        tokens,
+        input_tokens,
+        output_tokens,
+        started_ms,
+    }
+}
+
+fn parse_web_invoked(
+    id: &str,
+    wrapper: &serde_json::Map<String, Json>,
+    record: &Json,
+) -> Option<tilolang_runtime::Invoked> {
+    let obj = record.as_object()?;
+    let str_field = |k: &str| obj.get(k).and_then(Json::as_str).unwrap_or("").to_owned();
+    let workspace = obj
+        .get("workspace")
+        .or_else(|| wrapper.get("workspace"))
+        .and_then(Json::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("workspace")
+        .to_owned();
+    let state = obj
+        .get("status")
+        .or_else(|| obj.get("state"))
+        .and_then(Json::as_str)
+        .unwrap_or("")
+        .to_owned();
+    let calls: Vec<String> = obj
+        .get("calls")
+        .and_then(Json::as_array)
+        .map(|arr| {
+            arr.iter()
+                .filter_map(Json::as_str)
+                .filter(|c| *c != id)
+                .map(str::to_owned)
+                .collect()
+        })
+        .unwrap_or_default();
+    let billing = parse_web_invoked_billing(wrapper, obj, &state);
+    let made: Vec<String> = obj
+        .get("made")
+        .and_then(Json::as_array)
+        .map(|arr| {
+            arr.iter()
+                .filter_map(Json::as_str)
+                .map(str::to_owned)
+                .collect()
+        })
+        .unwrap_or_default();
+    let usize_field = |k: &str| {
+        obj.get(k)
+            .and_then(Json::as_u64)
+            .and_then(|n| usize::try_from(n).ok())
+            .unwrap_or(0)
+    };
+    Some(tilolang_runtime::Invoked {
+        workspace,
+        id: id.to_owned(),
+        state,
+        action: str_field("action"),
+        title: str_field("title"),
+        summary: str_field("summary"),
+        failure: str_field("failure"),
+        calls,
+        provider: billing.provider,
+        model: billing.model,
+        cost: billing.cost,
+        made,
+        duration_ms: billing.duration_ms,
+        output: format_web_invocation_output(obj.get("output")),
+        changes: usize_field("changes"),
+        undone: usize_field("undone"),
+        undoable: obj.get("undoable").and_then(Json::as_bool).unwrap_or(false),
+        tokens: billing.tokens,
+        input_tokens: billing.input_tokens,
+        output_tokens: billing.output_tokens,
+        started_ms: billing.started_ms,
+    })
+}
+
+fn format_web_invocation_output(output: Option<&Json>) -> String {
+    const MAX_OUTPUT_CHARS: usize = 1200;
+    let Some(value) = output else {
+        return String::new();
+    };
+    let text = match value {
+        Json::Null => return String::new(),
+        Json::String(s) => s.trim().to_owned(),
+        Json::Object(map) => {
+            let visible: serde_json::Map<String, Json> = map
+                .iter()
+                .filter(|(k, _)| {
+                    !matches!(
+                        k.as_str(),
+                        "provider" | "model" | "cost_usd" | "tokens" | "taken" | "summary"
+                    )
+                })
+                .map(|(k, v)| (k.clone(), v.clone()))
+                .collect();
+            if visible.is_empty() {
+                return String::new();
+            }
+            serde_json::to_string_pretty(&Json::Object(visible)).unwrap_or_default()
+        }
+        other => serde_json::to_string_pretty(other).unwrap_or_default(),
+    };
+    let mut out = String::new();
+    for (idx, ch) in text.chars().enumerate() {
+        if idx >= MAX_OUTPUT_CHARS {
+            out.push('…');
+            break;
+        }
+        out.push(ch);
+    }
+    out
 }
 
 /// Whether a declared parameter type takes a workspace resource reference (or a container/union

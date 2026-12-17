@@ -1635,3 +1635,26 @@ d-al76i7if = Anhänge
 
 d-335opgad = Befehl löschen
     .doc = Der Befehl wurde im Gespräch ausgeführt. Der Entwurf ist wieder leer.
+
+d-dnjbrtqn = Thread löschen
+    .doc = Löscht einen Thread dauerhaft aus seinem Kanal oder seiner Direktunterhaltung.
+    .did = hat einen Thread gelöscht
+    .w-only-who-started-it-or-a = Nur wer ihn gestartet hat oder ein Moderator löscht einen Thread
+
+d-dnjbrtqn-from = Aus
+
+d-dnjbrtqn-t = Thread
+
+d-zy7uwdwa = Thread löschen
+
+d-rx7uj6fj = Chat verzweigen
+    .doc = Verzweigt eine Unterhaltung in einen neuen Thread und übernimmt Nachrichten bis einschließlich `up_to`.
+    .did = hat einen Chat verzweigt
+    .w-forked-chat = Verzweigter Chat
+    .w-fork = { $name } (Fork)
+
+d-rx7uj6fj-source = Quelle
+
+d-rx7uj6fj-up_to = Bis Nachricht
+
+d-rx7uj6fj-name = Name

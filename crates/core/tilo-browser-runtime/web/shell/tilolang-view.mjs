@@ -255,7 +255,11 @@ function morphNode(existing, next, activeEl, preserveInputValue) {
     if (attr === 'open' && existing.classList.contains('w-nav-disclosure')) continue;
     if (attr === 'value' && (existing.tagName === 'INPUT' || existing.tagName === 'TEXTAREA')) {
       const nextVal = next.getAttribute(attr) ?? '';
-      const clearedByApp = nextVal === '' && !preserveInputValue;
+      const prevAppVal = existing._tiloAppVal !== undefined
+        ? existing._tiloAppVal
+        : (existing.getAttribute('value') ?? '');
+      existing._tiloAppVal = nextVal;
+      const clearedByApp = nextVal === '' && prevAppVal !== '' && !preserveInputValue;
       if ((!isFocusedInput && (!preserveInputValue || existing.value === '')) || clearedByApp) {
         if (existing.value !== nextVal) existing.value = nextVal;
       }
@@ -273,7 +277,11 @@ function morphNode(existing, next, activeEl, preserveInputValue) {
   }
   if (existing.tagName === 'TEXTAREA') {
     const nextVal = next.textContent ?? '';
-    const clearedByApp = nextVal === '' && !preserveInputValue;
+    const prevAppVal = existing._tiloAppVal !== undefined
+      ? existing._tiloAppVal
+      : (existing.textContent ?? '');
+    existing._tiloAppVal = nextVal;
+    const clearedByApp = nextVal === '' && prevAppVal !== '' && !preserveInputValue;
     if ((!isFocusedInput && (!preserveInputValue || existing.value === '')) || clearedByApp) {
       if (existing.value !== nextVal) existing.value = nextVal;
     }
@@ -2049,6 +2057,131 @@ export function mountTilolangApp({
 
   /** Previously hydrated workspace document keys per watched app, used to forget revoked docs. */
   const hydratedDocKeys = new Map();
+  /** Live invocation tracking for `invoked(id)` telemetry on the web. */
+  const invocationCache = new Map();
+  let invocationSyncInFlight = false;
+  let invocationPollTimer = null;
+
+  function scheduleInvocationPollIfActive(wantedIds) {
+    if (disposed) return;
+    let hasActive = false;
+    for (const id of wantedIds) {
+      const entry = invocationCache.get(String(id || '').trim());
+      if (entry && (entry.state === 'running' || entry.state === 'waiting')) {
+        hasActive = true;
+        break;
+      }
+    }
+    if (hasActive) {
+      if (!invocationPollTimer) {
+        invocationPollTimer = setTimeout(() => {
+          invocationPollTimer = null;
+          void syncWantedInvocations({forceActive: true});
+        }, 450);
+      }
+    } else if (invocationPollTimer) {
+      clearTimeout(invocationPollTimer);
+      invocationPollTimer = null;
+    }
+  }
+
+  async function syncWantedInvocations({forceActive = false} = {}) {
+    if (!engine || handle == null || disposed || !client?.read) return;
+    if (typeof engine.mod.web_wanted_invocations !== 'function' || typeof engine.mod.web_set_invoked !== 'function') return;
+    if (invocationSyncInFlight) return;
+    let wanted = [];
+    try {
+      const parsed = JSON.parse(engine.mod.web_wanted_invocations(handle));
+      if (parsed?.ok && Array.isArray(parsed.ids)) wanted = parsed.ids;
+    } catch {
+      return;
+    }
+    if (wanted.length === 0) {
+      clearTimeout(invocationPollTimer);
+      invocationPollTimer = null;
+      return;
+    }
+    const now = Date.now();
+    const toFetch = [];
+    for (const rawId of wanted) {
+      const id = String(rawId || '').trim();
+      if (!id) continue;
+      const prev = invocationCache.get(id);
+      const isSettled = prev && prev.state && prev.state !== 'running' && prev.state !== 'waiting';
+      if (!prev || (!isSettled && (forceActive || now - prev.fetchedAt >= 450))) {
+        toFetch.push(id);
+      }
+    }
+    if (toFetch.length === 0) {
+      scheduleInvocationPollIfActive(wanted);
+      return;
+    }
+    invocationSyncInFlight = true;
+    try {
+      const results = await Promise.all(
+        toFetch.slice(0, 24).map(async id => {
+          try {
+            const raw = await client.read('tilo.invocations', id, {noDedupe: true});
+            const record = extractReadingRecord(raw);
+            return {id, record};
+          } catch {
+            return {id, record: null};
+          }
+        }),
+      );
+      if (disposed || !engine || handle == null) return;
+      const batch = [];
+      const fetchedAt = Date.now();
+      for (const {id, record} of results) {
+        if (record && typeof record === 'object') {
+          const state = String(record.status || record.state || '');
+          const callSigs = Array.isArray(record.calls)
+            ? record.calls.map(c => [c?.state || c?.status || '', c?.failure || '', Array.isArray(c?.made) ? c.made.length : 0])
+            : [];
+          const active = state === 'running' || state === 'waiting';
+          const startedMs = Number(record.started_ms || 0);
+          const liveElapsedSec = active && startedMs > 0
+            ? Math.max(0, Math.floor((fetchedAt - startedMs) / 1000))
+            : 0;
+          const spend = record.spend && typeof record.spend === 'object' ? record.spend : null;
+          const sig = JSON.stringify([
+            state,
+            callSigs,
+            record.ended_ms || 0,
+            record.duration_ms || 0,
+            liveElapsedSec,
+            record.failure || '',
+            record.output || '',
+            spend?.provider || record.provider || '',
+            spend?.model || record.model || '',
+            spend?.input_tokens || 0,
+            spend?.output_tokens || 0,
+            spend?.cost_micros || 0,
+            record.changes || 0,
+            record.undone || 0,
+          ]);
+          const prev = invocationCache.get(id);
+          invocationCache.set(id, {state, sig, fetchedAt});
+          if (!prev || prev.sig !== sig) {
+            batch.push({id, workspace: client?.workspaceId || '', now_ms: fetchedAt, record});
+          }
+        } else {
+          const prev = invocationCache.get(id);
+          invocationCache.set(id, {state: 'absent', sig: 'absent', fetchedAt});
+          if (!prev) batch.push({id, absent: true});
+        }
+      }
+      if (batch.length > 0) {
+        const applied = JSON.parse(engine.mod.web_set_invoked(handle, JSON.stringify(batch)));
+        if (!disposed && applied?.ok && typeof applied.body === 'string') {
+          applyWebBody(applied.body);
+        }
+      }
+    } finally {
+      invocationSyncInFlight = false;
+      if (!disposed) scheduleInvocationPollIfActive(wanted);
+    }
+  }
 
   function flushPendingEditPressed() {
     clearTimeout(editForwardTimer);
@@ -2138,14 +2271,31 @@ export function mountTilolangApp({
     await run;
   }
 
+  /** Cursor anchor for right-click `.w-ctx-popup` menus, cleared on close/toggle. */
+  let ctxMenuAnchor = null;
+
   /** Render new semantic HTML body from `WebUiPage`, preserving focus, caret, scroll, and floating menu placement. */
   function positionOpenMenus() {
     const vw = globalThis.innerWidth || 1280;
     const vh = globalThis.innerHeight || 800;
     for (const menu of surface.querySelectorAll('.w-menu-popup[data-menu-for], .w-menu-wrap.open > .w-menu-popup')) {
       const key = menu.dataset?.menuFor;
+      if (key && menu.classList.contains('w-ctx-popup') && ctxMenuAnchor && ctxMenuAnchor.key === key) {
+        const mw = Math.max(196, menu.offsetWidth || 216);
+        const mh = Math.min(400, menu.offsetHeight || 220);
+        let left = ctxMenuAnchor.x;
+        let top = ctxMenuAnchor.y;
+        if (left + mw > vw - 8) left = Math.max(8, vw - mw - 8);
+        if (top + mh > vh - 8) top = Math.max(8, vh - mh - 8);
+        menu.style.left = `${Math.round(left)}px`;
+        menu.style.top = `${Math.round(top)}px`;
+        continue;
+      }
       const trigger = key
-        ? surface.querySelector(`[data-menu-toggle="${CSS.escape(key)}"]`)
+        ? (
+          surface.querySelector(`[data-menu-toggle="${CSS.escape(key)}"]`)
+          ?? surface.querySelector(`[data-ctx-menu="${CSS.escape(key)}"]`)
+        )
         : menu.closest('.w-menu-wrap')?.querySelector('[data-a="menu_toggle"], [data-menu-toggle]');
       if (!trigger) continue;
       const tr = trigger.getBoundingClientRect?.();
@@ -2287,6 +2437,16 @@ export function mountTilolangApp({
     audio?.refresh();
     tickLiveWidgets();
     enableEditableBlocks();
+    const autoInput = surface.querySelector('input[autofocus]:not([data-autofocused="1"]), textarea[autofocus]:not([data-autofocused="1"])');
+    if (autoInput) {
+      autoInput.dataset.autofocused = '1';
+      try {
+        autoInput.focus({preventScroll: true});
+        if (autoInput.tagName === 'INPUT' && typeof autoInput.select === 'function' && autoInput.value) {
+          autoInput.select();
+        }
+      } catch {}
+    }
     positionOpenMenus();
     if (drawer) {
       if (!surface.contains(drawer.trigger) || !surface.contains(drawer.shell)) closeDrawer(false);
@@ -2299,6 +2459,7 @@ export function mountTilolangApp({
     }
     onNoticesChanged?.();
     reportDocument();
+    void syncWantedInvocations();
   }
 
   function sendWebCmd(cmd, {debounceForward = false} = {}) {
@@ -2523,9 +2684,27 @@ export function mountTilolangApp({
       return;
     }
 
+    const copyCodeBtn = ev.target?.closest?.('[data-copy-code]');
+    if (copyCodeBtn) {
+      ev.stopPropagation();
+      const pre = copyCodeBtn.closest('.w-code-block')?.querySelector('pre code, pre');
+      const text = pre?.textContent ?? '';
+      if (text && navigator?.clipboard?.writeText) {
+        void navigator.clipboard.writeText(text).then(() => {
+          const prev = copyCodeBtn.textContent;
+          copyCodeBtn.textContent = 'Copied';
+          setTimeout(() => {
+            if (!disposed) copyCodeBtn.textContent = prev || 'Copy';
+          }, 1400);
+        }, () => {});
+      }
+      return;
+    }
+
     const menuToggle = ev.target?.closest?.('[data-menu-toggle], [data-a="menu_toggle"]');
     if (menuToggle) {
       ev.stopPropagation();
+      ctxMenuAnchor = null;
       const key = menuToggle.dataset.menuToggle || menuToggle.dataset.k;
       if (key) sendWebCmd({kind: 'menu_toggle', key});
       return;
@@ -2679,8 +2858,23 @@ export function mountTilolangApp({
 
     // Clicking anywhere outside an open menu closes it cleanly
     if (surface.querySelector('.w-menu-wrap.open, .w-menu-popup[data-menu-for]') && !ev.target?.closest?.('.w-menu-wrap, .w-menu-popup, .w-overflow-menu')) {
+      ctxMenuAnchor = null;
       sendWebCmd({kind: 'menu_close'});
     }
+  });
+
+  // Right-click context menu on any NavItem or ListItem declaring a `part menu:` in tilolang
+  surface.addEventListener('contextmenu', ev => {
+    const target = ev.target;
+    if (target?.closest?.('input, textarea, select, [contenteditable="true"]')) return;
+    const ctxEl = target?.closest?.('[data-ctx-menu]');
+    if (!ctxEl) return;
+    const key = ctxEl.dataset?.ctxMenu;
+    if (!key) return;
+    ev.preventDefault();
+    ev.stopPropagation();
+    ctxMenuAnchor = {key, x: ev.clientX, y: ev.clientY};
+    sendWebCmd({kind: 'menu_open', key});
   });
 
   // ── Interactive heavy Web surfaces (Map, Sheet, Terminal, Curve, Crop, Paint, Clock, Countdown) ──
@@ -2995,6 +3189,7 @@ export function mountTilolangApp({
   const onDocClick = ev => {
     if (!disposed && !surface.contains(ev.target)) {
       if (surface.querySelector('.w-menu-wrap.open, .w-menu-popup[data-menu-for]')) {
+        ctxMenuAnchor = null;
         sendWebCmd({kind: 'menu_close'});
       }
       for (const det of surface.querySelectorAll('details.w-overflow-menu[open]')) {
@@ -3003,6 +3198,16 @@ export function mountTilolangApp({
     }
   };
   doc.addEventListener('click', onDocClick);
+
+  const onDocKeydown = ev => {
+    if (disposed || ev.key !== 'Escape') return;
+    if (surface.querySelector('.w-menu-wrap.open, .w-menu-popup[data-menu-for]')) {
+      ev.preventDefault();
+      ctxMenuAnchor = null;
+      sendWebCmd({kind: 'menu_close'});
+    }
+  };
+  doc.addEventListener('keydown', onDocKeydown);
 
   // Handle native `<form class="w-modal" data-a="form_submit" data-form-id="...">` submit (Enter key or Submit button)
   surface.addEventListener('submit', ev => {
@@ -3109,6 +3314,7 @@ export function mountTilolangApp({
     }
     if (ev.key === 'Escape' && surface.querySelector('.w-menu-wrap.open, .w-menu-popup[data-menu-for]')) {
       ev.preventDefault();
+      ctxMenuAnchor = null;
       sendWebCmd({kind: 'menu_close'});
       return;
     }
@@ -3483,8 +3689,10 @@ export function mountTilolangApp({
       clearTimeout(resizeTimer);
       clearTimeout(hydrateDebounceTimer);
       clearTimeout(liveWidgetTimer);
+      clearTimeout(invocationPollTimer);
       doc.removeEventListener('visibilitychange', tickLiveWidgets);
       doc.removeEventListener('click', onDocClick);
+      doc.removeEventListener('keydown', onDocKeydown);
       resizeObserver?.disconnect();
       unsubChanges?.();
       unsubDurable?.();

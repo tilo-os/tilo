@@ -60,6 +60,15 @@ fn initials(name: &str) -> String {
     out.to_uppercase()
 }
 
+fn write_resource_drag_attrs(resource: Option<&str>, title: Option<&str>, out: &mut String) {
+    if let Some(res) = resource.map(str::trim).filter(|s| !s.is_empty()) {
+        let _ = write!(out, " draggable=\"true\" data-resource=\"{}\"", escape(res));
+        if let Some(t) = title.map(str::trim).filter(|s| !s.is_empty()) {
+            let _ = write!(out, " data-title=\"{}\"", escape(t));
+        }
+    }
+}
+
 // ── Card & CardGrid ─────────────────────────────────────────────────────────
 
 impl WebRender for Card {
@@ -69,6 +78,13 @@ impl WebRender for Card {
         let click = if interactive { " interactive" } else { "" };
         let _ = write!(out, "<section class=\"w-card{sel}{click}\"");
         ctx.write_key_attr(out);
+        let drag_res = props
+            .item
+            .as_ref()
+            .map(|r| r.0.as_str())
+            .filter(|s| !s.is_empty())
+            .or_else(|| ctx.presented_resource());
+        write_resource_drag_attrs(drag_res, props.title.as_deref(), out);
         if let Some(a11y) = props
             .accessible_name
             .as_deref()
@@ -198,7 +214,10 @@ impl WebRender for DisclosureRow {
             Some(false) => " data-expanded",
             None => "",
         };
-        let _ = write!(out, "<details class=\"w-disclosure{dense}\"{open_attr}");
+        let _ = write!(
+            out,
+            "<details class=\"w-disclosure{dense}\" data-tilo-component=\"disclosure-row\"{open_attr}"
+        );
         ctx.write_key_attr(out);
         out.push('>');
         out.push_str("<summary class=\"w-disclosure-header\"");
@@ -399,6 +418,13 @@ impl WebRender for ListRow {
         }
         let _ = write!(out, "<div class=\"{cls}\" role=\"listitem\"");
         ctx.write_key_attr(out);
+        let drag_res = props
+            .item
+            .as_ref()
+            .map(|r| r.0.as_str())
+            .filter(|s| !s.is_empty())
+            .or_else(|| ctx.presented_resource());
+        write_resource_drag_attrs(drag_res, Some(props.title.as_str()), out);
         if interactive {
             ctx.write_event_attrs("activate", out);
             out.push_str(" tabindex=\"0\"");
@@ -568,6 +594,18 @@ impl WebRender for DescribedList {
         }
         if props.page_column {
             out.push_str(" data-page-column");
+        }
+        if props.at_measure {
+            out.push_str(r#" data-at-measure="1""#);
+        }
+        if props.dialogue {
+            out.push_str(r#" data-dialogue="1""#);
+        }
+        if let Some((start, count, total)) = ctx.rows_window() {
+            let _ = write!(
+                out,
+                " data-row-start=\"{start}\" data-row-count=\"{count}\" data-row-total=\"{total}\""
+            );
         }
         if let Some(n) = props.name.as_deref() {
             let _ = write!(out, " aria-label=\"{}\"", escape(n));
@@ -759,7 +797,10 @@ impl WebRender for Slider {
 impl WebRender for ToggleGroup {
     fn render_web(props: ToggleGroupProps, ctx: &mut WebRenderCtx<'_>, out: &mut String) {
         let fill = if props.fill { " fill" } else { "" };
-        let _ = write!(out, "<div class=\"w-seg-group{fill}\" role=\"radiogroup\"");
+        let _ = write!(
+            out,
+            "<div class=\"w-seg-group w-toggle-group{fill}\" role=\"radiogroup\""
+        );
         ctx.write_key_attr(out);
         if let Some(l) = props.label.as_deref().or(props.caption.as_deref()) {
             let _ = write!(out, " aria-label=\"{}\"", escape(l));
@@ -1124,7 +1165,7 @@ impl WebRender for Image {
         if web_image(src) {
             let _ = write!(
                 out,
-                "<img class=\"w-image\" src=\"{}\" alt=\"{}\"",
+                "<img class=\"w-image\" src=\"{}\" alt=\"{}\" loading=\"lazy\" decoding=\"async\"",
                 escape(src),
                 escape(alt)
             );
@@ -1867,19 +1908,28 @@ impl WebRender for MediaGrid {
 
 impl WebRender for DropZone {
     fn render_web(props: DropZoneProps, ctx: &mut WebRenderCtx<'_>, out: &mut String) {
-        out.push_str("<div class=\"w-dropzone\"");
+        out.push_str("<div class=\"w-dropzone w-drop-zone\" data-drop-zone=\"1\"");
         ctx.write_key_attr(out);
         out.push('>');
         if let Some(icon) = props.icon {
+            out.push_str("<div class=\"w-dropzone-icon\">");
             out.push_str(&ctx.icon_svg(icon));
+            out.push_str("</div>");
         }
         let _ = write!(
             out,
-            "<div class=\"w-empty-title\">{}</div>",
+            "<div class=\"w-dropzone-title\">{}</div>",
             escape(&props.title)
         );
-        if let Some(msg) = props.message.as_deref() {
-            let _ = write!(out, "<div class=\"w-empty-msg\">{}</div>", escape(msg));
+        if let Some(msg) = props.message.as_deref().filter(|s| !s.is_empty()) {
+            let _ = write!(out, "<div class=\"w-dropzone-msg\">{}</div>", escape(msg));
+        }
+        if let Some(act) = props.action.as_deref().filter(|s| !s.is_empty())
+            && ctx.has_event("choose")
+        {
+            out.push_str("<button type=\"button\" class=\"w-btn secondary small\"");
+            ctx.write_event_attrs("choose", out);
+            let _ = write!(out, ">{}</button>", escape(act));
         }
         out.push_str("</div>");
     }
@@ -1897,21 +1947,51 @@ impl WebRender for DragRun {
 }
 
 impl WebRender for DragSource {
-    fn render_web(_props: DragSourceProps, ctx: &mut WebRenderCtx<'_>, out: &mut String) {
-        out.push_str("<div class=\"w-drag-source\"");
+    fn render_web(props: DragSourceProps, ctx: &mut WebRenderCtx<'_>, out: &mut String) {
+        out.push_str(
+            "<div class=\"w-drag-source\" data-tilo-component=\"drag-source\" draggable=\"true\"",
+        );
         ctx.write_key_attr(out);
+        let res = (!props.resource.is_empty())
+            .then_some(props.resource.as_str())
+            .or_else(|| ctx.presented_resource());
+        if let Some(r) = res {
+            let _ = write!(out, " data-resource=\"{}\"", escape(r));
+        }
+        let title = props.title.as_deref().filter(|s| !s.is_empty()).or(res);
+        if let Some(t) = title {
+            let _ = write!(out, " data-title=\"{}\"", escape(t));
+        }
+        if ctx.has_event("activate") {
+            ctx.write_event_attrs("activate", out);
+        }
         out.push('>');
-        ctx.render_part("content", out);
+        if ctx.has_part("content") {
+            ctx.render_part("content", out);
+        } else {
+            ctx.render_default_children(out);
+        }
         out.push_str("</div>");
     }
 }
 
 impl WebRender for DropTarget {
-    fn render_web(_props: DropTargetProps, ctx: &mut WebRenderCtx<'_>, out: &mut String) {
-        out.push_str("<div class=\"w-drop-target\"");
+    fn render_web(props: DropTargetProps, ctx: &mut WebRenderCtx<'_>, out: &mut String) {
+        let fill = if props.fill_height { " fill" } else { "" };
+        let _ = write!(
+            out,
+            "<div class=\"w-drop-target w-drop-zone{fill}\" data-drop-zone=\"1\""
+        );
         ctx.write_key_attr(out);
+        if ctx.has_event("drop") {
+            out.push_str(" data-drop-ev=\"drop\"");
+        }
         out.push('>');
-        ctx.render_part("content", out);
+        if ctx.has_part("content") {
+            ctx.render_part("content", out);
+        } else {
+            ctx.render_default_children(out);
+        }
         out.push_str("</div>");
     }
 }

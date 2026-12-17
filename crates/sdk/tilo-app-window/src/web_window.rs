@@ -9,6 +9,7 @@
 //!   `impl AndroidRender for W`) inside its owning `crates/ui/*` crate.
 //! - Zero native widget allocation, zero Taffy pixel layout, zero Vello raster painting.
 
+use std::cell::RefCell;
 use std::collections::{BTreeSet, HashMap};
 use std::fmt::Write as _;
 
@@ -32,6 +33,14 @@ pub struct ActiveNotice {
     pub undo: bool,
 }
 
+/// A paged window of rows held for one `VirtualList` / `DataTable` / `Board`.
+#[derive(Clone, Debug, Default)]
+struct RowWindow {
+    start: u32,
+    total: u32,
+    rows: Vec<Node>,
+}
+
 /// Unified multi-platform window state for Web and Android/mobile targets over
 /// `tilo_render_protocol::patch::ToUi`.
 pub struct WebWindow {
@@ -40,7 +49,7 @@ pub struct WebWindow {
     detail: Option<Node>,
     detail_target: Option<tilo_render_protocol::patch::ResourceRef>,
     bound: HashMap<(Level, String), WireVal>,
-    rows: HashMap<(Level, String), Vec<Node>>,
+    rows: HashMap<(Level, String), RowWindow>,
     dirty_lists: BTreeSet<(Level, String)>,
     active_form: Option<Form>,
     active_ask: Option<Ask>,
@@ -48,6 +57,8 @@ pub struct WebWindow {
     open_menus: BTreeSet<String>,
     viewport: (u32, u32),
     theme: Theme,
+    viewer_id: Option<String>,
+    nav_selected_stack: RefCell<Vec<Option<String>>>,
 }
 
 impl WebWindow {
@@ -68,7 +79,18 @@ impl WebWindow {
             open_menus: BTreeSet::new(),
             viewport,
             theme,
+            viewer_id: None,
+            nav_selected_stack: RefCell::new(Vec::new()),
         }
+    }
+
+    /// Record the signed-in viewer's member id so message items can distinguish the viewer's own
+    /// messages (`data-mine="1"`) from other workspace members and agents.
+    pub fn set_viewer_id(&mut self, viewer_id: Option<&str>) {
+        self.viewer_id = viewer_id
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned);
     }
 
     /// The complete stylesheet: `--tilo-*` theme tokens plus `tilo-ui-base`'s component CSS.
@@ -105,6 +127,15 @@ impl WebWindow {
     pub fn toggle_menu(&mut self, key: &str) {
         if !self.open_menus.remove(key) {
             self.open_menus.clear();
+            self.open_menus.insert(key.to_owned());
+        }
+    }
+
+    /// Open an ephemeral popup/menu keyed by `key` (used by right-click context menus so
+    /// right-clicking an item always opens/repositions its menu rather than toggling it shut).
+    pub fn open_menu(&mut self, key: &str) {
+        self.open_menus.clear();
+        if !key.is_empty() {
             self.open_menus.insert(key.to_owned());
         }
     }
@@ -179,7 +210,7 @@ impl WebWindow {
     pub fn tree_selection(&self, tree_key: &str, row_key: &str) -> Option<(Level, WireVal)> {
         let (level, tree) = self.find_node(tree_key)?;
         let row = match self.rows.get(&(level, tree.key.clone())) {
-            Some(rows) => rows.iter().find_map(|row| row.find(row_key))?,
+            Some(rows) => rows.rows.iter().find_map(|row| row.find(row_key))?,
             None => tree.find(row_key)?,
         };
         tree_choice(tree, row).map(|item| (level, WireVal::Ref(item.clone())))
@@ -238,9 +269,21 @@ impl WebWindow {
                 self.bound.insert((level, key), value);
             }
             ToUi::Rows {
-                level, list, rows, ..
+                level,
+                list,
+                len,
+                start,
+                rows,
+                ..
             } => {
-                self.rows.insert((level, list), rows);
+                self.rows.insert(
+                    (level, list),
+                    RowWindow {
+                        start,
+                        total: len,
+                        rows,
+                    },
+                );
             }
             ToUi::RowsChanged {
                 level,
@@ -249,35 +292,48 @@ impl WebWindow {
                 ..
             } => {
                 let mut needs_refetch = false;
-                let rows = self.rows.entry((level, list.clone())).or_default();
+                let window = self.rows.entry((level, list.clone())).or_default();
                 for change in changes {
                     match change {
                         RowChange::Reset => {
-                            rows.clear();
+                            window.start = 0;
+                            window.total = 0;
+                            window.rows.clear();
                             needs_refetch = true;
                         }
                         RowChange::Removed { index } => {
-                            let idx = index as usize;
-                            if idx < rows.len() {
-                                rows.remove(idx);
+                            window.total = window.total.saturating_sub(1);
+                            if index >= window.start {
+                                let local = (index.saturating_sub(window.start)) as usize;
+                                if local < window.rows.len() {
+                                    window.rows.remove(local);
+                                }
+                            } else {
+                                needs_refetch = true;
                             }
                         }
                         RowChange::Moved { from, to } => {
-                            let f = from as usize;
-                            if f < rows.len() {
-                                let row = rows.remove(f);
-                                let t = (to as usize).min(rows.len());
-                                rows.insert(t, row);
+                            if from >= window.start && to >= window.start {
+                                let f = (from.saturating_sub(window.start)) as usize;
+                                if f < window.rows.len() {
+                                    let row = window.rows.remove(f);
+                                    let t = ((to.saturating_sub(window.start)) as usize)
+                                        .min(window.rows.len());
+                                    window.rows.insert(t, row);
+                                }
+                            } else {
+                                needs_refetch = true;
                             }
                         }
                         RowChange::Changed { row } => {
-                            if let Some(slot) = rows.iter_mut().find(|r| r.key == row.key) {
+                            if let Some(slot) = window.rows.iter_mut().find(|r| r.key == row.key) {
                                 *slot = *row;
                             } else {
-                                rows.push(*row);
+                                window.rows.push(*row);
                             }
                         }
                         RowChange::Inserted { .. } => {
+                            window.total = window.total.saturating_add(1);
                             needs_refetch = true;
                         }
                     }
@@ -314,6 +370,9 @@ impl WebWindow {
                         break;
                     }
                 }
+                if msg.starts_with("engine pending") || msg.starts_with("file choose pending") {
+                    return;
+                }
                 // The latest message owns the window's one action. Empty
                 // words withdraw it, including any previous Undo button.
                 self.notice = (!msg.is_empty()).then(|| ActiveNotice {
@@ -339,8 +398,8 @@ impl WebWindow {
         {
             return Some((Level::Root, found));
         }
-        for ((level, _), list) in &self.rows {
-            for row in list {
+        for ((level, _), window) in &self.rows {
+            for row in &window.rows {
                 if let Some(found) = row.find(key) {
                     return Some((*level, found));
                 }
@@ -357,6 +416,15 @@ impl WebWindow {
     /// Return all virtual list keys in the active trees that need initial row ranges requested.
     #[must_use]
     pub fn virtual_list_keys(&self) -> Vec<(Level, String)> {
+        self.virtual_list_specs()
+            .into_iter()
+            .map(|(level, key, _)| (level, key))
+            .collect()
+    }
+
+    /// Return all virtual lists in the active trees as `(level, key, follow_end)`.
+    #[must_use]
+    pub fn virtual_list_specs(&self) -> Vec<(Level, String, bool)> {
         let mut out = Vec::new();
         for (level, tree) in [(Level::Root, &self.root), (Level::Detail, &self.detail)] {
             if let Some(node) = tree {
@@ -364,6 +432,18 @@ impl WebWindow {
             }
         }
         out
+    }
+
+    /// Active paged window `(start, rendered_count, total_len)` for a virtual list.
+    #[must_use]
+    pub fn row_window(&self, level: Level, list: &str) -> Option<(u32, u32, u32)> {
+        let window = self.rows.get(&(level, list.to_owned()))?;
+        let count = u32::try_from(window.rows.len()).unwrap_or(u32::MAX);
+        Some((
+            window.start,
+            count,
+            window.total.max(window.start.saturating_add(count)),
+        ))
     }
 
     /// Drain virtual lists that received `Inserted` or `Reset` row changes and need a fresh row range.
@@ -381,7 +461,12 @@ impl WebWindow {
     #[must_use]
     pub fn render(&self) -> String {
         let mut out = String::with_capacity(4096);
-        out.push_str("<div class=\"w-root\">");
+        let theme_mode = if self.theme.document.is_dark() {
+            "dark"
+        } else {
+            "light"
+        };
+        let _ = write!(out, "<div class=\"w-root\" data-theme=\"{theme_mode}\">");
         // Opening the window's own view as a detail presents the same navigation
         // twice. Render that detail once, preserving its live actions and bindings.
         let root_nav = self.root.as_ref().and_then(window_navigation);
@@ -514,10 +599,39 @@ impl WebWindow {
                 let mut ctx = WebRenderCtx::new(&mut host);
                 // Part-only components (e.g. ui.NavItem, ui.NavSection, ui.Property,
                 // ui.Fact, ui.MenuItem) or incomplete props return Ok(false)/Err and fall through.
-                if matches!(
+                let pushed_nav = name == "NavList";
+                if pushed_nav {
+                    let sel = node
+                        .props
+                        .get("selected")
+                        .and_then(wire_text)
+                        .map(str::to_owned);
+                    self.nav_selected_stack.borrow_mut().push(sel);
+                }
+                let start = out.len();
+                let rendered = matches!(
                     components().render_web(name, &mut source, &mut ctx, out),
                     Ok(true)
-                ) {
+                );
+                if pushed_nav {
+                    self.nav_selected_stack.borrow_mut().pop();
+                }
+                if rendered {
+                    if node.events.contains_key("drop") {
+                        inject_root_attr(out, start, "data-drop-files=\"1\"");
+                    }
+                    match name {
+                        "CodeEditor" | "CodeBlock" => {
+                            inject_root_attr(out, start, "data-tilo-component=\"code-block\"");
+                        }
+                        "CallTile" => {
+                            inject_root_attr(out, start, "data-tilo-component=\"voice-stage\"");
+                        }
+                        "Reading" | "BlockEditor" => {
+                            annotate_code_blocks(out, start);
+                        }
+                        _ => {}
+                    }
                     return;
                 }
             }
@@ -769,6 +883,271 @@ impl WebWindow {
 
     /// Render slot/part-only components (`ui.NavItem`, `ui.NavSection`, `ui.MenuItem`, `ui.Property`,
     /// `ui.Fact`, `ui.DataTableRow`, `ui.BoardList`, etc.) that stand inside a parent's part slot.
+    fn render_nav_node_refs(
+        &self,
+        level: Level,
+        tree: Option<&Node>,
+        children: &[&Node],
+        out: &mut String,
+    ) {
+        let mut flat: Vec<&Node> = Vec::new();
+        for child in children {
+            collect_nav_nodes(child, &mut flat);
+        }
+        let known_keys: std::collections::HashSet<&str> = flat
+            .iter()
+            .filter(|n| component_name(&n.kind) == Some("NavItem"))
+            .filter_map(|n| nav_item_key(n))
+            .collect();
+        let mut by_parent: HashMap<&str, Vec<&Node>> = HashMap::new();
+        let mut top: Vec<&Node> = Vec::with_capacity(flat.len());
+        let mut all_items: Vec<&Node> = Vec::new();
+        for node in flat {
+            if component_name(&node.kind) == Some("NavItem") {
+                all_items.push(node);
+                let key = nav_item_key(node).unwrap_or("");
+                let parent = nav_item_parent(node)
+                    .filter(|p| !p.is_empty() && *p != key && known_keys.contains(*p));
+                if let Some(p) = parent {
+                    by_parent.entry(p).or_default().push(node);
+                } else {
+                    top.push(node);
+                }
+            } else {
+                top.push(node);
+            }
+        }
+        let mut seen: std::collections::HashSet<&str> = std::collections::HashSet::new();
+        for node in top {
+            if component_name(&node.kind) == Some("NavItem") {
+                self.render_nav_branch(level, tree, node, &mut by_parent, &mut seen, 0, out);
+            } else if let Some(list) = tree {
+                self.render_nav_entry(level, list, node, out);
+            } else {
+                self.render_node(level, node, out);
+            }
+        }
+        for node in all_items {
+            let key = nav_item_key(node).unwrap_or("");
+            if !key.is_empty() && !seen.contains(key) {
+                self.render_nav_branch(level, tree, node, &mut by_parent, &mut seen, 0, out);
+            }
+        }
+    }
+
+    fn render_nav_branch<'a>(
+        &self,
+        level: Level,
+        tree: Option<&Node>,
+        node: &'a Node,
+        by_parent: &mut HashMap<&'a str, Vec<&'a Node>>,
+        seen: &mut std::collections::HashSet<&'a str>,
+        depth: usize,
+        out: &mut String,
+    ) {
+        let key = nav_item_key(node).unwrap_or("");
+        if !key.is_empty() && !seen.insert(key) {
+            return;
+        }
+        let kids = if key.is_empty() {
+            None
+        } else {
+            by_parent.remove(key).filter(|k| !k.is_empty())
+        };
+        if let Some(kids) = kids {
+            let child_cls = if depth > 0 { " tree-child" } else { "" };
+            let _ = write!(
+                out,
+                "<div class=\"w-nav-tree-group{child_cls}\" data-depth=\"{depth}\" data-tree-depth=\"{depth}\" style=\"--tree-depth:{depth}\">"
+            );
+            out.push_str("<div class=\"w-nav-tree-row\">");
+            let _ = write!(
+                out,
+                "<button type=\"button\" class=\"w-nav-tree-toggle\" data-tree-toggle=\"1\" aria-label=\"Toggle branch\" aria-expanded=\"true\">{}</button>",
+                tilo_ui_base::icons::glyph_svg(tilo_ui_base::icons::Icon::ChevronDown)
+            );
+            self.render_nav_item_button(level, tree, node, depth, out);
+            out.push_str("</div><div class=\"w-nav-tree-children\" role=\"group\">");
+            for kid in kids {
+                self.render_nav_branch(
+                    level,
+                    tree,
+                    kid,
+                    by_parent,
+                    seen,
+                    depth.saturating_add(1),
+                    out,
+                );
+            }
+            out.push_str("</div></div>");
+        } else {
+            self.render_nav_item_button(level, tree, node, depth, out);
+        }
+    }
+
+    #[allow(
+        clippy::too_many_lines,
+        reason = "renders nav item button, tree depth, icon/badge, hover menu button, and popup"
+    )]
+    fn render_nav_item_button(
+        &self,
+        level: Level,
+        tree: Option<&Node>,
+        node: &Node,
+        depth: usize,
+        out: &mut String,
+    ) {
+        let nav_key = nav_item_key(node);
+        let menu_items = node_menu_children(node);
+        let has_menu = !menu_items.is_empty() && !node.key.is_empty();
+        let menu_open = has_menu && self.open_menus.contains(&node.key);
+        let label = node
+            .props
+            .get("label")
+            .or_else(|| node.props.get("title"))
+            .and_then(wire_text)
+            .unwrap_or("");
+        let list_selected = self
+            .nav_selected_stack
+            .borrow()
+            .last()
+            .and_then(|s| s.as_deref())
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned);
+        let selected_from_list = nav_key.is_some_and(|k| {
+            list_selected.as_deref().map_or_else(
+                || self.detail_target.as_ref().is_some_and(|t| t.id == k),
+                |s| s == k,
+            )
+        });
+        let tree_selected = tree
+            .and_then(|list| list.props.get("selected"))
+            .and_then(wire_text);
+        let selected = (tree_selected.is_some() && tree_selected == nav_key)
+            || selected_from_list
+            || node
+                .props
+                .get("selected")
+                .and_then(wire_bool)
+                .unwrap_or(false);
+        let unread = node
+            .props
+            .get("unread")
+            .and_then(wire_bool)
+            .unwrap_or(false);
+        let speaking = node
+            .props
+            .get("speaking")
+            .and_then(wire_bool)
+            .unwrap_or(false);
+        let sel = if selected { " selected" } else { "" };
+        let unr = if unread { " unread" } else { "" };
+        let spk = if speaking { " speaking" } else { "" };
+        let child_cls = if depth > 0 { " tree-child" } else { "" };
+        if has_menu {
+            let open_cls = if menu_open { " open" } else { "" };
+            let _ = write!(
+                out,
+                "<div class=\"w-nav-item-wrap{sel}{open_cls}{child_cls}\" data-ctx-menu=\"{}\"",
+                escape(&node.key)
+            );
+            if depth > 0 {
+                let _ = write!(
+                    out,
+                    " data-tree-depth=\"{depth}\" style=\"--tree-depth:{depth}\""
+                );
+            }
+            out.push('>');
+        }
+        let _ = write!(
+            out,
+            "<button type=\"button\" class=\"w-nav-item{sel}{unr}{spk}{}\" data-tree-depth=\"{depth}\"",
+            if has_menu { " has-menu" } else { child_cls }
+        );
+        if depth > 0 && !has_menu {
+            let _ = write!(out, " style=\"--tree-depth:{depth}\"");
+        }
+        if selected {
+            out.push_str(" aria-current=\"page\"");
+        }
+        if speaking {
+            out.push_str(" data-speaking=\"1\"");
+        }
+        if let Some(nk) = nav_key.filter(|s| !s.is_empty()) {
+            let _ = write!(out, " data-nav-key=\"{}\"", escape(nk));
+        }
+        write_node_drag_attrs(node, None, Some(label), out);
+        if node.events.contains_key("select") {
+            write_node_key(node, out);
+            write_node_event(node, None, "select", out);
+        } else if let Some(list) = tree.filter(|n| n.events.contains_key("select"))
+            && let Some(value) = nav_key
+        {
+            write_node_event(list, None, "select", out);
+            let _ = write!(out, r#" data-ev-val="{}""#, escape(value));
+        } else {
+            write_node_key(node, out);
+            write_node_event(node, None, "activate", out);
+        }
+        out.push('>');
+        if let Some(icon_name) = node.props.get("icon").and_then(wire_text)
+            && let Some(icon) = tilo_ui_base::icons::Icon::from_name(icon_name)
+        {
+            out.push_str(&tilo_ui_base::icons::glyph_svg(icon));
+        }
+        let secondary = node
+            .props
+            .get("secondary")
+            .and_then(wire_text)
+            .filter(|s| !s.is_empty());
+        if let Some(sub) = secondary {
+            let _ = write!(
+                out,
+                "<span class=\"w-nav-item-text\"><span class=\"w-nav-item-label\">{}</span><span class=\"w-nav-item-sub\">{}</span></span>",
+                escape(label),
+                escape(sub)
+            );
+        } else {
+            let _ = write!(
+                out,
+                "<span class=\"w-nav-item-label\">{}</span>",
+                escape(label)
+            );
+        }
+        let mentions = node.props.get("mentions").and_then(wire_int).unwrap_or(0);
+        let live = node.props.get("live").and_then(wire_int).unwrap_or(0);
+        let count = node.props.get("count").and_then(wire_int).unwrap_or(0);
+        if mentions > 0 {
+            let _ = write!(out, "<span class=\"w-badge tone-accent\">{mentions}</span>");
+        } else if live > 0 {
+            let _ = write!(out, "<span class=\"w-badge tone-accent\">{live}</span>");
+        } else if count > 0 {
+            let _ = write!(out, "<span class=\"w-badge tone-neutral\">{count}</span>");
+        }
+        out.push_str("</button>");
+        if has_menu {
+            let _ = write!(
+                out,
+                "<button type=\"button\" class=\"w-nav-item-more\" data-a=\"menu_toggle\" data-menu-toggle=\"{}\" data-k=\"{}\" aria-haspopup=\"menu\" aria-expanded=\"{menu_open}\" aria-label=\"More actions\" title=\"More actions\">{}</button>",
+                escape(&node.key),
+                escape(&node.key),
+                tilo_ui_base::icons::glyph_svg(tilo_ui_base::icons::Icon::MoreHorizontal)
+            );
+            if menu_open {
+                let _ = write!(
+                    out,
+                    "<div class=\"w-menu-popup w-ctx-popup\" role=\"menu\" data-menu-for=\"{}\">",
+                    escape(&node.key)
+                );
+                for item in menu_items {
+                    self.render_node(level, item, out);
+                }
+                out.push_str("</div>");
+            }
+            out.push_str("</div>");
+        }
+    }
+
     #[allow(
         clippy::too_many_lines,
         reason = "renders part-only components that stand inside parent part slots"
@@ -815,233 +1194,20 @@ impl WebWindow {
                     }
                     out.push_str("</div>");
                 }
-                for child in node.children.iter().filter(|child| !is_menu(child)) {
-                    if let Some(list) = tree {
-                        self.render_nav_entry(level, list, child, out);
-                    } else {
-                        self.render_node(level, child, out);
-                    }
-                }
+                let section_children: Vec<&Node> = node
+                    .children
+                    .iter()
+                    .filter(|child| !is_menu(child))
+                    .collect();
+                self.render_nav_node_refs(level, tree, &section_children, out);
                 out.push_str("</div>");
             }
             "NavItem" => {
-                let label = node
-                    .props
-                    .get("label")
-                    .or_else(|| node.props.get("title"))
-                    .and_then(wire_text)
-                    .unwrap_or("");
-                let key = node.props.get("key").and_then(wire_text);
-                let selected = tree
-                    .and_then(|list| list.props.get("selected"))
-                    .and_then(wire_text);
-                let current = selected.is_some() && selected == key;
-                let sel = if current || node.props.get("selected").and_then(wire_bool) == Some(true)
-                {
-                    " selected"
-                } else {
-                    ""
-                };
-                let _ = write!(out, "<button type=\"button\" class=\"w-nav-item{sel}\"");
-                if !sel.is_empty() {
-                    out.push_str(r#" aria-current="page""#);
-                }
-                let mentions = node
-                    .props
-                    .get("mentions")
-                    .and_then(wire_int)
-                    .unwrap_or_default();
-                let live = node
-                    .props
-                    .get("live")
-                    .and_then(wire_int)
-                    .unwrap_or_default();
-                if node.props.get("unread").and_then(wire_bool) == Some(true)
-                    || live > 0
-                    || mentions > 0
-                {
-                    out.push_str(" data-unread");
-                }
-                if node.events.contains_key("select") {
-                    write_node_event(node, None, "select", out);
-                } else if let Some(list) = tree.filter(|n| n.events.contains_key("select"))
-                    && let Some(value) = key
-                {
-                    write_node_event(list, None, "select", out);
-                    let _ = write!(out, r#" data-ev-val="{}""#, escape(value));
-                } else {
-                    write_node_key(node, out);
-                    write_node_event(node, None, "activate", out);
-                }
-                out.push('>');
-                if let Some(icon_name) = node.props.get("icon").and_then(wire_text)
-                    && let Some(icon) = tilo_ui_base::icons::Icon::from_name(icon_name)
-                {
-                    out.push_str(&tilo_ui_base::icons::glyph_svg(icon));
-                }
-                let _ = write!(
-                    out,
-                    "<span class=\"w-nav-item-label\">{}</span>",
-                    escape(label)
-                );
-                if live > 0 || mentions > 0 {
-                    let count = if mentions > 0 { mentions } else { live };
-                    let _ = write!(out, r#"<span class="w-badge tone-info">{count}</span>"#);
-                } else if let Some(count) = node.props.get("count").and_then(wire_int)
-                    && count > 0
-                {
-                    let _ = write!(out, "<span class=\"w-badge tone-neutral\">{count}</span>");
-                }
-                out.push_str("</button>");
+                let depth = usize::from(nav_item_parent(node).is_some());
+                self.render_nav_item_button(level, tree, node, depth, out);
             }
             "ListItem" => {
-                use tilo_render_protocol::patch::Value as WireVal;
-                fn map_get<'a>(m: &'a [(WireVal, WireVal)], key: &str) -> Option<&'a WireVal> {
-                    m.iter()
-                        .find(|(k, _)| matches!(k, WireVal::Text(s) if s == key))
-                        .map(|(_, v)| v)
-                }
-                fn unwrap_opt(v: &WireVal) -> Option<&WireVal> {
-                    match v {
-                        WireVal::Opt(Some(inner)) => unwrap_opt(inner),
-                        WireVal::Opt(None) => None,
-                        other => Some(other),
-                    }
-                }
-                let author_val = node.props.get("author").and_then(unwrap_opt);
-                let author_name = author_val.and_then(|v| match v {
-                    WireVal::Actor(a) if !a.name.trim().is_empty() => {
-                        Some(a.name.trim().to_owned())
-                    }
-                    WireVal::Text(s) if !s.trim().is_empty() => Some(s.trim().to_owned()),
-                    WireVal::Map(m) => map_get(m, "name")
-                        .or_else(|| map_get(m, "label"))
-                        .and_then(wire_text)
-                        .filter(|s| !s.trim().is_empty())
-                        .map(|s| s.trim().to_owned()),
-                    _ => None,
-                });
-                let author_hue: Option<u8> = author_val.and_then(|v| match v {
-                    WireVal::Actor(a) => a.hue,
-                    WireVal::Map(m) => map_get(m, "hue")
-                        .and_then(wire_int)
-                        .and_then(|n| u8::try_from(n).ok()),
-                    _ => None,
-                });
-                let is_agent = author_val.is_some_and(|v| match v {
-                    WireVal::Actor(a) => matches!(
-                        a.id.member_id(),
-                        Some(tilo_actions::MemberId::Agent { .. } | tilo_actions::MemberId::Bot(_))
-                    ),
-                    WireVal::Map(m) => {
-                        matches!(map_get(m, "kind"), Some(WireVal::Text(k)) if k == "agent")
-                            || map_get(m, "agent").is_some()
-                    }
-                    _ => false,
-                });
-                let done = node.props.get("done").and_then(wire_bool).unwrap_or(false)
-                    || node
-                        .props
-                        .get("removed")
-                        .and_then(wire_bool)
-                        .unwrap_or(false);
-                let depth = node
-                    .props
-                    .get("depth")
-                    .and_then(wire_int)
-                    .unwrap_or(0)
-                    .clamp(0, 8);
-                let formatted_time = node.props.get("time").and_then(format_wire_list_date);
-                let has_header = author_name.is_some();
-                let mut cls = String::from(if has_header {
-                    "w-list-item w-msg"
-                } else {
-                    "w-list-item"
-                });
-                if done {
-                    cls.push_str(" done");
-                }
-                let _ = write!(out, "<div class=\"{cls}\"");
-                if is_agent {
-                    out.push_str(" data-agent=\"1\"");
-                }
-                if depth > 0 {
-                    let _ = write!(
-                        out,
-                        " data-depth=\"{depth}\" style=\"padding-inline-start:{}px\"",
-                        depth.saturating_mul(20)
-                    );
-                }
-                write_node_key(node, out);
-                out.push('>');
-                if let Some(name) = author_name {
-                    // An agent can share both the initial and the presence
-                    // colour of the person it acts for.
-                    let (avatar, hue_style) = if is_agent {
-                        (
-                            tilo_ui_base::icons::glyph_svg(tilo_ui_base::icons::Icon::Sparkles),
-                            String::new(),
-                        )
-                    } else {
-                        let initial = name
-                            .chars()
-                            .next()
-                            .unwrap_or('?')
-                            .to_uppercase()
-                            .to_string();
-                        let style = author_hue.map_or_else(String::new, |h| {
-                            let slot = usize::from(h) % tilo_ui_base::tokens::colors::PRESENCE_LEN;
-                            format!(
-                                " style=\"background:var(--tilo-presence-{slot});color:var(--tilo-on-accent)\""
-                            )
-                        });
-                        (escape(&initial), style)
-                    };
-                    let _ = write!(
-                        out,
-                        "<div class=\"w-msg-head\"><span class=\"w-msg-avatar{}\"{hue_style} aria-hidden=\"true\">{}</span><span class=\"w-msg-author\">{}</span>",
-                        if is_agent { " agent" } else { "" },
-                        avatar,
-                        escape(&name),
-                    );
-                    if let Some(ts) = formatted_time.as_deref() {
-                        let _ = write!(out, "<time class=\"w-msg-time\">{}</time>", escape(ts));
-                    }
-                    if node.children.iter().any(|child| {
-                        component_name(&child.kind) == Some("HoverToolbar")
-                            && !child.children.is_empty()
-                    }) {
-                        let _ = write!(
-                            out,
-                            r#"<button type="button" class="w-btn plain icon-only w-msg-more" data-stop-prop="true" aria-label="More actions">{}</button>"#,
-                            tilo_ui_base::icons::glyph_svg(
-                                tilo_ui_base::icons::Icon::MoreHorizontal
-                            )
-                        );
-                    }
-                    out.push_str("</div>");
-                } else if let Some(ts) = formatted_time.as_deref() {
-                    let _ = write!(out, "<time class=\"w-msg-time\">{}</time>", escape(ts));
-                }
-                for child in &node.children {
-                    if matches!(child.kind.as_str(), "part" | "slot")
-                        && child
-                            .props
-                            .get("name")
-                            .and_then(wire_text)
-                            .is_some_and(|n| n == "menu")
-                    {
-                        continue;
-                    }
-                    if matches!(
-                        component_name(&child.kind),
-                        Some("MenuItem" | "MenuSeparator" | "ContextMenu")
-                    ) {
-                        continue;
-                    }
-                    self.render_node(level, child, out);
-                }
-                out.push_str("</div>");
+                self.render_list_item(level, node, false, out);
             }
             "MenuButton" => {
                 let open = self.open_menus.contains(&node.key);
@@ -1080,7 +1246,11 @@ impl WebWindow {
                 }
                 out.push_str("</button>");
                 if open {
-                    out.push_str("<div class=\"w-menu-popup\" role=\"menu\">");
+                    let _ = write!(
+                        out,
+                        "<div class=\"w-menu-popup\" role=\"menu\" data-menu-for=\"{}\">",
+                        escape(&node.key)
+                    );
                     for child in &node.children {
                         self.render_node(level, child, out);
                     }
@@ -1090,22 +1260,45 @@ impl WebWindow {
             }
             "MenuItem" => {
                 let label = node.props.get("label").and_then(wire_text).unwrap_or("");
+                let checked = node
+                    .props
+                    .get("checked")
+                    .and_then(wire_bool)
+                    .unwrap_or(false);
+                let destructive = node
+                    .props
+                    .get("destructive")
+                    .and_then(wire_bool)
+                    .unwrap_or(false);
+                let disabled = node
+                    .props
+                    .get("disabled")
+                    .and_then(wire_bool)
+                    .unwrap_or(false);
+                let dest_cls = if destructive { " destructive" } else { "" };
                 let _ = write!(
                     out,
-                    "<button type=\"button\" class=\"w-menu-item\" role=\"menuitem\""
+                    "<button type=\"button\" class=\"w-menu-item{dest_cls}\" role=\"menuitem\""
                 );
-                let disabled = node.props.get("disabled").and_then(wire_bool) == Some(true);
+                if checked {
+                    out.push_str(" aria-checked=\"true\" data-checked=\"1\"");
+                }
                 if disabled {
                     out.push_str(" disabled");
-                } else if node.events.contains_key("choose") {
-                    write_node_event(node, None, "choose", out);
-                } else if node.events.contains_key("press") {
-                    write_node_event(node, None, "press", out);
                 } else {
                     write_node_key(node, out);
+                    if node.events.contains_key("choose") {
+                        write_node_event(node, None, "choose", out);
+                    } else if node.events.contains_key("press") {
+                        write_node_event(node, None, "press", out);
+                    }
                 }
                 out.push('>');
-                if let Some(icon) = node
+                if checked {
+                    out.push_str(&tilo_ui_base::icons::glyph_svg(
+                        tilo_ui_base::icons::Icon::Check,
+                    ));
+                } else if let Some(icon) = node
                     .props
                     .get("icon")
                     .and_then(wire_text)
@@ -1120,7 +1313,14 @@ impl WebWindow {
             }
             "Property" | "Fact" => {
                 let label = node.props.get("label").and_then(wire_text).unwrap_or("");
-                let value = crate::date::shown(node, "value").unwrap_or_default();
+                let value = crate::date::shown(node, "value")
+                    .or_else(|| {
+                        node.props
+                            .get("text")
+                            .and_then(wire_text)
+                            .map(str::to_owned)
+                    })
+                    .unwrap_or_default();
                 let _ = write!(
                     out,
                     "<div class=\"w-prop-row\"><dt>{}</dt><dd>{}</dd></div>",
@@ -1230,10 +1430,11 @@ impl WebWindow {
                 if depth > 0 {
                     let _ = write!(
                         out,
-                        " data-depth=\"{depth}\" style=\"padding-inline-start:{}px\"",
+                        " data-depth=\"{depth}\" data-tree-depth=\"{depth}\" style=\"--tree-depth:{depth};padding-inline-start:{}px\"",
                         depth.saturating_mul(18).saturating_add(10)
                     );
                 }
+                write_node_drag_attrs(node, catalogue().get("TreeViewNode"), Some(label), out);
                 write_node_key(node, out);
                 let navigates = node.props.get("navigates").and_then(wire_bool);
                 if node.events.contains_key("activate") {
@@ -1481,6 +1682,222 @@ impl WebWindow {
         }
     }
 
+    #[allow(
+        clippy::too_many_lines,
+        reason = "renders ListItem with optional author header, grouping, timestamps, and children"
+    )]
+    fn render_list_item(&self, level: Level, node: &Node, grouped: bool, out: &mut String) {
+        use tilo_render_protocol::patch::Value as WireVal;
+        fn map_get<'a>(m: &'a [(WireVal, WireVal)], key: &str) -> Option<&'a WireVal> {
+            m.iter()
+                .find(|(k, _)| matches!(k, WireVal::Text(s) if s == key))
+                .map(|(_, v)| v)
+        }
+        fn unwrap_opt(v: &WireVal) -> Option<&WireVal> {
+            match v {
+                WireVal::Opt(Some(inner)) => unwrap_opt(inner),
+                WireVal::Opt(None) => None,
+                other => Some(other),
+            }
+        }
+        let author_val = node.props.get("author").and_then(unwrap_opt);
+        let is_agent = author_val.is_some_and(|v| match v {
+            WireVal::Actor(a) => matches!(
+                a.id.member_id(),
+                Some(tilo_actions::MemberId::Agent { .. } | tilo_actions::MemberId::Bot(_))
+            ),
+            WireVal::Map(m) => {
+                matches!(map_get(m, "kind"), Some(WireVal::Text(k)) if k == "agent")
+                    || map_get(m, "agent").is_some()
+            }
+            _ => false,
+        });
+        let is_mine = !is_agent
+            && self.viewer_id.as_deref().is_some_and(|vid| {
+                author_val.is_some_and(|v| match v {
+                    WireVal::Actor(a) => match a.id.member_id() {
+                        Some(tilo_actions::MemberId::Person(p)) => p.as_str() == vid,
+                        _ => format!("{:?}", a.id).contains(vid),
+                    },
+                    WireVal::Map(m) => map_get(m, "id")
+                        .and_then(wire_text)
+                        .is_some_and(|id| id == vid),
+                    _ => false,
+                })
+            });
+        let raw_author_name = author_val.and_then(|v| match v {
+            WireVal::Actor(a) if !a.name.trim().is_empty() => Some(a.name.trim().to_owned()),
+            WireVal::Text(s) if !s.trim().is_empty() => Some(s.trim().to_owned()),
+            WireVal::Map(m) => map_get(m, "name")
+                .or_else(|| map_get(m, "label"))
+                .and_then(wire_text)
+                .filter(|s| !s.trim().is_empty())
+                .map(|s| s.trim().to_owned()),
+            _ => None,
+        });
+        let author_name = raw_author_name
+            .filter(|name| is_agent || !is_generated_browser_device_label(name))
+            .or_else(|| {
+                author_val.map(|_| {
+                    if is_agent {
+                        "Assistant".to_owned()
+                    } else if is_mine {
+                        "You".to_owned()
+                    } else {
+                        "Member".to_owned()
+                    }
+                })
+            });
+        let author_hue: Option<u8> = author_val.and_then(|v| match v {
+            WireVal::Actor(a) => a.hue,
+            WireVal::Map(m) => map_get(m, "hue")
+                .and_then(wire_int)
+                .and_then(|n| u8::try_from(n).ok()),
+            _ => None,
+        });
+        let done = node.props.get("done").and_then(wire_bool).unwrap_or(false)
+            || node
+                .props
+                .get("removed")
+                .and_then(wire_bool)
+                .unwrap_or(false);
+        let depth = node
+            .props
+            .get("depth")
+            .and_then(wire_int)
+            .unwrap_or(0)
+            .clamp(0, 8);
+        let time_prop = node.props.get("time");
+        let formatted_time = time_prop.and_then(format_wire_list_date);
+        let full_time = time_prop.and_then(format_wire_full_timestamp);
+        let clock_time = time_prop.and_then(format_wire_clock_time);
+        let has_header = author_name.is_some();
+        let mut cls = String::from(if has_header {
+            "w-list-item w-msg"
+        } else {
+            "w-list-item"
+        });
+        if grouped && has_header {
+            cls.push_str(" grouped");
+        }
+        if done {
+            cls.push_str(" done");
+        }
+        let menu_items = node_menu_children(node);
+        let has_menu = !menu_items.is_empty() && !node.key.is_empty();
+        let menu_open = has_menu && self.open_menus.contains(&node.key);
+        let _ = write!(out, "<div class=\"{cls}\"");
+        if has_menu {
+            let _ = write!(out, " data-ctx-menu=\"{}\"", escape(&node.key));
+        }
+        if is_agent {
+            out.push_str(" data-agent=\"1\"");
+        }
+        if is_mine {
+            out.push_str(" data-mine=\"1\"");
+        }
+        if depth > 0 {
+            let _ = write!(
+                out,
+                " data-depth=\"{depth}\" style=\"padding-inline-start:{}px\"",
+                depth.saturating_mul(20)
+            );
+        }
+        write_node_drag_attrs(node, None, None, out);
+        write_node_key(node, out);
+        out.push('>');
+        let write_time = |out: &mut String, extra_cls: &str, label: &str| {
+            let _ = write!(out, "<time class=\"w-msg-time{extra_cls}\"");
+            if let Some(full) = full_time.as_deref() {
+                let _ = write!(out, " title=\"{}\"", escape(full));
+            }
+            let _ = write!(out, ">{}</time>", escape(label));
+        };
+        if let Some(name) = author_name {
+            if grouped {
+                if let Some(ts) = clock_time.as_deref().or(formatted_time.as_deref()) {
+                    write_time(out, " grouped-time", ts);
+                }
+            } else {
+                // An agent can share both the initial and the presence
+                // colour of the person it acts for.
+                let (avatar, hue_style) = if is_agent {
+                    (
+                        tilo_ui_base::icons::glyph_svg(tilo_ui_base::icons::Icon::Sparkles),
+                        String::new(),
+                    )
+                } else {
+                    let initial = name
+                        .chars()
+                        .next()
+                        .unwrap_or('?')
+                        .to_uppercase()
+                        .to_string();
+                    let style = author_hue.map_or_else(String::new, |h| {
+                        let slot = usize::from(h) % tilo_ui_base::tokens::colors::PRESENCE_LEN;
+                        format!(
+                            " style=\"background:var(--tilo-presence-{slot});color:var(--tilo-on-accent)\""
+                        )
+                    });
+                    (escape(&initial), style)
+                };
+                let _ = write!(
+                    out,
+                    "<div class=\"w-msg-head\"><span class=\"w-msg-avatar{}\"{hue_style} aria-hidden=\"true\">{}</span><span class=\"w-msg-author\">{}</span>",
+                    if is_agent { " agent" } else { "" },
+                    avatar,
+                    escape(&name),
+                );
+                if let Some(ts) = formatted_time.as_deref() {
+                    write_time(out, "", ts);
+                }
+                if node.children.iter().any(|child| {
+                    component_name(&child.kind) == Some("HoverToolbar")
+                        && !child.children.is_empty()
+                }) {
+                    let _ = write!(
+                        out,
+                        r#"<button type="button" class="w-btn plain icon-only w-msg-more" data-stop-prop="true" aria-label="More actions">{}</button>"#,
+                        tilo_ui_base::icons::glyph_svg(tilo_ui_base::icons::Icon::MoreHorizontal)
+                    );
+                }
+                out.push_str("</div>");
+            }
+        } else if let Some(ts) = formatted_time.as_deref() {
+            write_time(out, "", ts);
+        }
+        for child in &node.children {
+            if matches!(child.kind.as_str(), "part" | "slot")
+                && child
+                    .props
+                    .get("name")
+                    .and_then(wire_text)
+                    .is_some_and(|n| n == "menu")
+            {
+                continue;
+            }
+            if matches!(
+                component_name(&child.kind),
+                Some("MenuItem" | "MenuSeparator" | "ContextMenu")
+            ) {
+                continue;
+            }
+            self.render_node(level, child, out);
+        }
+        if menu_open {
+            let _ = write!(
+                out,
+                "<div class=\"w-menu-popup w-ctx-popup\" role=\"menu\" data-menu-for=\"{}\">",
+                escape(&node.key)
+            );
+            for item in menu_items {
+                self.render_node(level, item, out);
+            }
+            out.push_str("</div>");
+        }
+        out.push_str("</div>");
+    }
+
     fn render_form_overlay(&self, form: &Form, out: &mut String) {
         let _ = write!(
             out,
@@ -1623,7 +2040,13 @@ impl WebHost for WebNodeHost<'_> {
             self.window.render_node(Level::Detail, detail, out);
             return;
         }
-        for child in self.part_children(part) {
+        let children = self.part_children(part);
+        if component_name(&self.node.kind) == Some("NavList") {
+            self.window
+                .render_nav_node_refs(self.level, Some(self.node), &children, out);
+            return;
+        }
+        for child in children {
             // Only the explicit window menu slot exposes attached commands.
             // Context menus in normal document flow stay hidden.
             if part == "menu"
@@ -1661,17 +2084,29 @@ impl WebHost for WebNodeHost<'_> {
     }
 
     fn render_default_children(&mut self, out: &mut String) {
-        for child in self
+        let children: Vec<&Node> = self
             .node
             .children
             .iter()
             .filter(|c| !matches!(c.kind.as_str(), "part" | "slot"))
-        {
+            .collect();
+        if component_name(&self.node.kind) == Some("NavList") {
+            self.window
+                .render_nav_node_refs(self.level, Some(self.node), &children, out);
+            return;
+        }
+        for child in children {
             self.window.render_node(self.level, child, out);
         }
     }
 
+    #[allow(
+        clippy::too_many_lines,
+        reason = "renders windowed virtual rows with day dividers, 5-minute grouping, and selection"
+    )]
     fn render_rows(&mut self, part: &str, out: &mut String) {
+        const EST_ROW_PX: u64 = 88;
+        const MAX_SPACER_PX: u64 = 8_000_000;
         fn render(
             host: &WebNodeHost<'_>,
             row: &Node,
@@ -1723,15 +2158,93 @@ impl WebHost for WebNodeHost<'_> {
             _ => BTreeSet::new(),
         };
         let mut last = None;
-        if let Some(rows) = self.window.rows.get(&(self.level, self.node.key.clone())) {
-            for row in rows {
-                render(self, row, &chosen, &mut last, out);
+        if let Some(window) = self.window.rows.get(&(self.level, self.node.key.clone())) {
+            if window.start > 0 {
+                let top_h = u64::from(window.start)
+                    .saturating_mul(EST_ROW_PX)
+                    .min(MAX_SPACER_PX);
+                let _ = write!(
+                    out,
+                    "<div class=\"w-vlist-spacer\" data-vlist-spacer=\"top\" style=\"height:{top_h}px\" aria-hidden=\"true\"></div>"
+                );
+            }
+            let mut prev_day: Option<tilo_ui_base::format::Date> = None;
+            let mut prev_author: Option<(String, i32)> = None;
+            for row in &window.rows {
+                let inner = unwrap_single_fragment(row);
+                if component_name(&inner.kind) == Some("ListItem")
+                    && let Some(author_key) = list_item_author_key(inner)
+                {
+                    let dt = inner.props.get("time").and_then(parse_wire_datetime);
+                    let mut grouped = false;
+                    if let Some(cur_dt) = dt {
+                        let cur_day = cur_dt.date();
+                        let cur_secs = i32::from(cur_dt.hour())
+                            .saturating_mul(3600)
+                            .saturating_add(i32::from(cur_dt.minute()).saturating_mul(60))
+                            .saturating_add(i32::from(cur_dt.second()));
+                        if prev_day != Some(cur_day) {
+                            let label = format_day_divider(cur_day);
+                            if !label.is_empty() {
+                                let _ = write!(
+                                    out,
+                                    "<div class=\"w-day-sep\" role=\"separator\"><span>{}</span></div>",
+                                    escape(&label)
+                                );
+                            }
+                            prev_day = Some(cur_day);
+                            prev_author = Some((author_key, cur_secs));
+                        } else if let Some((ref prev_a, prev_s)) = prev_author
+                            && prev_a == &author_key
+                            && cur_secs.saturating_sub(prev_s).abs() <= 300
+                        {
+                            grouped = true;
+                            prev_author = Some((author_key, cur_secs));
+                        } else {
+                            prev_author = Some((author_key, cur_secs));
+                        }
+                    } else {
+                        prev_author = None;
+                    }
+                    self.window
+                        .render_list_item(self.level, inner, grouped, out);
+                } else {
+                    prev_author = None;
+                    render(self, row, &chosen, &mut last, out);
+                }
+            }
+            let rendered_end = window
+                .start
+                .saturating_add(u32::try_from(window.rows.len()).unwrap_or(u32::MAX));
+            if rendered_end < window.total {
+                let tail = window.total.saturating_sub(rendered_end);
+                let bottom_h = u64::from(tail)
+                    .saturating_mul(EST_ROW_PX)
+                    .min(MAX_SPACER_PX);
+                let _ = write!(
+                    out,
+                    "<div class=\"w-vlist-spacer\" data-vlist-spacer=\"bottom\" style=\"height:{bottom_h}px\" aria-hidden=\"true\"></div>"
+                );
             }
         } else {
             for row in self.part_children(part) {
                 render(self, row, &chosen, &mut last, out);
             }
         }
+    }
+
+    fn rows_window(&self) -> Option<(u32, u32, u32)> {
+        self.window
+            .rows
+            .get(&(self.level, self.node.key.clone()))
+            .map(|window| {
+                let count = u32::try_from(window.rows.len()).unwrap_or(u32::MAX);
+                (window.start, count, window.total)
+            })
+    }
+
+    fn fills(&self) -> bool {
+        self.node.props.contains_key("fill")
     }
 
     fn has_event(&self, event_name: &str) -> bool {
@@ -1884,8 +2397,17 @@ impl Source for WebNodeSource<'_> {
         convert_wire_value(val, ty)
     }
 
-    fn event(&mut self, _name: &str) -> Event {
-        Event::None
+    fn event(&mut self, name: &str) -> Event {
+        if self.node.events.contains_key(name) {
+            let queue = tilo_ui_base::Intents::default();
+            Event::View(tilo_ui_base::component::Intent::new(
+                &queue,
+                &self.node.key,
+                name,
+            ))
+        } else {
+            Event::None
+        }
     }
 
     fn binding(&mut self, name: &str) -> Option<BoundValue> {
@@ -2049,9 +2571,14 @@ fn convert_wire_value(val: &WireVal, ty: &Type) -> Option<Prop> {
 
 // ── Node & Overlay helpers ──────────────────────────────────────────────────
 
-fn collect_virtual_lists(node: &Node, level: Level, out: &mut Vec<(Level, String)>) {
+fn collect_virtual_lists(node: &Node, level: Level, out: &mut Vec<(Level, String, bool)>) {
     if tilo_render_protocol::patch::is_virtual_list(&node.kind) && !node.key.is_empty() {
-        out.push((level, node.key.clone()));
+        let follow_end = node
+            .props
+            .get("follow_end")
+            .and_then(wire_bool)
+            .unwrap_or(false);
+        out.push((level, node.key.clone(), follow_end));
     }
     for child in &node.children {
         collect_virtual_lists(child, level, out);
@@ -2104,6 +2631,79 @@ fn window_navigation(node: &Node) -> Option<&Node> {
 fn write_node_key(node: &Node, out: &mut String) {
     if !node.key.is_empty() {
         let _ = write!(out, " data-k=\"{}\"", escape(&node.key));
+    }
+}
+
+fn wire_key_ref(v: &WireVal) -> Option<&str> {
+    match v {
+        WireVal::Text(s) | WireVal::Enum(s) => (!s.is_empty()).then_some(s.as_str()),
+        WireVal::Ref(r) => (!r.id.is_empty()).then_some(r.id.as_str()),
+        WireVal::Opt(Some(inner)) => wire_key_ref(inner),
+        _ => None,
+    }
+}
+
+fn nav_item_key(node: &Node) -> Option<&str> {
+    node.props
+        .get("key")
+        .and_then(wire_key_ref)
+        .or_else(|| (!node.key.is_empty()).then_some(node.key.as_str()))
+}
+
+fn nav_item_parent(node: &Node) -> Option<&str> {
+    node.props.get("parent").and_then(wire_key_ref)
+}
+
+fn write_node_drag_attrs(
+    node: &Node,
+    desc: Option<&Description>,
+    fallback_title: Option<&str>,
+    out: &mut String,
+) {
+    if let Some(res_id) = presented_id(node, desc).filter(|s| !s.is_empty()) {
+        let _ = write!(
+            out,
+            " draggable=\"true\" data-resource=\"{}\"",
+            escape(res_id)
+        );
+        let title = fallback_title.filter(|s| !s.trim().is_empty()).or_else(|| {
+            node.props
+                .get("title")
+                .or_else(|| node.props.get("label"))
+                .and_then(wire_text)
+                .filter(|s| !s.trim().is_empty())
+        });
+        if let Some(t) = title {
+            let _ = write!(out, " data-title=\"{}\"", escape(t));
+        }
+    }
+}
+
+fn inject_root_attr(out: &mut String, start: usize, attr: &str) {
+    let Some(slice) = out.get(start..) else {
+        return;
+    };
+    if slice.contains(attr) {
+        return;
+    }
+    if let Some(rel_end) = slice.find('>') {
+        let insert_at = start.saturating_add(rel_end);
+        let mut insertion = String::with_capacity(attr.len().saturating_add(1));
+        insertion.push(' ');
+        insertion.push_str(attr);
+        out.insert_str(insert_at, &insertion);
+    }
+}
+
+fn annotate_code_blocks(out: &mut String, start: usize) {
+    const NEEDLE: &str = "<div class=\"w-code-block\">";
+    const REPL: &str = "<div class=\"w-code-block\" data-tilo-component=\"code-block\">";
+    if let Some(slice) = out.get(start..)
+        && slice.contains(NEEDLE)
+    {
+        let annotated = slice.replace(NEEDLE, REPL);
+        out.truncate(start);
+        out.push_str(&annotated);
     }
 }
 
@@ -2271,9 +2871,39 @@ fn wire_display(v: &WireVal) -> String {
     }
 }
 
-fn format_wire_list_date(v: &WireVal) -> Option<String> {
-    match v {
-        WireVal::Opt(Some(inner)) => format_wire_list_date(inner),
+/// Detect auto-generated browser device labels (`"Chrome on Linux"`, `"Safari on Mac"`, `"Browser"`)
+/// so they are never shown as a person's display name if an older governance document stored them.
+fn is_generated_browser_device_label(name: &str) -> bool {
+    let trimmed = name.trim();
+    if trimmed.eq_ignore_ascii_case("browser") {
+        return true;
+    }
+    let Some((browser, os)) = trimmed.split_once(" on ") else {
+        return false;
+    };
+    let is_browser = matches!(
+        browser,
+        "Chrome"
+            | "Chromium"
+            | "Firefox"
+            | "Safari"
+            | "Edge"
+            | "Brave"
+            | "Opera"
+            | "Vivaldi"
+            | "Arc"
+    );
+    let is_os = matches!(
+        os,
+        "Linux" | "Mac" | "macOS" | "Windows" | "Android" | "iOS" | "iPad" | "iPhone" | "ChromeOS"
+    );
+    is_browser && is_os
+}
+
+fn parse_wire_datetime(val: &WireVal) -> Option<tilo_ui_base::format::DateTime> {
+    use tilo_ui_base::format::Moment as _;
+    match val {
+        WireVal::Opt(Some(inner)) => parse_wire_datetime(inner),
         WireVal::Text(s) => {
             let trimmed = s.trim();
             if trimmed.is_empty() {
@@ -2283,37 +2913,173 @@ fn format_wire_list_date(v: &WireVal) -> Option<String> {
                 "timestamp strings may be ISO dates or epoch integers; try next format",
                 trimmed.parse::<tilo_ui_base::format::Timestamp>()
             ) {
-                let formatted = tilo_ui_base::format::list_date(&ts);
-                return (!formatted.is_empty()).then_some(formatted);
+                return ts.local();
             }
             if let Ok(dt) = tilo_failure::ignored!(
                 "date strings may be epoch integers rather than DateTime; try next format",
                 trimmed.parse::<tilo_ui_base::format::DateTime>()
             ) {
-                let formatted = tilo_ui_base::format::list_date(&dt);
-                return (!formatted.is_empty()).then_some(formatted);
+                return dt.local();
             }
             if let Ok(ms) = tilo_failure::ignored!(
                 "unrecognized date strings fall back to no formatted timestamp",
                 trimmed.parse::<i64>()
             ) {
-                let formatted = if ms.abs() >= 100_000_000_000 {
-                    tilo_ui_base::format::list_date(&tilo_ui_base::format::UnixMillis(ms))
+                return if ms.abs() >= 100_000_000_000 {
+                    tilo_ui_base::format::UnixMillis(ms).local()
                 } else {
-                    tilo_ui_base::format::list_date(&tilo_ui_base::format::UnixSecs(ms))
+                    tilo_ui_base::format::UnixSecs(ms).local()
                 };
-                return (!formatted.is_empty()).then_some(formatted);
             }
             None
         }
         WireVal::Int(n) => {
-            let formatted = if n.abs() >= 100_000_000_000 {
-                tilo_ui_base::format::list_date(&tilo_ui_base::format::UnixMillis(*n))
+            if n.abs() >= 100_000_000_000 {
+                tilo_ui_base::format::UnixMillis(*n).local()
             } else {
-                tilo_ui_base::format::list_date(&tilo_ui_base::format::UnixSecs(*n))
-            };
-            (!formatted.is_empty()).then_some(formatted)
+                tilo_ui_base::format::UnixSecs(*n).local()
+            }
         }
+        _ => None,
+    }
+}
+
+fn format_wire_list_date(val: &WireVal) -> Option<String> {
+    let dt = parse_wire_datetime(val)?;
+    let formatted = tilo_ui_base::format::list_date(&dt);
+    (!formatted.is_empty()).then_some(formatted)
+}
+
+fn format_wire_full_timestamp(val: &WireVal) -> Option<String> {
+    let dt = parse_wire_datetime(val)?;
+    let formatted = tilo_ui_base::format::timestamp(&dt);
+    (!formatted.is_empty()).then_some(formatted)
+}
+
+fn format_wire_clock_time(val: &WireVal) -> Option<String> {
+    let dt = parse_wire_datetime(val)?;
+    let formatted = tilo_ui_base::format::time_of(&dt);
+    (!formatted.is_empty()).then_some(formatted)
+}
+
+fn format_day_divider(day: tilo_ui_base::format::Date) -> String {
+    format_day_divider_from(day, tilo_ui_base::clock::today())
+}
+
+fn format_day_divider_from(
+    day: tilo_ui_base::format::Date,
+    today: tilo_ui_base::format::Date,
+) -> String {
+    let age = i64::from(today.since(day).map_or(0, |span| span.get_days()));
+    if (0..7).contains(&age) {
+        if let Some(near) = tilo_ui_base::format::near_day(0_i64.saturating_sub(age)) {
+            return near;
+        }
+        return tilo_ui_base::format::weekday_name(day.weekday());
+    }
+    if day.year() == today.year() {
+        tilo_ui_base::format::month_day(day)
+    } else {
+        tilo_ui_base::format::month_day_year(day)
+    }
+}
+
+fn node_menu_children(node: &Node) -> Vec<&Node> {
+    fn push_items<'a>(n: &'a Node, out: &mut Vec<&'a Node>) {
+        if n.kind == "fragment" {
+            for c in &n.children {
+                push_items(c, out);
+            }
+            return;
+        }
+        if matches!(component_name(&n.kind), Some("MenuItem" | "MenuSeparator")) {
+            out.push(n);
+        }
+    }
+    let mut out = Vec::new();
+    for child in &node.children {
+        if matches!(child.kind.as_str(), "part" | "slot")
+            && child
+                .props
+                .get("name")
+                .and_then(wire_text)
+                .is_some_and(|n| n == "menu")
+        {
+            for item in &child.children {
+                push_items(item, &mut out);
+            }
+        } else if matches!(
+            component_name(&child.kind),
+            Some("MenuItem" | "MenuSeparator")
+        ) {
+            out.push(child);
+        }
+    }
+    out
+}
+
+fn collect_nav_nodes<'a>(node: &'a Node, out: &mut Vec<&'a Node>) {
+    if node.kind == "part"
+        && node
+            .props
+            .get("name")
+            .and_then(wire_text)
+            .is_some_and(|n| n == "menu")
+    {
+        return;
+    }
+    if matches!(node.kind.as_str(), "fragment" | "part" | "slot") {
+        for child in &node.children {
+            collect_nav_nodes(child, out);
+        }
+        return;
+    }
+    out.push(node);
+}
+
+fn unwrap_single_fragment(mut node: &Node) -> &Node {
+    while node.kind == "fragment" && node.children.len() == 1 {
+        if let Some(child) = node.children.first() {
+            node = child;
+        } else {
+            break;
+        }
+    }
+    node
+}
+
+fn list_item_author_key(node: &Node) -> Option<String> {
+    fn unwrap_opt(v: &WireVal) -> Option<&WireVal> {
+        match v {
+            WireVal::Opt(Some(inner)) => unwrap_opt(inner),
+            WireVal::Opt(None) => None,
+            other => Some(other),
+        }
+    }
+    fn map_get<'a>(m: &'a [(WireVal, WireVal)], key: &str) -> Option<&'a WireVal> {
+        m.iter()
+            .find(|(k, _)| matches!(k, WireVal::Text(s) if s == key))
+            .map(|(_, v)| v)
+    }
+    let val = node.props.get("author").and_then(unwrap_opt)?;
+    match val {
+        WireVal::Actor(a) => {
+            let id = format!("{:?}", a.id);
+            if !id.is_empty() {
+                Some(id)
+            } else if !a.name.trim().is_empty() {
+                Some(a.name.trim().to_owned())
+            } else {
+                None
+            }
+        }
+        WireVal::Text(s) if !s.trim().is_empty() => Some(s.trim().to_owned()),
+        WireVal::Map(m) => map_get(m, "id")
+            .or_else(|| map_get(m, "name"))
+            .or_else(|| map_get(m, "label"))
+            .and_then(wire_text)
+            .filter(|s| !s.trim().is_empty())
+            .map(|s| s.trim().to_owned()),
         _ => None,
     }
 }
@@ -2470,7 +3236,14 @@ mod tests {
         let keys = (Level::Root, "outline".to_owned());
         let mut fragment = Node::empty("fragment", "loop/item");
         fragment.children.push(row);
-        window.rows.insert(keys.clone(), vec![fragment]);
+        window.rows.insert(
+            keys.clone(),
+            RowWindow {
+                start: 0,
+                total: 1,
+                rows: vec![fragment],
+            },
+        );
         let html = window.render();
         assert!(
             html.contains(r#"data-ev="select" data-ev-val="outline""#),
@@ -2670,5 +3443,244 @@ mod tests {
         assert_eq!(android.kind, "tilo.android.Button");
         assert_eq!(android.key, "btn-save");
         assert!(android.events.contains(&"press".to_owned()));
+    }
+
+    #[test]
+    fn rich_input_renders_bound_rich_text_and_day_divider_never_says_overdue() {
+        use tilo_render_protocol::patch::{Binding, ResourceRef};
+
+        let mut window = WebWindow::new((1280, 800), Theme::dark());
+        let mut tree = Node::empty("ui.RichInput", "composer");
+        tree.binding = Some(Binding {
+            field: None,
+            kind: None,
+            name: "Typed".into(),
+        });
+        window.apply(ToUi::Open {
+            level: Level::Root,
+            target: ResourceRef {
+                id: "assistant-1".into(),
+                ty: "tl.so.tilo.assistant.Assistant".into(),
+            },
+            tree,
+            front: None,
+            capture_protected: false,
+        });
+        let rich = tilo_render_protocol::patch::rich::RichText {
+            blocks: vec![tilo_render_protocol::patch::rich::Block {
+                kind: "paragraph".into(),
+                text: "Hi".into(),
+                ..tilo_render_protocol::patch::rich::Block::default()
+            }],
+            ..tilo_render_protocol::patch::rich::RichText::default()
+        };
+        window.apply(ToUi::Bound {
+            level: Level::Root,
+            key: "composer".into(),
+            value: WireVal::Rich(rich),
+            acked: 0,
+        });
+        let html = window.render();
+        assert!(
+            html.contains(">Hi</textarea>"),
+            "RichInput must render bound WireVal::Rich text so first keystrokes are never wiped: {html}"
+        );
+
+        // Day divider for yesterday must be a conversation day label ("Yesterday"), never "Overdue since ...".
+        let today = jiff::civil::date(2026, 12, 14);
+        let yesterday = jiff::civil::date(2026, 12, 13);
+        let older = jiff::civil::date(2026, 11, 20);
+        let today_label = format_day_divider_from(today, today);
+        let yesterday_label = format_day_divider_from(yesterday, today);
+        let older_label = format_day_divider_from(older, today);
+        assert!(
+            !yesterday_label.contains("Overdue") && !yesterday_label.contains("Überfällig"),
+            "yesterday day divider must never say Overdue: {yesterday_label}"
+        );
+        assert_ne!(today_label, yesterday_label);
+        assert!(!older_label.is_empty());
+
+        // Auto-generated browser device labels must never appear as a person's display name.
+        assert!(is_generated_browser_device_label("Chrome on Linux"));
+        assert!(is_generated_browser_device_label("Firefox on macOS"));
+        assert!(is_generated_browser_device_label("Browser"));
+        assert!(!is_generated_browser_device_label("Quinten"));
+        assert!(!is_generated_browser_device_label("Ada Lovelace"));
+    }
+
+    #[test]
+    fn nav_list_renders_multi_level_parent_tree_in_preorder_with_tree_depths() {
+        use tilo_render_protocol::patch::ResourceRef;
+
+        let make_nav_item = |key: &str, label: &str, parent: Option<&str>| {
+            let mut n = Node::empty("ui.NavItem", key);
+            n.props.insert("key".into(), WireVal::Text(key.into()));
+            n.props.insert("label".into(), WireVal::Text(label.into()));
+            if let Some(p) = parent {
+                n.props.insert("parent".into(), WireVal::Text(p.into()));
+            }
+            n
+        };
+
+        // Intentionally interleave another root sibling before nested children so the test proves
+        // hierarchical pre-order placement directly beneath each parent.
+        let mut section = Node::empty("ui.NavSection", "sec-chats");
+        section
+            .props
+            .insert("title".into(), WireVal::Text("Chats".into()));
+        section.children = vec![
+            make_nav_item("/chat", "Main chat", None),
+            make_nav_item("/other-root", "Second root", None),
+            make_nav_item("/sub/a", "Sub-agent A", Some("/chat")),
+            make_nav_item("/sub/a/1", "Grandchild A1", Some("/sub/a")),
+            make_nav_item("/sub/a/1/x", "Great-grandchild A1x", Some("/sub/a/1")),
+            make_nav_item("/sub/b", "Sub-agent B", Some("/chat")),
+        ];
+
+        let mut nav_list = Node::empty("ui.NavList", "nav");
+        nav_list
+            .props
+            .insert("selected".into(), WireVal::Text("/sub/a/1".into()));
+        nav_list.children = vec![section];
+
+        let mut win = WebWindow::new((1280, 800), Theme::dark());
+        win.apply(ToUi::Open {
+            level: Level::Root,
+            target: ResourceRef {
+                id: "assistant".into(),
+                ty: "Root".into(),
+            },
+            tree: nav_list,
+            front: None,
+            capture_protected: false,
+        });
+
+        let html = win.render();
+        assert!(html.contains("data-theme=\"dark\""), "HTML: {html}");
+        assert!(
+            html.contains(r#"data-tree-depth="0""#)
+                && html.contains(r#"data-tree-depth="1""#)
+                && html.contains(r#"data-tree-depth="2""#)
+                && html.contains(r#"data-tree-depth="3""#),
+            "expected depths 0..=3 in rendered HTML: {html}"
+        );
+        assert!(
+            html.contains("tree-child")
+                && html.contains("--tree-depth:2")
+                && html.contains("--tree-depth:3"),
+            "expected tree-child class and --tree-depth CSS variable: {html}"
+        );
+
+        let pos_main = html.find("Main chat").expect("Main chat");
+        let pos_sub_a = html.find("Sub-agent A").expect("Sub-agent A");
+        let pos_grand = html.find("Grandchild A1").expect("Grandchild A1");
+        let pos_great = html
+            .find("Great-grandchild A1x")
+            .expect("Great-grandchild A1x");
+        let pos_sub_b = html.find("Sub-agent B").expect("Sub-agent B");
+        let pos_other = html.find("Second root").expect("Second root");
+
+        assert!(
+            pos_main < pos_sub_a
+                && pos_sub_a < pos_grand
+                && pos_grand < pos_great
+                && pos_great < pos_sub_b
+                && pos_sub_b < pos_other,
+            "children must render in hierarchical pre-order directly beneath their parent before later root siblings: {html}"
+        );
+    }
+
+    #[test]
+    fn context_menus_touch_actions_and_drag_drop_emit_expected_hooks() {
+        use tilo_render_protocol::patch::{Actor, ResourceRef};
+
+        let mut nav_item = Node::empty("ui.NavItem", "thread-1");
+        nav_item
+            .props
+            .insert("label".into(), WireVal::Text("Weekly plan".into()));
+        let mut menu_part = Node::empty("part", "thread-1-menu");
+        menu_part
+            .props
+            .insert("name".into(), WireVal::Text("menu".into()));
+        let mut rename_item = Node::empty("ui.MenuItem", "rename-1");
+        rename_item
+            .props
+            .insert("label".into(), WireVal::Text("Rename".into()));
+        let mut delete_item = Node::empty("ui.MenuItem", "delete-1");
+        delete_item
+            .props
+            .insert("label".into(), WireVal::Text("Delete".into()));
+        delete_item
+            .props
+            .insert("destructive".into(), WireVal::Bool(true));
+        menu_part.children = vec![rename_item, delete_item];
+        nav_item.children = vec![menu_part];
+
+        let mut msg = Node::empty("ui.ListItem", "msg-1");
+        msg.props.insert(
+            "author".into(),
+            WireVal::Actor(Actor {
+                id: tilo_actions::MemberId::Person("ada".into()).into(),
+                name: "Ada".into(),
+                picture: None,
+                hue: None,
+            }),
+        );
+        let mut toolbar = Node::empty("ui.HoverToolbar", "tb-1");
+        let mut reply_btn = Node::empty("ui.Button", "reply-1");
+        reply_btn
+            .props
+            .insert("label".into(), WireVal::Text("Reply".into()));
+        toolbar.children = vec![reply_btn];
+        msg.children = vec![toolbar];
+
+        let mut drag = Node::empty("ui.DragSource", "drag-1");
+        drag.props
+            .insert("resource".into(), WireVal::Text("notes/n1".into()));
+        drag.props
+            .insert("title".into(), WireVal::Text("Meeting notes".into()));
+        let drop_target = Node::empty("ui.DropTarget", "dt-1");
+        let mut drop_zone = Node::empty("ui.DropZone", "dz-1");
+        drop_zone
+            .props
+            .insert("title".into(), WireVal::Text("Drop files".into()));
+
+        let mut col = Node::empty("column", "root-col");
+        col.children = vec![nav_item, msg, drag, drop_target, drop_zone];
+
+        let mut win = WebWindow::new((1280, 800), Theme::light());
+        win.set_viewer_id(Some("ada"));
+        win.apply(ToUi::Open {
+            level: Level::Root,
+            target: ResourceRef {
+                id: "assistant".into(),
+                ty: "Root".into(),
+            },
+            tree: col,
+            front: None,
+            capture_protected: false,
+        });
+        win.open_menu("thread-1");
+
+        let html = win.render();
+        assert!(html.contains(r#"data-ctx-menu="thread-1""#), "HTML: {html}");
+        assert!(html.contains("w-nav-item-more"), "HTML: {html}");
+        assert!(
+            html.contains(r#"w-ctx-popup" role="menu" data-menu-for="thread-1""#)
+                && html.contains("Rename")
+                && html.contains("w-menu-item destructive"),
+            "open_menu must render .w-ctx-popup with destructive item: {html}"
+        );
+        assert!(
+            html.contains(r#"data-mine="1""#) && html.contains("w-msg-more"),
+            "viewer message must keep data-mine=\"1\" and touch .w-msg-more button: {html}"
+        );
+        assert!(
+            html.contains(r#"draggable="true""#)
+                && html.contains(r#"data-resource="notes/n1""#)
+                && html.contains(r#"data-title="Meeting notes""#)
+                && html.matches(r#"data-drop-zone="1""#).count() >= 2,
+            "DragSource/DropTarget/DropZone must emit semantic hooks: {html}"
+        );
     }
 }

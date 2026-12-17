@@ -93,6 +93,17 @@ pub trait WebHost {
     /// Render lazy/virtual rows for a list, table, or board component.
     fn render_rows(&mut self, part: &str, out: &mut String);
 
+    /// Active virtual row window `(start, rendered_count, total_len)` for a virtualized list, when
+    /// the host tracks paged rows.
+    fn rows_window(&self) -> Option<(u32, u32, u32)> {
+        None
+    }
+
+    /// Whether this node carries a layout `fill` modifier (should stretch along its parent's axis).
+    fn fills(&self) -> bool {
+        false
+    }
+
     /// Whether this node has an event handler for `event_name` (or presents a resource for `"activate"`).
     fn has_event(&self, event_name: &str) -> bool;
 
@@ -184,6 +195,9 @@ impl<'a> WebRenderCtx<'a> {
                 let _ = write!(out, r#" data-field="{}""#, escape(name));
             }
         }
+        if self.host.fills() {
+            out.push_str(r#" data-fill="1""#);
+        }
     }
 
     /// Render the named part (`"body"`, `"sidebar"`, `"actions"`, ...).
@@ -216,6 +230,12 @@ impl<'a> WebRenderCtx<'a> {
     /// Render virtual/lazy rows for a `VirtualList` / `DataTable` / `Board`.
     pub fn render_rows(&mut self, part: &str, out: &mut String) {
         self.host.render_rows(part, out);
+    }
+
+    /// Active virtual row window `(start, rendered_count, total_len)` for a virtualized list.
+    #[must_use]
+    pub fn rows_window(&self) -> Option<(u32, u32, u32)> {
+        self.host.rows_window()
     }
 
     /// Whether `event_name` is wired on this node.

@@ -842,6 +842,25 @@ pub fn web_set_reading(handle: u32, resource: &str, reading_json: &str) -> Strin
     })
 }
 
+/// Return `{ok, ids}` listing every invocation id the open web app's views read via `invoked(id)`.
+#[wasm_bindgen]
+pub fn web_wanted_invocations(handle: u32) -> String {
+    with_web_page(handle, |page| {
+        let ids = page.wanted_invocations();
+        Ok(json!({ "ids": ids }))
+    })
+}
+
+/// Stage one or more live invocation records (JSON object or array) into the open web app so
+/// `invoked(id)` renders live reasoning, tool call steps, approvals, and cost, returning `{ok, body}`.
+#[wasm_bindgen]
+pub fn web_set_invoked(handle: u32, payload_json: &str) -> String {
+    with_web_page(handle, |page| {
+        let body = page.set_invoked_json(payload_json)?;
+        Ok(json!({ "body": body }))
+    })
+}
+
 /// Drain pressed/foreign calls from the open web app.
 #[wasm_bindgen]
 pub fn web_take_pressed(handle: u32) -> String {

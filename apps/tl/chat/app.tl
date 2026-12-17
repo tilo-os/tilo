@@ -1954,6 +1954,61 @@ action archive_thread(t: Thread, archived: Bool = not t.archived) (
     t.archived = archived
 }
 
+/// Permanently deletes a thread from its channel or direct conversation. Its starter or a
+/// moderator may.
+destructive action delete_thread(from: TextChannel | Direct, t: Thread) (
+    icon: .trash_2,
+    label: "Delete thread",
+    did: "deleted a thread",
+) {
+    require moderates(invoker) or mine(t) "Only who started it or a moderator deletes a thread"
+    match from {
+        c: TextChannel => c.threads.remove(t),
+        d: Direct => d.threads.remove(t),
+    }
+}
+
+/// Forks a conversation into a new thread in `from`, copying messages up to and including `up_to`
+/// (or the entire conversation when `up_to` is omitted) so a person can branch off cleanly.
+action fork_thread(
+    from: Direct,
+    source: Direct | Thread,
+    up_to: Option<Message> = .none,
+    name: Text = "",
+) -> Thread (icon: .git_branch, label: "Fork chat", did: "forked a chat") {
+    let source_msgs: List<Message> = match source {
+        d: Direct => d.messages,
+        t: Thread => t.messages,
+    }
+    let carried: List<Message> = if let stop_m = up_to {
+        if let idx = source_msgs.index_of(stop_m) { source_msgs.take(idx + 1) } else { source_msgs }
+    } else { source_msgs }
+    let base_name = match source {
+        d: Direct => std.say("Forked chat"),
+        t: Thread => std.say("{t.name} (Fork)"),
+    }
+    let title = if name.trim() != "" { name.trim() } else { base_name }
+    let forked = from.threads.insert(Thread(name: title))
+    for m in carried {
+        let who_name = if let made = created(m) { made.who.name() ?? m.by } else { m.by }
+        let copied = forked.messages.insert(
+            Message(
+                body: m.body,
+                turn: m.turn,
+                reasoning: m.reasoning,
+                sent_view: m.sent_view,
+                by: who_name,
+            ),
+        )
+        for att in m.attachments {
+            copied.attachments.insert(
+                Attached(name: att.name, media: att.media, size: att.size, blob: att.blob),
+            )
+        }
+    }
+    forked
+}
+
 /// Changes what a message says. Only its author may. An agent retrying its answer writes it
 /// again in the same message, naming the new turn.
 action edit(
@@ -4909,12 +4964,16 @@ view share_menu(
 /// with who changed it and when, so what it said before is read without leaving the
 /// conversation. The words above are the message as it stands.
 view edit_history(m: Message) {
-    ui.DisclosureRow(std.say("Edited"), dense: true) {
-        for v in history(m).filter(v -> v.is(edit)) {
-            for c in v.changes.filter(c -> c.field == "body") {
-                stack(gap: .tight) {
-                    ui.Text("{v.actor} · {v.at}", role: .caption, secondary: true)
-                    c.before
+    let from_agent = m.turn != ""
+        or if let made = created(m) { made.who.kind() == .agent } else { false }
+    if not from_agent {
+        ui.DisclosureRow(std.say("Edited"), dense: true) {
+            for v in history(m).filter(v -> v.is(edit)) {
+                for c in v.changes.filter(c -> c.field == "body") {
+                    stack(gap: .tight) {
+                        ui.Text("{v.actor} · {v.at}", role: .caption, secondary: true)
+                        c.before
+                    }
                 }
             }
         }

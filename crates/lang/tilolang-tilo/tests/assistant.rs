@@ -278,7 +278,7 @@ fn an_agent_missing_from_membership_is_not_an_invitation_to_create_another() {
     models(&ada, true);
     agents(&ada, true);
     let mut open = window(&ada);
-    assert_shows(&mut open, "Draft a Tilo setup checklist");
+    assert_shows(&mut open, "What can I do for you?");
     // Agent membership comes from policy, independently of the roster reading.
     let mut members = ada.host.runtime().member_policy();
     members.retain(|member| member.who() != assistant());
@@ -299,6 +299,7 @@ fn the_setup_checklist_is_opt_in_and_stays_dismissed_after_completion() {
     models(&ada, true);
     agents(&ada, true);
     let mut open = window(&ada);
+    select(&mut open, "Assigned work");
     let tasks = ada.host.root_of("so.tilo.tasks").unwrap();
     assert_eq!(ada.read(&tasks, "items"), Value::List(vec![]));
     let plan = shown(&mut open)
@@ -321,6 +322,7 @@ fn the_setup_checklist_is_opt_in_and_stays_dismissed_after_completion() {
     ada.call("so.tilo.tasks", "check", items);
     ada.commit();
     let mut reopened = window(&ada);
+    select(&mut reopened, "Assigned work");
     assert_shows(&mut reopened, "No open tasks");
 }
 
@@ -330,6 +332,7 @@ fn assignments_are_independent_tasks_and_follow_changes_outside_assistant() {
     models(&ada, true);
     agents(&ada, true);
     let mut open = window(&ada);
+    select(&mut open, "Assigned work");
     assert_shows(&mut open, "Draft a Tilo setup checklist");
     for title in ["Review launch notes", "Check the invoice"] {
         let input = key_of(&open, "ui.TextInput");
@@ -384,6 +387,7 @@ fn an_inline_answer_and_its_saved_view_follow_the_same_task() {
     models(&ada, true);
     agents(&ada, true);
     let mut open = window(&ada);
+    select(&mut open, "Assigned work");
     let input = key_of(&open, "ui.TextInput");
     open.fire_with(&input, "submit", Some(&Value::text("Read the proposal")))
         .unwrap();
@@ -748,13 +752,21 @@ fn ready_workspace_shows_sidebar_places_and_validates_actions() {
         "asking before setup should fail legibly: {denied:?}"
     );
 
-    // Now set up the assistant and verify the full sidebar renders.
+    // Now set up the assistant and verify the clean sidebar renders (Chats, Assigned work,
+    // Manage: Models & keys, Skills, Supervision — without a top-level "Start a sub-agent" item).
     agents(&ada, true);
     let mut open = window(&ada);
-    assert_shows(&mut open, "Sub-agents");
-    assert_shows(&mut open, "Start a sub-agent");
+    assert_shows(&mut open, "Ask a question");
+    assert_shows(&mut open, "Assigned work");
+    assert_shows(&mut open, "Models & keys");
     assert_shows(&mut open, "Skills");
     assert_shows(&mut open, "Supervision");
+    assert!(
+        !shown(&mut open)
+            .iter()
+            .any(|text| text == "Start a sub-agent"),
+        "sidebar should not expose a top-level 'Start a sub-agent' nav item"
+    );
 
     // Starting a sub-agent with a blank job fails legibly.
     let start_id = ada
@@ -1353,6 +1365,7 @@ fn generated_view_is_saved_reopened_rewritten_and_undone() {
     agents(&ada, true);
 
     let mut open = window(&ada);
+    select(&mut open, "Assigned work");
     // Create a real workspace task that the generated view binds to.
     let task_input = key_of(&open, "ui.TextInput");
     open.fire_with(
@@ -1853,7 +1866,7 @@ fn model_picker_effort_picker_model_switches_live_reasoning_and_no_plain_reply_s
 
     // 1. Model picker and reasoning effort picker are directly available in the main composer.
     assert_shows(&mut open, "GPT-5");
-    assert_shows(&mut open, "Effort: Default");
+    assert_shows(&mut open, "Effort");
     let sent = Sent::new();
     ada.host.runtime().set_foreign_invoker(sent.clone());
 
@@ -2589,5 +2602,69 @@ fn assistant_qol_threads_hover_actions_attachments_and_skills() {
                 .iter()
                 .all(|w| !w.contains("Plan Q4 launch roadmap")),
         "switching chats must not leak the reply banner from another thread"
+    );
+}
+
+/// Multi-level sub-agents render as a real hierarchical tree in the sidebar under their parent
+/// (`Ask a question` -> depth-1 sub-agent -> depth-2 nested sub-agent) with `parent:` links.
+#[test]
+fn sub_agents_render_as_hierarchical_tree_under_parent() {
+    let ada = workspace(Arc::new(AtomicBool::new(false)));
+    models(&ada, true);
+    reading(
+        &ada,
+        "workspace:tilo.workspace.agent",
+        "tilo.workspace#WorkspaceAgent",
+        &json!({
+            "agents": [
+                {
+                    "id": "assistant", "name": "Assistant", "acts_for": "ada", "model": null,
+                    "mcp_client": null, "spend_limit_micros": null, "spent": null, "state": "active",
+                    "created_at": 1, "instruction": null, "sub": null, "sub_depth": null,
+                    "sub_at_once": null,
+                },
+                {
+                    "id": "lead", "name": "Lead", "acts_for": "ada", "model": null,
+                    "mcp_client": null, "spend_limit_micros": null, "spent": null, "state": "active",
+                    "created_at": 2, "instruction": null, "sub_depth": null, "sub_at_once": null,
+                    "sub": {
+                        "started_by": "assistant", "job": "Audit codebase", "role": "Researcher",
+                        "kind": "assistant", "depth": 1, "task": null, "stands": "working",
+                        "since": 2, "line": "Scanning modules", "notes": [], "produced": [], "coding": null,
+                    },
+                },
+                {
+                    "id": "leaf", "name": "Leaf", "acts_for": "ada", "model": null,
+                    "mcp_client": null, "spend_limit_micros": null, "spent": null, "state": "active",
+                    "created_at": 3, "instruction": null, "sub_depth": null, "sub_at_once": null,
+                    "sub": {
+                        "started_by": "lead", "job": "Verify auth rules", "role": "Reviewer",
+                        "kind": "assistant", "depth": 2, "task": null, "stands": "done",
+                        "since": 3, "line": "All grants valid", "notes": [], "produced": [], "coding": null,
+                    },
+                }
+            ]
+        }),
+    );
+
+    let open = window(&ada);
+    let nav_items = open.tree().of_kind("ui.NavItem");
+    let lead_item = nav_items
+        .iter()
+        .find(|n| n.props.get("key") == Some(&Value::text("/sub/lead")))
+        .expect("depth-1 sub-agent in sidebar tree");
+    assert_eq!(
+        lead_item.props.get("parent"),
+        Some(&Value::text("/chat")),
+        "depth-1 sub-agent should nest under /chat"
+    );
+    let leaf_item = nav_items
+        .iter()
+        .find(|n| n.props.get("key") == Some(&Value::text("/sub/leaf")))
+        .expect("depth-2 nested sub-agent in sidebar tree");
+    assert_eq!(
+        leaf_item.props.get("parent"),
+        Some(&Value::text("/sub/lead")),
+        "depth-2 sub-agent should nest under its parent sub-agent /sub/lead"
     );
 }
