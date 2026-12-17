@@ -171,10 +171,20 @@ class MediaProfilesTests(unittest.TestCase):
             self.assertIn("provenance sidecar", result.stderr)
             self.assertFalse(self.assets.exists())
 
+    def test_corrupt_archive_never_gets_a_catalog_entry(self):
+        self.packaging_fixture()
+        self.generic_sidecar("aarch64")
+        self.env["CORRUPT_EXPANSION"] = "1"
+        result = self.package("aarch64")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("expanded bytes do not match", result.stderr)
+        self.assertFalse(list(self.assets.glob("catalog-*.json")))
+
     def packaging_fixture(self):
         checkout = self.root / "repo"
         for relative in (
             "apps/imager/packaging/package-install-medium.sh",
+            "apps/imager/packaging/compress-raw.sh",
             "apps/imager/packaging/build-release-catalog.sh",
             "apps/imager/packaging/media-provenance.py",
             "os/dev/hardware_profile.py", "os/hardware/profiles/lenovo-83ed.json",
@@ -193,6 +203,7 @@ class MediaProfilesTests(unittest.TestCase):
                     '#!/bin/bash\nset -eu\n'
                     'if [ "${1:-}" = "--decompress" ]; then\n'
                     '  cat -- "${@: -1}"\n'
+                    '  printf %s "${CORRUPT_EXPANSION:-}"\n'
                     'else\n'
                     '  cp -- "${@: -3:1}" "${@: -1}"\n'
                     'fi\n'
