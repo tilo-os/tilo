@@ -2890,6 +2890,24 @@ mod store {
                 content_of(&here).unwrap()["body"]["blocks"][0],
                 paragraph("Blue Pond shore", 5)
             );
+
+            // Two stale plans insert at the same marked edge. Neither edit may disappear.
+            let mut prefixes = [
+                edit("Blue Pond shore", paragraph("Blue 🌲Pond shore", 6), "i7"),
+                edit("Blue Pond shore", paragraph("Blue APond shore", 6), "i8"),
+            ];
+            if reverse {
+                prefixes.reverse();
+            }
+            for plan in prefixes {
+                write(&mut here, plan).unwrap();
+            }
+            let block = &content_of(&here).unwrap()["body"]["blocks"][0];
+            assert!(
+                block == &paragraph("Blue 🌲APond shore", 7)
+                    || block == &paragraph("Blue A🌲Pond shore", 7),
+                "{block}"
+            );
         }
     }
 
