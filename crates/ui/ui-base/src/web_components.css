@@ -2356,9 +2356,10 @@ textarea.w-input { resize: vertical; min-height: 64px; }
 /* Direct questions and answers share their byline with Chat. Keep the
    full column for prose, code and the workspace views an agent returns. */
 [data-tl-app="so.tilo.assistant"] .w-vlist[data-page-column] {
-  /* Grow the reading gutters on wider panes to leave room for the return
-     arrow without reflow when it appears. */
-  padding-inline: clamp(12px, 20% - 88px, 60px);
+  /* Transcript navigation has its own row. Align the text with the
+     draft below, leaving a little extra measure for the outer bubble. */
+  padding-inline: clamp(12px, 6% - 8px, 36px);
+  & > .w-day-sep { margin-block: 0; }
   & + .w-history-jump { padding-inline: 8px; }
   container: conversation / inline-size;
   gap: 16px;
@@ -2371,6 +2372,18 @@ textarea.w-input { resize: vertical; min-height: 64px; }
   & .w-msg-avatar { position: static; width: 28px; height: 28px; }
   & .w-msg-author { font-size: 14px; }
   & .w-msg-time { font-size: 12px; }
+  /* Dialogue has no avatar gutter. Keep continuation times and actions
+     in the same band so neither covers selectable text on hover. */
+  & > .w-msg.grouped > .w-msg-time.grouped-time {
+    align-self: flex-start;
+    position: static;
+    display: flex;
+    align-items: center;
+    min-height: 36px;
+    width: auto;
+    opacity: 1;
+  }
+  & > .w-msg.grouped:not([data-agent]) > .grouped-time { align-self: flex-end; }
   & .w-msg-more { inset-inline-end: -6px; top: -4px; }
   /* Line up step descriptions with the disclosure labels, including
      the active step while completed work is collapsed. */
@@ -4445,6 +4458,9 @@ button.w-quote-lines:hover .w-quote-body { color: inherit; }
 .w-list-item.w-msg.grouped > .w-msg-time.grouped-time {
   position: absolute;
   inset-inline-start: 4px;
+  width: 40px;
+  text-align: center;
+  overflow-wrap: anywhere;
   top: 6px;
   font-size: 10.5px;
   opacity: 0;

@@ -3964,11 +3964,13 @@ test('Assistant keeps message actions clear of both authors when a mouse pane na
   const result = await tab.evaluate(`(() => {
     document.head.appendChild(document.createElement('style')).textContent = ${JSON.stringify(css)};
     document.body.innerHTML = '<div data-tl-app="so.tilo.assistant"><div class="w-vlist" data-page-column>' +
-      ['Ada','Assistant'].map((name, i) =>
-        '<div class="w-list-item w-msg"' + (i ? ' data-agent="1"' : '') + '>' +
-        '<div class="w-msg-head"><span class="w-msg-avatar">A</span>' +
-        '<span class="w-msg-author">' + name + '</span><time class="w-msg-time">Oct 29</time>' +
-        '<button class="w-btn icon-only w-msg-more">…</button></div>' +
+      ['Ada','Assistant','Assistant'].map((name, i) =>
+        (i === 2 ? '<div class="w-list-item w-msg grouped" data-agent="1">' +
+          '<time class="w-msg-time grouped-time">11:59 PM</time><button class="w-btn icon-only w-msg-more">…</button>' :
+          '<div class="w-list-item w-msg"' + (i ? ' data-agent="1"' : '') + '>' +
+          '<div class="w-msg-head"><span class="w-msg-avatar">A</span>' +
+          '<span class="w-msg-author">' + name + '</span><time class="w-msg-time">11:58 PM</time>' +
+          '<button class="w-btn icon-only w-msg-more">…</button></div>') +
         '<div class="w-reading">A message</div><div class="w-hover-toolbar">' +
         '<button class="w-btn secondary icon-only"></button>'.repeat(6) + '</div></div>'
       ).join('') + '</div></div>';
@@ -3977,13 +3979,14 @@ test('Assistant keeps message actions clear of both authors when a mouse pane na
     const clear = [...list.children].every(row => {
       row.querySelector('.w-hover-toolbar button').focus();
       const box = sel => row.querySelector(sel).getBoundingClientRect();
-      const tools = box('.w-hover-toolbar'), author = box('.w-msg-author');
+      const tools = box('.w-hover-toolbar'), author = box('.w-msg-author, .grouped-time');
       return tools.width > 0 && tools.bottom <= box('.w-reading').top &&
         (tools.right <= author.left || tools.left >= author.right);
     });
     list.style.width = '300px';
     const compact = [...list.children].every(row =>
-      row.querySelector('.w-msg-more').offsetWidth >= 44 && !row.querySelector('.w-hover-toolbar').offsetHeight);
+      row.querySelector('.w-msg-more').offsetWidth >= 44 && !row.querySelector('.w-hover-toolbar').offsetHeight &&
+      row.querySelector('time').getBoundingClientRect().bottom <= row.querySelector('.w-reading').getBoundingClientRect().top);
     return {mouse:matchMedia('(hover:hover)').matches, clear, compact};
   })()`);
   assert.deepEqual(result, {mouse:true, clear:true, compact:true});
