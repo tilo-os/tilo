@@ -1188,11 +1188,12 @@ impl AppWindow {
 
     /// The serial of the person's press the window is handling now, during the turn of their
     /// input: none outside it.
+    #[cfg(target_os = "linux")]
     pub(crate) fn input_press(&self) -> Option<u32> {
         self.events.press()
     }
 
-    /// [`Self::input_press`] for the call made now, which it goes on alone.
+    /// Take the current press serial for this call alone.
     pub(crate) fn take_input_press(&self) -> Option<u32> {
         self.events.take_press()
     }
