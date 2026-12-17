@@ -975,23 +975,33 @@ impl WebWindow {
                 write_node_key(node, out);
                 out.push('>');
                 if let Some(name) = author_name {
-                    let initial = name
-                        .chars()
-                        .next()
-                        .unwrap_or('?')
-                        .to_uppercase()
-                        .to_string();
-                    let hue_style = author_hue.map_or_else(String::new, |h| {
-                        let slot = usize::from(h) % tilo_ui_base::tokens::colors::PRESENCE_LEN;
-                        format!(
-                            " style=\"background:var(--tilo-presence-{slot});color:var(--tilo-on-accent)\""
+                    // An agent can share both the initial and the presence
+                    // colour of the person it acts for.
+                    let (avatar, hue_style) = if is_agent {
+                        (
+                            tilo_ui_base::icons::glyph_svg(tilo_ui_base::icons::Icon::Sparkles),
+                            String::new(),
                         )
-                    });
+                    } else {
+                        let initial = name
+                            .chars()
+                            .next()
+                            .unwrap_or('?')
+                            .to_uppercase()
+                            .to_string();
+                        let style = author_hue.map_or_else(String::new, |h| {
+                            let slot = usize::from(h) % tilo_ui_base::tokens::colors::PRESENCE_LEN;
+                            format!(
+                                " style=\"background:var(--tilo-presence-{slot});color:var(--tilo-on-accent)\""
+                            )
+                        });
+                        (escape(&initial), style)
+                    };
                     let _ = write!(
                         out,
                         "<div class=\"w-msg-head\"><span class=\"w-msg-avatar{}\"{hue_style} aria-hidden=\"true\">{}</span><span class=\"w-msg-author\">{}</span>",
                         if is_agent { " agent" } else { "" },
-                        escape(&initial),
+                        avatar,
                         escape(&name),
                     );
                     if let Some(ts) = formatted_time.as_deref() {

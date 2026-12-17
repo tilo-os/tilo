@@ -6,7 +6,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {launch, serve} from '../../../../../tools/web/chrome.mjs';
 
-async function fixture(t, engineModule, files = {}) {
+async function fixture(t, engineModule, files = {}, browserOptions = {}) {
   const root = mkdtempSync(join(tmpdir(), 'tilo-forward-'));
   mkdirSync(join(root, 'tilolang-web'));
   writeFileSync(join(root, 'index.html'), '<!doctype html><body></body>');
@@ -34,7 +34,7 @@ async function fixture(t, engineModule, files = {}) {
     await server.close();
     rmSync(root, {recursive: true, force: true});
   });
-  browser = await launch();
+  browser = await launch(browserOptions);
   const tab = await browser.tab();
   await tab.navigate(server.url + '/index.html');
   // Navigation can commit before the parser creates the fixture's head and body.
@@ -1854,4 +1854,37 @@ test('a shorter Assistant pane keeps suggested actions above the focused compose
     return {single, visible, focused: document.activeElement === input};
   })()`);
   assert.deepEqual(result, {single:true, visible:true, focused:true});
+});
+
+test('Assistant keeps message actions clear of both authors when a mouse pane narrows', async t => {
+  const tab = await fixture(t, null, {}, {
+    args: ['--blink-settings=primaryHoverType=2,availableHoverTypes=2,primaryPointerType=4,availablePointerTypes=4'],
+  });
+  const css = readFileSync(new URL('../../../../ui/ui-base/src/web_components.css', import.meta.url), 'utf8');
+  const result = await tab.evaluate(`(() => {
+    document.head.appendChild(document.createElement('style')).textContent = ${JSON.stringify(css)};
+    document.body.innerHTML = '<div data-tl-app="so.tilo.assistant"><div class="w-vlist" data-page-column>' +
+      ['Ada','Assistant'].map((name, i) =>
+        '<div class="w-list-item w-msg"' + (i ? ' data-agent="1"' : '') + '>' +
+        '<div class="w-msg-head"><span class="w-msg-avatar">A</span>' +
+        '<span class="w-msg-author">' + name + '</span><time class="w-msg-time">Oct 29</time>' +
+        '<button class="w-btn icon-only w-msg-more">…</button></div>' +
+        '<div class="w-reading">A message</div><div class="w-hover-toolbar">' +
+        '<button class="w-btn secondary icon-only"></button>'.repeat(6) + '</div></div>'
+      ).join('') + '</div></div>';
+    const list = document.querySelector('.w-vlist');
+    list.style.width = '620px';
+    const clear = [...list.children].every(row => {
+      row.querySelector('.w-hover-toolbar button').focus();
+      const box = sel => row.querySelector(sel).getBoundingClientRect();
+      const tools = box('.w-hover-toolbar'), author = box('.w-msg-author');
+      return tools.width > 0 && tools.bottom <= box('.w-reading').top &&
+        (tools.right <= author.left || tools.left >= author.right);
+    });
+    list.style.width = '300px';
+    const compact = [...list.children].every(row =>
+      row.querySelector('.w-msg-more').offsetWidth >= 44 && !row.querySelector('.w-hover-toolbar').offsetHeight);
+    return {mouse:matchMedia('(hover:hover)').matches, clear, compact};
+  })()`);
+  assert.deepEqual(result, {mouse:true, clear:true, compact:true});
 });

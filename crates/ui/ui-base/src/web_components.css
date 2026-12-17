@@ -1382,6 +1382,24 @@ textarea.w-input { resize: vertical; min-height: 64px; }
 .w-vlist[data-page-column][data-follow-end] { padding-block: 16px; flex: none; }
 .w-docked-content:has(.w-vlist[data-follow-end]) { overscroll-behavior-y: contain; }
 .w-msg > .w-hover-toolbar { top: 0; }
+@media (hover: hover) {
+  .w-msg > .w-hover-toolbar:not(:popover-open) {
+    border-radius: 12px;
+    padding: 3px;
+    box-shadow: 0 2px 8px rgb(0 0 0 / 10%);
+    & > .w-btn.icon-only {
+      width: 28px; height: 28px; min-height: 28px;
+      &:not(.toggled, :hover, :active, :focus-visible, [aria-pressed="true"]) {
+        background: transparent; border-color: transparent; color: var(--tilo-text-dim);
+      }
+    }
+    @media (prefers-reduced-motion: no-preference) {
+      transition: opacity var(--tilo-fade, 110ms) ease, translate var(--tilo-move, 160ms) var(--tilo-settle, ease-out);
+      translate: 0 3px;
+    }
+  }
+  .w-msg:is(:hover, :focus-within) > .w-hover-toolbar:not(:popover-open) { translate: none; }
+}
 .w-msg-head {
   display: flex;
   align-items: center;
@@ -1401,9 +1419,11 @@ textarea.w-input { resize: vertical; min-height: 64px; }
   flex-shrink: 0;
 }
 .w-msg-avatar.agent {
-  background: color-mix(in srgb, var(--tilo-accent) 24%, transparent);
-  color: var(--tilo-accent);
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--tilo-accent) 12%, transparent);
+  color: color-mix(in srgb, var(--tilo-accent) 72%, var(--tilo-text));
 }
+.w-msg-avatar.agent .tilo-glyph { width: 18px; height: 18px; }
 .w-msg-author {
   font-size: 12.5px;
   font-weight: 600;
@@ -1549,14 +1569,14 @@ textarea.w-input { resize: vertical; min-height: 64px; }
   opacity: 1;
   pointer-events: auto;
 }
-.w-msg-head > .w-msg-more { display: none; }
+.w-msg-head > .w-msg-more {
+  display: none; position: absolute; inset-inline-end: 4px; top: 0;
+  width: 44px; height: 44px; color: var(--tilo-text-dim);
+}
 @supports selector(:popover-open) {
   @media (hover: none) {
     .w-msg-head:has(> .w-msg-more) { padding-inline-end: 40px; min-height: 24px; }
-    .w-msg-head > .w-msg-more {
-      display: inline-flex; position: absolute; inset-inline-end: 4px; top: 0;
-      width: 44px; height: 44px; color: var(--tilo-text-dim);
-    }
+    .w-msg-head > .w-msg-more { display: inline-flex; }
     .w-msg:has(> .w-msg-head > .w-msg-more) > .w-hover-toolbar:not(:popover-open) { display: none; }
   }
   .w-msg > .w-hover-toolbar:popover-open {
@@ -1585,6 +1605,54 @@ textarea.w-input { resize: vertical; min-height: 64px; }
     @media (prefers-reduced-motion: no-preference) {
       transition: translate var(--tilo-move, 160ms) var(--tilo-settle, ease-out), opacity var(--tilo-fade, 110ms) ease;
       @starting-style { translate: 0 12px; opacity: 0; }
+    }
+  }
+}
+/* Direct questions and answers share their byline with Chat. Keep the
+   full column for prose, code and the workspace views an agent returns. */
+[data-tl-app="so.tilo.assistant"] .w-vlist[data-page-column] {
+  padding-inline: clamp(12px, 3%, 20px);
+  container: conversation / inline-size;
+  gap: 16px;
+  & > .w-msg {
+    padding: 0;
+    gap: 5px;
+    background: transparent;
+  }
+  & .w-msg-head { min-height: 36px; }
+  & .w-msg-avatar { position: static; width: 28px; height: 28px; }
+  & .w-msg-author { font-size: 14px; }
+  & .w-msg-time { font-size: 12px; }
+  & .w-msg-more { inset-inline-end: -6px; top: -4px; }
+  & > .w-msg:not([data-agent]) > .w-reading {
+    align-self: flex-end;
+    box-sizing: border-box;
+    max-width: min(92%, 36rem);
+    padding: 10px 16px;
+    border-radius: 18px;
+    border-start-end-radius: 6px;
+    background: color-mix(in srgb, var(--tilo-accent) 9%, var(--tilo-ground));
+  }
+  & > .w-msg:not([data-agent]) > .w-msg-head {
+    justify-content: flex-end;
+    & .w-msg-avatar { order: 1; width: 24px; height: 24px; font-size: 12px; }
+    & .w-msg-time { order: -1; }
+  }
+  & > .w-msg > .w-reading { font-size: 16px; line-height: 1.55; }
+  @container conversation (width >= 480px) {
+    @media (hover: hover) {
+      & > .w-msg:has(> .w-hover-toolbar) > .w-msg-head { max-width: 40%; }
+      & > .w-msg:not([data-agent]) > .w-msg-head { align-self: flex-end; }
+      & > .w-msg > .w-hover-toolbar:not(:popover-open) { inset-inline: auto 0; max-width: 60%; }
+      & > .w-msg:not([data-agent]) > .w-hover-toolbar:not(:popover-open) { inset-inline: 0 auto; }
+    }
+  }
+  @container conversation (width < 480px) {
+    & > .w-msg > .w-reading { font-size: 15px; }
+    @supports selector(:popover-open) {
+      & .w-msg-head:has(> .w-msg-more) { padding-inline-end: 40px; }
+      & .w-msg-more { display: inline-flex; }
+      & > .w-msg:has(> .w-msg-head > .w-msg-more) > .w-hover-toolbar:not(:popover-open) { display: none; }
     }
   }
 }
