@@ -500,7 +500,7 @@ fn an_android_package_without_arch_is_one_package_per_architecture() {
         assert_eq!(package["size"]["limit_bytes"], limit, "{package}");
     }
     assert!(
-        stderr(&output).contains("of the 64.0 MiB limit"),
+        stderr(&output).contains("of the 64 MiB limit"),
         "{}",
         stderr(&output)
     );
