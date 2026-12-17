@@ -993,6 +993,91 @@ test('a formatting request acts once on the selected draft text', async t => {
   assert.deepEqual(result, ['**Café** noir', 'Café noir']);
 });
 
+test('a dock and its editor preview the move, scroll at the edge and drop once', async t => {
+  const css = readFileSync(new URL('../../../../ui/ui-base/src/web_components.css', import.meta.url), 'utf8');
+  const tab = await fixture(t, `
+    let items = ['A','B','C','D','E','F'];
+    export default function init() { window.ops = []; }
+    function render() {
+      const run = vertical => '<div class="w-drag-run" data-reorder data-k="' + (vertical?'list':'dock') + '"' +
+        (vertical?' data-vertical':'') + '>' + items.map(key =>
+          '<div class="w-part" data-run-item="' + key + '" data-title="' + key + '" data-k="' + key + '">' +
+          (vertical ? '<span>' + key + '</span><button data-a="fire" data-ev="press" data-k="remove">×</button>' :
+            '<div class="w-magnify"><button class="w-btn icon-only" data-a="fire" data-ev="press" data-k="launch" aria-label="' +
+            key + '">' + key + '</button></div>') + '</div>').join('') + '</div>';
+      return '<div class="w-col"><div class="w-scroll" style="flex:none;height:134px;width:230px">' +
+        run(true) + '</div><div class="w-chrome-body">' + run(false) + '</div></div>';
+    }
+    export function web_open_app() {
+      return JSON.stringify({ok:true,handle:1,body:render(),css:${JSON.stringify(css)}});
+    }
+    export function web_act(handle,cmd) {
+      const op = JSON.parse(cmd);
+      window.ops.push(op);
+      if (op.event === 'drop') {
+        const to = items.indexOf(op.slot);
+        items.splice(to,0,...items.splice(items.indexOf(op.source),1));
+      }
+      return JSON.stringify({ok:true,body:render()});
+    }
+    export function web_close_app() {}
+  `);
+  await tab.send('Emulation.setTouchEmulationEnabled',{enabled:true});
+  await tab.evaluate(`(async () => {
+    const {mountTilolangApp} = await import('/shell/tilolang-view.mjs');
+    await new Promise(onReady => window.pane = mountTilolangApp({container:document.body,
+      appDir:'apps/tl/shell',appId:'so.tilo.shell',client:{onChanges(){return ()=>{};}},onReady}));
+    await new Promise(requestAnimationFrame);
+    window.point = node => {
+      const box = node.getBoundingClientRect();
+      return {x:box.left+box.width/2,y:box.top+box.height/2};
+    };
+    window.tile = key => document.querySelector('.w-magnify > [aria-label="'+key+'"]');
+    window.order = () => Array.from(document.querySelectorAll('.w-magnify button'),b=>b.textContent).join('');
+  })()`);
+  const touch = (type,...touchPoints) => tab.send('Input.dispatchTouchEvent',{type,touchPoints});
+  const start = await tab.evaluate("point(document.querySelector('.w-run-grip'))");
+  const end = await tab.evaluate("document.querySelector('.w-scroll').getBoundingClientRect().bottom-4");
+  await touch('touchStart',start);
+  await touch('touchMove',{x:start.x,y:end});
+  assert.ok(await tab.evaluate(`(async () => {
+    const lane = document.querySelector('.w-scroll');
+    for (let i=0; i<90; i++) {
+      await new Promise(requestAnimationFrame);
+      if (lane.scrollTop >= lane.scrollHeight-lane.clientHeight-2) return true;
+    }
+    return false;
+  })()`));
+  assert.equal(await tab.evaluate('ops.length'),0);
+  assert.ok(await tab.evaluate("parseFloat(tile('A').closest('[data-run-item]').style.translate) > 0"));
+  await touch('touchEnd');
+  assert.deepEqual(await tab.evaluate("[order(),ops.map(o=>[o.key,o.event,o.source,o.slot])]"),
+    ['BCDEFA',[['list','drop','A','F']]]);
+  await tab.send('Emulation.setTouchEmulationEnabled',{enabled:false});
+  const settled = () => tab.evaluate('Promise.all(document.getAnimations().filter(a=>a.id==="run-settle").map(a=>a.finished)).then(()=>true)');
+  await settled();
+  const mouse = (type,point) => tab.send('Input.dispatchMouseEvent',
+    {type,...point,button:'left',buttons:type==='mouseReleased'?0:1,clickCount:1});
+  const first = await tab.evaluate("point(tile('B'))");
+  const last = await tab.evaluate("point(tile('A'))");
+  await mouse('mousePressed',last);
+  await mouse('mouseMoved',first);
+  await tab.send('Input.dispatchKeyEvent',{type:'keyDown',key:'Escape',code:'Escape'});
+  await mouse('mouseReleased',first);
+  assert.equal(await tab.evaluate('ops.length'),1);
+  await settled();
+  await mouse('mousePressed',last);
+  await mouse('mouseMoved',first);
+  await mouse('mouseReleased',first);
+  assert.deepEqual(await tab.evaluate('[order(),ops.map(o=>o.event)]'),['ABCDEF',['drop','drop']]);
+  await tab.evaluate("tile('B').focus()");
+  await tab.send('Input.dispatchKeyEvent',{type:'keyDown',key:'ArrowRight',code:'ArrowRight',modifiers:1});
+  assert.deepEqual(await tab.evaluate('[order(),document.activeElement.textContent]'),['ACBDEF','B']);
+  await tab.evaluate("document.querySelector('[data-k=remove]').click()");
+  assert.equal(await tab.evaluate('ops.at(-1).key'),'remove');
+  await tab.evaluate('pane.dispose()');
+});
+
 test('desktop handles only offer matching edges and commit once on release', async t => {
   const css = readFileSync(new URL('../../../../ui/ui-base/src/web_components.css', import.meta.url), 'utf8');
   const html = '<div class="w-layer" style="height:100%;width:100%">' +

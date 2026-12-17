@@ -216,6 +216,38 @@ impl WebWindow {
         tree_choice(tree, row).map(|item| (level, WireVal::Ref(item.clone())))
     }
 
+    /// Both the moved item and the slot it replaces must still belong to
+    /// this run. Resolve the resource and index from the live tree on release.
+    #[must_use]
+    pub fn run_drop(&self, key: &str, source: &str, slot: &str) -> Option<(Level, WireVal)> {
+        let (level, run) = self.find_node(key)?;
+        if run.kind != "ui.DragRun" || !run.events.contains_key("drop") || source == slot {
+            return None;
+        }
+        let items = crate::adapter::part_components(run, catalogue().get("DragRun")?, "items");
+        let moved = items
+            .iter()
+            .find(|item| item.key == source && item.kind == "ui.DragItem")?;
+        let at = items
+            .iter()
+            .position(|item| item.key == slot && item.kind == "ui.DragItem")?;
+        let value = moved.props.get("item")?;
+        let value = match value {
+            WireVal::Opt(Some(inner)) => inner.as_ref(),
+            value => value,
+        };
+        let WireVal::Ref(resource) = value else {
+            return None;
+        };
+        Some((
+            level,
+            WireVal::List(vec![
+                WireVal::Ref(resource.clone()),
+                WireVal::Int(i64::try_from(at).ok()?),
+            ]),
+        ))
+    }
+
     /// Apply one protocol message from the app instance.
     #[allow(
         clippy::too_many_lines,
@@ -1699,6 +1731,14 @@ impl WebWindow {
             _ => {
                 out.push_str("<div class=\"w-part\"");
                 write_node_key(node, out);
+                if name == "DragItem"
+                    && let Some(id) = node.props.get("item").and_then(wire_key_ref)
+                {
+                    let _ = write!(out, " data-run-item=\"{}\"", escape(id));
+                    if let Some(title) = node.props.get("title").and_then(wire_text) {
+                        let _ = write!(out, " data-title=\"{}\"", escape(title));
+                    }
+                }
                 out.push('>');
                 for child in &node.children {
                     self.render_node(level, child, out);

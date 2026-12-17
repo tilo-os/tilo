@@ -789,6 +789,14 @@ impl WebUiPage {
                 {
                     (level, tree, Some(item))
                 } else if ev == "drop"
+                    && let Some(slot) = cmd.get("slot").and_then(Json::as_str)
+                    && let Some(source) = cmd.get("source").and_then(Json::as_str)
+                {
+                    let Some((level, payload)) = self.window.run_drop(key, source, slot) else {
+                        return Ok(self.render());
+                    };
+                    (level, key, Some(payload))
+                } else if ev == "drop"
                     && let Some(source) = cmd.get("source").and_then(Json::as_str)
                 {
                     // Resolve the drag payload from the live view, including after a rerender.

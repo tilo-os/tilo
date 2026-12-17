@@ -2384,6 +2384,52 @@ button.w-quote-lines:hover .w-quote-body { color: inherit; }
 .w-chrome-body:not(:has(.w-magnify)) > .w-drag-run {
   display: flex; align-items: center; gap: 6px; padding-inline: 10px; min-height: 36px;
 }
+/* The inspector rows and dock tiles share the same drag geometry. Keep
+   the translation on the wrapper so the icon can still press and lift. */
+.w-drag-run[data-reorder] > [data-run-item] { position: relative; user-select: none; }
+.w-drag-run[data-vertical]:has(> [data-run-item] > .w-run-grip) {
+  display: flex; flex-direction: column; gap: 3px;
+  & > [data-run-item] {
+    display: flex; align-items: center;
+    border-radius: var(--tilo-item-radius, 8px);
+    & > :not(.w-run-grip) { flex: 1; min-width: 0; }
+    &:is(:hover,:focus-within) { background: var(--tilo-hover); }
+    &[data-lifted] {
+      background: var(--tilo-floating-ground);
+      box-shadow: inset 0 0 0 1px var(--tilo-floating-edge), 0 5px 16px rgb(0 0 0 / 14%);
+    }
+  }
+}
+.w-run-grip {
+  flex: none; width: 32px; height: 40px; padding: 0; border: none;
+  display: grid; place-items: center; cursor: grab; touch-action: none;
+  border-radius: var(--tilo-control-radius, 8px);
+  color: var(--tilo-text-dim); background: transparent;
+  &::before {
+    content: ""; width: 10px; height: 15px;
+    background: radial-gradient(circle, currentColor 1.2px, transparent 1.5px) 0 0 / 5px 5px;
+  }
+  &:is(:hover,:focus-visible) { color: var(--tilo-accent); background: var(--tilo-hover); }
+  @media (pointer: coarse) { width: 44px; height: 44px; }
+}
+.w-scroll[data-touch-sort] .w-drag-run[data-reorder] .w-magnify { touch-action: none; }
+.w-drag-run[data-sorting] { cursor: grabbing; }
+.w-drag-run[data-sorting] > [data-run-item] { pointer-events: none; }
+.w-drag-run[data-sorting] > [data-lifted] { z-index: 20; }
+.w-drag-run[data-sorting] > [data-lifted]:has(.w-magnify) {
+  filter: drop-shadow(0 6px 7px rgb(0 0 0 / 18%));
+}
+@media (prefers-reduced-motion: no-preference) {
+  .w-drag-run[data-sorting] > [data-run-item] {
+    transition: translate var(--tilo-move, 160ms) var(--tilo-settle, ease-out),
+      scale var(--tilo-fade, 120ms) ease;
+  }
+  .w-drag-run[data-sorting] > [data-lifted] {
+    transition-property: scale;
+    scale: 1.025;
+    &:has(.w-magnify) { scale: 1.14; }
+  }
+}
 .w-drag-run > .w-part:has(> .w-spacer) { flex: 1; }
 .w-drag-run > .w-part > .w-layer { overflow: visible; height: auto; }
 .w-drag-run > .w-part > .w-layer > :first-child { flex: none; height: auto; width: auto; }
@@ -3266,12 +3312,24 @@ button.w-quote-lines:hover .w-quote-body { color: inherit; }
   &[data-at="center"] { align-items: center; }
   & > .w-row { flex: none !important; }
   & .w-panel-head > .w-row { width: 100%; }
-  & .w-panel-body > .w-col { flex: none; gap: 8px; }
+  & .w-panel-body > .w-col { gap: 8px; }
+  & .w-panel-body > .w-col:has(> .w-view-tabs) {
+    & > .w-view-tabs { flex: none; }
+    & > .w-col:has(> .w-swapped) { flex: 1 1 auto; }
+    & > .w-col > .w-swapped[data-fill] {
+      display: flex; flex-direction: column; min-height: 0;
+      & > .w-scroll { flex: 1 1 auto; }
+    }
+  }
   & .w-seg-group { flex-wrap: wrap; }
   & .w-seg { padding-inline: 4px; min-width: min-content; overflow-wrap: break-word; }
   & .w-toggle-group.fill > .w-seg { flex: 1 1 auto; }
   & .w-panel { max-height: min(560px, 66dvh); }
   & .w-view-tabs .w-seg { flex: 1; }
+}
+.w-chrome-body .w-drag-source[data-edge-handle] { translate: var(--handle-shift, 0px) 0; }
+.w-chrome-body:is([data-edge="leading"],[data-edge="trailing"]) .w-drag-source[data-edge-handle] {
+  translate: 0 var(--handle-shift, 0px);
 }
 .w-drag-source[data-edge-handle] {
   cursor: grab; touch-action: none; user-select: none;

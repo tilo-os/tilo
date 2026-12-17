@@ -1935,9 +1935,15 @@ impl WebRender for DropZone {
 }
 
 impl WebRender for DragRun {
-    fn render_web(_props: DragRunProps, ctx: &mut WebRenderCtx<'_>, out: &mut String) {
+    fn render_web(props: DragRunProps, ctx: &mut WebRenderCtx<'_>, out: &mut String) {
         out.push_str("<div class=\"w-drag-run\"");
         ctx.write_key_attr(out);
+        if ctx.has_event("drop") {
+            out.push_str(" data-reorder");
+        }
+        if matches!(props.axis, Some(crate::widget::RunAxis::Vertical)) {
+            out.push_str(" data-vertical");
+        }
         out.push('>');
         ctx.render_part("items", out);
         ctx.render_part("trailing", out);

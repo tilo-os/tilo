@@ -1048,6 +1048,82 @@ fn dock_resize_previews_cancels_and_commits_in_shell() {
 }
 
 #[test]
+fn moving_shortcuts_in_the_inspector_and_on_the_dock_changes_one_order() {
+    fn run(body: &str, index: usize) -> (&str, Vec<&str>, Vec<&str>) {
+        let part = body.split("class=\"w-drag-run\"").nth(index).unwrap();
+        let key = part
+            .split_once("data-k=\"")
+            .unwrap()
+            .1
+            .split('"')
+            .next()
+            .unwrap();
+        let tags = part
+            .split('<')
+            .filter(|tag| tag.contains("data-run-item"))
+            .collect::<Vec<_>>();
+        let titles = tags
+            .iter()
+            .map(|tag| {
+                tag.split_once("data-title=\"")
+                    .unwrap()
+                    .1
+                    .split('"')
+                    .next()
+                    .unwrap()
+            })
+            .collect();
+        let keys = tags
+            .iter()
+            .map(|tag| {
+                tag.split_once("data-k=\"")
+                    .unwrap()
+                    .1
+                    .split('"')
+                    .next()
+                    .unwrap()
+            })
+            .collect();
+        (key, keys, titles)
+    }
+    let files = files_json(&app_files());
+    let page = open(
+        &files,
+        "apps/tl/shell",
+        r#"{"scenario":"editing the desktop","width":1120,"height":730}"#,
+    );
+    let shell = handle(&page);
+    let items = page["body"]
+        .as_str()
+        .unwrap()
+        .split("<button")
+        .find(|tag| tag.contains(r#"role="tab""#) && tag.contains(">Items</span>"))
+        .unwrap();
+    let editor = fire(shell, items);
+    let body = editor["body"].as_str().unwrap();
+    let move_item = |key: &str, source: &str, slot: &str| {
+        let command =
+            serde_json::json!({"kind":"fire","event":"drop","key":key,"source":source,"slot":slot});
+        let result: Json =
+            serde_json::from_str(&tilolang_web::web_act(shell, &command.to_string())).unwrap();
+        assert_eq!(result["ok"], true, "{}", result["message"]);
+        result["body"].as_str().unwrap().to_owned()
+    };
+    let (inspector, keys, initial) = run(body, 3);
+    let (_, dock_keys, dock) = run(body, 2);
+    assert_eq!(initial, dock);
+    let stale = move_item(inspector, dock_keys[1], keys[4]);
+    assert_eq!(run(&stale, 3).2, initial);
+    let moved = move_item(inspector, keys[1], keys[4]);
+    let (bar, updated, order) = run(&moved, 2);
+    assert_eq!(order, ["Launcher", "Mail", "Chat", "Files", "Notes"]);
+    assert_eq!(run(&moved, 3).2, order);
+    let back = move_item(bar, updated[4], updated[1]);
+    assert_eq!(run(&back, 3).2, initial);
+    assert!(tilolang_web::app_close(shell));
+}
+
+#[test]
 fn desktop_editor_shows_and_changes_the_actual_dock_fit() {
     fn fit_buttons(answer: &Json) -> Vec<&str> {
         answer["body"]

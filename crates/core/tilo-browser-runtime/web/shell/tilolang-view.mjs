@@ -754,6 +754,254 @@ function packageAudio(surface, read, send, notify) {
   };
 }
 
+// List rows get a dedicated grip so scrolling and nested actions (such as
+// Remove) remain independent. A dock tile is itself the handle.
+function prepareRuns(root) {
+  for (const run of root.querySelectorAll('.w-drag-run[data-reorder]')) {
+    const vertical = run.hasAttribute('data-vertical');
+    const shortcuts = vertical ? 'Alt+ArrowUp Alt+ArrowDown' : 'Alt+ArrowLeft Alt+ArrowRight';
+    for (const item of run.querySelectorAll(':scope > [data-run-item]')) {
+      const tile = item.querySelector('.w-magnify > button');
+      if (tile) {
+        tile.setAttribute('aria-keyshortcuts',shortcuts);
+      } else if (vertical) {
+        const grip = item.ownerDocument.createElement('button');
+        grip.type = 'button';
+        grip.className = 'w-run-grip';
+        grip.setAttribute('aria-label',item.dataset.title);
+        grip.setAttribute('aria-keyshortcuts',shortcuts);
+        item.prepend(grip);
+      }
+    }
+  }
+}
+
+function runGestures(surface, send, restDock) {
+  const win = surface.ownerDocument.defaultView;
+  const controller = new win.AbortController();
+  const on = (node,type,fn,capture = false) =>
+    node.addEventListener(type,fn,{capture,signal:controller.signal});
+  const itemSelector = '.w-drag-run[data-reorder] > [data-run-item]';
+  const rows = run => [...run.querySelectorAll(':scope > [data-run-item]')];
+  const reduced = win.matchMedia('(prefers-reduced-motion: reduce)');
+  // A fitting dock can be sorted by touch. In a crowded one the browser
+  // owns the swipe, and the inspector still offers every shortcut by grip.
+  const touch = win.matchMedia('(any-pointer: coarse)');
+  const sizes = new win.ResizeObserver(entries => {
+    for (const {target} of entries) {
+      const lane = target.closest('.w-scroll');
+      if (!lane) continue;
+      const vertical = lane.querySelector('.w-drag-run[data-vertical]');
+      const fits = vertical ? lane.scrollHeight <= lane.clientHeight : lane.scrollWidth <= lane.clientWidth;
+      lane.toggleAttribute('data-touch-sort',fits);
+    }
+  });
+  function refresh() {
+    sizes.disconnect();
+    if (!touch.matches) return;
+    for (const lane of surface.querySelectorAll('.w-scroll:has(.w-drag-run[data-reorder] .w-magnify)')) {
+      sizes.observe(lane);
+      if (lane.firstElementChild) sizes.observe(lane.firstElementChild);
+    }
+  }
+  on(touch,'change',refresh);
+  // The same resource can appear in the editor and the dock. Settle
+  // surviving views from their visible positions after one synchronous edit.
+  function finish(run, item, slot) {
+    const before = reduced.matches ? [] : Array.from(surface.querySelectorAll(itemSelector),
+      node => [node,node.getBoundingClientRect()]);
+    reset();
+    if (item !== slot) {
+      send({kind:'fire', event:'drop', key:run.dataset.k, source:item.dataset.k, slot:slot.dataset.k});
+    }
+    const moves = [];
+    for (const [node,box] of before) {
+      if (!surface.contains(node)) continue;
+      const next = node.getBoundingClientRect();
+      const dx = box.left-next.left, dy = box.top-next.top;
+      if (Math.abs(dx)+Math.abs(dy) > .5) moves.push([node,dx,dy]);
+    }
+    for (const [node,dx,dy] of moves) {
+      node.animate([{translate:dx+'px '+dy+'px'},{translate:'0 0'}],
+        {id:'run-settle',duration:180,easing:'cubic-bezier(.2,.8,.25,1)'});
+    }
+  }
+  let held, frame, suppress;
+  function reset() {
+    win.cancelAnimationFrame(frame);
+    frame = null;
+    const drag = held;
+    held = null;
+    if (!drag?.items) return;
+    for (const view of drag.views) {
+      view.run.removeAttribute('data-sorting');
+      view.items[drag.from].removeAttribute('data-lifted');
+      for (const node of view.items) node.style.removeProperty('translate');
+    }
+    if (drag.run.hasPointerCapture(drag.id)) drag.run.releasePointerCapture(drag.id);
+  }
+  function measure(run, items, from) {
+    for (const node of items) {
+      for (const motion of node.getAnimations()) if (motion.id === 'run-settle') motion.cancel();
+    }
+    const vertical = run.hasAttribute('data-vertical');
+    const start = vertical ? 'top' : 'left', size = vertical ? 'height' : 'width';
+    const boxes = items.map(node => node.getBoundingClientRect());
+    const centres = boxes.map(b => b[start] + b[size]/2);
+    const sign = centres[0] > centres.at(-1) ? -1 : 1;
+    const gap = parseFloat(win.getComputedStyle(run)[vertical ? 'rowGap' : 'columnGap']) || 0;
+    const shift = n => vertical ? '0 '+n+'px' : n+'px 0';
+    return {run,items,centres,sign,step:boxes[from][size]+gap,shift};
+  }
+  function begin() {
+    const {run,item,id,vertical} = held;
+    restDock();
+    const items = rows(run);
+    const from = items.indexOf(item);
+    if (from < 0 || items.length < 2) return reset();
+    // The inspector may show another dock with the same app names.
+    // Only preview a run that presents the same ordered resources.
+    const views = [measure(run,items,from)];
+    for (const other of surface.querySelectorAll('.w-drag-run[data-reorder]')) {
+      if (other === run) continue;
+      const peers = rows(other);
+      if (peers.length === items.length && peers.every((node,i) =>
+        node.dataset.runItem && node.dataset.runItem === items[i].dataset.runItem)) {
+        views.push(measure(other,peers,from));
+      }
+    }
+    const lane = run.closest('.w-scroll, .w-panel-body, .w-nav-content');
+    const scroll = vertical ? 'scrollTop' : 'scrollLeft';
+    const viewport = lane?.getBoundingClientRect();
+    // The lifted row must never increase the distance we can scroll.
+    const range = !lane ? 0 : vertical ? lane.scrollHeight-lane.clientHeight : lane.scrollWidth-lane.clientWidth;
+    const reverse = !vertical && lane?.matches(':dir(rtl)');
+    Object.assign(held,{items,views,from,to:from,
+      lane,scroll,initial:lane?.[scroll] ?? 0,viewport,min:reverse ? -range : 0,max:reverse ? 0 : range});
+    suppress = run;
+    run.setPointerCapture(id);
+    for (const view of views) {
+      view.run.setAttribute('data-sorting','');
+      view.items[from].setAttribute('data-lifted','');
+    }
+  }
+  function paint(now) {
+    frame = null;
+    const {vertical,items,item,views,from,point,origin,lane,scroll,viewport} = held;
+    const {sign,centres,shift} = views[0];
+    if (lane) {
+      const distance = Math.max(0,point-viewport[vertical?'bottom':'right']+30) -
+        Math.max(0,viewport[vertical?'top':'left']+30-point);
+      const before = lane[scroll];
+      const dt = Math.min(32,now-(held.time ?? now-16));
+      held.time = now;
+      if (distance) {
+        const dest = before + Math.max(-1,Math.min(1,distance/30))*dt*.55;
+        lane[scroll] = Math.max(held.min, Math.min(held.max,dest));
+      }
+      if (before !== lane[scroll]) frame = win.requestAnimationFrame(paint);
+    }
+    const delta = point-origin + (lane ? lane[scroll]-held.initial : 0);
+    const centre = Math.max(Math.min(centres[0],centres.at(-1)),
+      Math.min(Math.max(centres[0],centres.at(-1)),centres[from]+delta));
+    let to = held.to;
+    while (to+1 < items.length && sign*(2*centre-centres[to]-centres[to+1]) > 0) to++;
+    while (to > 0 && sign*(2*centre-centres[to]-centres[to-1]) < 0) to--;
+    if (to !== held.to) {
+      for (const view of views) {
+        for (let i=Math.min(from,to,held.to); i<=Math.max(from,to,held.to); i++) {
+          if (i === from) continue;
+          const displaced = i >= Math.min(from,to) && i <= Math.max(from,to);
+          const offset = displaced ? Math.sign(from-to)*view.sign*view.step : 0;
+          view.items[i].style.translate = view.shift(offset);
+        }
+        if (view !== views[0]) {
+          view.items[from].style.translate = view.shift(view.centres[to]-view.centres[from]);
+        }
+      }
+      held.to = to;
+    }
+    item.style.translate = shift(centre-centres[from]);
+  }
+  on(surface,'pointerdown',e => {
+    if (held || !e.isPrimary || e.button !== 0) return;
+    suppress = null;
+    const item = e.target.closest?.(itemSelector);
+    if (!item) return;
+    const run = item.parentElement;
+    const vertical = run.hasAttribute('data-vertical');
+    if (e.target.closest('input,textarea,select,a,[contenteditable]')) return;
+    if (e.target.closest('button') && !e.target.closest('.w-run-grip,.w-magnify')) return;
+    if (e.pointerType === 'touch' && !e.target.closest('.w-run-grip')) {
+      const lane = run.closest('.w-scroll');
+      if (!e.target.closest('.w-magnify') || (lane && !lane.hasAttribute('data-touch-sort'))) return;
+    }
+    held = {item,run,vertical,id:e.pointerId,origin:vertical ? e.clientY : e.clientX};
+  });
+  on(win,'pointermove',e => {
+    if (held?.id !== e.pointerId) return;
+    const point = held.vertical ? e.clientY : e.clientX;
+    if (!held.items) {
+      if (Math.abs(point-held.origin) < 6) return;
+      begin();
+      if (!held) return;
+    }
+    held.point = point;
+    frame ??= win.requestAnimationFrame(paint);
+  },true);
+  on(win,'pointerup',e => {
+    if (held?.id !== e.pointerId) return;
+    if (!held.items) return reset();
+    held.point = held.vertical ? e.clientY : e.clientX;
+    win.cancelAnimationFrame(frame);
+    paint(win.performance.now());
+    const {run,item,items,to} = held;
+    finish(run,item,items[to]);
+  },true);
+  on(surface,'click',e => {
+    if (suppress && e.detail) {
+      suppress = null;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+    }
+  },true);
+  on(win,'pointercancel',e => { if (held?.id === e.pointerId) reset(); },true);
+  // A touch initially belongs to the pressed grip. Transferring it to the
+  // run releases that implicit capture before the run receives pointerup.
+  on(surface,'lostpointercapture',e => {
+    if (held?.id === e.pointerId && e.target === held.run) reset();
+  });
+  on(win,'blur',reset);
+  on(win,'resize',reset);
+  on(win,'keydown',e => {
+    if (held && e.key === 'Escape') {
+      e.preventDefault();
+      e.stopPropagation();
+      if (held.items) finish(held.run,held.item,held.item);
+      else reset();
+    }
+  },true);
+  on(surface,'keydown',e => {
+    if (!e.altKey || e.ctrlKey || e.metaKey || e.shiftKey || held ||
+      !e.target.matches('.w-run-grip,.w-magnify > button')) return;
+    const item = e.target.closest(itemSelector);
+    if (!item) return;
+    const run = item.parentElement;
+    const vertical = run.hasAttribute('data-vertical');
+    const direction = vertical ? {ArrowUp:-1,ArrowDown:1} : {ArrowLeft:-1,ArrowRight:1};
+    if (!Object.hasOwn(direction,e.key)) return;
+    e.preventDefault();
+    const items = rows(run);
+    const step = !vertical && run.matches(':dir(rtl)') ? -1 : 1;
+    const index = items.indexOf(item)+direction[e.key]*step;
+    if (!items[index]) return;
+    restDock();
+    finish(run,item,items[index]);
+    rows(run)[index]?.querySelector('.w-run-grip,.w-magnify > button')?.focus();
+  });
+  return {reset,refresh,dispose() { reset(); sizes.disconnect(); controller.abort(); }};
+}
+
 // Edge guides are behind the workspace. Hit-test their resting rectangles
 // during capture, never the controls or windows painted above them.
 function edgeGestures(surface, send) {
@@ -1324,7 +1572,7 @@ function dockMotion(surface) {
     hintFrame = null;
     if (!target || !surface.contains(target)) return hideHint();
     const label = target.getAttribute('aria-label');
-    if (!label) return hideHint();
+    if (!label || target.closest('.w-chrome-body')?.querySelector('[data-edge-handle]')) return hideHint();
     if (hint.textContent !== label) hint.textContent = label;
     if (!hint.isConnected) surface.parentElement.appendChild(hint);
     metrics = null;
@@ -1417,6 +1665,7 @@ function dockMotion(surface) {
       body?.style.removeProperty('--dock-stretch');
       body?.style.removeProperty('--dock-offset');
       body?.style.removeProperty('--grip-shift');
+      body?.style.removeProperty('--handle-shift');
       run.removeAttribute('data-wave-room');
       for (const layer of run.querySelectorAll('.w-layer:has(> .w-magnify)')) {
         layer.style.removeProperty('--dock-light');
@@ -1523,6 +1772,7 @@ function dockMotion(surface) {
     let offset = -extraSpace * balance;
     if (body) {
       body.style.setProperty('--grip-shift', (offset + before) + 'px');
+      body.style.setProperty('--handle-shift', (room ? offset : 0) + 'px');
       body.style.setProperty('--dock-offset', (room ? extraSpace * (0.5 - balance) : 0) + 'px');
       body.style.setProperty('--dock-stretch', room ? 1 + extraSpace / size : 1);
       run.toggleAttribute('data-wave-room', !!room);
@@ -1567,6 +1817,7 @@ function dockMotion(surface) {
     }
   }
   function move(event) {
+    if (event.target.closest?.('[data-sorting]')) return;
     const next = laneOf(event.target);
     if (event.target.closest?.('.w-drawing[data-drag-start]')) {
       // The grip moves with the end of the wave. Keep that position
@@ -1608,6 +1859,7 @@ function dockMotion(surface) {
   win.addEventListener('blur', stop);
   return {
     refresh,
+    rest() { stop(); hideHint(); },
     dispose() {
       stop();
       hideHint();
@@ -1843,7 +2095,7 @@ export function mountTilolangApp({
 
   const styleEl = doc.createElement('style');
   const surface = doc.createElement('div');
-  let dock, flights, canvases, drawings, edges, audio;
+  let dock, runs, flights, canvases, drawings, edges, audio;
   surface.style.cssText = 'flex:1;min-height:0;width:100%;height:100%;position:relative;display:flex;flex-direction:column;';
 
   function renderSkeleton() {
@@ -2619,21 +2871,32 @@ export function mountTilolangApp({
       reportDocument();
       return;
     }
+    runs?.reset();
+    const reorder = html.includes('data-reorder');
     const wasEmpty = surface.childNodes.length === 0;
     lastRenderedHtml = html;
     const active = doc.activeElement;
     if (wasEmpty) {
       surface.innerHTML = html;
+      if (reorder) prepareRuns(surface);
       if (html.includes('w-nav-head')) composePageHeaders(surface);
     } else {
       const tpl = doc.createElement('template');
       tpl.innerHTML = html;
+      if (reorder) prepareRuns(tpl.content);
       if (html.includes('w-nav-head')) composePageHeaders(tpl.content);
       flights?.before(tpl.content);
       morphChildren(surface, tpl.content, active, preserveInputValue);
     }
     if (!dock && html.includes('w-magnify')) dock = dockMotion(surface);
     dock?.refresh();
+    if (reorder) {
+      runs ??= runGestures(surface,sendWebCmd,() => dock?.rest());
+      runs.refresh();
+    } else if (runs) {
+      runs.dispose();
+      runs = null;
+    }
     if (!canvases && html.includes('w-map canvas')) canvases = canvasMotion(surface, sendWebCmd);
     canvases?.refresh();
     if (!flights && (html.includes('data-flight-to') || html.includes('data-landing'))) flights = windowFlights(surface, sendWebCmd);
@@ -3906,6 +4169,7 @@ export function mountTilolangApp({
       canvases?.dispose();
       drawings?.dispose();
       edges?.dispose();
+      runs?.dispose();
       audio?.dispose();
       flushPendingEditPressed();
       clearTimeout(resizeTimer);
