@@ -75,10 +75,27 @@ fn given(mut state: InvocationState) -> InvocationState {
 /// Where an invocation runs: the provider, and the caller it runs as there.
 pub type Route = (Arc<dyn ActionProvider + Send + Sync>, Caller);
 
-enum Delivery {
-    Unrouted,
-    Routed(Route),
-    CompletedWrite,
+struct Delivery {
+    route: Option<Route>,
+    completed: bool,
+}
+
+impl Delivery {
+    const UNROUTED: Self = Self {
+        route: None,
+        completed: false,
+    };
+    const COMPLETED_WRITE: Self = Self {
+        route: None,
+        completed: true,
+    };
+
+    fn routed(route: Route) -> Self {
+        Self {
+            route: Some(route),
+            completed: false,
+        }
+    }
 }
 
 /// A call on a device-only resource remains observable by its caller, but never appears
@@ -544,7 +561,7 @@ impl Invocations {
             asked,
             request,
             workspace,
-            Delivery::Routed(route),
+            Delivery::routed(route),
             None,
         );
     }
@@ -559,7 +576,7 @@ impl Invocations {
         workspace: Option<&str>,
         reason: WaitingReason,
     ) {
-        self.recorded(caller, caller, request, workspace, Delivery::Unrouted, None);
+        self.recorded(caller, caller, request, workspace, Delivery::UNROUTED, None);
         let Some(mut kept) = self.routing() else {
             return;
         };
@@ -589,7 +606,7 @@ impl Invocations {
         workspace: Option<&str>,
         device: [u8; 32],
     ) {
-        self.recorded(caller, caller, request, workspace, Delivery::Unrouted, None);
+        self.recorded(caller, caller, request, workspace, Delivery::UNROUTED, None);
         let Some(mut kept) = self.routing() else {
             return;
         };
@@ -678,7 +695,7 @@ impl Invocations {
             caller,
             &request,
             Some(workspace),
-            Delivery::CompletedWrite,
+            Delivery::COMPLETED_WRITE,
             None,
         );
     }
@@ -694,11 +711,7 @@ impl Invocations {
         delivery: Delivery,
         retries: Option<InvocationId>,
     ) {
-        let completed = matches!(delivery, Delivery::CompletedWrite);
-        let route = match delivery {
-            Delivery::Routed(route) => Some(route),
-            Delivery::Unrouted | Delivery::CompletedWrite => None,
-        };
+        let Delivery { route, completed } = delivery;
         let id = request.invocation;
         let secret = self.answers_a_secret(request);
         let (mut journaled, sealed) = self.journaled(request);
@@ -1385,7 +1398,7 @@ impl Invocations {
             &recorded.asked,
             &request,
             recorded.workspace.as_deref(),
-            Delivery::Routed(route.clone()),
+            Delivery::routed(route.clone()),
             Some(original),
         );
         let (provider, runs_as) = route;
@@ -2075,7 +2088,7 @@ mod tests {
         let person = Caller::local_person("Ada").in_workspace("garden");
         let call = request();
         let record = || {
-            calls.record_completed_write(&person, "garden", call.invocation, call.target.clone())
+            calls.record_completed_write(&person, "garden", call.invocation, call.target.clone());
         };
         record();
         record();
