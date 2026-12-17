@@ -884,6 +884,10 @@ fn dragging_a_handle_reveals_only_the_edges_it_can_take() {
             assert!(changes(&cancelled, 1248, 400) < 120);
             assert!(editor_grip(shell.harness.root_widget(), true).is_some());
         }
+        // Done lies in the right-hand drop lane. It must still take clicks.
+        shell.press("Done");
+        settle(&mut shell);
+        assert!(editor_grip(shell.harness.root_widget(), true).is_none());
     }
 }
 

@@ -536,7 +536,7 @@ impl Decorator for DropTarget {
         let reveal = self.reveal.get(now).clamp(0.0, 1.0);
         let expansion = self.slot.get(now).clamp(0.0, 1.0);
         self.painted = (reveal.to_bits(), expansion.to_bits());
-        if reveal <= 0.0 && !visible {
+        if !self.guide_for.is_empty() || (reveal <= 0.0 && !visible) {
             return;
         }
         if self.rect.width() <= 0.0 || self.rect.height() <= 0.0 {
@@ -558,51 +558,6 @@ impl Decorator for DropTarget {
             return;
         }
         let colors = theme.tokens.colors.intent;
-        if !self.guide_for.is_empty() {
-            // A slim rail marks an available edge. It widens in place into a
-            // translucent landing area, leaving the actual dock visible below.
-            let vertical = target.height() > target.width();
-            let long = target.width().max(target.height());
-            let short = target.width().min(target.height());
-            let reach = long.min(128.0) + (long - long.min(128.0)) * expansion;
-            let thickness = (line * 2.0).min(short);
-            let depth = thickness + (short - thickness) * expansion;
-            let size = if vertical {
-                (depth, reach)
-            } else {
-                (reach, depth)
-            };
-            // Keep the grip clear of the dock and inspector controls. The
-            // whole lane accepts a drop even when only the grip is visible.
-            let sign = if self.guide_end { 1.0 } else { -1.0 };
-            let travel = (short - depth) / 2.0 + (inset - line) * (1.0 - expansion);
-            let mut centre = target.center();
-            if vertical {
-                centre.x += sign * travel;
-            } else {
-                centre.y += sign * travel;
-            }
-            let rail = RoundedRect::from_rect(
-                Rect::from_center_size(centre, size),
-                radius.min(depth / 2.0),
-            );
-            let amount = tilo_ui_base::num::f32_of_f64(expansion);
-            scene.fill(
-                vello::peniko::Fill::NonZero,
-                transform,
-                colors.drop_line.with_alpha(alpha * (0.9 - 0.74 * amount)),
-                None,
-                &rail,
-            );
-            scene.stroke(
-                &Stroke::new(line),
-                transform,
-                colors.drop_line.with_alpha(alpha),
-                None,
-                &rail,
-            );
-            return;
-        }
         // The target is where the thing would land: a wash over its own ground, strong enough to
         // read as a state on the surfaces a target can hold.
         scene.fill(
@@ -724,6 +679,69 @@ impl Decorator for DropTarget {
             None,
         );
         scene.pop_layer();
+    }
+
+    // Paint a lane's guide over the controls without putting the lane
+    // itself in front of their hit targets.
+    fn draw_overlay(&mut self, ctx: &mut tilo_ui_base::draw::DrawCtx<'_>) {
+        self.column.draw_overlay(ctx);
+        let (reveal, expansion) = self.painted;
+        if self.guide_for.is_empty() || reveal == 0 {
+            return;
+        }
+        let (scene, transform, _, theme, _) = ctx.parts();
+        let alpha = tilo_ui_base::num::f32_of_f64(f64::from_bits(reveal));
+        let expansion = f64::from_bits(expansion);
+        let line = f64::from(theme.tokens.metrics.drag_line_px).max(1.0);
+        let radius = f64::from(theme.tokens.radii.control);
+        let inset = f64::from(theme.tokens.spacing.rhythm.related);
+        let target = self.rect.inflate(-inset, -inset);
+        if target.width() <= 0.0 || target.height() <= 0.0 {
+            return;
+        }
+        let colors = theme.tokens.colors.intent;
+        // A slim rail marks an available edge. It widens in place into a
+        // translucent landing area, leaving the actual dock visible below.
+        let vertical = target.height() > target.width();
+        let long = target.width().max(target.height());
+        let short = target.width().min(target.height());
+        let reach = long.min(128.0) + (long - long.min(128.0)) * expansion;
+        let thickness = (line * 2.0).min(short);
+        let depth = thickness + (short - thickness) * expansion;
+        let size = if vertical {
+            (depth, reach)
+        } else {
+            (reach, depth)
+        };
+        // Keep the grip clear of the dock and inspector controls. The
+        // whole lane accepts a drop even when only the grip is visible.
+        let sign = if self.guide_end { 1.0 } else { -1.0 };
+        let travel = (short - depth) / 2.0 + (inset - line) * (1.0 - expansion);
+        let mut centre = target.center();
+        if vertical {
+            centre.x += sign * travel;
+        } else {
+            centre.y += sign * travel;
+        }
+        let rail = RoundedRect::from_rect(
+            Rect::from_center_size(centre, size),
+            radius.min(depth / 2.0),
+        );
+        let amount = tilo_ui_base::num::f32_of_f64(expansion);
+        scene.fill(
+            vello::peniko::Fill::NonZero,
+            transform,
+            colors.drop_line.with_alpha(alpha * (0.9 - 0.74 * amount)),
+            None,
+            &rail,
+        );
+        scene.stroke(
+            &Stroke::new(line),
+            transform,
+            colors.drop_line.with_alpha(alpha),
+            None,
+            &rail,
+        );
     }
 
     // The flag stands until the frame has collected its damage: cleared in the draw, the change

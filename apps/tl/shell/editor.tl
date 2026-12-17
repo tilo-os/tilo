@@ -303,24 +303,6 @@ view desktop_editor(s: Shell, compact: Bool, room: Float, height_px: Float) {
             edit_panel(s, compact, viewport, width)
         }
     }
-    // Paint the guides above the inspector, including on its own edge.
-    // Leave the corners unambiguous, and accept a release at the boundary.
-    if not compact {
-        let across = (room - 168.0).max(48.0)
-        let along = (height_px - 168.0).max(48.0)
-        stack(at: .top) {
-            edge_target(s, .top, across)
-        }
-        stack(at: .bottom) {
-            edge_target(s, .bottom, across)
-        }
-        stack(at: .leading) {
-            edge_target(s, .left, along)
-        }
-        stack(at: .trailing) {
-            edge_target(s, .right, along)
-        }
-    }
 }
 
 view edit_panel(s: Shell, compact: Bool, viewport: Float, width: Float) {
