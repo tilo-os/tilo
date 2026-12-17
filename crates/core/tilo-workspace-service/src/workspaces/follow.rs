@@ -1964,13 +1964,24 @@ fn holds_write(
     else {
         return true;
     };
-    if collab_types::is_store_document(document_id)
-        && !matches!(
-            restored,
-            super::resources::Restored::Taken | super::resources::Restored::Held
-        )
-    {
-        return false;
+    if collab_types::is_store_document(document_id) {
+        use super::resources::Restored;
+        if !matches!(restored, Restored::Taken | Restored::Held) {
+            return false;
+        }
+        // Held also covers a part waiting for the rest of its action. If the
+        // store then refuses the action until its app is declared, the next
+        // replay needs this part too. Check the store before advancing the cursor.
+        if restored == Restored::Held {
+            let mut store = workspace.resources.store_mut();
+            if envelope
+                .claims
+                .iter()
+                .any(|claim| !store.has_change(document_id, &automerge::ChangeHash(claim.change)))
+            {
+                return false;
+            }
+        }
     }
     let peer = workspace.peer();
     !peer.holds_waiting(app_id, document_id)
