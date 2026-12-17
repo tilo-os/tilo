@@ -172,16 +172,26 @@ fn a_dock_on_the_foot_magnifies_under_the_pointer() {
 // still clips the blue face and the unread badge to the resting width.
 fn check_mail_face(pixels: &[u8], tile: Rect) {
     let x = usize_of_f64(tile.x1 - 4.0);
-    let blue = (usize_of_f64(tile.y0)..usize_of_f64(tile.y1))
-        .filter(|y| {
-            let i = (y * 1280 + x) * 4;
-            pixels[i + 2].saturating_sub(pixels[i]) > 60
-        })
+    let blue = pixels
+        .chunks_exact(1280 * 4)
+        .take(usize_of_f64(tile.y1))
+        .skip(usize_of_f64(tile.y0))
+        .filter_map(|row| row.chunks_exact(4).nth(x))
+        .filter(|pixel| pixel[2].saturating_sub(pixel[0]) > 60)
         .count();
     assert!(
         blue >= 8,
         "Mail clipped at x={x} in {tile:?}, {blue} blue pixels"
     );
+}
+
+fn mail_held(widget: &dyn tilo_ui_base::Widget, point: Point) -> bool {
+    if widget.name() == "Magnify" && widget.get_rect().contains(point) {
+        return widget.has_held_press();
+    }
+    let mut held = false;
+    widget.for_each_child(&mut |child| held = held || mail_held(child, point));
+    held
 }
 
 /// A dock on the leading edge magnifies the same way, standing up the edge, in both themes.
@@ -237,14 +247,6 @@ fn a_dock_on_the_leading_edge_magnifies_under_the_pointer() {
         .harness
         .press_and_hold_at(mail.x1 - 4.0, mail.center().y);
     settle(&mut shell);
-    fn mail_held(widget: &dyn tilo_ui_base::Widget, point: Point) -> bool {
-        if widget.name() == "Magnify" && widget.get_rect().contains(point) {
-            return widget.has_held_press();
-        }
-        let mut held = false;
-        widget.for_each_child(&mut |child| held = held || mail_held(child, point));
-        held
-    }
     assert!(
         mail_held(shell.harness.root_widget(), mail.center()),
         "the exposed part presses Mail"
