@@ -252,30 +252,32 @@ pub fn user_session_exists(host: &dyn Host) -> Result<bool, Error> {
         let Some(id) = line.split_whitespace().next() else {
             continue;
         };
-        let shown = host
-            .run(
-                &[
-                    "loginctl",
-                    "show-session",
-                    id,
-                    "-p",
-                    "Class",
-                    "-p",
-                    "Uid",
-                    "-p",
-                    "State",
-                ],
-                None,
-            )?
-            .stdout;
+        let shown = host.run(
+            &[
+                "loginctl",
+                "show-session",
+                id,
+                "-p",
+                "Class",
+                "-p",
+                "User",
+                "-p",
+                "State",
+            ],
+            None,
+        )?;
+        if shown.code != 0 {
+            continue;
+        }
         let mut values = std::collections::HashMap::new();
-        for item in shown.lines() {
+        for item in shown.stdout.lines() {
             if let Some((key, value)) = item.split_once('=') {
                 values.insert(key.to_owned(), value.to_owned());
             }
         }
+        // loginctl prints the numeric UID of a session as User=.
         let uid = values
-            .get("Uid")
+            .get("User")
             .filter(|uid| !uid.is_empty() && uid.bytes().all(|b| b.is_ascii_digit()))
             .and_then(|uid| uid.parse::<u64>().ok());
         if values.get("Class").map(String::as_str) == Some("user")

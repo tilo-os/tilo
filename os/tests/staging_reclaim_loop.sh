@@ -201,7 +201,7 @@ cat > "$tmp/bin/loginctl" <<'SH'
 #!/bin/sh
 case "$1" in
   list-sessions) echo '2 1000 tilo seat0' ;;
-  show-session) printf 'Class=user\nUid=1000\nState=active\n' ;;
+  show-session) printf 'Class=user\nUser=1000\nState=active\n' ;;
 esac
 SH
 chmod 0755 "$tmp/bin/loginctl"

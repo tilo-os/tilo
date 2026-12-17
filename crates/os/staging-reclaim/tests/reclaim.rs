@@ -280,7 +280,13 @@ impl Host for Machine {
             })),
             "loginctl" => {
                 let s = state.sessions.iter().find(|s| s.id == rest[1]).unwrap();
-                ok(format!("Class={}\nUid={}\nState={}\n", s.class, s.uid, s.state))
+                let mut output = String::new();
+                for (key, value) in [("Class", s.class), ("User", s.uid), ("State", s.state)] {
+                    if rest.contains(&key) {
+                        let _ = writeln!(output, "{key}={value}");
+                    }
+                }
+                ok(output)
             }
             "partx" | "btrfs" | "cryptsetup" | "/usr/lib/systemd/systemd-growfs" => ok(String::new()),
             other => panic!("unexpected tool {other}"),
@@ -377,6 +383,7 @@ fn waits_for_the_first_user_session() {
     for (class, uid, state_name) in [
         ("greeter", "972", "active"),
         ("user", "999", "active"),
+        ("user", "", "active"),
         ("user", "1000", "closing"),
         ("user", "60000", "online"),
     ] {
