@@ -340,13 +340,13 @@ view question(key: Text, here: Bool, a: invocations.Asked) {
 view question_body(key: Text, here: Bool, a: invocations.Asked, headline: Text) {
     let lines = a.facts.filter(f -> f.label == "")
     let labelled = a.facts.filter(f -> f.label != "")
-    // What the person types and picks until they answer: the card's own, never kept.
-    state typed: List<Text> = a.takes.map(t -> t.initial ?? "")
-    state picked: List<Int> = []
+    // Only this invocation can read its draft, even with several questions on screen.
+    state typed: List<Text> = a.takes.map(t -> t.initial ?? "") kept(key)
+    state picked: List<Int> = [] kept(key)
     // What the person writes in each field of the call they may change, by its place: the call
     // as asked until they change it, and the form shut until they open it.
-    state written: List<Text> = a.form.map(f -> asked_value(f))
-    state changing: Bool = false
+    state written: List<Text> = a.form.map(f -> asked_value(f)) kept(key)
+    state changing: Bool = false kept(key)
     // A phrase to type, or a field the program needs filled: the answer waits until it
     // holds something.
     let unfilled = a.takes.any(

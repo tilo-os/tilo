@@ -427,8 +427,8 @@ Notes reports it saved. Use
 `tracks=desktop` for the installed session, or omit the input to run both.
 For a change to the desktop CLI, `--input tracks=admin` runs just the
 sign-in, first use and device admin actions. To check the first edit, run
-`t test os-acceptance-lean-aarch64 --input tracks=notes`. It continues
-from the admin actions, creates a note, checks the app host’s account and
+`t test os-acceptance-lean-aarch64 --input tracks=notes`. It cancels a password
+prompt, runs the admin actions, creates a note, checks the app host’s account and
 types through the VM keyboard. It reads back the sentence and checks that
 Notes reports it saved. Run either focused track alone. The full desktop
 track includes both and also exercises the other installed apps.

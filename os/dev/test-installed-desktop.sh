@@ -338,6 +338,10 @@ create_and_save_note() {
   "$vm" test installed-atspi-apps.sh "typed '$typed_sentence' --state /tmp/notes-typing --status Saved"
 }
 if [[ -n $focus ]]; then
+  # A cancelled password prompt must leave the next confirmation usable.
+  if [[ $focus == --notes-only ]]; then
+    "$vm" test native-atspi-smoke.sh auth
+  fi
   admin_actions
   if [[ $focus == --notes-only ]]; then
     create_and_save_note
