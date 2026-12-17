@@ -288,7 +288,7 @@ installer-preview-target-use-model = Name a model instead
 
 installer-preview-target-recheck = Check again
 
-installer-preview-target-scan-hint = To import a report, run the hardware check on the other computer and bring the file it saves.
+installer-preview-target-scan-hint = On the other computer, run imager --hardware-report hardware.json and bring the saved file here.
 
 installer-preview-target-report-invalid = That file is not a Tilo hardware report for another computer.
 
@@ -311,6 +311,7 @@ installer-preview-target-incomplete = Name a specific model or import a report f
 installer-preview-target-incomplete-detail = A manufacturer and model, plus a variant, board or SKU, are needed, or a report from the other computer.
 
 installer-preview-target-blocking = A component needed for the desktop is unsupported on that computer. Resolve it there, import a new report, or name the model and continue without checked hardware.
+installer-preview-target-apple-silicon = This Mac needs an Apple silicon installer. The ARM64 USB image won’t start it. You can still use Imager on a Mac to prepare a drive for another computer.
 
 installer-preview-target-review-named = { $model }. Its drives, startup and protection are checked when it installs, before anything changes.
 
@@ -475,6 +476,7 @@ installer-hardware-reason-tpm = { $tpm } is present.
 installer-hardware-reason-legacy-boot = This computer did not start in UEFI mode, so Tilo cannot add its startup entry.
 
 installer-hardware-reason-startup-unknown = The startup mode could not be read.
+installer-hardware-reason-apple-silicon = Apple silicon needs a Mac boot image.
 
 installer-hardware-reason-input-devices = { $count } input devices were found.
 

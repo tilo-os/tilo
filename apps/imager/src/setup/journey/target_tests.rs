@@ -528,6 +528,44 @@ tilo_test_env::scenario! {
         );
     }
 
+    phase a_mac_report_or_manual_choice_cannot_route_to_generic_arm_media;
+    {
+        let mut setup = preview();
+        setup.apply(InstallerPreviewEffect::ContinuePreview).unwrap();
+        setup.target.set_fields("Apple", "MacBook Air", "M1", "", "");
+        setup.target.set_architecture("aarch64".into()).unwrap();
+        assert!(!setup.target.ready());
+        assert_eq!(
+            setup.apply(InstallerPreviewEffect::ContinuePreview),
+            Err("installer-preview-target-apple-silicon")
+        );
+        setup.target.set_architecture("x86_64".into()).unwrap();
+        setup.target.set_fields("Apple", "Mac mini", "Intel", "", "");
+        assert!(setup.target.ready());
+
+        // Even an older scan with no boot result must not offer generic media.
+        let mut mac = report(Some("aarch64"), vec![supported_graphics()]);
+        mac.identity.manufacturer = Some("Apple Inc.".into());
+        mac.identity.model = Some("Mac16,10".into());
+        mac.identity.variant = Some("Apple M4".into());
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("hardware.json");
+        crate::helpers::save_report(&path, &mac).unwrap();
+        let bytes = std::fs::read(&path).unwrap();
+        setup.target.import_file(&path).unwrap();
+        assert_eq!(setup.target.projection()["blocks_preparation"], true);
+        assert_eq!(
+            setup.apply(InstallerPreviewEffect::ContinuePreview),
+            Err("installer-preview-target-apple-silicon")
+        );
+        assert_eq!(setup.journey.page, Page::Target);
+        mac.identity.model = Some("Different".into());
+        assert!(crate::helpers::save_report(&path, &mac).is_err());
+        assert_eq!(std::fs::read(&path).unwrap(), bytes);
+        setup.target.clear_report();
+        assert!(setup.target.ready());
+    }
+
     phase only_the_exact_firmware_model_selects_the_board_image;
     {
         let mut setup = preview();

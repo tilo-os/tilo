@@ -155,6 +155,7 @@ pub(crate) fn reason_text(component: &ComponentSupport) -> String {
             text
         }
         SupportReason::LegacyBoot => t("installer-hardware-reason-legacy-boot"),
+        SupportReason::AppleSilicon => t("installer-hardware-reason-apple-silicon"),
         SupportReason::StartupUnknown => t("installer-hardware-reason-startup-unknown"),
         SupportReason::InputDevices { count } => t_args(
             "installer-hardware-reason-input-devices",

@@ -939,8 +939,8 @@ impl InstallerPreview {
                 }
                 if page == Page::Target && !self.target.ready() {
                     self.target.mark_submitted();
-                    if self.target.blocking() {
-                        return Err("installer-preview-target-blocking");
+                    if let Some(reason) = self.target.blocking_reason() {
+                        return Err(reason);
                     }
                     self.target.recheck()?;
                     return Err("installer-preview-target-incomplete");

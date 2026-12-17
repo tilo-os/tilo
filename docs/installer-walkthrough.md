@@ -106,6 +106,25 @@ credential is absent; see `apps/imager/packaging/README.md`.
   external physical media, unmounts the selected disk with `diskutil`, writes
   through `/dev/rdiskN`, verifies it, and ejects it.
 
+To check a different computer, run Imager on that computer first. From a
+terminal in the folder where you want to save the report, run
+`imager --hardware-report hardware.json`. On a Mac with Imager in Applications, run
+
+```sh
+"/Applications/Tilo Imager.app/Contents/MacOS/tilo-imager" --hardware-report hardware.json
+```
+
+The command runs
+without administrator access. It saves a local file and refuses to replace
+an existing one. Review the hardware details before sharing the file.
+
+On the preparing computer, choose **Import hardware report** in guided
+setup and select the file. The report helps choose an image. The destination
+still checks its own hardware before installing. A Mac report includes the
+model identifier, chip and native architecture. It does not test peripherals.
+An Apple silicon Mac can prepare media for another computer, but the current
+generic ARM64 image cannot boot that Mac.
+
 In **Tilo releases**, choose the image for the computer that will boot the
 USB drive. For example, use the ARM64 build of Imager on an Apple silicon
 Mac to write an x86-64 image for a supported Intel or AMD PC. Check **Made

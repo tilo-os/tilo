@@ -14,6 +14,8 @@ pub use architecture::native_architecture;
 mod assemble;
 #[cfg(target_os = "linux")]
 mod linux;
+#[cfg(any(target_os = "macos", test))]
+mod macos;
 #[cfg(windows)]
 mod windows;
 #[cfg(any(windows, test))]
@@ -325,6 +327,7 @@ pub enum SupportReason {
     },
     LegacyBoot,
     StartupUnknown,
+    AppleSilicon,
     StartsHere {
         architecture: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -511,6 +514,7 @@ impl ComponentSupport {
             | SupportReason::AcOnly
             | SupportReason::AcpiTables { .. }
             | SupportReason::LegacyBoot
+            | SupportReason::AppleSilicon
             | SupportReason::StartupUnknown
             | SupportReason::NoKeyboard => true,
         };
@@ -561,7 +565,11 @@ impl SupportReport {
         {
             windows::probe()
         }
-        #[cfg(not(any(target_os = "linux", windows)))]
+        #[cfg(target_os = "macos")]
+        {
+            macos::probe()
+        }
+        #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
         {
             RawReport::default().into_report()
         }
@@ -718,6 +726,8 @@ struct RawIdentity {
 
 #[derive(Clone, Debug, Default)]
 struct RawReport {
+    /// macOS identifies the boot platform without enumerating peripherals.
+    mac_boot_only: bool,
     identity: RawIdentity,
     kernel: Option<String>,
     architecture: Option<String>,

@@ -17,6 +17,7 @@ use super::{
 };
 
 pub(super) fn assemble(raw: RawReport) -> SupportReport {
+    let components = components(&raw);
     let identity = DestinationIdentity {
         source: ReportSource::LocalScan,
         manufacturer: raw.identity.manufacturer,
@@ -26,7 +27,31 @@ pub(super) fn assemble(raw: RawReport) -> SupportReport {
         sku: raw.identity.sku,
         firmware: raw.identity.firmware,
     };
-    let components = vec![
+    SupportReport {
+        schema: REPORT_SCHEMA.into(),
+        identity,
+        kernel: raw.kernel,
+        architecture: raw.architecture,
+        components,
+    }
+}
+
+fn components(raw: &RawReport) -> Vec<ComponentSupport> {
+    if raw.mac_boot_only {
+        let (state, reason) = match raw.architecture.as_deref() {
+            Some("aarch64") => (SupportState::Unsupported, SupportReason::AppleSilicon),
+            _ => (SupportState::Unverified, SupportReason::StartupUnknown),
+        };
+        return vec![observed(
+            ComponentKind::Boot,
+            "",
+            true,
+            state,
+            reason,
+            Vec::new(),
+        )];
+    }
+    vec![
         graphics(&raw.graphics),
         display(&raw.displays),
         network(ComponentKind::Wifi, &raw.wifi),
@@ -48,14 +73,7 @@ pub(super) fn assemble(raw: RawReport) -> SupportReport {
         ),
         storage(&raw.disks),
         input(&raw.inputs),
-    ];
-    SupportReport {
-        schema: REPORT_SCHEMA.into(),
-        identity,
-        kernel: raw.kernel,
-        architecture: raw.architecture,
-        components,
-    }
+    ]
 }
 
 fn observed(

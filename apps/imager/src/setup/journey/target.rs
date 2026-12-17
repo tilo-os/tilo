@@ -97,10 +97,9 @@ impl Default for Target {
 
 impl Target {
     pub(super) fn ready(&self) -> bool {
-        self.report
-            .as_ref()
-            .is_some_and(|report| !report.blocks_install())
-            || (self.report.is_none() && !self.architecture.is_empty() && self.declared().is_some())
+        !self.architecture().is_empty()
+            && self.blocking_reason().is_none()
+            && (self.report.is_some() || self.declared().is_some())
     }
 
     fn declared(&self) -> Option<SupportReport> {
@@ -197,10 +196,29 @@ impl Target {
         self.report.clone().or_else(|| self.declared())
     }
 
-    pub(super) fn blocking(&self) -> bool {
+    /// A report from another computer may predate the Mac probe or omit
+    /// its boot result. A manually named Mac has the same boot requirements.
+    fn apple_silicon(&self) -> bool {
+        let apple = |vendor: &str| {
+            ["Apple", "Apple Inc.", "Apple Inc"]
+                .iter()
+                .any(|name| vendor.trim().eq_ignore_ascii_case(name))
+        };
+        self.architecture() == "aarch64"
+            && match &self.report {
+                Some(report) => report.identity.manufacturer.as_deref().is_some_and(apple),
+                None => apple(&self.manufacturer()),
+            }
+    }
+
+    pub(super) fn blocking_reason(&self) -> Option<&'static str> {
+        if self.apple_silicon() {
+            return Some("installer-preview-target-apple-silicon");
+        }
         self.report
             .as_ref()
             .is_some_and(SupportReport::blocks_install)
+            .then_some("installer-preview-target-blocking")
     }
 
     pub(super) fn manufacturer(&self) -> String {
@@ -472,7 +490,7 @@ impl Target {
             }),
             "report": report.as_ref().map(crate::setup::actions::HardwareProjection::from_report),
             "architecture": self.architecture(),
-            "blocks_preparation": self.blocking(),
+            "blocks_preparation": self.blocking_reason().is_some(),
             "destination_check_required": true,
             "error": self.error.as_deref(),
         })
@@ -498,6 +516,13 @@ impl Target {
                     .with_role(TextRole::Caption)
                     .with_id("installer.target.error")
                     .with_live(tilo_ui_base::a11y::Politeness::Assertive),
+            ));
+        }
+        if self.apple_silicon() {
+            return body.push(Box::new(
+                Text::new(&t("installer-preview-target-apple-silicon"))
+                    .with_id("installer.target.apple-silicon")
+                    .with_live(tilo_ui_base::a11y::Politeness::Polite),
             ));
         }
         body.push(Box::new(self.destination_check_section()))

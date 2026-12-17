@@ -23,11 +23,15 @@ pub(crate) fn run(args: &[String]) -> Option<i32> {
     None
 }
 
-#[cfg(feature = "installation")]
 pub(crate) const HELPERS: &[Helper] = &[
+    Helper {
+        run: hardware_report,
+    },
+    #[cfg(feature = "installation")]
     Helper {
         run: |args| crate::setup::staging::capacity_probe::maybe_run(args),
     },
+    #[cfg(feature = "installation")]
     Helper {
         run: |args| crate::setup::desktop_worker::maybe_run_desktop_helper(args),
     },
@@ -35,12 +39,15 @@ pub(crate) const HELPERS: &[Helper] = &[
     Helper {
         run: customize_image,
     },
+    #[cfg(feature = "installation")]
     Helper {
         run: |args| crate::setup::staging::helper::maybe_run_staging_helper(args),
     },
+    #[cfg(feature = "installation")]
     Helper {
         run: |args| crate::backend::staging::final_bootnext::maybe_run(args),
     },
+    #[cfg(feature = "installation")]
     Helper {
         run: |args| crate::setup::staging::cli::maybe_run_staging_request(args),
     },
@@ -50,17 +57,39 @@ pub(crate) const HELPERS: &[Helper] = &[
     },
 ];
 
-#[cfg(not(feature = "installation"))]
-pub(crate) const HELPERS: &[Helper] = &[
-    Helper { run: write_helper },
-    Helper {
-        run: customize_image,
-    },
-    Helper { run: package_smoke },
-    Helper {
-        run: flatpak_probe_smoke,
-    },
-];
+fn hardware_report(args: &[String]) -> Result<Option<i32>, String> {
+    if args.get(1).map(String::as_str) != Some("--hardware-report") {
+        return Ok(None);
+    }
+    let [_, _, path] = args else {
+        return Err("Usage: imager --hardware-report FILE.json".into());
+    };
+    save_report(
+        std::path::Path::new(path),
+        &hardware_report::SupportReport::probe(),
+    )?;
+    Ok(Some(0))
+}
+
+/// Publish a complete, importable report without overwriting a previous scan.
+pub(crate) fn save_report(
+    path: &std::path::Path,
+    report: &hardware_report::SupportReport,
+) -> Result<(), String> {
+    use std::io::Write as _;
+
+    let bytes = report.to_json()?;
+    let checked = hardware_report::SupportReport::import_json(&bytes)?;
+    if checked.architecture.is_none() {
+        return Err("Could not determine this computer’s processor architecture.".into());
+    }
+    let directory = path.parent().unwrap_or_else(|| std::path::Path::new("."));
+    let mut file = tempfile::NamedTempFile::new_in(directory).map_err(|e| e.to_string())?;
+    file.write_all(&bytes).map_err(|e| e.to_string())?;
+    file.persist_noclobber(path)
+        .map_err(|e| format!("Could not save {}: {}", path.display(), e.error))?;
+    Ok(())
+}
 
 fn write_helper(args: &[String]) -> Result<Option<i32>, String> {
     crate::write::maybe_run_write_helper(args).map_err(|error| error.to_string())
@@ -110,6 +139,7 @@ mod tests {
             Some(0),
             "the packaging probe ends before the app starts"
         );
+        assert_eq!(super::run(&args(&["--hardware-report"])), Some(1));
         #[cfg(feature = "installation")]
         assert_eq!(
             super::run(&args(&["--tilo-final-bootnext"])),

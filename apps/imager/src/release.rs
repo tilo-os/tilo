@@ -510,7 +510,7 @@ impl MediaDestination {
                 parse_catalog(catalog)?,
                 &SUPPORTED_ARCHITECTURES,
             )),
-            Self::Host => releases_for_host(catalog, hardware_report::native_architecture()),
+            Self::Host => releases_for_host(catalog, host_boot_architecture()),
             #[cfg(feature = "installation")]
             Self::Target {
                 architecture,
@@ -530,6 +530,13 @@ pub fn bundled_releases() -> Result<Vec<TiloRelease>, String> {
 
 pub fn bundled_releases_for_arch(architecture: &str) -> Result<Vec<TiloRelease>, String> {
     releases_for_arch(BUNDLED_CATALOG, architecture)
+}
+
+// This catalog has no Apple boot path. The unrestricted writer can still
+// prepare media for other computers, including ARM64 targets.
+fn host_boot_architecture() -> Result<Option<&'static str>, String> {
+    Ok(hardware_report::native_architecture()?
+        .filter(|arch| !(cfg!(target_os = "macos") && *arch == "aarch64")))
 }
 
 fn releases_for_host(
@@ -553,7 +560,7 @@ fn releases_for_arch(catalog_json: &str, architecture: &str) -> Result<Vec<TiloR
 }
 
 pub fn bundled_internal_releases() -> Result<Vec<InternalRelease>, String> {
-    internal_releases_for_host(hardware_report::native_architecture())
+    internal_releases_for_host(host_boot_architecture())
 }
 
 fn internal_releases_for_host(
