@@ -41,6 +41,27 @@ struct RowWindow {
     rows: Vec<Node>,
 }
 
+impl RowWindow {
+    /// A range reply orders all requested keys but only sends rows missing
+    /// from the previous range. Move the overlap into its new position.
+    fn replace(&mut self, start: u32, total: u32, keys: &[String], rows: Vec<Node>) {
+        self.start = start;
+        self.total = total;
+        if keys.len() <= rows.len() {
+            self.rows = rows;
+            return;
+        }
+        let mut available: HashMap<_, _> = self
+            .rows
+            .drain(..)
+            .chain(rows)
+            .map(|row| (row.key.clone(), row))
+            .collect();
+        self.rows
+            .extend(keys.iter().filter_map(|key| available.remove(key)));
+    }
+}
+
 /// Unified multi-platform window state for Web and Android/mobile targets over
 /// `tilo_render_protocol::patch::ToUi`.
 pub struct WebWindow {
@@ -335,17 +356,13 @@ impl WebWindow {
                 list,
                 len,
                 start,
+                keys,
                 rows,
-                ..
             } => {
-                self.rows.insert(
-                    (level, list),
-                    RowWindow {
-                        start,
-                        total: len,
-                        rows,
-                    },
-                );
+                self.rows
+                    .entry((level, list))
+                    .or_default()
+                    .replace(start, len, &keys, rows);
             }
             ToUi::RowsChanged {
                 level,
@@ -2266,8 +2283,18 @@ impl WebHost for WebNodeHost<'_> {
             }
             let mut prev_day: Option<tilo_ui_base::format::Date> = None;
             let mut prev_author: Option<(String, i32)> = None;
+            let unseen = self.node.props.get("unseen_from").and_then(wire_key_ref);
             for row in &window.rows {
                 let inner = unwrap_single_fragment(row);
+                if unseen.is_some() && presented_id(inner, None) == unseen {
+                    let label = tilo_ui_base::i18n::widget_format("conversation-new-messages", &[]);
+                    let _ = write!(
+                        out,
+                        r#"<div class="w-day-sep" data-unread role="separator"><span>{}</span></div>"#,
+                        escape(&label)
+                    );
+                    prev_author = None;
+                }
                 if component_name(&inner.kind) == Some("ListItem")
                     && let Some(author_key) = list_item_author_key(inner)
                 {

@@ -1648,6 +1648,76 @@ textarea.w-input { resize: vertical; min-height: 64px; }
 .w-vlist[data-follow-end] > .w-msg:has(.w-disclosure[open]) { overflow-anchor: none; }
 .w-vlist[data-page-column][data-follow-end] { padding-block: 16px; flex: none; }
 .w-docked-content:has(.w-vlist[data-follow-end]) { overscroll-behavior-y: contain; }
+/* A sticky zero-height rail keeps the way back over the transcript, within
+   its reading width and clear of the composer even when the draft wraps. */
+.w-docked-content > .w-col:has(> .w-vlist[data-follow-end]) { min-height: min-content; }
+.w-vlist[data-follow-end] > .w-vlist-spacer { flex: none; overflow-anchor: none; }
+.w-day-sep[data-unread] { color: var(--tilo-accent); }
+.w-day-sep[data-unread]::before, .w-day-sep[data-unread]::after {
+  background: color-mix(in srgb, currentColor 34%, transparent);
+}
+.w-history-jump {
+  container: history / inline-size;
+  height: 0;
+  flex: none;
+  position: sticky;
+  bottom: 8px;
+  z-index: 2;
+  align-self: stretch;
+  display: flex;
+  align-items: flex-end;
+  justify-content: flex-end;
+  pointer-events: none;
+  padding-inline: 16px;
+  overflow-anchor: none;
+}
+.w-history-jump > .w-btn {
+  display: none;
+  pointer-events: auto;
+  font-size: 13px;
+  padding-inline: 14px;
+  gap: 7px;
+  height: 36px;
+  border-radius: 999px;
+  background: var(--tilo-ground);
+  border: 1px solid var(--tilo-border);
+  box-shadow: 0 2px 8px rgb(0 0 0 / 12%);
+}
+.w-history-jump[data-show="latest"] > [data-jump="latest"],
+.w-history-jump[data-show="unread"] > [data-jump="unread"] { display: inline-flex; }
+/* On a phone the long label covers the message being read. Leave the
+   button's text available to screen readers and use the down arrow. */
+@container history (width < 480px) {
+  .w-history-jump > [data-jump="latest"] {
+    width: 44px;
+    height: 44px;
+    padding: 0;
+    gap: 0;
+    font-size: 0;
+  }
+  .w-history-jump > [data-jump="latest"] .tilo-glyph {
+    width: 20px;
+    height: 20px;
+    flex-basis: 20px;
+    stroke-width: 1.8;
+  }
+}
+.w-history-jump > .w-btn:hover {
+  background: color-mix(in srgb, var(--tilo-text) 5%, var(--tilo-ground));
+}
+@media (pointer: coarse) {
+  .w-history-jump > .w-btn { height: 44px; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .w-history-jump > .w-btn {
+    transition: transform var(--tilo-move, 160ms) var(--tilo-settle, ease),
+                opacity var(--tilo-fade, 120ms), background-color var(--tilo-fade, 120ms);
+  }
+  @starting-style {
+    .w-history-jump > .w-btn { transform: translateY(6px); opacity: 0; }
+  }
+  .w-history-jump > .w-btn:active { transform: translateY(1px); }
+}
 .w-msg > .w-hover-toolbar { top: 0; }
 @media (hover: hover) {
   .w-msg > .w-hover-toolbar:not(:popover-open) {

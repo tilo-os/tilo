@@ -2130,6 +2130,80 @@ test('fallback touch message actions stay below the reply and fit a narrow conve
   assert.deepEqual(result, {visible:true, reachable:true, fits:true});
 });
 
+test('conversation history keeps the reading position and offers unread and latest jumps', async t => {
+  const css = readFileSync(new URL('../../../../ui/ui-base/src/web_components.css', import.meta.url), 'utf8');
+  const tab = await fixture(t, `
+    export default function init() { window.requests = []; }
+    function page(start) {
+      const spacer = (edge, count) => count ? '<div data-vlist-spacer="' + edge +
+        '" class="w-vlist-spacer" style="height:' + (count * 88) + 'px"></div>' : '';
+      const rows = Array.from({length:40}, (_, i) => i + start).map(n =>
+        (n === 70 ? '<div data-unread>New messages</div>' : '') +
+        '<div class="w-list-item w-msg" data-k="m' + n + '" style="flex:none;height:' +
+        (n % 2 ? 60 : 90) + 'px">Message ' + n + '</div>').join('');
+      const body = '<div class="w-docked" style="width:340px;height:360px;flex:none">' +
+        '<div class="w-docked-content"><div class="w-col" style="flex:1 1 0%;gap:0">' +
+        '<div class="w-vlist" data-page-column data-follow-end="true" data-k="conversation" ' +
+        'data-row-count="40" data-row-total="100" data-row-start="' + start + '">' +
+        spacer("top",start) + rows + spacer("bottom",60-start) + '</div>' +
+        '<div class="w-history-jump"><button class="w-btn" data-jump="unread">Jump to unread</button>' +
+        '<button class="w-btn" data-jump="latest">Jump to latest</button></div></div></div>' +
+        '<div class="w-docked-foot"><textarea rows="1"></textarea></div></div>';
+      return JSON.stringify({ok:true, handle:1, body});
+    }
+    export function web_open_app() { return page(60); }
+    export function web_act(handle, raw) {
+      const {kind, key, start} = JSON.parse(raw);
+      if (kind !== 'history' || key !== 'conversation') throw Error(raw);
+      requests.push(start);
+      return page(Math.min(start,60));
+    }
+    export function web_close_app() {}
+  `);
+  await tab.send('Emulation.setEmulatedMedia', {features:[{name:'prefers-reduced-motion',value:'reduce'}]});
+  const result = await tab.evaluate(`(async () => {
+    const {mountTilolangApp} = await import('/shell/tilolang-view.mjs');
+    document.head.appendChild(document.createElement('style')).textContent = ${JSON.stringify(css)};
+    let app;
+    await new Promise(onReady => {
+      app = mountTilolangApp({container:document.body, appDir:'apps/tl/chat', appId:'so.tilo.chat',
+        client:{onChanges(){return () => {}; }}, onReady});
+    });
+    const pane = app.surface.querySelector('.w-docked-content');
+    const box = el => el.getBoundingClientRect();
+    const row = n => pane.querySelector('[data-k="m' + n + '"]');
+    const offset = el => box(el).top - box(pane).top;
+    const visible = el => offset(el) >= 0 && offset(el) < pane.clientHeight;
+    const jump = () => pane.querySelector('.w-history-jump').dataset.show;
+    const wait = async () => {
+      for (let i = 0; i < 5; i++) await new Promise(requestAnimationFrame);
+    };
+    try {
+      await wait();
+      const unread = pane.querySelector('[data-jump=unread]');
+      const first = jump() === 'unread' && visible(unread);
+      unread.click();
+      await wait();
+      const reached = visible(row(70)) && jump() === 'latest';
+      const anchor = row(60);
+      pane.scrollTop += offset(anchor);
+      await wait();
+      const held = row(60) === anchor && Math.abs(offset(anchor)) <= 1 && !!row(59);
+      pane.scrollTop = 0;
+      await wait();
+      const earliest = visible(row(0)) && !row(99);
+      const latest = pane.querySelector('[data-jump=latest]');
+      const target = box(latest);
+      const clickable = document.elementFromPoint(target.x + target.width/2, target.y + target.height/2) === latest;
+      latest.click();
+      await wait();
+      return {first, reached, held, earliest, clickable, returned:visible(row(99)) && !row(0),
+        pages:requests.length, still:latest.getAnimations().length === 0};
+    } finally { app.dispose(); }
+  })()`);
+  assert.deepEqual(result, {first:true, reached:true, held:true, earliest:true, clickable:true, returned:true, pages:3, still:true});
+});
+
 test('Assistant follows replies and a growing draft until the reader scrolls up', async t => {
   const css = readFileSync(new URL('../../../../ui/ui-base/src/web_components.css', import.meta.url), 'utf8');
   const tab = await fixture(t, `

@@ -619,6 +619,23 @@ impl WebRender for DescribedList {
         out.push('>');
         ctx.render_rows("rows", out);
         out.push_str("</div>");
+        if props.follow_end {
+            use crate::widget::jump::Jump;
+            out.push_str(r#"<div class="w-history-jump">"#);
+            for jump in Jump::ALL {
+                let target = match jump {
+                    Jump::Unread => "unread",
+                    Jump::Present => "latest",
+                };
+                let _ = write!(
+                    out,
+                    r#"<button type="button" class="w-btn" data-jump="{target}">{}{}</button>"#,
+                    ctx.icon_svg(jump.icon()),
+                    escape(&jump.label()),
+                );
+            }
+            out.push_str("</div>");
+        }
     }
 }
 

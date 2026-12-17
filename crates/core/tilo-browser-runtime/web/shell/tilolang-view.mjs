@@ -247,6 +247,7 @@ function morphNode(existing, next, activeEl, preserveInputValue) {
   );
   for (const attr of existing.getAttributeNames()) {
     if (attr === 'open' && keepOpen) continue;
+    if (attr === 'data-show' && existing.classList.contains('w-history-jump')) continue;
     if (attr === 'popover' && existing.matches('.w-msg > .w-hover-toolbar')) continue;
     if (attr === 'data-sidebar-collapsed' || attr === 'data-drawer-open' || attr === 'data-restoring') continue;
     if (attr === 'contenteditable' && existing.dataset?.a === 'edit') continue;
@@ -1952,6 +1953,50 @@ function dockMotion(surface) {
   };
 }
 
+// Keep overlapping rows under the reader when an estimated spacer becomes
+// measured content. A scroll thumb can also land deep inside either spacer.
+function pageHistory(list, pane, send) {
+  const count = Number(list.dataset.rowCount);
+  const total = Number(list.dataset.rowTotal);
+  if (!count || count >= total) return;
+  const start = Number(list.dataset.rowStart);
+  const view = pane.getBoundingClientRect();
+  const first = list.firstElementChild, last = list.lastElementChild;
+  const top = first?.dataset.vlistSpacer === 'top' && first.getBoundingClientRect();
+  const bottom = last?.dataset.vlistSpacer === 'bottom' && last.getBoundingClientRect();
+  const margin = view.height / 2;
+  let index;
+  if (top && top.bottom > view.top - margin) {
+    index = Math.floor(start * Math.max(0, Math.min(1, (view.top - top.top) / top.height)));
+  } else if (bottom && bottom.top < view.bottom + margin) {
+    const end = start + count;
+    index = end + Math.floor((total - end) * Math.max(0, Math.min(1, (view.bottom - bottom.top) / bottom.height)));
+  } else return;
+
+  const next = Math.max(0, Math.min(total - count, index - Math.floor(count / 2)));
+  if (next === start) return;
+  const rows = list.querySelectorAll(':scope > .w-list-item');
+  // Rows are in reading order. Bound geometry reads even when only the
+  // final message is visible, without assuming equal message heights.
+  let lo = 0, hi = rows.length;
+  while (lo < hi) {
+    const mid = Math.floor((lo + hi) / 2);
+    if (rows[mid].getBoundingClientRect().bottom <= view.top) lo = mid + 1;
+    else hi = mid;
+  }
+  const anchor = rows[lo];
+  const before = anchor?.getBoundingClientRect().top;
+  send({kind:'history', key:list.dataset.k, start:next});
+  if (!list.isConnected || Number(list.dataset.rowStart) === start) return;
+  if (anchor?.isConnected && before < view.bottom) {
+    pane.scrollTop += anchor.getBoundingClientRect().top - before;
+  } else {
+    const loaded = list.querySelectorAll(':scope > .w-list-item');
+    const row = loaded[Math.min(loaded.length - 1, index - Number(list.dataset.rowStart))];
+    if (row) pane.scrollTop += row.getBoundingClientRect().top - view.top;
+  }
+}
+
 // Read only records requested by invoked(id). One scheduler per open view, no
 // polling after completion, and no workspace payloads retained by the scheduler.
 function followInvocations(doc, client, mod, handle, paint) {
@@ -2878,8 +2923,45 @@ export function mountTilolangApp({
       const last = list.lastElementChild;
       if (state?.list !== list) {
         state?.dispose();
+        let frame;
+        const jump = list.parentElement.querySelector(':scope > .w-history-jump');
+        const refresh = () => {
+          state.marker = list.querySelector(':scope > [data-unread]');
+          state.earlier = Number(list.dataset.rowStart) > 0;
+          state.later = Number(list.dataset.rowStart) + Number(list.dataset.rowCount) < Number(list.dataset.rowTotal);
+          showJump();
+        };
+        const showJump = () => {
+          if (jump) {
+            const above = state.marker && state.marker.getBoundingClientRect().bottom <= pane.getBoundingClientRect().top;
+            const target = above ? 'unread' : state.pinned ? '' : 'latest';
+            if (jump.dataset.show !== target) jump.dataset.show = target;
+          }
+        };
         const track = () => {
-          state.pinned = pane.scrollHeight - pane.clientHeight - pane.scrollTop <= 2;
+          state.pinned = !state.later && pane.scrollHeight - pane.clientHeight - pane.scrollTop <= 2;
+          showJump();
+          if (!frame && !state.pinned && (state.earlier || state.later)) {
+            frame = doc.defaultView.requestAnimationFrame(() => {
+              frame = null;
+              if (!state.pinned) pageHistory(list, pane, sendWebCmd);
+            });
+          }
+        };
+        const go = event => {
+          const action = event.target.closest('[data-jump]')?.dataset.jump;
+          if (!action || action !== jump.dataset.show) return;
+          if (action === 'latest' && state.later) {
+            sendWebCmd({kind:'history', key:list.dataset.k, start:Number(list.dataset.rowTotal)});
+            pane.scrollTop = pane.scrollHeight;
+            track();
+            return;
+          }
+          const top = action === 'unread' && state.marker
+            ? pane.scrollTop + state.marker.getBoundingClientRect().top - pane.getBoundingClientRect().top
+            : pane.scrollHeight;
+          const reduce = doc.defaultView.matchMedia('(prefers-reduced-motion: reduce)').matches;
+          pane.scrollTo({top, behavior:reduce ? 'instant' : 'smooth'});
         };
         // Opening history is a request to read here. Keep its heading in
         // place as the disclosure grows, even when motion is disabled.
@@ -2894,12 +2976,15 @@ export function mountTilolangApp({
           else track();
         };
         const resize = new ResizeObserver(pin);
-        state = {list, last, pinned: true, dispose() {
+        state = {list, last, pinned: true, refresh, dispose() {
           resize.disconnect();
+          if (frame) doc.defaultView.cancelAnimationFrame(frame);
+          jump?.removeEventListener('click', go);
           pane.removeEventListener('scroll', track);
           list.removeEventListener('click', readHere, true);
         }};
         following.set(pane, state);
+        jump?.addEventListener('click', go);
         pane.addEventListener('scroll', track, {passive: true});
         list.addEventListener('click', readHere, true);
         resize.observe(pane);
@@ -2915,6 +3000,7 @@ export function mountTilolangApp({
         }
         state.last = last;
       }
+      state.refresh();
     }
     for (const [pane, state] of following) {
       if (live.has(pane)) continue;

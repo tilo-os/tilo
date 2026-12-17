@@ -201,7 +201,9 @@ pub struct WebUiPage {
     protocol: ProtocolWindow,
     window: WebWindow,
     list_windows: BTreeMap<(Level, String), (u32, u32)>,
-    pinned_tail: BTreeSet<(Level, String)>,
+    // Only lists the reader has paged away from their latest messages.
+    // Refreshing a document invalidates the rows, not the reader's place.
+    history_start: BTreeMap<(Level, String), u32>,
     activity: BTreeMap<String, tilolang_runtime::Invoked>,
     store_generation: u64,
     foreign_calls: Rc<RefCell<Vec<Json>>>,
@@ -270,7 +272,7 @@ impl WebUiPage {
             protocol,
             window,
             list_windows: BTreeMap::new(),
-            pinned_tail: BTreeSet::new(),
+            history_start: BTreeMap::new(),
             activity: BTreeMap::new(),
             store_generation: 1,
             foreign_calls,
@@ -357,26 +359,31 @@ impl WebUiPage {
                 .map(|(lvl, k, _)| (*lvl, k.clone()))
                 .collect();
             self.list_windows.retain(|k, _| active_set.contains(k));
-            self.pinned_tail.retain(|k| active_set.contains(k));
+            self.history_start.retain(|k, _| active_set.contains(k));
             for (level, list, follow_end) in active_specs {
                 let key = (level, list.clone());
-                let cur_win = self.window.row_window(level, &list);
-                if !self.list_windows.contains_key(&key) {
-                    if follow_end {
-                        self.pinned_tail.insert(key.clone());
-                    }
-                    let (start, end) = if follow_end && self.pinned_tail.contains(&key) {
-                        if let Some((_, _, total)) = cur_win {
-                            let s = total.saturating_sub(VIRTUAL_WINDOW);
-                            (s, total.saturating_add(VIRTUAL_WINDOW))
-                        } else {
-                            (0, VIRTUAL_WINDOW)
-                        }
-                    } else if let Some((prev_start, _, _)) = cur_win {
-                        (prev_start, prev_start.saturating_add(VIRTUAL_WINDOW))
-                    } else {
-                        (0, VIRTUAL_WINDOW)
-                    };
+                let current = self.window.row_window(level, &list);
+                let history = self.history_start.get(&key).copied();
+                let follow = follow_end && history.is_none();
+                let start = if !self.list_windows.contains_key(&key) {
+                    history.unwrap_or_else(|| match current {
+                        Some((_, _, total)) if follow => total.saturating_sub(VIRTUAL_WINDOW),
+                        Some((start, _, _)) => start,
+                        None => 0,
+                    })
+                } else if let Some((first, count, total)) = current
+                    && ((follow && first.saturating_add(count) < total)
+                        || (history.is_some() && first >= total && first > 0))
+                {
+                    // The initial fetch discovers the length. A shorter replacement
+                    // can also have removed the entire page the reader was on.
+                    self.history_start.remove(&key);
+                    total.saturating_sub(VIRTUAL_WINDOW)
+                } else {
+                    continue;
+                };
+                let end = start.saturating_add(VIRTUAL_WINDOW);
+                if self.list_windows.get(&key) != Some(&(start, end)) {
                     self.list_windows.insert(key, (start, end));
                     self.send_app(ToApp::Rows {
                         level,
@@ -388,26 +395,6 @@ impl WebUiPage {
                         store: self.store_generation,
                     });
                     progress = true;
-                } else if follow_end
-                    && self.pinned_tail.contains(&key)
-                    && let Some((got_start, got_len, total)) = cur_win
-                    && got_start.saturating_add(got_len) < total
-                {
-                    let start = total.saturating_sub(VIRTUAL_WINDOW);
-                    let end = total;
-                    if self.list_windows.get(&key) != Some(&(start, end)) {
-                        self.list_windows.insert(key, (start, end));
-                        self.send_app(ToApp::Rows {
-                            level,
-                            list,
-                            start,
-                            end,
-                            open: None,
-                            menu: None,
-                            store: self.store_generation,
-                        });
-                        progress = true;
-                    }
                 }
             }
             if !progress {
@@ -726,6 +713,35 @@ impl WebUiPage {
         let val = val_json.and_then(Json::as_str);
 
         match action {
+            "history" => {
+                // A page request can name only a mounted conversation. The
+                // host owns both the page size and the current list length.
+                let Some((level, list, _)) = self
+                    .window
+                    .virtual_list_specs()
+                    .into_iter()
+                    .find(|(_, list, follows)| *follows && list == key)
+                else {
+                    return Ok(self.render());
+                };
+                let Some((_, _, total)) = self.window.row_window(level, &list) else {
+                    return Ok(self.render());
+                };
+                let Some(start) = cmd
+                    .get("start")
+                    .and_then(Json::as_u64)
+                    .and_then(|n| u32::try_from(n).ok())
+                else {
+                    return Err("missing history offset".into());
+                };
+                let id = (level, list);
+                if start >= total.saturating_sub(VIRTUAL_WINDOW) {
+                    self.history_start.remove(&id);
+                } else {
+                    self.history_start.insert(id.clone(), start);
+                }
+                self.list_windows.remove(&id);
+            }
             "menu_toggle" => {
                 self.window.toggle_menu(key);
                 return Ok(self.render());
@@ -1094,6 +1110,61 @@ fn normalize_platform_reading(resource: &str, reading_json: &str) -> Option<Stri
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn conversation_pages_retain_overlapping_messages_and_return_to_the_latest() {
+        let numbers = (0..680).collect::<Vec<_>>();
+        let source = format!(
+            r#"app so.tilo.history "History" ()
+type Root {{}}
+root r: Root
+default view window for Root
+view window(r: Root) {{
+    ui.VirtualList(follow_end: true, page_column: true) {{
+        for i in {numbers:?} {{
+            ui.ListItem {{ ui.Text("Message {{i}}") }}
+        }}
+    }}
+}}
+"#
+        );
+        let files = serde_json::json!({"apps/tl/history/app.tl": source});
+        let opened: Json = serde_json::from_str(&crate::web_open_app(
+            &files.to_string(),
+            "apps/tl/history",
+            "{}",
+        ))
+        .unwrap();
+        let handle = u32::try_from(opened["handle"].as_u64().unwrap()).unwrap();
+        let body = opened["body"].as_str().unwrap();
+        let key = body
+            .split_once("w-vlist")
+            .unwrap()
+            .1
+            .split_once("data-k=\"")
+            .unwrap()
+            .1
+            .split('"')
+            .next()
+            .unwrap();
+        assert!(body.contains("Message 679<") && !body.contains("Message 0<"));
+        assert!(body.contains(r#"data-jump="latest""#));
+        let page = |start| {
+            let request = serde_json::json!({"kind":"history", "key":key, "start":start});
+            let result: Json =
+                serde_json::from_str(&crate::web_act(handle, &request.to_string())).unwrap();
+            result["body"].as_str().unwrap().to_owned()
+        };
+        let previous = page(380);
+        for message in [380, 479, 480, 579] {
+            assert_eq!(previous.matches(&format!("Message {message}<")).count(), 1);
+        }
+        assert!(!previous.contains("Message 679<"));
+        assert!(page(0).contains("Message 0<"));
+        let latest = page(680);
+        assert!(latest.contains("Message 679<") && !latest.contains("Message 0<"));
+        crate::web_close_app(handle);
+    }
 
     #[test]
     fn field_feedback_tracks_edits_and_preserves_the_live_region() {
