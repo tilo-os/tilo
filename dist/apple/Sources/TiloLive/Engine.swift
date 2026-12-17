@@ -1038,6 +1038,38 @@ private final class Ear: NSObject, WKScriptMessageHandler {
 }
 
 extension TiloEngine: WKNavigationDelegate {
+    #if os(iOS)
+    // The device stays in a window to keep its session alive. WebKit exposes
+    // the page's controls even under a hidden accessibility container. Park
+    // both trees together, independently of frames drawn for live previews.
+    func setParked(_ parked: Bool) {
+        guard view.accessibilityElementsHidden != parked else { return }
+        if parked { view.endEditing(true) }
+        view.isUserInteractionEnabled = !parked
+        view.accessibilityElementsHidden = parked
+        syncPageInteraction()
+    }
+
+    public func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+        if webView.accessibilityElementsHidden { syncPageInteraction() }
+    }
+
+    private func syncPageInteraction() {
+        // Only undo our own change when the editor comes forward.
+        view.callAsyncJavaScript("""
+            const root = document.documentElement;
+            if (parked && !root.inert) {
+              document.activeElement?.blur?.();
+              root.inert = true;
+              root.parkedByTilo = true;
+            } else if (!parked && root.parkedByTilo) {
+              root.inert = false;
+              delete root.parkedByTilo;
+            }
+            """, arguments: ["parked": view.accessibilityElementsHidden], in: nil, in: .defaultClient, completionHandler: nil)
+    }
+    #endif
+
     public func webView(_ webView: WKWebView,
                         decidePolicyFor action: WKNavigationAction) async -> WKNavigationActionPolicy {
         guard let url = action.request.url, !action.shouldPerformDownload else { return .cancel }

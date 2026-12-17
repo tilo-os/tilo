@@ -33,6 +33,9 @@ extension LiveStage {
             activePlace = owner
         }
         let view = engine.view
+        #if os(iOS)
+        engine.setParked(false)
+        #endif
         func snap(_ ms: Int) { if let front, states[front] == .live, activeGroupID == nil, canCaptureSnapshot { scheduleSnapshot(for: front, delay: .milliseconds(ms)) } }
         if view.superview === place {
             let b = place.bounds
@@ -40,7 +43,7 @@ extension LiveStage {
             return
         }
         #if os(iOS)
-        view.isUserInteractionEnabled = true; view.scrollView.isScrollEnabled = false; view.scrollView.bounces = false
+        view.scrollView.isScrollEnabled = false; view.scrollView.bounces = false
         view.scrollView.contentInset = .zero; view.scrollView.contentInsetAdjustmentBehavior = .never
         view.scrollView.keyboardDismissMode = .none; place.isUserInteractionEnabled = true
         #endif
@@ -77,15 +80,15 @@ extension LiveStage {
 
     func home() {
         let view = engine.view
+        #if os(iOS)
+        engine.setParked(true)
+        #endif
         guard let restPlace else {
             #if os(macOS)
             view.removeFromSuperview()
             #endif
             return
         }
-        #if os(iOS)
-        if view.isFirstResponder { view.resignFirstResponder() }
-        #endif
         guard view.superview !== restPlace else { return }
         view.removeFromSuperview(); view.autoresizingMask = []
         view.frame = CGRect(x: 0, y: 0, width: restPlace.bounds.width == 0 ? 390 : restPlace.bounds.width, height: restPlace.bounds.height == 0 ? 600 : restPlace.bounds.height)
