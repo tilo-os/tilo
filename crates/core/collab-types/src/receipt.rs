@@ -803,6 +803,16 @@ pub struct TreeWrite {
     pub tree: bool,
     /// Whether the change writes something this receiver refuses.
     pub refuse: bool,
+    /// The nodes the change writes other than by deleting their entry: what a chunk a node was
+    /// moved out of may no longer take ([`crate::tree_placement`]), where the deletion is the
+    /// move's own.
+    pub kept: BTreeSet<String>,
+    /// The nodes the change places in a chunk other than the one their id names, each with the
+    /// chunk: decided where the file's readers are changed, since a placement moves a node into
+    /// a chunk sealed to other readers.
+    pub placed: BTreeMap<String, u32>,
+    /// The chunks the change lists, each with who reads it.
+    pub listed: BTreeMap<u32, crate::tree_placement::ChunkReaders>,
 }
 
 impl TreeWrite {
@@ -815,6 +825,25 @@ impl TreeWrite {
             .map(|node| node_scope(workspace, node))
             .chain(self.tree.then(|| tree_node_in(workspace)))
             .collect()
+    }
+
+    /// Whether `invoker` may write what the change places in `workspace`: a placement moves a
+    /// node to other readers, which only someone who may grant does
+    /// ([`tilo_action_policy::roles::governance::GRANT`]).
+    #[must_use]
+    pub fn places_as(
+        &self,
+        workspace: &str,
+        invoker: Option<&Acting>,
+        allows: &Allows<'_>,
+    ) -> bool {
+        use tilo_action_policy::roles;
+        self.placed.is_empty()
+            || allows(
+                invoker,
+                &roles::governance_action(workspace, roles::governance::GRANT),
+                roles::GOVERNANCE_KIND,
+            )
     }
 }
 
@@ -903,6 +932,9 @@ fn tree_write(
             Some([]) => match &op.key {
                 Key::Map(key) if key == FILES_TREE_NODES => write.anywhere(held),
                 Key::Map(key) if key == FILES_TREE_CHUNKS => write.listing(held),
+                Key::Map(key) if key == crate::tree_placement::FILES_TREE_PLACEMENTS => {
+                    write.placements(held);
+                }
                 Key::Map(key) if key == FILES_TREE_ALIASES => {
                     write.aliases(held, None, None, readdresses);
                 }
@@ -911,14 +943,25 @@ fn tree_write(
             // The op writes the node the map of nodes keeps at its own key, or a field of a node
             // it is already inside.
             Some([key]) if key.as_str() == FILES_TREE_NODES => match &op.key {
-                Key::Map(node) => write.node(held, node.to_string()),
+                Key::Map(node) => {
+                    if !matches!(op.action, automerge::legacy::OpType::Delete) {
+                        write.kept.insert(node.to_string());
+                    }
+                    write.node(held, node.to_string());
+                }
                 Key::Seq(_) => write.anywhere(held),
             },
             Some([key, node, ..]) if key.as_str() == FILES_TREE_NODES => {
+                write.kept.insert(node.clone());
                 write.node(held, node.clone());
             }
-            // An entry of the list of chunks, or of the re-addressed hashes.
-            Some([key]) if key.as_str() == FILES_TREE_CHUNKS => write.chunk(&op.action),
+            // An entry of the list of chunks, of the placements, or of the re-addressed hashes.
+            Some([key]) if key.as_str() == FILES_TREE_CHUNKS => {
+                write.chunk(held, &op.key, &op.action);
+            }
+            Some([key]) if key.as_str() == crate::tree_placement::FILES_TREE_PLACEMENTS => {
+                write.placement(&op.key, &op.action);
+            }
             Some([key]) if key.as_str() == FILES_TREE_ALIASES => {
                 write.aliases(held, Some(taken), Some(&op.key), readdresses);
             }
@@ -934,7 +977,9 @@ impl TreeWrite {
     /// Note a write this receiver cannot place, or into the map of nodes itself: it may reach
     /// every node the record keeps, so it is decided at each of them and at the tree.
     fn anywhere(&mut self, held: Option<&automerge::Automerge>) {
-        self.nodes.extend(held_nodes(held));
+        let nodes = held_nodes(held);
+        self.kept.extend(nodes.iter().cloned());
+        self.nodes.extend(nodes);
         self.tree = true;
     }
 
@@ -973,13 +1018,72 @@ impl TreeWrite {
         }
     }
 
-    /// Note a write of an entry of the list of chunks: a chunk listed is the tree's, and one
-    /// unlisted is refused.
-    fn chunk(&mut self, action: &automerge::legacy::OpType) {
-        if matches!(action, automerge::legacy::OpType::Delete) {
+    /// Note a write of an entry of the list of chunks: a chunk listed is the tree's, one unlisted
+    /// is refused, and so is one listed again under other readers than the record keeps for it
+    /// — who reads a chunk is fixed when it is listed, as what is sealed to them is.
+    fn chunk(
+        &mut self,
+        held: Option<&automerge::Automerge>,
+        key: &automerge::legacy::Key,
+        action: &automerge::legacy::OpType,
+    ) {
+        use crate::tree_placement::ChunkReaders;
+        let automerge::legacy::OpType::Put(value) = action else {
+            self.refuse = true;
+            return;
+        };
+        let Ok(chunk) = key_number(key) else {
+            self.refuse = true;
+            return;
+        };
+        let readers =
+            ChunkReaders::of(&automerge::Value::Scalar(std::borrow::Cow::Borrowed(value)));
+        let kept = held.map_or(ChunkReaders::Unlisted, |held| {
+            crate::tree_placement::chunk_readers(held, chunk)
+        });
+        if readers == ChunkReaders::Unreadable
+            || !(kept == ChunkReaders::Unlisted || kept == readers)
+        {
             self.refuse = true;
         } else {
             self.tree = true;
+            self.listed.insert(chunk, readers);
+        }
+    }
+
+    /// Note a write of the map of placements itself: founding it is the tree's, and replacing or
+    /// deleting one the record keeps is refused, as it would move every node it places back.
+    fn placements(&mut self, held: Option<&automerge::Automerge>) {
+        use automerge::ReadDoc as _;
+        let kept = held.is_some_and(|held| {
+            held.get(
+                automerge::ROOT,
+                crate::tree_placement::FILES_TREE_PLACEMENTS,
+            )
+            .is_ok_and(|kept| kept.is_some())
+        });
+        if kept {
+            self.refuse = true;
+        } else {
+            self.tree = true;
+        }
+    }
+
+    /// Note a write of a placement: putting one moves the node, and deleting one is refused —
+    /// a node moves on by a placement in another chunk, never by losing the one it has.
+    fn placement(&mut self, key: &automerge::legacy::Key, action: &automerge::legacy::OpType) {
+        let chunk = match action {
+            automerge::legacy::OpType::Put(value) => crate::tree_placement::chunk_number(
+                &automerge::Value::Scalar(std::borrow::Cow::Borrowed(value)),
+            ),
+            _ => None,
+        };
+        match (key, chunk) {
+            (automerge::legacy::Key::Map(node), Some(chunk)) => {
+                self.tree = true;
+                self.placed.insert(node.to_string(), chunk);
+            }
+            _ => self.refuse = true,
         }
     }
 
@@ -1011,6 +1115,20 @@ impl TreeWrite {
         } else {
             self.tree = true;
         }
+    }
+}
+
+/// The chunk an entry of the list of chunks names by its key, in decimal.
+fn key_number(key: &automerge::legacy::Key) -> Result<u32, ()> {
+    match key {
+        automerge::legacy::Key::Map(key)
+            if !key.is_empty()
+                && key.bytes().all(|byte| byte.is_ascii_digit())
+                && !(key.len() > 1 && key.starts_with('0')) =>
+        {
+            key.parse().map_err(|_| ())
+        }
+        _ => Err(()),
     }
 }
 
@@ -1386,8 +1504,9 @@ fn tree_allows(
     kind: ActionKind,
     allows: &Allows<'_>,
 ) -> Result<(), ReceiptRefusal> {
-    // A write only a branch's import may make, or one this receiver cannot place, is refused.
-    if write.refuse {
+    // A write only a branch's import may make, or one this receiver cannot place, is refused,
+    // and so is a placement by someone who may not change who reads the file.
+    if write.refuse || !write.places_as(document.workspace, invoker, allows) {
         return Err(tree_refusal(document));
     }
     // A node is decided as undoing the file, whatever the claim's action resolves to, and as

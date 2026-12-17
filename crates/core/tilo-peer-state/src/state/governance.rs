@@ -540,6 +540,17 @@ impl PeerGovernance<'_> {
             })
     }
 
+    /// The root keys of the people the workspace has as members at `now`, every one it has not
+    /// removed.
+    pub fn current_members(self, now: SystemTime) -> Result<Vec<[u8; 32]>, String> {
+        Ok(self
+            .listed_members(now)?
+            .into_iter()
+            .filter(|(_, member)| !member.removed)
+            .map(|(person, _)| person)
+            .collect())
+    }
+
     /// The workspace's people and grants as its governance records them: its
     /// owner, its members with the part each takes, when each was admitted,
     /// and the grants on its nodes. This is the one source every list of its

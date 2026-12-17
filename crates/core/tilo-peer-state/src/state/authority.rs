@@ -117,6 +117,23 @@ fn cleartext_changes_of(envelope: &SignedOp) -> Option<Vec<automerge::Change>> {
     )
 }
 
+/// The changes a cleartext `envelope` of a record carries, sent as changes or whole: none for a
+/// sealed one this receiver has not opened.
+fn tree_changes_of(envelope: &SignedOp) -> Vec<automerge::Change> {
+    if envelope.encryption.is_some() {
+        return Vec::new();
+    }
+    match collab_types::DocumentMutation::decode(&envelope.payload) {
+        Ok(collab_types::DocumentMutation::Snapshot(bytes)) => automerge::Automerge::load(&bytes)
+            .map(|whole| whole.get_changes(&[]))
+            .unwrap_or_default(),
+        Ok(collab_types::DocumentMutation::Incremental(_)) => {
+            cleartext_changes_of(envelope).unwrap_or_default()
+        }
+        _ => Vec::new(),
+    }
+}
+
 /// The answer `member` gives a change's invoker taking the action at `node`, the caller whose
 /// own signed call the change carries having its say too: a caller refused is named in
 /// `caller_refused`. `owner_of` is the access of the person who saved the automation an invoker
@@ -2094,6 +2111,18 @@ impl StatePeer {
             )
         };
         let decided = decide_under(&self.surfaces, held);
+        // A write of the files tree is decided against where the tree places its nodes too.
+        let decided = match decided {
+            Ok(collab_types::Receipt::Admit) => self
+                .tree_placement_refusal(
+                    (app_id, record),
+                    read_over.map(AutoCommit::committed_document),
+                    || opened.map_or_else(|| tree_changes_of(changes), <[_]>::to_vec),
+                    authorization_time,
+                )
+                .map_or(Ok(collab_types::Receipt::Admit), Err),
+            decided => decided,
+        };
         // A change an earlier version made is taken in only where the version the workspace runs
         // admits it too. What only the earlier one allows is set aside, never refused: it comes
         // back if the workspace runs that version again.

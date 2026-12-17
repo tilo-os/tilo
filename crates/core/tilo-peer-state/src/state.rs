@@ -158,6 +158,7 @@ mod copied;
 mod receiving;
 mod records;
 mod sealing;
+mod tree_placement;
 
 #[expect(
     clippy::needless_pass_by_value,
