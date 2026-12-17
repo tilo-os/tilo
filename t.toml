@@ -6838,11 +6838,10 @@ arch = ["x86_64", "aarch64"]
 
 [[check]]
 name = "os-dev-image-{arch}"
-# Pinned: it installs from the RPM snapshot rpm-snapshot-ARCH names (image-rpms-ARCH's copy of
-# it) and builds on the Rust toolchain image by digest.
+# The packages step installs from the pinned RPM snapshot and supplies the resulting layers.
 egress = { to = ["registry.tilo.so:443", "tilo-oci-registry-125650147312-us-west-2.s3.us-west-2.amazonaws.com:443"], pinned = true }
 run = "bash tools/ci/publish/os-image.sh dev {arch} /target/os/{arch}/image /target/publish/os-dev/{arch} /target/os/{arch}/compiled-dev"
-needs = ["policy/dev-image-contract", "image-rpms-{arch}", "rpm-snapshot-{arch}", "os-image-{arch}", "os-dev-packages-{arch}", "os-compile-dev-{arch}", "env-runtime-dev-{arch}", "model-catalog-dev-{arch}", "signing-tools"]
+needs = ["policy/dev-image-contract", "os-image-{arch}", "os-dev-packages-{arch}", "os-compile-dev-{arch}", "env-runtime-dev-{arch}", "model-catalog-dev-{arch}", "signing-tools"]
 env = { TILO_DEV_PACKAGES = "/target/publish/os-dev-packages/{arch}" }
 image = { check = "os-assembler-{arch}", path = "/target/os/{arch}/assembler/oci" }
 requires = ["arch={arch}", "disk-100g"]
@@ -7574,11 +7573,10 @@ arch = ["x86_64", "aarch64"]
 [[check]]
 name = "os-dev-image-lean-{arch}"
 on = ["idle:240m", "stable"]
-# Pinned: it installs from the RPM snapshot rpm-snapshot-ARCH names (image-rpms-ARCH's copy of
-# it) and builds on the Rust toolchain image by digest.
+# The packages step installs from the pinned RPM snapshot and supplies the resulting layers.
 egress = { to = ["registry.tilo.so:443", "tilo-oci-registry-125650147312-us-west-2.s3.us-west-2.amazonaws.com:443"], pinned = true }
 run = "bash tools/ci/publish/os-image.sh dev {arch} /target/os/{arch}/image /target/publish/os-dev/{arch} /target/os/{arch}/compiled-dev"
-needs = ["policy/dev-image-contract", "image-rpms-{arch}", "rpm-snapshot-{arch}", "os-image-{arch}", "os-dev-packages-{arch}", "os-compile-dev-{arch}", "env-runtime-dev-{arch}", "signing-tools"]
+needs = ["policy/dev-image-contract", "os-image-{arch}", "os-dev-packages-{arch}", "os-compile-dev-{arch}", "env-runtime-dev-{arch}", "signing-tools"]
 image = { check = "os-assembler-{arch}", path = "/target/os/{arch}/assembler/oci" }
 env = { TILO_DEV_LOOP = "1", TILO_DEV_PACKAGES = "/target/publish/os-dev-packages/{arch}" }
 requires = ["arch={arch}", "disk-100g"]
@@ -8099,11 +8097,10 @@ default = false
 
 [[check]]
 name = "os-board-base-aarch64"
-# Pinned: it installs from the RPM snapshot rpm-snapshot-ARCH names (image-rpms-ARCH's copy of
-# it) and builds on the Rust toolchain image by digest.
+# The packages step installs from the pinned RPM snapshot and supplies the resulting layers.
 egress = { to = ["registry.tilo.so:443", "tilo-oci-registry-125650147312-us-west-2.s3.us-west-2.amazonaws.com:443"], pinned = true }
 run = "bash tools/ci/publish/os-image.sh dev aarch64 /target/os/aarch64/image /target/publish/os-board-base/aarch64 /target/os/aarch64/compiled-dev"
-needs = ["policy/dev-image-contract", "image-rpms-aarch64", "rpm-snapshot-aarch64", "os-image-aarch64", "os-board-packages-aarch64", "os-compile-dev-aarch64", "env-runtime-dev-aarch64", "model-catalog-dev-aarch64", "signing-tools"]
+needs = ["policy/dev-image-contract", "os-image-aarch64", "os-board-packages-aarch64", "os-compile-dev-aarch64", "env-runtime-dev-aarch64", "model-catalog-dev-aarch64", "signing-tools"]
 env = { TILO_DEV_PACKAGES = "/target/publish/os-board-packages/aarch64" }
 image = { check = "os-assembler-aarch64", path = "/target/os/aarch64/assembler/oci" }
 requires = ["arch=aarch64", "disk-100g"]

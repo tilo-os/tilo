@@ -226,9 +226,14 @@ case ${1:-} in
     fi
     phase load
     load_image "$in" localhost/tilo:ci "$revision"
-    # The snapshot the OS image was built from, which build-dev-image.sh would otherwise pull by
-    # the image's label: a local set from image-rpms-ARCH exists only in the job that made it.
-    rpms_snapshot "$arch"
+    # A supplied dev-packages stage already installed from the verified snapshot.
+    # Its FROM still needs the reference, but no remaining step mounts the RPM repo.
+    if [[ -n ${TILO_DEV_PACKAGES:-} ]]; then
+      RPMS_REF=$(cat "$TILO_DEV_PACKAGES/rpms-ref")
+      [[ -n $RPMS_REF ]] || die "missing RPM reference for $TILO_DEV_PACKAGES"
+    else
+      rpms_snapshot "$arch"
+    fi
     export RPMS_REF
     # tilo-vm moves a machine only onto a dev image whose base is no older than the one it
     # runs; the OS image's own clock is its base's and RPM snapshot's, so the commit's time
@@ -318,6 +323,7 @@ case ${1:-} in
     printf '{"inputs":{},"inputsDigest":""}' > "$scratch/dev-packages-inputs.json"
     rm -rf "$out"
     python3 -I tools/ci/os/oci_layers.py take "$below/oci" "$built" "$out" dev-packages "$scratch/dev-packages-inputs.json"
+    printf '%s\n' "$RPMS_REF" > "$out/rpms-ref"
     rm -rf "$built"
     ;;
   board)
