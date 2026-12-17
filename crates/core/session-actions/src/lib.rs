@@ -94,6 +94,12 @@ pub trait RemoteSession: Send + Sync {
         device: [u8; 32],
         frame: Vec<u8>,
     ) -> Result<(), String>;
+    /// Whether the receiver applies upload frames in send order. Independent
+    /// request streams can race even when their sender queues them in order.
+    fn ordered_uploads(&self) -> bool {
+        false
+    }
+
     /// Take everything the session heard since the last call.
     fn take_heard(&self) -> Vec<Heard>;
     /// Call `wake` whenever the session heard something or its state changed.
@@ -435,6 +441,14 @@ impl Waiting {
                 self.update(invocation, correlation, state.as_ref(), give);
             }
             RemoteActionMessage::CancelResponse { invocation, result } => {
+                // A long poll begun before cancellation may still say "running".
+                // Read the actual outcome on the next observation: acknowledging
+                // the request alone does not prove the work stopped.
+                if result.is_ok()
+                    && let Some(followed) = self.follows.get_mut(&invocation)
+                {
+                    followed.holds = false;
+                }
                 for asked in self.cancels.remove(&invocation).unwrap_or_default() {
                     give.push(giving(asked, result.clone()));
                 }
@@ -539,9 +553,17 @@ impl Waiting {
         state: Option<&tilo_actions::remote::InvocationState>,
         give: &mut Vec<Give>,
     ) {
-        if let (Some(followed), Some(state)) = (self.follows.get_mut(&invocation), state) {
-            followed.state = state.clone();
-        }
+        // A slow poll may finish after another observer has already seen the
+        // final result. Neither the cache nor the poll's caller should go back.
+        let state = match (self.follows.get_mut(&invocation), state) {
+            (Some(followed), Some(update)) => {
+                if !followed.state.is_terminal() {
+                    followed.state = update.clone();
+                }
+                Some(&followed.state)
+            }
+            _ => state,
+        };
         let Some(all) = self.updates.remove(&invocation) else {
             return;
         };
@@ -1106,7 +1128,7 @@ impl Inner {
                 if quick && UpdateMark::of(&state.update) == seen {
                     followed.holds = false;
                 }
-                followed.state = state;
+                // Waiting::update already recorded the state before waking us.
             }
             // No longer the caller's: nothing to hold.
             Ok(None) => followed.holds = false,
@@ -1691,6 +1713,10 @@ mod tests {
     }
 
     impl RemoteSession for Device {
+        fn ordered_uploads(&self) -> bool {
+            self.answers_together.lock_recover().is_some()
+        }
+
         fn send_remote_action(
             &self,
             _: WorkspaceId,
@@ -2130,6 +2156,50 @@ mod tests {
         assert!(actions.next_change(&caller(), &invocation).is_none());
     }
 
+    #[test]
+    fn cancelling_while_following_reads_the_result_even_before_the_old_poll_returns() {
+        let invocation = InvocationId::new();
+        let device = Device::new(invocation, true);
+        let actions = SessionActions::new(
+            Arc::clone(&device) as Arc<dyn RemoteSession>,
+            WorkspaceId::from_u128(1),
+            DEVICE,
+        );
+        accepted(&actions, invocation);
+        let _wait = actions.next_change(&caller(), &invocation).unwrap();
+        let cancelled = actions.cancel(&caller(), &invocation);
+        *device.state.lock_recover() = InvocationUpdate::Cancelled {
+            invocation,
+            message: None,
+        };
+        device.say(RemoteActionMessage::CancelResponse {
+            invocation,
+            result: Ok(()),
+        });
+        assert_eq!(
+            cancelled
+                .wait_timeout(Duration::from_secs(1))
+                .ok()
+                .flatten(),
+            Some(Ok(()))
+        );
+        let status = || actions.observe(&caller(), &invocation).unwrap().update;
+        assert!(matches!(status(), InvocationUpdate::Cancelled { .. }));
+
+        // The old observation must not put the cancelled work back in progress.
+        device.say(RemoteActionMessage::Update {
+            invocation,
+            state: Some(InvocationState::new(
+                invocation,
+                InvocationUpdate::Accepted { invocation },
+            )),
+            correlation: None,
+        });
+        let before = *device.observed.lock_recover();
+        assert!(matches!(status(), InvocationUpdate::Cancelled { .. }));
+        assert_eq!(*device.observed.lock_recover(), before);
+    }
+
     /// A write the device answered accepted (still being saved) after its caller stopped
     /// waiting, which it then finished with nobody following it: asked how it went, the device
     /// is asked, not the accepted kept from its receipt.
@@ -2535,6 +2605,30 @@ mod tests {
             [MAX_PUT_MANY_FILES, 1],
             "the folder went in steps of at most {MAX_PUT_MANY_FILES} files"
         );
+    }
+
+    #[test]
+    fn an_independent_stream_resumes_at_the_last_confirmed_frame() {
+        use tilo_actions::remote::MAX_CONTENT_FRAME_BYTES;
+
+        let device = Device::new(InvocationId::new(), false);
+        let actions = SessionActions::new(
+            device as Arc<dyn RemoteSession>,
+            WorkspaceId::from_u128(1),
+            DEVICE,
+        );
+        let size = 2 * MAX_CONTENT_FRAME_BYTES + 1;
+        let mut put = actions
+            .content_puts()
+            .unwrap()
+            .begin(&caller(), size as u64)
+            .unwrap();
+        // The device accepts the first two frames, but the final frame is too
+        // long. Its refusal must reach append before we report progress.
+        assert!(put.append(0, &vec![b'x'; size + 1]).is_err());
+        assert_eq!(put.written(), (size - 1) as u64);
+        assert_eq!(put.append(put.written(), b"y").unwrap(), size as u64);
+        assert!(put.finish().unwrap().starts_with("tilo.content:"));
     }
 
     /// A piece of an upload travels to the device before the one ahead of it is answered: a

@@ -3,8 +3,8 @@
 //! [`ContentPutStep`] the device answers, its bytes split into pieces a
 //! frame carries.
 //!
-//! A piece's bytes are split by [`MAX_CONTENT_FRAME_BYTES`], and the pieces of
-//! an upload travel to the device without waiting, [`FLIGHT_BYTES`] of them at
+//! A piece's bytes are split by [`MAX_CONTENT_FRAME_BYTES`], and on ordered links
+//! the pieces travel to the device without waiting, [`FLIGHT_BYTES`] of them at
 //! once: the device applies them in the order they arrive, so what bounds an
 //! upload is the link's bandwidth or the device's disk, not one round trip a
 //! frame.
@@ -97,6 +97,7 @@ impl ContentPuts for SessionPuts {
                 upload,
                 size,
                 sent: 0,
+                ordered: self.0.0.session.ordered_uploads(),
                 flight: VecDeque::new(),
                 flight_bytes: 0,
             })),
@@ -132,6 +133,8 @@ struct SessionPut {
     size: u64,
     /// Bytes handed to the session, answered or not.
     sent: u64,
+    /// Fixed for the upload so an outstanding group never races a waited piece.
+    ordered: bool,
     /// The pieces on their way to the device, oldest first: where each ends, how
     /// many bytes it carries, and its answer.
     flight: VecDeque<(u64, usize, Pending<Answered<ContentPutAnswer>>)>,
@@ -198,6 +201,13 @@ impl ContentPut for SessionPut {
                 .sent
                 .saturating_add(u64::try_from(piece.len()).unwrap_or(u64::MAX));
             let step = ContentPutStep::append(self.upload, self.sent, piece);
+            if !self.ordered {
+                match self.actions.put_step_waited(step)? {
+                    ContentPutAnswer::Appended { written } if written == end => self.sent = end,
+                    other => return Err(unexpected(&other)),
+                }
+                continue;
+            }
             self.flight
                 .push_back((end, piece.len(), self.actions.put_step(step)));
             self.flight_bytes = self.flight_bytes.saturating_add(piece.len());
