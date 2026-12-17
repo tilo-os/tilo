@@ -697,7 +697,7 @@ impl DeviceWork {
     }
 
     /// The person this device belongs to: whose providers registered here answer.
-    fn person(&self) -> &[u8; 32] {
+    pub(super) fn person(&self) -> &[u8; 32] {
         &self.person
     }
 

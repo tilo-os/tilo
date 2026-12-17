@@ -1410,7 +1410,38 @@ impl Providers {
                 request.invocation,
                 Taker::Registered(Arc::clone(&registered.provider)),
             );
+            // A direct signed press can finish here without passing through the local
+            // session dispatcher. Only keep the app record's address, after success.
+            #[cfg(all(feature = "apps", not(target_arch = "wasm32")))]
+            let write = (judged
+                && caller.user_public_key() == Some(work.person())
+                && caller.acting().person_id().is_some()
+                && caller.key().is_none()
+                && caller.forwarder().is_none()
+                && caller.launched_app().is_none()
+                && request.signed.is_some()
+                && request.on_behalf_of.is_none()
+                && tilo_actions::remote::names_its_own_app(&request.target.provider, &app)
+                && declared.as_ref().is_some_and(|action| {
+                    action.kind != tilo_actions::OperationKind::View
+                        && action.contract.kind != tilo_actions::ActionKind::Read
+                        && !action.resource_kind.is_empty()
+                        && !tilo_broker_core::published::on_this_device(&app, &action.resource_kind)
+                }))
+            .then(|| (request.invocation, request.target.clone()));
             let receipt = registered.answers.invoke(&caller, request).await;
+            #[cfg(all(feature = "apps", not(target_arch = "wasm32")))]
+            if let Some((invocation, target)) = write
+                && let Some(Ok(answer)) = &receipt
+                && answer.invocation == invocation
+                && matches!(
+                    answer.status,
+                    tilo_actions::remote::ReceiptStatus::Completed { .. }
+                )
+                && let Some(apps) = providers.invocations().and_then(|apps| apps.upgrade())
+            {
+                apps.completed_write(&caller, &workspace, invocation, target);
+            }
             completer.complete(receipt.unwrap_or(Err(ActionCallError::Unanswered)));
         });
         Some(answer)

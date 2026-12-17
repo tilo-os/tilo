@@ -21,6 +21,15 @@ pub type StoreReading<'a> = std::pin::Pin<
 /// The app host's answers to the reads of a workspace's invocations, which it alone keeps
 /// (see the module's documentation for why this exists).
 pub trait AppInvocations: Send + Sync {
+    /// Record a completed, workspace-visible device write without its inputs or output.
+    fn completed_write(
+        &self,
+        caller: &Caller,
+        workspace: &str,
+        invocation: tilo_actions::InvocationId,
+        target: tilo_actions::remote::RemoteActionTarget,
+    );
+
     /// The workspace's invocations as a record read, whole (an empty `record`) or one by its id,
     /// as `caller` may read each call there, with the calls in `asked` that wait for their
     /// person. What a program, an agent and a view read through the record API, never as an

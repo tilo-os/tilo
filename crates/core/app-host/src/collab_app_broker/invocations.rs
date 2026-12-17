@@ -711,6 +711,18 @@ fn page(items: Vec<Invocation>, query: &InvocationsQuery) -> Listed {
 }
 
 impl tilo_workspace_service::workspaces::app_invocations::AppInvocations for AppBrokerState {
+    fn completed_write(
+        &self,
+        caller: &Caller,
+        workspace: &str,
+        invocation: tilo_actions::InvocationId,
+        target: tilo_actions::remote::RemoteActionTarget,
+    ) {
+        if let Some(records) = self.invocations.get() {
+            records.record_completed_write(caller, workspace, invocation, target);
+        }
+    }
+
     fn read_invocations(
         &self,
         caller: &Caller,

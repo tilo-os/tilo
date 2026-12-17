@@ -75,6 +75,12 @@ fn given(mut state: InvocationState) -> InvocationState {
 /// Where an invocation runs: the provider, and the caller it runs as there.
 pub type Route = (Arc<dyn ActionProvider + Send + Sync>, Caller);
 
+enum Delivery {
+    Unrouted,
+    Routed(Route),
+    CompletedWrite,
+}
+
 /// A call on a device-only resource remains observable by its caller, but never appears
 /// among the workspace's invocations, even as a child of a listed call.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -533,7 +539,14 @@ impl Invocations {
         workspace: Option<&str>,
         route: Route,
     ) {
-        self.recorded(caller, asked, request, workspace, Some(route), None);
+        self.recorded(
+            caller,
+            asked,
+            request,
+            workspace,
+            Delivery::Routed(route),
+            None,
+        );
     }
 
     /// Record that `caller` asked for `request` in `workspace`, and that no device runs it yet,
@@ -546,7 +559,7 @@ impl Invocations {
         workspace: Option<&str>,
         reason: WaitingReason,
     ) {
-        self.recorded(caller, caller, request, workspace, None, None);
+        self.recorded(caller, caller, request, workspace, Delivery::Unrouted, None);
         let Some(mut kept) = self.routing() else {
             return;
         };
@@ -576,7 +589,7 @@ impl Invocations {
         workspace: Option<&str>,
         device: [u8; 32],
     ) {
-        self.recorded(caller, caller, request, workspace, None, None);
+        self.recorded(caller, caller, request, workspace, Delivery::Unrouted, None);
         let Some(mut kept) = self.routing() else {
             return;
         };
@@ -646,6 +659,30 @@ impl Invocations {
         }
     }
 
+    /// Keep only the address and outcome of a write completed by a device provider.
+    /// There is no replay route. A call the dispatch already tracks keeps its own
+    /// visibility, state and route, even if this receipt arrives more than once.
+    pub fn record_completed_write(
+        &self,
+        caller: &Caller,
+        workspace: &str,
+        invocation: InvocationId,
+        target: RemoteActionTarget,
+    ) {
+        let request = InvokeRequest {
+            invocation,
+            ..InvokeRequest::plain(target, serde_json::Map::new())
+        };
+        self.recorded(
+            caller,
+            caller,
+            &request,
+            Some(workspace),
+            Delivery::CompletedWrite,
+            None,
+        );
+    }
+
     /// [`Self::record`] for an invocation that runs `retries` again: what a retry records beside
     /// what it runs.
     fn recorded(
@@ -654,9 +691,14 @@ impl Invocations {
         asked: &Caller,
         request: &InvokeRequest,
         workspace: Option<&str>,
-        route: Option<Route>,
+        delivery: Delivery,
         retries: Option<InvocationId>,
     ) {
+        let completed = matches!(delivery, Delivery::CompletedWrite);
+        let route = match delivery {
+            Delivery::Routed(route) => Some(route),
+            Delivery::Unrouted | Delivery::CompletedWrite => None,
+        };
         let id = request.invocation;
         let secret = self.answers_a_secret(request);
         let (mut journaled, sealed) = self.journaled(request);
@@ -723,7 +765,20 @@ impl Invocations {
             kept.by_id.remove(&oldest);
             kept.order.remove(&seq);
         }
-        let woken = woken_in(&mut kept, workspace);
+        let woken = if completed {
+            let update = tilo_actions::InvocationUpdate::Succeeded {
+                invocation: id,
+                output: tilo_actions::ActionOutput::default(),
+            };
+            heard(
+                &mut kept,
+                &id,
+                Some(InvocationState::new(id, update)),
+                false,
+            )
+        } else {
+            woken_in(&mut kept, workspace)
+        };
         drop(kept);
         for wake in woken {
             wake.wake();
@@ -1330,7 +1385,7 @@ impl Invocations {
             &recorded.asked,
             &request,
             recorded.workspace.as_deref(),
-            Some(route.clone()),
+            Delivery::Routed(route.clone()),
             Some(original),
         );
         let (provider, runs_as) = route;
@@ -2012,6 +2067,53 @@ mod tests {
             );
             std::thread::sleep(std::time::Duration::from_millis(5));
         }
+    }
+
+    #[test]
+    fn completed_device_writes_are_once_only_and_leave_tracked_calls_alone() {
+        let calls = Invocations::default();
+        let person = Caller::local_person("Ada").in_workspace("garden");
+        let call = request();
+        let record = || {
+            calls.record_completed_write(&person, "garden", call.invocation, call.target.clone())
+        };
+        record();
+        record();
+        let rows = calls.listed("garden");
+        assert_eq!(rows.len(), 1);
+        let row = &rows[0];
+        assert_eq!(row.request.invocation, call.invocation);
+        assert!(matches!(row.request.argument, InvokeArgument::None));
+        assert!(row.route.is_none() && row.ended_ms.is_some());
+        assert_eq!(row.changes, 1);
+        assert!(calls.listed("orchard").is_empty());
+
+        let forwarded = request();
+        calls.record_elsewhere(&person, &forwarded, Some("garden"), [5; 32]);
+        calls.keep_on_device("garden", &forwarded.invocation);
+        calls.record_completed_write(
+            &person,
+            "garden",
+            forwarded.invocation,
+            forwarded.target.clone(),
+        );
+        assert_eq!(calls.listed("garden").len(), 1);
+        let original = calls.get(&person, &forwarded.invocation).unwrap();
+        assert_eq!(original.executing_device, Some([5; 32]));
+        assert!(original.ended_ms.is_none());
+        assert_eq!(original.request.argument, forwarded.argument);
+        let id = forwarded.invocation;
+        let refused = InvocationState::new(
+            id,
+            InvocationUpdate::Cancelled {
+                invocation: id,
+                message: Some(tilo_actions::remote::asked::DECLINED.to_owned()),
+            },
+        );
+        calls.answered(refused.clone());
+        calls.record_completed_write(&person, "garden", id, forwarded.target);
+        assert_eq!(calls.get(&person, &id).unwrap().state, Some(refused));
+        assert_eq!(calls.listed("garden").len(), 1);
     }
 
     #[test]
