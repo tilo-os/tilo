@@ -194,14 +194,20 @@ use chat as chat
 
 view canvas() {
   stack {
-    ui.MenuItem("Remove the channel") {
-      on choose: chat.remove(channel: "c_ask")
+    ui.MenuButton("More") {
+      ui.MenuItem("Remove the channel") {
+        on choose: chat.remove(channel: "c_ask")
+      }
     }
     ui.Button("Remove") {
       on press: chat.remove(channel: "c_ask")
     }
-    ui.SwipeAction("Remove") {
-      on swipe: chat.remove(channel: "c_ask")
+    ui.Swipe {
+      trailing: {
+        ui.SwipeAction("Remove") {
+          on swipe: chat.remove(channel: "c_ask")
+        }
+      }
     }
   }
 }
