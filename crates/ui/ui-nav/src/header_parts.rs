@@ -37,7 +37,7 @@ pub(super) struct HeaderTitle {
     rect: Rect,
     /// The least width the title and its count need to read as words rather than as an ellipsis
     /// alone, as the last measure found it.
-    least_width: f64,
+    pub(super) least_width: f64,
     /// The width the title's words take whole, as the last measure found it.
     title_width: f64,
     /// The width the short form takes whole, as the last measure found it (0 without one).
@@ -201,6 +201,12 @@ impl Widget for HeaderTitle {
             self.short
                 .as_deref()
                 .filter(|_| self.rect.width() + 0.5 >= self.short_width)
+                // With no short form that fits, let the shared painter elide the full name.
+                .or_else(|| {
+                    self.title
+                        .as_deref()
+                        .filter(|_| self.reads_within(self.rect.width()))
+                })
         };
         if let Some(title) = words {
             // A count can take the name's spare room, never its last words.

@@ -194,6 +194,7 @@ fn place_header(
     let count = inputs.actions.get(ci).copied().unwrap_or(0);
     let status_row = column == g.status_column() && inputs.status_action;
     let mut alternatives = (0.0, 0.0);
+    let mut least_title = None;
     let measured_title = match index_of(Part::Title(column)) {
         Some(index) => {
             let (mut tw, th) = measure(ctx, index, None)?;
@@ -203,6 +204,7 @@ fn place_header(
                 .and_then(|any| any.downcast_ref::<super::header_parts::HeaderTitle>())
             {
                 alternatives = (title.name_width(), title.short_width());
+                least_title = Some(title.least_width);
                 // Reserve the words before fitting the actions. The title
                 // receives the spare width below and paints its count there
                 // when it fits. A changing count must never move a command.
@@ -961,7 +963,10 @@ fn place_header(
         let spare = (end - lead).clamp(0.0, avail);
         // A title that says nothing — the page shows its own heading, or edits it in a field —
         // takes no room at all: the row keeps none of it, and the page names itself.
-        let opens = tw > 0.5 && (width > 0.0 || spare + 0.5 >= tw);
+        // Once actions collapse, a long title can fit in its elided form even if
+        // the first pass had to drop it entirely. Use the measured glyphs here
+        // too so we never restore just an ellipsis.
+        let opens = tw > 0.5 && (width > 0.0 || spare + 0.5 >= least_title.unwrap_or(tw).min(tw));
         if opens && spare > width + 0.5 {
             // A short form that stands keeps the band its words take and the one gap the row
             // keeps after a title: extending it would paint the words it stood for instead.
