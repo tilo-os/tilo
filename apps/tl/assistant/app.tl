@@ -2558,14 +2558,16 @@ view turn_trace(
         // Archived chats have no composer. An older concurrent run needs
         // its own control too, even when it streams text without a tool.
         let separate_stop = active and composer_turn?.record != .some(t.record)
+        // A startup error is already the reply. There is no answer to continue.
+        let never_started = t.failure == "agent-not-started"
+        let recovery = t.state == "failed" or t.state == "cancelled"
         let show_trace = separate_stop
             or total > 0
             or t.failure != ""
             or t.output != ""
             or has_changes
             or not made_items.is_empty()
-            or t.state == "failed"
-            or t.state == "cancelled"
+            or recovery
         if show_trace {
             stack(gap: .tight) {
                 if separate_stop and total == 0 {
@@ -2633,26 +2635,15 @@ view turn_trace(
                     }
                 } else if total > 0
                     or t.output != ""
-                    or t.state == "failed"
-                    or t.state == "cancelled" {
-                    // Completed or failed turn: single quiet collapsible activity row.
+                    or recovery
+                        and (turn_tokens(t) > 0
+                            or t.cost > 0.0
+                            or t.failure != "" and not never_started) {
                     ui.DisclosureRow(
                         turn_header(t, total),
                         dense: true,
                         expanded: if t.state == "failed" { .some(true) } else { .none },
                     ) {
-                        trailing: {
-                            row(gap: .tight, align: .center) {
-                                if t.state == "failed" or t.state == "cancelled" {
-                                    chat.turn_control(t)
-                                    if let th = thread {
-                                        button(chat.continue_answer(th, m), icon_only: true)
-                                    } else if let d = held {
-                                        button(chat.continue_answer(d, m), icon_only: true)
-                                    }
-                                }
-                            }
-                        }
                         stack(gap: .tight) {
                             for c in t.calls {
                                 if let s = invoked(c) {
@@ -2669,6 +2660,7 @@ view turn_trace(
                                 }
                             }
                             if t.failure != ""
+                                and not never_started
                                 and not t.calls.any(c -> invoked(c)?.failure == .some(t.failure)) {
                                 row(gap: .tight, align: .center) {
                                     ui.Icon(.triangle_alert, size: .small, tone: .danger)
@@ -2679,16 +2671,24 @@ view turn_trace(
                                     )
                                 }
                             }
-                            if t.state == "failed"
-                                and not t.calls.any(c -> invoked(c)?.state == .some("failed")) {
-                                ui.Button(
-                                    "Switch model",
-                                    icon: .sparkles,
-                                    role: .plain,
-                                    size: .small,
-                                ) {
-                                    on press: set(place, "/models")
-                                }
+                        }
+                    }
+                }
+                // Recovery actions stay visible even with the step history closed.
+                if recovery {
+                    row(gap: .group, align: .center, wrap: true) {
+                        chat.turn_control(t)
+                        if t.state == "failed"
+                            and not t.calls.any(c -> invoked(c)?.state == .some("failed")) {
+                            ui.Button("Switch model", icon: .sparkles, role: .plain, size: .small) {
+                                on press: set(place, "/models")
+                            }
+                        }
+                        if not never_started {
+                            if let th = thread {
+                                button(chat.continue_answer(th, m), icon_only: true)
+                            } else if let d = held {
+                                button(chat.continue_answer(d, m), icon_only: true)
                             }
                         }
                     }
