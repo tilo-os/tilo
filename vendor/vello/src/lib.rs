@@ -1955,6 +1955,15 @@ impl Renderer {
         }
     }
 
+    /// Changes when a completed readback reports dropped geometry. Caches of
+    /// rendered pixels can detect this even after the host settled the frame.
+    /// Reading this neither polls the device nor consumes the overflow.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn bump_overflow_epoch(&self) -> u64 {
+        self.budget.overflow_epoch
+    }
+
     /// Return the GPU allocations whose byte sizes are directly known to the
     /// renderer. This is intended for performance budgets and diagnostics.
     pub fn memory_stats(&self) -> RendererMemoryStats {

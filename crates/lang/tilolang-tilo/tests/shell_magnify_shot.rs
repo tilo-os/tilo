@@ -835,6 +835,17 @@ fn editor_grip(widget: &dyn tilo_ui_base::Widget, bottom: bool) -> Option<Point>
     found
 }
 
+/// The blank strip beside “Dock edge” lies over the Tasks toolbar. Its
+/// letters must disappear into the blur even on a cold renderer that has to
+/// retry the frame. Allow a gentle gradient from the underlying window.
+fn check_inspector(pixels: &[u8]) {
+    let edges = (218..231)
+        .flat_map(|y| (995..1210).map(move |x| (y * 1280 + x) * 4 + 1))
+        .filter(|&i| pixels[i].abs_diff(pixels[i + 4]) > 9)
+        .count();
+    assert!(edges < 20, "{edges} sharp edges behind the inspector");
+}
+
 /// The inspector is on the right. A destination must be visible even over
 /// the inspector, and Escape must clear it without moving the selected dock.
 #[test]
@@ -854,12 +865,17 @@ fn dragging_a_handle_reveals_only_the_edges_it_can_take() {
         };
         let out = captures();
         std::fs::create_dir_all(&out).expect("captures");
+        shell
+            .harness
+            .render_png(&out.join(format!("editor-rest-{name}.png")));
+        check_inspector(&rest);
         for bottom in [false, true] {
             let grip = editor_grip(shell.harness.root_widget(), bottom).expect("handle");
             shell.harness.press_and_hold_at(grip.x, grip.y);
             shell.harness.hover_at(640., 400.);
             settle(&mut shell);
             let guides = shell.harness.render_rgba();
+            check_inspector(&guides);
             let element = if bottom { "dock" } else { "bar" };
             shell
                 .harness

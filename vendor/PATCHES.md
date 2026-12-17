@@ -416,6 +416,11 @@ a frame that overflowed was then taken for one that fit.
 the callback from another thread (through `test_helpers::hold_ready`) and
 fails the four-poll settle.
 
+`Renderer::bump_overflow_epoch` lets caches of rendered pixels notice a
+failed submission after the host consumes its overflow report. The backdrop
+pass uses it to resample on recovery, even when the scene stayed the same
+and the scratch buffers were already at their limit.
+
 ## `vendor/vello/src/render.rs`
 
 `render_full`, `render_encoding_full` and `render_encoding_coarse` take a

@@ -244,6 +244,7 @@ pub struct BackdropBlur {
     /// What each region slot's output was taken of, so a region whose backdrop has not changed shows it
     /// again without a pass.
     taken: Vec<Option<Taken>>,
+    overflow_epoch: u64,
     /// The blurred sample a region's material stage reads, one per region slot.
     staged: Vec<Option<Texture>>,
     /// Material stages compiled so far, by their source: `None` for one that does not validate,
@@ -448,6 +449,7 @@ impl BackdropBlur {
             across: None,
             outputs: Vec::new(),
             taken: Vec::new(),
+            overflow_epoch: 0,
             substituted: Vec::new(),
         }
     }
@@ -466,6 +468,14 @@ impl BackdropBlur {
         base: Color,
     ) -> BackdropStats {
         self.release(renderer);
+        // A backdrop can lose geometry before the main frame grows the
+        // renderer's scratch. Capture the epoch before submitting any work
+        // so a failure reported during this pass also invalidates the retry.
+        let epoch = renderer.bump_overflow_epoch();
+        if self.overflow_epoch != epoch {
+            self.taken.clear();
+            self.overflow_epoch = epoch;
+        }
         let started = crate::time::now();
         let mut stats = BackdropStats::default();
         let max_edge = device.limits().max_texture_dimension_2d;

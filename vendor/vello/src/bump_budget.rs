@@ -130,6 +130,8 @@ impl Shrink {
 /// The budget for one renderer, and the readback that keeps it honest.
 pub(crate) struct BudgetTracker {
     budget: BumpBudget,
+    /// Changes whenever a readback reports missing geometry, even at the allocation limit.
+    pub(crate) overflow_epoch: u64,
     /// Every measured render's readback not collected yet, oldest first.
     /// Each render is measured, not only the first after a collection: a
     /// renderer that draws a small scene and then a large one before the
@@ -201,6 +203,7 @@ impl BudgetTracker {
         }
         Self {
             budget,
+            overflow_epoch: 0,
             pending: VecDeque::new(),
             error: None,
             log: std::env::var_os(LOG_ENV).is_some_and(|v| !v.is_empty()),
@@ -511,6 +514,9 @@ impl BudgetTracker {
         };
         let before = self.effective();
         let overflowed = used.failed != 0;
+        if overflowed {
+            self.overflow_epoch = self.overflow_epoch.wrapping_add(1);
+        }
         let in_effect = self.effective();
         let budget_changed = !self.pinned && self.grow_in(&used, pending.n_tiles);
         let shrunk = self.shrink_after(&used, pending.dense, budget_changed);
