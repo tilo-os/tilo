@@ -122,7 +122,7 @@ tilo-nm = { path = "../tilo-nm", optional = true }
 # The TPM and cryptsetup are driven through tilo-rollback's runner, sealing
 # parent and keyslot helpers, so there is one way this OS talks to them.
 tilo-rollback = { path = "../tilo-rollback", optional = true }
-tilo-seal = { path = "../../core/tilo-seal", optional = true }
+tilo-seal = { path = "../../platform/tilo-seal", optional = true }
 # The strength rule for a secret no TPM throttles, shared with the installer.
 tilo-unlock-protocol = { path = "../../core/tilo-unlock-protocol", optional = true }
 tokio = { workspace = true, optional = true, features = ["macros", "rt", "signal", "time"] }

@@ -127,7 +127,7 @@ tilo-content = { version = "0.1.0", path = "../../core/content" }
 # The native process host lends the window the device content store.
 tilo-content-device = { version = "0.1.0", path = "../../core/content-device" }
 # The test hosts hold their workspace's content secret, as a route does.
-tilo-seal = { version = "0.1.0", path = "../../core/tilo-seal" }
+tilo-seal = { version = "0.1.0", path = "../../platform/tilo-seal" }
 tilo-runner-native = { version = "0.1.0", path = "../runner-native", default-features = false, optional = true }
 
 [dev-dependencies]

@@ -72,7 +72,7 @@ tilo-paths.workspace = true
 tilo-machine.workspace = true
 
 # The secret stores a moved device's keys are read from and forgotten in once moved.
-tilo-seal = { path = "../tilo-seal" }
+tilo-seal = { path = "../../platform/tilo-seal" }
 tilo-secrets.workspace = true
 tilo-clock = { path = "../../platform/tilo-clock" }
 # The clock as a person reads it on this device: their zone and local time.

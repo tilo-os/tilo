@@ -38,7 +38,7 @@ getrandom.workspace = true
 # The SHA-512-crypt record `SetPassword` writes (src/password.rs).
 sha-crypt = { version = "0.6", features = ["getrandom"] }
 # WireGuard key pairs for tunnels Settings sets up (src/network_settings.rs).
-tilo-seal = { path = "../../core/tilo-seal" }
+tilo-seal = { path = "../../platform/tilo-seal" }
 base64.workspace = true
 rand_core.workspace = true
 thiserror.workspace = true

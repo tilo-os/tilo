@@ -215,7 +215,7 @@ fs-protocol = { package = "tilo-fs-protocol", path = "../../core/fs-protocol" }
 # A migration's fixture profile, which the migration tests read.
 tilo-migrate = { path = "../../import/migrate", features = ["fixture"] }
 # The keys a moved device's secrets are sealed with, written as a device writes them.
-tilo-seal = { path = "../../core/tilo-seal" }
+tilo-seal = { path = "../../platform/tilo-seal" }
 # The content store's chunks, which a file's content is read back from.
 tilo-fs = { path = "../../core/fs" }
 launcher = { path = "../../core/launcher" }

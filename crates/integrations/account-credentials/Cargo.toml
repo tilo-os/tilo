@@ -69,7 +69,7 @@ store = [
 [dependencies]
 browser-continuity-core = { package = "tilo-browser-continuity-core", path = "../../core/browser-continuity-core", optional = true }
 accounts = { package = "tilo-accounts", path = "../accounts", features = ["person"] }
-tilo-seal = { path = "../../core/tilo-seal", optional = true }
+tilo-seal = { path = "../../platform/tilo-seal", optional = true }
 tilo-oauth = { path = "../tilo-oauth", default-features = false }
 serde.workspace = true
 tracing.workspace = true

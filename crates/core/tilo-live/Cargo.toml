@@ -57,7 +57,7 @@ opus = { version = "0.4", optional = true }
 # A track is sealed and opened under the scope's channel keys, as a call's
 # frames are: the sealing is this crate's, and the keys are the channel's.
 key-group = { package = "tilo-key-group", version = "0.1.0", path = "../key-group" }
-tilo-seal = { version = "0.1.0", path = "../tilo-seal" }
+tilo-seal = { version = "0.1.0", path = "../../platform/tilo-seal" }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 iroh = { workspace = true, optional = true }

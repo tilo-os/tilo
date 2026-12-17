@@ -543,7 +543,7 @@ members = [
     "crates/os/tilo-nm",
     "crates/os/tilo-auth",
     "crates/os/tilo-rollback",
-    "crates/core/tilo-seal",
+    "crates/platform/tilo-seal",
     "crates/platform/startup-metrics",
     "crates/vm/tinker",
     "crates/platform/tts",
@@ -787,7 +787,7 @@ hmac = "0.13"
 # SRP-6a for the iCloud sign-in (tilo-crypto `srp`).
 pbkdf2 = "0.13"
 blake3 = "1.8.5"
-# Raw AEAD and password-KDF crates are for `crates/core/tilo-seal` only;
+# Raw AEAD and password-KDF crates are for `crates/platform/tilo-seal` only;
 # deny.toml's `[bans]` rejects any other direct user.
 # `zeroize` keeps the cipher key wiped on drop; 0.11 made it opt-in.
 chacha20poly1305 = { version = "0.11", default-features = false, features = ["alloc", "zeroize"] }

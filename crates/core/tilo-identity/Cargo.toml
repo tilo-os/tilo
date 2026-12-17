@@ -58,7 +58,7 @@ tilo-server-protocol = { path = "../tilo-server-protocol" }
 # which every certificate renewal a join depends on is reported.
 tilo-startup-metrics = { version = "0.1.0", path = "../../platform/startup-metrics" }
 tilo-user-identity = { path = "../tilo-user-identity" }
-tilo-seal = { path = "../tilo-seal" }
+tilo-seal = { path = "../../platform/tilo-seal" }
 tracing.workspace = true
 wire-frame = { package = "tilo-wire-frame", path = "../../platform/wire-frame", features = ["postcard"] }
 tilo-device-identity = { version = "0.1.0", path = "../tilo-device-identity" }

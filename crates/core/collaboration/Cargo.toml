@@ -31,7 +31,7 @@ tilo-action-types.workspace = true
 tilo-member-types.workspace = true
 collab-types = { package = "tilo-collab-types", version = "0.1.0", path = "../collab-types" }
 # The members' content secret a record's content is sealed under.
-tilo-seal = { version = "0.1.0", path = "../tilo-seal" }
+tilo-seal = { version = "0.1.0", path = "../../platform/tilo-seal" }
 tokio = { workspace = true, features = ["sync", "rt", "macros", "time"] }
 # The clock (`crate::time`), background work and wake routing
 # (`crate::background`, `crate::wake`), as the toolkit reads them.

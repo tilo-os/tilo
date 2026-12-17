@@ -1356,9 +1356,9 @@ of them tests; the change reaches every crate that signs or verifies.
 ## P2-11 — A box addressed to a device by its identity key is X25519 alone
 
 Every box sealed to a recipient's own public key is X-Wing (X25519 + ML-KEM-768,
-`crates/core/tilo-seal/src/hpke.rs`) except those addressed to a device known only by its
+`crates/platform/tilo-seal/src/hpke.rs`) except those addressed to a device known only by its
 Ed25519 identity key, which a certificate names and nothing else. Those use
-`crates/core/tilo-seal/src/device_box.rs`, HPKE over the key's X25519 form: one sender's media
+`crates/platform/tilo-seal/src/device_box.rs`, HPKE over the key's X25519 form: one sender's media
 keys (`collab-types/src/content_keys/endpoint.rs`), text a hosted browser releases to a window
 (`key-group/src/released_text.rs`), Wi-Fi passphrases shared between a person's devices
 (`tilo-workspace-service/.../person_workspace/wifi.rs`) and LAN discovery probes and replies

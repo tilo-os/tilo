@@ -21,7 +21,7 @@ memory = []
 # The storage daemon's content-defined chunker and chunk hashes.
 fs-content = { package = "tilo-fs-content", version = "0.1.0", path = "../fs-content" }
 # Chunks and manifests sealed under the backup's key; the key sealed to each owner.
-tilo-seal = { version = "0.1.0", path = "../tilo-seal" }
+tilo-seal = { version = "0.1.0", path = "../../platform/tilo-seal" }
 # What a disk another process opens is sent and answered as.
 base64.workspace = true
 # Opaque chunk names, and the key's sub-keys.

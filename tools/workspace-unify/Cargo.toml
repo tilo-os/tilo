@@ -1256,7 +1256,7 @@ doc = false
 "tilo-sandbox" = { path = "../../crates/platform/tilo-sandbox", default-features = false, features = [] }
 "tilo-sandbox-core" = { path = "../../crates/platform/sandbox-core", default-features = false, features = ["test-support"] }
 "tilo-scanner" = { path = "../../crates/platform/tilo-scanner", default-features = false, features = [] }
-"tilo-seal" = { path = "../../crates/core/tilo-seal", default-features = false, features = ["tls"] }
+"tilo-seal" = { path = "../../crates/platform/tilo-seal", default-features = false, features = ["tls"] }
 "tilo-search" = { path = "../../crates/platform/search", default-features = false, features = ["disk"] }
 "tilo-secret-service" = { path = "../../crates/desktop/secret-service", default-features = false, features = [] }
 "tilo-secret-vault" = { path = "../../crates/core/secret-vault", default-features = false, features = [] }
@@ -2343,7 +2343,7 @@ doc = false
 "tilo-resource-macros" = { path = "../../crates/core/tilo-resource-macros", default-features = false, features = [] }
 "tilo-resource-store" = { path = "../../crates/core/resource-store", default-features = false, features = [] }
 "tilo-rt" = { path = "../../crates/platform/tilo-rt", default-features = false, features = [] }
-"tilo-seal" = { path = "../../crates/core/tilo-seal", default-features = false, features = ["tls"] }
+"tilo-seal" = { path = "../../crates/platform/tilo-seal", default-features = false, features = ["tls"] }
 "tilo-search" = { path = "../../crates/platform/search", default-features = false, features = ["disk"] }
 "tilo-secrets" = { path = "../../crates/platform/tilo-secrets", default-features = false, features = ["host-keyring"] }
 "tilo-selector" = { path = "../../crates/core/tilo-selector", default-features = false, features = [] }
@@ -3760,7 +3760,7 @@ doc = false
 "tilo-sandbox" = { path = "../../crates/platform/tilo-sandbox", default-features = false, features = [] }
 "tilo-sandbox-core" = { path = "../../crates/platform/sandbox-core", default-features = false, features = ["test-support"] }
 "tilo-scanner" = { path = "../../crates/platform/tilo-scanner", default-features = false, features = [] }
-"tilo-seal" = { path = "../../crates/core/tilo-seal", default-features = false, features = ["tls"] }
+"tilo-seal" = { path = "../../crates/platform/tilo-seal", default-features = false, features = ["tls"] }
 "tilo-search" = { path = "../../crates/platform/search", default-features = false, features = ["disk"] }
 "tilo-secret-service" = { path = "../../crates/desktop/secret-service", default-features = false, features = [] }
 "tilo-secret-vault" = { path = "../../crates/core/secret-vault", default-features = false, features = [] }
@@ -4846,7 +4846,7 @@ doc = false
 "tilo-resource-macros" = { path = "../../crates/core/tilo-resource-macros", default-features = false, features = [] }
 "tilo-resource-store" = { path = "../../crates/core/resource-store", default-features = false, features = [] }
 "tilo-rt" = { path = "../../crates/platform/tilo-rt", default-features = false, features = [] }
-"tilo-seal" = { path = "../../crates/core/tilo-seal", default-features = false, features = ["tls"] }
+"tilo-seal" = { path = "../../crates/platform/tilo-seal", default-features = false, features = ["tls"] }
 "tilo-search" = { path = "../../crates/platform/search", default-features = false, features = ["disk"] }
 "tilo-secrets" = { path = "../../crates/platform/tilo-secrets", default-features = false, features = ["host-keyring"] }
 "tilo-selector" = { path = "../../crates/core/tilo-selector", default-features = false, features = [] }
@@ -5542,7 +5542,7 @@ doc = false
 "tilo-rt" = { path = "../../crates/platform/tilo-rt", default-features = false, features = [] }
 "tilo-runtime-collab" = { path = "../../crates/core/runtime-collab", default-features = false, features = ["client", "default", "settings-host"] }
 "tilo-runtime-portal" = { path = "../../crates/core/runtime-portal", default-features = false, features = [] }
-"tilo-seal" = { path = "../../crates/core/tilo-seal", default-features = false, features = ["tls"] }
+"tilo-seal" = { path = "../../crates/platform/tilo-seal", default-features = false, features = ["tls"] }
 "tilo-search" = { path = "../../crates/platform/search", default-features = false, features = [] }
 "tilo-secret-vault" = { path = "../../crates/core/secret-vault", default-features = false, features = [] }
 "tilo-secrets" = { path = "../../crates/platform/tilo-secrets", default-features = false, features = [] }

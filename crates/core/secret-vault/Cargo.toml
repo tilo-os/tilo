@@ -20,7 +20,7 @@ tilo-secrets = { version = "0.1.0", path = "../../platform/tilo-secrets" }
 tracing.workspace = true
 # `tilo-seal` seals the vault and mints its keys; `zeroize` wipes key
 # material read from ownership and decrypted plaintext.
-tilo-seal = { version = "0.1.0", path = "../tilo-seal" }
+tilo-seal = { version = "0.1.0", path = "../../platform/tilo-seal" }
 zeroize.workspace = true
 # The secret store holds the vault key as lower-case hex.
 hex.workspace = true

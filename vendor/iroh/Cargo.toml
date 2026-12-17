@@ -198,7 +198,7 @@ path = "tests/patchbay.rs"
 [dependencies.tilo-seal]
 # TILO PATCH: the X25519MLKEM768 hybrid key exchange of the `tls-ring` provider.
 version = "0.1.0"
-path = "../../crates/core/tilo-seal"
+path = "../../crates/platform/tilo-seal"
 features = ["tls"]
 optional = true
 

@@ -72,7 +72,7 @@ postcard.workspace = true
 zeroize.workspace = true
 # Content keys, key-history bundles and persisted state are sealed through
 # the shared construction.
-tilo-seal = { version = "0.1.0", path = "../tilo-seal" }
+tilo-seal = { version = "0.1.0", path = "../../platform/tilo-seal" }
 # One device's media keys are sealed to its identity key: the Ed25519 key
 # every device already has is turned into the X25519 one a box is addressed
 # to, as the device fabric does for the secrets it replicates.

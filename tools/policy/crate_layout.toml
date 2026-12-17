@@ -13,7 +13,6 @@ platform = [
     "tilo-locale -> tilo-settings-model",
     "tilo-locale -> tilo-ui-base",
     "tilo-locale -> tilo-ui-controls",
-    "tilo-secrets -> tilo-seal",
 ]
 
 core = [
