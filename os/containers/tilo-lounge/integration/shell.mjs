@@ -109,29 +109,29 @@ export const recordLoading = async (launched, tab) => {
   await tab.send('Log.enable', {}).catch(() => {});
 };
 export const pageText = tab => tab.evaluate(`(document.body.innerText || '').replace(/\\s+/g, ' ').trim()`).catch(() => '');
-/** A person's search, as the page answers it: the workspace's own search, at
- * the address that names it, typed into, and its row named `row` pressed.
- *
- * `command` was the desktop's search chord, which the page does not need, and
- * `opens` the desktop's record of what the press opened; both are kept in the
- * signature so a caller reads as it did. */
+/** Search through the launcher, or the workspace page on server-rendered entries. */
 export const searcher = ({until, failed, dump}) => {
-  const search = async (tab, _command, query, row) => {
-    const workspace = await until(tab,
-      `location.pathname.startsWith('/w/') ? location.pathname.split('/')[2] : ''`,
-      'the page naming its workspace in its address', stepLimit(4));
-    await tab.evaluate(`location.assign('/w/${workspace}/search')`);
-    await until(tab, `!!document.querySelector('#tilo-page .tilo-search-field')`, 'the search page opening', stepLimit(6));
-    const field = `document.querySelector('#tilo-page .tilo-search-field')`;
-    await until(tab, `document.activeElement === ${field}`, 'the search field taking the caret', stepLimit(3));
+  const search = async (tab, command, query, row) => {
+    const shell = await tab.evaluate("!!document.querySelector('.tilo-web-rail')");
+    if (shell) {
+      await key(tab, 'k', command);
+    } else {
+      const workspace = await until(tab,
+        `location.pathname.startsWith('/w/') ? location.pathname.split('/')[2] : ''`,
+        'the page naming its workspace in its address', stepLimit(4));
+      await tab.evaluate(`location.assign('/w/${workspace}/search')`);
+    }
+    const field = shell ? '.w-autocomplete input' : '#tilo-page .tilo-search-field';
+    const selector = shell ? '.w-autocomplete .w-ac-item' : '#tilo-page .tilo-search-row';
+    await until(tab, `document.activeElement?.matches('${field}')`, 'the search field taking the caret', stepLimit(1));
     await type(tab, query);
-    const wanted = `[...document.querySelectorAll('#tilo-page .tilo-search-row')]
+    const wanted = `[...document.querySelectorAll('${selector}')]
       .find(candidate => (candidate.innerText || '').includes(${JSON.stringify(row)}) ?? false)`;
     const rows = JSON.parse(await until(tab, `(() => {
-      const rows = [...document.querySelectorAll('#tilo-page .tilo-search-row')]
+      const rows = [...document.querySelectorAll('${selector}')]
         .map(candidate => (candidate.innerText || '').replace(/\\s+/g, ' ').trim());
       return rows.some(text => text.includes(${JSON.stringify(row)})) ? JSON.stringify(rows) : '';
-    })()`, `the search offering "${row}"`, stepLimit(4)).catch(async error => {
+    })()`, `the search offering "${row}"`, stepLimit(1)).catch(async error => {
       await dump(tab, `search-${query}`);
       failed(`the page's search offers no "${row}" for "${query}": ${error?.message ?? error}`);
     }));

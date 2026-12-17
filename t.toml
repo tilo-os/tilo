@@ -9537,6 +9537,14 @@ outputs = ["/target/publish/tilolang-web/**"]
 default = false
 
 [[check]]
+name = "web-launcher"
+run = "node os/containers/tilo-lounge/integration/launcher.mjs /target/publish/tilolang-web"
+needs = ["tilolang-web-page"]
+requires = ["arch=x86_64"]
+timeout_secs = 90
+default = false
+
+[[check]]
 name = "image-web-entry-context"
 run = "bash tools/ci/publish/web-entry-context.sh /target/publish/web-entry/context /target/publish/web-entry/bundle /target/docs/site /target/publish/tilolang-web"
 needs = ["web-entry-bundle", "docs-site", "tilolang-web-page"]
