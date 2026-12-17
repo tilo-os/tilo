@@ -174,6 +174,8 @@ pub struct Scrollable {
     scroll_unplaced: bool,
     show_scrollbar: bool,
     strip: bool,
+    /// Magnified controls can extend across a strip's resting band.
+    strip_span: Option<(f64, f64)>,
     /// Lets `MouseInput::Pressed` hit-test the thumb/track without a prior
     /// hover edge.
     last_cursor: Point,
@@ -389,6 +391,7 @@ impl Scrollable {
             height_limit_dirty: false,
             show_scrollbar: true,
             strip: false,
+            strip_span: None,
             last_cursor: Point::ZERO,
             cursor_initialized: false,
             vbar: Scrollbar::vertical(),
@@ -691,12 +694,42 @@ impl Scrollable {
     /// The actual interactive/paint viewport after any active sticky-footer
     /// separation has been reserved.
     pub fn content_viewport_rect(&self) -> Rect {
+        let (left, right) = self.strip_span.unwrap_or((self.rect.x0, self.rect.x1));
         Rect::new(
-            self.rect.x0,
+            left,
             self.rect.y0,
-            self.rect.x1,
+            right,
             (self.rect.y1 - f64::from(self.active_bottom_content_inset())).max(self.rect.y0),
         )
+    }
+
+    // A side dock holds its resting width while the controls grow
+    // towards the page. Measure the overhang on either side before
+    // placing descendants so layout, paint and input share one clip.
+    // Only the cross axis can expand. Items scrolled past either end
+    // of the lane stay clipped.
+    fn magnified_span(&self, tree: &TaffyTree<()>) -> Option<(f64, f64)> {
+        if !self.strip
+            || !matches!(self.axis, ScrollAxis::Vertical)
+            || self.magnification() <= 1.0 + 1e-4
+        {
+            return None;
+        }
+        fn include(tree: &TaffyTree<()>, node: NodeId, origin: f64, span: &mut (f64, f64)) {
+            let Ok(layout) = tree.layout(node) else {
+                return;
+            };
+            let x = origin + f64::from(layout.location.x);
+            span.0 = span.0.min(x);
+            span.1 = span.1.max(x + f64::from(layout.size.width));
+            use taffy::tree::TraversePartialTree as _;
+            for i in 0..tree.child_count(node) {
+                include(tree, tree.get_child_id(node, i), x, span);
+            }
+        }
+        let mut span = (self.rect.x0, self.rect.x1);
+        include(tree, self.child_node?, self.content_origin().x, &mut span);
+        Some(span)
     }
 
     /// What the content is clipped to when it paints: the viewport, grown
@@ -2010,6 +2043,7 @@ impl Widget for Scrollable {
         }
         let previous_offset = (self.offset_x, self.offset_y);
         let placing_again = tilo_ui_base::widget::placing_again(taffy);
+        self.strip_span = self.magnified_span(taffy);
         // Content placed below knows what this view shows of it
         // (`widget::layout_clip`), so a long collection lays out only that.
         let clip = self.content_viewport_rect();

@@ -168,6 +168,22 @@ fn a_dock_on_the_foot_magnifies_under_the_pointer() {
     }
 }
 
+// The middle tile is Mail. Its target can grow even when the strip
+// still clips the blue face and the unread badge to the resting width.
+fn check_mail_face(pixels: &[u8], tile: Rect) {
+    let x = usize_of_f64(tile.x1 - 4.0);
+    let blue = (usize_of_f64(tile.y0)..usize_of_f64(tile.y1))
+        .filter(|y| {
+            let i = (y * 1280 + x) * 4;
+            pixels[i + 2].saturating_sub(pixels[i]) > 60
+        })
+        .count();
+    assert!(
+        blue >= 8,
+        "Mail clipped at x={x} in {tile:?}, {blue} blue pixels"
+    );
+}
+
 /// A dock on the leading edge magnifies the same way, standing up the edge, in both themes.
 #[test]
 fn a_dock_on_the_leading_edge_magnifies_under_the_pointer() {
@@ -182,6 +198,10 @@ fn a_dock_on_the_leading_edge_magnifies_under_the_pointer() {
     );
     let out = captures();
     std::fs::create_dir_all(&out).expect("the captures' directory");
+    check_mail_face(
+        &shell.harness.render_rgba(),
+        nearest(&grown, centre).unwrap(),
+    );
     shell
         .harness
         .render_png(&out.join("dock-left-magnified-dark.png"));
@@ -197,9 +217,39 @@ fn a_dock_on_the_leading_edge_magnifies_under_the_pointer() {
         grew_in_place(&grown, centre),
         "the item under the pointer grew in the light theme too: {grown:?}"
     );
+    check_mail_face(
+        &shell.harness.render_rgba(),
+        nearest(&grown, centre).unwrap(),
+    );
     shell
         .harness
         .render_png(&out.join("dock-left-magnified-light.png"));
+    // Moving onto the exposed side of the envelope keeps it enlarged.
+    let mail = nearest(&grown, centre).unwrap();
+    shell.harness.hover_at(mail.x1 - 4.0, mail.center().y);
+    settle(&mut shell);
+    assert!(grew_in_place(
+        &tiles(&shell.harness.targets(), false),
+        centre
+    ));
+    // The window behind the outer pixels must not win the press.
+    shell
+        .harness
+        .press_and_hold_at(mail.x1 - 4.0, mail.center().y);
+    settle(&mut shell);
+    fn mail_held(widget: &dyn tilo_ui_base::Widget, point: Point) -> bool {
+        if widget.name() == "Magnify" && widget.get_rect().contains(point) {
+            return widget.has_held_press();
+        }
+        let mut held = false;
+        widget.for_each_child(&mut |child| held = held || mail_held(child, point));
+        held
+    }
+    assert!(
+        mail_held(shell.harness.root_widget(), mail.center()),
+        "the exposed part presses Mail"
+    );
+    shell.harness.key("Escape");
     for theme in ["dark", "light"] {
         let path = out.join(format!("dock-left-magnified-{theme}.png"));
         assert!(

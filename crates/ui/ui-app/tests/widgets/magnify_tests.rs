@@ -779,3 +779,49 @@ fn switching_active_tiles_changes_only_paint_and_settles() {
         }
     }
 }
+
+#[test]
+fn a_fixed_tile_tracks_light_without_moving_and_reduced_motion_keeps_a_stationary_cue() {
+    for reduced in [false, true] {
+        let icon = Button::from_props(
+            "tile",
+            ButtonProps {
+                role: Some(ButtonRole::Tile),
+                icon: Some(Icon::Mail),
+                ..tile_props(ControlSize::Large)
+            },
+        );
+        let item = Magnify::from_props(
+            "item",
+            MagnifyProps {
+                tile: Some("mail".into()),
+                zoom: if reduced { 0.65 } else { 0.0 },
+                body: Some(Box::new(icon)),
+                ..Default::default()
+            },
+        );
+        let mut driver = Driver::for_root(
+            tilo_ui_app::State::new(),
+            Row::new().push(Box::new(item)),
+            (240, 120),
+            Theme::dark().with_reduce_motion(reduced),
+        );
+        driver.hover_at(210., 90.);
+        assert!(settle(&mut driver, &mut Vec::new()));
+        let rest = driver.targets()["tile"];
+        let idle = driver.render_rgba();
+        let mut over = |fraction: f64| {
+            driver.hover_at(rest.x0 + rest.width() * fraction, rest.center().y);
+            assert!(settle(&mut driver, &mut Vec::new()));
+            assert_eq!(driver.targets()["tile"], rest);
+            driver.render_rgba()
+        };
+        let left = over(0.2);
+        let right = over(0.8);
+        assert!(left != idle, "hover must remain visible");
+        assert_eq!(left == right, reduced);
+        driver.hover_at(210., 90.);
+        assert!(settle(&mut driver, &mut Vec::new()));
+        assert!(driver.render_rgba() == idle);
+    }
+}

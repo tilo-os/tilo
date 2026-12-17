@@ -92,6 +92,7 @@ pub struct ChromeBody {
     /// a top or foot edge, width up a side).
     reserve: bool,
     rest_across: Option<f64>,
+    raised: bool,
     /// The fixed point on the dock's outer edge, independent of tile growth.
     anchor: Option<Point>,
     /// The style the container was built with, kept while the band is held so it comes back when
@@ -137,6 +138,7 @@ impl Described for ChromeBody {
             over: over.unwrap_or_default(),
             reserve,
             rest_across: None,
+            raised: false,
             anchor: None,
             resting_style: None,
             container,
@@ -212,6 +214,15 @@ impl PartViews for ChromeBody {
 }
 
 impl ChromeBody {
+    fn draw_controls(&mut self, ctx: &mut tilo_ui_base::draw::DrawCtx<'_>) {
+        let (scene, transform, text, theme, env) = ctx.parts();
+        // What the body holds stands on the body's own ground: a control's hover plate and its
+        // ink are measured against what is under it, not the window ground behind the chrome.
+        let inside = theme.on_ground(tilo_ui_base::chrome::panel_ground(theme));
+        self.container
+            .draw_child(scene, transform, text, &inside, &env);
+    }
+
     /// The body's size across the edge it rides: its height on a top or foot edge, its width up
     /// a side.
     fn across(&self, rect: Rect) -> f64 {
@@ -440,6 +451,11 @@ impl Decorator for ChromeBody {
 
     fn apply_layout(&mut self, taffy: &TaffyTree<()>, node: NodeId, origin: Point) {
         let growing = self.container.magnification() > 1.0 + 1e-4;
+        // A top or leading shelf is drawn before the page it borders.
+        // Its enlarged controls extend over that page, just as they do
+        // on the bottom and trailing shelves drawn after it.
+        self.raised =
+            self.reserve && growing && matches!(self.edge, ChromeEdge::Leading | ChromeEdge::Top);
         let shift = if self.reserve {
             let anchor = self.dock_anchor(tilo_ui_base::widget::layout_rect(taffy, node, origin));
             let previous = self.anchor.unwrap_or(anchor);
@@ -548,18 +564,18 @@ impl Decorator for ChromeBody {
     }
 
     fn draw(&mut self, ctx: &mut tilo_ui_base::draw::DrawCtx<'_>) {
-        #[allow(
-            unused_variables,
-            unused_mut,
-            reason = "a draw binds only the parts it uses"
-        )]
-        let (scene, transform, text, theme, mut env) = ctx.parts();
+        let (scene, transform, _, theme, _) = ctx.parts();
         self.paint_body(scene, transform, theme);
-        // What the body holds stands on the body's own ground: a control's hover plate and its
-        // ink are measured against what is under it, not the window ground behind the chrome.
-        let inside = theme.on_ground(tilo_ui_base::chrome::panel_ground(theme));
-        self.container
-            .draw_child(scene, transform, text, &inside, &env);
+        if !self.raised {
+            self.draw_controls(ctx);
+        }
+    }
+
+    fn draw_overlay(&mut self, ctx: &mut tilo_ui_base::draw::DrawCtx<'_>) {
+        if self.raised {
+            self.draw_controls(ctx);
+        }
+        self.container.draw_overlay(ctx);
     }
 
     fn take_structure_dirty(&mut self) -> bool {

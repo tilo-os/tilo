@@ -998,7 +998,7 @@ test('dock hover follows distance on both axes without moving its layout or swal
   const run = vertical => '<div class="w-chrome-body rounded" data-edge="' + (vertical ? 'leading' : 'bottom') + '">' +
     '<div class="w-scroll strip' + (vertical ? '' : ' across') + '"><div class="w-drag-run">' +
     Array.from({length: 5}, (_, i) => '<div class="w-layer"><div class="w-magnify tiled' + (vertical ? ' vertical' : '') +
-      '" style="--grow:0.6"><button class="w-btn plain tile icon-only" aria-label="App ' + i + '" title="Launch" data-ev="press" data-k="app' + i +
+      '" style="--grow:0.6;--tile-0:skyblue;--tile-1:blue;--tile-2:navy"><button class="w-btn plain tile icon-only" aria-label="App ' + i + '" title="Launch" data-ev="press" data-k="app' + i +
       '">' + i + '</button></div><div class="w-row" data-at="' + (vertical ? 'leading' : 'bottom') +
       '"><i style="width:4px;height:4px"></i></div></div>').join('') +
     '<div class="w-drawing" data-drag-start style="flex:none;width:16px;height:16px"></div></div></div></div>';
@@ -1055,7 +1055,14 @@ test('dock hover follows distance on both axes without moving its layout or swal
         return document.elementFromPoint(r.left + r.width/2, r.top + r.height/2)?.closest('button') === button;
       });
     })()`), 'the wave keeps end icons visible');
+    const light = () => tab.evaluate(`(() => {
+      const tile = document.querySelectorAll('.w-drag-run')[+${vertical}].children[2].querySelector('.w-magnify');
+      return getComputedStyle(tile, '::before').backgroundImage;
+    })()`);
+    const centreLight = await light();
+    assert.match(centreLight, /radial-gradient/);
     const between = await move(12);
+    assert.notEqual(await light(), centreLight);
     assert.ok(between[2] < middle[2] && between[3] > middle[3]);
     const back = await move(0);
     assert.deepEqual(back, middle);
@@ -1095,6 +1102,12 @@ test('dock hover follows distance on both axes without moving its layout or swal
     await tab.send('Emulation.setEmulatedMedia', {features: [{name: 'prefers-reduced-motion', value: 'reduce'}]});
     assert.deepEqual(await move(0), Array(5).fill(point.size));
     await tab.send('Emulation.setEmulatedMedia', {features: []});
+    await tab.send('Input.dispatchMouseEvent', {type: 'mouseMoved', x: 2, y: 2});
+    await tab.evaluate(`document.querySelectorAll('.w-drag-run')[+${vertical}].querySelectorAll('.w-magnify')
+      .forEach(tile => { tile.setAttribute('data-fixed', ''); tile.style.setProperty('--grow', 0); })`);
+    assert.deepEqual(await move(0), Array(5).fill(point.size));
+    assert.ok(await tab.evaluate(`[...document.querySelectorAll('.w-drag-run')[+${vertical}].children]
+      .every(layer => !layer.style.getPropertyValue('--dock-shift'))`), 'a fixed bar skips wave geometry');
     await tab.send('Input.dispatchMouseEvent', {type: 'mouseMoved', x: 2, y: 2});
   }
   await tab.send('Input.dispatchKeyEvent', {type:'keyDown',key:'Tab',code:'Tab',windowsVirtualKeyCode:9});

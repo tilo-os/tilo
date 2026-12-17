@@ -1082,11 +1082,11 @@ function dockMotion(surface) {
   });
   win.addEventListener('blur', hideHint);
   win.addEventListener('resize', hideHint);
-  let run = null, pointer, frame;
+  let run = null, pointer, frame, fixed = false;
   let previous = [];
   const clear = () => {
     const body = run?.closest('.w-chrome-body');
-    if (body) {
+    if (body && previous.length) {
       body.style.removeProperty('--dock-stretch');
       body.style.removeProperty('--dock-offset');
       body.style.removeProperty('--grip-shift');
@@ -1097,6 +1097,7 @@ function dockMotion(surface) {
       }, 300);
     }
     for (const layer of previous) {
+      layer.style.removeProperty('--dock-light');
       layer.style.removeProperty('--dock-lift');
       layer.style.removeProperty('--dock-shift');
     }
@@ -1150,10 +1151,16 @@ function dockMotion(surface) {
       body.style.setProperty('--dock-stretch', room ? 1 + extraSpace / body[span] : 1);
       run.toggleAttribute('data-wave-room', !!room);
     }
-    for (const {layer, lift, extent, extra} of items) {
+    for (const {layer, lift, extent, extra, center} of items) {
       const shift = extent ? (offset + extra / 2) / extent * 100 : 0;
       layer.style.setProperty('--dock-shift', shift.toFixed(3) + '%');
       layer.style.setProperty('--dock-lift', lift.toFixed(4));
+      if (lift > 0) {
+        const position = Math.max(-.5, Math.min(.5, (axis - center - offset - extra / 2) / (extent + extra)));
+        layer.style.setProperty('--dock-light', vertical
+          ? '16% ' + (38 + 56 * position).toFixed(1) + '%'
+          : (50 + 68 * position).toFixed(1) + '% 0%');
+      }
       offset += extra;
     }
     previous = items.map(item => item.layer);
@@ -1167,6 +1174,18 @@ function dockMotion(surface) {
         hint.textContent = target.getAttribute('aria-label');
         placeHint();
       }
+    }
+    // Recheck after a live editor change. Fixed taskbars need no geometry
+    // reads or animation frame on pointer moves.
+    fixed = run && !run.querySelector('.w-magnify:not([data-fixed])');
+    if (fixed) {
+      if (frame) win.cancelAnimationFrame(frame);
+      frame = null;
+      if (previous.length) {
+        clear();
+        run.removeAttribute('data-wave-room');
+      }
+      return;
     }
     if (run && pointer && !frame) frame = win.requestAnimationFrame(paint);
   }
@@ -1182,14 +1201,16 @@ function dockMotion(surface) {
       return;
     }
     if (!next) return run && stop();
-    if (next !== run) {
+    const entered = next !== run;
+    if (entered) {
       stop();
       if (!next.querySelector('.w-magnify')) return;
       run = next;
     }
     if (event.pointerType === 'touch' || reduced.matches) return stop();
     pointer = {x: event.clientX, y: event.clientY};
-    refresh();
+    if (entered) refresh();
+    else if (!fixed && !frame) frame = win.requestAnimationFrame(paint);
   }
   // Use individual scale so the release composes with the pointer wave.
   surface.addEventListener('click', event => {

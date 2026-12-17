@@ -121,6 +121,7 @@ pub struct Magnify {
     // the run. The live window preview must stay registered to its well.
     lift: MotionValue<f64>,
     painted_lift: f64,
+    light_at: (f64, f64),
     compression: MotionValue<f64>,
     painted_compression: f64,
     /// What the child was last laid at, so a frame that moved it is laid out again.
@@ -159,6 +160,7 @@ impl Magnify {
             release: tilo_ui_base::motion::Attention::default(),
             lift: MotionValue::new(0.0),
             painted_lift: 0.0,
+            light_at: (0.32, 0.0),
             compression: MotionValue::new(0.0),
             painted_compression: 0.0,
             applied: 0.0,
@@ -175,7 +177,7 @@ impl Magnify {
     }
 
     fn pointer(&self) -> Option<Point> {
-        if self.motion.reduced() || self.away || !self.interaction.supports_hover() {
+        if self.away || !self.interaction.supports_hover() {
             return None;
         }
         // Clipped tiles cannot react through an adjacent control.
@@ -183,7 +185,7 @@ impl Magnify {
     }
 
     fn lift_target(&self) -> f64 {
-        if self.zoom == 0.0
+        if (self.zoom == 0.0 || self.motion.reduced())
             && self.tile.is_some()
             && self.destination.is_none()
             && self.pointer().is_some_and(|p| self.rect.contains(p))
@@ -194,9 +196,36 @@ impl Magnify {
         }
     }
 
+    // Track the pointer along the run. Keep the last light source while
+    // the face settles, so leaving the window never flips the highlight.
+    fn shoulder(&self) -> (f64, f64) {
+        if self.tile.is_none()
+            || self.destination.is_some()
+            || self.motion.reduced()
+            || (self.applied == 0.0 && self.painted_lift == 0.0)
+            || self.rect.is_zero_area()
+        {
+            return self.light_at;
+        }
+        let Some(p) = self.pointer() else {
+            return self.light_at;
+        };
+        let along = |delta: f64, extent: f64| (delta / extent).clamp(-0.5, 0.5);
+        match self.axis {
+            MagnifyAxis::Horizontal => (
+                0.5 + 0.68 * along(p.x - self.rect.center().x, self.rect.width()),
+                0.0,
+            ),
+            MagnifyAxis::Vertical => (
+                0.16,
+                0.38 + 0.56 * along(p.y - self.rect.center().y, self.rect.height()),
+            ),
+        }
+    }
+
     /// How much larger the item is now, at the pointer: 0 at rest, `zoom` at its middle.
     fn target(&self) -> f64 {
-        if self.zoom <= 0.0 {
+        if self.zoom <= 0.0 || self.motion.reduced() {
             return 0.0;
         }
         let Some(pointer) = self.pointer() else {
@@ -568,8 +597,11 @@ impl Widget for Magnify {
             let rise = self.applied.clamp(0.0, 1.0);
             // Let a press land back on the shelf. Keep the travel inside
             // the tile inset even on a tightly clipped strip.
-            let hover = self.painted_lift.clamp(0.0, 1.0)
-                * (1.0 - self.painted_compression / 0.09).clamp(0.0, 1.0);
+            let hover = if theme.motion().reduced() {
+                0.0
+            } else {
+                self.painted_lift.clamp(0.0, 1.0)
+            } * (1.0 - self.painted_compression / 0.09).clamp(0.0, 1.0);
             let depth = rise.max(hover * 0.65);
             let offset = (side * 0.05).min(3.0) * (1.0 + hover) + rise * side * 0.06;
             // The running mark stays on the screen edge. Lift the artwork
@@ -586,7 +618,16 @@ impl Widget for Magnify {
             let lift = outward * -offset;
             ink *= vello::kurbo::Affine::translate(lift)
                 * vello::kurbo::Affine::scale_about(1.0 - 0.12 * rise, self.rect.center());
-            tilo_ui_base::icons::tile::background(scene, ink, self.rect, theme, identity, depth);
+            self.light_at = self.shoulder();
+            tilo_ui_base::icons::tile::lit_background(
+                scene,
+                ink,
+                self.rect,
+                theme,
+                identity,
+                depth,
+                self.light_at,
+            );
         }
         self.child.draw_child(scene, ink, text, theme, &env);
     }
@@ -646,7 +687,10 @@ impl Widget for Magnify {
     }
 
     fn needs_redraw(&self) -> bool {
-        self.dirty || self.needs_animation_frame() || self.child.needs_redraw()
+        self.dirty
+            || self.needs_animation_frame()
+            || self.shoulder() != self.light_at
+            || self.child.needs_redraw()
     }
 
     fn mark_drawn(&mut self) {

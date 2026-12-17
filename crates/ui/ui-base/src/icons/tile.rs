@@ -139,6 +139,20 @@ pub fn background(
     identity: &str,
     growth: f64,
 ) {
+    lit_background(scene, transform, rect, theme, identity, growth, (0.32, 0.0));
+}
+
+/// Paint the same face with its existing shoulder light centred at a
+/// fraction of the face. A dock can move the light without moving the mark.
+pub fn lit_background(
+    scene: &mut Scene,
+    transform: Affine,
+    rect: Rect,
+    theme: &crate::theme::Theme,
+    identity: &str,
+    growth: f64,
+    light_at: (f64, f64),
+) {
     let colors = &theme.tokens.colors;
     let ground = colors.surfaces.base;
     let hue = tile_hue(identity);
@@ -181,7 +195,10 @@ pub fn background(
         if lift > 0.0 && !theme.reduce_transparency {
             let light = colors.media.ink;
             let gleam = vello::peniko::Gradient::new_radial(
-                (face.x0 + face.width() * 0.32, face.y0),
+                (
+                    face.x0 + face.width() * light_at.0,
+                    face.y0 + face.height() * light_at.1,
+                ),
                 crate::num::f32_of_f64(face.width() * 0.76),
             )
             .with_stops([light.with_alpha(0.33 * lift), light.with_alpha(0.0)].as_slice());
