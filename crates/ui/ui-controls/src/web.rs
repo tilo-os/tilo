@@ -258,10 +258,15 @@ impl WebRender for Text {
         if props.numeric {
             cls.push_str(" numeric");
         }
-        if props.truncate {
+        let mut style = String::new();
+        // An explicit line count wins over the one-line truncation default,
+        // as in the native text widget. A nowrap span cannot be clamped.
+        if let Some(lines) = props.lines.filter(|n| *n > 1) {
+            cls.push_str(" multiline");
+            let _ = write!(style, "--lines:{lines};");
+        } else if props.lines == Some(1) || props.truncate {
             cls.push_str(" truncate");
         }
-        let mut style = String::new();
         if let Some(weight) = fill_weight(ctx) {
             cls.push_str(" fill");
             let _ = write!(style, "--text-fill:{weight};");
@@ -271,14 +276,6 @@ impl WebRender for Text {
             ParagraphAlign::End => style.push_str("text-align:end;"),
             ParagraphAlign::Justified => style.push_str("text-align:justify;"),
             ParagraphAlign::Start => {}
-        }
-        if let Some(lines) = props.lines
-            && lines > 0
-        {
-            let _ = write!(
-                style,
-                "display:-webkit-box;-webkit-line-clamp:{lines};-webkit-box-orient:vertical;overflow:hidden;"
-            );
         }
         let _ = write!(out, "<{tag} class=\"{cls}\"");
         ctx.write_key_attr(out);

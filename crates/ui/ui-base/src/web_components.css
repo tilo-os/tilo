@@ -236,6 +236,15 @@ html, body {
   }
 }
 
+/* Make room for the channel name between Attach and Send without
+   shrinking either touch target. */
+@container draft-pane (width < 380px) {
+  .w-docked-foot .w-row:has(> .w-btn[data-icon="paperclip"] + textarea.w-rich-input) {
+    gap: 4px !important;
+    padding: 6px;
+  }
+}
+
 /* Keep queued files in one row. Leave the next file peeking into view
    and keep the remove control outside the ellipsized name. */
 .w-docked-foot .w-scroll.strip.across:has(.w-chip-rm) {
@@ -1774,6 +1783,16 @@ textarea.w-input { resize: vertical; min-height: 64px; }
     font-size: 14px;
   }
 }
+/* Give a thread preview room for its avatar, two lines and date.
+   Below that width the preview wraps beneath the reply count. */
+.w-msg .w-row:has(> .w-chip) > .w-row:has(> .w-avatar + .w-text.multiline) {
+  flex-basis: min(100%, 17rem) !important;
+  & > :is(.w-avatar, time) { flex: none; }
+  & > .w-text.multiline { text-wrap: balance; }
+}
+@media (pointer: coarse) {
+  .w-msg .w-row > button.w-chip { min-height: 44px; }
+}
 /* Keep the browser from anchoring a conversation to the growing contents
    of a disclosure. The reader opened it from its heading. */
 .w-vlist[data-follow-end] > .w-msg:has(.w-disclosure[open]) { overflow-anchor: none; }
@@ -2033,7 +2052,8 @@ textarea.w-input { resize: vertical; min-height: 64px; }
 .w-row-facts > .w-row-meta { flex-shrink: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .w-row-icon.tone-warning, .w-row-meta.tone-warning { color: var(--tilo-warning); }
 .w-row-icon.tone-info, .w-row-meta.tone-info { color: var(--tilo-info); }
-.w-row-title.multiline, .w-row-sub.multiline {
+.w-text.multiline, .w-row-title.multiline, .w-row-sub.multiline {
+  overflow: hidden;
   display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: var(--lines, 2);
   white-space: normal; overflow-wrap: anywhere;
 }

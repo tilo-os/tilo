@@ -3180,6 +3180,31 @@ test('reply details stay inside a narrow transcript above or below their button'
   assert.deepEqual(placements, {result:[above,below,below,above,above], grouped:true, noPrice:true});
 });
 
+test('a compact thread preview wraps beneath its reply button and keeps the date in view', async t => {
+  const tab = await fixture(t);
+  const css = readFileSync(new URL('../../../../ui/ui-base/src/web_components.css', import.meta.url), 'utf8');
+  await tab.send('Emulation.setTouchEmulationEnabled', {enabled:true});
+  const result = await tab.evaluate(`(() => {
+    document.head.appendChild(document.createElement('style')).textContent = ${JSON.stringify(css)};
+    document.body.innerHTML = '<div class="w-msg"><div class="w-row" style="width:250px;flex-wrap:wrap">' +
+      '<button class="w-chip">2 replies</button><div class="w-row" style="min-width:9rem;flex:1 1 0%;width:100%">' +
+      '<span class="w-avatar">L</span><span class="w-text fill multiline" style="--lines:2">Hi</span>' +
+      '<time>Jun 29</time></div></div></div>';
+    const button = document.querySelector('button');
+    const text = document.querySelector('.w-text');
+    const date = document.querySelector('time');
+    const bounds = el => el.getBoundingClientRect();
+    const line = bounds(text).height;
+    text.textContent = 'a'.repeat(400);
+    const narrow = bounds(button).height >= 44 && bounds(button).bottom <= bounds(text).top &&
+      bounds(text).height === 2 * line && text.scrollHeight > text.clientHeight &&
+      bounds(text).right <= bounds(date).left && bounds(date).right <= bounds(button.parentNode).right;
+    button.parentNode.style.width = '600px';
+    return {narrow, wide:bounds(button).right <= bounds(text).left && bounds(button).bottom > bounds(text).top};
+  })()`);
+  assert.deepEqual(result, {narrow:true, wide:true});
+});
+
 test('result titles use a second line only when needed and keep the resource type in view', async t => {
   const tab = await fixture(t);
   const css = readFileSync(new URL('../../../../ui/ui-base/src/web_components.css', import.meta.url), 'utf8');

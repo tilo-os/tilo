@@ -1555,6 +1555,34 @@ fn chat_reactions_toggle_on_the_message_and_keep_the_other_people() {
 }
 
 #[test]
+fn chat_thread_preview_uses_two_lines_in_compact_windows() {
+    fn preview(page: &Json) -> &str {
+        let html = page["body"].as_str().expect("channel");
+        let (before, _) = html
+            .split_once(">Then let them in first")
+            .expect("last reply");
+        before.rsplit_once("<span ").expect("preview text").1
+    }
+    let page = open(
+        &files_json(&app_files()),
+        "apps/tl/chat",
+        r#"{"scenario":"a team's channels","width":390,"height":844}"#,
+    );
+    let h = handle(&page);
+    let compact = preview(&page);
+    assert!(
+        compact.contains("--lines:2")
+            && compact.contains("multiline")
+            && !compact.contains("truncate"),
+        "{compact}"
+    );
+    let wide: Json =
+        serde_json::from_str(&tilolang_web::app_resize(h, 1280, 800)).expect("resized channel");
+    assert!(preview(&wide).contains("truncate"), "{}", preview(&wide));
+    assert!(tilolang_web::app_close(h));
+}
+
+#[test]
 fn chat_compact_tools_send_formatting_to_the_draft() {
     let initial = open(
         &files_json(&app_files()),
