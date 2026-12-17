@@ -110,6 +110,7 @@
     },
     {
       "id": "open-a-book",
+      "requires": ["open"],
       "said": "Open an EPUB file and meet its first page",
       "ops": [
         {
@@ -140,6 +141,9 @@
           }
         },
         {
+          "wait_for": "Chapter 1 of 2 (0%)"
+        },
+        {
           "wait_for": "Next"
         },
         {
@@ -149,6 +153,7 @@
     },
     {
       "id": "read-on",
+      "requires": ["open-a-book"],
       "said": "Read on a page",
       "ops": [
         {
@@ -160,36 +165,38 @@
     },
     {
       "id": "reader-collections",
+      "requires": ["read-on"],
       "said": "Open collections from the book and cancel without leaving the chapter",
       "ops": [
-        {"wait_for": "Chapter 2 of 2 · 52%"},
+        {"wait_for": "Chapter 2 of 2 (52%)"},
         {"press": "Book options"},
         {"wait_for": "Collections…"},
         {"press": "Collections…"},
         {"wait_for": "New collection"},
         {"press": "Cancel"},
         {"must_not": ["New collection"]},
-        {"wait_for": "Chapter 2 of 2 · 52%"}
+        {"wait_for": "Chapter 2 of 2 (52%)"}
       ]
     },
     {
       "id": "location",
+      "requires": ["read-on"],
       "said": "Preview the first chapter and return without leaving the page",
       "ops": [
         {
           "press_any": ["Mark finished"]
         },
         {
-          "wait_for": "Chapter 2 of 2 · 100%"
+          "wait_for": "Chapter 2 of 2 (100%)"
         },
         {
           "press_any": ["Mark as reading"]
         },
         {
-          "wait_for": "Chapter 2 of 2 · 52%"
+          "wait_for": "Chapter 2 of 2 (52%)"
         },
         {
-          "press_any": ["Chapter 2 of 2 · 52%"]
+          "press_any": ["Chapter 2 of 2 (52%)"]
         },
         {
           "wait_for": "Start of chapter"
@@ -202,7 +209,7 @@
           "press_any": ["Cancel"]
         },
         {
-          "wait_for": "Chapter 2 of 2 · 52%"
+          "wait_for": "Chapter 2 of 2 (52%)"
         }
       ]
     },
@@ -214,7 +221,7 @@
         {"press": "Show sidebar"},
         {"wait_for": "The Tide"},
         {"press": "The Tide"},
-        {"wait_for": "Chapter 1 of 2 · 0%"}
+        {"wait_for": "Chapter 1 of 2 (0%)"}
       ]
     },
     {
@@ -225,7 +232,7 @@
           "press_any": ["Return to passage"]
         },
         {
-          "wait_for": "Chapter 2 of 2 · 52%"
+          "wait_for": "Chapter 2 of 2 (52%)"
         },
         {
           "must_not": ["Return to passage"]
@@ -234,7 +241,7 @@
           "press_any": ["The Tide"]
         },
         {
-          "wait_for": "Chapter 1 of 2 · 0%"
+          "wait_for": "Chapter 1 of 2 (0%)"
         }
       ]
     },

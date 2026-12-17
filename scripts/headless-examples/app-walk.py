@@ -2479,10 +2479,24 @@ def start_devices(spec: dict, variant: str, session: Session, state: Path, out: 
 
 
 def steps_in_walk(spec: dict, only: list[str] | None = None) -> list[tuple[int, dict]]:
-    """The steps a run walks, each with the number it has in the whole walk: every step in the
-    walk's order, or the steps `only` names, still in the walk's order."""
+    """Keep original numbers and run each named step and its prerequisites once in order."""
+    earlier = set()
+    for step in spec["steps"]:
+        required = step.get("requires", [])
+        if not isinstance(required, list):
+            raise Failed(f"{step['id']}: requires must list earlier step ids")
+        for name in required:
+            if not isinstance(name, str) or name not in earlier:
+                raise Failed(f"{step['id']}: requires {name!r}, which is not an earlier step")
+        earlier.add(step["id"])
+
+    selected = set(only) if only is not None else earlier
+    # Dependencies always point backwards, so one reverse pass includes their own setup too.
+    for step in reversed(spec["steps"]):
+        if step["id"] in selected:
+            selected.update(step.get("requires", []))
     return [(index, step) for index, step in enumerate(spec["steps"], start=1)
-            if only is None or step["id"] in only]
+            if step["id"] in selected]
 
 
 def check_step_names(walked: list[tuple[Path, dict]], names: list[str]) -> None:
@@ -5623,7 +5637,7 @@ class Walk:
         return record
 
     def walk(self, only: list[str] | None = None) -> dict:
-        """Walk the steps in order, or only the steps `only` names (by id), each under the number
+        """Walk the steps in order, or the named steps and their setup, each under the number
         it has in the whole walk."""
         spec = self.spec
         self.shots.mkdir(parents=True, exist_ok=True)
@@ -6550,7 +6564,7 @@ def main() -> int:
                              "directory holding one: `cargo headless`'s target/headless) instead "
                              "of starting one, and leave it running; one version, tl by default")
     parser.add_argument("--step", action="append", metavar="ID",
-                        help="walk only this step, by its id in the walk file (repeatable), after "
+                        help="walk this step and its declared prerequisites (repeatable), after "
                              "the walk's setup: the steps the app-walk check's run names arrive "
                              "this way, and with --session one step's shot lands in seconds")
     parser.add_argument("--timed", action="store_true",
@@ -6649,9 +6663,14 @@ def main() -> int:
                          "--step names its own: give one of them")
         if options.step:
             check_step_names(walked, options.step)
-        # The steps each walk named, for the baseline it is held to: a narrowed run is held only
-        # to the steps it walked.
-        walked_only_of: dict[str, list[str] | None] = {}
+        # Resolve before any session starts. Hold setup to the same baseline as named steps,
+        # even when a required step fails to run.
+        walked_only_of = {}
+        for path, spec in walked:
+            only_steps = steps_through_last_timed(spec) if options.timed else options.step
+            plan = steps_in_walk(spec, only_steps)
+            walked_only_of[path.stem] = (
+                [step["id"] for _, step in plan] if only_steps is not None else None)
         reports = {path.stem: {
             "walk": path.stem, "file": str(path), "variants": {},
             "live": live_of(spec, [v for v in VARIANTS if v in spec and present(spec, v)]),
@@ -6713,10 +6732,7 @@ def main() -> int:
                     walk = Walk(spec, variant, out_of[path.stem], state,
                                 discover=options.discover, session=session, devices=devices,
                                 machine=machine)
-                    walked_only = (steps_through_last_timed(spec) if options.timed
-                                   else options.step)
-                    walked_only_of[path.stem] = walked_only
-                    found = walk.walk(only=walked_only)
+                    found = walk.walk(only=walked_only_of[path.stem])
                     if family:
                         found["session_start_ms"] = started
                     reports[path.stem]["variants"][variant] = found

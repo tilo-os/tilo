@@ -277,6 +277,39 @@ class TheStepsARunNames(unittest.TestCase):
         self.assertIn("'vidio'", said)
         self.assertIn("book, open, video", said)
 
+    def test_shared_setup_is_walked_once_in_order_even_when_named_too(self):
+        spec = {"steps": [{"id": "open"}, {"id": "unrelated"},
+                          {"id": "write", "requires": ["open"]},
+                          {"id": "read", "requires": ["write"]},
+                          {"id": "edit", "requires": ["write"]}]}
+        plan = walk.steps_in_walk(spec, ["edit", "read", "open", "read"])
+        self.assertEqual([(i, s["id"]) for i, s in plan],
+                         [(1, "open"), (3, "write"), (4, "read"), (5, "edit")])
+        self.assertEqual([s for _, s in walk.steps_in_walk(spec)], spec["steps"])
+
+    def test_setup_must_name_earlier_steps_in_the_same_walk(self):
+        for requires in (None, "open", [None], ["missing"], ["read"], ["later"]):
+            spec = {"steps": [{"id": "open"}, {"id": "read", "requires": requires},
+                              {"id": "later", "requires": ["read"]}]}
+            with self.subTest(requires=requires), self.assertRaisesRegex(walk.Failed, "read"):
+                walk.steps_in_walk(spec, ["read"])
+
+    def test_filtered_reader_opens_the_walks_book_and_turns_the_page(self):
+        _, spec = walk.load_walk("ebook")
+        plan = walk.steps_in_walk(spec, ["reader-collections"])
+        self.assertEqual([step["id"] for _, step in plan],
+                         ["open", "open-a-book", "read-on", "reader-collections"])
+        launch, book, turn, collections = [step["ops"] for _, step in plan]
+        self.assertIn({"launch": True}, launch)
+        epub = next(op["epub"] for op in book if "epub" in op)
+        self.assertEqual(epub["name"], "The Tide Glass.epub")
+        self.assertEqual([c["title"] for c in epub["chapters"]], ["The Tide", "The Glass"])
+        self.assertIn({"choose": {"name": epub["name"]}}, book)
+        self.assertIn({"wait_for": "Chapter 1 of 2 (0%)"}, book)
+        self.assertIn({"press_any": ["Next"]}, turn)
+        self.assertEqual(collections[0], {"wait_for": "Chapter 2 of 2 (52%)"})
+        self.assertEqual(collections[-1], collections[0])
+
     def test_the_named_step_keeps_its_whole_patience(self):
         class Shots:
             def mkdir(self, **_):

@@ -52,6 +52,9 @@
     {
       "id": "write",
       "said": "Give the note a title, then a body with a heading, a bullet list and a checklist",
+      "requires": [
+        "open"
+      ],
       "ops": {
         "tl": [
           {
@@ -104,10 +107,23 @@
     {
       "id": "agent-edits-a-paragraph",
       "said": "An agent rewrites the note's heading through the action that edits one paragraph, and the outline shows it",
+      "requires": [
+        "write"
+      ],
       "ops": {
         "tl": [
           {
+            "wait_for": {
+              "title": "Trip to Lisbon"
+            }
+          },
+          {
+            "wait_for": "Packing"
+          },
+          {
             "use": {
+              "app": "so.tilo.notes",
+              "about": "Trip to Lisbon",
               "kind": "Note",
               "action": "edit-block",
               "label": "Trip to Lisbon",
@@ -119,6 +135,23 @@
           },
           {
             "wait_for": "Packing list"
+          },
+          {
+            "use": {
+              "app": "so.tilo.notes",
+              "about": "Trip to Lisbon",
+              "kind": "Note",
+              "action": "find_text",
+              "label": "Trip to Lisbon",
+              "args": {
+                "text": "Packing list"
+              },
+              "expect": {
+                "#len": 1,
+                "0.at": 1,
+                "0.words": "Packing list"
+              }
+            }
           }
         ]
       }
@@ -231,6 +264,8 @@
         "tl": [
           {
             "use": {
+              "app": "so.tilo.notes",
+              "about": "Trip to Lisbon",
               "kind": "Note",
               "action": "find_text",
               "label": "Trip to Lisbon",
