@@ -728,17 +728,6 @@ pub fn native_tree_update(update: TreeUpdate) -> TreeUpdate {
         update
     }
 }
-/// Host traversal retaining the originating component through every callback.
-pub fn build_tree_update_with_resources_bound<S: BuildHasher>(
-    root: &dyn Widget,
-    node_map: &HashMap<TaffyNodeId, *mut dyn Widget, S>,
-    focused: Option<TaffyNodeId>,
-    scale: f64,
-    resources: &[tilo_actions::ResourceSpec],
-) -> TreeUpdate {
-    build_tree_update_with_resources_impl::<S, true>(&[root], node_map, focused, scale, resources).0
-}
-
 pub fn build_tree_update_bound<S: BuildHasher>(
     root: &dyn Widget,
     node_map: &HashMap<TaffyNodeId, *mut dyn Widget, S>,
@@ -873,6 +862,18 @@ pub fn offered_action_label(node: &AkNode) -> Option<&str> {
         && node.author_id() != Some(SUBMIT_TARGET)
         && !label.is_empty())
     .then_some(label)
+}
+
+/// The nodes [`build_tree_update_with_resources`] appends for `resources`, and those of them the
+/// window's root holds: the surface a window publishes, apart from the widgets it draws, so a
+/// caller that told it once tells it again only when it changed.
+#[must_use]
+pub fn resource_nodes(
+    resources: &[tilo_actions::ResourceSpec],
+) -> (Vec<(AkNodeId, AkNode)>, Vec<AkNodeId>) {
+    let (mut nodes, mut top) = (Vec::new(), Vec::new());
+    append_resource_nodes(resources, &mut nodes, &mut top, &mut HashMap::new());
+    (nodes, top)
 }
 
 fn append_resource_nodes(

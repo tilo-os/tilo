@@ -469,7 +469,9 @@ fn a_window_sends_its_tree_and_acts_on_what_a_client_of_the_export_asks() {
     app.window.shown_title = Some("Tasks".to_owned());
 
     app.pump_floating_surface_service();
-    let (name, tree) = sent(&mut shell)
+    // Each tree tells what changed since the one before: the window's tree is all of them, each
+    // node as it was told last.
+    let told: Vec<_> = sent(&mut shell)
         .into_iter()
         .filter_map(|message| match message {
             FloatingSurfaceClientMessage::AccessibilityTree { tree, name, .. } => {
@@ -477,8 +479,15 @@ fn a_window_sends_its_tree_and_acts_on_what_a_client_of_the_export_asks() {
             }
             _ => None,
         })
-        .next_back()
-        .expect("the window sends its tree");
+        .collect();
+    let name = told.last().expect("the window sends its tree").0.clone();
+    let mut tree = told.last().expect("the window sends its tree").1.clone();
+    tree.nodes = told
+        .iter()
+        .flat_map(|(_, tree)| tree.nodes.iter().cloned())
+        .collect::<std::collections::HashMap<_, _>>()
+        .into_iter()
+        .collect();
     assert_eq!(name, "Tasks", "the tree is named as the window is");
     assert!(
         tree.nodes
@@ -2511,8 +2520,8 @@ impl tilo_ui_base::widget::Widget for Glide {
     }
 }
 
-/// A window that is moving walks no tree to keep its controls: they are kept by the frame the
-/// motion rests on, and a listing read in between reads the window as it stands.
+/// A window that is moving walks no semantic tree to keep its controls: each frame reads the
+/// controls it draws, and nothing the window publishes beside them.
 #[test]
 fn a_moving_window_walks_no_tree_to_keep_its_controls() {
     let moving = Rc::new(Cell::new(true));
@@ -2530,23 +2539,482 @@ fn a_moving_window_walks_no_tree_to_keep_its_controls() {
         walked,
         "a moving window walks nothing to keep its controls, frame by frame"
     );
-    // A listing read before the motion rests reads the window as it stands, so the control the
-    // person sees is named then too.
+    // A listing read while the window moves names the frame on the screen.
     let controls = app.window_controls();
     assert!(
         controls.iter().any(|control| control.name == "Go"),
         "a listing during the motion names the frame's control: {controls:?}"
     );
-    let walked = app.semantic_tree_builds();
     moving.set(false);
     layout_at(&mut app, 400, 300);
-    assert!(
-        app.semantic_tree_builds() > walked,
-        "the frame the motion rests on keeps the controls once"
-    );
     let controls = app.window_controls();
     assert!(
         controls.iter().any(|control| control.name == "Go"),
         "the resting frame lists its control: {controls:?}"
+    );
+}
+
+/// A column of buttons, each `(id, words)`, under a widget that keeps the window moving while
+/// `moving` is set, as a scroll's glide does over a list.
+fn gliding(
+    pressed: &Pressed,
+    moving: &Rc<Cell<bool>>,
+    controls: &[(&'static str, &'static str)],
+) -> Box<dyn tilo_ui_base::widget::Widget> {
+    Box::new(
+        crate::widget::Column::new()
+            .with_no_padding()
+            .push(Box::new(Glide(Rc::clone(moving))))
+            .push(buttons(pressed, controls)),
+    )
+}
+
+/// The window's runner hands it the person's input between frames, as it comes: no frame is
+/// drawn before it, however much the window moves (the test Driver draws a due one first).
+fn input_between_frames(
+    driver: &mut crate::headless::Driver,
+    events: &[winit::event::WindowEvent],
+) {
+    for event in events {
+        driver
+            .app_mut()
+            .surface_input(&TestWindow, event.clone(), false);
+    }
+}
+
+/// A click at `at`, as the runner hands it to the window between frames, made after `change`
+/// came in on the pointer's way there.
+fn click_between_frames(
+    driver: &mut crate::headless::Driver,
+    at: vello::kurbo::Point,
+    change: impl FnOnce(&mut App),
+) {
+    use tilo_ui_base::synthetic_input::{cursor_moved, mouse_press, mouse_release};
+    input_between_frames(driver, &[cursor_moved(at.x, at.y)]);
+    change(driver.app_mut());
+    input_between_frames(driver, &[mouse_press(), mouse_release()]);
+}
+
+/// A glide draws Ahead where Go stood and goes on gliding, and a sync then leaves a change no
+/// frame has drawn: a click on Ahead, as the person sees it on the screen, waits for the frame
+/// and presses Ahead — never Go, which stood there before the glide began, and never nothing.
+#[test]
+fn a_press_mid_glide_presses_the_control_the_frame_on_the_screen_shows() {
+    let pressed = Pressed::default();
+    let moving = Rc::new(Cell::new(false));
+    let mut driver = shown(gliding(&pressed, &moving, &[("go", "Go")]));
+    let at = middle(&driver, "go");
+    moving.set(true);
+    goes_on_showing(
+        &mut driver,
+        gliding(&pressed, &moving, &[("ahead", "Ahead"), ("go", "Go")]),
+    );
+    assert!(
+        drawn_rect(driver.app().root_widget.as_ref(), "ahead")
+            .expect("the window draws Ahead")
+            .contains(at),
+        "the glide's frame draws Ahead where Go stood"
+    );
+    // The glide goes on: a frame that only moves.
+    assert!(
+        driver.poll_frame().expect("the frame lays out"),
+        "the glide draws on"
+    );
+    // A sync from another member rebuilds the tree, and no frame has laid it out yet.
+    let synced = gliding(&pressed, &moving, &[("ahead", "Ahead"), ("go", "Go")]);
+    click_between_frames(&mut driver, at, |app| {
+        app.root_widget = synced;
+        app.layout.structure_dirty = true;
+    });
+    assert!(pressed.borrow().is_empty(), "the click waits for the frame");
+    for _ in 0..3 {
+        driver.poll_frame().expect("the frame lays out");
+    }
+    assert_eq!(
+        *pressed.borrow(),
+        ["ahead"],
+        "the click pressed what the screen showed under the pointer"
+    );
+}
+
+/// A listing read mid-glide, while a change no frame has drawn waits, names the controls where
+/// the frame on the screen draws them, not where they stood before the glide.
+#[test]
+fn a_listing_mid_glide_with_a_change_undrawn_names_the_frame_on_the_screen() {
+    let pressed = Pressed::default();
+    let moving = Rc::new(Cell::new(false));
+    let mut driver = shown(gliding(&pressed, &moving, &[("a", "A"), ("b", "B")]));
+    let before = drawn_rect(driver.app().root_widget.as_ref(), "b").expect("B is drawn");
+    moving.set(true);
+    goes_on_showing(&mut driver, gliding(&pressed, &moving, &[("b", "B")]));
+    let drawn = drawn_rect(driver.app().root_widget.as_ref(), "b").expect("B is drawn");
+    assert!(
+        (drawn.y0 - before.y0).abs() > 1.0,
+        "the glide's frame moved B"
+    );
+    driver.app_mut().root_widget = gliding(&pressed, &moving, &[("x", "X"), ("b", "B")]);
+    driver.app_mut().layout.structure_dirty = true;
+    let controls = driver.app_mut().window_controls();
+    let b = controls
+        .iter()
+        .find(|control| control.name == "B")
+        .unwrap_or_else(|| panic!("the listing names B: {controls:?}"));
+    assert!(
+        (b.rect.1 - drawn.y0).abs() < 1.0,
+        "B is listed where the frame on the screen draws it, at {}, not at {}: {:?}",
+        drawn.y0,
+        before.y0,
+        b.rect
+    );
+}
+
+/// What the window told the shell the frame on the screen shows, the last time it told it.
+fn last_told(shell: &mut UnixStream) -> Option<Vec<WindowTarget>> {
+    sent(shell)
+        .into_iter()
+        .filter_map(|message| match message {
+            FloatingSurfaceClientMessage::WindowTargets { targets, .. } => Some(targets),
+            _ => None,
+        })
+        .next_back()
+}
+
+/// A window showing `root` on a shell-ui connection whose shell end the test holds.
+fn connected(root: Box<dyn tilo_ui_base::widget::Widget>) -> (App, UnixStream) {
+    let mut app = app_with_root(crate::State::new(), root);
+    let (app_side, shell_side) = UnixStream::pair().unwrap();
+    app.floating.client = Some(FloatingSurfaceServiceClient::from_stream(app_side).unwrap());
+    (app, shell_side)
+}
+
+/// `frames` frames of the window, as its host draws them, with the pass between each that the
+/// runner makes.
+fn frames(app: &mut App, frames: usize) {
+    for _ in 0..frames {
+        let mut scene = vello::Scene::new();
+        app.surface_frame(&TestWindow, &mut scene);
+        app.pump_floating_surface_service();
+    }
+}
+
+/// A window that shows a spinner from the start — loading, connecting — never rests while it
+/// turns: its controls are told to the shell all the same.
+#[test]
+fn a_window_with_a_turning_spinner_tells_the_shell_its_controls() {
+    let (mut app, mut shell) = connected(Box::new(
+        crate::widget::Column::new()
+            .push(Box::new(tilo_ui_controls::widget::Spinner::new()))
+            .push(Box::new(crate::widget::Button::new("go", "Go"))),
+    ));
+    frames(&mut app, 3);
+    assert!(
+        app.surface_moving(tilo_process_services::time::now()),
+        "the spinner keeps the window moving"
+    );
+    let told = last_told(&mut shell).expect("the shell is told the window's controls");
+    assert!(
+        told.iter().any(|target| target.name == "Go"),
+        "the shell lists Go: {told:?}"
+    );
+}
+
+/// A Cancel a window draws while its spinner turns is told to the shell while it is on the
+/// screen, though the window never rests.
+#[test]
+fn a_control_drawn_while_a_spinner_turns_is_told_to_the_shell() {
+    let spinning = |controls: Option<&'static str>| -> Box<dyn tilo_ui_base::widget::Widget> {
+        let mut column =
+            crate::widget::Column::new().push(Box::new(tilo_ui_controls::widget::Spinner::new()));
+        if let Some(words) = controls {
+            column = column.push(Box::new(crate::widget::Button::new("cancel", words)));
+        }
+        Box::new(column)
+    };
+    let (mut app, mut shell) = connected(spinning(None));
+    frames(&mut app, 2);
+    let _ = sent(&mut shell);
+    app.root_widget = spinning(Some("Cancel"));
+    app.layout.structure_dirty = true;
+    frames(&mut app, 4);
+    let told = last_told(&mut shell).expect("the frames that draw Cancel are told");
+    assert!(
+        told.iter().any(|target| target.name == "Cancel"),
+        "the shell lists Cancel while it is drawn: {told:?}"
+    );
+}
+
+/// A window that starts a spinner after it rested tells the shell what it shows from then on,
+/// not what it listed before the spinner turned.
+#[test]
+fn a_window_that_starts_a_spinner_does_not_keep_its_old_listing() {
+    let (mut app, mut shell) = connected(Box::new(
+        crate::widget::Column::new().push(Box::new(crate::widget::Button::new("go", "Go"))),
+    ));
+    frames(&mut app, 2);
+    let rested = last_told(&mut shell).expect("the resting window is told");
+    assert!(rested.iter().any(|target| target.name == "Go"));
+    app.root_widget = Box::new(
+        crate::widget::Column::new()
+            .push(Box::new(tilo_ui_controls::widget::Spinner::new()))
+            .push(Box::new(crate::widget::Button::new("stop", "Stop"))),
+    );
+    app.layout.structure_dirty = true;
+    frames(&mut app, 3);
+    let told = last_told(&mut shell).expect("the spinner's frames are told");
+    let names: Vec<&str> = told.iter().map(|target| target.name.as_str()).collect();
+    assert!(
+        names.contains(&"Stop") && !names.contains(&"Go"),
+        "the shell lists what the window shows now: {names:?}"
+    );
+    let listed = app.window_controls();
+    assert!(
+        listed.iter().any(|control| control.name == "Stop"),
+        "and so does a listing: {listed:?}"
+    );
+}
+
+/// What the window told the shell assistive technology reads of it, tree by tree.
+fn trees_told(
+    messages: &[FloatingSurfaceClientMessage],
+) -> Vec<&tilo_ui_base::accesskit::TreeUpdate> {
+    messages
+        .iter()
+        .filter_map(|message| match message {
+            FloatingSurfaceClientMessage::AccessibilityTree { tree, .. } => Some(tree),
+            _ => None,
+        })
+        .collect()
+}
+
+/// A wheel turn of `dy` pixels on a touchpad, in the gesture's `phase`.
+fn wheel(dy: f64, phase: winit::event::TouchPhase) -> winit::event::WindowEvent {
+    winit::event::WindowEvent::MouseWheel {
+        device_id: winit::event::DeviceId::dummy(),
+        delta: winit::event::MouseScrollDelta::PixelDelta(winit::dpi::PhysicalPosition::new(
+            0.0, dy,
+        )),
+        phase,
+    }
+}
+
+/// A list gliding on after a flick of the touchpad, under twenty controls that stay where they
+/// are, never rests until the glide ends: the shell is told each frame's rows where that frame
+/// draws them, and only the nodes the frame moved, never the whole tree again, and telling it
+/// walks no semantic tree.
+#[test]
+fn a_gliding_list_tells_its_shell_each_frame_and_only_what_moved() {
+    use tilo_process_services::time::testing::with_monotonic_time;
+    use winit::event::TouchPhase;
+    let pressed = Pressed::default();
+    let ids = |prefix: &str, count: usize| -> Vec<(&'static str, &'static str)> {
+        (0..count)
+            .map(|at| {
+                let id: &'static str = Box::leak(format!("{prefix}{at}").into_boxed_str());
+                (id, id)
+            })
+            .collect()
+    };
+    let scroll = crate::widget::Scrollable::new_vertical()
+        .fill_parent_height()
+        .with_child(buttons(&pressed, &ids("row", 60)));
+    let (mut app, mut shell) = connected(Box::new(
+        crate::widget::Column::new()
+            .with_no_padding()
+            .push(Box::new(
+                crate::widget::Row::new().push(buttons(&pressed, &ids("still", 20))),
+            ))
+            .push(Box::new(
+                crate::widget::Container::new()
+                    .with_no_padding()
+                    .with_height(240.0)
+                    .with_child(Box::new(scroll)),
+            )),
+    ));
+    let start = tilo_process_services::time::now();
+    let at = |frame: u64| start + std::time::Duration::from_millis(frame * 8);
+    let mut tick = 0;
+    let frame = |app: &mut App, tick: &mut u64| {
+        *tick += 1;
+        with_monotonic_time(at(*tick), || frames(app, 1));
+    };
+    for _ in 0..3 {
+        frame(&mut app, &mut tick);
+    }
+    let first = sent(&mut shell);
+    let whole = trees_told(&first)
+        .iter()
+        .map(|tree| tree.nodes.len())
+        .sum::<usize>();
+    assert!(whole > 60, "the first tree holds every control: {whole}");
+    let rows = drawn_rect(app.root_widget.as_ref(), "row0").expect("the list draws its rows");
+    let over = rows.center();
+    app.surface_input(
+        &TestWindow,
+        tilo_ui_base::synthetic_input::cursor_moved(over.x, over.y),
+        false,
+    );
+    for _ in 0..4 {
+        with_monotonic_time(at(tick), || {
+            app.surface_input(&TestWindow, wheel(-30.0, TouchPhase::Moved), false);
+        });
+        frame(&mut app, &mut tick);
+    }
+    with_monotonic_time(at(tick), || {
+        app.surface_input(&TestWindow, wheel(0.0, TouchPhase::Ended), false);
+    });
+    let _ = sent(&mut shell);
+    let walked = app.semantic_tree_builds();
+    let mut glided = 0;
+    for _ in 0..12 {
+        let before = drawn_rect(app.root_widget.as_ref(), "row10").expect("row10 is drawn");
+        frame(&mut app, &mut tick);
+        let drawn = drawn_rect(app.root_widget.as_ref(), "row10").expect("row10 is drawn");
+        if (drawn.y0 - before.y0).abs() < 0.5 {
+            continue;
+        }
+        glided += 1;
+        let messages = sent(&mut shell);
+        let told = messages
+            .iter()
+            .filter_map(|message| match message {
+                FloatingSurfaceClientMessage::WindowTargets { targets, .. } => Some(targets),
+                _ => None,
+            })
+            .next_back()
+            .unwrap_or_else(|| panic!("glide frame {glided} is told to the shell"));
+        let row = told
+            .iter()
+            .find(|target| target.name == "row10")
+            .unwrap_or_else(|| panic!("the shell lists row10: {told:?}"));
+        assert!(
+            (row.rect[1] - drawn.y0).abs() < 1.0,
+            "the shell lists row10 where glide frame {glided} draws it, at {}: {:?}",
+            drawn.y0,
+            row.rect
+        );
+        for tree in trees_told(&messages) {
+            let still: Vec<_> = tree
+                .nodes
+                .iter()
+                .filter_map(|(_, node)| node.label())
+                .filter(|label| label.starts_with("still"))
+                .collect();
+            assert!(
+                still.is_empty() && tree.nodes.len() < whole,
+                "a glide frame tells the nodes it moved, not the whole tree: {} of {whole}, \
+                 {still:?} among them",
+                tree.nodes.len()
+            );
+        }
+    }
+    assert!(glided >= 3, "the list glided on for {glided} frames");
+    assert_eq!(
+        app.semantic_tree_builds(),
+        walked,
+        "keeping and telling the glide's frames walks no semantic tree"
+    );
+}
+
+/// Words that slide down ten pixels with each frame drawn while `left` frames remain, as a
+/// banner sliding in moves where it is drawn: no layout places it anew, and nothing marks it.
+struct Slides {
+    left: Rc<Cell<u32>>,
+    rect: vello::kurbo::Rect,
+}
+
+impl tilo_ui_base::widget::Widget for Slides {
+    fn build_layout(
+        &mut self,
+        taffy: &mut taffy::TaffyTree<()>,
+        _theme: &tilo_ui_base::theme::Theme,
+        node_map: &mut std::collections::HashMap<
+            taffy::NodeId,
+            *mut dyn tilo_ui_base::widget::Widget,
+        >,
+    ) -> taffy::NodeId {
+        use tilo_ui_base::widget::TaffyTreeExt as _;
+        taffy.widget_leaf(taffy::Style::default(), node_map, self)
+    }
+    fn apply_layout(
+        &mut self,
+        _taffy: &taffy::TaffyTree<()>,
+        _node: taffy::NodeId,
+        _origin: vello::kurbo::Point,
+    ) {
+    }
+    fn draw(&mut self, _ctx: &mut tilo_ui_base::draw::DrawCtx<'_>) {
+        if self.left.get() > 0 {
+            self.left.set(self.left.get() - 1);
+            self.rect = self.rect + vello::kurbo::Vec2::new(0.0, 10.0);
+        }
+    }
+    fn needs_animation_frame(&self) -> bool {
+        self.left.get() > 0
+    }
+    fn accessibility(&self) -> Option<tilo_ui_base::a11y::AccessNode> {
+        Some(
+            tilo_ui_base::a11y::AccessNode::new(tilo_ui_base::a11y::Role::Label)
+                .with_name("Sliding"),
+        )
+    }
+    fn get_rect(&self) -> vello::kurbo::Rect {
+        self.rect
+    }
+    fn name(&self) -> &'static str {
+        "Slides"
+    }
+}
+
+/// A frame of a window of its own, as its runner draws one when nothing was rebuilt since the
+/// last: the layout pass, which places what moved, the drawing and the frame's completion.
+fn native_frame(app: &mut App) {
+    let root = app.layout.root_node.expect("the window laid itself out");
+    assert!(
+        super::run_layout_pass(app, root, 900, 650, 1.0, false, None).is_some(),
+        "the frame lays out"
+    );
+    let mut scene = vello::Scene::new();
+    super::draw_frame_content(app, &mut scene, 900, 650, 1.0, None);
+    super::complete_native_frame_content(app, |_| {});
+}
+
+/// A banner that slides in where each frame draws it, with no layout and nothing marking it, is
+/// told to the shell and listed where each frame draws it — the frame its slide ends on too,
+/// which the window draws no longer moving.
+#[test]
+fn what_slides_as_it_is_drawn_is_listed_where_each_frame_draws_it() {
+    let left = Rc::new(Cell::new(0));
+    let (mut app, mut shell) = connected(Box::new(Slides {
+        left: Rc::clone(&left),
+        rect: vello::kurbo::Rect::new(20.0, 20.0, 220.0, 60.0),
+    }));
+    frames(&mut app, 2);
+    let _ = sent(&mut shell);
+    left.set(4);
+    for frame in 1..=4 {
+        native_frame(&mut app);
+        let drawn = 20.0 + 10.0 * f64::from(frame);
+        let told = last_told(&mut shell)
+            .unwrap_or_else(|| panic!("frame {frame} of the slide is told to the shell"));
+        let sliding = told
+            .iter()
+            .find(|target| target.name == "Sliding")
+            .unwrap_or_else(|| panic!("the shell lists the banner: {told:?}"));
+        assert!(
+            (sliding.rect[1] - drawn).abs() < 0.5,
+            "the shell lists the banner where frame {frame} draws it, at {drawn}: {:?}",
+            sliding.rect
+        );
+        let listed = app.window_controls();
+        assert!(
+            listed
+                .iter()
+                .any(|control| control.name == "Sliding" && (control.rect.1 - drawn).abs() < 0.5),
+            "a listing names the banner where frame {frame} draws it: {listed:?}"
+        );
+    }
+    assert!(
+        !app.surface_moving(tilo_process_services::time::now()),
+        "the slide ended on its last frame"
     );
 }

@@ -765,9 +765,17 @@ pub(super) struct AccessibilityRuntime {
     /// drawn yet (`App::window_targets`).
     #[cfg(feature = "native")]
     pub(super) presented_targets: Vec<crate::window_targets::WindowTarget>,
-    /// The semantic revision and layout count the kept controls were drawn at.
+    /// What the kept controls were read at ([`super::ReadAt`]).
     #[cfg(feature = "native")]
-    pub(super) presented_at: Option<(u64, u64)>,
+    pub(super) presented_at: Option<super::ReadAt>,
+    /// The frames drawn while the window moved: each places its controls anew, though nothing
+    /// marked them.
+    #[cfg(feature = "native")]
+    pub(super) moving_frames: u64,
+    /// Whether the window moved as the last frame was drawn: the frame its motion ends on is
+    /// still one of [`Self::moving_frames`].
+    #[cfg(feature = "native")]
+    pub(super) moved: bool,
     /// What the last frame drawn shows at each place, for a press the person made before the
     /// next one ([`crate::App::aim_at`]).
     #[cfg(feature = "native")]
@@ -811,6 +819,10 @@ impl AccessibilityRuntime {
             presented_targets: Vec::new(),
             #[cfg(feature = "native")]
             presented_at: None,
+            #[cfg(feature = "native")]
+            moving_frames: 0,
+            #[cfg(feature = "native")]
+            moved: false,
             #[cfg(feature = "native")]
             presented_points: Vec::new(),
         }

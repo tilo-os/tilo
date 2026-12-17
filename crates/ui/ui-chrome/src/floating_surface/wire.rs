@@ -367,7 +367,9 @@ pub enum FloatingSurfaceClientMessage {
     /// What assistive technology reads of this window, as the window's own
     /// tree says it (`crate::accesskit::TreeUpdate`): its name, its nodes, the
     /// node it focuses and the actions each answers. Sent whenever the tree
-    /// changed, never per frame. The session publishes it for the window over
+    /// changed, with the nodes that changed since the tree the window told
+    /// before on this connection: the rest stand as they were, and a node its
+    /// root no longer reaches is gone. The session publishes it for the window over
     /// AT-SPI ([`crate::accesskit`]), and sends back what a client asks of it
     /// ([`FloatingSurfaceHostMessage::AccessibilityAction`]). `instance` names
     /// the tab, as for [`Self::WindowTargets`].

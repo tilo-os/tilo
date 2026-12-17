@@ -1403,38 +1403,52 @@ impl App {
     /// `scale` is the window scale factor so bounds land in physical pixels
     /// (what AT-SPI expects).
     pub fn build_a11y_tree_update(&mut self, scale: f64) -> accesskit::TreeUpdate {
+        let (mut update, publishes) = self.build_a11y_controls(scale);
+        if publishes {
+            let published =
+                tilo_ui_base::accesskit_bridge::resource_nodes(&self.collect_declared_resources());
+            publish_beside(&mut update, published);
+        }
+        update
+    }
+
+    /// [`Self::build_a11y_tree_update`] but for the resources the window publishes beside what it
+    /// draws, and whether it publishes them: what a person sees and points at, none of which is
+    /// one of those, however many the window's rows have published.
+    pub(super) fn build_a11y_controls(&mut self, scale: f64) -> (accesskit::TreeUpdate, bool) {
         let _entry = self.enter_wake_scope();
         // Bounds of every widget, also those far from any view.
         self.place_all();
         let exported = self.bindings.exported_nodes(&self.layout.node_map);
         if self.palette_presented() {
-            return tilo_ui_base::accesskit_bridge::build_presentation_with_resources_bound(
+            let update = tilo_ui_base::accesskit_bridge::build_presentation_with_resources_bound(
                 &self.presentation_roots(),
                 &exported.nodes,
                 exported.focus(self.focused_node),
                 scale,
                 &[],
             );
+            return (update, false);
         }
         // The box with no menu around it is read over the app, as it is drawn.
         if self.window_box.is_drawn() {
             let roots: [&dyn Widget; 2] = [self.root_widget.as_ref(), &self.window_box];
-            return tilo_ui_base::accesskit_bridge::build_presentation_with_resources_bound(
+            let update = tilo_ui_base::accesskit_bridge::build_presentation_with_resources_bound(
                 &roots,
                 &exported.nodes,
                 exported.focus(self.focused_node),
                 scale,
                 &[],
             );
+            return (update, false);
         }
-        let resources = self.collect_declared_resources();
-        tilo_ui_base::accesskit_bridge::build_tree_update_with_resources_bound(
+        let update = tilo_ui_base::accesskit_bridge::build_tree_update_bound(
             self.root_widget.as_ref(),
             &self.layout.node_map,
             self.focused_node,
             scale,
-            &resources,
-        )
+        );
+        (update, true)
     }
     fn find_resource_action(
         resources: &[tilo_actions::ResourceSpec],
@@ -2450,4 +2464,23 @@ fn builds_alike(
             modality: before.modality,
             ..after
         } == before
+}
+
+/// Put the resources a window publishes (`published`: their nodes, and the ones its root holds)
+/// beside the controls `update` holds, as its root's last children.
+fn publish_beside(
+    update: &mut accesskit::TreeUpdate,
+    (nodes, top): (
+        Vec<(accesskit::NodeId, accesskit::Node)>,
+        Vec<accesskit::NodeId>,
+    ),
+) {
+    // The root is the tree's last node, as the bridge builds it.
+    let at = update.nodes.len().saturating_sub(1);
+    if let Some((_, root)) = update.nodes.last_mut() {
+        let mut children = root.children().to_vec();
+        children.extend(top);
+        root.set_children(children);
+    }
+    update.nodes.splice(at..at, nodes);
 }

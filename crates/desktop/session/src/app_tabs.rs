@@ -1615,8 +1615,7 @@ impl Answers<'_> {
                     Some(tab) => {
                         // Whether the window's dialog stands open: it answers a press by name
                         // before the shell's chrome, which may go by the same words.
-                        let modal = crate::a11y::shows_modal(&tree);
-                        self.windows.set(tab, connection, window, tree);
+                        let modal = self.windows.set(tab, connection, window, tree);
                         self.desktop.with_policy(|policy| {
                             policy.handle().set_connection_modal(connection, modal);
                         });

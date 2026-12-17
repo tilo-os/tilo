@@ -11,32 +11,42 @@
 #[cfg(feature = "native")]
 use crate::window_targets::{MAX_TARGETS, TargetAction, WindowTarget};
 
+/// What a read of the window's tree is good for, as far as what the tree is read from tells: the
+/// marks of a change to it ([`App::mark_semantic_tree_stale`]), its layout passes, the widgets'
+/// presentation epoch, and the frames drawn while it moved. Two reads at one `ReadAt` find the
+/// same controls in the same places.
+type ReadAt = [u64; 4];
+
 impl App {
     /// The controls the window shows, as the frame on the screen placed them: what a listing
     /// names is what the person sees, never a tree a press has already moved and no frame has
-    /// drawn ([`Self::keep_drawn_frame_targets`]). A listing before any frame has kept them, or
-    /// one read while the window moves, reads the window afresh rather than answering the
-    /// controls of the frame it drew before the motion.
+    /// drawn ([`Self::keep_drawn_frame_targets`]). A listing before any frame has kept them reads
+    /// the window afresh rather than answering nothing.
     #[cfg(feature = "native")]
     fn window_targets(&mut self) -> Vec<WindowTarget> {
-        if self.accessibility.presented_at.is_none() || self.moves_with_nothing_undrawn() {
+        if self.accessibility.presented_at.is_none() {
             self.keep_now();
         }
         self.accessibility.presented_targets.clone()
     }
 
-    /// What a kept frame is read at: the revision of the window's semantic tree and how many
-    /// times its layout was laid out. A tree whose revision the frame has not refreshed is
-    /// refreshed first, so a label or a scroll the tree already reports moves the key.
+    /// What the window's tree stands at now ([`ReadAt`]), whatever a frame still owes it.
     #[cfg(feature = "native")]
-    fn drawn_at(&mut self) -> (u64, u64) {
-        if !self.semantic_tree_current() {
-            self.refresh_semantic_tree();
-        }
-        (
-            self.accessibility.semantic_tree_revision,
+    fn drawn_at(&self) -> ReadAt {
+        [
+            self.accessibility.semantic_tree_marks,
             self.layout.layouts,
-        )
+            tilo_ui_base::widget::resource_presentation_epoch(),
+            self.accessibility.moving_frames,
+        ]
+    }
+
+    /// [`Self::drawn_at`] for a read between frames: `None` while the tree holds a change no frame
+    /// has laid out (a sync, a rebuild, a relayout), which only a read of its own sees.
+    #[cfg(feature = "native")]
+    fn read_at(&self) -> Option<ReadAt> {
+        (!self.needs_sync && !self.layout.structure_dirty && !self.layout.layout_dirty)
+            .then(|| self.drawn_at())
     }
 
     /// Read the window as it stands and keep it as the frame on the screen, unless it is the
@@ -47,19 +57,13 @@ impl App {
         if self.accessibility.presented_at == Some(at) {
             return;
         }
-        self.keep_at(at);
-    }
-
-    /// Keep the window as it stands at `at` as what the frame on the screen shows.
-    #[cfg(feature = "native")]
-    fn keep_at(&mut self, at: (u64, u64)) {
         // The pass that told the shell these names read the same tree: the frame keeps what it
         // read, and neither walks the tree a second time.
         let shared = match &self.floating.press_names_sent {
             Told::Was(told) if self.floating.press_names_told == Some(at) => Some(told.clone()),
             _ => None,
         };
-        let update = self.build_a11y_tree_update(1.0);
+        let update = self.build_a11y_controls(1.0).0;
         self.accessibility.presented_points = Pointable::of(&update);
         let targets = shared.unwrap_or_else(|| Self::targets_of(self.shown_nodes(update)));
         self.accessibility.presented_targets = targets;
@@ -67,31 +71,24 @@ impl App {
     }
 
     /// Keep the controls the frame just drawn shows, for the listings read before the next one
-    /// and for the person's presses made before it ([`Self::aim_at`]).
+    /// and for the person's presses made before it ([`Self::aim_at`]): called as the frame is
+    /// completed, before the shell is told what it drew. A change the frame left undrawn is the
+    /// next frame's, never this list's.
     ///
-    /// A frame drawn while the window moves is followed by another: in a scroll's glide that is
-    /// every frame, and walking the whole tree on each cost a frame of the scroll more than
-    /// drawing it ([`crate::app::driver`]). A frame the motion rests on — and every frame of a
-    /// window that is not moving — keeps them, and a reader asks for them before that
-    /// ([`Self::window_targets`], [`Self::shown_points`]).
+    /// Every frame of a moving window — a scroll's glide, a spinner, a sheet sliding in — and the
+    /// frame its motion ends on places the controls anew though nothing marked them, so each is
+    /// read; a frame that changed nothing (a caret blinking) reads nothing. The read is of what
+    /// the window draws, never of the resources it publishes beside it, which grow with the rows
+    /// a list has shown and none of which stands anywhere.
     #[cfg(feature = "native")]
     pub(super) fn keep_drawn_frame_targets(&mut self) {
-        if self.surface_moving(tilo_process_services::time::now()) {
-            return;
+        let moving = self.surface_moving(tilo_process_services::time::now())
+            || self.semantic_tree_untracked();
+        if moving || self.accessibility.moved {
+            self.accessibility.moving_frames = self.accessibility.moving_frames.wrapping_add(1);
         }
+        self.accessibility.moved = moving;
         self.keep_now();
-    }
-
-    /// Whether the window is moving — a scroll's glide, a sheet sliding in, a fade — with nothing
-    /// it has not drawn pending: what the tree says is the frame on the screen, though that frame
-    /// is newer than the controls last kept.
-    #[cfg(feature = "native")]
-    fn moves_with_nothing_undrawn(&self) -> bool {
-        self.surface_moving(tilo_process_services::time::now())
-            && !self.needs_sync
-            && !self.layout.structure_dirty
-            && !self.layout.layout_dirty
-            && !self.rebuilt_since_frame()
     }
 
     /// The controls of this window's content as its accessibility tree
@@ -142,7 +139,7 @@ impl App {
     /// said again.
     #[cfg(feature = "native")]
     fn fresh_window_targets(&mut self) -> Vec<WindowTarget> {
-        let update = self.build_a11y_tree_update(1.0);
+        let update = self.build_a11y_controls(1.0).0;
         Self::targets_of(self.shown_nodes(update))
     }
 
@@ -649,40 +646,74 @@ impl App {
         )
     }
 
-    /// Tell the shell what assistive technology reads of this window, when the
-    /// tree it is read from changed: the same revision the controls are read
-    /// at, so a pass that changed nothing sends nothing and walks nothing. The
-    /// session publishes it for this window over AT-SPI and sends back what a
-    /// client asks ([`Self::receive_accessibility_action`]); off a session the
-    /// window publishes it itself, through the platform adapter.
+    /// Tell the shell what assistive technology reads of this window, when the tree it is read
+    /// from changed ([`ReadAt`]): a pass that changed nothing sends nothing and walks nothing. The
+    /// session publishes it for this window over AT-SPI and sends back what a client asks
+    /// ([`Self::receive_accessibility_action`]); off a session the window publishes it itself,
+    /// through the platform adapter.
+    ///
+    /// What goes is what changed since the tree last told: the session keeps the rest. The
+    /// resources the window publishes beside its controls go again only when they changed, so a
+    /// scroll's glide over a list whose rows published thousands of actions tells the rows it
+    /// moved, not the actions.
     #[cfg(feature = "native")]
     fn send_accessibility_tree(
         &mut self,
         client: &mut FloatingSurfaceServiceClient,
         instance: Option<u64>,
     ) -> Result<(), String> {
-        if !self.semantic_tree_current() {
-            self.refresh_semantic_tree();
-        }
-        let revision = self.accessibility.semantic_tree_revision;
+        let at = self.read_at();
         let name = self
             .window
             .shown_title
             .clone()
             .or_else(|| self.window.title.clone())
             .unwrap_or_default();
-        if self.floating.accessibility_told == Some(revision)
-            && self.floating.accessibility_name_told.as_deref() == Some(name.as_str())
+        if at.is_some()
+            && self.floating.accessibility_told == at
+            && self
+                .floating
+                .accessibility_name_told
+                .as_ref()
+                .is_some_and(|(told, _)| *told == name)
         {
             return Ok(());
         }
-        self.floating.accessibility_told = Some(revision);
-        self.floating.accessibility_name_told = Some(name.clone());
-        let scale = self.accessibility.export_scale;
-        let mut tree = self.build_a11y_tree_update(scale);
+        self.floating.accessibility_told = at;
+        let (mut tree, publishes) = self.build_a11y_controls(self.accessibility.export_scale);
+        let mut published = Vec::new();
+        if publishes {
+            let now = [
+                self.actions.resource_generation.get(),
+                tilo_ui_base::i18n::I18nManager::revision(),
+            ];
+            let (at, mut top, mut told) = self.floating.resources_told.take().unwrap_or_default();
+            if at != Some(now) {
+                let (nodes, holds) = tilo_ui_base::accesskit_bridge::resource_nodes(
+                    &self.collect_declared_resources(),
+                );
+                published = changed_since(&mut told, nodes);
+                top = holds;
+            }
+            publish_beside(&mut tree, (Vec::new(), top.clone()));
+            self.floating.resources_told = Some((Some(now), top, told));
+        } else {
+            self.floating.resources_told = None;
+        }
         if !name.is_empty() {
             tilo_ui_base::accesskit_bridge::name_window(&mut tree, &name);
         }
+        let mut nodes = changed_since(
+            &mut self.floating.accessibility_nodes,
+            std::mem::take(&mut tree.nodes),
+        );
+        nodes.append(&mut published);
+        let said = Some((name.clone(), tree.focus));
+        if nodes.is_empty() && self.floating.accessibility_name_told == said {
+            return Ok(());
+        }
+        self.floating.accessibility_name_told = said;
+        tree.nodes = nodes;
         client.send(
             &crate::floating_surface::FloatingSurfaceClientMessage::AccessibilityTree {
                 tree,
@@ -712,28 +743,22 @@ impl App {
     /// ([`Self::tell_shell_the_drawn_frame`]).
     #[cfg(feature = "native")]
     fn window_press_names_to_tell(&mut self) -> Option<Vec<WindowTarget>> {
-        // A tree its own consumers already refreshed on this pass is read as
-        // it stands; one something marked stale is walked here, as they would.
-        if !self.semantic_tree_current() {
-            self.refresh_semantic_tree();
-        }
-        let revision = self.accessibility.semantic_tree_revision;
         // What the window shows is its tree as the layout last placed it: a control stands
         // where that pass put it. A pass that laid the tree out again is read again, though the
         // tree says the same words: the shell is told what the window shows, never what it
         // showed before the paint.
-        let at = (revision, self.layout.layouts);
-        if self.floating.press_names_told == Some(at) {
+        let at = self.read_at();
+        if at.is_some() && self.floating.press_names_told == at {
             return None;
         }
         // What this window's own controls are, as they stand at `at`: the kept frame's list where
         // the frame read the same tree, so neither walks it a second time.
-        let targets = if self.accessibility.presented_at == Some(at) {
+        let targets = if at.is_some() && self.accessibility.presented_at == at {
             self.accessibility.presented_targets.clone()
         } else {
             self.press_names()
         };
-        self.floating.press_names_told = Some(at);
+        self.floating.press_names_told = at;
         if self.floating.press_names_sent.was(&targets) {
             return None;
         }
@@ -859,6 +884,33 @@ impl App {
             crate::surface_peer::publish_targets(targets);
         }
     }
+}
+
+/// The nodes of `nodes` that differ from what `told` holds, which holds `nodes` from now on: what
+/// a tree told before needs to be told of them.
+#[cfg(feature = "native")]
+fn changed_since(
+    told: &mut std::collections::HashMap<
+        tilo_ui_base::accesskit::NodeId,
+        tilo_ui_base::accesskit::Node,
+    >,
+    nodes: Vec<(
+        tilo_ui_base::accesskit::NodeId,
+        tilo_ui_base::accesskit::Node,
+    )>,
+) -> Vec<(
+    tilo_ui_base::accesskit::NodeId,
+    tilo_ui_base::accesskit::Node,
+)> {
+    let before = std::mem::take(told);
+    let mut changed = Vec::new();
+    for (id, node) in nodes {
+        if before.get(&id) != Some(&node) {
+            changed.push((id, node.clone()));
+        }
+        told.insert(id, node);
+    }
+    changed
 }
 
 /// The nodes inside the window's open dialogs, by id: a press by name reaches what a dialog
@@ -1350,10 +1402,10 @@ fn reached(points: &[Pointable], at: (f64, f64)) -> Option<usize> {
 #[cfg(feature = "native")]
 impl App {
     /// What the frame on the screen shows: what a press the person makes now was aimed at,
-    /// though the tree has changed since and no frame has laid it out. Before any frame, or
-    /// while the window moves, the window as it stands.
+    /// though the tree has changed since and no frame has laid it out. Before any frame, the
+    /// window as it stands.
     fn shown_points(&mut self) -> &[Pointable] {
-        if self.accessibility.presented_at.is_none() || self.moves_with_nothing_undrawn() {
+        if self.accessibility.presented_at.is_none() {
             self.keep_now();
         }
         &self.accessibility.presented_points
@@ -1392,11 +1444,11 @@ impl App {
     /// What the window shows now that a frame stands for what waited: the kept frame when it is
     /// the window as it stands, else the window read afresh (kept for no listing).
     fn standing_points(&mut self) -> std::borrow::Cow<'_, [Pointable]> {
-        let at = self.drawn_at();
-        if self.accessibility.presented_at == Some(at) {
+        let at = self.read_at();
+        if at.is_some() && self.accessibility.presented_at == at {
             std::borrow::Cow::Borrowed(&self.accessibility.presented_points)
         } else {
-            std::borrow::Cow::Owned(Pointable::of(&self.build_a11y_tree_update(1.0)))
+            std::borrow::Cow::Owned(Pointable::of(&self.build_a11y_controls(1.0).0))
         }
     }
 

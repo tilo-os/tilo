@@ -41,6 +41,14 @@ impl<T: PartialEq> Told<T> {
     }
 }
 
+/// [`FloatingRuntime::resources_told`].
+#[cfg(feature = "native")]
+type PublishedTold = (
+    Option<[u64; 2]>,
+    Vec<accesskit::NodeId>,
+    HashMap<accesskit::NodeId, accesskit::Node>,
+);
+
 #[derive(Default)]
 pub(super) struct AuxiliaryCaptureFrames {
     painting: bool,
@@ -130,13 +138,13 @@ pub(super) struct FloatingRuntime {
     /// What the window's controls were last read of: the [`crate::a11y_tree`] revision, and the
     /// layout pass whose placements they were read from ([`super::LayoutRuntime::layouts`]). A
     /// pass over the same tree, laid out the same way, reads nothing.
-    pub window_targets_told: Option<(u64, u64)>,
+    pub window_targets_told: Option<ReadAt>,
     /// The names of the controls the window's tree holds now, drawn or not, last told the shell
     /// on this connection: what a press by name reaches before the frame that draws it.
     pub press_names_sent: Told<Vec<crate::window_targets::WindowTarget>>,
     /// What the window's press names were last read of: the semantic revision and the layout
     /// pass, as [`Self::window_targets_told`] is for the frame on the screen.
-    pub press_names_told: Option<(u64, u64)>,
+    pub press_names_told: Option<ReadAt>,
     /// The window bar's search and History control for this app
     /// ([`window_bar`]).
     pub window_bar: window_bar::WindowBarRuntime,
@@ -157,15 +165,23 @@ pub(super) struct FloatingRuntime {
     /// event came ([`App::record_sideways_wheel`]).
     #[cfg(feature = "native")]
     pub sideways_gesture: Option<SidewaysGesture>,
-    /// The accessibility-tree revision last told the shell on this connection
+    /// What the accessibility tree last told the shell on this connection was read at
     /// ([`crate::floating_surface::FloatingSurfaceClientMessage::AccessibilityTree`]),
     /// so a pass whose tree changed nothing tells it nothing.
     #[cfg(feature = "native")]
-    pub accessibility_told: Option<u64>,
-    /// The name the shell was last told with that tree: a window that takes a title after the
-    /// frame it was sent with tells it again, though the tree itself is unchanged.
+    pub accessibility_told: Option<ReadAt>,
+    /// The nodes of the controls that tree held: the next tells only those that changed.
     #[cfg(feature = "native")]
-    pub accessibility_name_told: Option<String>,
+    pub accessibility_nodes: HashMap<accesskit::NodeId, accesskit::Node>,
+    /// What the resources the window publishes beside them were told at, the nodes its root
+    /// holds of them and all their nodes: told again only when they changed.
+    #[cfg(feature = "native")]
+    pub resources_told: Option<PublishedTold>,
+    /// The name the shell was last told with that tree, and the node it focused: a window that
+    /// takes a title after the frame it was sent with tells it again, though the tree itself is
+    /// unchanged.
+    #[cfg(feature = "native")]
+    pub accessibility_name_told: Option<(String, accesskit::NodeId)>,
 }
 
 /// A control of the window's content the shell pressed after input it had sent the
@@ -308,6 +324,10 @@ impl FloatingRuntime {
             sideways_gesture: None,
             #[cfg(feature = "native")]
             accessibility_told: None,
+            #[cfg(feature = "native")]
+            accessibility_nodes: HashMap::new(),
+            #[cfg(feature = "native")]
+            resources_told: None,
             #[cfg(feature = "native")]
             accessibility_name_told: None,
         }
@@ -1650,6 +1670,8 @@ impl App {
         self.floating.press_names_told = None;
         self.floating.accessibility_told = None;
         self.floating.accessibility_name_told = None;
+        self.floating.accessibility_nodes.clear();
+        self.floating.resources_told = None;
         self.floating.window_resource_sent = Told::Nothing;
         self.floating.draws_dark_sent = Told::Nothing;
         // What a wheel left for the strip went with the shell that would

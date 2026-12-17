@@ -120,14 +120,51 @@ pub(crate) fn shows_modal(tree: &TreeUpdate) -> bool {
         .any(|(_, node)| node.role() == ui::accesskit::Role::Dialog && node.is_modal())
 }
 
+/// `before` with the nodes `update` tells in place of its own, holding what its root reaches.
+fn changed(before: TreeUpdate, update: TreeUpdate) -> TreeUpdate {
+    let root = update
+        .tree
+        .as_ref()
+        .or(before.tree.as_ref())
+        .map(|tree| tree.root);
+    let mut nodes: std::collections::HashMap<_, _> = before.nodes.into_iter().collect();
+    nodes.extend(update.nodes);
+    let mut reached = Vec::with_capacity(nodes.len());
+    let mut open: Vec<_> = root.into_iter().collect();
+    while let Some(id) = open.pop() {
+        if let Some(node) = nodes.remove(&id) {
+            open.extend(node.children().iter().rev());
+            reached.push((id, node));
+        }
+    }
+    TreeUpdate {
+        nodes: reached,
+        tree: update.tree.or(before.tree),
+        ..update
+    }
+}
+
 impl WindowExports {
     /// The window `instance` says what assistive technology reads of it now: `tree`, named
-    /// `name`, on the shell-ui connection `connection`.
-    pub(crate) fn set(&mut self, instance: u64, connection: u64, name: String, tree: TreeUpdate) {
-        let revision = self
-            .windows
-            .get(&instance)
+    /// `name`, on the shell-ui connection `connection`. A window tells the nodes that changed
+    /// since the tree it told before on that connection: the rest stand as they were, and a node
+    /// its root no longer reaches is gone. Whether the tree holds an open dialog now.
+    pub(crate) fn set(
+        &mut self,
+        instance: u64,
+        connection: u64,
+        name: String,
+        tree: TreeUpdate,
+    ) -> bool {
+        let before = self.windows.remove(&instance);
+        let revision = before
+            .as_ref()
             .map_or(0, |window| window.revision.wrapping_add(1));
+        let tree = match before {
+            Some(window) if window.connection == connection => changed(window.tree, tree),
+            _ => tree,
+        };
+        let modal = shows_modal(&tree);
         self.windows.insert(
             instance,
             AppWindow {
@@ -137,6 +174,7 @@ impl WindowExports {
                 revision,
             },
         );
+        modal
     }
 
     /// The window `instance` went: its connection closed or its tab did.
@@ -788,6 +826,90 @@ mod tests {
         );
         assert_eq!(exports.focused_default_action(4).as_deref(), Some("Search"));
         assert!(exports.offered_actions(5).is_empty());
+    }
+
+    /// A window tells the nodes that changed since its last tree: the session keeps the rest, puts
+    /// each told node in place of its own, lets a node the root no longer reaches go, and reads
+    /// an open dialog from the whole of it. A tree from another connection starts afresh.
+    #[test]
+    fn a_window_tells_what_changed_and_the_session_keeps_the_rest() {
+        let node = |role: Role, label: &str, children: &[u64]| {
+            let mut node = Node::new(role);
+            node.set_label(label);
+            node.set_children(children.iter().copied().map(NodeId).collect::<Vec<_>>());
+            node
+        };
+        let update = |nodes: Vec<(u64, Node)>| TreeUpdate {
+            nodes: nodes
+                .into_iter()
+                .map(|(id, node)| (NodeId(id), node))
+                .collect(),
+            tree: Some(TreeInfo::new(NodeId(0))),
+            tree_id: TreeId::ROOT,
+            focus: NodeId(0),
+        };
+        let labels = |exports: &WindowExports| {
+            let mut labels: Vec<(u64, String)> = exports
+                .windows
+                .get(&4)
+                .expect("the window is published")
+                .tree
+                .nodes
+                .iter()
+                .map(|(id, node)| (id.0, node.label().unwrap_or_default().to_owned()))
+                .collect();
+            labels.sort();
+            labels
+        };
+        let mut exports = WindowExports::default();
+        let modal = exports.set(
+            4,
+            9,
+            "Tasks".to_owned(),
+            update(vec![
+                (0, node(Role::Window, "Tasks", &[1, 2, 3])),
+                (1, node(Role::Button, "Add", &[])),
+                (2, node(Role::ListItem, "Milk", &[])),
+                (3, node(Role::Group, "Published", &[])),
+            ]),
+        );
+        assert!(!modal);
+        let mut dialog = node(Role::Dialog, "Remove it?", &[]);
+        dialog.set_modal();
+        let modal = exports.set(
+            4,
+            9,
+            "Tasks".to_owned(),
+            update(vec![
+                (0, node(Role::Window, "Tasks", &[1, 3, 5])),
+                (5, dialog),
+            ]),
+        );
+        assert!(modal, "the dialog the window told is open in its tree");
+        assert_eq!(
+            labels(&exports),
+            [
+                (0, "Tasks".to_owned()),
+                (1, "Add".to_owned()),
+                (3, "Published".to_owned()),
+                (5, "Remove it?".to_owned()),
+            ],
+            "what was not told stands, the told node is added, the row the root left is gone"
+        );
+        exports.set(
+            4,
+            10,
+            "Tasks".to_owned(),
+            update(vec![
+                (0, node(Role::Window, "Tasks", &[1])),
+                (1, node(Role::Button, "Add", &[])),
+            ]),
+        );
+        assert_eq!(
+            labels(&exports),
+            [(0, "Tasks".to_owned()), (1, "Add".to_owned())],
+            "a new connection's tree is the whole of it"
+        );
     }
 
     /// Every callback the adapter makes from its own thread leaves its request for the loop and
