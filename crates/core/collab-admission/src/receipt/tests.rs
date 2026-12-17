@@ -1215,3 +1215,50 @@ fn a_record_whose_document_names_another_kind_is_measured_by_its_own() {
         "the kind the record names is the one it is decided and measured by"
     );
 }
+
+/// Changes handed on with one this receiver already keeps are decided by what they add: the kept
+/// change, made by no one in a history imported without a name, writes nothing new and is not
+/// read for who made it, on the path that decides against a surface as on the one without.
+#[test]
+fn a_kept_change_made_by_no_one_is_no_new_write_against_a_surface() {
+    let mut doc = AutoCommit::new();
+    doc.put(ROOT, "imported", 1).unwrap();
+    doc.commit();
+    let kept = doc.clone();
+    doc.put(ROOT, "b", 1).unwrap();
+    let entry = ActionContext {
+        what: Some(Did::Verb(VerbCall::new(
+            ActionKey::new(APP, "chat.category", "add_channel"),
+            [],
+        ))),
+        ..ActionContext::for_resource("channels", "chat.category", "Category")
+    };
+    doc.commit_with(CommitOptions::default().with_message(entry.entry_in(&doc).unwrap()));
+    let payload = collab_types::op::DocumentMutation::Incremental(doc.save_after(&[]))
+        .encode()
+        .unwrap();
+    let op = collab_types::op::SignedOp::new_unsigned(
+        payload,
+        collab_types::document_artifact_id(APP, WORKSPACE, "channels"),
+        collab_types::Ed25519PublicKey::from_bytes([7; 32]),
+        collab_types::document_attestation_id(APP, WORKSPACE, "channels"),
+        collab_types::role::OpKind::Change,
+        std::time::SystemTime::UNIX_EPOCH,
+        1,
+    )
+    .with_surface(Some([1; 32]));
+    let surfaces = Surfaces::from_source(std::sync::Arc::new(Channels));
+    let mut kept = kept;
+    let holding = kept.document().clone();
+    let decided = decide_opened_checked(
+        (&op, None),
+        &document(),
+        (None, None, None),
+        Some(&holding),
+        &surfaces,
+        &|_, _, _| true,
+        (None, None),
+        Whole::Pieces,
+    );
+    assert_eq!(decided, Ok(Receipt::Admit));
+}

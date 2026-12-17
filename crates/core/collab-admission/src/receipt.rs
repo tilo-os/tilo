@@ -440,6 +440,26 @@ fn decide_cleartext_changes(
     allows: &Allows<'_>,
     (replay, imported, signer, sent): (bool, Option<&Acting>, Option<&Acting>, Whole),
 ) -> Result<Receipt, ReceiptRefusal> {
+    // A change this receiver already keeps is no new write: reading who made it, or what it
+    // claims, could only refuse one it has had all along.
+    let fresh: Vec<automerge::Change>;
+    let changes = match holding {
+        Some(kept)
+            if changes.iter().any(|change| {
+                automerge::ReadDoc::get_change_by_hash(kept, &change.hash()).is_some()
+            }) =>
+        {
+            fresh = changes
+                .iter()
+                .filter(|change| {
+                    automerge::ReadDoc::get_change_by_hash(kept, &change.hash()).is_none()
+                })
+                .cloned()
+                .collect();
+            &fresh[..]
+        }
+        _ => changes,
+    };
     // The units each change writes, read from the record as this
     // receiver holds it.
     let reads = held.is_some();
