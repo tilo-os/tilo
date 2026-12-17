@@ -251,6 +251,12 @@
 (allow tilo_sign_in_peer var_run_t (sock_file (getattr write)))
 (allow tilo_sign_in_peer unconfined_service_t (unix_stream_socket (connectto)))
 (allow tilo_sign_in_peer tilo_runtime_sock_t (sock_file (getattr write)))
+; A graphical sign-in also receives one end of the runtime's socket pair
+; through SCM_RIGHTS. Receiving a bidirectional socket checks read and
+; write against its creator's label. Only the display manager hands it
+; to the session. The daemon still checks the socket cookie, UID and
+; process before accepting the session's one claim.
+(allow xdm_t unconfined_service_t (unix_stream_socket (read write)))
 
 ; Wine's 32-bit Windows libraries are PE files with relocations, so loading
 ; one writes to its private mapping and makes it executable again (execmod).
