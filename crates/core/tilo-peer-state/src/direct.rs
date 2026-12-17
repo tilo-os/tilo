@@ -1443,6 +1443,8 @@ struct Inner {
     fan_out: std::sync::atomic::AtomicBool,
     /// The geneses of the workspace's group this host carries.
     geneses: Geneses,
+    /// The governance frames this host sent on lately ([`DirectSync::sent_on_before`]).
+    sent_on: SentOn,
     /// The other device's store, for a device that keeps none: where a reader
     /// that fell behind takes the frames it missed ([`Reader`]).
     other_store: Arc<std::sync::Mutex<Option<OtherStore>>>,
@@ -1476,6 +1478,18 @@ struct Inner {
 /// starts, and from every frame the host sends its links.
 type Geneses =
     Arc<std::sync::Mutex<std::collections::HashMap<collab_types::WorkspaceId, Vec<Authored>>>>;
+
+/// How many governance frames a host remembers sending on: far more than reach it while one
+/// goes round the hosts linked to each other.
+const SENT_ON: usize = 4096;
+
+/// The governance frames a host sent on lately, by the hash of their bytes, oldest first.
+type SentOn = Arc<
+    std::sync::Mutex<(
+        std::collections::VecDeque<[u8; 32]>,
+        std::collections::HashSet<[u8; 32]>,
+    )>,
+>;
 
 /// The store on the other end of a device's link.
 #[derive(Clone)]
@@ -1562,6 +1576,7 @@ impl DirectSync {
             versions: None,
             fan_out: std::sync::atomic::AtomicBool::new(false),
             geneses: Geneses::default(),
+            sent_on: SentOn::default(),
             other_store: Arc::default(),
             opens: false,
             certificate: None,
@@ -1604,6 +1619,7 @@ impl DirectSync {
             replay: Arc::clone(&self.0.replay),
             fan_out: std::sync::atomic::AtomicBool::new(self.fans_out()),
             geneses: Arc::clone(&self.0.geneses),
+            sent_on: Arc::clone(&self.0.sent_on),
             other_store: Arc::clone(&self.0.other_store),
             opens: self.0.opens,
             certificate: self.0.certificate.clone(),
@@ -5304,7 +5320,7 @@ impl DirectSync {
     /// that dropped it left each member founding the channel's group alone,
     /// sealing what it wrote under keys no other member held.
     fn carry_governance(&self, author: [u8; 32], message: NeighbourMsg, retained: bool) {
-        if self.fans_out() {
+        if self.fans_out() && !self.sent_on_before(&message) {
             self.outgoing(Authored {
                 from: author,
                 message: message.clone(),
@@ -5319,6 +5335,34 @@ impl DirectSync {
             report: Err(crate::AdmissionError::malformed(NOT_WORKSPACE_STATE)),
             fresh: true,
         });
+    }
+
+    /// Whether this device, a host, sent `message`, a governance frame, on to its links lately,
+    /// noting it sent now when not. A host sends what one link brings on to its other links, and
+    /// never back to the link it came by ([`already_theirs`]); three hosts linked to each other
+    /// would still hand a frame round between them for as long as they are up, each naming the
+    /// one it came from. This limits only what goes on: the device itself still hears every copy
+    /// ([`Self::carry_governance`]). A copy with the same bytes that comes again while the frame
+    /// is remembered, a resend included, is not sent on again; a device that links later is
+    /// still replayed the frame from the store that kept it.
+    fn sent_on_before(&self, message: &NeighbourMsg) -> bool {
+        let Ok(bytes) = postcard::to_allocvec(message) else {
+            return false;
+        };
+        let hash = *blake3::hash(&bytes).as_bytes();
+        let mut sent_on = self.0.sent_on.lock_recover();
+        let (order, seen) = &mut *sent_on;
+        let before = !seen.insert(hash);
+        if !before {
+            order.push_back(hash);
+            if order.len() > SENT_ON
+                && let Some(oldest) = order.pop_front()
+            {
+                seen.remove(&oldest);
+            }
+        }
+        drop(sent_on);
+        before
     }
 
     /// Take `message` into the workspace's own live replica, which the
@@ -6395,7 +6439,8 @@ fn already_theirs(authored: &Authored, remote: [u8; 32]) -> bool {
     !authored.published
         && (from_device(&authored.message, remote)
             || (authored.from == remote
-                && matches!(authored.message, NeighbourMsg::SyncResp { .. })))
+                && (matches!(authored.message, NeighbourMsg::SyncResp { .. })
+                    || carried_governance(&authored.message))))
 }
 
 /// What one link's live stream sends besides the frames published live.
@@ -7004,6 +7049,122 @@ mod tests {
         assert!(
             !link.retire_answered(&unchecked),
             "a revocation asks the checkpoint's question again"
+        );
+    }
+
+    /// Three devices of one workspace, the first the device the tests link.
+    fn three_devices() -> Vec<(SigningKey, DeviceCert)> {
+        let root = SigningKey::from_bytes(&[0x47; 32]);
+        vec![
+            device(&root, 0x48),
+            device(&root, 0x49),
+            device(&root, 0x4a),
+        ]
+    }
+
+    /// `member`'s access request to the workspace's group, its `delivery`th.
+    fn access_request(member: &SigningKey, delivery: u64) -> NeighbourMsg {
+        let group = tilo_desktop_model::WorkspaceId::parse(WORKSPACE).unwrap();
+        NeighbourMsg::MlsAccessRequest {
+            workspace: WORKSPACE.into(),
+            request: Box::new(
+                collab_types::MlsAccessRequestV1::signed(group, vec![1], 1, member).unwrap(),
+            ),
+            delivery,
+        }
+    }
+
+    /// The access requests `out` holds, each with the device it goes out under.
+    fn requests_sent(out: &mut broadcast::Receiver<Arc<Authored>>) -> Vec<Arc<Authored>> {
+        let mut sent = Vec::new();
+        while let Ok(authored) = out.try_recv() {
+            if matches!(authored.message, NeighbourMsg::MlsAccessRequest { .. }) {
+                sent.push(authored);
+            }
+        }
+        sent
+    }
+
+    /// A host sends a member's governance frame on to its other links, never back to the link it
+    /// came by: two hosts linked to each other do not hand it back and forth. A third host sends
+    /// it on again under its own name, so the copy that comes round goes no further. The member's
+    /// next delivery of the same request is bytes of its own, and goes out as the first did.
+    #[tokio::test]
+    async fn a_host_sends_a_members_request_on_once_and_never_back() {
+        let roster = three_devices();
+        let request = |delivery| access_request(&roster[1].0, delivery);
+        let host = link(&roster, RevocationList::new());
+        host.host();
+        let mut out = host.0.outgoing.subscribe();
+        let (member, other_host) = (roster[1].1.device_public_key, roster[2].1.device_public_key);
+        host.admit(other_host, request(1), false).await;
+        let sent = requests_sent(&mut out);
+        assert_eq!(sent.len(), 1, "the request goes out on the host's links");
+        assert!(
+            already_theirs(&sent[0], other_host),
+            "the request does not go back to the host it came from"
+        );
+        host.admit(member, request(1), false).await;
+        host.admit(other_host, request(1), true).await;
+        assert!(
+            requests_sent(&mut out).is_empty(),
+            "the request that came round goes no further"
+        );
+        host.admit(member, request(2), false).await;
+        assert_eq!(
+            requests_sent(&mut out).len(),
+            1,
+            "the member's next delivery goes out"
+        );
+    }
+
+    /// A device hears a governance frame from every link that brings it, a host included: its
+    /// channel service judges each copy by the device that brought it, so a copy from a device
+    /// the workspace does not list yet leaves the next copy still to be taken in.
+    #[tokio::test]
+    async fn a_device_hears_a_key_frame_from_each_device_that_brings_it() {
+        let roster = three_devices();
+        let request = |delivery| access_request(&roster[1].0, delivery);
+        for hosting in [false, true] {
+            let device = link(&roster, RevocationList::new());
+            if hosting {
+                device.host();
+            }
+            let mut heard = device.0.heard.subscribe();
+            let carriers = [roster[1].1.device_public_key, roster[2].1.device_public_key];
+            for carrier in carriers {
+                device.admit(carrier, request(1), false).await;
+            }
+            let mut authors = Vec::new();
+            while let Ok(heard) = heard.try_recv() {
+                if matches!(heard.message, NeighbourMsg::MlsAccessRequest { .. }) {
+                    authors.push(heard.author);
+                }
+            }
+            assert_eq!(authors, carriers, "hosting: {hosting}");
+        }
+    }
+
+    /// A device that starts hosting sends on a governance frame it heard while it did not: it
+    /// sent nothing on then, so nothing holds the frame back.
+    #[tokio::test]
+    async fn a_device_that_starts_hosting_sends_on_what_it_heard_before() {
+        let roster = three_devices();
+        let request = |delivery| access_request(&roster[1].0, delivery);
+        let device = link(&roster, RevocationList::new());
+        let mut out = device.0.outgoing.subscribe();
+        let member = roster[1].1.device_public_key;
+        device.admit(member, request(1), false).await;
+        assert!(
+            requests_sent(&mut out).is_empty(),
+            "a member sends nothing on"
+        );
+        device.host();
+        device.admit(member, request(1), false).await;
+        assert_eq!(
+            requests_sent(&mut out).len(),
+            1,
+            "the device sends the request on once it hosts"
         );
     }
 
