@@ -7476,9 +7476,6 @@ arch = ["x86_64", "aarch64"]
 [[check]]
 name = "os-dev-disk-lean-{arch}"
 on = ["idle:240m"]
-# Compress clusters in the install's one qcow2 conversion. The disk crosses
-# the VM output share and the cache before the acceptance guests boot it.
-env = { TILO_QCOW2_COMPRESS = "1" }
 # Pinned: the OS assembler image it runs in carries the install's tools, and the disk step
 # installs from container storage, so it pulls no image.
 egress = { to = ["registry.tilo.so:443", "tilo-oci-registry-125650147312-us-west-2.s3.us-west-2.amazonaws.com:443"], pinned = true }
@@ -7492,6 +7489,12 @@ timeout_secs = 5400
 default = false
 [check.matrix]
 arch = ["x86_64", "aarch64"]
+
+# On ARM the smaller transfer to the VM output share pays for compression
+# during qcow2 conversion. We saw no overall speedup on x86.
+[[check.matrix.set]]
+when = { arch = "aarch64" }
+env = { TILO_QCOW2_COMPRESS = "1" }
 
 # A newly published disk changes the update test even on the same checkout.
 [[check]]
