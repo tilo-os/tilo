@@ -126,7 +126,7 @@ view shell_view(a: Layout) screen "Desktop shell" {
         // own cards below a settings panel or a sheet: a display too narrow for a strip and a
         // panel side by side has room for neither widget.
         if not space.compact and shell.editing == "" {
-            widget_layer(a)
+            widget_layer(a, space.width * space.rem, space.height * space.rem)
         }
         // The control hints stand over all of it: a hint teaches a control beside where it is,
         // whatever the style drew there.

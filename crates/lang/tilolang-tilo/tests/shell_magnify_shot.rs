@@ -339,6 +339,73 @@ fn dock(shell: &StagedWindow) -> Vec<Rect> {
         .collect()
 }
 
+/// A dock containing only pinned items has no second group to balance a divider.
+#[test]
+fn pinned_icons_stay_centred_when_resized_from_either_end() {
+    let mut shell = StagedWindow::staged(
+        "the default shell",
+        (1280, 800),
+        tilo_ui_base::Theme::light(),
+    );
+    let centred_width = |shell: &StagedWindow| {
+        let icons = dock(shell);
+        assert_eq!(icons.len(), 5, "{icons:?}");
+        let left = icons.first().unwrap().x0;
+        let right = icons.last().unwrap().x1;
+        assert!((f64::midpoint(left, right) - 640.).abs() <= 1., "{icons:?}");
+        right - left
+    };
+    shell.harness.hover_at(4., 4.);
+    settle(&mut shell);
+    let before = centred_width(&shell);
+    for cancel in [true, false] {
+        // Press the visible rim just outside the artwork. A control that
+        // only accepts drags over the neighbouring icon would steal reorders.
+        let icons = dock(&shell);
+        let x = if cancel {
+            icons.last().unwrap().x1 + 6.
+        } else {
+            icons.first().unwrap().x0 - 6.
+        };
+        let y = icons.first().unwrap().center().y;
+        shell.harness.hover_at(x, y);
+        shell.exchange();
+        let resting = shell.harness.render_rgba();
+        shell.harness.press_and_hold_at(x, y);
+        shell.exchange();
+        let pressed = shell.harness.render_rgba();
+        let diff = resting.iter().zip(&pressed).filter(|(a, b)| a != b).count();
+        assert!(
+            diff > 60,
+            "grips should light on press, {diff} changed channels"
+        );
+        for delta in [4., 8., 12., 16.] {
+            shell.harness.hover_at(x, y - delta);
+            shell.exchange();
+        }
+        assert!(
+            centred_width(&shell) > before + 10.,
+            "no preview at {x},{y}"
+        );
+        if cancel {
+            shell.harness.key("Escape");
+            shell.exchange();
+        }
+        shell.harness.release_here();
+        shell.harness.hover_at(4., 4.);
+        shell.exchange();
+        if cancel {
+            assert_eq!(centred_width(&shell), before);
+        } else {
+            assert!(
+                centred_width(&shell) > before + 10.,
+                "{x},{y}, {before}, {:?}",
+                dock(&shell)
+            );
+        }
+    }
+}
+
 /// A tile pushed aside by a growing neighbour keeps its original hover
 /// centre. Sweeping back across the dock must give the same lens shape.
 #[test]

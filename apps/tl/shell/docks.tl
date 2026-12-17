@@ -62,32 +62,30 @@ view dock_grip(
     preview: State<Float>,
     extra: Option<ExtraDock> = .none,
     fitted: Float = 0.0,
+    cap: Bool = false,
 ) {
     state origin: Float = 0.0
     let element = if let d = extra { d.id() } else { "dock" }
     let edge = extra?.edge ?? s.dock_edge
     let side = edge == .left or edge == .right
     let scale = if fitted > 0.0 { fitted } else { extra?.scale ?? s.dock_scale }
-    // The divider separates pins from running windows and restore targets.
-    // It opens into two rails while resizing. Keep its
-    // target independent of both the icon scale and the hover wave.
+    // A divider between groups, a short grip at each end of a single group.
+    // Both open into rails on the shared drawing motion. Only the ink changes
+    // during a drag, keeping the pointer's coordinate system stable.
+    let breadth = if cap { 12.0 } else { 16.0 }
     let active = preview > 0.0
     let extent = if s.dock_size == .large { (40.0 * scale).max(36.0).min(48.0) } else { 36.0 }
-    let thickness = if active { 2.0 } else { 1.5 }
-    let length = if active { 0.8 } else { 0.62 }
+    let stroke = if active or cap { 2.0 } else { 1.5 } / breadth
+    let length = if active { 0.8 } else if cap { 12.0 / extent } else { 0.62 }
     let split = if active { 0.14 } else { 0.0 }
     ui.Drawing(
         [-1.0, 1.0]
             .map(
                 i -> ui.Shape.rect(
-                    x: if side {
-                        (1.0 - length) / 2.0
-                    } else { 0.5 + i * split - thickness / 32.0 },
-                    y: if side {
-                        0.5 + i * split - thickness / 32.0
-                    } else { (1.0 - length) / 2.0 },
-                    w: if side { length } else { thickness / 16.0 },
-                    h: if side { thickness / 16.0 } else { length },
+                    x: if side { (1.0 - length) / 2.0 } else { 0.5 + i * split - stroke / 2.0 },
+                    y: if side { 0.5 + i * split - stroke / 2.0 } else { (1.0 - length) / 2.0 },
+                    w: if side { length } else { stroke },
+                    h: if side { stroke } else { length },
                     round: 0.5,
                     fill: .some(if active { .accent } else { .track }),
                 ),
@@ -95,8 +93,8 @@ view dock_grip(
         cursor: if side { .resize_horizontal } else { .resize_vertical },
         meaning: .picture,
         label: .some("Resize dock"),
-        width: .some(if side { extent } else { 16.0 }),
-        height: .some(if side { 16.0 } else { extent }),
+        width: .some(if side { extent } else { breadth }),
+        height: .some(if side { breadth } else { extent }),
     ) {
         on drag_start(x, y): set(origin, scale - grip_position(edge, x, y))
             .then(set(preview, scale))
@@ -149,6 +147,9 @@ view dock_run(s: Shell, compact_width: Float, span: Float) {
     } else { [] }
     let loose = running.len() + held.len()
     let count = s.dock_items.count(i -> i.pinned or s.dock_running) + loose
+    // Without a boundary between pins and windows, keep the icons centred.
+    // In the editor the move handle already occupies the leading end.
+    let caps = compact_width == 0.0 and s.editing == "" and loose == 0
     let fitted = fitted_scale(s, span, count, loose)
     let preferred = if preview > 0.0 { preview } else { fitted }
     // The items keep the dock's floor as one grows: a magnified tile makes the run taller, and a
@@ -162,7 +163,13 @@ view dock_run(s: Shell, compact_width: Float, span: Float) {
         let limit = ((compact_width - 272.0) / 48.0).max(1.0)
         let shown = if fitting { s.dock_scale.min(limit) } else { preferred }
         ui.Scroll(strip: true) {
-            stack(gap: .sibling, align: if s.dock_edge == .left { .start } else { .end }) {
+            stack(
+                gap: if caps { .none } else { .sibling },
+                align: if s.dock_edge == .left { .start } else { .end },
+            ) {
+                if caps {
+                    dock_grip(s, preview, fitted: fitted, cap: true)
+                }
                 if compact_width > 0.0 and not held.is_empty() {
                     minimized_windows(held, shown)
                 }
@@ -188,7 +195,7 @@ view dock_run(s: Shell, compact_width: Float, span: Float) {
                     }
                 }
                 if not fitting {
-                    dock_grip(s, preview, fitted: fitted)
+                    dock_grip(s, preview, fitted: fitted, cap: caps)
                 }
                 dock_running_tiles(s, running, front, preview: shown)
                 if compact_width == 0.0 and not held.is_empty() {
@@ -296,9 +303,12 @@ view dock_run(s: Shell, compact_width: Float, span: Float) {
         let shown = if fitting { s.dock_scale.min(limit) } else { preferred }
         ui.Scroll(strip: true, across: true) {
             row(
-                gap: if tight { .none } else { .sibling },
+                gap: if tight or caps { .none } else { .sibling },
                 align: if s.dock_edge == .top { .start } else { .end },
             ) {
+                if caps {
+                    dock_grip(s, preview, fitted: fitted, cap: true)
+                }
                 if compact_width > 0.0 and not held.is_empty() {
                     minimized_windows(held, shown)
                 }
@@ -326,7 +336,7 @@ view dock_run(s: Shell, compact_width: Float, span: Float) {
                     }
                 }
                 if not fitting {
-                    dock_grip(s, preview, fitted: fitted)
+                    dock_grip(s, preview, fitted: fitted, cap: caps)
                 }
                 dock_running_tiles(s, running, front, preview: shown)
                 if compact_width == 0.0 and not held.is_empty() {

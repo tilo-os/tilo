@@ -15,14 +15,14 @@
 /// One widget's card is open at a time, and only by a press: nothing opens on hover or on a timer.
 /// A widget shows only when it has something to say — music only while something plays, the people
 /// here only while someone is — as the Rust desktop did.
-view widget_layer(a: Layout) {
+view widget_layer(a: Layout, width: Float, height: Float) {
     // The widget whose card is open: none while every card is folded.
     state open: Option<WidgetKind> = .none
     // The widget the person just removed: said with the Undo that keeps it again.
     state removed: Option<WidgetKind> = .none
     // The room a widget can move in: what the bar and the dock leave of the display, in logical
     // pixels, which is what a drag reports and what its saved fractions are of.
-    let room = widget_room()
+    let room = widget_room(width, height)
     let display = device.screen.output
     layers(fill) {
         widget(.music, a, room, display, open, removed)
@@ -297,12 +297,16 @@ fn widget_margin() -> Float {
 /// out (`device.room`), so a widget rests clear of both at any size they are and on any edge they
 /// ride. Before the first frame has measured it — a host that draws no shell chrome at all — the
 /// whole display is the room.
-fn widget_room() -> List<Float> {
+fn widget_room(width: Float, height: Float) -> List<Float> {
     let r = device.room
     if r.width > 0.0 and r.height > 0.0 {
         [r.x, r.y, r.width, r.height]
-    } else {
+    } else if device.screen.width > 0 and device.screen.height > 0 {
         [0.0, 0.0, device.screen.width.to_float(), device.screen.height.to_float()]
+    } else {
+        // A preview host can lay out the shell without publishing a screen.
+        // Use its actual viewport so every saved position keeps its meaning.
+        [0.0, 0.0, width, height]
     }
 }
 
