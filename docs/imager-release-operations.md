@@ -317,6 +317,10 @@ checks alone cannot tell you whether the disk change is easy to understand.
 For a full installation, run `t test internal-install-cycle-aarch64` or
 `t test internal-install-cycle-x86_64`. These use development media and the
 local runtime. They can run before the signed offline runtime is published.
+To work on the reboot into the installer, append `--input scenario=round-trip`.
+This skips the three staging-only scenarios. Run without that option for
+all four. The development VM exposes its install proof port on the boot
+that goes from Fedora to the installer. The installed system boots without it.
 The prepared Fedora disk is shared with the server install test on x86-64.
 Compare each scenario’s `evidence/02-prepared.json` with its
 `evidence/01-inputs.json` to identify the original Fedora image and the

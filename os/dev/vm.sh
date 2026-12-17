@@ -160,7 +160,15 @@ start_vm() {
   tilo_vm qemu boot "${flags[@]}" "$@" >&2
 }
 
+# A test VM opts in to the proof port before it boots the live installer.
+install_proof_port() {
+  [ ! -L "$TILO_RUN/install-proof.txt" ] || die "install proof path is a symlink"
+  rm -f -- "$TILO_RUN/install-proof.txt"
+  printf 'org.tilo.vm-install-proof=%s/install-proof.txt' "$TILO_RUN"
+}
+
 cmd_boot() {
+  local install_proof=0
   local mode=2d disk="$TILO_DISK" disk_serial=""
   local -a attaches=()
   local validation="${TILO_VM_VALIDATION_SYSEXT:-}"
@@ -169,6 +177,7 @@ cmd_boot() {
     # The installer binds a destructive target to WWN or serial; a virtio disk
     # has neither unless QEMU is given one.
     --serial) disk_serial="$2"; shift;;
+    --install-proof) install_proof=1;;
     --tpm) TILO_TPM=1;; --no-tpm) TILO_TPM=0;;
     --secboot) TILO_SECBOOT=1;;
     # Attach a second (or further) virtio disk, creating a qcow2 blank if
@@ -214,7 +223,11 @@ cmd_boot() {
   fi
   # tilo-vm supplies only its registered public key, never a password or
   # private key, as the same systemd OEM credential as the libvirt adapter.
-  local extra=()
+  local extra=() port
+  if [ "$install_proof" -eq 1 ]; then
+    port=$(install_proof_port)
+    extra+=(--virtio-port "$port")
+  fi
   [ -z "${TILO_VM_ROOT_KEY_FILE:-}" ] || extra+=(--root-key "$TILO_VM_ROOT_KEY_FILE")
   # TILO_VM_TICKET: the `tilo device add` ticket tilo-vm made for this VM; the
   # guest spends it at first boot to join the person's devices.
@@ -261,9 +274,9 @@ cmd_boot_installer() {
     --disk "$work_disk,format=qcow2,backing=$disk,id=tilo-installer-medium,serial=tilo-installer-medium"
     --disk "$target,format=qcow2,create=$TILO_TARGET_SIZE,id=tilo-install-target,serial=tilo-install-target")
   if [ "$install_proof" -eq 1 ]; then
-    [ ! -L "$TILO_RUN/install-proof.txt" ] || die "install proof path is a symlink"
-    rm -f -- "$TILO_RUN/install-proof.txt"
-    flags+=(--virtio-port "org.tilo.vm-install-proof=$TILO_RUN/install-proof.txt")
+    local port
+    port=$(install_proof_port)
+    flags+=(--virtio-port "$port")
   fi
   msg "boot-installer ($mode, ${TILO_XRES}x${TILO_YRES}) medium=$disk work-overlay=$work_disk target=$target (/dev/vdb)"
   start_vm "$mode" --name tilo-custom-installer "${flags[@]}" || die "boot-installer failed"

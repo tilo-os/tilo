@@ -59,7 +59,9 @@ if [[ ${T_REF:-} == tag:imager-v* ]]; then
   [[ $mode == package ]] && [ "$tag" = "${T_REF#tag:}" ] && [ "$scenario" = all ] \
     || die "a release must exercise the packaged Imager and all scenarios for its tag"
 fi
+proof=()
 if [[ $mode == development ]]; then
+  proof=(--install-proof)
   retained=$4
   export_dir="$input"
   imager="$3"
@@ -128,7 +130,7 @@ for name in "${scenarios[@]}"; do
       "$repo/os/dev/test-internal-install-cycle.sh" \
         --prepared-dir "$retained" --fedora-sha256 "$FEDORA_SHA256" \
         --bundle-dir "$export_dir" --imager "$imager" --release-tag "$tag" \
-        --scenario "$name" --graphics software --out "$out/$name"; then
+        --scenario "$name" --graphics software "${proof[@]}" --out "$out/$name"; then
     failed+=("$name")
   fi
   rm -rf -- "$scratch"

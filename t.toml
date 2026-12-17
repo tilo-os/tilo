@@ -7366,7 +7366,8 @@ arch = ["x86_64", "aarch64"]
 
 [[check]]
 name = "internal-install-cycle-{arch}"
-run = "bash os/dev/ci-internal-install-cycle.sh --development /target/internal-cycle/bundle-{arch} /target/internal-cycle/evidence-{arch} /target/internal-cycle/imager-{arch} /target/server-plan-retained"
+dispatch_inputs = { scenario = "all" }
+run = "SCENARIO=${T_INPUT_SCENARIO:-all} bash os/dev/ci-internal-install-cycle.sh --development /target/internal-cycle/bundle-{arch} /target/internal-cycle/evidence-{arch} /target/internal-cycle/imager-{arch} /target/server-plan-retained"
 needs = ["{retained}", "internal-cycle-bundle-{arch}", "internal-cycle-imager-{arch}", "tilo-vm-tool-{arch}"]
 image = { check = "image-os-vm-{arch}", path = "/target/publish/os-vm/{arch}/image.oci.tar" }
 env = { TILO_VM_BIN = "/target/tilo-vm-tool/tilo-vm", TILO_VM_ARCH = "{arch}", TILO_DISTROBOX = "", TILO_ACCEL = "kvm", TILO_INTERNAL_CYCLE_RELEASE_TAG = "imager-v0.0.0", TILO_INTERNAL_CYCLE_MAX_INSTALL_SECONDS = "3600" }

@@ -5,7 +5,7 @@
 #       (--fedora-image PATH | --fedora-url URL | --prepared-dir DIR) \
 #       (--bundle-dir EXPORT_DIR | --installer-disk DISK) [--imager PATH] \
 #       [--release-tag imager-vX.Y.Z] [--scenario NAME] [--graphics gl|software] \
-#       [--out DIRECTORY]
+#       [--install-proof] [--out DIRECTORY]
 #
 # One virtual disk carries a real retained Fedora (Fedora Cloud Base, UEFI,
 # pinned by SHA-256) followed by >=120 GiB of unallocated space. The retained
@@ -52,6 +52,7 @@ usage() { sed -n '2,43p' "$0" >&2; exit 2; }
 prepared="" fedora_image="" fedora_url="" fedora_sha256="" bundle_dir="" installer_disk="" imager=""
 release_tag="${TILO_INTERNAL_CYCLE_RELEASE_TAG:-imager-v0.0.0}"
 scenario=round-trip graphics=gl out=""
+proof=()
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --prepared-dir) prepared="${2:-}"; shift 2 ;;
@@ -63,6 +64,7 @@ while [ "$#" -gt 0 ]; do
     --imager) imager="${2:-}"; shift 2 ;;
     --release-tag) release_tag="${2:-}"; shift 2 ;;
     --scenario) scenario="${2:-}"; shift 2 ;;
+    --install-proof) proof=(--install-proof); shift ;;
     --graphics) graphics="${2:-}"; shift 2 ;;
     --out) out="${2:-}"; shift 2 ;;
     -h|--help) usage ;;
@@ -322,7 +324,10 @@ record_step 02-retained-disk ok
 
 # --- 2b. baseline evidence -----------------------------------------------------
 phase=retained
-"$vm" boot --disk "$retained" --serial "$disk_serial" "$display_arg" --no-tpm
+# The retained guest reboots directly into the staged installer. Attach the
+# development proof port on that boot only, never on the installed system.
+[[ $scenario == round-trip ]] || proof=()
+"$vm" boot --disk "$retained" --serial "$disk_serial" "$display_arg" --no-tpm "${proof[@]}"
 wait_ssh 180 || die "retained Fedora did not accept SSH"
 guest "test -e /var/lib/tilo-cycle-root-grown && test -e /var/lib/tilo-cycle-gpt-ready" \
   || die "Fedora did not finish preparing its root and partition table"
@@ -460,16 +465,21 @@ root_gib=$(( (target_sectors * 512 - TILO_ESP_BYTES - TILO_BOOT_BYTES) >> 30 ))
 copy_serial fedora-staging
 phase=installer
 guest "sudo systemctl reboot" >/dev/null 2>&1 || true
-wait_screen 05-disk 'prepared[[:space:]]+space[[:space:]]+for[[:space:]]+Tilo[[:space:]]+next[[:space:]]+to[[:space:]]+Linux' 180 5 \
-  || die "BootNext did not start the staged installer in internal mode"
+console="$("$vm" console)"
+ic() { python3 "$dev_dir/installer-console.py" --socket "$console" "$@"; }
+field() { python3 "$dev_dir/installer-console.py" field "$@"; }
+ic wait installer --timeout 600 --save "$evidence/05-disk.json" \
+  || die "BootNext did not start the staged installer"
+jq -e '.step == "disk" and .storage.method == "alongside" and .storage.selected == "/dev/vda"
+  and .options.hostname == "cycle-tilo"' "$evidence/05-disk.json" >/dev/null \
+  || die "the staged disk or handoff profile was not selected"
+wait_screen 05-disk 'prepared[[:space:]]+space[[:space:]]+for[[:space:]]+Tilo[[:space:]]+next[[:space:]]+to[[:space:]]+Linux' 30 2 \
+  || die "the staged installer did not show the prepared space"
 ocr_flat "$out/05-disk.txt" | grep -Eqi 'setup[[:space:]]+choices[[:space:]]+are[[:space:]]+ready' \
   || die "the staged installer did not apply the handoff profile"
 ocr_flat "$out/05-disk.txt" | grep -Eqi 'installed[[:space:]]+alongside[[:space:]]+Linux[[:space:]]+in[[:space:]]+the[[:space:]]+space[[:space:]]+Tilo[[:space:]]+Imager[[:space:]]+prepared' \
   || die "the Disk step did not preselect the staged plan"
 record_step 05-staged-installer ok 05-disk.txt
-console="$("$vm" console)"
-ic() { python3 "$dev_dir/installer-console.py" --socket "$console" "$@"; }
-field() { python3 "$dev_dir/installer-console.py" field "$@"; }
 ic invoke next@installer || die "installer rejected the staged disk"
 ic wait-step account --save "$evidence/06-account.json" || die "installer did not reach Account"
 [ "$(field "$evidence/06-account.json" /account/username)" = "$TILO_USER" ] \
