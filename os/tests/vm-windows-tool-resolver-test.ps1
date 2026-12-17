@@ -1,9 +1,9 @@
 # Run on Windows: pwsh -NoProfile -File os/tests/vm-windows-tool-resolver-test.ps1
 # Load the production function through its AST without starting or stopping a VM.
-param([string]$Source = (Join-Path $PSScriptRoot '../dev/vm-windows.ps1'))
+param([string]$Source = (Join-Path $PSScriptRoot '../dev/vm-windows.ps1'), [switch]$FirmwareOnly)
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
-if ([Environment]::OSVersion.Platform -ne [PlatformID]::Win32NT) {
+if (!$FirmwareOnly -and [Environment]::OSVersion.Platform -ne [PlatformID]::Win32NT) {
     throw 'This test requires native Windows command resolution'
 }
 $tokens = $null
@@ -11,14 +11,16 @@ $parseErrors = $null
 $ast = [Management.Automation.Language.Parser]::ParseFile(
     [IO.Path]::GetFullPath($Source), [ref]$tokens, [ref]$parseErrors)
 if ($parseErrors.Count) { throw "PowerShell parse errors: $parseErrors" }
-$functions = @($ast.FindAll({ param($node)
-    $node -is [Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq 'Resolve-Tool'
-}, $true))
-if ($functions.Count -ne 1) { throw 'Expected exactly one production Resolve-Tool function' }
-. ([scriptblock]::Create($functions[0].Extent.Text))
+foreach ($functionName in 'Resolve-Tool', 'Resolve-Firmware') {
+    $functions = @($ast.FindAll({ param($node)
+        $node -is [Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq $functionName
+    }, $true))
+    if ($functions.Count -ne 1) { throw "Expected exactly one production $functionName function" }
+    . ([scriptblock]::Create($functions[0].Extent.Text))
+}
 
 $saved = @{}
-foreach ($name in @('PATH', 'USERPROFILE', 'TILO_QEMU_IMG', 'TILO_QEMU_SYSTEM')) {
+foreach ($name in @('PATH', 'USERPROFILE', 'TILO_QEMU_IMG', 'TILO_QEMU_SYSTEM', 'TILO_EFI_CODE', 'TILO_EFI_VARS')) {
     $saved[$name] = [Environment]::GetEnvironmentVariable($name, 'Process')
 }
 $tempRoot = [IO.Path]::GetFullPath([IO.Path]::GetTempPath())
@@ -37,6 +39,27 @@ try {
         foreach ($tool in $tools) { [IO.File]::WriteAllText((Join-Path $dir "$tool.exe"), 'resolver fixture; never executed') }
     }
     $env:USERPROFILE = Join-Path $sandbox 'profile'
+    # Using an explicit QEMU path makes this part portable to any PowerShell host.
+    $env:TILO_QEMU_SYSTEM = Join-Path $fallbackDir 'qemu-system-aarch64.exe'
+    $env:TILO_EFI_CODE = $env:TILO_EFI_VARS = $null
+    $share = Join-Path (Split-Path $fallbackDir -Parent) 'share/qemu'
+    New-Item -ItemType Directory -Path $share -Force | Out-Null
+    $code = Join-Path $share 'edk2-aarch64-code.fd'
+    [IO.File]::WriteAllText($code, 'code')
+    if ((Resolve-Firmware) -cne $code) { throw 'Wrong firmware code' }
+    $rejected = $false
+    try { Resolve-Firmware -Variables | Out-Null } catch { $rejected = $true }
+    if (!$rejected) { throw 'Missing variables template accepted' }
+    foreach ($name in 'edk2-arm-vars.fd', 'edk2-aarch64-vars.fd') {
+        $template = Join-Path $share $name
+        [IO.File]::WriteAllText($template, 'vars')
+        if ((Resolve-Firmware -Variables) -cne $template) { throw "Expected $name" }
+    }
+    $env:TILO_EFI_VARS = Join-Path $share 'edk2-arm-vars.fd'
+    if ((Resolve-Firmware -Variables) -cne $env:TILO_EFI_VARS) { throw 'Ignored firmware override' }
+    Write-Output 'PASS: ARM firmware discovery and override'
+    if ($FirmwareOnly) { return }
+
     $cases = 0
     foreach ($useImg in @($false, $true)) {
         foreach ($useSystem in @($false, $true)) {

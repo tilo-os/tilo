@@ -110,7 +110,7 @@ TILO_SMP="${TILO_SMP:-4}"
 # The fallback is intentionally slower, but lets the release check run inside a
 # Kata-isolated CI runner without exposing the Kubernetes node's /dev/kvm.
 # `hvf` is Apple's Hypervisor.framework: a Homebrew QEMU on an Apple silicon Mac
-# running an aarch64 guest (set TILO_AAVMF_DIRS to its edk2 firmware).
+# running an aarch64 guest.
 TILO_ACCEL="${TILO_ACCEL:-auto}"
 # How long a boot may take to reach the greeter (or the installer) before
 # `vm.sh wait` fails it, and how long QEMU may take to open its monitor.
@@ -389,11 +389,11 @@ gssh() {
 # mode, still measures; re-seeded every boot outside a named cycle), persist,
 # microsoft (vendor keys: an owner-signed UKI does not boot), or the path of a
 # prepared store. TILO_OVMF_DIRS / TILO_AAVMF_DIRS say where to look for the
-# firmware (a Homebrew QEMU on a Mac names its edk2 directory here).
+# firmware. Leave ARM discovery to tilo-vm unless explicitly overridden.
 TILO_SECBOOT="${TILO_SECBOOT:-0}"
 TILO_SECBOOT_KEYS="${TILO_SECBOOT_KEYS:-none}"
 TILO_OVMF_DIRS="${TILO_OVMF_DIRS:-/usr/share/edk2/ovmf /usr/share/OVMF}"
-TILO_AAVMF_DIRS="${TILO_AAVMF_DIRS:-/usr/share/edk2/aarch64 /usr/share/AAVMF /usr/share/qemu-efi-aarch64}"
+TILO_AAVMF_DIRS="${TILO_AAVMF_DIRS:-}"
 # TILO_VM_S3=1 offers the guest suspend-to-RAM, which the monitor's
 # `system_wakeup` resumes (x86_64 only; ARM `virt` has no S3).
 TILO_VM_S3="${TILO_VM_S3:-0}"

@@ -59,6 +59,10 @@ Run `t test build/macos-imager-check-aarch64 build/macos-imager-check-x86_64`
 to type-check both Mac installers on Linux. The checks use the same features
 as the DMGs. They skip linking, packaging and launching the app.
 
+For changes to the ARM guest launcher, run `t test build/macos-vm-check-aarch64`
+to check the Mac host CLI on Linux. Then run the [installation scenario](../tools/tilo-vm/guide/scenarios.md)
+on Apple silicon to exercise QEMU and the firmware installed on the host.
+
 On Apple silicon, run both `install/macos-aarch64` and `install/macos-x86_64`.
 With both architectures in the catalog, open the standalone writer in
 each app. Both should offer the same USB images, including under Rosetta.

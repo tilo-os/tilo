@@ -107,11 +107,17 @@ function Resolve-InstallerBootstrap([string]$img) {
     return $bootstrap
 }
 
-function Resolve-Firmware([string]$name, [string]$override) {
+function Resolve-Firmware([switch]$Variables) {
+    $override = if ($Variables) { $env:TILO_EFI_VARS } else { $env:TILO_EFI_CODE }
     if ($override) { return (Resolve-Path -LiteralPath $override).Path }
     $qemu = Resolve-Tool 'qemu-system-aarch64'
     $root = Split-Path (Split-Path $qemu -Parent) -Parent
-    return (Resolve-Path -LiteralPath (Join-Path $root "share/qemu/$name")).Path
+    $names = if ($Variables) { 'edk2-aarch64-vars.fd', 'edk2-arm-vars.fd' } else { 'edk2-aarch64-code.fd' }
+    foreach ($name in $names) {
+        $path = Join-Path $root "share/qemu/$name"
+        if (Test-Path -LiteralPath $path -PathType Leaf) { return $path }
+    }
+    throw "Missing ARM firmware in $root/share/qemu. Expected $($names -join ' or ')."
 }
 
 function Get-VmProcess {
@@ -197,10 +203,10 @@ function Boot([bool]$installer, [string[]]$flags) {
         $disks += @('-drive', "if=none,id=codefixture,format=raw,readonly=on,file=$($fixture.FullName)", '-device', 'virtio-blk-pci,drive=codefixture,serial=tilo-code-fixture')
     }
     if (!(Test-Path -LiteralPath $vars)) {
-        $template = Resolve-Firmware 'edk2-arm-vars.fd' $env:TILO_EFI_VARS
+        $template = Resolve-Firmware -Variables
         Copy-Item -LiteralPath $template -Destination $vars
     }
-    $code = Resolve-Firmware 'edk2-aarch64-code.fd' $env:TILO_EFI_CODE
+    $code = Resolve-Firmware
     # ProcessStartInfo.ArgumentList keeps paths and comma-bearing QEMU options intact.
     @{ schema = 'tilo.installer-code-runtime.v1'; enabled = [bool]($installer -and $env:TILO_INSTALLER_CODE_FROM); port = $null; source = $null } |
         ConvertTo-Json | Set-Content -LiteralPath (Join-Path $cycleDir 'installer-code-channel.json')

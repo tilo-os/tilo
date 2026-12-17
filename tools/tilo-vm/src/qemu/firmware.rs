@@ -13,10 +13,31 @@ use super::{Arch, QemuError};
 
 pub const OVMF_DIRS: &[&str] = &["/usr/share/edk2/ovmf", "/usr/share/OVMF"];
 pub const AAVMF_DIRS: &[&str] = &[
+    #[cfg(target_os = "macos")]
+    "/opt/homebrew/share/qemu",
+    #[cfg(target_os = "macos")]
+    "/usr/local/share/qemu",
     "/usr/share/edk2/aarch64",
     "/usr/share/AAVMF",
     "/usr/share/qemu-efi-aarch64",
 ];
+
+pub(crate) const EDK2_ARM_CODE: &str = "edk2-aarch64-code.fd";
+
+/// QEMU used to ship one variables template for both ARM architectures.
+/// Always take the template from the same installation as the code.
+pub(crate) fn arm_vars(code: &Path, exists: &dyn Fn(&Path) -> bool) -> Option<PathBuf> {
+    let templates: &[&str] = match code.file_name()?.to_str()? {
+        "QEMU_EFI-pflash.raw" => &["vars-template-pflash.raw"],
+        "AAVMF_CODE.fd" => &["AAVMF_VARS.fd"],
+        EDK2_ARM_CODE => &["edk2-aarch64-vars.fd", "edk2-arm-vars.fd"],
+        _ => return None,
+    };
+    templates
+        .iter()
+        .map(|name| code.with_file_name(name))
+        .find(|path| exists(path))
+}
 
 const DNF_REMEDY: &str = "install edk2-ovmf (Fedora: sudo dnf install edk2-ovmf; in a distrobox: distrobox enter <box> -- sudo dnf install edk2-ovmf), or apt install ovmf (Debian/Ubuntu)";
 
@@ -111,7 +132,7 @@ pub fn resolve(request: &Request, exists: &dyn Fn(&Path) -> bool) -> Result<Firm
 
     if request.arch == Arch::Aarch64 {
         // AAVMF/QEMU_EFI is distributed under different names by Fedora and
-        // Debian-family hosts; both put a blank variable-store template next
+        // Debian-family hosts and by QEMU. Each puts a blank variable store next
         // to the read-only code image. Measured boot is never implied from an
         // arbitrary AAVMF build merely because it exposes a TPM device: the
         // TPM is there for what does not bind to PCRs, the TPM-and-secret
@@ -130,25 +151,29 @@ pub fn resolve(request: &Request, exists: &dyn Fn(&Path) -> bool) -> Result<Firm
         }
         let candidates: Vec<PathBuf> = dirs(&request.aavmf_dirs, AAVMF_DIRS)
             .iter()
-            .flat_map(|dir| [dir.join("QEMU_EFI-pflash.raw"), dir.join("AAVMF_CODE.fd")])
+            .flat_map(|dir| {
+                [
+                    dir.join("QEMU_EFI-pflash.raw"),
+                    dir.join("AAVMF_CODE.fd"),
+                    dir.join(EDK2_ARM_CODE),
+                ]
+            })
             .collect();
         let code = first(&candidates).ok_or_else(|| {
             QemuError::new(
                 "no AAVMF firmware found",
-                "install edk2-aarch64 (Fedora) or qemu-efi-aarch64 (Debian/Ubuntu), or name its directory with --aavmf-dir",
+                "install edk2-aarch64 (Fedora), qemu-efi-aarch64 (Debian/Ubuntu) or brew install qemu (macOS), or name the firmware directory with --aavmf-dir",
             )
         })?;
-        let template = match code.file_name().and_then(|n| n.to_str()) {
-            Some("QEMU_EFI-pflash.raw") => "vars-template-pflash.raw",
-            _ => "AAVMF_VARS.fd",
-        };
-        let vars = code.with_file_name(template);
-        if !exists(&vars) {
-            return Err(QemuError::new(
-                format!("AAVMF variable-store template missing: {}", vars.display()),
-                "reinstall the AAVMF package; its variable-store template sits next to the code image",
-            ));
-        }
+        let vars = arm_vars(&code, exists).ok_or_else(|| {
+            QemuError::new(
+                format!(
+                    "ARM variable-store template missing beside {}",
+                    code.display()
+                ),
+                "reinstall the firmware package that supplied this code image",
+            )
+        })?;
         notes.push(format!(
             "firmware: {} [raw] keys=none measures=unverified smm=0",
             code.display()
@@ -548,7 +573,7 @@ mod tests {
             assert!(error.detail.contains("2 MB"), "{error:?}");
         }
 
-        phase arm_firmware_matches_both_package_layouts_and_takes_a_tpm_unmeasured;
+        phase linux_arm_firmware_takes_a_tpm_unmeasured;
         {
             let fedora = files("/a", &["QEMU_EFI-pflash.raw", "vars-template-pflash.raw"]);
             let debian = files("/a", &["AAVMF_CODE.fd", "AAVMF_VARS.fd"]);
@@ -586,6 +611,25 @@ mod tests {
                 "{:?}",
                 with_tpm.notes
             );
+        }
+
+        phase qemu_arm_firmware_uses_its_own_matching_variables;
+        {
+            let dir = "/opt/homebrew/share/qemu";
+            let mut r = request(Arch::Aarch64, dir);
+            r.aavmf_dirs.push("/other".into());
+            let mut present = files(dir, &["edk2-aarch64-code.fd"]);
+            present.extend(files("/other", &["edk2-aarch64-vars.fd"]));
+            assert!(pick(&r, &present).is_err());
+            for template in ["edk2-arm-vars.fd", "edk2-aarch64-vars.fd"] {
+                present.insert(Path::new(dir).join(template));
+                let firmware = resolve(&r, &|path| present.contains(path)).unwrap();
+                assert_eq!(firmware.vars, Path::new(dir).join(template));
+                assert_eq!(firmware.format, "raw");
+                assert!(!firmware.measures);
+            }
+            r.secboot = true;
+            assert!(pick(&r, &present).is_err());
         }
 
         phase secboot_keeps_the_pristine_store_and_a_prepared_store_must_exist;

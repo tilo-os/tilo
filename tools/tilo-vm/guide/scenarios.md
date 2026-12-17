@@ -36,14 +36,23 @@ release signing or current-source acceptance. On an x86 host, select
 `TILO_ACCEL=tcg TILO_MEM=4096 TILO_SMP=2 TILO_DISTROBOX=""` explicitly; ARM
 software emulation can take substantially longer than native installation.
 
-An Apple silicon Mac runs the same ARM scenario natively under Hypervisor.framework
-with Homebrew's `qemu`, `socat`, `tesseract`, `imagemagick` and `util-linux`
-(for `setsid`, which is keg-only, so append `/opt/homebrew/opt/util-linux/bin` to
-`PATH`). Link Homebrew's `edk2-aarch64-code.fd` and `edk2-arm-vars.fd` into one
-directory as `AAVMF_CODE.fd` and `AAVMF_VARS.fd`, then run with
-`TILO_ACCEL=hvf TILO_VM_ARCH=aarch64 TILO_DISTROBOX="" TILO_AAVMF_DIRS=<that directory>`
-and `--graphics software`. The installer, the encrypted install and the target's
-cold boot take minutes, not hours.
+On an Apple silicon Mac, use an ARM64 installer disk in a virtual machine.
+Install Homebrew’s `qemu`, `socat`, `tesseract`, `imagemagick` and `util-linux`.
+Check that QEMU lists `hvf` before using Hypervisor.framework.
+
+```sh
+export PATH="$(brew --prefix util-linux)/bin:$PATH"
+qemu-system-aarch64 -accel help
+tilo-vm qemu firmware --arch aarch64
+TILO_ACCEL=hvf TILO_VM_ARCH=aarch64 TILO_DISTROBOX="" \
+  tilo-vm scenario install --medium /path/to/installer.qcow2 --graphics software
+```
+
+The firmware check and the install use Homebrew’s QEMU files directly. For
+a custom prefix, set `TILO_AAVMF_DIRS` to the directory containing
+`edk2-aarch64-code.fd` and its variables template. Pass that directory to
+the firmware check with `--aavmf-dir`. The install runs inside the VM and
+leaves the Mac’s partition layout alone.
 
 On Windows ARM64, use the native `tilo-vm.exe` and the WHPX transport:
 

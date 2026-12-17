@@ -337,10 +337,10 @@ pub fn evaluate(facts: &HostFacts, adapter: &str) -> Result<Choice, Missing> {
             let img = companion(facts, "qemu-img", qemu, system)
                 .map_err(|detail| missing(detail, fix.clone()))?;
             let share = qemu.parent().and_then(Path::parent).map(|p| p.join("share/qemu"));
-            let code = share.as_ref().map(|p| p.join("edk2-aarch64-code.fd"))
+            let code = share.as_ref().map(|p| p.join(crate::qemu::firmware::EDK2_ARM_CODE))
                 .filter(|p| p.is_file()).ok_or_else(|| missing("EDK2 AArch64 firmware not found beside QEMU".into(), fix.clone()))?;
-            let vars = share.as_ref().map(|p| p.join("edk2-arm-vars.fd"))
-                .filter(|p| p.is_file()).ok_or_else(|| missing("EDK2 ARM variables template not found beside QEMU".into(), fix.clone()))?;
+            let vars = crate::qemu::firmware::arm_vars(&code, &Path::is_file)
+                .ok_or_else(|| missing("EDK2 ARM variables template not found beside QEMU".into(), fix.clone()))?;
             let ps = facts.first("powershell.exe").ok_or_else(|| missing("powershell.exe not found".into(), fix.clone()))?;
             Ok(Choice { adapter: "whpx", tools: vec![
                 ToolPath::new(system, qemu), ToolPath::new("qemu-img", img),

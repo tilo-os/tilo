@@ -109,7 +109,7 @@ pub enum Accel {
     Kvm,
     Tcg,
     /// Apple's Hypervisor.framework: a Homebrew QEMU on an Apple silicon Mac
-    /// running an aarch64 guest (name its edk2 firmware with --aavmf-dir).
+    /// running an aarch64 guest.
     Hvf,
 }
 
@@ -590,7 +590,7 @@ pub struct MachineArgs {
     /// Where to look for OVMF (repeatable; default: the Fedora and Debian paths).
     #[arg(long = "ovmf-dir")]
     pub ovmf_dirs: Vec<PathBuf>,
-    /// Where to look for AAVMF (repeatable; default: the Fedora and Debian paths).
+    /// Override ARM firmware discovery (repeatable). Defaults include Homebrew on macOS.
     #[arg(long = "aavmf-dir")]
     pub aavmf_dirs: Vec<PathBuf>,
     /// Forward this host port on 127.0.0.1 to the guest's SSH port.
