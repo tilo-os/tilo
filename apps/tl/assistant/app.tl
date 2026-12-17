@@ -2900,7 +2900,7 @@ view welcome(
             message: "Ask a question, draft a note, organize tasks, or delegate work to a sub-agent.",
             inline: true,
         )
-        stack(gap: .tight, align: .center, max: 28rem) {
+        stack(gap: .related, align: .stretch, max: 28rem) {
             for s in subs.filter(s -> s.sub?.stands == .some(.needs_person)).take(2) {
                 if let sub = s.sub {
                     ui.Button("Review {sub.job}", icon: .hand, size: .small) {
@@ -2926,7 +2926,7 @@ view welcome(
 }
 
 view suggestion(a: Assistant, thread: Option<chat.Thread>, prompt: Text) {
-    ui.Button(prompt, icon: .arrow_up_right, fill) {
+    ui.Button(prompt, icon: .arrow_up_right, size: .large, fill) {
         on press: if let t = thread {
             ask_in_thread(a, t, RichText(prompt))
         } else { ask(a, RichText(prompt)) }
@@ -3128,7 +3128,7 @@ view model_controls(ag: workspace.Agent, place: State<Text>) {
                 if supported.any(x -> x == r) { .some(r) } else { .none }
             } else { .none }
             let default_level = model_default ?? ""
-            let effective_effort = chosen_effort ?? model_default ?? supported.first() ?? "medium"
+            let effective_effort = chosen_effort ?? default_level
             let effort_name = effort_label(.some(effective_effort))
             ui.PopoverButton(
                 std.say("Effort: {effort_name}"),
@@ -3136,6 +3136,15 @@ view model_controls(ag: workspace.Agent, place: State<Text>) {
                 side: .above,
             ) {
                 stack(gap: .tight) {
+                    if not supported.any(x -> x == default_level) {
+                        ui.ListRow(
+                            effort_label(.none),
+                            secondary: effort_description(.none),
+                            selected: chosen_effort == .none,
+                        ) {
+                            on activate: models.set_reasoning(provider: provider.id, effort: .none)
+                        }
+                    }
                     for level in supported {
                         let is_default = default_level != "" and level == default_level
                         let base_label = effort_label(.some(level))
@@ -3779,7 +3788,7 @@ view setup(a: Assistant, p: models.ModelProviders, onboarding: Bool = true) {
                 }
             }
         } else {
-            stack(gap: .related, align: .center, max: 22rem) {
+            stack(gap: .related, align: .stretch, max: 22rem) {
                 ui.Button(
                     "Sign in with ChatGPT",
                     icon: .openai,
