@@ -2013,7 +2013,8 @@ function dockMotion(surface) {
     if (!delta) return;
     // Preserve native trackpad momentum. Ease coarse wheel detents and
     // accumulate against their destination so a fast spin loses no steps.
-    const smooth = !reduced.matches && !event.deltaX && Math.abs(delta) >= 48;
+    const detent = !event.deltaX && Math.abs(delta) >= 48;
+    const smooth = detent && !reduced.matches;
     if (rolling && (rolling.lane !== lane || !smooth)) interrupt();
     const from = smooth && rolling?.smooth ? rolling.to : at;
     const to = Math.min(range, Math.max(0, from + delta));
@@ -2024,7 +2025,9 @@ function dockMotion(surface) {
     hideHint();
     if (pointer?.layer) move(event);
     rolling = {lane, smooth, to, x:event.clientX, y:event.clientY};
-    if (event.deltaX || (vertical && !smooth)) return;
+    // Even in reduced motion a wheel step must land immediately. Native
+    // vertical wheel scrolling can animate independently of the preference.
+    if (event.deltaX || (vertical && !detent)) return;
     lane.scrollTo({[vertical ? 'top' : 'left']:sign * to, behavior:smooth ? 'smooth' : 'instant'});
     event.preventDefault();
   }
