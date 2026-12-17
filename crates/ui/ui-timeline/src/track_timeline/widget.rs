@@ -387,7 +387,8 @@ impl TrackTimeline {
         let theme = self.theme.clone().unwrap_or_else(Theme::dark);
         let sp = &theme.tokens.spacing;
         let caption = f64::from(theme.text(TextRole::Caption).size);
-        let ruler_h = caption * 1.4 + f64::from(sp.s2) * 2.0 + 6.0;
+        let ruler_h = (caption * 1.4 + f64::from(sp.s2) * 2.0 + 6.0)
+            .max(f64::from(theme.tokens.metrics.min_pointer_target));
         let track_h = (caption * 1.4 * 3.0 + f64::from(sp.s2) * 2.0).max(44.0);
         let header_w = 132.0_f64.max(f64::from(sp.s16) * 2.0);
         (header_w, ruler_h, track_h)
@@ -602,10 +603,16 @@ impl TrackTimeline {
         None
     }
 
-    fn marker_flag(&self, geom: &Geom, marker: &Marker) -> Rect {
+    /// Pointer and accessibility share the target, kept inside the visible ruler.
+    fn marker_target(geom: &Geom, marker: &Marker) -> Option<Rect> {
         let x = geom.x_of(marker.at);
         let ruler = geom.ruler();
-        Rect::new(x - 5.0, ruler.y0 + 2.0, x + 5.0, ruler.y0 + 14.0)
+        if x < ruler.x0 || x > ruler.x1 {
+            return None;
+        }
+        let width = ruler.height().min(ruler.width());
+        let left = (x - width / 2.0).max(ruler.x0).min(ruler.x1 - width);
+        Some(Rect::new(left, ruler.y0, left + width, ruler.y1))
     }
 
     /// What a press at `point` takes hold of.
@@ -625,14 +632,22 @@ impl TrackTimeline {
             });
         }
         if point.y < ruler.y1 {
-            for (index, marker) in self.markers.iter().enumerate().rev() {
-                let flag = self.marker_flag(&geom, marker).inflate(3.0, 3.0);
-                if flag.contains(point) {
-                    return Some(Hold::Marker {
-                        index,
-                        offset: geom.time_at(point.x) - marker.at,
-                    });
-                }
+            // Where targets overlap, take the nearest flag, then the topmost one.
+            let distance = |marker: &Marker| (geom.x_of(marker.at) - point.x).abs();
+            if let Some((index, marker)) = self
+                .markers
+                .iter()
+                .enumerate()
+                .rev()
+                .filter(|(_, marker)| {
+                    Self::marker_target(&geom, marker).is_some_and(|r| r.contains(point))
+                })
+                .min_by(|(_, a), (_, b)| distance(a).total_cmp(&distance(b)))
+            {
+                return Some(Hold::Marker {
+                    index,
+                    offset: geom.time_at(point.x) - marker.at,
+                });
             }
             return Some(Hold::Playhead);
         }
@@ -2142,6 +2157,9 @@ impl Widget for TrackTimeline {
                 ),
         ];
         for marker in &self.markers {
+            let Some(target) = Self::marker_target(&geom, marker) else {
+                continue;
+            };
             let name = if marker.label.is_empty() {
                 tilo_ui_base::i18n::widget_format("timeline-marker", &[])
             } else {
@@ -2152,7 +2170,7 @@ impl Widget for TrackTimeline {
                     .with_name(name)
                     .with_value(timecode(marker.at, true))
                     .with_key(Self::marker_key(marker))
-                    .with_bounds(self.marker_flag(&geom, marker)),
+                    .with_bounds(target),
             );
         }
         for row in 0..self.tracks.len() {

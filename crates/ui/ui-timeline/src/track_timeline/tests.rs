@@ -318,6 +318,51 @@ tilo_test_env::scenario! {
         assert_eq!(floats(last.value.as_ref()), vec![5.0]);
     }
 
+    phase the_touch_ruler_seeks_right_up_to_the_audio_track;
+    {
+        use tilo_ui_base::interaction::InteractionEnvironment;
+        let touch = InteractionEnvironment::TOUCH;
+        for theme in [Theme::light(), Theme::dark()] {
+            for scale in [1.0, 1.5] {
+                let queue = tilo_ui_base::Intents::default();
+                let mut props = cut(&queue);
+                props.tracks.remove(0);
+                let mut timeline = laid(props);
+                timeline.layout_for(area(), &theme.clone().with_text_scale(scale).for_pointer(touch));
+                let tree = root(&timeline);
+                let bounds = ruler(&tree);
+                assert!(bounds.y1 - bounds.y0 >= f64::from(touch.minimum_target()));
+                assert!(bounds.y1 <= group(&tree, "a1").bounds.unwrap().y0);
+                let marker = tree.children.iter().find(|node| node.name.as_deref() == Some("Beat"))
+                    .and_then(|node| node.bounds).unwrap();
+                assert!(marker.x1 - marker.x0 >= f64::from(touch.minimum_target()));
+                assert!(marker.y1 - marker.y0 >= f64::from(touch.minimum_target()));
+                let corner = Point::new(marker.x0 + 0.5, marker.y1 - 0.5);
+                press(&mut timeline, corner, ModifiersState::empty());
+                let fired = queue.take();
+                assert_eq!(fired.len(), 1, "{fired:?}");
+                assert_eq!((fired[0].key.as_str(), fired[0].event.as_str()), ("m", "pressed"));
+                let lane = Lane::of(&timeline, 20.0);
+                let to = Point::new(corner.x + lane.x(12.0) - lane.x(8.0), corner.y);
+                drag(&mut timeline, corner, to);
+                let fired = queue.take();
+                assert_eq!(fired.len(), 1, "{fired:?}");
+                assert_eq!((fired[0].key.as_str(), fired[0].event.as_str()), ("m", "moved"));
+                assert!((floats(fired[0].value.as_ref())[0] - 12.0).abs() < 0.04);
+                let x = Lane::of(&timeline, 20.0).x(2.0);
+                press(&mut timeline, Point::new(x, bounds.y1 - 0.5), ModifiersState::empty());
+                assert_eq!(queue.take().last().unwrap().event, "seek");
+                let y = row_center(&timeline, "a1");
+                // The playhead now owns the two-second position, even on the track.
+                let inside_clip = Lane::of(&timeline, 20.0).x(3.0);
+                press(&mut timeline, Point::new(inside_clip, y), ModifiersState::empty());
+                let fired = queue.take();
+                assert_eq!(fired.len(), 1, "{fired:?}");
+                assert_eq!((fired[0].key.as_str(), fired[0].event.as_str()), ("c", "pressed"));
+            }
+        }
+    }
+
     phase a_marker_drags_along_the_ruler;
     {
         let queue = tilo_ui_base::Intents::default();
