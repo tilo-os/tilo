@@ -2163,9 +2163,7 @@ view composer_bar(
     } else { .none }
     let recent = recent_turns(said)
     let cost = recent.map(t -> t.cost).sum()
-    let tokens = recent
-        .map(t -> if t.tokens > 0 { t.tokens } else { t.input_tokens + t.output_tokens })
-        .sum()
+    let tokens = recent.map(t -> turn_tokens(t)).sum()
     let skills = chat.conversations.skills.filter(s -> s.name.trim() != "")
     stack(gap: .tight) {
         if let r = active_reply {
@@ -2237,12 +2235,7 @@ view composer_bar(
                 }
                 spacer()
                 if tokens > 0 or cost > 0.0 {
-                    let tok_part = if tokens > 0 {
-                        "{format_token_count(tokens)} tokens"
-                    } else { "" }
-                    let cost_part = if cost > 0.0 { "${cost.round(4)}" } else { "" }
-                    let sep = if tok_part != "" and cost_part != "" { " · " } else { "" }
-                    ui.Text("{tok_part}{sep}{cost_part}", role: .caption, secondary: true)
+                    usage_facts(tokens, 0, 0, cost)
                 }
             }
         }
@@ -2454,8 +2447,8 @@ view answer(
             if let t = attribution {
                 if t.state == "ended" and t.calls.is_empty() and t.output == "" {
                     let model = t.model.trim()
-                    let usage = turn_meta_caption(t)
-                    if model != "" or usage != "" or t.duration_ms > 0 {
+                    let usage = turn_tokens(t)
+                    if model != "" or usage > 0 or t.cost > 0.0 or t.duration_ms > 0 {
                         row(gap: .tight, align: .center, wrap: true) {
                             if model != "" {
                                 ui.Text(
@@ -2473,14 +2466,14 @@ view answer(
                                     secondary: true,
                                 )
                             }
-                            if usage != "" {
+                            if usage > 0 or t.cost > 0.0 {
                                 ui.PopoverButton(
                                     "Usage",
                                     icon: .info,
                                     icon_only: true,
                                     side: .above,
                                 ) {
-                                    ui.Text(usage, role: .caption)
+                                    usage_facts(usage, t.input_tokens, t.output_tokens, t.cost)
                                 }
                             }
                         }
@@ -2666,9 +2659,9 @@ view turn_trace(
                                     chat.turn_step(c, s, t.undoable)
                                 }
                             }
-                            let usage = turn_meta_caption(t)
-                            if usage != "" {
-                                ui.Text(usage, role: .caption, secondary: true)
+                            let usage = turn_tokens(t)
+                            if usage > 0 or t.cost > 0.0 {
+                                usage_facts(usage, t.input_tokens, t.output_tokens, t.cost)
                             }
                             if t.output != "" {
                                 ui.DisclosureRow(std.say("Turn output"), dense: true) {
@@ -3919,11 +3912,9 @@ fn turn_header(t: host.Invoked, steps: Int) -> Text {
     } else { heading }
 }
 
-/// Technical usage belongs with the expanded steps or the reply's info button.
-fn turn_meta_caption(t: host.Invoked) -> Text {
-    let tok = format_turn_tokens(t.tokens, t.input_tokens, t.output_tokens)
-    let cost = if t.cost > 0.0 { "${t.cost.round(4)}" } else { "" }
-    if tok == "" { cost } else if cost == "" { tok } else { "{tok} · {cost}" }
+/// Some providers report the input and output counts without a total.
+fn turn_tokens(t: host.Invoked) -> Int {
+    if t.tokens > 0 { t.tokens } else { t.input_tokens + t.output_tokens }
 }
 
 /// Compact token counter (`420`, `1.8k`, `1.2M`).
@@ -3939,14 +3930,20 @@ fn format_token_count(count: Int) -> Text {
     } else { "{count}" }
 }
 
-/// Compact token summary for one turn (`1.8k tokens` or `1.8k tokens (1.2k in / 620 out)`).
-fn format_turn_tokens(total: Int, input: Int, output: Int) -> Text {
-    let used = if total > 0 { total } else { input + output }
-    if used <= 0 {
-        ""
-    } else if input > 0 and output > 0 {
-        "{format_token_count(used)} tokens ({format_token_count(input)} in / {format_token_count(output)} out)"
-    } else { "{format_token_count(used)} tokens" }
+/// Keep each count with its label as the available width changes.
+view usage_facts(total: Int, input: Int, output: Int, cost: Float) {
+    row(gap: .related, align: .center, wrap: true) {
+        if total > 0 {
+            ui.Text("{format_token_count(total)} tokens", role: .caption, secondary: true)
+        }
+        if input > 0 and output > 0 {
+            ui.Text("{format_token_count(input)} input", role: .caption, secondary: true)
+            ui.Text("{format_token_count(output)} output", role: .caption, secondary: true)
+        }
+        if cost > 0.0 {
+            ui.Text("${cost.round(4)}", role: .caption, secondary: true)
+        }
+    }
 }
 
 /// The live activity heading also opens the steps that have finished.

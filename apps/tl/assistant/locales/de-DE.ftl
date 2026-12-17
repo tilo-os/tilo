@@ -92,8 +92,9 @@ d-usrn4eqr = Durchlauf-Kopfzeile
     .w-steps = { $steps } Schritte
 
 d-clmnq2wn = Token-Verbrauch
-    .w-tokens-in-out = { $format_token_count } Token ({ $format_token_count2 } Eingabe / { $format_token_count3 } Ausgabe)
     .w-tokens = { $format_token_count } Token
+    .w-input = { $format_token_count } Eingabe
+    .w-output = { $format_token_count } Ausgabe
 
 d-crgbkhdr = Durchlauf-Fortschritt
     .w-finishing-up = Wird abgeschlossen…
@@ -258,7 +259,6 @@ d-t6uhjun5 = Arbeitsbereich
     .w-manage-skills = Fähigkeiten verwalten
     .w-switched-to = Gewechselt zu { $cur_label }
     .w-ready-to-hand-over-from-to = Bereit für die Übergabe von { $prev_label } an { $next_label }
-    .w-tokens = { $format_token_count } Token
     .w-pinned = Angepinnt
     .w-edit-message = Nachricht bearbeiten
     .w-usage = Verbrauch
