@@ -9,6 +9,7 @@ use std::time::{Duration, Instant};
 
 use runtime_portal::origin_connector;
 use runtime_portal::session_services::fd_env;
+use tilo_test_env::SpawnUnderEnvLock as _;
 
 /// The slots the launcher hands the identity and clipboard services at, beside the origin
 /// connector's socket ([`origin_connector::CHILD_FD`]).
@@ -65,7 +66,7 @@ fn a_language_server_the_held_connections_start_inherits_no_service_socket() {
             Ok(())
         });
     }
-    let mut process = command.spawn().unwrap();
+    let mut process = command.spawn_locked().unwrap();
     drop((origin, identity, clipboard));
 
     // An instance attaches and opens a language server on the project.

@@ -314,7 +314,7 @@ async fn run_bench() {
 
     let dir = tempfile::tempdir().expect("tempdir");
     let (key, cert) = make_host_identity();
-    let endpoint = iroh::Endpoint::builder(iroh::endpoint::presets::N0)
+    let endpoint = iroh::Endpoint::builder(iroh::endpoint::presets::Minimal)
         .relay_mode(iroh::RelayMode::Disabled)
         .bind()
         .await
