@@ -1,0 +1,103 @@
+# Copy selected historical workspace content
+
+This is a partial, owner-operated recovery tool. Keep the historical server, API, identity,
+workspace and independent backup together. Never start a new daemon on their storage.
+The destination gets new records with new IDs and history. Membership, ownership, signatures,
+grants, authors, timestamps, issue numbers, comments, links and credentials stay on the source.
+No sign-in or group migration is performed.
+
+Use Python 3 and the matching authorized Tilo CLI in each environment. Use only a newly created,
+isolated offline destination that you own. Keep other writers paused for a consistent snapshot.
+Files uses `files#write-file` with `replace=false` for every creation, including retries.
+If a name is taken during import, inspect the destination before retrying. Upgrade both
+the CLI and service if this action is unavailable. Never substitute `files put`.
+The reader needs the selected-workspace content fix and headless record export support.
+Keep the plaintext archives private. Only use archives you made and reviewed yourself.
+
+## What can move
+
+- Tasks carries backlog or completed issue titles and completion state. Bodies, labels,
+  projects, attachments, comments, assignments, parent relationships, links and other
+  non-default details require manual export. Original issue numbers and ranks are not restored.
+- Notes carries uniquely titled, single-block Markdown notes. Readback uses Markdown export
+  so emphasis is checked. Nested notes must follow their parent in depth-first order. Tags, pictures, links and multi-block notes require
+  manual export. Block identifiers and edit history remain on the source.
+- Files carries complete UTF-8 text returned by a single path read, including relative paths.
+  Binary files, partial reads, paged folders and empty folders require manual export.
+  File metadata and old content references are not restored.
+- Other applications, discussions, membership and cross-resource relationships require separate
+  review on the old system. The tool only inspects the requested collection. Review inbound
+  references and any associations outside these views before using the copies.
+
+## Run
+
+On the historical side use the workspace UUID and a new output filename. Each command exports
+one collection. If it fails, retain the source and review that collection manually.
+
+```sh
+python3 transfer.py export tasks "$SOURCE" tasks
+python3 transfer.py export notes "$SOURCE" notes
+python3 transfer.py export files "$SOURCE" files
+```
+
+Move only the reviewed archives. In the separate destination profile check the exact UUID using
+`tilo --json do account/workspaces#list`. Enter the selected UUID independently for confirmation.
+
+```sh
+python3 transfer.py import tasks "$DESTINATION" tasks --confirm-destination "$CONFIRMED_UUID"
+python3 transfer.py import notes "$DESTINATION" notes --confirm-destination "$CONFIRMED_UUID"
+python3 transfer.py import files "$DESTINATION" files --confirm-destination "$CONFIRMED_UUID"
+```
+
+Retry the same archive in the same workspace. Existing tasks and notes must match an ordered
+prefix, and existing file paths must match their text. A mismatch stops the import. Successful
+earlier actions remain visible. If verification fails, keep the old environment and inspect the
+new records before deciding whether to continue. No rollback step writes to the source.
+
+## Product check
+
+The fictional source used the CLI, API and server from 0e60744816d on loopback. In a fresh
+disposable workspace the following actions prepare the fixture before export.
+
+```sh
+tilo -w "$SOURCE" do tasks#create title=Maple
+tilo -w "$SOURCE" do tasks#create title=Elm status=done
+tilo -w "$SOURCE" do notes#import-markdown title=Birch 'images=[]' 'markdown=Morning **dew**'
+tilo -w "$SOURCE" do notes#import-markdown title=Pine 'images=[]' 'markdown=Café on the *hill*'
+for folder in North South; do
+    printf '%s woodland 🍁\n' "$folder" > Oak.txt
+    tilo -w "$SOURCE" files put --to "$folder" Oak.txt
+done
+```
+
+Restart both source services with the same disposable state and export to new names.
+Compare each archive with its original using `cmp`. The checked native reader pair was
+ecdfca601c5 with the selected-workspace fix c0da4b7c560. Use a new second workspace created
+by `account/workspaces#create` in a different disposable profile. Run
+`python3 check.py "$DESTINATION" "$ARCHIVE_DIRECTORY" --interrupt`, restart the daemon,
+then repeat without `--interrupt`. This test deliberately stops after each collection's first
+successful write, retries through the CLI, checks conflicting archives and missing confirmation,
+and verifies the resulting records. It assumes the two tasks have different completion states.
+
+## Review before copying
+
+Run `python3 transfer.py inspect files "$SOURCE" files-review.json` with a new filename.
+Repeat for notes and tasks. A nonzero exit means keep that collection on the source and
+review the report. Files lists paths that could not be read completely as text. Notes and
+Tasks stop at the first unsupported record. The report covers only the requested view.
+It cannot inventory hidden relationships or detect secrets in free text. Review content
+before transfer. Keep reports private alongside the archives.
+
+Export compares two reads. Keep both workspaces quiescent throughout. Matching reads
+cannot establish an atomic snapshot. Use a fresh destination and retry only your own
+unchanged archive. Identical pre-existing records cannot be distinguished from a retry.
+The importer rejects ambiguous file paths and requires printable NFC names.
+A note's optional parent is the zero-based position of an earlier ancestor in the archive.
+The importer resolves it against the verified destination prefix and checks the parent on
+readback. Keep issue links on the original. The destination relation action needs a specific
+task reference and title matching cannot establish the identity of a linked issue.
+
+For a reader-only check without a historical service, pass `--fixture --interrupt` to
+check.py with a new directory and a fresh disposable destination. Restart the daemon and
+repeat without either flag. This creates fictional input with a nested note and exercises
+the reader only. It does not establish historical export compatibility.
