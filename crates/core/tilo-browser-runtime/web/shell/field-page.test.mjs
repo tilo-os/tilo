@@ -2339,7 +2339,17 @@ test('Assistant follows replies and a growing draft until the reader scrolls up'
         render(25, draft, ' more words'.repeat(30));
         const once = ${reduced} ? !arrival : !!arrival && reply.getAnimations()[0] === arrival;
         await frame();
-        const streamed = gap();
+        // The next chunk can render before the scroll from the previous
+        // chunk reaches the list's listener. The reader hasn't moved.
+        let advanced = false;
+        pane.addEventListener('scroll', () => {
+          reply.append(' another line'.repeat(6));
+          advanced = true;
+        }, {capture:true, once:true});
+        reply.append(' streaming'.repeat(6));
+        await frame();
+        await frame();
+        const streamed = advanced && gap();
         pane.scrollTop -= 48;
         await frame();
         const top = pane.scrollTop;

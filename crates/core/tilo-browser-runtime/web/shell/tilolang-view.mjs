@@ -2987,7 +2987,11 @@ export function mountTilolangApp({
           }
         };
         const track = () => {
-          state.pinned = !state.later && pane.scrollHeight - pane.clientHeight - pane.scrollTop <= 2;
+          // A scroll event from pin() can arrive after another chunk has
+          // grown the reply, before ResizeObserver sees the new height.
+          // Only leave the end if the reader moved off the last pinned offset.
+          const atPin = state.pinned && pane.scrollTop === state.pinTop;
+          state.pinned = !state.later && (atPin || pane.scrollHeight - pane.clientHeight - pane.scrollTop <= 2);
           showJump();
           if (!frame && !state.pinned && (state.earlier || state.later)) {
             frame = doc.defaultView.requestAnimationFrame(() => {
@@ -3029,7 +3033,10 @@ export function mountTilolangApp({
           if (header && !event.target.closest('[data-stop-prop]')) state.pinned = false;
         };
         const pin = () => {
-          if (state.pinned) pane.scrollTop = pane.scrollHeight;
+          if (state.pinned) {
+            pane.scrollTop = pane.scrollHeight;
+            state.pinTop = pane.scrollTop;
+          }
           // Collapsing the history may bring the end back into view
           // without moving scrollTop or emitting a scroll event.
           else track();
