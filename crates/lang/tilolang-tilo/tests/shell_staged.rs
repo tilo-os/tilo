@@ -488,3 +488,36 @@ fn the_bar_says_you_until_the_workspace_names_the_person() {
         "the bar says the name the reading gives: {labels:?}"
     );
 }
+
+#[test]
+fn the_macos_window_controls_leave_today_readable_beside_the_tasks_views() {
+    let theme = tilo_ui_base::Theme::light();
+    let (words, _) = ui::widget::window_header::header_row::test_measure_title(
+        &mut tilo_ui_base::font_catalog::fixture_renderer(),
+        &theme,
+        "Today",
+        None,
+    );
+    let mut shell = StagedWindow::staged("the macos preset", (1280, 800), theme);
+    assert!(
+        shell
+            .harness
+            .settle_for_capture(tilo_process_services::time::Duration::from_secs(10))
+    );
+    let tree = shell.harness.inspection();
+    let find = |widget: &str, name: &str| {
+        tree.root
+            .nodes()
+            .into_iter()
+            .find(|node| {
+                node.widget == widget
+                    && node.semantics.as_ref().and_then(|s| s.name.as_deref()) == Some(name)
+            })
+            .unwrap_or_else(|| panic!("missing {widget} for {name}"))
+            .rect
+    };
+    let [x, y, width, height] = find("NavShellTitle", "Today");
+    let [left, top, views, row] = find("ToggleGroup", "Tasks");
+    assert!(width + 0.5 >= words, "Today needs {words}, got {width}");
+    assert!(views > 0.0 && x + width <= left && y < top + row && y + height > top);
+}

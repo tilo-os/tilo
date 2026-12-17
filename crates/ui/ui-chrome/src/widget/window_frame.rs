@@ -387,30 +387,25 @@ fn name_fit(tabbed: bool) -> Fit {
     if tabbed { Fit::hug() } else { Fit::fill(1.0) }
 }
 
-/// Count controls only inside the shell's mounted slot. Stop at each button so
-/// the commands inside a menu never take space in the app's toolbar.
-fn control_slots(widget: &dyn Widget) -> usize {
+/// Reserve the mounted controls at their own size. A traffic light is
+/// smaller than a menu chip on a pointer display. Stop at focusable
+/// controls so the commands inside a menu never consume toolbar space.
+fn controls_room(widget: &dyn Widget, theme: &Theme, chip: f64) -> Option<f64> {
+    use crate::widget::window_controls::CONTROL_GAP;
     if widget.is_focusable() {
-        1
-    } else {
-        widget
-            .children()
-            .iter()
-            .map(|child| control_slots(*child))
-            .sum()
+        let width = widget
+            .as_any()
+            .and_then(|item| item.downcast_ref::<tilo_ui_controls::widget::Button>())
+            .and_then(|button| button.icon_only_width(theme));
+        return Some(width.unwrap_or(chip));
     }
-}
-
-fn controls_room(m: &HeaderRowMetrics, slots: usize) -> f64 {
-    use crate::widget::window_controls::{CONTROL_GAP, PILL_PAD};
-    if slots == 0 {
-        // Even without buttons, the app hosts the bar and its trailing inset.
-        return m.inset;
-    }
-    let count = tilo_ui_base::num::f64_of_usize(slots);
-    // The host already leaves its trailing inset and a gutter before the
-    // controls. Only reserve the buttons and the leading lip of the pill.
-    count * m.chip + (count - 1.0) * CONTROL_GAP + PILL_PAD
+    let mut room = None;
+    widget.for_each_child(&mut |child| {
+        if let Some(width) = controls_room(child, theme, chip) {
+            room = Some(room.map_or(width, |used| used + CONTROL_GAP + width));
+        }
+    });
+    room
 }
 
 /// Whether `widget` holds the window's tabs: a view names the tabs part on every window, so
@@ -819,7 +814,7 @@ impl WindowFrame {
 
     /// Offer the content's header row the window's bar — or take it away while the window's
     /// own tabs are the bar — and show the frame's own bar when nothing takes it.
-    fn offer_bar(&mut self, m: &HeaderRowMetrics) {
+    fn offer_bar(&mut self, m: &HeaderRowMetrics, theme: &Theme) {
         if self.tabbed || self.bar_in_shell {
             if let Some(body) = self.body_mut() {
                 crate::widget::window_header::offer_window_bar(body.as_mut(), None);
@@ -827,13 +822,16 @@ impl WindowFrame {
             self.merged = !self.tabbed;
             return;
         }
-        let slots = self
+        let controls_width = self
             .controls_row()
             .and_then(|row| row.child_mut(ACTIONS))
-            .map_or(0, |actions| control_slots(actions.as_ref()));
+            .and_then(|actions| controls_room(actions.as_ref(), theme, m.chip))
+            .map_or(m.inset, |width| {
+                width + crate::widget::window_controls::PILL_PAD
+            });
         let bar = WindowBar {
             controls_leading: self.controls_leading,
-            controls_width: controls_room(m, slots),
+            controls_width,
             lists_actions: self.lists_actions,
         };
         self.merged = self.body_mut().is_some_and(|body| {
@@ -1421,7 +1419,7 @@ impl Decorator for WindowFrame {
         self.motion = theme.motion();
         self.shadow_reach = window_reach(theme);
         let m = HeaderRowMetrics::resolve_for(theme, self.interaction);
-        self.offer_bar(&m);
+        self.offer_bar(&m, theme);
         self.build_bar(self.shape(), &m);
         #[allow(
             clippy::cast_possible_truncation,

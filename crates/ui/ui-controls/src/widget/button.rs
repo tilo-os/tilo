@@ -2516,10 +2516,30 @@ impl Button {
         )
     }
 
+    /// Intrinsic width of a single icon before the parent lays out its row.
+    /// Labelled controls and groups need a text or presence measurement.
+    #[must_use]
+    pub fn icon_only_width(&self, theme: &Theme) -> Option<f64> {
+        if self.icon.is_none()
+            || !self.label.is_empty()
+            || !self.faces.is_empty()
+            || self.fill_width
+            || self.transport.is_some()
+        {
+            return None;
+        }
+        let metrics = FaceMetrics::of_role(self.control_size, self.role, theme);
+        Some(self.target_height(self.scaled_metrics(metrics).height))
+    }
+
     fn face_height(&self) -> f64 {
         let height = self
             .transport
             .map_or(self.metrics_now().height, |(_, side)| side);
+        self.target_height(height)
+    }
+
+    fn target_height(&self, height: f64) -> f64 {
         // The theme already sizes every control for a finger under a coarse pointer
         // (`Theme::for_pointer`), the window bar's included; a transport face takes its side
         // from elsewhere, so it is held to the same target here.
