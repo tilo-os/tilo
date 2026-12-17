@@ -1523,6 +1523,45 @@ textarea.w-input { resize: vertical; min-height: 64px; }
   opacity: 1;
   pointer-events: auto;
 }
+.w-msg-head > .w-msg-more { display: none; }
+@supports selector(:popover-open) {
+  @media (hover: none) {
+    .w-msg-head:has(> .w-msg-more) { padding-inline-end: 40px; min-height: 24px; }
+    .w-msg-head > .w-msg-more {
+      display: inline-flex; position: absolute; inset-inline-end: 4px; top: 0;
+      width: 44px; height: 44px; color: var(--tilo-text-dim);
+    }
+    .w-msg:has(> .w-msg-head > .w-msg-more) > .w-hover-toolbar:not(:popover-open) { display: none; }
+  }
+  .w-msg > .w-hover-toolbar:popover-open {
+    position: fixed; inset: auto 0 max(12px, env(safe-area-inset-bottom)); margin: 0 auto;
+    box-sizing: border-box; width: min(360px, 100% - 24px); max-height: 70dvh;
+    overflow: auto; overscroll-behavior: contain; flex-direction: column; flex-wrap: nowrap;
+    align-items: stretch; padding: 6px; border-radius: var(--tilo-floating-radius, 14px);
+    color: var(--tilo-text); background: var(--tilo-floating-ground);
+    border: 1px solid var(--tilo-floating-edge, var(--tilo-border));
+    box-shadow: var(--tilo-floating-lift, 0 12px 32px rgba(0,0,0,.28));
+    opacity: 1; pointer-events: auto;
+    &::backdrop { background: rgb(0 0 0 / 24%); }
+    & > .w-menu-wrap { flex: none; flex-direction: column; }
+    & > .w-menu-wrap > :is(.w-menu-popup, .w-popover-body) {
+      position: static; min-width: 0; max-width: none; max-height: none;
+      border: none; box-shadow: none; background: transparent;
+      & :is(.w-btn, .w-menu-item) { min-height: 44px; min-width: 44px; font-size: 14px; }
+    }
+    &:has(> .w-menu-wrap.open) > :not(.w-menu-wrap.open) { display: none; }
+    & > .w-btn.icon-only, & > .w-menu-wrap > .w-btn.icon-only {
+      width: 100%; height: auto; min-height: 44px; flex: none; padding: 8px 12px;
+      justify-content: flex-start; gap: 12px; font-size: 15px; text-align: start;
+      &:not(:active, :focus-visible, [aria-pressed="true"]) { color: var(--tilo-text); }
+      &::after { content: attr(aria-label); white-space: normal; overflow-wrap: anywhere; }
+    }
+    @media (prefers-reduced-motion: no-preference) {
+      transition: translate var(--tilo-move, 160ms) var(--tilo-settle, ease-out), opacity var(--tilo-fade, 110ms) ease;
+      @starting-style { translate: 0 12px; opacity: 0; }
+    }
+  }
+}
 .w-toolbar-sep {
   display: inline-block;
   width: 1px;

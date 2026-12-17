@@ -1548,7 +1548,66 @@ test('file clicks preview, extend the selection and activate on the second click
   ]);
 });
 
-test('touch message actions stay below the reply and fit a narrow conversation', async t => {
+test('touch actions open for one message and keep their target across a streaming update', async t => {
+  const css = readFileSync(new URL('../../../../ui/ui-base/src/web_components.css', import.meta.url), 'utf8');
+  const body = ['one', 'two'].map(id => `<div class="w-list-item w-msg" data-k="${id}">
+    <div class="w-msg-head">Assistant<button type="button" class="w-btn icon-only w-msg-more" data-stop-prop="true">…</button></div>
+    <div class="w-reading">Message ${id}</div>
+    <div class="w-hover-toolbar" data-stop-prop="true" role="toolbar">
+      <button class="w-btn icon-only" data-ev="press" data-k="reply-${id}" aria-label="Reply"></button>
+      <div class="w-menu-wrap"><button class="w-btn icon-only" data-a="menu_toggle"
+        data-k="about-${id}" aria-label="About Ada"></button></div>
+    </div></div>`).join('');
+  const tab = await fixture(t, `
+    export default function init() {}
+    export function web_open_app(){return JSON.stringify({ok:true,handle:1,body:${JSON.stringify(body)}})}
+    export function web_set_reading(handle,key,body){return JSON.stringify({ok:true,body})}
+    export function web_act(handle,raw){
+      const {kind,key}=JSON.parse(raw);
+      if (kind==='menu_toggle') {
+        const doc=new DOMParser().parseFromString(JSON.parse(web_open_app()).body,'text/html');
+        const wrap=doc.querySelector('[data-k="'+key+'"]').parentElement;
+        wrap.classList.add('open');
+        wrap.insertAdjacentHTML('beforeend','<div class="w-popover-body">Ada</div>');
+        return JSON.stringify({ok:true,body:doc.body.innerHTML});
+      }
+      window.action=key;
+      return web_open_app();
+    }
+    export function web_close_app(){}
+  `);
+  await tab.send('Emulation.setTouchEmulationEnabled', {enabled:true});
+  await tab.send('Emulation.setDeviceMetricsOverride',{width:320,height:480,deviceScaleFactor:1,mobile:false});
+  const result = await tab.evaluate(`(async()=>{
+    const {mountTilolangApp}=await import('/shell/tilolang-view.mjs');
+    document.head.appendChild(document.createElement('style')).textContent = ${JSON.stringify(css)};
+    let app;
+    await new Promise(onReady=>app=mountTilolangApp({container:document.body,appDir:'apps/tl/assistant',
+      appId:'so.tilo.assistant',client:{onChanges(){return ()=>{};}},onReady}));
+    const trigger = document.querySelectorAll('.w-msg-more')[1];
+    const tools = document.querySelectorAll('.w-hover-toolbar')[1];
+    const compact = !tools.offsetHeight && trigger.offsetHeight >= 44 && trigger.offsetWidth >= 44;
+    trigger.click();
+    app.setReading('thread', ${JSON.stringify(body.replace('Message two','Message two continued'))});
+    const button = tools.querySelector('button');
+    const r = button.getBoundingClientRect();
+    const visible = tools.matches(':popover-open') && r.height >= 44 && r.left >= 0 && r.right <= innerWidth &&
+      r.bottom <= innerHeight && getComputedStyle(button,'::after').content.includes('Reply');
+    button.click();
+    const closed = !tools.matches(':popover-open');
+    trigger.click();
+    const about = tools.querySelector('[data-a="menu_toggle"]');
+    const labeled = getComputedStyle(about,'::after').content.includes('About Ada');
+    about.click();
+    const card = tools.querySelector('.w-popover-body')?.getBoundingClientRect();
+    const nested = tools.matches(':popover-open') && card?.height > 0 && card.bottom <= innerHeight;
+    app.dispose();
+    return {compact, visible, closed, labeled, nested, action:window.action};
+  })()`);
+  assert.deepEqual(result, {compact:true, visible:true, closed:true, labeled:true, nested:true, action:'reply-two'});
+});
+
+test('fallback touch message actions stay below the reply and fit a narrow conversation', async t => {
   const tab = await fixture(t);
   await tab.send('Emulation.setTouchEmulationEnabled', {enabled:true});
   const css = readFileSync(new URL('../../../../ui/ui-base/src/web_components.css', import.meta.url), 'utf8');

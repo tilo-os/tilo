@@ -997,6 +997,18 @@ impl WebWindow {
                     if let Some(ts) = formatted_time.as_deref() {
                         let _ = write!(out, "<time class=\"w-msg-time\">{}</time>", escape(ts));
                     }
+                    if node.children.iter().any(|child| {
+                        component_name(&child.kind) == Some("HoverToolbar")
+                            && !child.children.is_empty()
+                    }) {
+                        let _ = write!(
+                            out,
+                            r#"<button type="button" class="w-btn plain icon-only w-msg-more" data-stop-prop="true" aria-label="More actions">{}</button>"#,
+                            tilo_ui_base::icons::glyph_svg(
+                                tilo_ui_base::icons::Icon::MoreHorizontal
+                            )
+                        );
+                    }
                     out.push_str("</div>");
                 } else if let Some(ts) = formatted_time.as_deref() {
                     let _ = write!(out, "<time class=\"w-msg-time\">{}</time>", escape(ts));

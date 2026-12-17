@@ -240,6 +240,7 @@ function morphNode(existing, next, activeEl, preserveInputValue) {
   const nextNames = new Set(next.getAttributeNames());
   for (const attr of existing.getAttributeNames()) {
     if (attr === 'open' && existing.matches('details.w-overflow-menu')) continue;
+    if (attr === 'popover' && existing.matches('.w-msg > .w-hover-toolbar')) continue;
     if (attr === 'data-sidebar-collapsed' || attr === 'data-drawer-open' || attr === 'data-restoring') continue;
     if (attr === 'contenteditable' && existing.dataset?.a === 'edit') continue;
     if (!nextNames.has(attr)) existing.removeAttribute(attr);
@@ -2301,6 +2302,15 @@ export function mountTilolangApp({
     return false;
   }
 
+  // A person card or submenu inside the sheet also owns app menu state.
+  surface.addEventListener('toggle', ev => {
+    const tools = ev.target;
+    if (ev.newState !== 'closed' || !tools.matches('.w-msg > .w-hover-toolbar[popover]')) return;
+    // Restore normal hover behavior if the primary input device changes.
+    tools.removeAttribute('popover');
+    if (tools.querySelector(':scope > .w-menu-wrap.open')) sendWebCmd({kind: 'menu_close'});
+  }, true);
+
   // Click handling for direct `WebUiPage` elements
   // Close native overflow menus even when the action handler returns early.
   surface.addEventListener('click', ev => {
@@ -2313,6 +2323,22 @@ export function mountTilolangApp({
     const stopEl = ev.target?.closest?.('[data-stop-prop]');
     const stopPropActive = Boolean(stopEl && stopEl.dataset.stopProp !== 'false');
     if (stopPropActive) ev.stopPropagation();
+
+    // Link on demand so repeated panes need no document-wide IDs. The browser
+    // owns dismissal, focus return and the relationship to the trigger.
+    const more = ev.target?.closest?.('.w-msg-more');
+    if (more) {
+      const tools = more.closest('.w-msg')?.querySelector(':scope > .w-hover-toolbar');
+      if (tools) {
+        tools.popover = 'auto';
+        more.popoverTargetElement = tools;
+      }
+      return;
+    }
+    const action = ev.target?.closest?.('.w-msg > .w-hover-toolbar[popover] button');
+    if (action && !action.matches('[data-a="menu_toggle"], [data-menu-toggle]')) {
+      action.closest('.w-hover-toolbar').hidePopover();
+    }
 
     // Backdrop click outside `.w-modal` dismisses the modal cleanly
     if (ev.target?.classList?.contains?.('w-modal-backdrop')) {
