@@ -750,6 +750,19 @@ impl<'a> Caller<'a> {
         };
         let published = surface_version(id_of_app, surface);
         crate::lock(&self.server.v1.surfaces).insert(id, published.clone());
+        // A built-in provider can serve the package compiled from the same
+        // declarations. Both versions must match this build byte for byte.
+        if sent != published
+            && let Some(package) = fleet_catalogue::surface(id_of_app)
+            && surface_version(id_of_app, package) == sent
+            && collab_types::app_surface::Surfaces::process().serves_package(
+                id_of_app,
+                surface.as_bytes(),
+                package.as_bytes(),
+            )
+        {
+            return Ok(());
+        }
         changed(sent, &published, workspace)
     }
 

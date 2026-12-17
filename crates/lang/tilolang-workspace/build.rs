@@ -96,6 +96,41 @@ const CATALOGUE_SURFACES: &[&[(&str, &[&str])]] = &[
     ],
 ];
 
+/// Compile the shipping bundle and its record-only form from the same metadata.
+/// A host supplies platform imports itself and never runs the package's scenarios.
+/// The actual provider must match this projection before it can serve the package.
+fn package_pair(
+    apps: &Path,
+    app: &str,
+    platform: &[tilolang_tilo::tilolang::PackageMeta],
+    out: &Path,
+    pairs: &mut String,
+) -> Result<(), Box<dyn Error>> {
+    println!("cargo::rerun-if-changed=../../../apps/tl/{app}");
+    let mut bundle = tilolang_tilo::bundle::compiled(&apps.join(app), &[apps.to_owned()])?
+        .pop()
+        .ok_or("built-in app has no bundle")?;
+    let package = bundle.surface()?;
+    bundle.meta.scenarios.clear();
+    let provider = record_surface(
+        &bundle.meta,
+        bundle
+            .imports
+            .iter()
+            .map(|import| &import.meta)
+            .chain(platform),
+    )?;
+    std::fs::write(out.join(format!("{app}.package")), package)?;
+    std::fs::write(out.join(format!("{app}.provider")), provider)?;
+    let prefix = "concat!(env!(\"OUT_DIR\"), \"/";
+    write!(
+        pairs,
+        "BuiltInPackage {{ app: {:?}, package: include_bytes!({prefix}{app}.package\")), provider: include_bytes!({prefix}{app}.provider\")) }},",
+        bundle.meta.app
+    )?;
+    Ok(())
+}
+
 fn main() -> Result<(), Box<dyn Error>> {
     let apps = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../apps/tl");
     let out = Path::new(&std::env::var("OUT_DIR")?).to_owned();
@@ -105,6 +140,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         std::fs::read_to_string(apps.join(app).join(file))
     };
     let mut seen_apps = HashSet::new();
+    let mut pairs = String::from("&[");
     let mut built = String::from("&[");
     for group in BUILT_IN {
         let mut sources = Vec::new();
@@ -121,6 +157,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             .collect();
         built.push_str("&[");
         for ((app, _), package) in group.iter().zip(compile_each(&sources, &platform)?) {
+            package_pair(&apps, app, &platform, &out, &mut pairs)?;
             seen_apps.insert(package.meta.app.clone());
             let (wasm, ids) = (
                 out.join(format!("{app}.wasm")),
@@ -136,6 +173,8 @@ fn main() -> Result<(), Box<dyn Error>> {
         }
         built.push_str("],");
     }
+    pairs.push(']');
+    std::fs::write(out.join("packages.rs"), pairs)?;
     built.push(']');
     std::fs::write(out.join("built_in.rs"), built)?;
 
@@ -158,23 +197,9 @@ fn main() -> Result<(), Box<dyn Error>> {
             if !seen_apps.insert(package.meta.app.clone()) {
                 continue;
             }
-            let reads: Vec<_> = package
-                .meta
-                .uses
-                .iter()
-                .filter_map(|used_app| {
-                    compiled
-                        .iter()
-                        .map(|done| &done.meta)
-                        .chain(platform.iter())
-                        .find(|meta| &meta.app == used_app)
-                        .cloned()
-                })
-                .collect();
-            let bytes = tilolang_tilo::surface::surface_bytes_reading(
-                &[&package.meta],
-                &reads,
-                &tilolang_tilo::runtime::SourceWords,
+            let bytes = record_surface(
+                &package.meta,
+                compiled.iter().map(|done| &done.meta).chain(&platform),
             )?;
             let surface_file = out.join(format!("{dir}.surface.json"));
             std::fs::write(&surface_file, &bytes)?;

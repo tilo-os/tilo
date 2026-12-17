@@ -17,6 +17,7 @@ import { bytesToHex } from "@noble/hashes/utils.js";
 import { afterAll, describe, expect, setDefaultTimeout, test } from "bun:test";
 
 import { type Event, Refused, Tilo, type Workspace, rows, run } from "../src/index.ts";
+import { task, tasks } from "../src/types/tasks.ts";
 
 const PROFILE = process.env.TILO_RUNTIME_PROFILE;
 const suite = PROFILE ? describe : describe.skip;
@@ -94,6 +95,27 @@ suite("a daemon", () => {
     const tasks = await workspace.resource(TASK_LIST).load();
 
     expect(JSON.stringify(tasks.fields)).toContain(title);
+  });
+
+  test("reads another client’s edits through the generated Tasks contract", async () => {
+    const workspace = tilo.workspace();
+    const list = tasks(workspace, TASK_LIST);
+    const title = `contract-${once}`;
+    await list.new_task({ title });
+    let path: string | undefined;
+    for await (const row of rows(workspace, { path: TASK_LIST })) {
+      if (row.name === title) path = row.path;
+    }
+    if (!path) throw new Error("Tasks did not list the new task");
+    const editor = new Tilo();
+    try {
+      await task(editor.workspace(await workspace.id()), path).retitle({ title: `${title}-edited` });
+    } finally {
+      editor.close();
+    }
+    await list.load();
+    expect(JSON.stringify(list.fields)).toContain(`${title}-edited`);
+    await expect(list.action("$scenario")).rejects.toBeInstanceOf(Refused);
   });
 
   test("follows a change with a watch", async () => {

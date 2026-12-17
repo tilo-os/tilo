@@ -30,3 +30,21 @@ fn compile_each(
     }
     Ok(compiled)
 }
+
+/// The record provider reads its package imports and the platform packages
+/// supplied by the host. The runtime supplies the standard library separately.
+fn record_surface<'a>(
+    meta: &tilolang_tilo::tilolang::PackageMeta,
+    imports: impl Iterator<Item = &'a tilolang_tilo::tilolang::PackageMeta> + Clone,
+) -> Result<Vec<u8>, String> {
+    let reads: Vec<_> = meta
+        .uses
+        .iter()
+        .filter_map(|app| imports.clone().find(|used| &used.app == app).cloned())
+        .collect();
+    tilolang_tilo::surface::surface_bytes_reading(
+        &[meta],
+        &reads,
+        &tilolang_tilo::runtime::SourceWords,
+    )
+}

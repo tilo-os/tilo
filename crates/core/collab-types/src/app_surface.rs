@@ -61,6 +61,13 @@ impl Named {
     }
 }
 
+/// The two surfaces compiled from one built-in app's declarations.
+pub struct BuiltInPackage {
+    pub app: &'static str,
+    pub provider: &'static [u8],
+    pub package: &'static [u8],
+}
+
 /// The app surfaces a device knows, by app: what the changes to its records are decided
 /// against. A device knows its process's ([`Surfaces::process`]), which every free function of
 /// this module reads and names into; a test that runs several devices in one process, or many
@@ -69,6 +76,7 @@ impl Named {
 #[derive(Default)]
 pub struct Surfaces {
     named: Mutex<BTreeMap<String, Named>>,
+    packages: OnceLock<&'static [BuiltInPackage]>,
     /// The workspace records the system keeps for apps ([`crate::WORKSPACE_DOCUMENTS`]), by the
     /// app that keeps each: declared from their types as the device starts
     /// ([`Self::declare_system`]), whether or not the app is installed here.
@@ -203,7 +211,7 @@ impl Surfaces {
             .named
             .lock_recover()
             .get(app_id)
-            .is_some_and(|named| named.hash == hash)
+            .is_some_and(|named| !named.built_in && named.hash == hash)
         {
             return;
         }
@@ -214,6 +222,26 @@ impl Surfaces {
             Named::new(app_id, hash, bytes, Ok(file), false),
         );
         self.arrived();
+    }
+
+    /// The packages this host compiled alongside its built-in record providers.
+    pub fn name_packages(&self, packages: &'static [BuiltInPackage]) {
+        self.packages.get_or_init(|| packages);
+    }
+
+    /// Only the built-in provider may serve its matching package. Installing an
+    /// app replaces the provider, even if its bytes happen to be identical.
+    #[must_use]
+    pub fn serves_package(&self, app: &str, provider: &[u8], package: &[u8]) -> bool {
+        self.packages.get().is_some_and(|packages| {
+            packages
+                .iter()
+                .any(|pair| pair.app == app && pair.provider == provider && pair.package == package)
+        }) && self
+            .named
+            .lock_recover()
+            .get(app)
+            .is_some_and(|named| named.built_in && named.bytes == provider)
     }
 
     /// Whether `app`'s surface is the host's own ([`Self::register_built_in`]), with no package
@@ -793,6 +821,23 @@ mod tests {
             );
             register_package("test.surface-toml", toml);
             assert_eq!(bytes_of("test.surface-toml"), None);
+        }
+
+        phase only_the_matching_built_in_provider_serves_its_packaged_contract;
+        {
+            const APP: &str = "test.built-in-package";
+            const PROVIDER: &[u8] =
+                br#"{"resources":[{"kind":"test.item","label":"Item","version":1}]}"#;
+            const PACKAGE: &[u8] =
+                br#"{"resources":[{"kind":"test.item","label":"Item","version":2}]}"#;
+            let host = Surfaces::default();
+            host.name_packages(&[BuiltInPackage { app: APP, provider: PROVIDER, package: PACKAGE }]);
+            host.register_built_in_bytes(APP, PROVIDER);
+            assert!(host.serves_package(APP, PROVIDER, PACKAGE));
+            assert!(!host.serves_package(APP, PACKAGE, PACKAGE));
+            assert!(!host.serves_package(APP, PROVIDER, PROVIDER));
+            host.register_package(APP, PROVIDER);
+            assert!(!host.serves_package(APP, PROVIDER, PACKAGE));
         }
 
         phase a_built_in_surface_never_replaces_a_packages;

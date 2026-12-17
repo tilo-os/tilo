@@ -192,23 +192,9 @@ impl Packages {
         self.0
             .iter()
             .filter_map(|package| {
-                let reads: Vec<_> = package
-                    .meta
-                    .uses
-                    .iter()
-                    .filter_map(|app| {
-                        self.0
-                            .iter()
-                            .map(|used| &used.meta)
-                            .chain(self.1.iter())
-                            .find(|meta| &meta.app == app)
-                            .cloned()
-                    })
-                    .collect();
-                let bytes = tilolang_tilo::surface::surface_bytes_reading(
-                    &[&package.meta],
-                    &reads,
-                    &tilolang_tilo::runtime::SourceWords,
+                let bytes = record_surface(
+                    &package.meta,
+                    self.0.iter().map(|used| &used.meta).chain(self.1.iter()),
                 )
                 .ok()?;
                 Some((package.meta.app.clone(), bytes))
@@ -1075,6 +1061,8 @@ impl Records for crate::Service {
         reason = "a built-in package that does not compile is a bug of this build"
     )]
     fn surfaces(&self) -> Vec<(String, Vec<u8>)> {
+        use collab_types::app_surface::{BuiltInPackage, Surfaces};
+        Surfaces::process().name_packages(include!(concat!(env!("OUT_DIR"), "/packages.rs")));
         compiled()
             .as_ref()
             .expect("the packages built into this build compile")
