@@ -280,3 +280,53 @@ tilo_test_env::scenario! {
         );
     }
 }
+
+tilo_test_env::scenario! {
+    fn an_administrator_asked_at_a_file_sends_no_checkpoint_of_it;
+
+    phase a_whole_copy_renaming_a_file_they_must_ask_for_is_refused;
+    {
+        // A receiver takes only what is allowed: an Ask at the file refuses the administrator's
+        // write of it in pieces, so it keeps their whole record from carrying it in too.
+        let (mut peer, owner, key, cert, now) = member_of_the_folder();
+        assert!(
+            peer.governance_mut()
+                .declare_member(
+                    cert.user_public_key,
+                    crate::join::Role::Editor,
+                    true,
+                    None,
+                    &owner.0,
+                    now,
+                )
+                .unwrap()
+        );
+        peer.governance_mut()
+            .put_member_grants(
+                &[Grant::new(
+                    "asks-for-secret",
+                    Grantee::person(hex::encode(cert.user_public_key)),
+                    node_scope(SECRET),
+                    tilo_action_types::KindSet::UNDOABLE,
+                    Answer::Ask,
+                    Grantee::person(hex::encode(owner.1.user_public_key)),
+                )],
+                &owner.0,
+                now,
+            )
+            .unwrap();
+        let envelope = member_snapshot(
+            &peer,
+            &chunk(),
+            (&key, &cert),
+            |doc| move_entry(&chunk(), &cert, SECRET, doc),
+            |doc, nodes| {
+                let node = field_of(doc, nodes, SECRET);
+                doc.put(&node, "name", "stolen.md").unwrap();
+            },
+            now,
+        );
+        refused_at_the_tree(sent(&chunk(), envelope), &mut peer, now);
+        assert_eq!(name_of(&peer, SECRET).as_deref(), Some("\"secret.md\""));
+    }
+}

@@ -443,7 +443,8 @@ impl StatePeer {
     }
 
     /// Whether `policy` keeps the signer `allows` decides from any file of the workspace's tree:
-    /// a Deny of undoing at one of the tree's items that reaches them. Read from the policy, not
+    /// a grant of undoing at one of the tree's items that, whatever it answers, leaves them not
+    /// allowed there (a Deny, or an Ask, which a receiver takes as no). Read from the policy, not
     /// from the record sent, so a record new to this peer is no way around it.
     fn kept_from_a_file(
         &self,
@@ -452,8 +453,7 @@ impl StatePeer {
     ) -> bool {
         let tree = collab_types::receipt::tree_node_in(&self.core.workspace);
         policy.grants.iter().any(|grant| {
-            grant.answer == Answer::Deny
-                && grant.kinds.contains(ActionKind::Undoable)
+            grant.kinds.contains(ActionKind::Undoable)
                 && tree.covers(&grant.node)
                 && !allows(None, &grant.node, ActionKind::Undoable)
         })
