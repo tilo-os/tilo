@@ -3076,6 +3076,15 @@ test('Assistant keeps the first draft focused as it settles below the reply', as
         foot.parentElement.parentElement.style.width = '560px';
         const besideRail = y(app.surface.querySelector('.w-empty')) < y(field) &&
           y(field) < y(app.surface.querySelector('button'));
+        const pane = foot.parentElement.parentElement;
+        pane.style.height = '510px';
+        const starter = app.surface.querySelector('button');
+        if (y(field) >= y(starter) || starter.getBoundingClientRect().bottom > pane.getBoundingClientRect().bottom) {
+          throw Error('A short desktop split displaced the draft or clipped its starter');
+        }
+        pane.style.height = '360px';
+        if (y(field) <= y(starter)) throw Error('The keyboard covered the draft');
+        pane.style.height = '680px';
         const transcript = '<div class="w-vlist" data-follow-end="true"><div class="w-msg">Hello</div></div>';
         show(transcript);
         const move = foot.getAnimations()[0];

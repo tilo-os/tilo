@@ -1055,13 +1055,19 @@ html, body {
 /* In a roomy conversation, keep the first draft next to the question.
    Leave the editor mounted when the first message arrives or the keyboard
    shrinks the pane. Narrow and short panes retain the pinned footer. */
-@container draft-pane (width >= 520px) and (height >= 580px) {
+@container draft-pane (width >= 520px) and (height >= 500px) {
   .w-docked-content:has(> .w-col > .w-col:only-child > .w-empty.inline + .w-col > .w-btn[data-fill]) {
     &, & > .w-col, & > .w-col > .w-col { display: contents; }
     & .w-spacer { display: none; }
     & .w-empty.inline {
       flex: none;
       margin-block-start: auto;
+      @container draft-pane (height < 580px) {
+        padding-block: 0;
+        gap: 8px;
+        & .w-empty-icon { width: 40px; height: 40px; margin: 0; border-radius: 12px; }
+        & .w-empty-icon .tilo-glyph { width: 24px; height: 24px; }
+      }
       & .w-empty-title { font-size: clamp(24px, 4cqw, 30px); letter-spacing: -.03em; line-height: 1.2; }
       & .w-empty-msg { display: none; }
     }
