@@ -403,6 +403,8 @@ impl Workspaces {
 mod tests {
     use std::time::Duration;
 
+    use tilo_lock::MutexRecover as _;
+
     use crate::workspaces::fixtures::{hosting_device, test_host as test_holder};
 
     #[tokio::test]
@@ -412,8 +414,23 @@ mod tests {
         let server = test_holder(dir.path(), &key, &cert).await;
         let workspaces = server.workspaces().clone();
 
+        // The founding install can wake the workspace even after its records are
+        // visible: it flushes them and then looks up the apps to make their roots.
+        let (done, installed) = tokio::sync::oneshot::channel();
+        *workspaces.inner.creating.founding_done.lock_recover() = Some(done);
         let created = workspaces.create("Hibernation Test").await.unwrap();
         let ws_id = created.workspace.clone();
+        tilo_test_env::within("the founding install finishes", installed)
+            .await
+            .unwrap();
+        let apps = workspaces
+            .workspace(&ws_id)
+            .await
+            .unwrap()
+            .lock()
+            .await
+            .apps_in_store()
+            .unwrap();
         assert_eq!(workspaces.resident_count(), 1);
         assert_eq!(workspaces.hibernated_count(), 0);
 
@@ -435,6 +452,7 @@ mod tests {
         // First access transparently wakes the workspace from disk.
         let state = workspaces.workspace(&ws_id).await.unwrap();
         assert_eq!(state.lock().await.name(), "Hibernation Test");
+        assert_eq!(state.lock().await.apps_in_store().unwrap(), apps);
         assert_eq!(workspaces.resident_count(), 1);
         assert_eq!(workspaces.hibernated_count(), 0);
         assert!(!workspaces.is_hibernated(&ws_id));

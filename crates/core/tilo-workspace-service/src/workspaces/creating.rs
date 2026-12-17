@@ -20,12 +20,17 @@ const CREATING_AT_ONCE: usize = 16;
 pub(super) struct Creating {
     identities: std::sync::Mutex<HashMap<String, std::sync::Weak<AsyncMutex<()>>>>,
     turns: Arc<tokio::sync::Semaphore>,
+    /// A test waiting for this host's next founding install, including its app roots.
+    #[cfg(test)]
+    pub(super) founding_done: std::sync::Mutex<Option<tokio::sync::oneshot::Sender<()>>>,
 }
 
 impl Default for Creating {
     fn default() -> Self {
         Self {
             identities: std::sync::Mutex::default(),
+            #[cfg(test)]
+            founding_done: std::sync::Mutex::default(),
             turns: Arc::new(tokio::sync::Semaphore::new(CREATING_AT_ONCE)),
         }
     }
@@ -495,6 +500,8 @@ impl super::Workspaces {
         let founder = self.signing_device();
         let installed_by = hex::encode(founder.cert.user_public_key);
         let installed_at_ns = tilo_clock::unix_now_ns();
+        #[cfg(test)]
+        let done = self.inner.creating.founding_done.lock_recover().take();
         tokio::spawn(async move {
             let records = defaults
                 .into_iter()
@@ -518,6 +525,10 @@ impl super::Workspaces {
             // Each app the workspace runs has its root from this founding install on, as it has
             // from an install a member makes.
             workspaces.root_brought_over(&workspace).await;
+            #[cfg(test)]
+            if let Some(done) = done {
+                let _ = done.send(());
+            }
         });
     }
 
