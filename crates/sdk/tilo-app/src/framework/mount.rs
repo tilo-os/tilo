@@ -191,6 +191,11 @@ impl Decorator for LaunchedRoot {
         decorated
     );
 
+    fn accessibility(&self) -> Option<tilo_ui_base::a11y::AccessNode> {
+        self.save
+            .with_accessible_status(self.inner().accessibility())
+    }
+
     fn inner(&self) -> &(dyn Widget + 'static) {
         self.content.as_ref()
     }

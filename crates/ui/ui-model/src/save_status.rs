@@ -143,6 +143,36 @@ impl SaveStatusSurface {
         self.state.as_ref()
     }
 
+    /// Expose the latest save to a reader inspecting this window, even when
+    /// the bar is quiet. This is deliberately not a live announcement on
+    /// every keystroke. Keep the existing controls at their original indices.
+    #[must_use]
+    pub fn with_accessible_status(
+        &self,
+        root: Option<tilo_ui_base::a11y::AccessNode>,
+    ) -> Option<tilo_ui_base::a11y::AccessNode> {
+        use tilo_ui_base::a11y::{AccessNode, Role};
+
+        let Some(state) = self.state() else {
+            return root;
+        };
+        let label = match state {
+            SaveState::Idle => return root,
+            SaveState::Failed(_) => "save-status-failed",
+            SaveState::Saving if self.failure.is_some() => "save-status-failed",
+            SaveState::Saving if self.stage == Stage::NotSaved => "save-status-not-saved",
+            SaveState::Saving => "save-status-saving",
+            SaveState::Saved => "save-status-saved",
+        };
+        let mut root = root.unwrap_or_else(|| AccessNode::new(Role::Group));
+        root.children.push(
+            AccessNode::new(Role::StaticText)
+                .with_semantic_key("window-save-status")
+                .with_name(widget_text(label)),
+        );
+        Some(root)
+    }
+
     /// Move an unconfirmed save along at `now`: "Retrying…" (asking for a submission) past
     /// [`SAVE_STALL`], "Not saved" past [`SAVE_GIVE_UP`], and let a passing notice go once its time is
     /// up. Returns whether what the surface says changed.

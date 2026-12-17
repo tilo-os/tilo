@@ -6576,6 +6576,29 @@ fn a_pages_button_answers_a_pointer_press() {
     );
 }
 
+#[test]
+fn routine_saves_are_readable_without_a_visual_notice() {
+    tilo_ui_base::i18n::I18nManager::init("en-US");
+    let (mut app, mut page) = window();
+    page.receive();
+    let mut harness = ui::headless::Driver::new(ui::State::new(), Box::new(page), (900, 700));
+    harness.present_in_window_bar();
+    assert!(harness.a11y_node_named("Saved").is_none());
+
+    send(&mut app, &[ToUi::Save(wire::SaveStatus::Saving)]);
+    drawn_window(&mut harness).receive();
+    harness.relayout();
+    let status = node_named(&harness, "Saving…");
+    assert_eq!(ui::window_toolbar::notice(), None);
+
+    send(&mut app, &[ToUi::Save(wire::SaveStatus::Saved)]);
+    drawn_window(&mut harness).receive();
+    harness.relayout();
+    assert_eq!(node_named(&harness, "Saved"), status);
+    assert!(harness.a11y_node_named("Saving…").is_none());
+    assert_eq!(ui::window_toolbar::notice(), None);
+}
+
 /// A save the store refused stands in the bar with "Try again", whose press is the app's
 /// `SaveAgain`; one still under way says nothing, and the save that lands takes the failure down.
 #[test]

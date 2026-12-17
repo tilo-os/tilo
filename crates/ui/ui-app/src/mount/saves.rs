@@ -101,6 +101,15 @@ impl SaveIndicator {
         }
     }
 
+    /// The window's content with its current, inspectable save state.
+    #[must_use]
+    pub fn with_accessible_status(
+        &self,
+        root: Option<tilo_ui_base::a11y::AccessNode>,
+    ) -> Option<tilo_ui_base::a11y::AccessNode> {
+        self.surface.with_accessible_status(root)
+    }
+
     /// Keep the window's bar saying the save: its notice, and the mark on a document whose work
     /// is not yet saved.
     fn present(&self) {

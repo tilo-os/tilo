@@ -6500,6 +6500,11 @@ impl tilo_ui_base::widget::Decorator for AppWindow {
         }
     }
 
+    fn accessibility(&self) -> Option<tilo_ui_base::a11y::AccessNode> {
+        self.save
+            .with_accessible_status(self.inner().accessibility())
+    }
+
     fn inner(&self) -> &(dyn Widget + 'static) {
         self.body.as_ref()
     }

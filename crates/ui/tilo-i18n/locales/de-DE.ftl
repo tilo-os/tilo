@@ -642,6 +642,7 @@ save-status-stalled = Noch nicht gespeichert. Neuer Versuch…
 save-status-not-saved = Nicht gespeichert
 save-status-not-saved-named = „{ $document }“ wurde nicht gespeichert
 save-status-not-saved-notice = Deine Änderungen sind noch in { $app }.
+save-status-saving = Wird gespeichert…
 save-status-saved = Gespeichert
 save-status-failed = Speichern fehlgeschlagen
 save-status-failed-detail = Deine letzten Änderungen sind noch nicht gespeichert.

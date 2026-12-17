@@ -644,6 +644,7 @@ save-status-stalled = Couldn't save yet. Retrying…
 save-status-not-saved = Not saved
 save-status-not-saved-named = { $document } wasn't saved
 save-status-not-saved-notice = Your changes are still in { $app }.
+save-status-saving = Saving…
 save-status-saved = Saved
 save-status-failed = Save failed
 save-status-failed-detail = Your latest changes are not stored yet.
