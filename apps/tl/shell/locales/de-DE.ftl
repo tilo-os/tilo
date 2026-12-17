@@ -1877,12 +1877,12 @@ d-6eidrgir = Verlaufszeile
 d-o5w6ulql = Hinweise über Fenstern
 
 d-44soloo3 = Streifen wechseln
-    .w-previous-strip = Vorheriger Streifen · { $name }
+    .w-previous-strip = Vorheriger Streifen: { $name }
     .w-previous-strip-2 = Vorheriger Streifen
     .w-already-on-the-first-strip = Du bist schon im ersten Streifen
     .w-of = { $number } von { $len }
     .w-of-2 = { $len } von { $len2 }
-    .w-next-strip = Nächster Streifen · { $name }
+    .w-next-strip = Nächster Streifen: { $name }
     .w-next-strip-2 = Nächster Streifen
     .w-already-on-the-last-strip = Du bist schon im letzten Streifen
     .w-new-strip = Neuer Streifen

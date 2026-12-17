@@ -2559,7 +2559,7 @@ view strip_steps(rows: List<LayoutRow>, current: LayoutRow, workspace: Text) {
     row(gap: if shell.bar_size == .small { .sibling } else { .related }, align: .center) {
         ui.Button(
             if let previous = before {
-                "Previous strip · {previous.name}"
+                "Previous strip: {previous.name}"
             } else { "Previous strip" },
             icon: .chevron_left,
             icon_only: true,
@@ -2581,7 +2581,7 @@ view strip_steps(rows: List<LayoutRow>, current: LayoutRow, workspace: Text) {
             lines: 1,
         )
         ui.Button(
-            if let next = after { "Next strip · {next.name}" } else { "Next strip" },
+            if let next = after { "Next strip: {next.name}" } else { "Next strip" },
             icon: .chevron_right,
             icon_only: true,
             role: .bar,
