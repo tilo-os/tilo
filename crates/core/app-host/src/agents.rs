@@ -2018,7 +2018,7 @@ impl ServerAgents {
             }
         };
         let mut turn = turn.clone();
-        let (recalled, existing_reply) = scope.recall(&turn).await;
+        let (recalled, existing_reply) = scope.recall(&turn, &self.workspaces).await;
         turn.history = recalled;
         // The person's stop of this run reaches the turn at its next step, and ends a model call
         // under way: it is the cancel of the invocation that began the turn, whose flag
@@ -3145,11 +3145,12 @@ impl TurnScope {
     /// turn's agent reads it: the conversation's summary, then its messages up to that one, plus
     /// the published id of any existing non-view reply already written by this agent for the
     /// triggering message so retries edit it in place.
-    async fn recall(&self, turn: &Turn) -> (Vec<Recalled>, Option<String>) {
+    async fn recall(
+        &self,
+        turn: &Turn,
+        workspaces: &Workspaces,
+    ) -> (Vec<Recalled>, Option<String>) {
         let Some(place) = turn.ask.message() else {
-            return (Vec::new(), None);
-        };
-        let Some(reads) = self.provider.resource_reads() else {
             return (Vec::new(), None);
         };
         let member = turn.agent.member();
@@ -3160,8 +3161,13 @@ impl TurnScope {
             record: triggered::published(CHAT, &place.record),
         };
         if turn.private && turn.typed && turn.saved_by.is_none() {
-            // Chat projects a page only after the ordinary record grant and
-            // the app's own membership checks both admit this agent.
+            // A device turn's broker exposes no person reader. Check the same
+            // agent's grant on the held workspace in that case. Only Chat's
+            // signed action below reads the messages, after checking membership.
+            let reads = self
+                .provider
+                .resource_reads()
+                .unwrap_or_else(|| workspaces.resource_reads());
             if reads.may_read(&caller, &address).await.is_err() {
                 return (Vec::new(), None);
             }
@@ -3185,6 +3191,9 @@ impl TurnScope {
                 }
             };
         }
+        let Some(reads) = self.provider.resource_reads() else {
+            return (Vec::new(), None);
+        };
         match reads.read(&caller, &address).await {
             Ok(tilo_actions::remote::ResourceCopy::Read(read)) => (
                 recall::recalled(&read, &place.item, &member),

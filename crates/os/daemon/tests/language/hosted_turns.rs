@@ -1066,3 +1066,137 @@ fn a_provider_failure_after_a_task_write_allows_the_next_message_without_replayi
         assert_eq!(writes[0].made.len(), 1, "one task created");
     });
 }
+
+/// The second turn must recover the first exchange from Chat even when no
+/// in-memory conversation survives. Only the model's answers are scripted.
+#[test]
+fn direct_exchange_reaches_the_next_model_request_after_restart() {
+    const FIRST: &str = "Which tree shades the courtyard?";
+    const ANSWER: &str = "A silver maple shades it.";
+    const SECOND: &str = "When does the ferry sail?";
+    const LAST: &str = "The ferry sails at noon.";
+    const ELSEWHERE: &str = "Indigo kites are airborne.";
+    const OTHER_REPLY: &str = "The breeze is steady.";
+
+    host::run(|host| async move {
+        let host = host.as_ref();
+        make_scout(host).await;
+        let target = tilo_actions::remote::RemoteActionTarget::workspace_governance(
+            host.workspace(),
+            tilo_actions::remote::WORKSPACE_AGENT_CREATE,
+        );
+        host::output(host, target, json!({"name": "Pilot", "id": "pilot"}))
+            .await
+            .unwrap();
+        let (key, cert) = host.browser_key();
+        host.daemon()
+            .workspaces()
+            .enter(host.workspace(), (&cert, &key))
+            .await
+            .unwrap();
+        let mut conversation = None;
+        let model = scripted(
+            host,
+            [
+                Reply::text(ANSWER),
+                Reply::text(OTHER_REPLY),
+                Reply::text(LAST),
+            ],
+        );
+
+        for (turn, (agent, name, question, reply, expected)) in [
+            (SCOUT_ID, SCOUT, FIRST, ANSWER, &[FIRST, ANSWER][..]),
+            (
+                "pilot",
+                "Pilot",
+                ELSEWHERE,
+                OTHER_REPLY,
+                &[ELSEWHERE, OTHER_REPLY][..],
+            ),
+            (
+                SCOUT_ID,
+                SCOUT,
+                SECOND,
+                LAST,
+                &[FIRST, ANSWER, SECOND, LAST][..],
+            ),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            if question == SECOND {
+                host.restart().await;
+                // The workspace keeps its choice. Only the test responder is process local.
+                tilo_person_services::PersonServices::of(host.daemon().workspaces())
+                    .answer_models_with(model.clone());
+            }
+            let who = tilo_member_types::MemberId::agent(agent, host.person());
+            let link = host
+                .dial(key.clone(), Some(cert.clone()), host.workspace())
+                .await;
+            let mut request = host::call(
+                CHAT,
+                ActionAddress::new("tl:so.tilo.chat", "write_to"),
+                &json!({"who": who, "body": question}),
+            );
+            request.signed = Some(Box::new(
+                tilo_server_protocol::invocation::sign_invocation_now(
+                    host.workspace(),
+                    &request,
+                    &cert,
+                    &key,
+                    tilo_clock::unix_now_ns(),
+                )
+                .unwrap(),
+            ));
+            let sent = link.send(request).await;
+            assert!(
+                matches!(sent, Ok(tilo_actions::InvocationUpdate::Succeeded { .. })),
+                "Chat write: {sent:?}"
+            );
+            asked(&model, turn + 1).await;
+            let root = read_root(host, host.workspace(), host.person()).await;
+            let (id, _) = direct_in(&root, agent)
+                .or_else(|| direct_in(&root, name))
+                .expect("the direct conversation");
+            if agent == SCOUT_ID {
+                assert_eq!(conversation.get_or_insert_with(|| id.clone()), &id);
+            } else {
+                assert_ne!(conversation.as_ref(), Some(&id));
+            }
+            let deadline = tilo_test_env::hang_deadline();
+            loop {
+                let read = read_item(host, host.workspace(), host.person(), id.clone()).await;
+                let rows = read["fields"]["messages"]["items"].as_array().unwrap();
+                let labels: Vec<_> = rows
+                    .iter()
+                    .map(|row| row["label"].as_str().unwrap())
+                    .collect();
+                if labels.last().is_some_and(|text| text.contains(reply)) {
+                    assert_eq!(labels.len(), expected.len());
+                    for (label, words) in labels.iter().zip(expected.iter().copied()) {
+                        assert!(label.contains(words), "Chat row should contain {words}");
+                    }
+                    break;
+                }
+                assert!(Instant::now() < deadline, "Chat did not finish the reply");
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+            let calls = model.asked();
+            assert_eq!(calls.len(), turn + 1);
+            if question != SECOND {
+                continue;
+            }
+            let messages = serde_json::to_string(&calls[turn].request.messages).unwrap();
+            assert!(!messages.contains(ELSEWHERE));
+            assert!(!messages.contains(OTHER_REPLY));
+            let mut previous = None;
+            for words in [FIRST, ANSWER, SECOND] {
+                assert_eq!(messages.matches(words).count(), 1, "{words}");
+                let at = messages.find(words).unwrap();
+                assert!(previous.is_none_or(|before| before < at));
+                previous = Some(at);
+            }
+        }
+    });
+}
