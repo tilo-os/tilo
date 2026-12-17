@@ -794,11 +794,18 @@ check_assistant_simulator() {
   local bin app="$made/simulator/$name.app" device started="" failed=""
   local flags=(-c release --triple "$(uname -m)-apple-ios$minimum-simulator"
     --sdk "$(xcrun --sdk iphonesimulator --show-sdk-path)" --scratch-path "$made/swiftpm-simulator")
-  (cd "$here" && xcrun swift build "${flags[@]}" >&2)
-  bin="$(cd "$here" && xcrun swift build "${flags[@]}" --show-bin-path)"
   local appex="$app/PlugIns/AssistantWidgets.appex"
   rm -rf "$made/simulator"
   mkdir -p "$appex"
+  # WebKit needs the app's own identity to persist non-extractable device keys.
+  # Only the phone executable gets this simulator identity. The widget has no access to it.
+  local rights="$made/simulator/phone.entitlements"
+  plutil -create xml1 "$rights"
+  plist -c "Add :application-identifier string SIMULATOR0.$id" "$rights"
+  (cd "$here" && xcrun swift build "${flags[@]}" --product AssistantWidgets >&2 &&
+    xcrun swift build "${flags[@]}" --product AssistantPhone \
+      -Xlinker -sectcreate -Xlinker __TEXT -Xlinker __entitlements -Xlinker "$rights" >&2)
+  bin="$(cd "$here" && xcrun swift build "${flags[@]}" --show-bin-path)"
   cp "$bin/AssistantWidgets" "$appex/AssistantWidgets"
   fill "$assistant/Widgets-Info.plist" "$appex/Info.plist"
   stamp "$appex/Info.plist"
