@@ -276,14 +276,8 @@ view strips_view(a: Layout, lists: Bool, shared: Text) {
             scroll(axis: .both) {
                 start_cards()
             }
-        } else if space.compact and rows_of(a, workspace.key).len() == 1 {
-            // The single window owns scrolling at this width. A second
-            // horizontal scroll lane competes with the document for touch.
-            workspace_rows(a, workspace.key, lists, shared, true, fill)
         } else {
-            scroll(axis: .both) {
-                workspace_rows(a, workspace.key, lists, shared, space.compact, fill(1))
-            }
+            workspace_rows(a, workspace.key, lists, shared, space.compact, fill)
         }
     } else if a.waiting {
         // The person's workspace is on its way: its windows stand here once it is, and nothing
@@ -413,13 +407,22 @@ view start_cards() {
     }
 }
 
-/// The rows of one workspace this part's display shows, filling the room the shell gives them:
-/// they stand under one another, each the height of its share of the shell. One display shows
-/// every row; displays worked on apart each show their own.
+/// Leave enough height for a toolbar, a title and the document below.
+/// On shorter screens the current row gets the whole band. Its windows
+/// still pan horizontally, and each app owns its vertical scrolling.
 view workspace_rows(a: Layout, workspace: Text, lists: Bool, shared: Text, compact: Bool) {
-    stack(gap: .group, fill) {
-        for held in rows_of(a, workspace).filter(r -> row_shown_here(a, r)) {
-            rows_of_the_shell(a, held, lists, shared, compact, fill(1))
+    let rows = rows_of(a, workspace)
+    let assigned = rows.filter(r -> r.shown_on.any(output -> output == device.screen.output))
+    let here = if assigned.is_empty() { rows } else { assigned }
+    if compact or space.height < 24.0 * here.len().to_float() {
+        if let held = here.find(r -> r.current) ?? here.first() {
+            rows_of_the_shell(a, held, lists, shared, compact, fill)
+        }
+    } else {
+        stack(gap: .group, fill) {
+            for held in here {
+                rows_of_the_shell(a, held, lists, shared, compact, fill(1))
+            }
         }
     }
 }
@@ -442,6 +445,11 @@ view rows_of_the_shell(a: Layout, held: LayoutRow, lists: Bool, shared: Text, co
                 strip_window(a, s, lists, shared, fill(1))
             } else {
                 ui.EmptyState("No window here yet", inline: true)
+            }
+        } else if strips.len() == 1 {
+            // With no neighbour to pan to, leave the whole viewport to the app.
+            if let only = front {
+                row_window(a, only, lists, shared, fill)
             }
         } else if held.current {
             // The row in front is drawn at the pan the desktop presents beside the tree: what the
@@ -2529,53 +2537,87 @@ fn show_window_of_strip(key: Text) -> Option<device.Window> {
     return .none
 }
 
-/// The strip before the one in front peeks at the leading edge: a press there goes to it.
-/// Nothing where the workspace shows no strip behind the one in front, so no empty card stands
-/// at the edge.
-view strip_before(a: Layout) {
-    if let held = shown_workspace(a) {
-        let rows = rows_of(a, held.key)
-        if let current = row_in_front_here(a, rows) {
-            let at = rows.index_of(current) ?? 0
-            if let before = rows.at(at - 1) {
-                ui.Card {
-                    ui.Button(before.name, icon: .chevron_left, role: .plain) {
-                        on press: session.show_strip(workspace: held.key, strip: before.key)
-                    }
-                }
-            }
+/// A full bar can carry strip navigation alongside the strip menu.
+/// If the person hides that part, the edge controls remain available.
+fn strip_steps_in_bar(s: Shell, wide: Bool) -> Bool {
+    wide
+        and style_of(viewing) == "so.tilo.shell:strips"
+        and s.bar_fit == .full
+        and bar_shows(s)
+        and not (bar_is_traditional(s) and on_primary())
+        and s.bar_parts.any(p -> p.kind == .strip and p.shown)
+}
+
+/// Keep the arrows in place at either end so a repeated press never
+/// lands on New strip. The strip menu still jumps to any row by name.
+view strip_steps(rows: List<LayoutRow>, current: LayoutRow, workspace: Text) {
+    let at = rows.index_of(current) ?? 0
+    let number = at + 1
+    let before = rows.at(at - 1)
+    let after = rows.at(number)
+    row(gap: if shell.bar_size == .small { .sibling } else { .related }, align: .center) {
+        ui.Button(
+            if let previous = before {
+                "Previous strip · {previous.name}"
+            } else { "Previous strip" },
+            icon: .chevron_left,
+            icon_only: true,
+            role: .bar,
+            size: if shell.bar_size == .small {
+                .small
+            } else if shell.bar_size == .large { .large } else { .regular },
+            enabled: before != .none,
+            description: if before == .none { "Already on the first strip" },
+        ) {
+            on press: session.show_strip(workspace: workspace, strip: before?.key ?? current.key)
+        }
+        ui.Text(
+            "{number} of {rows.len()}",
+            reserve: "{rows.len()} of {rows.len()}",
+            role: .caption,
+            secondary: true,
+            numeric: true,
+            lines: 1,
+        )
+        ui.Button(
+            if let next = after { "Next strip · {next.name}" } else { "Next strip" },
+            icon: .chevron_right,
+            icon_only: true,
+            role: .bar,
+            size: if shell.bar_size == .small {
+                .small
+            } else if shell.bar_size == .large { .large } else { .regular },
+            enabled: after != .none,
+            description: if after == .none { "Already on the last strip" },
+        ) {
+            on press: session.show_strip(workspace: workspace, strip: after?.key ?? current.key)
+        }
+        ui.Button(
+            "New strip",
+            icon: .plus,
+            icon_only: true,
+            role: .bar,
+            size: if shell.bar_size == .small {
+                .small
+            } else if shell.bar_size == .large { .large } else { .regular },
+        ) {
+            on press: session.new_strip()
         }
     }
 }
 
-/// Where the person is among the strips, at the trailing edge, with the way to make another: the
-/// strip shown numbered against the workspace's count. Nothing while the workspace is one strip
-/// that holds nothing: there is nowhere else to go, nothing to count, and a new strip would be as
-/// empty as this one.
-view strip_count(a: Layout, has_bar: Bool) {
+/// A short shelf below the windows when the bar cannot hold the
+/// controls. Its natural height keeps every window action reachable.
+view strip_count(a: Layout, has_bar: Bool, joined: Bool) {
     if let held = shown_workspace(a) {
         let rows = rows_of(a, held.key)
-        if let current = row_in_front_here(a, rows) {
-            // New strip is available through the strip menu and Overview.
-            if rows.len() > 1 or not has_bar and row_holds_a_window(a, current.key) {
-                let at = rows.index_of(current) ?? 0
-                let number = at + 1
-                // The count and the new-strip press stand on one card: the band's windows run
-                // under it, so it needs a ground of its own to cover their words, and the two read
-                // as the one control the band keeps at its trailing edge. It hangs from that edge,
-                // so a longer count takes room from the band and never moves the press.
-                ui.Card {
-                    row(gap: .tight, align: .center) {
-                        ui.Text(
-                            "{number} of {rows.len()}",
-                            role: .caption,
-                            secondary: true,
-                            numeric: true,
-                            lines: 1,
-                        )
-                        ui.Button("New strip", icon: .plus, icon_only: true, role: .plain) {
-                            on press: session.new_strip()
-                        }
+        if let current = row_in_front_here(a, rows) ?? rows.first() {
+            if joined {
+                strip_steps(rows, current, held.key)
+            } else if rows.len() > 1 or not has_bar and row_holds_a_window(a, current.key) {
+                row(distribute: .center, align: .center) {
+                    ui.Chrome(shape: .rounded, edge: .bottom, material: .calm) {
+                        strip_steps(rows, current, held.key)
                     }
                 }
             }

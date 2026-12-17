@@ -102,7 +102,7 @@ view shell_view(a: Layout) screen "Desktop shell" {
             }
             // Preview the real places, without the desktop's resize or drop handlers.
             // Only the editor's handles and edge targets may rearrange the chrome.
-            shell_around(a, shown_style() == "so.tilo.shell:desktop", .none) {
+            shell_around(a, shown_style() == "so.tilo.shell:desktop", .none, false) {
                 if not space.compact and shown_style() == "so.tilo.shell:desktop" {
                     editor_windows(a, fill)
                 } else {
@@ -262,7 +262,7 @@ view bar(shared: Option<LayoutStrip>) {
                                 }
                                 if part.kind == .strip and shared != .none {
                                     row(gap: .related, align: .center) {
-                                        strip_part()
+                                        strip_part(wide)
                                         if let s = shared, p = strip_place(layout, s) {
                                             ui.Text(
                                                 place_own_title(p),
@@ -432,7 +432,7 @@ view bar_part(part: BarPart, narrow: Bool, compact: Bool, wide: Bool, sharing: B
             // person picked is never out of reach, and no control is pressed into its neighbour
             // to keep it here.
             if not narrow {
-                style_menu(compact or not wide)
+                style_menu(shell.editing == "" or compact or not wide)
             }
         }
     } else if part.kind == .workspace {
@@ -440,7 +440,7 @@ view bar_part(part: BarPart, narrow: Bool, compact: Bool, wide: Bool, sharing: B
     } else if part.kind == .app_menu {
         action_bar(layout, BarRoom.menus)
     } else if part.kind == .strip {
-        strip_part()
+        strip_part(wide)
     } else if part.kind == .people {
         row(gap: .related, align: .center) {
             if not compact and not frames_style() {
@@ -705,13 +705,13 @@ action rename_workspace(key: Text, name: Text) {
 ///
 /// Renaming types over the button where it stands, rather than in a sheet: the strip's name is
 /// what the person is looking at, and Enter keeps it.
-view strip_part() {
+view strip_part(wide: Bool) {
     state renaming: Text = ""
     state renamed: Text = ""
-    let workspace = front_workspace()
-    let strips = layout.rows.filter(r -> r.workspace == workspace)
+    let workspace = shown_workspace(layout)?.key ?? ""
+    let strips = rows_of(layout, workspace)
     // The strip this display shows: displays worked on apart each name their own.
-    let current = row_in_front_here(layout, strips)
+    let current = row_in_front_here(layout, strips) ?? strips.first()
     if renaming != "" {
         ui.TextInput(
             bind: renamed,
@@ -722,44 +722,54 @@ view strip_part() {
             on cancel: set(renaming, "")
         }
     } else if let shown = current {
-        ui.MenuButton(
-            shown.name,
-            icon: .chevron_right,
-            role: .bar,
-            size: if shell.bar_size == .small {
-                .small
-            } else if shell.bar_size == .large { .large } else { .regular },
-        ) {
-            for r in strips {
-                ui.MenuItem(r.name, checked: r.key == shown.key, icon: .columns_2) {
-                    on choose: session.show_strip(workspace: workspace, strip: r.key)
-                }
+        // Workspace and first strip often share a name. Keep separate
+        // controls with distinct accessible names and only print it once.
+        let repeats = shown.name == front_workspace_name()
+            and shell.bar_parts.any(part -> part.kind == .workspace and part.shown)
+        row(gap: .tight, align: .center) {
+            if strips.len() > 1 and strip_steps_in_bar(shell, wide) {
+                strip_steps(strips, shown, workspace)
             }
-            ui.MenuItem("New strip", icon: .plus) {
-                on choose: session.new_strip()
-            }
-            if let cur = current {
-                ui.MenuItem("Rename {cur.name}", icon: .pencil) {
-                    on choose: set(renaming, cur.key).then(set(renamed, ""))
-                }
-                if strips.len() > 1 {
-                    // Its windows are carried into the strip after it, so deleting it takes
-                    // nothing from the person.
-                    ui.MenuItem("Delete {cur.name}", icon: .trash, destructive: true) {
-                        on choose: session.delete_strip(strip: cur.key)
+            ui.MenuButton(
+                if repeats { "Strip {shown.name}" } else { shown.name },
+                icon: .columns_2,
+                icon_only: repeats,
+                role: .bar,
+                size: if shell.bar_size == .small {
+                    .small
+                } else if shell.bar_size == .large { .large } else { .regular },
+            ) {
+                for r in strips {
+                    ui.MenuItem(r.name, checked: r.key == shown.key, icon: .columns_2) {
+                        on choose: session.show_strip(workspace: workspace, strip: r.key)
                     }
                 }
-                if let before = strips.previous(cur) {
-                    ui.MenuItem("Move {cur.name} left", icon: .arrow_left) {
-                        on choose: session.move_strip(strip: cur.key, before: before.key)
-                    }
+                ui.MenuItem("New strip", icon: .plus) {
+                    on choose: session.new_strip()
                 }
-                if let at = strips.index_of(cur) {
-                    if at + 1 < strips.len() {
-                        ui.MenuItem("Move {cur.name} right", icon: .arrow_right) {
-                            on choose: if let after = strips.at(at + 2) {
-                                session.move_strip(strip: cur.key, before: after.key)
-                            } else { session.move_strip(strip: cur.key) }
+                if let cur = current {
+                    ui.MenuItem("Rename {cur.name}", icon: .pencil) {
+                        on choose: set(renaming, cur.key).then(set(renamed, ""))
+                    }
+                    if strips.len() > 1 {
+                        // Its windows are carried into the strip after it, so deleting it takes
+                        // nothing from the person.
+                        ui.MenuItem("Delete {cur.name}", icon: .trash, destructive: true) {
+                            on choose: session.delete_strip(strip: cur.key)
+                        }
+                    }
+                    if let before = strips.previous(cur) {
+                        ui.MenuItem("Move {cur.name} left", icon: .arrow_left) {
+                            on choose: session.move_strip(strip: cur.key, before: before.key)
+                        }
+                    }
+                    if let at = strips.index_of(cur) {
+                        if at + 1 < strips.len() {
+                            ui.MenuItem("Move {cur.name} right", icon: .arrow_right) {
+                                on choose: if let after = strips.at(at + 2) {
+                                    session.move_strip(strip: cur.key, before: after.key)
+                                } else { session.move_strip(strip: cur.key) }
+                            }
                         }
                     }
                 }

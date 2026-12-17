@@ -1,9 +1,11 @@
-/// Three strips of places, one workspace under the bar: the window tiles the person works in, one
-/// under the other, and the trailing card that counts where they are among them.
-///
-/// Each strip shows a place of a kind this build has no document for, so the count is read over
-/// windows that stand whatever outside services hold.
-scenario "three strips of places" {
+/// Three named strips with navigation in the desktop bar or at the
+/// window edge, depending on the space available.
+scenario "three strips of places" -> Layout {
+    let s = shell
+    s.bar_shown = true
+    stage(device.time, device.Time(clock: "4:28 PM"))
+    let v = viewing
+    v.style = "so.tilo.shell:strips"
     let d = root Layout
     d.person = "Ada Lovelace"
     stage(device.overlays, device.Overlays(here: "none"))
@@ -20,7 +22,8 @@ scenario "three strips of places" {
         )
         .key
     let one = a_strip(d, first, "One", 667)
-    a_foreign_place(d, one, 0, "A terminal")
+    a_note_place(d, one, 0)
+    d.front = one
     let second = d.rows
         .insert(
             LayoutRow(
@@ -45,4 +48,5 @@ scenario "three strips of places" {
         .key
     let three = a_strip(d, third, "Three", 667)
     a_foreign_place(d, three, 2, "A document")
+    d
 }

@@ -1,6 +1,6 @@
-//! The strip band's trailing count: where the person is among their strips, and the press that
-//! makes another. Both stand on one ground at the band's trailing edge, clear of it, and the
-//! press is a control a finger reaches; the count keeps its card at the longest count the band
+//! Strip navigation in the bar and on a narrower display: where the person is among their strips, and the press that
+//! makes another. Narrow bars leave both on a shelf below the windows. The
+//! press is a control a finger reaches; the count fits the shelf at the longest count the band
 //! can show, also in German.
 //!
 //! The scenario stages the three strips as the session publishes them, so what the count reads is
@@ -48,6 +48,14 @@ fn staged(theme: Theme, viewport: (u32, u32)) -> StagedWindow {
 /// its own, so the drawn node that carries them says where it stands.
 #[track_caller]
 fn bounds(shell: &StagedWindow, name: &str) -> AccessBounds {
+    if let Some(target) = shell
+        .accessible()
+        .into_iter()
+        .find(|node| node.name.as_deref() == Some(name))
+        .and_then(|node| node.bounds)
+    {
+        return target;
+    }
     let snapshot = shell.harness.inspection();
     let rect = snapshot
         .root
@@ -78,16 +86,16 @@ fn bounds(shell: &StagedWindow, name: &str) -> AccessBounds {
     }
 }
 
-/// The card `within` stands on: the one drawn surface holding both what the person reads and
+/// The shelf `within` stands on: the one drawn surface holding both what the person reads and
 /// what they press. Its rect is `[x, y, width, height]`.
 #[track_caller]
-fn card_holding(shell: &StagedWindow, within: &[AccessBounds]) -> [f64; 4] {
+fn shelf_holding(shell: &StagedWindow, within: &[AccessBounds]) -> [f64; 4] {
     let snapshot = shell.harness.inspection();
     snapshot
         .root
         .nodes()
         .into_iter()
-        .filter(|node| node.widget == "Card")
+        .filter(|node| node.widget == "Chrome")
         .map(|node| node.rect)
         .find(|rect| {
             within.iter().all(|held| {
@@ -97,7 +105,7 @@ fn card_holding(shell: &StagedWindow, within: &[AccessBounds]) -> [f64; 4] {
                     && held.y1 <= rect[1] + rect[3] + 0.5
             })
         })
-        .unwrap_or_else(|| panic!("a card holds {within:?}"))
+        .unwrap_or_else(|| panic!("a shelf holds {within:?}"))
 }
 
 /// The highest contrast any ink inside `held` keeps against `ground`, read from the drawn frame.
@@ -127,58 +135,92 @@ fn best_contrast(shell: &StagedWindow, held: AccessBounds, ground: (f64, f64)) -
     best
 }
 
-/// The count and the new-strip press stand on one card at the band's trailing edge, in the dark
-/// and the light, the press a target a finger reaches, and the count's words read against the
-/// card's own ground.
+/// A tall screen can stack all three rows. Shorter screens give the
+/// current row all the space above the same controls.
 #[test]
-fn the_count_stands_on_its_card_at_the_trailing_edge_in_both_themes() {
-    let themes: [fn() -> Theme; 2] = [Theme::dark, Theme::light];
-    for theme in themes {
-        let sample = theme();
-        let group = f64::from(sample.tokens.spacing.rhythm.group);
-        let target = f64::from(sample.tokens.metrics.min_pointer_target);
-        let shell = staged(sample, (1280, 800));
-        let said = shell.said();
-        assert!(
-            said.iter().any(|words| words == "1 of 3"),
-            "the trailing card counts the strips: {said:?}"
-        );
-        assert!(
-            said.iter().any(|words| words == "New strip"),
-            "and offers the next one: {said:?}"
-        );
+fn narrow_navigation_stays_below_the_apps_in_both_themes() {
+    for theme in [Theme::light, Theme::dark] {
+        for (width, height, expected) in [(320, 568, 1), (768, 1024, 1), (768, 1600, 3)] {
+            let sample = theme();
+            let target = f64::from(sample.tokens.metrics.min_pointer_target);
+            let mut shell = staged(sample, (width, height));
+            let count = bounds(&shell, "1 of 3");
+            let next = bounds(&shell, "Next strip · List");
+            let press = bounds(&shell, "New strip");
+            let surface = shelf_holding(&shell, &[count, next, press]);
+            assert!(surface[0] >= 0. && surface[0] + surface[2] <= f64::from(width));
+            assert!(
+                surface[1] > f64::from(height) * 0.7
+                    && surface[1] + surface[3] <= f64::from(height)
+            );
+            assert!(
+                count.x1 <= next.x0 && next.x1 <= press.x0,
+                "{count:?} {next:?} {press:?}"
+            );
+            for item in [next, press] {
+                assert!(
+                    item.x1 - item.x0 >= target - 0.5 && item.y1 - item.y0 >= target - 0.5,
+                    "{item:?} needs {target}"
+                );
+            }
+            let ratio = best_contrast(&shell, count, (count.x0, surface[1] + 5.0));
+            assert!(ratio >= 4.5, "strip count contrast {ratio}");
+            let windows = shell
+                .said()
+                .into_iter()
+                .filter(|label| label == "Maximize")
+                .count();
+            assert_eq!(windows, expected, "{width}×{height}");
+            shell.called.take();
+            shell.press("Next strip · List");
+            assert!(
+                shell
+                    .called
+                    .calls()
+                    .iter()
+                    .any(|(name, _)| name == "show-strip" || name.ends_with(".show-strip"))
+            );
+        }
+    }
+}
+
+/// Strip navigation shares the menu's bar, leaving app content unobstructed.
+#[test]
+fn a_wide_bar_keeps_navigation_beside_the_strip_and_steps_to_the_next_row() {
+    for theme in [Theme::light(), Theme::dark()] {
+        let target = f64::from(theme.tokens.metrics.min_pointer_target);
+        let mut shell = staged(theme, (1280, 800));
+        let menu = bounds(&shell, "Morning");
         let count = bounds(&shell, "1 of 3");
-        let press = bounds(&shell, "New strip");
-        let card = card_holding(&shell, &[count, press]);
-        // The card stands at the band's trailing edge, clear of the edge by the band's own
-        // gutter: no window's words run under it.
-        let edge = 1280.0 - group;
+        let next = bounds(&shell, "Next strip · List");
+        let new = bounds(&shell, "New strip");
         assert!(
-            card[0] + card[2] <= edge + 0.5 && card[0] + card[2] >= edge - 0.5,
-            "the card's trailing edge stands one gutter from the window's: {card:?}"
+            count.x1 <= next.x0 && next.x1 <= new.x0 && new.x1 <= menu.x0,
+            "separate controls: {count:?} {next:?} {new:?} {menu:?}"
         );
-        // One ground under both: the count's words and the press are on the drawn card, not
-        // over the windows behind it.
+        let mid = f64::midpoint(menu.y0, menu.y1);
+        for item in [count, next, new] {
+            assert!(
+                item.y0 <= mid && mid <= item.y1,
+                "{item:?} off the menu row {menu:?}"
+            );
+        }
+        for item in [next, new] {
+            assert!(
+                item.x1 - item.x0 >= target - 0.5 && item.y1 - item.y0 >= target - 0.5,
+                "{item:?} needs {target}"
+            );
+        }
+        assert_eq!(shell.said().iter().filter(|s| *s == "1 of 3").count(), 1);
+        shell.called.take();
+        shell.press("Next strip · List");
+        let calls = shell.called.calls();
         assert!(
-            card[0] < count.x0 && count.x1 < press.x0 && press.x1 < card[0] + card[2],
-            "the count reads first, the press after it, both on the card: {card:?}, {count:?}, \
-             {press:?}"
-        );
-        // A finger's target: the press is no smaller than the toolkit's least target either way.
-        assert!(
-            press.x1 - press.x0 >= target - 0.5 && press.y1 - press.y0 >= target - 0.5,
-            "the new-strip press reaches {target} either way: {press:?}"
-        );
-        // The count reads on its card in either theme: its ink clears body-text contrast against
-        // the card's own fill, sampled clear of both the words and the press.
-        let ratio = best_contrast(
-            &shell,
-            count,
-            (card[0] + 4.0, f64::midpoint(card[1], card[1] + card[3])),
-        );
-        assert!(
-            ratio >= 4.5,
-            "the count's words read on the card: {ratio:.2}:1, {card:?}, {count:?}"
+            calls.iter().any(|(name, args)| (name == "show-strip"
+                || name.ends_with(".show-strip"))
+                && args.iter().any(|(key, value)| key == "strip"
+                    && matches!(value, tilolang_runtime::Value::Text(key) if key == "r-second"))),
+            "{calls:?}"
         );
     }
 }
@@ -204,40 +246,21 @@ fn the_new_strip_press_makes_a_strip() {
     );
 }
 
-/// The count holds at ten thousand strips, in German, on a phone: the card hugs its words, so its
-/// width at the longest count is its width now plus the words' own difference, and that stays
-/// inside what the band's trailing edge keeps clear on the narrowest window.
+/// At large counts the navigation can take a shelf of its own. Check
+/// the width that the longer German count and all three controls need.
 #[test]
 fn the_count_holds_at_ten_thousand_strips_in_german() {
     let sample = Theme::dark();
-    let group = f64::from(sample.tokens.spacing.rhythm.group);
     let caption = sample.text(TextRole::Caption);
     let shell = staged(sample, (320, 568));
     let count = bounds(&shell, "1 of 3");
-    let press = bounds(&shell, "New strip");
-    let card = card_holding(&shell, &[count, press]);
-    // The card stands whole on a phone, and the press with it.
-    assert!(
-        card[0] >= 0.0 && card[0] + card[2] <= 320.0 - group + 0.5,
-        "the card stands inside the phone's band: {card:?}"
-    );
+    let start = bounds(&shell, "Previous strip");
+    let end = bounds(&shell, "New strip");
     let mut renderer = TextRenderer::new();
-    let mut measure = |text: &str| {
-        let (width, _) = renderer.measure_style(text, None, &caption);
-        f64::from(width)
-    };
-    let growth = measure("9999 von 10000") - measure("1 of 3");
-    let grown = card[2] + growth;
+    let german = f64::from(renderer.measure_style("9999 von 10000", None, &caption).0);
+    let width = end.x1 - start.x0 + german - (count.x1 - count.x0);
     assert!(
-        grown <= 320.0 - 2.0 * group + 0.5,
-        "ten thousand strips, in German, still stand on the card inside the phone's band: \
-         {grown:.1} in {}",
-        320.0 - 2.0 * group
-    );
-    // The card hangs from its trailing edge, so the words it gains reach toward the band and
-    // never past its leading edge.
-    assert!(
-        card[0] - growth >= 0.0,
-        "the grown card stays on the band: {card:?}, {growth:.1} more"
+        width <= 320.0 - 16.0,
+        "controls and German count need {width}"
     );
 }

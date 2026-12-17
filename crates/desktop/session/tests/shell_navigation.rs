@@ -307,15 +307,36 @@ fn a_search_for_settings_opens_it_on_enter() {
     });
 }
 
-/// The strip rail says where the person is among the strips and makes another: "1 of 1" with a
-/// strip to make, and, with one made, the strip before it peeking where a press goes to it.
+/// When the strip and workspace share a name, the strip's icon has
+/// a distinct accessible name so the two menus can be opened separately.
+fn open_current_strip_menu(session: &mut Session) {
+    until(session, "the bar to name its strip", |session| {
+        session.layout_reading().rows.iter().any(|row| row.current)
+    });
+    let name = session
+        .layout_reading()
+        .rows
+        .into_iter()
+        .find(|row| row.current)
+        .expect("current strip")
+        .name;
+    let distinct = format!("Strip {name}");
+    let control = if session.shell_control(&distinct).is_some() {
+        distinct
+    } else {
+        name
+    };
+    press(session, &control);
+    until(session, "the strip menu", |session| {
+        session.shell_control("New strip").is_some()
+    });
+}
+
 #[test]
 fn the_strip_rail_counts_the_strips_and_makes_one() {
     let _settled = tilo_ui_base::motion::testing::settled();
     let mut session = session_with(Rc::new(Asked::default()), &[("so.tilo.notes", "Notes")]);
-    until(&mut session, "the rail", |session| {
-        labels(session).contains("1 of 1")
-    });
+    open_current_strip_menu(&mut session);
     press(&mut session, "New strip");
     until(
         &mut session,
@@ -329,11 +350,15 @@ fn the_strip_rail_counts_the_strips_and_makes_one() {
         .expect("the strip before the one shown")
         .name
         .clone();
-    assert!(
-        labels(&session).contains(&first),
-        "the strip before peeks at the leading edge: {:?}",
-        session.accessible_labels()
-    );
+    press(&mut session, &format!("Previous strip · {first}"));
+    until(&mut session, "the first strip to return", |session| {
+        labels(session).contains("1 of 2")
+            && session
+                .layout_reading()
+                .rows
+                .iter()
+                .any(|row| row.current && row.name == first)
+    });
 }
 
 #[test]
@@ -341,19 +366,12 @@ fn the_bars_strip_menu_adds_switches_renames_and_removes_a_strip() {
     let _settled = tilo_ui_base::motion::testing::settled();
     let mut session = session_with(Rc::new(Asked::default()), &[("so.tilo.notes", "Notes")]);
     let rows = |session: &Session| session.layout_reading().rows;
-    until(&mut session, "the bar to name its strip", |session| {
-        rows(session).iter().any(|row| row.current)
-    });
+    open_current_strip_menu(&mut session);
     let first = rows(&session)
         .into_iter()
         .find(|row| row.current)
         .expect("a strip in front")
         .name;
-    // The strip's name opens its menu, and a new strip is one of its rows.
-    press(&mut session, &first);
-    until(&mut session, "the strip menu", |session| {
-        session.shell_control("New strip").is_some()
-    });
     press(&mut session, "New strip");
     until(&mut session, "the new strip", |session| {
         rows(session).len() == 2
@@ -377,9 +395,9 @@ fn the_bars_strip_menu_adds_switches_renames_and_removes_a_strip() {
     // It holds nothing, so the menu takes it away, and the workspace keeps the strip it had.
     press(&mut session, "Research");
     until(&mut session, "the strip's remove row", |session| {
-        session.shell_control("Remove Research").is_some()
+        session.shell_control("Delete Research").is_some()
     });
-    press(&mut session, "Remove Research");
+    press(&mut session, "Delete Research");
     until(&mut session, "the strip to go", |session| {
         rows(session).len() == 1 && rows(session).iter().all(|row| row.name != "Research")
     });

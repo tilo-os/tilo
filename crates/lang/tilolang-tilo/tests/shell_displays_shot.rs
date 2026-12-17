@@ -186,6 +186,31 @@ fn two_displays_in_both_themes() {
     }
 }
 
+#[test]
+fn the_strip_menu_uses_the_bar_for_one_or_many_strips() {
+    for (scenario, name) in [
+        ("the dock on the left", "single-strip"),
+        ("three strips of places", "strip-navigation"),
+    ] {
+        let mut shell = StagedWindow::staged(
+            scenario,
+            (1280, 800),
+            tilo_ui_base::Theme::dark().with_reduce_motion(true),
+        );
+        let said = shell.said();
+        if name == "single-strip" {
+            assert!(said.iter().any(|label| label == "Strip Main"), "{said:?}");
+            assert!(said.iter().any(|label| label == "Main"));
+        } else {
+            assert!(
+                said.iter().any(|label| label == "Next strip · List"),
+                "{said:?}"
+            );
+        }
+        capture(&mut shell, name);
+    }
+}
+
 /// `shell` drawn in the dark theme it was staged in and again in the light one, saved as
 /// `{name}-dark.png` and `{name}-light.png` beside the build: a source tree read from a test may
 /// be read-only.

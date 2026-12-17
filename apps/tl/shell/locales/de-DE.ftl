@@ -1749,6 +1749,7 @@ d-ym3jflb6 = Suche eingrenzen
 d-ym3jflb6-kind = Art
 
 d-rfepr4yx = Leistenteil
+    .w-strip = Streifen { $name }
     .w-strip-name = Name der Leiste
     .w-new-strip = Neue Leiste
     .w-rename = { $name } umbenennen
@@ -1865,15 +1866,22 @@ d-6eidrgir = Verlaufszeile
 
 d-o5w6ulql = Hinweise über Fenstern
 
-d-txupy4rf = Streifenleiste
+d-44soloo3 = Streifen wechseln
+    .w-previous-strip = Vorheriger Streifen · { $name }
+    .w-previous-strip-2 = Vorheriger Streifen
+    .w-already-on-the-first-strip = Du bist schon im ersten Streifen
+    .w-of = { $number } von { $len }
+    .w-of-2 = { $len } von { $len2 }
+    .w-next-strip = Nächster Streifen · { $name }
+    .w-next-strip-2 = Nächster Streifen
+    .w-already-on-the-last-strip = Du bist schon im letzten Streifen
+    .w-new-strip = Neuer Streifen
 
 d-p6z3qse6 = Streifenleiste
 
 d-ifgvywgk = Reihen-Tabs
 
 d-2dvbjocr = Streifenleiste
-    .w-of = { $number } von { $len }
-    .w-new-strip = Neuer Streifen
 
 d-ssbg6dg6 = Bildschirm
     .doc = Der Bildschirm, auf dem dieses Gerät den Streifen zeigt, nach seiner Kennung (`device.screen.output`): jeder Teil der Shell zeichnet die Streifen seines eigenen Bildschirms.
