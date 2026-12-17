@@ -506,6 +506,19 @@ export function mountWebShell({
   const MAX_MOUNTED_APPS = 8;
   const mountedApps = new Map(); // slug -> handle (insertion order = LRU)
   let shellHandle = null;
+  let railReady = false;
+  const readyApps = new WeakSet();
+
+  // Loading the engine is asynchronous. Announce arrival only after the
+  // shell and the visible app have both rendered for the first time.
+  function presentWorkspace() {
+    if (!railReady || !readyApps.has(mountedApps.get(activeSlug))) return;
+    const root = doc.documentElement.dataset;
+    root.workspace = client.workspaceName || entry?.workspaceName || 'Workspace';
+    root.entry = 'open';
+    root.arrival = 'done';
+  }
+
   let pageViewer = null;
   let splitHandle = null;
   let activeVoiceChannel = null;
@@ -1164,6 +1177,7 @@ export function mountWebShell({
       mountedApps.delete(slug);
       mountedApps.set(slug, existing);
       if (requestedSection) existing?.selectSection?.(requestedSection);
+      presentWorkspace();
     } else {
       const h = mountTilolangApp({
         container: splitPrimary,
@@ -1179,7 +1193,10 @@ export function mountWebShell({
         onSplitOpen: openSplitPane,
         onNoticesChanged: positionToastHost,
         voiceController,
-        onReady: slug === 'settings' ? async ({setReading}) => {
+        onReady: async ({setReading}) => {
+          readyApps.add(h);
+          presentWorkspace();
+          if (slug !== 'settings') return;
           setReading('host-info', {
             hostname: 'This browser',
             pretty_name: 'Web',
@@ -1248,7 +1265,7 @@ export function mountWebShell({
             workspaces: [{key: wsKey, name: wsName}],
             refused: '',
           });
-        } : null,
+        },
       });
       mountedApps.set(slug, h);
       while (mountedApps.size > MAX_MOUNTED_APPS) {
@@ -1505,6 +1522,8 @@ export function mountWebShell({
       void refreshMayInvite();
       void syncShellDevicesReading();
       void pollTellingNotifications();
+      railReady = true;
+      presentWorkspace();
     },
   });
 
