@@ -8,7 +8,7 @@ use automerge::{AutoCommit, ROOT, transaction::Transactable as _};
 use tilo_automerge::heap;
 use tilo_peer_state::StatePeer;
 use tilo_peer_state::fixture::{certify, found};
-use tilo_peer_state::sealed_records::{members_keys, sealed_changes, sealed_write};
+use tilo_peer_state::sealed_records::{members_keys, opened_heads, sealed_changes, sealed_write};
 use tilo_user_identity::{DeviceCapabilities, RevocationList};
 use web_time::SystemTime;
 
@@ -59,6 +59,7 @@ fn a_sealed_history_holds_its_writes_once_as_their_stored_bytes() {
     let person = tilo_actions::Acting::person(hex::encode(cert.user_public_key));
     // Each write sets a value of its own, as each file of a folder copied in names itself.
     let mut write = |peer: &mut StatePeer, n: usize| {
+        let editor_before = heap::held();
         let heads = document.get_heads();
         document
             .put(ROOT, format!("file-{n}"), format!("a file named {n:08}"))
@@ -67,18 +68,47 @@ fn a_sealed_history_holds_its_writes_once_as_their_stored_bytes() {
         document
             .commit_with(automerge::transaction::CommitOptions::default().with_message(message));
         let changes = document.save_after(&heads);
-        sealed_changes(peer, &keys, &key, (APP, RECORD), changes).unwrap();
+        drop(heads);
+        // The input buffer belongs to the sender until handed to the peer. Keep a copy
+        // across both readings so consuming it cannot subtract from the history's cost.
+        let before = heap::held();
+        sealed_changes(peer, &keys, &key, (APP, RECORD), changes.clone()).unwrap();
         drop(peer.durable_parts().unwrap());
+        let held = heap::held() - before;
+        drop(changes);
+        (held, heap::held() - editor_before - held)
     };
     for n in 0..BEFORE {
         write(&mut peer, n);
     }
     let before = heap::held();
+    let mut history_growth = 0;
+    let mut editor_growth = 0;
     for n in BEFORE..BEFORE + COUNTED {
-        write(&mut peer, n);
+        let (history, editor) = write(&mut peer, n);
+        history_growth += history;
+        editor_growth += editor;
     }
     let grown = usize::try_from(heap::held() - before).unwrap_or(0);
+    eprintln!(
+        "growth in bytes for {COUNTED} writes: peer {history_growth}, editor {editor_growth}, total {grown}"
+    );
     let history = peer.publication().sealed_history(APP, RECORD);
+    assert_eq!(history.len(), 1 + BEFORE + COUNTED);
+    let restored = StatePeer::restore(
+        &peer.durable().unwrap(),
+        WORKSPACE,
+        cert.clone(),
+        vec![cert.clone()],
+        RevocationList::new(),
+        SystemTime::now(),
+    )
+    .unwrap();
+    assert_eq!(restored.publication().sealed_history(APP, RECORD), history);
+    assert_eq!(
+        opened_heads(&restored, &keys, (APP, RECORD)).unwrap(),
+        document.get_heads()
+    );
     let stored: usize = history
         .iter()
         .rev()

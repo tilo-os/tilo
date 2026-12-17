@@ -63,13 +63,101 @@ impl Written {
     }
 }
 
+/// A full chunk often has one author writing one artifact. In that case the signatures
+/// already in its immutable encoding and the sequence numbers distinguish its writes.
+/// Mixed chunks keep the full descriptions.
+enum Index {
+    Same {
+        author: [u8; 32],
+        artifact: collab_types::ArtifactId,
+        kind: collab_types::OpKind,
+        entries: Box<[(u64, usize)]>,
+    },
+    Mixed(Box<[Written]>),
+}
+
+impl Index {
+    #[expect(
+        clippy::expect_used,
+        reason = "each offset was verified against this immutable encoding when it was indexed"
+    )]
+    fn iter<'a>(&'a self, encoded: &'a [u8]) -> Box<dyn Iterator<Item = Written> + 'a> {
+        match self {
+            Self::Mixed(written) => Box::new(written.iter().copied()),
+            Self::Same {
+                author,
+                artifact,
+                kind,
+                entries,
+            } => Box::new(entries.iter().map(move |&(seq, offset)| {
+                let signature = encoded
+                    .get(offset..)
+                    .and_then(|tail| tail.first_chunk())
+                    .expect("a settled signature is present in its encoding");
+                Written {
+                    author: *author,
+                    artifact: *artifact,
+                    kind: *kind,
+                    seq,
+                    signature: collab_types::crypto::Signature(*signature),
+                }
+            })),
+        }
+    }
+}
+
+struct Encoding {
+    bytes: Arc<[u8]>,
+    // Built only for a full chunk. An open tail is read from its operations.
+    index: Option<Arc<Index>>,
+}
+
+impl Encoding {
+    fn of(ops: &[Arc<collab_types::SignedOp>]) -> Result<Self, String> {
+        let common = ops.first().filter(|first| {
+            ops.len() == SEALED_CHUNK
+                && ops.iter().all(|op| {
+                    (op.author, op.artifact, op.kind) == (first.author, first.artifact, first.kind)
+                })
+        });
+        let mut entries = Vec::new();
+        let bytes = encode_indexed(ops.iter().map(|op| &**op), |op, bytes| {
+            // SignedOp ends in its raw signature today. Verify that for each write as
+            // encoded, so even a different wire layout can use the full index below.
+            if common.is_some()
+                && let Some(prefix) = bytes.strip_suffix(op.signature.0.as_slice())
+            {
+                entries.push((op.seq, prefix.len()));
+            }
+        })?;
+        let index = if ops.len() != SEALED_CHUNK {
+            None
+        } else if let Some(first) = common
+            && entries.len() == ops.len()
+        {
+            Some(Index::Same {
+                author: *first.author.as_bytes(),
+                artifact: first.artifact,
+                kind: first.kind,
+                entries: entries.into(),
+            })
+        } else {
+            Some(Index::Mixed(ops.iter().map(|op| Written::of(op)).collect()))
+        };
+        Ok(Self {
+            bytes: bytes.into(),
+            index: index.map(Arc::new),
+        })
+    }
+}
+
 enum SealedChunk {
     /// The last chunk, which writes still join: its writes as they are, each shared with every
     /// copy of the log, so a write joining a chunk a copy also holds copies none of the others.
     Open {
         ops: Vec<Arc<collab_types::SignedOp>>,
         /// The concatenated postcard encoding of `ops`, once asked for.
-        encoded: OnceLock<Arc<[u8]>>,
+        encoded: OnceLock<Encoding>,
         /// The length and digest of that encoding, once asked for: what a durable hash folds
         /// in, taken without keeping the bytes.
         digest: OnceLock<StretchDigest>,
@@ -79,7 +167,7 @@ enum SealedChunk {
     Settled {
         encoded: Arc<[u8]>,
         digest: StretchDigest,
-        written: Box<[Written]>,
+        written: Arc<Index>,
     },
 }
 
@@ -106,9 +194,17 @@ impl Clone for SealedChunk {
 fn encode<'a>(
     ops: impl IntoIterator<Item = &'a collab_types::SignedOp>,
 ) -> Result<Vec<u8>, String> {
+    encode_indexed(ops, |_, _| {})
+}
+
+fn encode_indexed<'a>(
+    ops: impl IntoIterator<Item = &'a collab_types::SignedOp>,
+    mut index: impl FnMut(&collab_types::SignedOp, &[u8]),
+) -> Result<Vec<u8>, String> {
     let mut encoded = Vec::new();
     for op in ops {
         encoded = postcard::to_extend(op, encoded).map_err(err)?;
+        index(op, &encoded);
     }
     Ok(encoded)
 }
@@ -133,7 +229,7 @@ impl SealedChunk {
     fn len(&self) -> usize {
         match self {
             Self::Open { ops, .. } => ops.len(),
-            Self::Settled { written, .. } => written.len(),
+            Self::Settled { .. } => SEALED_CHUNK,
         }
     }
 
@@ -148,14 +244,20 @@ impl SealedChunk {
         else {
             return None;
         };
-        let encoded = match encoded.get() {
-            Some(encoded) => Arc::clone(encoded),
-            None => Arc::from(encode(ops.iter().map(|op| &**op)).ok()?),
+        let encoding = match encoded.get() {
+            Some(encoding) => encoding,
+            None => {
+                let made = Encoding::of(ops).ok()?;
+                encoded.get_or_init(|| made)
+            }
         };
         Some(Self::Settled {
-            digest: digest.get().copied().unwrap_or_else(|| digest_of(&encoded)),
-            encoded,
-            written: ops.iter().map(|op| Written::of(op)).collect(),
+            digest: digest
+                .get()
+                .copied()
+                .unwrap_or_else(|| digest_of(&encoding.bytes)),
+            encoded: Arc::clone(&encoding.bytes),
+            written: encoding.index.clone()?,
         })
     }
 
@@ -171,7 +273,9 @@ impl SealedChunk {
     fn written(&self) -> Box<dyn Iterator<Item = Written> + '_> {
         match self {
             Self::Open { ops, .. } => Box::new(ops.iter().map(|op| Written::of(op))),
-            Self::Settled { written, .. } => Box::new(written.iter().copied()),
+            Self::Settled {
+                encoded, written, ..
+            } => written.iter(encoded),
         }
     }
 
@@ -185,11 +289,11 @@ impl SealedChunk {
                 digest,
             } => {
                 if let Some(encoded) = encoded.get() {
-                    return Ok(Arc::clone(encoded));
+                    return Ok(Arc::clone(&encoded.bytes));
                 }
-                let bytes = encode(ops.iter().map(|op| &**op))?;
-                let _ = digest.set(digest_of(&bytes));
-                Ok(Arc::clone(encoded.get_or_init(|| bytes.into())))
+                let made = Encoding::of(ops)?;
+                let _ = digest.set(digest_of(&made.bytes));
+                Ok(Arc::clone(&encoded.get_or_init(|| made).bytes))
             }
         }
     }
@@ -507,6 +611,33 @@ mod tests {
         assert_eq!((log.bytes(), copy.bytes()), (2000, 2010));
         let seqs: Vec<u64> = copy.iter().map(|op| op.seq).collect();
         assert_eq!(seqs, (1..=201).collect::<Vec<_>>());
+    }
+
+    /// The index returns the complete evidence for each write, including after a
+    /// different author joins the chunk or two writes have nonconsecutive numbers.
+    #[test]
+    fn settled_descriptions_match_every_envelope() {
+        let artifact = collab_types::ArtifactId::new();
+        let mut ops: Vec<_> = (1..=SEALED_CHUNK as u8 + 1)
+            .map(|n| {
+                let mut write = op(u64::from(n) * 3);
+                write.artifact = artifact;
+                write.signature.0.fill(n);
+                write.payload.resize(usize::from(n) * 7, n);
+                write
+            })
+            .collect();
+        for mixed in [false, true] {
+            if mixed {
+                ops[5].author = collab_types::Ed25519PublicKey::from_bytes([2; 32]);
+            }
+            let log = SealedLog::of(ops.clone(), |_| false);
+            assert!(log.written().eq(ops.iter().map(Written::of)));
+            assert!(log.holds(&ops[5]));
+            let mut different = ops[5].clone();
+            different.payload.push(1);
+            assert!(!log.holds(&different));
+        }
     }
 
     /// A full chunk is kept as the encoding its durable copy took, the same allocation, and
