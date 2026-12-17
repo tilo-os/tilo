@@ -287,7 +287,8 @@ def check_final(baseline, staged, summary, final):
                     'expected exactly one new Tilo ESP, boot, and encrypted root, found %s' % [identity(p) for p in new])
     if esps and boots and roots:
         esp, boot, root = esps[0], boots[0], roots[0]
-        verdict.facts.update(tilo_esp=esp['uuid'], tilo_boot=boot['uuid'], tilo_root=root['uuid'])
+        verdict.facts.update(tilo_esp=esp['uuid'], tilo_boot=boot['uuid'], tilo_root=root['uuid'],
+                             root_bytes=(root['last_lba'] - root['first_lba'] + 1) * 512)
         verdict.require(esp['first_lba'] == target_first, 'Tilo ESP does not start at the staged target extent')
         verdict.require((esp['last_lba'] - esp['first_lba'] + 1) * 512 == TILO_ESP_BYTES, 'Tilo ESP is not 2 GiB')
         verdict.require(boot['first_lba'] == esp['last_lba'] + 1, 'Tilo boot does not follow the Tilo ESP')
@@ -301,6 +302,7 @@ def check_final(baseline, staged, summary, final):
     tilo_ids = {number for number, entry in fw['entries'].items()
                 if esps and entry.get('partuuid') == esps[0]['uuid']}
     verdict.facts['tilo_boot_entries'] = sorted(tilo_ids)
+    verdict.require(bool(tilo_ids), 'no boot entry for the installed Tilo ESP')
     # The installer restores BootOrder exactly; only an entry for the new Tilo
     # ESP may appear (firmware may list a newly booted option), nothing else.
     residual = [number for number in fw['boot_order'] if number not in tilo_ids]

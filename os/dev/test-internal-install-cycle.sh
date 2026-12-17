@@ -13,10 +13,11 @@
 # `sudo imager --tilo-staging-helper`, reboots, and the firmware's one-shot
 # BootNext starts the staged live installer from that same disk. The installer
 # is driven through its published actions and checked on screen, like
-# os/dev/test-installer-cycle.sh. The installed Tilo then boots once (BootNext
+# os/dev/test-installer-cycle.sh. The installed Tilo then boots (BootNext
 # set by the installer), completes its first login, and reclaims the staging
-# partitions; a final cold boot without BootNext must start the retained
-# Fedora with its firmware order, ESP loaders and partitions intact.
+# partitions; a cold boot without BootNext must start the retained
+# Fedora with its firmware order, ESP loaders and partitions intact. Boot the
+# new Tilo entry again to verify that the unlocked filesystem grew too.
 #
 # Scenarios (--scenario):
 #   round-trip        (default) the complete flow above
@@ -150,7 +151,10 @@ print(v)' "$1" "$2"; }
 
 copy_serial() {
   local label="$1"
-  if [ "$label" = installer ]; then
+  if [[ ${queried_session:-no} == yes || $label == authenticated || $label == done ]]; then
+    # The login and sudo conversation stays in the disposable VM directory.
+    return
+  elif [ "$label" = installer ]; then
     # The live installer's stdout contains the one-time recovery key.
     printf 'withheld: live-installer serial may contain the one-time recovery key\n' \
       > "$out/installer-serial-withheld.txt"
@@ -526,11 +530,32 @@ copy_serial installer
 record_step 07-installed ok
 
 # --- 6. BootNext -> installed Tilo, first login, reclaim -------------------------
+boot_installed() {
+  TILO_SERIAL_SOCKET="$run/serial.sock" "$vm" boot --disk "$retained" --serial "$disk_serial" "$display_arg" --no-tpm
+}
+
+# Use the installed account, with no proof port or injected credentials.
+# Schedule shutdown so the authenticated command can return before logind
+# tears down its session. QEMU's power key can mean sleep on a desktop.
+finish_installed() {
+  local step=$1 probe=${2:-:}
+  phase=authenticated
+  console_result=$(printf '%s' "$TILO_PASS" | python3 "$dev_dir/serial-console.py" "$run/serial.sock" --log /dev/null \
+    --login-stdin "$TILO_USER" --timeout 45 --deadline 60 --sudo \
+    --run "set -e; $probe; systemd-run --quiet --on-active=2s systemctl poweroff" 2>/dev/null) \
+    || die "$step: installed console could not complete the check and schedule shutdown"
+  wait_stopped 90 || die "$step: installed Tilo did not shut down"
+  "$vm" stop >/dev/null 2>&1 || true
+  record_step "$step" pass
+}
+
 phase=target
-"$vm" boot --disk "$retained" --serial "$disk_serial" "$display_arg" --no-tpm
+boot_installed
 # The first boot consumes greetd's one-time session, as on USB media.
-wait_screen 09-target-backup 'Back up your Tilo identity' 120 5 "$TILO_PASS" \
-  || die "the installed Tilo did not unlock and open identity backup"
+if ! wait_screen 09-target-backup 'Back[[:space:]]+up[[:space:]]+your[[:space:]]+Tilo[[:space:]]+identity' 24 3 "$TILO_PASS" stop-at-view-error; then
+  session_failure first-login-problem
+  die "the installed Tilo did not unlock and open identity backup"
+fi
 record_step 09-target-boot ok 09-target-backup.txt
 complete_first_login 10
 reclaim_started=$SECONDS
@@ -559,13 +584,9 @@ if [ "$state" != done ]; then
   die "storage recovery ended in state $state after ${elapsed}s. Check the target serial log."
 fi
 record_step 11-reclaim pass evidence/11-reclaim.json
-"$vm" cmd system_powerdown >/dev/null
-if ! wait_stopped 180; then
-  record_step 11-poweroff forced
-  "$vm" stop >/dev/null 2>&1 || true
-fi
 copy_serial target
-"$vm" stop >/dev/null 2>&1 || true
+cycle_step shutdown
+finish_installed 11-poweroff
 
 # --- 7. cold boot without BootNext -> retained Fedora ---------------------------
 phase=retained-final
@@ -574,7 +595,47 @@ wait_ssh 180 || die "the retained Fedora did not boot after the round trip"
 collect 12-final
 check 12-check-final check-final --baseline "$evidence/02-baseline.json" \
   --staged "$evidence/04-staged.json" --summary "$summary" --final "$evidence/12-final.json"
+# Use the firmware entry tied to the checked ESP, without changing BootOrder.
+entry=$(jq -er '.facts.tilo_boot_entries[0] | select(test("^[0-9A-Fa-f]{4}$"))' "$evidence/12-check-final.json")
+guest "sudo efibootmgr -q -n $entry" || die "cannot select the installed Tilo entry"
 guest "sudo systemctl poweroff" >/dev/null 2>&1 || true
-wait_stopped 120 || true
+wait_stopped 120 || die "retained Fedora did not shut down"
+copy_serial retained-final
+"$vm" stop >/dev/null 2>&1 || true
+
+# A larger GPT partition is not proof that the person can use that space.
+# On the next unlock LUKS should span the partition except for its header,
+# and the single-device Btrfs filesystem should span that entire mapping.
+phase=second-boot
+cycle_step second-unlock
+target_reboot_started="$(date +%s)"
+boot_installed
+sign_in_after_reboot 13-greeter 13-desktop "$target_reboot_started"
+root_id=$(jq -er '.facts.tilo_root | select(test("^[0-9a-f-]{36}$"))' "$evidence/12-check-final.json")
+probe=$(cat <<'PROBE'
+export LC_ALL=C
+dev=$(findmnt -nro SOURCE --nofsroot /sysroot | head -1)
+partition=$(readlink -e "/dev/disk/by-partuuid/$root_id")
+dm=$(basename "$(readlink -e "$dev")")
+test -e "/sys/class/block/$dm/slaves/${partition##*/}" && echo root-matched
+header=$(cryptsetup luksDump --dump-json-metadata "$partition" | python3 -c 'import json,sys; print(int(json.load(sys.stdin)["segments"]["0"]["offset"]))') || header=
+mapped=$(blockdev --getsize64 "$dev") || mapped=
+fs=$(btrfs filesystem show --raw /sysroot | awk '$1=="devid" {print $4}')
+printf '\ncapacity=%s,%s,%s\n' "$header" "$mapped" "$fs"
+PROBE
+)
+finish_installed 13-poweroff "root_id=$root_id; ${probe//$'\n'/; }"
+capacity=$(grep -E '^capacity=[0-9]*,[0-9]*,[0-9]*$' <<< "$console_result") || die "no capacity report from the installed system"
+IFS=, read -r header mapped fs <<< "${capacity#capacity=}"
+echo "LUKS header: ${header:-missing}, mapping: ${mapped:-missing}, filesystem: ${fs:-missing} bytes" >&2
+grep -qx 'root-matched' <<< "$console_result" || die "the mounted root does not map the installed Tilo partition"
+[[ -n $header && -n $mapped && -n $fs ]] || die "missing capacity measurement"
+root_bytes=$(jq -er '.facts.root_bytes' "$evidence/12-check-final.json")
+jq -n --argjson root "$root_bytes" --argjson header "$header" --argjson mapped "$mapped" --argjson fs "$fs" \
+  '{partition_bytes:$root,header_bytes:$header,mapping_bytes:$mapped,filesystem_bytes:$fs}' \
+  > "$evidence/13-capacity.json"
+(( header > 0 && mapped + header == root_bytes && fs == mapped )) \
+  || die "the unlocked filesystem does not fill the reclaimed partition"
+record_step 13-capacity pass evidence/13-capacity.json
 phase=done
 printf 'PASS\n' > "$out/verdict.txt"

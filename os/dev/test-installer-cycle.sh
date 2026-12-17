@@ -741,33 +741,6 @@ for attempt in $(seq 1 60); do
   fi
   sleep 5
 done
-# Query only after a failure, as the installed user. Record fixed diagnostic
-# labels, never the serial transcript, raw journal, file names or key material.
-session_failure() {
-  local name=$1
-  local inspect
-  inspect='echo console-ready; '
-  inspect+='test -s "/run/user/$(id -u)/tilo-session/desktop-ready" && echo desktop-started; '
-  inspect+='for part in published waiting; do grep -q identity-ready "$HOME/.config/tilo/settings-$part.json" 2>/dev/null && echo "backup-$part"; done; '
-  # Only fixed labels from these process states survive session_failure_labels.
-  # No command lines, environment variables or terminal contents.
-  inspect+='ps -u "$(id -u)" -o comm=,stat=,tty=,wchan:32=; '
-  # Desktop startup can bury the launch error long before OCR times out.
-  # Keep the serial request bounded even when an app floods its stderr.
-  inspect+='pattern="so[.]tilo[.]terminal|tilolang[-_]process|instance did not start|engine is missing|openTerminal|ush: |ush run: "; '
-  inspect+='grep -aiE "$pattern" ~/.local/state/tilo/session-logs/latest.log | tail -c 8192; echo; '
-  inspect+='journalctl -b -o cat --no-pager _UID=$(id -u) --grep="$pattern" -n 30 | tail -c 8192; echo; '
-  inspect+='tail -c 12000 ~/.local/state/tilo/session-logs/latest.log; '
-  inspect+='journalctl -b -n 100 -o cat --no-pager _UID=$(id -u); '
-  inspect+='journalctl -b -n 100 --no-pager -o cat -u greetd -u tilo-runtime -u tilo-device-key-init'
-  queried_session=yes
-  printf '%s' "$TILO_PASS" | python3 "$dev_dir/serial-console.py" "$run/serial.sock" --log /dev/null \
-    --login-stdin "$TILO_USER" --timeout 45 --deadline 60 \
-    --run "$inspect" \
-    2>/dev/null | session_failure_labels > "$out/$name.txt" \
-    || echo "serial diagnostic unavailable" >> "$out/$name.txt"
-  cat "$out/$name.txt" >&2
-}
 if [ "$oobe_started" -ne 1 ]; then
   # What the installed system showed instead: its screen now, its words, and
   # why the screen could not be read when it could not.
@@ -884,24 +857,7 @@ if [ "$software_tpm" -eq 1 ]; then
 else
   "$vm" boot-target "$display_arg" --no-tpm --serial-socket
 fi
-signin="$(wait_screen 19-reboot-greeter @signin 120 2 "$TILO_PASS")" \
-  || die "the installed account did not reach sign-in after reboot"
-target_reboot_greeter_seen="$(date +%s)"
-printf 'cold_reboot_to_greeter_seconds=%s\n' \
-  "$((target_reboot_greeter_seen - target_reboot_started))" >> "$out/boot-timing.txt"
-case "$signin" in
-  boot-signin)
-    printf '%s' "$TILO_PASS" | "$vm" type -
-    "$vm" keys ret ;;
-  greeter) "$vm" login --passcode-only ;;
-  *) die "unknown sign-in screen after reboot" ;;
-esac
-# OCR can join "Strip 1" or lose the number. The shell also names the
-# active person next to Showing Strips. Capture a timeout before idle lock
-# replaces the desktop, and still verify the hostname in a new terminal.
-wait_app_screen 20-reboot-desktop \
-  'Start[[:space:]]+something|Strip[[:space:]]*1|Showing[[:space:]]*Strips[[:space:]]+Cycle[[:space:]]*User' 60 2 \
-  || die "the desktop was not observed after sign-in"
+sign_in_after_reboot 19-reboot-greeter 20-reboot-desktop "$target_reboot_started"
 cycle_step terminal-after-reboot
 check_hostname 20-reboot-login
 

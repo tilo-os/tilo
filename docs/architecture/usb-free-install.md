@@ -529,7 +529,9 @@ that reads and writes firmware state is `tilo-default-start`, started as root by
   guest with a real retained Fedora on one virtual disk runs `imager
   --tilo-staging-helper` for real, reboots into the staged installer, installs
   guided alongside, reboots into Tilo, confirms reclaim, then cold-boots the
-  retained OS with its BootOrder unchanged.
+  retained OS with its BootOrder unchanged. The guest uses BootNext to
+  return to Tilo and checks the actual encrypted capacity and filesystem
+  size after unlocking again.
 - Windows: the helper's probe and plan run on the Windows CI runner in read-only
   mode. The destructive round trip needs a Windows guest image on a KVM runner.
   Until that exists, Windows support stays **unverified**.

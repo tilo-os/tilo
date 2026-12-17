@@ -125,8 +125,6 @@ unlock_target_to_greeter dummy-secret result
 
     def test_reboot_only_types_into_the_installed_accounts_sign_in(self):
         dev = Path(__file__).resolve().parents[1] / 'dev'
-        start = SCRIPT.index('signin="$(wait_screen 19-')
-        reboot = SCRIPT[start:SCRIPT.index('cycle_step terminal-after-reboot', start)]
         script = r'''
 set -euo pipefail
 dev_dir="$1"; run="$2"; out="$2"; vm=fixture; TILO_PASS=dummy-secret; TILO_USER=cycleuser
@@ -163,7 +161,8 @@ fixture() {
   esac
 }
 echo 0 > "$run/count"
-''' + reboot
+sign_in_after_reboot greeter desktop "$target_reboot_started"
+'''
         for port, expected in [('closed', ['type 6', 'keys ret 6']),
                                ('open', ['login --passcode-only 6'])]:
             with self.subTest(port=port), tempfile.TemporaryDirectory() as temporary:

@@ -323,10 +323,12 @@ the installed Tilo so the next restart starts it once while Windows or Linux
 stays the default. It also records the staging identities in the target's
 `/var/lib/tilo/staging-reclaim.json`. After the first user session,
 `tilo-staging-reclaim` verifies every recorded identity, deletes the two
-staging partitions, and grows the adjacent Tilo root partition, its LUKS
-mapping, and its filesystem into the freed space. Any mismatch leaves every
-partition untouched and logs why; an interrupted reclaim resumes from the
-disk's actual state on the next run.
+staging partitions and grows the adjacent Tilo root partition. If the
+encrypted volume needs another unlock to grow, the extra space becomes
+available the next time you start Tilo and unlock the disk. You can keep
+working until then. The service leaves the partitions alone if their
+identities differ from the record. After an interruption it resumes from
+the disk's actual state.
 
 To rehearse a USB-free installation on Fedora, run
 `t test internal-install-cycle-aarch64` or
@@ -338,10 +340,13 @@ with at least 120 GiB of unallocated space after its root partition.
    the staging partitions and the firmware entry for the guest architecture.
 2. BootNext starts the staged installer. The test drives the installer through
    its published actions and checks the review screen and disk plan.
-3. The installed system boots once, completes first sign-in and reclaims the
-   staging space.
+3. Tilo completes first sign-in, reclaims the staging partitions and shuts
+   down through the installed account.
 4. A cold boot without BootNext must start Fedora again with its boot order,
    ESP loaders and partitions unchanged.
+5. Fedora selects the new Tilo entry for one boot. After unlocking the disk,
+   the test checks that the LUKS header and mapping fill the root partition
+   and that Btrfs uses the whole mapping.
 
 Separate scenarios interrupt and resume a write, remove a staged installer,
 and verify that Imager refuses to overwrite another system’s pending boot.

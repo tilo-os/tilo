@@ -334,6 +334,12 @@ Compare each scenario’s `evidence/02-prepared.json` with its
 `evidence/01-inputs.json` to identify the original Fedora image and the
 prepared disk used as the overlay’s backing file.
 
+For the round trip, compare `evidence/12-check-final.json` (the disk and
+firmware as Fedora sees them) with `evidence/13-capacity.json` (bytes in
+the partition, LUKS header, mapping and filesystem after a second unlock).
+The partition can grow before the filesystem does. Both shutdowns from
+Tilo must complete without forcing the VM off.
+
 Use `medium/internal-cycle-x86_64` to rehearse the distribution medium with a
 test executable. Only the tagged check tests the packaged Imager. None of
 these VM checks qualifies Windows or a physical ARM device.

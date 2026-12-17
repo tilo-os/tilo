@@ -210,6 +210,8 @@ class EvidenceTests(unittest.TestCase):
             cases['owned staging entry Boot0100 survived'] = doc
             doc = final(); doc['firmware']['boot_order'] = ['0000', '0001']
             cases['BootOrder differs'] = doc
+            doc = final(); del doc['firmware']['entries']['0003']
+            cases['no boot entry for the installed Tilo ESP'] = doc
             doc = final(); doc['firmware']['boot_next'] = '0003'
             cases['BootNext is still set'] = doc
             doc = final(); doc['machine_id'] = 'f' * 32
