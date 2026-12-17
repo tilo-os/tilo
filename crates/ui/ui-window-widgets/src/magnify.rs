@@ -22,18 +22,18 @@ use tilo_ui_base::widget::{DrawChild, Element, Spacer, Widget};
 thread_local! {
     // A neighbour can push an unscaled tile sideways. Only a fully
     // rested run gives us new pointer anchors for its children.
-    static RUN: std::cell::Cell<(bool, ChromeEdge, Vec2)> = const { std::cell::Cell::new((false, ChromeEdge::Bottom, Vec2::ZERO)) };
+    static RUN: std::cell::Cell<(f64, ChromeEdge, Vec2)> = const { std::cell::Cell::new((0.0, ChromeEdge::Bottom, Vec2::ZERO)) };
 }
 
 /// Scope the dock's layout pass, restoring the enclosing dock even on unwind.
-pub(crate) fn layout_run(growing: bool, edge: ChromeEdge, shift: Vec2, layout: impl FnOnce()) {
-    struct Restore((bool, ChromeEdge, Vec2));
+pub(crate) fn layout_run(growth: f64, edge: ChromeEdge, shift: Vec2, layout: impl FnOnce()) {
+    struct Restore((f64, ChromeEdge, Vec2));
     impl Drop for Restore {
         fn drop(&mut self) {
             RUN.set(self.0);
         }
     }
-    let _restore = Restore(RUN.replace((growing, edge, shift)));
+    let _restore = Restore(RUN.replace((growth, edge, shift)));
     layout();
 }
 
@@ -129,6 +129,8 @@ pub struct Magnify {
     /// Where the item rests: the pointer's distance is measured to this, not to the grown item,
     /// so its own growth never chases the pointer that caused it.
     rest: Rect,
+    /// Largest growth in this shelf at its last layout, zero at rest.
+    run_growth: f64,
     scroll: Vec2,
     /// Layout moved the dock under a still pointer after this frame's update.
     retarget: bool,
@@ -165,6 +167,7 @@ impl Magnify {
             painted_compression: 0.0,
             applied: 0.0,
             rest: Rect::ZERO,
+            run_growth: 0.0,
             scroll: Vec2::ZERO,
             retarget: false,
             clip: None,
@@ -242,7 +245,20 @@ impl Magnify {
         // The item grows while the pointer is on the run's band, not merely near it: a pointer
         // at the screen's edge, reaching for a hidden dock, stands outside the band, while one
         // on the band grows the items along it as it moves.
-        let band = rest.union(self.rect);
+        // The raised part of a dock is a single band. Crossing from the
+        // centre to the tip of a large tile must not flatten its neighbours.
+        // Use the growth already measured by Chrome, extending only toward
+        // the workspace. The resting anchors still determine the wave along it.
+        let mut band = rest.union(self.rect);
+        if self.run_growth > 0.0 {
+            let reach = self.run_growth * rest.width().min(rest.height());
+            match self.edge {
+                ChromeEdge::Bottom => band.y0 = band.y0.min(rest.y0 - reach),
+                ChromeEdge::Top => band.y1 = band.y1.max(rest.y1 + reach),
+                ChromeEdge::Leading => band.x1 = band.x1.max(rest.x1 + reach),
+                ChromeEdge::Trailing => band.x0 = band.x0.min(rest.x0 - reach),
+            }
+        }
         let outside = match self.axis {
             MagnifyAxis::Horizontal => (band.y0 - pointer.y).max(pointer.y - band.y1),
             MagnifyAxis::Vertical => (band.x0 - pointer.x).max(pointer.x - band.x1),
@@ -497,7 +513,8 @@ impl Widget for Magnify {
         {
             target.place(taffy, rect.center());
         }
-        let (growing, edge, shift) = RUN.get();
+        let (growth, edge, shift) = RUN.get();
+        self.run_growth = growth;
         let scroll = tilo_ui_base::widget::layout::scroll_translation();
         self.clip = tilo_ui_base::widget::layout_clip();
         if let Some(picture) = &mut self.preview {
@@ -522,7 +539,7 @@ impl Widget for Magnify {
         }
         // Laid at its own size, this is where the item rests: every pointer is measured from
         // here, so the item's growth never moves the place it is measured against.
-        if self.applied <= 1e-4 && (!growing || self.rest.is_zero_area()) {
+        if self.applied <= 1e-4 && (growth <= 1e-4 || self.rest.is_zero_area()) {
             self.rest = rect;
         }
         if movement != Vec2::ZERO {

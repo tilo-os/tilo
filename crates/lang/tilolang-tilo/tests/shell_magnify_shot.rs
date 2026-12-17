@@ -1298,3 +1298,60 @@ fn repeated_dock_presses_visit_each_local_window_once() {
         shell.called.last_args_acting_on("focus", &target);
     }
 }
+
+/// Moving toward the raised edge of the artwork should leave the wave intact.
+/// A sweep at that height can still reach the next app without dipping back.
+#[test]
+fn a_pointer_can_cross_the_raised_part_of_the_dock() {
+    for (scenario, foot) in [
+        ("the traditional desktop", true),
+        ("the dock on the left", false),
+    ] {
+        let mut shell = StagedWindow::staged(
+            scenario,
+            (1280, 800),
+            tilo_ui_base::Theme::dark().with_reduce_motion(false),
+        );
+        shell.harness.hover_at(4., 4.);
+        settle(&mut shell);
+        let rest = tiles(&shell.harness.targets(), foot);
+        let middle = rest.len() / 2;
+        let from = rest[middle].center();
+        let to = rest[middle - 1].center();
+        shell.harness.hover_at(from.x, from.y);
+        settle(&mut shell);
+        let grown = tiles(&shell.harness.targets(), foot);
+        let peak = grown[middle];
+        let raised = |p: Point| {
+            if foot {
+                Point::new(p.x, peak.y0 + 8.)
+            } else {
+                Point::new(peak.x1 - 8., p.y)
+            }
+        };
+        assert!(!rest[middle].contains(raised(from)));
+        for step in 0..=8 {
+            let at = raised(from.lerp(to, f64::from(step) / 8.));
+            shell.harness.hover_at(at.x, at.y);
+            settle(&mut shell);
+            let wave = tiles(&shell.harness.targets(), foot);
+            if step == 0 {
+                assert_eq!(wave, grown, "{scenario}: the neighbours stay up");
+            }
+            if step == 8 {
+                assert!(
+                    grew_in_place(&wave, at) && wave[middle - 1].contains(at),
+                    "{scenario}: next icon should meet the pointer at {at:?}: {wave:?}"
+                );
+            }
+        }
+        shell.harness.hover_at(4., 4.);
+        settle(&mut shell);
+        assert_eq!(tiles(&shell.harness.targets(), foot), rest);
+        // The same point over a closed dock belongs to the app above it.
+        let outside = raised(from);
+        shell.harness.hover_at(outside.x, outside.y);
+        settle(&mut shell);
+        assert_eq!(tiles(&shell.harness.targets(), foot), rest);
+    }
+}

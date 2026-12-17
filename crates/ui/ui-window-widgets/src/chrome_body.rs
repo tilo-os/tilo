@@ -450,7 +450,8 @@ impl Decorator for ChromeBody {
     }
 
     fn apply_layout(&mut self, taffy: &TaffyTree<()>, node: NodeId, origin: Point) {
-        let growing = self.container.magnification() > 1.0 + 1e-4;
+        let growth = self.container.magnification() - 1.0;
+        let growing = growth > 1e-4;
         // A top or leading shelf is drawn before the page it borders.
         // Its enlarged controls extend over that page, just as they do
         // on the bottom and trailing shelves drawn after it.
@@ -470,7 +471,7 @@ impl Decorator for ChromeBody {
         } else {
             vello::kurbo::Vec2::ZERO
         };
-        crate::magnify::layout_run(growing, self.edge, shift, || {
+        crate::magnify::layout_run(growth, self.edge, shift, || {
             self.container.apply_layout(taffy, node, origin);
         });
         self.rect = self.container.get_rect();
