@@ -482,7 +482,7 @@ fn the_internal_staging_route_walks_the_review_and_keeps_the_setup_when_no_relea
         &mut app,
         &[
             t("installer-preview-storage-heading"),
-            t("installer-preview-storage-intro"),
+            t("installer-review-unallocated"),
             t("installer-preview-storage-size-label"),
             t("installer-preview-storage-show-details"),
         ],

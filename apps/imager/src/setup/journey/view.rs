@@ -30,7 +30,11 @@ impl InstallerPreview {
         } else {
             t(&format!("installer-preview-{key}-heading"))
         };
-        let intro = if j.page == Page::Destination && !self.guided_host_available() {
+        let intro = if key == "storage"
+            && let Some(Ok(plan)) = &self.storage.plan
+        {
+            direct::partition_effect(plan)
+        } else if j.page == Page::Destination && !self.guided_host_available() {
             t("installer-guided-host-unavailable")
         } else if j.page == Page::Migrate && self.sign_in.signed_in {
             t("installer-migrate-next")

@@ -481,20 +481,6 @@ impl InstallerPreview {
             ));
         }
         if let Some(Ok(plan)) = &self.storage.plan {
-            if let (Some(volume), Some(shrink)) = (&plan.basis.linux_btrfs_volume, &plan.shrink) {
-                content = content.push(Box::new(
-                    Text::new(&t_args(
-                        "installer-storage-btrfs-resize",
-                        &[
-                            ("before", sized(shrink.from_bytes, Units::Binary).into()),
-                            ("after", sized(shrink.to_bytes, Units::Binary).into()),
-                            ("reserve", sized(volume.reserve_bytes, Units::Binary).into()),
-                        ],
-                    ))
-                    .with_id("installer.storage.retained-resize"),
-                ));
-            }
-
             if let Some((min, max)) = self.storage.bounds {
                 let label = t("installer-preview-storage-size-label");
                 let input = NumberInput::from_state(&self.storage.size)
@@ -585,9 +571,19 @@ impl InstallerPreview {
                     ))
                     .icon(Icon::Download),
                 ));
-                if plan.shrink.is_some() {
-                    content =
-                        content.push(Box::new(Text::new(&t("installer-preview-storage-shrink"))));
+                if let (Some(volume), Some(shrink)) = (&plan.basis.linux_btrfs_volume, &plan.shrink)
+                {
+                    content = content.push(Box::new(
+                        Text::new(&t_args(
+                            "installer-storage-btrfs-resize",
+                            &[
+                                ("before", sized(shrink.from_bytes, Units::Binary).into()),
+                                ("after", sized(shrink.to_bytes, Units::Binary).into()),
+                                ("reserve", sized(volume.reserve_bytes, Units::Binary).into()),
+                            ],
+                        ))
+                        .with_id("installer.storage.retained-resize"),
+                    ));
                 }
             }
         } else if let Some(Err(crate::backend::plan::PlanError::InsufficientSpace {

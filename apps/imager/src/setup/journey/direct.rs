@@ -3,6 +3,22 @@ use super::native::NativeSetup;
 use super::{Destination, InstallerPreview, Page};
 use tilo_ui_base::format::{Units, sized};
 
+/// The size picker and final review describe the same planned disk change.
+pub(super) fn partition_effect(plan: &crate::backend::plan::Plan) -> String {
+    use crate::setup::strings::{t, t_args};
+    if let Some(shrink) = &plan.shrink {
+        t_args(
+            "installer-review-resize",
+            &[
+                ("before", sized(shrink.from_bytes, Units::Binary).into()),
+                ("after", sized(shrink.to_bytes, Units::Binary).into()),
+            ],
+        )
+    } else {
+        t("installer-review-unallocated")
+    }
+}
+
 impl InstallerPreview {
     /// The reviewed, secret-free installation preferences: the person's
     /// choices on top of the imager's own profile, without any password.
@@ -111,17 +127,7 @@ impl InstallerPreview {
             "installer-review-allocation",
             &[("size", self.storage.selected().into())],
         );
-        let effect = if let Some(shrink) = &plan.shrink {
-            t_args(
-                "installer-review-resize",
-                &[
-                    ("before", sized(shrink.from_bytes, Units::Binary).into()),
-                    ("after", sized(shrink.to_bytes, Units::Binary).into()),
-                ],
-            )
-        } else {
-            t("installer-review-unallocated")
-        };
+        let effect = partition_effect(&plan);
         format!("{allocation} {effect}")
     }
 
@@ -211,13 +217,19 @@ mod tests {
                 .shrink
                 .as_ref()
                 .unwrap();
-            assert!(preview.review_storage_summary().contains(&t_args(
+            let resize = t_args(
                 "installer-review-resize",
                 &[
                     ("before", sized(shrink.from_bytes, Units::Binary).into()),
                     ("after", sized(shrink.to_bytes, Units::Binary).into()),
                 ]
-            )));
+            );
+            assert!(preview.review_storage_summary().contains(&resize));
+            preview.journey.page = Page::Storage;
+            let body = preview.body(&Theme::default());
+            let intro = super::super::harness::control(&body, "installer.intro").unwrap();
+            assert_eq!(intro.accessibility().unwrap().name, Some(resize));
+            preview.journey.page = Page::Review;
             preview
                 .storage
                 .plan
