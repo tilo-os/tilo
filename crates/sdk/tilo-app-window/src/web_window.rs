@@ -33,6 +33,16 @@ pub struct ActiveNotice {
     pub undo: bool,
 }
 
+/// A transcript supplies the calendar day once, above its messages.
+#[derive(Clone, Copy)]
+enum ItemContext {
+    Standalone,
+    Message {
+        at: tilo_ui_base::format::DateTime,
+        grouped: bool,
+    },
+}
+
 /// A paged window of rows held for one `VirtualList` / `DataTable` / `Board`.
 #[derive(Clone, Debug, Default)]
 struct RowWindow {
@@ -1312,7 +1322,7 @@ impl WebWindow {
                 self.render_nav_item_button(level, tree, node, depth, out);
             }
             "ListItem" => {
-                self.render_list_item(level, node, false, out);
+                self.render_list_item(level, node, ItemContext::Standalone, out);
             }
             "MenuButton" => {
                 let open = self.open_menus.contains(&node.key);
@@ -1799,8 +1809,9 @@ impl WebWindow {
         clippy::too_many_lines,
         reason = "renders ListItem with optional author header, grouping, timestamps, and children"
     )]
-    fn render_list_item(&self, level: Level, node: &Node, grouped: bool, out: &mut String) {
+    fn render_list_item(&self, level: Level, node: &Node, context: ItemContext, out: &mut String) {
         use tilo_render_protocol::patch::Value as WireVal;
+        use tilo_ui_base::format;
         fn map_get<'a>(m: &'a [(WireVal, WireVal)], key: &str) -> Option<&'a WireVal> {
             m.iter()
                 .find(|(k, _)| matches!(k, WireVal::Text(s) if s == key))
@@ -1880,10 +1891,14 @@ impl WebWindow {
             .and_then(wire_int)
             .unwrap_or(0)
             .clamp(0, 8);
-        let time_prop = node.props.get("time");
-        let formatted_time = time_prop.and_then(format_wire_list_date);
-        let full_time = time_prop.and_then(format_wire_full_timestamp);
-        let clock_time = time_prop.and_then(format_wire_clock_time);
+        let (at, formatted_time, grouped) = match context {
+            ItemContext::Standalone => {
+                let at = node.props.get("time").and_then(parse_wire_datetime);
+                (at, at.as_ref().map(format::list_date), false)
+            }
+            ItemContext::Message { at, grouped } => (Some(at), Some(format::time_of(&at)), grouped),
+        };
+        let full_time = at.as_ref().map(format::timestamp);
         let has_header = author_name.is_some();
         let mut cls = String::from(if has_header {
             "w-list-item w-msg"
@@ -1928,7 +1943,7 @@ impl WebWindow {
         };
         if let Some(name) = author_name {
             if grouped {
-                if let Some(ts) = clock_time.as_deref().or(formatted_time.as_deref()) {
+                if let Some(ts) = formatted_time.as_deref() {
                     write_time(out, " grouped-time", ts);
                 }
             } else {
@@ -2302,8 +2317,8 @@ impl WebHost for WebNodeHost<'_> {
                     && let Some(author_key) = list_item_author_key(inner)
                 {
                     let dt = inner.props.get("time").and_then(parse_wire_datetime);
-                    let mut grouped = false;
-                    if let Some(cur_dt) = dt {
+                    let context = if let Some(cur_dt) = dt {
+                        let mut grouped = false;
                         let cur_day = cur_dt.date();
                         let cur_secs = i32::from(cur_dt.hour())
                             .saturating_mul(3600)
@@ -2329,11 +2344,16 @@ impl WebHost for WebNodeHost<'_> {
                         } else {
                             prev_author = Some((author_key, cur_secs));
                         }
+                        ItemContext::Message {
+                            at: cur_dt,
+                            grouped,
+                        }
                     } else {
                         prev_author = None;
-                    }
+                        ItemContext::Standalone
+                    };
                     self.window
-                        .render_list_item(self.level, inner, grouped, out);
+                        .render_list_item(self.level, inner, context, out);
                 } else {
                     prev_author = None;
                     render(self, row, &chosen, &mut last, out);
@@ -3074,24 +3094,6 @@ fn parse_wire_datetime(val: &WireVal) -> Option<tilo_ui_base::format::DateTime> 
     }
 }
 
-fn format_wire_list_date(val: &WireVal) -> Option<String> {
-    let dt = parse_wire_datetime(val)?;
-    let formatted = tilo_ui_base::format::list_date(&dt);
-    (!formatted.is_empty()).then_some(formatted)
-}
-
-fn format_wire_full_timestamp(val: &WireVal) -> Option<String> {
-    let dt = parse_wire_datetime(val)?;
-    let formatted = tilo_ui_base::format::timestamp(&dt);
-    (!formatted.is_empty()).then_some(formatted)
-}
-
-fn format_wire_clock_time(val: &WireVal) -> Option<String> {
-    let dt = parse_wire_datetime(val)?;
-    let formatted = tilo_ui_base::format::time_of(&dt);
-    (!formatted.is_empty()).then_some(formatted)
-}
-
 fn format_day_divider(day: tilo_ui_base::format::Date) -> String {
     format_day_divider_from(day, tilo_ui_base::clock::today())
 }
@@ -3721,6 +3723,60 @@ mod tests {
     }
 
     #[test]
+    fn a_transcript_dates_the_day_and_times_each_message() {
+        use tilo_render_protocol::patch::{Actor, ResourceRef};
+        use tilo_ui_base::format;
+        let mut window = WebWindow::new((390, 720), Theme::dark());
+        window.apply(ToUi::Open {
+            level: Level::Root,
+            target: ResourceRef {
+                id: "chat".into(),
+                ty: "Root".into(),
+            },
+            tree: Node::empty("ui.VirtualList", "chat"),
+            front: None,
+            capture_protected: false,
+        });
+        let mut rows = Vec::new();
+        let mut times = Vec::new();
+        for (key, name, minute) in [("a", "Ada", 1), ("b", "Ada", 2), ("c", "Mia", 9)] {
+            let mut msg = Node::empty("ui.ListItem", key);
+            msg.props.insert(
+                "author".into(),
+                WireVal::Actor(Actor {
+                    id: tilo_actions::MemberId::Person(name.into()).into(),
+                    name: name.into(),
+                    picture: None,
+                    hue: None,
+                }),
+            );
+            let at = jiff::civil::date(2020, 5, 10).at(12, minute, 0, 0);
+            msg.props
+                .insert("time".into(), WireVal::Text(at.to_string()));
+            rows.push(msg);
+            times.push(at);
+        }
+        window.apply(ToUi::Rows {
+            level: Level::Root,
+            list: "chat".into(),
+            len: 3,
+            start: 0,
+            keys: vec![],
+            rows,
+        });
+        let html = window.render();
+        assert_eq!(html.matches(r#"class="w-day-sep""#).count(), 1);
+        assert_eq!(html.matches(r#"class="w-msg-head""#).count(), 2);
+        for at in times {
+            assert!(html.contains(&format!(
+                r#"title="{}">{}</time>"#,
+                format::timestamp(&at),
+                format::time_of(&at)
+            )));
+        }
+    }
+
+    #[test]
     fn context_menus_touch_actions_and_drag_drop_emit_expected_hooks() {
         use tilo_render_protocol::patch::{Actor, ResourceRef};
 
@@ -3791,7 +3847,15 @@ mod tests {
             capture_protected: false,
         });
         let mut continuation = String::new();
-        win.render_list_item(Level::Root, &msg, true, &mut continuation);
+        win.render_list_item(
+            Level::Root,
+            &msg,
+            ItemContext::Message {
+                at: jiff::civil::date(2020, 5, 10).at(12, 1, 0, 0),
+                grouped: true,
+            },
+            &mut continuation,
+        );
         assert!(continuation.contains("w-msg-more") && continuation.contains("reply-1"));
         assert!(!continuation.contains("w-msg-head"));
 
