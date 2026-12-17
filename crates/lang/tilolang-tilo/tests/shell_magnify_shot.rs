@@ -1207,6 +1207,13 @@ fn dragging_the_dock_to_the_screen_boundary_moves_its_live_tiles() {
         tilo_ui_base::Theme::light(),
     );
     settle(&mut shell);
+    // A drop must also move the inspector to what was dragged, even
+    // if another element was selected when the gesture started.
+    let bar = editor_grip(shell.harness.root_widget(), false).expect("bar handle");
+    shell.harness.click_at(bar.x, bar.y);
+    shell.exchange();
+    settle(&mut shell);
+    assert!(shell.shows("Bar edge"));
     let grip = editor_grip(shell.harness.root_widget(), true).expect("dock drag handle");
     shell.harness.press_and_hold_at(grip.x, grip.y);
     shell.harness.hover_at(640., 400.);
@@ -1219,6 +1226,7 @@ fn dragging_the_dock_to_the_screen_boundary_moves_its_live_tiles() {
     shell.exchange();
     settle(&mut shell);
     shell.exchange();
+    assert!(shell.shows("Dock edge"), "{:?}", shell.said());
     let files = shell
         .accessible()
         .into_iter()
@@ -1354,4 +1362,42 @@ fn a_pointer_can_cross_the_raised_part_of_the_dock() {
         settle(&mut shell);
         assert_eq!(tiles(&shell.harness.targets(), foot), rest);
     }
+}
+
+#[test]
+fn the_dock_inspector_switches_pages_and_edits_the_live_run() {
+    let mut shell = StagedWindow::staged(
+        "editing the desktop",
+        (1280, 800),
+        tilo_ui_base::Theme::light().with_reduce_motion(false),
+    );
+    settle(&mut shell);
+    let out = captures();
+    std::fs::create_dir_all(&out).expect("captures");
+    let original = dock(&shell);
+    assert_eq!(original.len(), 5);
+    for (page, control) in [("Size", "Magnification"), ("Items", "Pinned items")] {
+        shell.press(page);
+        settle(&mut shell);
+        assert!(shell.shows(control), "{page}: {:?}", shell.said());
+        assert_eq!(dock(&shell), original, "inspecting leaves the dock alone");
+        shell
+            .harness
+            .render_png(&out.join(format!("editor-{}.png", page.to_lowercase())));
+    }
+    shell.press("Remove");
+    settle(&mut shell);
+    let edited = dock(&shell);
+    assert_eq!(
+        edited.len() + 1,
+        original.len(),
+        "the shortcut left the live dock"
+    );
+    shell.press("Style");
+    settle(&mut shell);
+    assert!(shell.shows("Dock edge"));
+    assert_eq!(dock(&shell), edited);
+    shell.press("Done");
+    settle(&mut shell);
+    assert_eq!(dock(&shell).len(), edited.len());
 }

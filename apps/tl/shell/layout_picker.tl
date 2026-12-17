@@ -235,13 +235,7 @@ view shell_settings(s: Shell) {
                             }
                         }
                     }
-                    ui.ToggleGroup(caption: "When it shows", fill: true) {
-                        for showing in cases(Showing) {
-                            ui.Segment(showing.label(), chosen: s.bar_showing == showing) {
-                                on press: set_bar_showing(s, showing)
-                            }
-                        }
-                    }
+                    showing_options(s, bar: true)
                     ui.ToggleGroup(caption: "Size", fill: true) {
                         for size in cases(Size) {
                             ui.Segment(size.label(), chosen: s.bar_size == size) {
@@ -278,22 +272,34 @@ view shell_settings(s: Shell) {
                             }
                         }
                     }
-                    ui.ToggleGroup(caption: "When it shows", fill: true) {
-                        for showing in cases(Showing) {
-                            ui.Segment(showing.label(), chosen: s.dock_showing == showing) {
-                                on press: set_dock_showing(s, showing)
-                            }
-                        }
-                    }
-                    ui.ToggleGroup(caption: "Size", fill: true) {
-                        for size in cases(Size) {
-                            ui.Segment(size.label(), chosen: s.dock_size == size) {
-                                on press: set_dock_size(s, size)
-                            }
-                        }
-                    }
+                    showing_options(s)
+                    dock_size_options(s)
                 }
                 dock_settings(s)
+            }
+        }
+    }
+}
+
+/// The live inspector and the layout picker change the same visibility policy.
+view showing_options(s: Shell, bar: Bool = false) {
+    let current = if bar { s.bar_showing } else { s.dock_showing }
+    ui.ToggleGroup(caption: "When it shows", fill: true) {
+        for showing in cases(Showing) {
+            ui.Segment(showing.label(), chosen: current == showing) {
+                on press: if bar {
+                    set_bar_showing(s, showing)
+                } else { set_dock_showing(s, showing) }
+            }
+        }
+    }
+}
+
+view dock_size_options(s: Shell) {
+    ui.ToggleGroup(caption: "Size", fill: true) {
+        for size in cases(Size) {
+            ui.Segment(size.label(), chosen: s.dock_size == size) {
+                on press: set_dock_size(s, size)
             }
         }
     }
@@ -302,7 +308,7 @@ view shell_settings(s: Shell) {
 /// The bar's parts, in the person's order, each shown or hidden, drag-reorderable in place.
 view bar_parts(s: Shell) {
     section("Parts, in order") {
-        ui.DragRun(axis: .vertical) {
+        ui.DragRun(axis: .vertical, align: .stretch) {
             on drop(moved: BarPart, at: Int): place_part(s, moved, at)
             for part in s.bar_parts {
                 ui.DragItem(part, title: part_name(part.kind)) {
@@ -334,36 +340,48 @@ view part_row(s: Shell, part: BarPart) {
 /// The dock's settings and pinned items (drag-reorderable, unpinnable).
 view dock_settings(s: Shell) {
     stack(gap: .section) {
-        form {
-            if s.dock_fit == .floating {
-                ui.Toggle(shown: s.dock_auto_fit, label: "Fit icons to the screen") {
-                    on check(on): fit_dock_icons(s, on)
-                }
+        dock_behavior(s)
+        dock_contents(s)
+    }
+}
+
+view dock_behavior(s: Shell) {
+    form {
+        if s.dock_fit == .floating {
+            ui.Toggle(shown: s.dock_auto_fit, label: "Fit icons to the screen") {
+                on check(on): fit_dock_icons(s, on)
             }
+        }
+        ui.Toggle(shown: s.dock_zoom, label: "Magnify the item under the pointer") {
+            on check(on): set_dock_zoom(s, on)
+        }
+        if s.dock_zoom {
+            ui.Text("Magnification", role: .label)
+            ui.Slider(
+                bind: s.dock_zoom_amount,
+                label: "Magnification",
+                min: 0.1,
+                max: 1.5,
+                step: 0.05,
+                percentage: true,
+                shows_value: true,
+            )
+        }
+    }
+}
+
+view dock_contents(s: Shell) {
+    stack(gap: .related) {
+        stack(gap: .tight) {
             ui.Toggle(shown: s.dock_running, label: "Running apps") {
                 on check(on): set_dock_running(s, on)
             }
             ui.Toggle(shown: s.dock_launcher, label: "Launcher entry") {
                 on check(on): set_dock_launcher(s, on)
             }
-            ui.Toggle(shown: s.dock_zoom, label: "Magnify the item under the pointer") {
-                on check(on): set_dock_zoom(s, on)
-            }
-            if s.dock_zoom {
-                ui.Text("Magnification", role: .label)
-                ui.Slider(
-                    bind: s.dock_zoom_amount,
-                    label: "Magnification",
-                    min: 0.1,
-                    max: 1.5,
-                    step: 0.05,
-                    percentage: true,
-                    shows_value: true,
-                )
-            }
         }
         section("Pinned items") {
-            ui.DragRun(axis: .vertical) {
+            ui.DragRun(axis: .vertical, align: .stretch) {
                 on drop(moved: DockItem, at: Int): place_item(s, moved, at)
                 for item in s.dock_items {
                     ui.DragItem(item, title: dock_item_name(item)) {

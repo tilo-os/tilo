@@ -763,7 +763,7 @@ d-grqdyggg = Einstellungen der Shell
     .w-edge = Kante
     .w-fit = Sitz
     .w-material = Ausführung
-    .w-when-it-shows = Wann sie zeigt
+    .w-when-it-shows = Sichtbarkeit
     .w-size = Größe
     .w-dock = Dock
     .w-show-the-dock = Das Dock zeigen
@@ -775,12 +775,19 @@ d-6phinc3w = Teilzeile
     .w-shown = Gezeigt
     .w-hidden = Verborgen
 
+d-wfodxd7e = Dockgröße
+    .w-size = Größe
+
 d-e25dashr = Dockeinstellungen
+
+d-rhvkse4d = Verhalten des Docks
     .w-fit-icons-to-the-screen = Symbole an den Bildschirm anpassen
-    .w-running-apps = Laufende Apps
-    .w-launcher-entry = Launcher-Eintrag
     .w-magnify-the-item-under-the-pointer = Den Eintrag unter dem Zeiger vergrößern
     .w-magnification = Vergrößerung
+
+d-pnctuol4 = Dockinhalt
+    .w-running-apps = Laufende Apps
+    .w-launcher-entry = Launcher-Eintrag
     .w-pinned-items = Angeheftete Einträge
     .w-remove = Entfernen
 
@@ -3184,6 +3191,7 @@ d-rkurflgr = Bearbeitungsgriff
 d-xionjxkc = Ziel am Rand
 
 d-pwwi4esx = Leiste bearbeiten
+    .w-when-it-shows = Sichtbarkeit
     .w-show-the-top-bar = Obere Leiste zeigen
     .w-bar-edge = Leistenkante
     .w-bar-fit = Leistenform
@@ -3200,6 +3208,7 @@ d-b6r7cfr6 = Weitere Optionen
     .w-remove-dock = Dock entfernen
 
 d-p5kvyqun = Dock bearbeiten
+    .w-when-it-shows = Sichtbarkeit
     .w-show-the-dock = Dock zeigen
     .w-icon-size = Symbolgröße
     .w-maximum-icon-size = Maximale Symbolgröße
@@ -3210,6 +3219,9 @@ d-p5kvyqun = Dock bearbeiten
 d-je7wp2nt = Schreibtischeditor
 
 d-d4hvfyj7 = Desktop bearbeiten
+    .w-size = Größe
+    .w-style = Stil
+    .w-items = Einträge
     .w-preview = Vorschau
     .w-dock-style = Dock-Stil
     .w-desktop = Desktop
