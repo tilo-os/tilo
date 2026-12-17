@@ -2752,7 +2752,8 @@ mod tests {
                 .unwrap()
                 .workspace
                 .clone_from(&name);
-            assert!(host.keep_asked(id, &Default::default()).is_some());
+            let facts = tilo_actions::remote::asked::AskedFacts::default();
+            assert!(host.keep_asked(id, &facts).is_some());
             let at = store.record(&id.0.to_string()).unwrap();
             assert_eq!(at.workspace, name);
             (id, at)
@@ -2859,6 +2860,7 @@ mod tests {
                 assert_eq!(entry.request.target, request.target);
                 assert!(entry.request.confirmation.is_none());
             }
+            drop(handed);
         }
         host.declined_by_person(first.invocation).unwrap();
         assert!(host.resume_review([0; 32], &first).is_err());
@@ -2879,6 +2881,7 @@ mod tests {
         assert!(
             matches!(&handed.get(&second.invocation).unwrap().stage, Stage::Over(InvocationUpdate::Failed { error, .. }) if error.code == "browser_unanswered" && !error.retryable)
         );
+        drop(handed);
         assert!(!log.exists());
     }
 
@@ -2933,7 +2936,7 @@ mod tests {
                 record: "draft".into(),
                 device: None,
             }));
-            [41, 73].map(|correlation| {
+            let waiting = [41, 73].map(|correlation| {
                 let (answer, received) = pending();
                 entry.waiting.push(Observation {
                     token: correlation + 1,
@@ -2941,7 +2944,9 @@ mod tests {
                     answer,
                 });
                 (correlation, received)
-            })
+            });
+            drop(handed);
+            waiting
         };
         reviews.declined(&reviewer, invocation).unwrap();
         for (expected, received) in observers {
