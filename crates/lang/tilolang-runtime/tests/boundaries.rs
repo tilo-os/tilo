@@ -91,6 +91,18 @@ action open_titles(bag: Bag) -> List<Text> {
     return bag.items.filter(item -> not item.done).map(item -> item.title)
 }
 
+view discuss_first(bag: Bag) {
+    if let item = bag.items.first() {
+        discussion(item)
+    }
+}
+
+view discussion(about: host.Resource) {
+    state draft: Text = ""
+    ui.TextInput(bind: draft, placeholder: "Comment")
+    text("Draft: {draft}")
+}
+
 view chosen(bag: Bag) {
     state place: Text = ""
     // The item this window's list shows opened where it stands.
@@ -437,6 +449,34 @@ view deck(d: Deck) {
 
     tilo_test_env::scenario! {
         fn lazy_rows_are_built_when_shown_and_keep_their_places;
+
+        phase a_draft_stays_with_the_resource_its_editor_was_drawn_for;
+        {
+            let rows = Rows::new(2);
+            let mut view = rows.view("discuss_first");
+            let input = |v: &ViewInstance| of_kind(v.tree(), "ui.TextInput")[0].key.clone();
+            let switch = |v: &mut ViewInstance, first: usize| {
+                rows.call("move_before", vec![
+                    Value::resource(&rows.bag),
+                    Value::resource(&rows.items[first]),
+                    Value::resource(&rows.items[1 - first]),
+                ]);
+                v.poll_patches().unwrap();
+            };
+            let original = input(&view);
+            view.edit(&original, &Value::text("Mint")).unwrap();
+            view.poll_patches().unwrap();
+            assert_eq!(texts(view.tree()), ["Draft: Mint"]);
+            switch(&mut view, 1);
+            assert_ne!(input(&view), original);
+            assert_eq!(texts(view.tree()), ["Draft: "]);
+            view.edit(&input(&view), &Value::text("Berry")).unwrap();
+            view.poll_patches().unwrap();
+            switch(&mut view, 0);
+            assert_eq!(texts(view.tree()), ["Draft: Mint"]);
+            switch(&mut view, 1);
+            assert_eq!(texts(view.tree()), ["Draft: Berry"]);
+        }
 
         phase a_closed_rows_document_reads_nothing;
         // The document of a row is built for the row held open into its item, and for no other

@@ -214,6 +214,13 @@ pub(crate) fn arguments(
             slots.push((param.name.clone(), PressSlot::Fixed(value)));
         }
     }
+    // A press carries the same source as a call made in code. Without it a
+    // comment reaches Discussion but belongs to no resource's thread.
+    if let Some((name, source)) =
+        crate::call::made_from(aref.from.as_ref(), crate::runtime::ResourceRef::id_string)
+    {
+        slots.push((name, PressSlot::Fixed(source)));
+    }
     Some(PressArguments { address, slots })
 }
 
@@ -231,6 +238,22 @@ pub(crate) fn call(host: &Host, aref: &ActionRef) -> Option<PressArguments> {
             .then(|| package.meta.app.clone())
     })?;
     arguments(host, &app, aref, &[])
+}
+
+impl super::Instance {
+    /// A resource composer's published call, for a window whose workspace
+    /// runs it. Only the signed press arguments supply the source.
+    #[must_use]
+    pub fn submission(&self, action: &ActionRef) -> Option<(ActionAddress, serde_json::Value)> {
+        let action = action.acting();
+        action.from.as_ref()?;
+        let press = call(&self.host()?, action)?;
+        let InvokeArgument::Json(args) = press.fill(&std::collections::BTreeMap::new()).ok()?
+        else {
+            return None;
+        };
+        Some((press.address, serde_json::Value::Object(args)))
+    }
 }
 
 /// Begin the press of `aref` through `calls`, when it is a press of `app`'s action: the call it
@@ -316,6 +339,10 @@ pub(super) fn own_record_call(
         let value = crate::host::argument_json(&owner, meta, value, &ty).ok()?;
         arguments.insert(param.name.clone(), value);
     }
+    arguments.extend(crate::call::made_from(
+        aref.from.as_ref(),
+        crate::runtime::ResourceRef::id_string,
+    ));
     Some((
         ActionAddress::new(resource, declared.name.clone()),
         arguments,
@@ -374,6 +401,18 @@ action rename(i: Item, name: Text) { i.name = name }
             "the press names the root's document, not the record the view passed"
         );
         assert_eq!(address.action, "rename");
+
+        let linked = aref.made_from(Some(&root));
+        let super::InvokeArgument::Json(args) = super::argument(&host, "test.press", &linked)
+        else {
+            panic!("the press lost its source");
+        };
+        let source = args
+            .get(tilo_actions::params::FROM_ARGUMENT)
+            .and_then(tilo_actions::params::MadeFrom::from_json)
+            .unwrap();
+        assert_eq!(source.resource, root.id_string());
+        assert_eq!(source.kind, crate::resources::kinds::kind_of_type(&root.ty));
     }
 
     /// Every field a form asks for is one whose text the person's press signs, so a form's submit

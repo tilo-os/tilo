@@ -443,6 +443,17 @@ impl Core {
             .cloned()
             .or_else(|| self.written_author(&pkg.hash))
             .unwrap_or_else(|| pkg.hash.clone());
+        // A general resource view nested in a window (for example a discussion)
+        // can stay at the same call site while the resource changes. Keep both
+        // the person's state and the controls that edit it with that resource.
+        // The actor and owning window remain part of the state key.
+        let subject = match (target.params.first(), args.first()) {
+            (Some(param), Some(Value::Ref(r))) if depth > 0 && param.ty == "tilo.host.Resource" => {
+                let id = r.target.id_string();
+                Some(blake3::hash(format!("{}:{id}", r.target.ty).as_bytes()).to_hex())
+            }
+            _ => None,
+        };
         let open = scoped.as_ref().is_some_and(|scoped| scoped.open);
         let menu = scoped.as_ref().is_none_or(|scoped| scoped.menu);
         self.frames.borrow_mut().push(
@@ -451,7 +462,10 @@ impl Core {
                 space,
                 open,
                 menu,
-                window: offer.window.to_owned(),
+                window: subject.as_ref().map_or_else(
+                    || offer.window.to_owned(),
+                    |id| format!("{}~{id}", offer.window),
+                ),
                 ..ViewState::of(offer.viewer.clone(), pkg.hash.clone())
             }),
         );
@@ -486,9 +500,10 @@ impl Core {
             }) => (prefix, says_new, boundaries),
             None => (None, false, None),
         };
+        let scoped_prefix = prefix.zip(subject).map(|(key, id)| format!("{key}~{id}"));
         let walk = Walk {
             level: 0,
-            prefix,
+            prefix: scoped_prefix.as_deref().or(prefix),
             in_list: false,
             says_new,
             open,

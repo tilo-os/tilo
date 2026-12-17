@@ -47,12 +47,10 @@ struct WebForeignInvoker {
     next_call: Rc<Cell<u64>>,
 }
 
-impl WebForeignInvoker {
-    fn alloc_call_id(&self) -> String {
-        let id = self.next_call.get().wrapping_add(1).max(1);
-        self.next_call.set(id);
-        format!("web-call-{id}")
-    }
+fn alloc_call_id(next: &Cell<u64>) -> String {
+    let id = next.get().wrapping_add(1).max(1);
+    next.set(id);
+    format!("web-call-{id}")
 }
 
 fn parse_wire_str(s: &str) -> WireVal {
@@ -115,7 +113,7 @@ fn flatten_enums(val: &mut Json) {
 
 impl Invoker for WebForeignInvoker {
     fn invoke(&self, invocation: &Invocation) -> Invoked {
-        let call_id = self.alloc_call_id();
+        let call_id = alloc_call_id(&self.next_call);
         if let Ok(built) = self.callees.call(invocation) {
             let app = built.get("app").and_then(Json::as_str).unwrap_or("");
             let resource = built.get("resource").and_then(Json::as_str).unwrap_or(app);
@@ -177,7 +175,7 @@ impl Invoker for WebForeignInvoker {
     }
 
     fn call(&self, address: &str, arguments: &Json) -> Invoked {
-        let call_id = self.alloc_call_id();
+        let call_id = alloc_call_id(&self.next_call);
         let (resource, action) = address.split_once('#').unwrap_or((address, ""));
         let app = resource.split('/').next().unwrap_or(resource);
         self.calls.borrow_mut().push(serde_json::json!({
@@ -197,6 +195,8 @@ const VIRTUAL_WINDOW: u32 = 200;
 
 /// One open tilolang app rendered through the unified `crates/ui/*` [`WebWindow`].
 pub struct WebUiPage {
+    /// Only a signed workspace page forwards a resource composer's submission.
+    workspace_calls: Option<Rc<Cell<u64>>>,
     pub(crate) media: BTreeMap<String, Vec<u8>>,
     protocol: ProtocolWindow,
     window: WebWindow,
@@ -269,6 +269,10 @@ impl WebUiPage {
         let mut window = WebWindow::new(staging.viewport, theme);
         window.set_viewer_id(staging.viewer_id);
         let mut page = Self {
+            workspace_calls: staging
+                .viewer_id
+                .filter(|id| !id.is_empty())
+                .map(|_| next_call),
             media: BTreeMap::new(),
             protocol,
             window,
@@ -904,6 +908,27 @@ impl WebUiPage {
                 };
                 self.window.close_menus();
                 self.window.clear_notices();
+                // Do not insert a local comment or consume the draft before
+                // the workspace has actually accepted this submission.
+                if matches!(ev, "press" | "submit")
+                    && let Some(next) = &self.workspace_calls
+                    && let Some(view) = self.protocol.instance.view(level)
+                    && let Some(action) = view.borrow().event_action_now(key, ev)
+                    && let Some((address, argument)) = self.protocol.instance.submission(&action)
+                {
+                    let call_id = alloc_call_id(next);
+                    if let Some(fresh) = view.borrow().defer_draft_clear(&action, &call_id) {
+                        if fresh {
+                            self.foreign_calls.borrow_mut().push(serde_json::json!({
+                                "call_id": call_id,
+                                "resource": address.resource,
+                                "action": address.action,
+                                "argument": argument,
+                            }));
+                        }
+                        return Ok(self.render());
+                    }
+                }
                 self.send_app(ToApp::Fire {
                     level,
                     key: key.to_owned(),
@@ -1290,6 +1315,83 @@ view window(r: Root) {
         let valid = edited["body"].as_str().unwrap();
         assert!(valid.contains(r#"role="status"></div>"#));
         assert!(!valid.contains("aria-invalid") && !valid.contains("Describe A"));
+    }
+
+    #[test]
+    fn resource_composer_waits_for_the_workspace_and_keeps_newer_edits() {
+        let files = serde_json::json!({"apps/tl/reports/app.tl": r#"app so.tilo.reports "Reports" ()
+type Root { last: RichText }
+root reports: Root
+default view window for Root
+action comment(r: Root, body: RichText) { r.last = body }
+view window(r: Root) {
+    state draft: RichText = RichText("")
+    std.composer(draft, "Comment", comment(r, draft).made_from(r))
+}
+"#});
+        let parse = |raw: String| {
+            let result: Json = serde_json::from_str(&raw).unwrap();
+            assert_eq!(result["ok"], true, "{result}");
+            result
+        };
+        let opened = parse(crate::web_open_app(
+            &files.to_string(),
+            "apps/tl/reports",
+            r#"{"viewerId":"ada","viewerName":"Ada"}"#,
+        ));
+        let handle = u32::try_from(opened["handle"].as_u64().unwrap()).unwrap();
+        let body = opened["body"].as_str().unwrap();
+        let field = body.split_once("<textarea").unwrap().1;
+        let key = field
+            .split_once("data-k=\"")
+            .unwrap()
+            .1
+            .split('"')
+            .next()
+            .unwrap();
+        let act = |cmd: Json| parse(crate::web_act(handle, &cmd.to_string()));
+        let edit = |text: &str| act(serde_json::json!({"kind":"edit","key":key,"text":text}));
+        let submit = || act(serde_json::json!({"kind":"fire","key":key,"ev":"submit"}));
+        let answer = |sent: &Json, ok: bool| {
+            parse(crate::web_answer_call(
+                handle,
+                sent["pressed"][0]["call_id"].as_str().unwrap(),
+                &serde_json::json!({"ok":ok}).to_string(),
+            ))
+        };
+        edit("Mint");
+        let first = submit();
+        let call = &first["pressed"][0];
+        assert!(
+            call["argument"]["$from"]["ref"]
+                .as_str()
+                .unwrap()
+                .starts_with("root-")
+        );
+        assert_eq!(call["argument"]["body"], "Mint");
+        assert_eq!(submit()["pressed"], serde_json::json!([]));
+        assert!(
+            answer(&first, false)["body"]
+                .as_str()
+                .unwrap()
+                .contains("Mint")
+        );
+        let retry = submit();
+        edit("Thyme");
+        assert!(
+            answer(&retry, true)["body"]
+                .as_str()
+                .unwrap()
+                .contains("Thyme")
+        );
+        let last = submit();
+        assert!(
+            !answer(&last, true)["body"]
+                .as_str()
+                .unwrap()
+                .contains("Thyme")
+        );
+        assert!(crate::web_close_app(handle));
     }
 
     #[test]

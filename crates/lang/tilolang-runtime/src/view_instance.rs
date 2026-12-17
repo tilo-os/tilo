@@ -161,6 +161,9 @@ pub struct ViewInstance {
     /// What follows a step that waited (`a.then(b)`, whose `a` waits on a call): the
     /// invocation it waits on to end, and `b` with the act it is part of, run once `a` is done.
     then_waiting: RefCell<Vec<(crate::ids::RunId, ActionRef, Option<String>)>>,
+    /// A composer whose submission runs on the workspace. Remember only the
+    /// slot and its generation, never a second copy of a person's draft.
+    submitting: RefCell<HashMap<String, (StateKey, u64)>>,
     /// Handler continuations (`let x = foreign.action(); ...`) suspended waiting on a foreign
     /// call's typed answer: `(call_id, answer_steps_aref, gesture)`.
     answer_waiting: RefCell<Vec<(String, ActionRef, Option<String>)>>,
@@ -264,6 +267,7 @@ impl ViewInstance {
             begun: RefCell::default(),
             streams,
             then_waiting: RefCell::default(),
+            submitting: RefCell::default(),
             answer_waiting: RefCell::default(),
             shift_held: std::cell::Cell::new(false),
             place_asks: std::cell::Cell::new(0),
@@ -1691,13 +1695,49 @@ impl ViewInstance {
         }
     }
 
+    /// Hold the clear step of a resource composer's `send.then(set(draft, ""))`
+    /// until the workspace answers. A second press on the same edit joins
+    /// the pending call. Other event chains run normally.
+    #[must_use]
+    pub fn defer_draft_clear(&self, action: &ActionRef, call: &str) -> Option<bool> {
+        let [Value::Action(send), Value::Action(clear)] = action.args.as_slice() else {
+            return None;
+        };
+        if action.action != THEN_ACTION || send.from.is_none() || clear.action != SET_ACTION {
+            return None;
+        }
+        let [
+            Value::Text(window),
+            _,
+            Value::Text(state),
+            Value::Rich(empty),
+        ] = clear.args.as_slice()
+        else {
+            return None;
+        };
+        if !empty.is_empty() {
+            return None;
+        }
+        let key = StateKey::view(window, self.live.viewer.clone(), state);
+        let states = self.core.view_states.borrow();
+        let generation = states.generation(&key);
+        let mut pending = self.submitting.borrow_mut();
+        if pending.values().any(|(k, g)| *k == key && *g == generation) {
+            return Some(false);
+        }
+        pending.insert(call.to_owned(), (key, generation));
+        Some(true)
+    }
+
     /// Whether a `let x = foreign.action(); ...` handler in this view is waiting on `call_id`.
     #[must_use]
     pub fn has_pending_answer(&self, call_id: &str) -> bool {
-        self.answer_waiting
-            .borrow()
-            .iter()
-            .any(|(id, ..)| id == call_id)
+        self.submitting.borrow().contains_key(call_id)
+            || self
+                .answer_waiting
+                .borrow()
+                .iter()
+                .any(|(id, ..)| id == call_id)
     }
 
     /// Resume any view handler (`let x = ...` or `a.then(b)`) waiting on foreign call `call_id`.
@@ -1707,6 +1747,13 @@ impl ViewInstance {
         call_id: &str,
         answer: Option<Value>,
     ) -> Result<Option<InvokeOutcome>, RuntimeError> {
+        if let Some((key, generation)) = self.submitting.borrow_mut().remove(call_id) {
+            let mut states = self.core.view_states.borrow_mut();
+            if answer.is_some() && states.generation(&key) == generation {
+                states.write(key, Value::Rich(crate::rich::RichValue::default()));
+            }
+            return Ok(Some(InvokeOutcome::Done(Value::Unit)));
+        }
         let pending_answer = {
             let mut waiting = self.answer_waiting.borrow_mut();
             waiting

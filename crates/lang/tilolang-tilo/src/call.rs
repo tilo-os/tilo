@@ -308,7 +308,7 @@ fn published_call(
         };
         arguments.insert(name.clone(), json);
     }
-    made_from(from.as_ref(), &mut arguments, &published_id);
+    arguments.extend(made_from(from.as_ref(), &published_id));
     Ok(json!({
         "app": app,
         "resource": resource,
@@ -336,21 +336,19 @@ fn edited(value: &Value) -> Result<Json, String> {
 /// api takes: the key [`tilo_actions::params::FROM_ARGUMENT`], as the reference a caller names
 /// its source with, and the kind the store keeps it as, which names the app a caller must be
 /// able to read it in.
-fn made_from(
+pub(crate) fn made_from(
     from: Option<&ResourceRef>,
-    arguments: &mut serde_json::Map<String, Json>,
     published: impl Fn(&ResourceRef) -> String,
-) {
-    if let Some(from) = from {
-        arguments.insert(
-            tilo_actions::params::FROM_ARGUMENT.to_owned(),
-            tilo_actions::params::MadeFrom {
-                resource: published(from),
-                kind: crate::resources::kinds::kind_of_type(&from.ty),
-            }
-            .to_json(),
-        );
-    }
+) -> Option<(String, Json)> {
+    let from = from?;
+    Some((
+        tilo_actions::params::FROM_ARGUMENT.to_owned(),
+        tilo_actions::params::MadeFrom {
+            resource: published(from),
+            kind: crate::resources::kinds::kind_of_type(&from.ty),
+        }
+        .to_json(),
+    ))
 }
 
 /// The arguments of the action `invocation` makes of `meta`: each of its own (past the first
@@ -388,7 +386,7 @@ fn arguments_of(
         };
         arguments.insert(name.clone(), argument_json(&owner, meta, value, &ty)?);
     }
-    made_from(from.as_ref(), &mut arguments, ResourceRef::id_string);
+    arguments.extend(made_from(from.as_ref(), ResourceRef::id_string));
     Ok(Json::Object(arguments))
 }
 
