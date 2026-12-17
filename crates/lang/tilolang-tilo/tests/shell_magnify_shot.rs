@@ -842,6 +842,15 @@ fn a_crowded_taskbar_follows_the_front_place_and_reveals_restore() {
     assert!(visible(&shell, "Restore Tasks"), "{:?}", shell.said());
     tap(&mut shell, "Restore Tasks");
     assert!(visible(&shell, "Tasks"));
+
+    // Mouse motion changes the target sizes before a click. Find the
+    // buttons again in the pointer layout the person now sees.
+    shell.harness.hover_at(4., 4.);
+    shell.exchange();
+    shell.press("Minimize");
+    assert!(visible(&shell, "Restore Tasks"));
+    shell.press("Restore Tasks");
+    assert!(visible(&shell, "Tasks"));
 }
 
 #[test]
