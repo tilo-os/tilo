@@ -24,7 +24,7 @@ action anyone() -> Bool {
 
 /// The workspace's store as the session hands it a service: the commands an app's resources are
 /// kept by, answered by a workspace of this test's, decided by Ada's access under its policy.
-struct Store(Workspace, tilo_action_policy::WorkspacePolicy);
+pub(crate) struct Store(Workspace, tilo_action_policy::WorkspacePolicy);
 
 impl Store {
     /// A workspace governed by `policy`, its people in its members' resource as the workspace
@@ -43,7 +43,7 @@ impl Store {
     }
 
     /// Ada's own workspace: she is its only member.
-    fn ada_alone() -> Self {
+    pub(crate) fn ada_alone() -> Self {
         Self::governed(tilo_action_policy::WorkspacePolicy::new("workspace", "ada"))
     }
 }
@@ -668,7 +668,7 @@ fn an_idle_service_asks_the_workspace_nothing_until_a_record_moves() {
 
 /// [`Store`] over a device that, while it holds, has not answered: every command is answered as on
 /// its way, and nothing is asked of the workspace.
-struct Holding(Store, std::cell::Cell<bool>);
+pub(crate) struct Holding(pub(crate) Store, pub(crate) std::cell::Cell<bool>);
 
 impl tilo_service::WorkspaceStore for Holding {
     fn command(&self, app: &str, command: &[u8]) -> Result<Vec<u8>, String> {

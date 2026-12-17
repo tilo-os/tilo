@@ -27,6 +27,7 @@ use std::sync::Arc;
 
 use collab_types::history::verbs::{self, EDIT_TYPE, HistoryEdit, HistoryView, VIEW_TYPE};
 use serde_json::{Map, Value as Json};
+use tilo_actions::remote::signed_invocation::PRESS_RUN_LIMIT_NS;
 use tilo_actions::{ActionAddress, ActionOutput, ApiError, ResourceSpec};
 use tilo_resource::Effect as _;
 use tilo_service::{Service, Started};
@@ -141,7 +142,27 @@ struct Unanswered {
     resource: String,
     arguments: Map<String, Json>,
     invoker: tilo_actions::ActionInvoker,
+    /// How it was admitted when it was asked: the person's press or approve it ran as, which its
+    /// run again is too, so what its own code calls is decided as it was the first time.
+    admitted: tilolang_tilo::page::Admitted,
+    /// When it was admitted to wait, in seconds since the epoch. A press covers a run for
+    /// [`PRESS_RUN_LIMIT_NS`], and the store answering after that is no longer the press's run.
+    held_since: Option<i64>,
     answer: tilo_actions::remote::Completer<Result<ActionOutput, ApiError>>,
+}
+
+impl Unanswered {
+    /// Whether the store answered within the press's run: no later than [`PRESS_RUN_LIMIT_NS`]
+    /// after it was admitted. A session's own press carries no signed time, so the wait begins
+    /// when the press is admitted. Past the bound, or with an unread clock, it is not: a wait is
+    /// never answered longer than a press covers it.
+    fn within_press_run(&self, now: Option<i64>) -> bool {
+        let (Some(held), Some(now)) = (self.held_since, now) else {
+            return false;
+        };
+        let limit = i64::try_from(PRESS_RUN_LIMIT_NS / 1_000_000_000).unwrap_or(i64::MAX);
+        now.saturating_sub(held) <= limit
+    }
 }
 
 /// Whether `error` is a run that met a read the workspace's store has not answered yet: one that
@@ -687,6 +708,8 @@ impl ResourceService {
                     resource: resource.to_owned(),
                     arguments: arguments.clone(),
                     invoker: invoker.clone(),
+                    admitted: tilolang_tilo::page::Admitted::now(),
+                    held_since: self.now(),
                     answer,
                 });
                 Ok(Started::Later(later))
@@ -703,12 +726,28 @@ impl ResourceService {
             if waiting.answer.is_abandoned() {
                 continue;
             }
-            let ran = self.run_now(
-                &waiting.action,
-                &waiting.resource,
-                &waiting.arguments,
-                &waiting.invoker,
-            );
+            // The run again is made as it was admitted: the poll it runs on is nobody's press,
+            // and made outside any scope it would count as one the dispatch already answered. A
+            // press or approve covers the run for [`PRESS_RUN_LIMIT_NS`]; past it the person's yes
+            // no longer covers the run, and running it as the app's own code would drop the
+            // confirm their press owes: they are told to press it again.
+            if waiting.admitted.is_a_yes() && !waiting.within_press_run(self.now()) {
+                answered = true;
+                waiting.answer.complete(Err(ApiError::Refused {
+                    code: "press-lapsed".to_owned(),
+                    reason: "This took too long to run after you pressed it. Press it again."
+                        .to_owned(),
+                }));
+                continue;
+            }
+            let ran = waiting.admitted.again(|| {
+                self.run_now(
+                    &waiting.action,
+                    &waiting.resource,
+                    &waiting.arguments,
+                    &waiting.invoker,
+                )
+            });
             match ran {
                 Err(error) if waits_on_the_store(&error) => self.unanswered.push(waiting),
                 Err(error) => {

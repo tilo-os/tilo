@@ -422,6 +422,47 @@ pub fn unadmitted<R>(run: impl FnOnce() -> R) -> R {
     ran
 }
 
+/// How the call this thread runs was admitted, as [`answering`] and [`unadmitted`] set it. A host
+/// that takes the call up again later (a run rolled back because it read what the store had not
+/// answered yet) runs it again within this, so the run is the same act and is decided as it was:
+/// a press stays the person's press, and a call nobody admitted stays unadmitted.
+#[derive(Clone, Debug)]
+pub struct Admitted {
+    approval: Option<tilo_actions::remote::asked::Approval>,
+    pressed: bool,
+    unadmitted: bool,
+}
+
+impl Admitted {
+    /// How the call this thread runs now was admitted.
+    #[must_use]
+    pub fn now() -> Self {
+        Self {
+            approval: APPROVED.with(|slot| slot.borrow().clone()),
+            pressed: pressed(),
+            unadmitted: is_unadmitted(),
+        }
+    }
+
+    /// Whether the call ran on the person's yes: their press or their approve.
+    #[must_use]
+    pub fn is_a_yes(&self) -> bool {
+        self.pressed || self.approval.is_some()
+    }
+
+    /// Run `run` as the call was admitted.
+    pub fn again<R>(&self, run: impl FnOnce() -> R) -> R {
+        let before = APPROVED.with(|slot| slot.replace(self.approval.clone()));
+        let was_pressed = PRESSED.with(|slot| slot.replace(self.pressed));
+        let was_unadmitted = UNADMITTED.with(|slot| slot.replace(self.unadmitted));
+        let ran = run();
+        APPROVED.with(|slot| slot.replace(before));
+        PRESSED.with(|slot| slot.set(was_pressed));
+        UNADMITTED.with(|slot| slot.set(was_unadmitted));
+        ran
+    }
+}
+
 /// Whether this thread runs a call nobody admitted ([`unadmitted`]).
 #[must_use]
 pub fn is_unadmitted() -> bool {
