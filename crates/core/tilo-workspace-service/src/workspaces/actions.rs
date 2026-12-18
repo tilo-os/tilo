@@ -3282,6 +3282,7 @@ impl Workspaces {
                     | TRUSTED_ATTESTORS
                     | REVOKED_PUBLISHERS
                     | REGISTRIES
+                    | APP_OFFERS
                     | INSTALLED_APPS
             ) && caller.acting().is_person();
         }

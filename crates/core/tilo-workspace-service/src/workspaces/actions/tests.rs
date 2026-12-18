@@ -17,7 +17,7 @@ use tilo_user_identity::DeviceCert;
 use tilo_workspace_join::Role;
 
 use super::{
-    ADD_ATTESTOR, ADD_REGISTRY, CANCEL_INVITATION, DISABLE_REGISTRY, ENABLE_REGISTRY,
+    ADD_ATTESTOR, ADD_REGISTRY, APP_OFFERS, CANCEL_INVITATION, DISABLE_REGISTRY, ENABLE_REGISTRY,
     HostActionServer, INSTALLED_APPS, INVITATIONS, MAIL_INVITATION, NAME, REGISTRIES,
     REGISTRY_CHANNEL, REMOVE_ATTESTOR, REMOVE_REGISTRY, REVOKE_PUBLISHER, REVOKED_PUBLISHERS,
     ServiceWorkspaceActions, TRUSTED_ATTESTORS, UNLIST, VERBS, WAIT_LIST,
@@ -172,10 +172,10 @@ const INVITE_FAMILY: [&str; 6] = [
     MAIL_INVITATION,
 ];
 
-/// Leaving, naming themselves, saying where their own work runs, handing their connections to
-/// apps, and reading what their workspace trusts, where it fetches from and which apps it runs:
-/// what every person is offered in a workspace they are in and no grant gives them.
-const OWN: [&str; 8] = [
+/// Each member can leave, name themselves, place their work and delegate
+/// connections. They can read the workspace's trust settings, registries,
+/// available apps and installed apps without an extra grant.
+const OWN: [&str; 9] = [
     governance::REMOVE_MEMBER,
     NAME,
     governance::SET_DEVICE_WORK,
@@ -183,6 +183,7 @@ const OWN: [&str; 8] = [
     TRUSTED_ATTESTORS,
     REVOKED_PUBLISHERS,
     REGISTRIES,
+    APP_OFFERS,
     INSTALLED_APPS,
 ];
 
@@ -224,8 +225,7 @@ async fn the_catalogue_offers_what_the_workspaces_governance_lets_each_caller_do
         );
     }
 
-    // An Editor by role alone is offered leaving and naming themselves, and
-    // nothing else.
+    // An Editor by role alone is offered the same actions as every member.
     assert_eq!(
         offered(&host, workspace_id, &caller(&ada)).await,
         offered_in_catalogue(OWN)
@@ -274,6 +274,7 @@ async fn the_catalogue_offers_what_the_workspaces_governance_lets_each_caller_do
             TRUSTED_ATTESTORS,
             REVOKED_PUBLISHERS,
             REGISTRIES,
+            APP_OFFERS,
             INSTALLED_APPS,
         ])
     );
