@@ -2611,7 +2611,7 @@ function canvasMotion(surface, send) {
 // A new restore button can be entirely outside a crowded dock. Move
 // only its strip and aim at the settled position, clear of the edge fade.
 // scrollIntoView would also move the desktop or the embedding page.
-function revealDockTile(tile, instant) {
+function revealDockTile(tile, instant, shifts) {
   if (!tile) return;
   const rect = tile.getBoundingClientRect();
   const lane = tile.closest('.w-chrome-body .w-scroll.strip');
@@ -2633,8 +2633,12 @@ function revealDockTile(tile, instant) {
   const shift = to - at;
   if (Math.abs(shift) < .5) return rect;
   // Avoid a long tour of the launcher that outlasts the window flight.
-  lane.scrollTo({[across ? 'left' : 'top']:to,
-    behavior:instant || Math.abs(shift) > span ? 'instant' : 'smooth'});
+  const smooth = !instant && Math.abs(shift) <= span;
+  lane.scrollTo({[across ? 'left' : 'top']:to, behavior:smooth ? 'smooth' : 'instant'});
+  if (smooth && shifts) {
+    if (!shifts.has(lane)) lane.addEventListener('scrollend', () => shifts.delete(lane), {once:true});
+    shifts.set(lane, {to, across, scale});
+  } else shifts?.delete(lane);
   return {x:rect.x - (across ? shift * scale : 0), y:rect.y - (across ? 0 : shift * scale),
     width:rect.width, height:rect.height};
 }
@@ -2646,6 +2650,7 @@ function windowFlights(surface, send) {
   const reduced = doc.defaultView.matchMedia('(prefers-reduced-motion: reduce)');
   const active = new Map();
   const arriving = new Map();
+  const shifts = new WeakMap();
   const retarget = new WeakMap();
   const starts = new Map();
   function sample(el) {
@@ -2727,7 +2732,7 @@ function windowFlights(surface, send) {
       height = area.height;
       redirect();
     });
-    function redirect() {
+    function redirect(landing) {
       if (!surface.contains(frame) || animation.playState === 'idle') return;
       // The existing transform is relative to the new frame by now.
       // Recover its old screen rectangle from the eased animation time.
@@ -2745,7 +2750,7 @@ function windowFlights(surface, send) {
       if (next.width && next.height) {
         box = next;
         start = current;
-        end = destination(next);
+        end = destination(next, landing);
         at = progress;
       }
       effect.setKeyframes(keys());
@@ -2779,8 +2784,12 @@ function windowFlights(surface, send) {
       }
     }
     const pending = [...surface.querySelectorAll('[data-flight-to]')].filter(frame => !active.has(frame));
-    if (!pending.length) return;
+    if (!pending.length && !active.size) return;
     const targets = new Map([...surface.querySelectorAll('[data-landing]')].map(el => [el.dataset.landing, el]));
+    // Another minimize can recenter the dock without resizing the desktop.
+    // Only the new window gets to scroll the strip. Aim its neighbours at
+    // their shifted positions without restarting their motion or fade.
+    const moving = [...active.values()].filter(flight => flight.animation && flight.to);
     for (const frame of pending) {
       const {flightTo: to, k: key, controlPoint} = frame.dataset;
       const flight = {to, key};
@@ -2790,7 +2799,7 @@ function windowFlights(surface, send) {
         if (frame.hasAttribute('data-departed')) send({kind: 'fire', key, event: 'departed'});
       }
       const instant = reduced.matches || doc.hidden || !frame.animate;
-      const tile = revealDockTile(targets.get(to), instant);
+      const tile = revealDockTile(targets.get(to), instant, shifts);
       if (instant) {
         // Keep this out of the current render. The acknowledgement can morph the tree.
         queueMicrotask(finish);
@@ -2809,15 +2818,35 @@ function windowFlights(surface, send) {
       }
       const start = starts.get(to);
       const opacity = start?.opacity ?? 1;
+      flight.tile = tile;
       flight.animation = animate(frame, from, start?.rect ?? from, destination(from, tile),
         [{opacity, offset:0}, {opacity:Math.min(.96, opacity), offset:.68}, {opacity:0, offset:1}],
         {duration:to ? 270 : 160, easing:'cubic-bezier(.32,0,.18,1)', fill:'forwards'},
-        next => {
-          const target = [...surface.querySelectorAll('[data-landing]')].find(el => el.dataset.landing === to);
-          return destination(next, revealDockTile(target, true));
+        (next, landing) => {
+          if (!landing) {
+            const target = [...surface.querySelectorAll('[data-landing]')].find(el => el.dataset.landing === to);
+            landing = revealDockTile(target, true, shifts);
+          }
+          flight.tile = landing;
+          return destination(next, landing);
         });
       flight.animation.onfinish = finish;
     }
+    const redirects = [];
+    for (const flight of moving) {
+      const target = targets.get(flight.to);
+      if (!target) continue;
+      const rect = target.getBoundingClientRect();
+      if (!rect.width || !rect.height) continue;
+      const lane = target.closest('.w-scroll.strip');
+      const shift = shifts.get(lane);
+      if (shift?.across) rect.x -= (shift.to - lane.scrollLeft) * shift.scale;
+      else if (shift) rect.y -= (shift.to - lane.scrollTop) * shift.scale;
+      if (!flight.tile || ['x','y','width','height'].some(k => Math.abs(flight.tile[k] - rect[k]) > .5)) {
+        redirects.push([flight.animation, rect]);
+      }
+    }
+    for (const [motion, rect] of redirects) retarget.get(motion)?.(rect);
   }
   function settle() {
     if (!reduced.matches && !doc.hidden) return;

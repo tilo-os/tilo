@@ -4045,6 +4045,50 @@ test('minimize reveals a clipped destination before landing and respects later m
   await tab.evaluate('pane.dispose()');
 });
 
+test('a second minimize recenters both destinations without restarting the first window', async t => {
+  const tab = await fixture(t, `
+    export default function init() {}
+    export function web_open_app() { return JSON.stringify({ok:true,handle:1,body:'<div></div>'}); }
+    export function web_set_reading(_, key, body) { return JSON.stringify({ok:true,body}); }
+    export function web_close_app() {}
+  `);
+  const result = await tab.evaluate(`(async () => {
+    const {mountTilolangApp} = await import('/shell/tilolang-view.mjs');
+    let app;
+    await new Promise(onReady => app = mountTilolangApp({
+      container:document.body, appDir:'apps/tl/shell', appId:'so.tilo.shell', onReady,
+    }));
+    try {
+      const render = ids => app.setReading('desktop', ids.map(id =>
+        '<section inert data-k="' + id + '" data-flight-to="' + id + '" ' +
+        'style="position:absolute;left:40px;top:35px;width:380px;height:240px"></section>').join('') +
+        '<div data-k="dock" style="display:flex;justify-content:center;position:absolute;bottom:0;width:100%">' +
+        ids.map(id => '<div data-landing="' + id + '" style="width:74px;height:74px"></div>').join('') + '</div>');
+      const pose = node => {
+        const r = node.getBoundingClientRect();
+        return [r.x+r.width/2, r.y+r.height/2, r.width, r.height, Number(getComputedStyle(node).opacity)];
+      };
+      render(['note']);
+      const note = app.surface.querySelector('section');
+      const motion = note.getAnimations()[0];
+      motion.pause();
+      motion.currentTime = 110;
+      const before = pose(note);
+      render(['note','tasks']);
+      const continuous = note.getAnimations()[0] === motion && pose(note).every((n,i) => Math.abs(n-before[i]) < .02);
+      const distances = [...app.surface.querySelectorAll('section')].map(frame => {
+        const tile = app.surface.querySelector('[data-landing="' + frame.dataset.flightTo + '"]');
+        frame.getAnimations()[0].finish();
+        const [x,y] = pose(frame);
+        const [tx,ty] = pose(tile);
+        return Math.hypot(x-tx,y-ty) < .1;
+      });
+      return {continuous,distances};
+    } finally { app.dispose(); }
+  })()`);
+  assert.deepEqual(result,{continuous:true,distances:[true,true]});
+});
+
 test('window flights follow repeated resizes without jumping or restarting', async t => {
   const tab = await fixture(t, `
     export default function init() {}
