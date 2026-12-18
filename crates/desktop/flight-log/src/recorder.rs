@@ -274,7 +274,7 @@ enum Feed {
     Finish,
 }
 
-/// Turns SIGTERM into a [`Feed::Finish`] on `feed`.
+/// Bound the time spent draining the compositor after SIGTERM or SIGHUP.
 ///
 /// The session wrapper cannot always wait for end of input: an app the
 /// compositor started can hold the pipe's write end open after the
@@ -283,8 +283,8 @@ enum Feed {
 /// last publication, and a publication still in progress (an fsync on a busy
 /// disk easily takes seconds) lost the compositor's last words entirely.
 ///
-/// SIGTERM is blocked here, before any other thread exists, so every thread
-/// inherits the block and only the waiting thread ever receives it.
+/// Block both signals before any other thread starts so only the waiting
+/// thread receives them. A hangup can accompany termination at logout.
 fn finish_on_term(feed: mpsc::SyncSender<Feed>) {
     // SAFETY: `sigset_t` is plain data; sigemptyset initialises it before
     // any use.
@@ -293,6 +293,7 @@ fn finish_on_term(feed: mpsc::SyncSender<Feed>) {
     unsafe {
         libc::sigemptyset(&raw mut set);
         libc::sigaddset(&raw mut set, libc::SIGTERM);
+        libc::sigaddset(&raw mut set, libc::SIGHUP);
     }
     // SAFETY: `set` is initialised; no previous mask is asked for.
     if unsafe { libc::pthread_sigmask(libc::SIG_BLOCK, &raw const set, std::ptr::null_mut()) } != 0
@@ -305,6 +306,11 @@ fn finish_on_term(feed: mpsc::SyncSender<Feed>) {
             let mut signal = 0;
             // SAFETY: `set` is initialised and `signal` is a valid out pointer.
             if unsafe { libc::sigwait(&raw const set, &raw mut signal) } == 0 {
+                // Shutdown signals the recorder and compositor together. Closing
+                // the pipe immediately breaks the compositor's last writes.
+                // Only the signal waiter sleeps. The reader still finishes
+                // immediately at EOF, even during this grace period.
+                std::thread::sleep(Duration::from_secs(2));
                 let _ = feed.send(Feed::Finish);
             }
         });
@@ -326,7 +332,7 @@ fn finish_on_term(feed: mpsc::SyncSender<Feed>) {
 /// relayed at once; the entry follows within [`PERSIST_INTERVAL`], and in
 /// full at end of stream or on SIGTERM.
 ///
-/// It takes over SIGTERM for the whole process, so it runs on the main
+/// It takes over SIGTERM and SIGHUP for the whole process, so it runs on the main
 /// thread before any other thread starts.
 pub fn record(recording: &Recording, input: impl Read + Send + 'static, mut output: impl Write) {
     // The read blocks, so it runs on its own thread; this one waits on the

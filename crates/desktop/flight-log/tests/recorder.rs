@@ -190,12 +190,17 @@ tilo_test_env::scenario! {
             .status_locked()
             .expect("kill");
         assert!(signalled.success());
+        // Shutdown signals the whole session. The compositor may still
+        // write its final line after the recorder receives the signal.
+        std::thread::sleep(Duration::from_millis(100));
+        let closing = b"the compositor finished shutting down\n";
+        stdin.write_all(closing).expect("relay closed during shutdown");
         // The input stays open: the recorder finishes on the request alone.
         let status = child.wait().expect("exit");
         assert!(status.success(), "the recorder finished cleanly: {status}");
         assert_eq!(
             fs::read(&log).expect("record"),
-            [header.as_slice(), last].concat()
+            [header.as_slice(), last, closing].concat()
         );
         drop(stdin);
     }
