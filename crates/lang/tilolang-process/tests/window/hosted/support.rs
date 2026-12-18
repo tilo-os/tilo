@@ -3057,7 +3057,9 @@ impl Session {
                 .map(|control| ShownControl {
                     doing: control.identity,
                     name: control.name,
-                    at: control.rect,
+                    // A paper page can extend past the bottom of its viewport. Aim a
+                    // press at the part the person sees, as the shell does.
+                    at: control.shown.unwrap_or(control.rect),
                 })
                 .collect(),
         }
