@@ -4420,13 +4420,12 @@ fn a_rich_composer_repeats_sends_with_enter_and_ctrl_enter_and_keeps_draft_on_fa
         let rects = widget_rects(drawn_window(&mut harness).body.as_ref());
         let (row, draft, send) = (rects["page"], rects["field"], rects["send"]);
         assert!(
-            row.x0 < draft.x0
-                && draft.width() > 0.0
-                && draft.x1 < send.x0
-                && send.width() > 0.0
-                && send.x1 < row.x1,
-            "the draft and Send fit inside the composer at {size:?}: {rects:?}"
+            draft.width() > 0.0 && send.width() > 0.0,
+            "{size:?}: {rects:?}"
         );
+        assert!(row.x0 < draft.x0, "draft left inset at {size:?}: {rects:?}");
+        assert!(draft.x1 < send.x0, "gap before Send at {size:?}: {rects:?}");
+        assert!(send.x1 < row.x1, "Send right inset at {size:?}: {rects:?}");
         assert_eq!(
             shown_value(&harness, "Field").as_deref(),
             Some("What can you do?")
