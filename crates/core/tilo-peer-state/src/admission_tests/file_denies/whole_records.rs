@@ -282,11 +282,12 @@ tilo_test_env::scenario! {
 
     phase a_members_own_import_step_lets_their_whole_record_write_no_alias;
     {
-        // The member signs a step in the governance saying their own device imported their
-        // history of the tree's record through every write it will ever make, then sends the
-        // record whole stamped as that import. A step names whose writes the nameless changes
-        // are; it makes no one a checkpointer of the tree.
+        // An administrator records an import step saying the member's device imported their
+        // history of the tree's record through every write it will ever make, then the member
+        // sends the record whole stamped as that import. A step names whose writes the nameless
+        // changes are; it makes no one a checkpointer of the tree.
         let (mut receiver, key, cert, now) = a_peer_keeping_no_chunk();
+        let owner = crate::fixture::device(1, 2);
         let record = tree_record();
         let step = crate::ImportedHistory::signed(
             WORKSPACE,
@@ -301,9 +302,9 @@ tilo_test_env::scenario! {
         assert!(
             receiver
                 .governance_mut()
-                .author_imported_history(&step, &key, now)
+                .author_imported_history(&step, &owner.0, now)
                 .unwrap(),
-            "the member's device signs a step of their own"
+            "an administrator records the member's import step"
         );
         let genesis = empty_genesis(&record, (&key, &cert), now);
         take(&mut receiver, sent(&record, genesis), now)

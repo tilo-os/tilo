@@ -21,7 +21,7 @@ use std::sync::Arc;
 use automerge::ChangeHash;
 use collab_types::{Ed25519PublicKey, SignedOp};
 
-use super::authority::{Authorized, Reading};
+use super::authority::{Authorized, Carried, Reading};
 use super::{Route, StatePeer};
 
 /// A write a record took in the clear from another device, and the changes it brought there.
@@ -177,6 +177,7 @@ impl StatePeer {
                         applied: true,
                         in_log: false,
                         base: None,
+                        carried: Carried::AsItsOp,
                     },
                 );
                 if !matches!(decided, Ok(Authorized::Admit { .. })) {

@@ -461,10 +461,12 @@ async fn follow(
 ) {
     let mut answered = copy.workspaces.member_writes_answered();
     let mut taken_in = copy.workspaces.holds_changed();
+    let policy = PolicyMoves::new();
     let mut caught_up: Option<tokio::sync::watch::Receiver<bool>> = None;
     let mut waiting = copy.content.as_ref().map(|it| it.waiting.subscribe());
-    // The files whose readers the policy changed, as last told: told again only when it moves.
-    let mut readers_told: Vec<(String, Option<String>)> = Vec::new();
+    // What the files whose readers changed were last read from: read again only once the
+    // governance or the tree's own record moved.
+    let mut readers_read: Option<Vec<automerge::ChangeHash>> = None;
     let (mut was_caught_up, mut waited) = (copy.hosted(), false);
     if was_caught_up && wakes.send(Wake::HostReady).is_err() {
         return;
@@ -517,6 +519,8 @@ async fn follow(
             // next look tells whether this folder's did.
             () = changed(&mut waiting) => {}
             () = copy.asked.notified() => {}
+            // Who may read which file moved: a file whose readers changed moves now.
+            () = policy.moved() => {}
             _ = answered.changed() => {}
         }
         if caught_up.is_none() {
@@ -543,16 +547,18 @@ async fn follow(
         let readers_due = tilo_fs::tree_sync::TreePeer::acting_as(&*copy)
             .and_then(|person| {
                 copy.workspaces.read_now(&copy.name, |peer| {
-                    peer.tree_readers_due(FILES_APP, &person, tilo_clock::wall())
+                    let basis = peer.tree_readers_basis(FILES_APP);
+                    let due = (readers_read.as_ref() != Some(&basis))
+                        .then(|| peer.tree_readers_due(FILES_APP, &person, tilo_clock::wall()));
+                    (basis, due)
                 })
             })
-            .map(|(_, due)| due)
-            .unwrap_or_default();
-        if readers_due != readers_told {
-            if !readers_due.is_empty() {
-                told.push(Wake::Readers(readers_due.clone()));
+            .map(|(_, read)| read);
+        if let Some((basis, due)) = readers_due {
+            readers_read = Some(basis);
+            if let Some(due) = due.filter(|due| !due.is_empty()) {
+                told.push(Wake::Readers(due));
             }
-            readers_told = readers_due;
         }
         for wake in told {
             if wakes.send(wake).is_err() {
@@ -575,6 +581,42 @@ impl Drop for Asked {
         if let Some(order) = self.3 {
             self.0.forget(&self.1, &self.2, order);
         }
+    }
+}
+
+/// Wakes the files' follower when the workspaces' governance moves, which decides who reads
+/// each file: a build without the device's keys decides nothing for others, and never wakes.
+struct PolicyMoves {
+    #[cfg(feature = "device-keys")]
+    watch: tilo_identity::policy_change::Watch,
+    #[cfg(feature = "device-keys")]
+    moved: Arc<tokio::sync::Notify>,
+}
+
+impl PolicyMoves {
+    fn new() -> Self {
+        #[cfg(feature = "device-keys")]
+        {
+            let moved = Arc::new(tokio::sync::Notify::new());
+            let wake = Arc::clone(&moved);
+            Self {
+                watch: tilo_identity::policy_change::Watch::new(move || wake.notify_one()),
+                moved,
+            }
+        }
+        #[cfg(not(feature = "device-keys"))]
+        Self {}
+    }
+
+    /// Resolves at the next move of the governance after this is asked.
+    async fn moved(&self) {
+        #[cfg(feature = "device-keys")]
+        {
+            self.watch.arm();
+            self.moved.notified().await;
+        }
+        #[cfg(not(feature = "device-keys"))]
+        std::future::pending::<()>().await;
     }
 }
 

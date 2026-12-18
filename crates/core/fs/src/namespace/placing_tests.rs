@@ -32,7 +32,11 @@ fn a_narrowed_file_moves_to_its_readers_chunk_and_writes_there_from_then_on() {
     let readers = all_but_seven();
 
     let moved = ns.place_readers(&id, Some(&readers)).unwrap().unwrap();
-    assert_ne!(moved, home, "the file moved to a chunk of its own readers");
+    assert_eq!(
+        moved,
+        collab_types::tree_placement::sealed_chunk(&readers, 0),
+        "the file moved to the first chunk its readers' set numbers, which no one else can list"
+    );
     let index = ns.doc.doc(0).unwrap();
     assert_eq!(
         collab_types::tree_placement::placed_chunk(&**index, &id),

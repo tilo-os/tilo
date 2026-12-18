@@ -957,31 +957,13 @@ impl Chunks {
         count
     }
 
-    /// The chunk a new node goes in: the newest one this tree holds that every member reads.
+    /// The chunk a new node goes in: the newest one this tree holds that every member reads,
+    /// numbered before every chunk sealed to a reader set.
     pub(super) fn newest_chunk(&self) -> Option<TreeChunk> {
         self.held
-            .keys()
-            .rev()
-            .find(|chunk| !self.sealed(**chunk))
-            .copied()
-    }
-
-    /// The newest chunk this tree holds or lists, whoever reads it: a chunk made next is
-    /// numbered after it.
-    pub(super) fn last_chunk(&self) -> Option<TreeChunk> {
-        let listed = fs_protocol::tree::listed_chunks(&*self.index)
-            .last()
-            .copied();
-        self.held.keys().next_back().copied().max(listed)
-    }
-
-    /// Whether the tree's own record lists chunk `chunk` as sealed to a reader set.
-    fn sealed(&self, chunk: TreeChunk) -> bool {
-        !matches!(
-            collab_types::tree_placement::chunk_readers(&*self.index, chunk),
-            collab_types::tree_placement::ChunkReaders::Every
-                | collab_types::tree_placement::ChunkReaders::Unlisted
-        )
+            .range(..collab_types::tree_placement::SEALED_FROM)
+            .next_back()
+            .map(|(chunk, _)| *chunk)
     }
 
     /// Whether node `id` lives in chunk `chunk`, as the tree's own record places it: where its
@@ -1029,20 +1011,26 @@ impl Chunks {
         if readers_of(from) == wanted {
             return Ok(Some(from));
         }
-        // A chunk of these readers with room, else a new one after every chunk there is.
-        let to = self
-            .held
-            .keys()
-            .rev()
-            .copied()
-            .find(|chunk| {
-                readers_of(*chunk) == wanted
-                    && self.nodes_held_in(*chunk) < fs_protocol::tree::CHUNK_NODES
-            })
-            .unwrap_or_else(|| {
-                self.last_chunk()
-                    .map_or(fs_protocol::FIRST_TREE_CHUNK, |last| last.saturating_add(1))
-            });
+        // A chunk of these readers with room: for a set, the first of its own numbers that is
+        // listed for no one else; for every member, the newest such chunk, else the next.
+        let room = |chunk| {
+            let listed = collab_types::tree_placement::chunk_readers(&*self.index, chunk);
+            (listed == ChunkReaders::Unlisted || listed == wanted)
+                && self.nodes_held_in(chunk) < fs_protocol::tree::CHUNK_NODES
+        };
+        let to = if let ChunkReaders::Set(set) = &wanted {
+            (0..collab_types::tree_placement::SEALED_SPAN)
+                .map(|nth| collab_types::tree_placement::sealed_chunk(set, nth))
+                .find(|chunk| room(*chunk))
+        } else {
+            let newest = self.newest_chunk();
+            let next = fs_protocol::tree::chunk_for_new(
+                newest,
+                newest.map_or(0, |chunk| self.nodes_held_in(chunk)),
+            );
+            room(next).then_some(next)
+        }
+        .ok_or_else(|| tilo_actions::ActionError::Refused(format!("no chunk has room for {id}")))?;
         let Some(left) = self.held.get(&from) else {
             return Ok(None);
         };
@@ -1059,7 +1047,7 @@ impl Chunks {
         ));
         // The chunk it goes to holds it first, then the tree's own record names it there, then
         // the chunk it left lets it go: each goes out after what it names.
-        let record = self.record_of(to);
+        let record = collab_types::tree_placement::chunk_record(to, wanted.set());
         let target = self.chunk_or_made(to, false).map_err(refused)?;
         let nodes = target.nodes.clone();
         let made = target

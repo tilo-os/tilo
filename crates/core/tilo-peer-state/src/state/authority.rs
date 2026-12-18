@@ -118,19 +118,16 @@ fn cleartext_changes_of(envelope: &SignedOp) -> Option<Vec<automerge::Change>> {
 }
 
 /// The changes a cleartext `envelope` of a record carries, sent as changes or whole: none for a
-/// sealed one this receiver has not opened.
-fn tree_changes_of(envelope: &SignedOp) -> Vec<automerge::Change> {
+/// sealed one this receiver has not opened, and `None` for bytes that do not read as changes.
+fn tree_changes_of(envelope: &SignedOp) -> Option<Vec<automerge::Change>> {
     if envelope.encryption.is_some() {
-        return Vec::new();
+        return Some(Vec::new());
     }
-    match collab_types::DocumentMutation::decode(&envelope.payload) {
-        Ok(collab_types::DocumentMutation::Snapshot(bytes)) => automerge::Automerge::load(&bytes)
-            .map(|whole| whole.get_changes(&[]))
-            .unwrap_or_default(),
-        Ok(collab_types::DocumentMutation::Incremental(_)) => {
-            cleartext_changes_of(envelope).unwrap_or_default()
-        }
-        _ => Vec::new(),
+    match collab_types::DocumentMutation::decode(&envelope.payload).ok()? {
+        collab_types::DocumentMutation::Snapshot(bytes) => automerge::Automerge::load(&bytes)
+            .ok()
+            .map(|whole| whole.get_changes(&[])),
+        collab_types::DocumentMutation::Incremental(_) => cleartext_changes_of(envelope),
     }
 }
 
@@ -2081,7 +2078,9 @@ impl StatePeer {
         };
         // A change a holder hands on from its store was admitted when it was made: one that
         // names no kind of the records it writes keeps the verdict it got then.
-        let decide = if reading.retained {
+        let decide = if reading.applied && reading.base.is_none() {
+            collab_admission::receipt::decide_op_rechecked
+        } else if reading.retained {
             collab_admission::decide_op_replayed
         } else {
             collab_admission::receipt::decide_opened_checked
@@ -2117,7 +2116,12 @@ impl StatePeer {
                 .tree_placement_refusal(
                     (app_id, record),
                     read_over.map(AutoCommit::committed_document),
-                    || opened.map_or_else(|| tree_changes_of(changes), <[_]>::to_vec),
+                    || {
+                        opened.map_or_else(
+                            || tree_changes_of(changes),
+                            |opened| Some(opened.to_vec()),
+                        )
+                    },
                     authorization_time,
                 )
                 .map_or(Ok(collab_types::Receipt::Admit), Err),

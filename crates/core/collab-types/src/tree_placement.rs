@@ -10,6 +10,11 @@
 //! or the text of a reader set ([`Readers`]). A chunk of a reader set travels as the record the
 //! workspace's store keeps for that set (`<set>/files.tree/<chunk's record>~0`), so it is sealed
 //! under that set's key group and sent only to its readers' devices.
+//!
+//! A sealed chunk's number comes from its set ([`sealed_chunk`]), past every number a chunk every
+//! member reads takes: two devices moving files to the same readers at once list the same chunk
+//! for them, and no member can list ahead of time, for readers of their choosing, the chunk a
+//! file is moved to.
 
 use automerge::{ObjType, ROOT, ReadDoc, ScalarValue, Value};
 
@@ -19,6 +24,36 @@ use crate::receipt::FILES_TREE_CHUNKS;
 /// The map of the tree's own record that places a node in a chunk other than the one its id
 /// names, by the node's id: the chunk's number.
 pub const FILES_TREE_PLACEMENTS: &str = "placements";
+
+/// The first number of a chunk sealed to a reader set: every chunk before it is one every member
+/// reads, numbered from 1 as the tree grows.
+pub const SEALED_FROM: u32 = 1 << 31;
+
+/// How many chunks one reader set's files fill before a move to that set is refused.
+pub const SEALED_SPAN: u32 = 64;
+
+/// The number of the `nth` chunk sealed to the reader set `readers` (its text): where moved
+/// files of that set go, `nth` counting the chunks they filled before.
+#[must_use]
+pub fn sealed_chunk(readers: &str, nth: u32) -> u32 {
+    let mut hasher = blake3::Hasher::new();
+    hasher.update(b"tilo files tree sealed chunk\0");
+    hasher.update(readers.as_bytes());
+    hasher.update(&nth.to_be_bytes());
+    let [a, b, c, d, ..] = *hasher.finalize().as_bytes();
+    SEALED_FROM | (u32::from_be_bytes([a, b, c, d]) & !SEALED_FROM)
+}
+
+/// Whether chunk `chunk` may hold what `readers` read: a chunk every member reads is numbered
+/// before [`SEALED_FROM`], and a chunk of a set is one of that set's own ([`sealed_chunk`]).
+#[must_use]
+pub fn listable(chunk: u32, readers: &ChunkReaders) -> bool {
+    match readers {
+        ChunkReaders::Every => chunk < SEALED_FROM,
+        ChunkReaders::Set(set) => (0..SEALED_SPAN).any(|nth| sealed_chunk(set, nth) == chunk),
+        ChunkReaders::Unlisted | ChunkReaders::Unreadable => false,
+    }
+}
 
 /// The record chunk `chunk` of a workspace's tree is when every member reads it: the tree's own
 /// record for chunk 0, else `derived:chunk.<n>@<tree record>`.
@@ -80,35 +115,48 @@ pub fn chunk_of_record(record: &str) -> Option<(u32, Option<&str>)> {
     (chunk != 0 || named.is_none()).then_some((chunk, named))
 }
 
+/// The maps of placements the tree's own record `index` holds, the one it reads first last: two
+/// devices that founded it at once each made one, and both place what they hold.
+fn placement_maps<D: ReadDoc>(index: &D) -> Vec<automerge::ObjId> {
+    index
+        .get_all(ROOT, FILES_TREE_PLACEMENTS)
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|(value, map)| matches!(value, Value::Object(ObjType::Map)).then_some(map))
+        .collect()
+}
+
 /// The chunk the tree's own record `index` places node `node` in, when its readers moved it from
 /// the chunk its id names.
 #[must_use]
 pub fn placed_chunk<D: ReadDoc>(index: &D, node: &str) -> Option<u32> {
-    let (Value::Object(ObjType::Map), placements) =
-        index.get(ROOT, FILES_TREE_PLACEMENTS).ok()??
-    else {
-        return None;
-    };
-    chunk_number(&index.get(&placements, node).ok()??.0)
+    placement_maps(index)
+        .iter()
+        .rev()
+        .find_map(|map| chunk_number(&index.get(map, node).ok()??.0))
 }
 
 /// Every placement the tree's own record `index` holds: each moved node's chunk, by its id.
 #[must_use]
 pub fn placements<D: ReadDoc>(index: &D) -> std::collections::BTreeMap<String, u32> {
-    let Ok(Some((Value::Object(ObjType::Map), map))) = index.get(ROOT, FILES_TREE_PLACEMENTS)
-    else {
-        return std::collections::BTreeMap::new();
-    };
-    index
-        .keys(&map)
-        .filter_map(|node| {
-            let chunk = chunk_number(&index.get(&map, node.as_str()).ok()??.0)?;
-            Some((node, chunk))
-        })
-        .collect()
+    let mut placed = std::collections::BTreeMap::new();
+    for map in placement_maps(index) {
+        for node in index.keys(&map) {
+            if let Some(chunk) = index
+                .get(&map, node.as_str())
+                .ok()
+                .flatten()
+                .and_then(|(value, _)| chunk_number(&value))
+            {
+                placed.insert(node, chunk);
+            }
+        }
+    }
+    placed
 }
 
 /// The chunk a placement's value names.
+#[must_use]
 pub fn chunk_number(value: &Value<'_>) -> Option<u32> {
     match value {
         Value::Scalar(scalar) => match scalar.as_ref() {
@@ -128,9 +176,10 @@ pub enum ChunkReaders {
     Unlisted,
     /// Every member: an entry of `true`, or any other value that is no set's text.
     Every,
-    /// The reader set the text names ([`tree_readers`]).
+    /// The reader set the text names ([`tree_readers`]), written as that set writes itself.
     Set(String),
-    /// An entry that names no set a chunk may be read by: the chunk is read by no one.
+    /// An entry that names no set a chunk may be read by, or names one in other words than the
+    /// set's own: the chunk is read by no one.
     Unreadable,
 }
 
@@ -144,8 +193,8 @@ impl ChunkReaders {
             Value::Scalar(scalar) => match scalar.as_ref() {
                 ScalarValue::Str(text) => match tree_readers(text) {
                     Some(Readers::EveryMember) => Self::Every,
-                    Some(_) => Self::Set(text.to_string()),
-                    None => Self::Unreadable,
+                    Some(readers) if readers.text() == text.as_str() => Self::Set(text.to_string()),
+                    _ => Self::Unreadable,
                 },
                 _ => Self::Every,
             },

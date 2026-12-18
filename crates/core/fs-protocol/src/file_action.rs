@@ -17,6 +17,8 @@ use tilo_actions::{ActionError, ActionKind};
 use tilo_automerge::read::ReadTyped as _;
 use tilo_resource::Doc;
 
+pub use collab_types::receipt::{node_scope, tree_node};
+
 use crate::files::{FileDocumentId, FileNameV1, FileNodeKind, TreeChunk};
 use crate::tree::{
     AUTHOR_KEY, DOCUMENT_ID_KEY, HASH_KEY, KIND_KEY, MTIME_KEY, NAME_KEY, PARENT_KEY,

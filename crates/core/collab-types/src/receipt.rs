@@ -813,6 +813,8 @@ pub struct TreeWrite {
     pub placed: BTreeMap<String, u32>,
     /// The chunks the change lists, each with who reads it.
     pub listed: BTreeMap<u32, crate::tree_placement::ChunkReaders>,
+    /// Whether the change founds the map of placements.
+    pub founds: bool,
 }
 
 impl TreeWrite {
@@ -828,7 +830,8 @@ impl TreeWrite {
     }
 
     /// Whether `invoker` may write what the change places in `workspace`: a placement moves a
-    /// node to other readers, which only someone who may grant does
+    /// node to other readers, a chunk listed for a reader set is where such a node goes, and the
+    /// map of placements holds them, which only someone who may grant writes
     /// ([`tilo_action_policy::roles::governance::GRANT`]).
     #[must_use]
     pub fn places_as(
@@ -838,7 +841,10 @@ impl TreeWrite {
         allows: &Allows<'_>,
     ) -> bool {
         use tilo_action_policy::roles;
-        self.placed.is_empty()
+        let places = !self.placed.is_empty()
+            || self.founds
+            || self.listed.values().any(|readers| readers.set().is_some());
+        !places
             || allows(
                 invoker,
                 &roles::governance_action(workspace, roles::governance::GRANT),
@@ -869,6 +875,28 @@ pub fn tree_writes(
     changes: &[automerge::Change],
     readdresses: bool,
 ) -> Option<BTreeMap<[u8; 32], TreeWrite>> {
+    tree_writes_with(record, held, changes, readdresses, false)
+}
+
+/// [`tree_writes`] when re-checking writes this receiver already applied: keeps `held` to resolve
+/// the nodes each change touches, without skipping changes already in `held`.
+#[must_use]
+pub fn tree_writes_rechecked(
+    record: &str,
+    held: Option<&automerge::Automerge>,
+    changes: &[automerge::Change],
+    readdresses: bool,
+) -> Option<BTreeMap<[u8; 32], TreeWrite>> {
+    tree_writes_with(record, held, changes, readdresses, true)
+}
+
+fn tree_writes_with(
+    record: &str,
+    held: Option<&automerge::Automerge>,
+    changes: &[automerge::Change],
+    readdresses: bool,
+    recheck: bool,
+) -> Option<BTreeMap<[u8; 32], TreeWrite>> {
     is_tree_record(record).then(|| {
         use automerge::ReadDoc as _;
         // The objects the op's changes make, kept across them: a change writing inside an object
@@ -876,8 +904,10 @@ pub fn tree_writes(
         let mut made = std::collections::HashMap::new();
         let mut writes = BTreeMap::new();
         for taken in changes {
-            // A change this receiver already keeps writes nothing new.
-            let known = held.is_some_and(|held| held.get_change_by_hash(&taken.hash()).is_some());
+            // A change this receiver already keeps writes nothing new, unless we are re-checking
+            // an already-applied write under a new cut.
+            let known = !recheck
+                && held.is_some_and(|held| held.get_change_by_hash(&taken.hash()).is_some());
             if known {
                 writes.insert(taken.hash().0, TreeWrite::default());
                 continue;
@@ -933,7 +963,7 @@ fn tree_write(
                 Key::Map(key) if key == FILES_TREE_NODES => write.anywhere(held),
                 Key::Map(key) if key == FILES_TREE_CHUNKS => write.listing(held),
                 Key::Map(key) if key == crate::tree_placement::FILES_TREE_PLACEMENTS => {
-                    write.placements(held);
+                    write.placements(op);
                 }
                 Key::Map(key) if key == FILES_TREE_ALIASES => {
                     write.aliases(held, None, None, readdresses);
@@ -1041,7 +1071,7 @@ impl TreeWrite {
         let kept = held.map_or(ChunkReaders::Unlisted, |held| {
             crate::tree_placement::chunk_readers(held, chunk)
         });
-        if readers == ChunkReaders::Unreadable
+        if !crate::tree_placement::listable(chunk, &readers)
             || !(kept == ChunkReaders::Unlisted || kept == readers)
         {
             self.refuse = true;
@@ -1051,21 +1081,21 @@ impl TreeWrite {
         }
     }
 
-    /// Note a write of the map of placements itself: founding it is the tree's, and replacing or
-    /// deleting one the record keeps is refused, as it would move every node it places back.
-    fn placements(&mut self, held: Option<&automerge::Automerge>) {
-        use automerge::ReadDoc as _;
-        let kept = held.is_some_and(|held| {
-            held.get(
-                automerge::ROOT,
-                crate::tree_placement::FILES_TREE_PLACEMENTS,
-            )
-            .is_ok_and(|kept| kept.is_some())
-        });
-        if kept {
-            self.refuse = true;
-        } else {
+    /// Note a write of the map of placements itself: founding it as a map is the tree's, and
+    /// anything else is refused — replacing or deleting the one the record keeps would move every
+    /// node it places back, and a value that is no map would leave no place for a placement. A
+    /// map founded beside the one kept, by a device that did not have it yet, replaces nothing:
+    /// both are read.
+    fn placements(&mut self, op: &automerge::legacy::Op) {
+        let founds = matches!(
+            op.action,
+            automerge::legacy::OpType::Make(automerge::ObjType::Map)
+        ) && op.pred.is_empty();
+        if founds {
             self.tree = true;
+            self.founds = true;
+        } else {
+            self.refuse = true;
         }
     }
 

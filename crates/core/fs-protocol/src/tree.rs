@@ -106,7 +106,13 @@ pub fn list_chunk(doc: &mut Doc, chunk: TreeChunk) -> Result<bool, automerge::Au
 pub const fn chunk_for_new(newest: Option<TreeChunk>, nodes: usize) -> TreeChunk {
     match newest {
         None => FIRST_TREE_CHUNK,
-        Some(newest) if nodes >= CHUNK_NODES => newest.saturating_add(1),
+        // The last chunk every member reads before the sealed ones keeps taking nodes.
+        Some(newest)
+            if nodes >= CHUNK_NODES
+                && newest < collab_types::tree_placement::SEALED_FROM.saturating_sub(1) =>
+        {
+            newest.saturating_add(1)
+        }
         Some(newest) => newest,
     }
 }
@@ -530,19 +536,19 @@ impl TreeChunks {
         }
     }
 
-    /// The chunk a node made in this tree now goes to ([`chunk_for_new`]).
+    /// The chunk a node made in this tree now goes to ([`chunk_for_new`]): never one sealed to a
+    /// reader set, which is numbered from [`collab_types::tree_placement::SEALED_FROM`].
     #[must_use]
     pub fn chunk_for_new(&self) -> TreeChunk {
         let newest = self
             .listed
-            .iter()
-            .rev()
-            .find(|chunk| !self.sealed.contains(chunk))
+            .range(..collab_types::tree_placement::SEALED_FROM)
+            .next_back()
             .copied();
         let nodes = newest
             .and_then(|chunk| self.chunks.get(&chunk))
             .map_or(0, BTreeMap::len);
-        chunk_for_new_beside(newest, nodes, self.listed.last().copied())
+        chunk_for_new(newest, nodes)
     }
 }
 

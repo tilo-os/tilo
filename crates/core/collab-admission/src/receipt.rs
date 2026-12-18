@@ -232,7 +232,7 @@ pub fn decide_opened_checked(
         holding,
         surfaces,
         allows,
-        (false, imported, signer, sent),
+        (false, false, imported, signer, sent),
     )
 }
 
@@ -264,7 +264,37 @@ pub fn decide_op_replayed(
         holding,
         surfaces,
         allows,
-        (true, imported, signer, sent),
+        (true, false, imported, signer, sent),
+    )
+}
+
+/// [`decide_op_replayed`] when re-checking an uncovered write this device already applied:
+/// keeps `holding` to read the document's structure without skipping the write's own changes.
+///
+/// # Errors
+/// The first [`ReceiptRefusal`].
+pub fn decide_op_rechecked(
+    (op, opened): (&SignedOp, Option<&[automerge::Change]>),
+    document: &WrittenDocument<'_>,
+    (kind, held, pinned): (
+        Option<&str>,
+        Option<automerge::AutoCommit>,
+        Option<[u8; 32]>,
+    ),
+    holding: Option<&automerge::Automerge>,
+    surfaces: &Surfaces,
+    allows: &Allows<'_>,
+    (imported, signer): (Option<&Acting>, Option<&Acting>),
+    sent: Whole,
+) -> Result<Receipt, ReceiptRefusal> {
+    decide_op_settled(
+        (op, opened),
+        document,
+        (kind, held, pinned),
+        holding,
+        surfaces,
+        allows,
+        (true, true, imported, signer, sent),
     )
 }
 
@@ -321,7 +351,13 @@ fn decide_op_settled(
     holding: Option<&automerge::Automerge>,
     surfaces: &Surfaces,
     allows: &Allows<'_>,
-    (replay, imported, signer, sent): (bool, Option<&Acting>, Option<&Acting>, Whole),
+    (replay, recheck, imported, signer, sent): (
+        bool,
+        bool,
+        Option<&Acting>,
+        Option<&Acting>,
+        Whole,
+    ),
 ) -> Result<Receipt, ReceiptRefusal> {
     use tilo_action_policy::roles;
     // A migration is the framework's change, never a history move its app claims: bytes that read
@@ -355,7 +391,7 @@ fn decide_op_settled(
             holding,
             surfaces,
             allows,
-            (replay, imported, signer, sent),
+            (replay, recheck, imported, signer, sent),
         ),
     }
 }
@@ -375,7 +411,13 @@ fn decide_change_op(
     holding: Option<&automerge::Automerge>,
     surfaces: &Surfaces,
     allows: &Allows<'_>,
-    (replay, imported, signer, sent): (bool, Option<&Acting>, Option<&Acting>, Whole),
+    (replay, recheck, imported, signer, sent): (
+        bool,
+        bool,
+        Option<&Acting>,
+        Option<&Acting>,
+        Whole,
+    ),
 ) -> Result<Receipt, ReceiptRefusal> {
     // An op of an app that publishes no surface (and of a record that
     // names none) is decided as an edit of the record; one naming a
@@ -392,7 +434,7 @@ fn decide_change_op(
             (document, holding),
             allows,
             (imported, signer),
-            sent.readdresses(),
+            (sent.readdresses(), recheck),
         );
     };
     // A change of a store's content document that names no kind is of the one resource the
@@ -423,7 +465,7 @@ fn decide_change_op(
         holding,
         &surface_for,
         allows,
-        (replay, imported, signer, sent),
+        (replay, recheck, imported, signer, sent),
     )
 }
 
@@ -442,16 +484,24 @@ fn decide_cleartext_changes(
     holding: Option<&automerge::Automerge>,
     surface_for: &SurfaceFor<'_>,
     allows: &Allows<'_>,
-    (replay, imported, signer, sent): (bool, Option<&Acting>, Option<&Acting>, Whole),
+    (replay, recheck, imported, signer, sent): (
+        bool,
+        bool,
+        Option<&Acting>,
+        Option<&Acting>,
+        Whole,
+    ),
 ) -> Result<Receipt, ReceiptRefusal> {
     // A change this receiver already keeps is no new write: reading who made it, or what it
-    // claims, could only refuse one it has had all along.
+    // claims, could only refuse one it has had all along — unless we are re-checking an
+    // already-applied write under a new cut.
     let fresh: Vec<automerge::Change>;
     let changes = match holding {
         Some(kept)
-            if changes.iter().any(|change| {
-                automerge::ReadDoc::get_change_by_hash(kept, &change.hash()).is_some()
-            }) =>
+            if !recheck
+                && changes.iter().any(|change| {
+                    automerge::ReadDoc::get_change_by_hash(kept, &change.hash()).is_some()
+                }) =>
         {
             fresh = changes
                 .iter()
@@ -483,8 +533,13 @@ fn decide_cleartext_changes(
     let written = held.and_then(|held| collab_types::units::units_by_change(held, changes));
     // The nodes each change writes in a record of the workspace's files tree, as this receiver
     // holds it: a change of the tree is decided by what it writes, not by the file it names.
-    let tree =
-        collab_types::receipt::tree_writes(document.document, holding, changes, sent.readdresses());
+    let tree = tree_writes_for(
+        document.document,
+        holding,
+        changes,
+        sent.readdresses(),
+        recheck,
+    );
     let mut claims = cleartext_claims(changes, written.as_ref(), (imported, signer))?;
     collab_types::claim::name_record_kinds(&mut claims, &kinds);
     // A change whose earlier changes are not here yet waits, never refused.
@@ -712,12 +767,26 @@ fn check_genesis_first(
 /// changes: as the receiver reads them, or, where it reads none (a sealed op it has not
 /// opened), as the op's signed `claims` name them. A genesis among them is decided last against
 /// the record as this receiver keeps it, `holding`, so a change refused its grant says so first.
+fn tree_writes_for(
+    record: &str,
+    holding: Option<&automerge::Automerge>,
+    changes: &[automerge::Change],
+    readdresses: bool,
+    recheck: bool,
+) -> Option<std::collections::BTreeMap<[u8; 32], collab_types::receipt::TreeWrite>> {
+    if recheck {
+        collab_types::receipt::tree_writes_rechecked(record, holding, changes, readdresses)
+    } else {
+        collab_types::receipt::tree_writes(record, holding, changes, readdresses)
+    }
+}
+
 fn decide_as_document_edit(
     (changes, claims): (Option<&[automerge::Change]>, &[ChangeClaim]),
     (document, holding): (&WrittenDocument<'_>, Option<&automerge::Automerge>),
     allows: &Allows<'_>,
     (imported, signer): (Option<&Acting>, Option<&Acting>),
-    readdresses: bool,
+    (readdresses, recheck): (bool, bool),
 ) -> Result<Receipt, ReceiptRefusal> {
     // Each change is decided as who made it ([`crate::claim::maker_of`]) at the record of the
     // tree it was made through ([`invoker_app`]), or a store's change at the verb it was written
@@ -731,7 +800,7 @@ fn decide_as_document_edit(
     // it: a change of the tree is decided at the nodes it writes, never at the file it names.
     // A write this receiver cannot read names its file, and is decided as the claim says.
     let tree = changes.and_then(|changes| {
-        collab_types::receipt::tree_writes(document.document, holding, changes, readdresses)
+        tree_writes_for(document.document, holding, changes, readdresses, recheck)
     });
     let mut invokers: Vec<(Option<Acting>, TreePath)> = Vec::new();
     match changes {
@@ -739,10 +808,13 @@ fn decide_as_document_edit(
             let calls = tilo_actions::stamp::KeptCalls::of_changes(changes.iter());
             for change in changes {
                 // A change this receiver already has is no new write: reading who made it could
-                // only refuse one it has had all along.
-                if holding.is_some_and(|held| {
-                    automerge::ReadDoc::get_change_by_hash(held, &change.hash()).is_some()
-                }) {
+                // only refuse one it has had all along — unless we are re-checking an
+                // already-applied write under a new cut.
+                if !recheck
+                    && holding.is_some_and(|held| {
+                        automerge::ReadDoc::get_change_by_hash(held, &change.hash()).is_some()
+                    })
+                {
                     continue;
                 }
                 let action = ChangeClaim::of_change_in(
