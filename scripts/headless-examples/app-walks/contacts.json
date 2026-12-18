@@ -240,7 +240,10 @@
             ]
           },
           {
-            "answer": "approve"
+            "answer": {
+              "action": "so.tilo.contacts#publish_priority",
+              "resolution": "approve"
+            }
           },
           {
             "press_any": [
@@ -455,7 +458,10 @@
             ]
           },
           {
-            "answer": "approve"
+            "answer": {
+              "action": "so.tilo.contacts#merge_into",
+              "resolution": "approve"
+            }
           },
           {
             "wait_for": "Ada Lovelace"

@@ -55,6 +55,7 @@ import fnmatch
 import functools
 import itertools
 import json
+import math
 import os
 import re
 import shutil
@@ -63,6 +64,7 @@ import socket
 import struct
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import zlib
@@ -91,6 +93,9 @@ WALKS = HERE / "app-walks"
 # in the app's own ids (`apps/tl/<app>/app.ids`). A control that runs an app's
 # action and a field that edits a record publish it.
 ID_SEP = "\x1f"
+FILES_APP = "so.tilo.file-explorer"
+FILES_ROOT = "tl:so.tilo.file-explorer:root-rbuvwnu3"
+STORE_ROOT = "tl:so.tilo.store:root-r4polcvt"
 VARIANTS = ("rust", "tl")
 # How long a person waits for an app that is on their device, from asking for it to the frame
 # that shows its window: the product's bar for every app. Each walk records the opens that started
@@ -187,7 +192,7 @@ def at_path(value, path: str):
     return at
 
 
-def asked_rows(reading) -> list:
+def asked_rows(reading, *, required=False) -> list:
     """The invocations a workspace's invocations reading holds: the calls the
     dispatch keeps, each as a record of its own, under the first record's `items`
     — a reading answers `records`, each with its record's `value`."""
@@ -195,36 +200,108 @@ def asked_rows(reading) -> list:
     first = records[0] if isinstance(records, list) and records else None
     value = first.get("value") if isinstance(first, dict) else None
     items = value.get("items") if isinstance(value, dict) else None
+    if required and (not isinstance(items, list) or len(records) != 1 or any(
+            not isinstance(row, dict) or (row.get("id") is not None and not isinstance(row["id"], str))
+            or (row.get("asked") is not None and
+                (not isinstance(row["asked"], dict) or not row["asked"] or not row.get("id")))
+            or row.get("status") not in
+            ("waiting", "running", "ended", "failed", "cancelled", "undone") for row in items)):
+        raise Failed("the invocations read returned no valid list of calls")
+    if required:
+        ids = [row["id"] for row in items if row.get("id") is not None]
+        if len(ids) != len(set(ids)):
+            raise Failed("ambiguous invocation id in the workspace")
     return [row for row in items or [] if isinstance(row, dict)]
 
 
 def asks_since_start(rows, since_ms: int) -> list:
     """The calls `rows` lists that wait for the person's yes alone and started after `since_ms`,
     in the order the reading lists them: the ones this step's press raised. A step answers
-    exactly one of them, never a call a step before it left waiting."""
+    one at a time, never a call a step before it left waiting."""
     found = []
     for row in rows or []:
         asked = row.get("asked") or {}
         if row.get("status") != "waiting" or not asked or asked.get("files") is not None:
             continue
-        try:
-            started = int(row.get("started_ms") or 0)
-        except (TypeError, ValueError):
-            started = 0
+        started = row.get("started_ms")
+        if type(started) is not int:
+            raise Failed("missing or invalid start time on a question")
         if started > since_ms:
             found.append(row)
     return found
 
 
 def answerable_ask(questions) -> dict | None:
-    """The first call waiting for the person's yes that takes their yes alone: a
-    file chooser's `asked` names files, whatever roots it offers, and its answer
-    names what was chosen (`choose`); every other answer is the yes itself.
+    """The only question a yes can answer. A file chooser takes a choice instead."""
+    calls = [q for q in questions or [] if (q.get("asked") or {}).get("files") is None]
+    if len(calls) > 1:
+        raise Failed(f"ambiguous questions waiting: {question_names(calls)}")
+    return calls[0] if calls else None
 
-    Every asked record the wire carries writes `files` — `null` where the person
-    picks none — so a value, not the key, is what makes a chooser."""
-    return next((q for q in questions or [] if (q.get("asked") or {}).get("files") is None),
-                None)
+
+def question_names(rows) -> list:
+    """Name the waiting calls without logging their arguments or form contents."""
+    return [(row.get("id"), (row.get("asked") or {}).get("action")) for row in rows]
+
+
+def session_person(session: Session) -> str:
+    """The same public identity the walk compares when a device joins."""
+    try:
+        public = (session.state / "identity/user-identity/pubkey.bin").read_bytes()
+    except OSError:
+        raise Failed("cannot identify the person in this session") from None
+    if len(public) != 32:
+        raise Failed("invalid session public identity")
+    return public.hex()
+
+
+def check_question(question: dict, workspace: str, app: str, action: str,
+                   words: str | None, resolution: str, person: str, since_ms: int) -> None:
+    """Check both who asked and what they asked for. All program permissions share
+    session.asks#answer, so the program and the exact question must both match."""
+    asked = question["asked"]
+    invocation = question.get("id")
+    at = asked.get("record") or {}
+    if (not isinstance(invocation, str) or not invocation or "/" in invocation or "\x1f" in invocation
+            or not isinstance(at, dict) or at.get("record") != invocation
+            or at.get("workspace") != workspace
+            or asked.get("workspace") != workspace):
+        raise Failed(f"the question does not name its own record in this workspace: {invocation!r}")
+    by = asked.get("by") or {}
+    program = action == "session.asks#answer"
+    role, field = ("program", "app_id") if program else ("app", "app")
+    if not isinstance(by, dict) or set(by) != {role} or not isinstance(by[role], dict):
+        raise Failed(f"expected the {role} role on {invocation}")
+    # with_questions adds either a synthetic app/program row or the card
+    # on the person's recorded invocation. Its description may use the
+    # resource instead of the provider (described_action).
+    caller = question.get("by")
+    if (question.get("person") != person or not isinstance(caller, dict)
+            or (caller.get("kind"), caller.get("id")) not in (("person", person), (role, app))):
+        raise Failed("question for another person or caller")
+    asked_at = asked.get("askedAtMs")
+    now = int(time.time() * 1000)
+    if (type(asked_at) is not int or not since_ms < asked_at <= now
+            or question["started_ms"] > now):
+        raise Failed("question outside this step")
+    described = question.get("action")
+    if described != action:
+        resource, _, verb = str(described).rpartition("#")
+        expected = (resource == f"app.network:{workspace}:{app}" if program
+                    else resource.startswith(f"tl:{app}:"))
+        if not expected or verb != action.split("#")[1]:
+            raise Failed("invocation and question disagree on the action")
+    requester = by[role].get(field)
+    actual = asked.get("action")
+    if (requester != app or asked.get("app") != ("session.asks" if program else app)
+            or actual != action or not isinstance(asked.get("verb"), str)
+            or (words is not None and asked.get("words") != words)):
+        raise Failed(f"expected {action} from {app} with words {words!r}, "
+                     f"got {actual!r} from {requester!r} on {invocation}")
+    if (asked.get("answeredBy", True) is not None or asked.get("files", True) is not None
+            or asked.get("takes") != [] or asked.get("choices") != []
+            or not isinstance(asked.get("offers"), list) or resolution not in asked["offers"]):
+        raise Failed(f"{invocation} does not offer {resolution!r} alone")
 
 
 class LocalMailServer:
@@ -510,6 +587,69 @@ def held_workspace(session: Session) -> str | None:
     active = (state.get("workspace_tree") or {}).get("active")
     held = {row.get("workspace") for row in state.get("held_workspaces") or []}
     return active if active and active in held else None
+
+
+def window_workspace(session, *windows):
+    """Match windows to the held layout by tab, group and Foreign surface.
+
+    window_rows renders the workspace name, which can change or be shared.
+    state_dump serializes workspace.id and omits that name. A scoped or locked
+    dump that omits the owning tab cannot establish the binding.
+    """
+    def identifier(value):
+        if type(value) is not int or not 0 < value < 2**64:
+            raise Failed("invalid window, group or tab identifier")
+        return value
+
+    def rows(parent, field):
+        items = parent[field]
+        if not isinstance(items, list):
+            raise Failed(f"invalid workspace layout {field}")
+        return items
+
+    try:
+        state = session.state_dump()
+        tree = state["workspace_tree"]
+        active = tree["active"]
+        if (state["chrome"]["session_locked"] is not False
+                or not isinstance(active, str) or not active
+                or sum(row["workspace"] == active for row in rows(state, "held_workspaces")) != 1):
+            raise Failed("the active workspace is not available")
+        workspaces = rows(tree, "workspaces")
+        if sum(ws["id"] == active for ws in workspaces) != 1:
+            raise Failed("expected one active workspace in the layout")
+        tabs = [(ws["id"], strip, group, tab)
+                for ws in workspaces for strip in rows(ws, "strips")
+                for group in rows(strip, "window_groups") for tab in rows(group, "tabs")]
+        for window in windows:
+            tab_id = identifier(window["tab"])
+            window_id = identifier(window["window"])
+            matches = [(wid, strip, group, tab) for wid, strip, group, tab in tabs
+                       if identifier(tab["id"]) == tab_id]
+            if len(matches) != 1:
+                raise Failed("expected one workspace owner of the window tab")
+            wid, strip, group, tab = matches[0]
+            tile = tab["tile"]
+            if (wid != active or identifier(group["id"]) != identifier(window["group"])
+                    or window["kind"] != "Foreign" or set(tile) != {"Foreign"}
+                    or tile["Foreign"]["app_id"] != window["app_id"]
+                    or identifier(tile["Foreign"]["surface_id"]) != window_id):
+                raise Failed("the tab no longer holds this window in the active workspace")
+            if type(window["active"]) is not bool:
+                raise Failed("the window does not report its focus")
+            if window["active"]:
+                # The windows API computes focus even for a layout that has no
+                # explicit strip/group pointer. Never infer focus from list order.
+                strips, groups = tree["active_strip"], tree["active_group"]
+                sid = identifier(strip["id"])
+                if (identifier(group["active_tab"]) != tab_id
+                        or not isinstance(strips, dict) or not isinstance(groups, dict)
+                        or (active in strips and identifier(strips[active]) != sid)
+                        or (str(sid) in groups and identifier(groups[str(sid)]) != group["id"])):
+                    raise Failed("the focused tab changed during the workspace lookup")
+        return active
+    except (KeyError, TypeError, AttributeError) as error:
+        raise Failed("missing or malformed window workspace binding") from error
 
 
 def machine_acl(state: Path) -> Path:
@@ -1396,6 +1536,32 @@ def row_for(rows: list[dict], resource: str, action: str, kind: str | None = Non
     return None
 
 
+def checked_output(session, request, what):
+    """Only a successful reply to this exact invocation can establish an effect."""
+    try:
+        response = session.control(request)
+        if (not isinstance(response, dict) or set(response) != {"version", "message"}
+                or type(response["version"]) is not int
+                or response["version"] != real_apps.FRAME_VERSION):
+            raise Failed(f"invalid {what.partition(' of ')[0]} frame")
+        receipt = response["message"]["Receipt"]
+        if receipt["invocation"] != request["message"]["Invoke"]["invocation"]:
+            raise Failed(f"receipt for a different {what}")
+        status = real_apps.receipt(response)
+    except (KeyError, TypeError, AttributeError, ValueError) as error:
+        raise Failed(f"invalid receipt for {what}") from error
+    done = status.get("Completed") if isinstance(status, dict) else None
+    output = done.get("output") if isinstance(done, dict) else None
+    if (set(response["message"]) != {"Receipt"} or set(receipt) != {"invocation", "status"}
+            or not isinstance(output, dict) or set(status) != {"Completed"} or set(done) != {"output"}
+            or output.keys() - {"value", "resources"}
+            or not isinstance(output.get("resources", []), list)
+            or any(not isinstance(item, str) for item in output.get("resources", []))):
+        kind = list(status) if isinstance(status, dict) else status
+        raise Failed(f"{what} did not complete: {kind}")
+    return output
+
+
 def value_of(answer: dict | str):
     try:
         return answer["Completed"]["output"]["value"]
@@ -1843,27 +2009,184 @@ def count_include(value: dict) -> str:
     return include
 
 
-def into_view(session: Session, selector, window: dict | None, target: dict) -> dict:
-    """`target` as a person reaches it: a control standing past the window's edge
-    is scrolled into the window before it is pressed, as a wheel does, and read
-    again where it now stands. One already inside, or no window to read, leaves
-    it as it was."""
-    for _ in range(10):
-        if window is None or window.get("rect") is None:
+def intersection(*rects):
+    """The visible part in desktop coordinates. A hidden control has no intersection."""
+    if any(not rect or len(rect) != 4 or any(type(v) not in (int, float)
+                                             or not math.isfinite(v) for v in rect)
+           for rect in rects):
+        return None
+    x, y = max(r[0] for r in rects), max(r[1] for r in rects)
+    w, h = min(r[0] + r[2] for r in rects) - x, min(r[1] + r[3] for r in rects) - y
+    return (x, y, w, h) if w > 0 and h > 0 else None
+
+
+def into_view(session: Session, selector, window: dict | None, target: dict, *, refresh=None) -> dict:
+    """The pointer, rect and shown all use desktop coordinates. After a wheel turn,
+    wait for the owning surface and read the row anew before returning any point."""
+    def reread():
+        windows = [w for w in session.windows(window["app_id"])
+                   if w.get("window") == window["window"] and w.get("tab") == window.get("tab")]
+        if len(windows) != 1 or (window.get("active") and not windows[0].get("active")):
+            raise Failed("the window changed while scrolling")
+        matches_here = [t for t in targets_of(session, [selector]) if matches(t, selector)
+                        and t.get("identity") == target.get("identity")
+                        and t.get("name") == target.get("name")]
+        if len(matches_here) != 1:
+            raise Failed(f"lost the unique control {selector!r} while scrolling")
+        return windows[0], matches_here[0]
+
+    for turn in range(11):
+        area = window_area(window)
+        if not area or (refresh is None and drawn(target)
+                        and (is_chrome(target) or window.get("active") is False)):
             return target
-        x, y, w, h = target["rect"]
-        _, _, wide, high = window["rect"]
-        if x >= 0 and y >= 0 and x + w <= wide and y + h <= high:
-            return target
-        left, top, wide, high = window["rect"]
-        below = y + h / 2 > high / 2
-        session.control({"op": "scroll", "x": left + wide / 2, "y": top + high / 2,
-                         "dy": -240.0 if below else 240.0})
-        again = control(session, selector)
-        if again is None:
-            return target
-        target = again
-    return target
+        rect = target["rect"]
+        visible = intersection(area, rect, target.get("shown", rect))
+        if visible:
+            return dict(target, shown=list(visible))
+        if turn == 10 or not window.get("window") or not window.get("app_id"):
+            break
+        left, top, width, height = area
+        x, y, w, h = rect
+        if x + w <= left or x >= left + width:
+            break
+        before = window.get("frames")
+        if type(before) is not int:
+            raise Failed("cannot track the scrolling window's frames")
+        displayed = session.presented_frames()
+        middle = (max(left, x) + min(left + width, x + w)) / 2
+        below = y + h / 2 > top + height / 2
+        reply = session.control({"op": "scroll", "x": middle, "y": top + height / 2,
+                                 "dy": -240.0 if below else 240.0})
+        if reply != {"ok": {}}:
+            raise Failed("scroll was not acknowledged")
+        sample = refresh or reread
+        previous = None
+
+        def stopped():
+            nonlocal window, target, previous
+            window, target = sample()
+            if window.get("frames", 0) <= before or session.presented_frames() <= displayed:
+                return False
+            # A wheel can animate several frames. Compare fresh readings across polls.
+            current = (tuple(window_area(window)), tuple(target["rect"]),
+                       tuple(target.get("shown") or ()))
+            stable = current == previous
+            previous = current
+            return stable
+
+        until_value(f"{selector!r} to settle after scrolling", stopped, TURN_END_WITHIN, 0.05)
+    raise Failed(f"the control {selector!r} is outside its window")
+
+
+def window_frame(window, targets):
+    """The shell's WindowFrame binds bring_forward to its bar. The frame bounds
+    are also the entire content area, inside which it is the parent, not a popup."""
+    area = (window.get("surface") or {}).get("geometry")
+    title = window.get("title")
+    if window.get("active") is not True or not area or not title:
+        return None
+    frames = [t for t in targets if t.get("shown") == area and t.get("rect") == area
+              and t.get("name") == title and re.fullmatch(
+                  r"tl:so\.tilo\.shell:root-oomdh5mi\x1f[^\x1f]+\x1fbring_forward",
+                  t.get("identity") or "")]
+    return frames[0] if len(frames) == 1 else None
+
+
+def press_live_row(session, window_of, name, identity, list_identity, verify, context_menu=False):
+    """Press once after the exact list, row and owning surface agree across samples.
+    The caller checks the model path and action again before the final hit test."""
+    owner = None
+
+    def current_window():
+        nonlocal owner
+        window = window_of()
+        instance = (window.get("app_id"), window.get("window"), window.get("tab"))
+        if not all(instance) or window.get("active") is not True or owner not in (None, instance):
+            raise Failed("the list window changed or lost focus")
+        owner = instance
+        surface = window.get("surface") or {}
+        if (not intersection(surface.get("geometry")) or surface.get("mapped") is not True
+                or surface.get("covered_by") or surface.get("clip") is not None):
+            raise Failed("the list window is not visible")
+        return window
+
+    def sample():
+        window = current_window()
+        area = window["surface"]["geometry"]
+        offered = session.targets()
+        rows = [t for t in offered if t.get("name") == name and t.get("identity") == identity]
+        lists = [t for t in offered if t.get("identity") == list_identity and drawn(t)]
+        if len(rows) != 1 or len(lists) != 1 or rows[0].get("pressable") is not True:
+            raise Failed(f"expected one enabled row for {name}")
+        row, listing = rows[0], lists[0]
+        if not intersection(row.get("rect")) or not intersection(listing.get("shown")):
+            raise Failed("missing row or list bounds")
+        part = intersection(area, listing["shown"], row["rect"], row.get("shown"))
+        if part:
+            x, y, w, h = part
+            cx, cy = x + w / 2, y + h / 2
+            frame = window_frame(window, offered)
+            for other in offered:
+                if other is row or other is listing or other is frame or not other.get("pressable"):
+                    continue
+                shown = other.get("shown")
+                if not shown:
+                    continue
+                a, b, wide, high = shown
+                if a <= cx < a + wide and b <= cy < b + high:
+                    raise Failed(f"another control covers the row for {name}")
+        latest = current_window()
+        if latest["surface"]["geometry"] != area:
+            raise Failed("window changed during the row lookup")
+        return latest, dict(row, shown=part, list_area=listing["shown"])
+
+    def bounds(window, row):
+        surface = window["surface"]
+        if (not row["shown"] or (surface.get("buffer") or {}).get("size") != surface["geometry"][2:]
+                or surface.get("effect") != {"offset": [0, 0], "scale": 1, "opacity": 1}):
+            return None
+        return (window["window"], window["tab"], tuple(window["rect"]), tuple(surface["geometry"]),
+                tuple(row["list_area"]), tuple(row["rect"]), row["shown"])
+
+    scrolled = False
+    previous = None
+
+    def ready():
+        nonlocal scrolled, previous
+        window, row = sample()
+        if not row["shown"]:
+            previous = None
+            scrolled = True
+            into_view(session, name, window, row, refresh=sample)
+            return None
+        before = bounds(window, row)
+        if not before:
+            previous = None
+            return None
+        stable = before == previous
+        previous = before
+        return before if stable else None
+
+    anchor = until_shown(f"stable bounds for {name}", ready, 10)
+    verify()
+    window, row = sample()
+    if bounds(window, row) != anchor:
+        raise Failed(f"the row moved before the press on {name}")
+    x, y, w, h = anchor[-1]
+    point = (x + w / 2, y + h / 2)
+    pressed_at = time.time()
+    if context_menu:
+        reply = session.control({"op": "click_at", "button": "right",
+                                 "x": point[0], "y": point[1]})
+    else:
+        reply = session.click_at(*point)
+    if reply != {"ok": {}}:
+        raise Failed(f"press on {name} was not acknowledged")
+    return {"path": name, "identity": identity, "window": anchor[0], "tab": anchor[1],
+            "area": anchor[3], "list": anchor[4], "rect": anchor[5], "shown": anchor[6],
+            "point": point, "scrolled": scrolled, "frame": window.get("frames"),
+            "pressed_at": pressed_at}
 
 
 def png_rows(path: Path) -> tuple[int, int, int, list[bytes]]:
@@ -2073,7 +2396,7 @@ def press(session: Session, selector, verb: str = "activate", window: dict | Non
 
 #: The ops by which a step opens an app: asking for it, or pressing what opens it.
 OPENING_OPS = ("open", "launch", "key", "chord", "click", "click_at", "press", "choose",
-               "choose_result")
+               "choose_result", "files_row")
 
 
 #: How long a press waits for the control it names to be drawn: a window that has just opened,
@@ -2592,6 +2915,16 @@ class Walk:
         # finding says which walk's step it is and the family goes on.
         self.step_index = 0
         self.step_id = ""
+        self.answered: dict[str, str] = {}
+        self.resolves_sent: set[str] = set()
+        self.files_instance = None
+        self.file_handler = None
+        self.install_provider = None
+        self.opening_file = None
+        self.pending_answers = None
+        self.installs_sent: set[str] = set()
+        self.packages: dict[str, tuple[str, str, str, int]] = {}
+        self.answer_workspace: str | None = None
         # The stand-in mail server a step started, stopped when the walk ends.
         self.mail: LocalMailServer | None = None
         # The stand-in server a speed test measures against, staged the same way.
@@ -3164,6 +3497,212 @@ class Walk:
                 if inside(area, target):
                     return target
         return found
+
+    def focused_window(self, app):
+        """The single active window of this app and its content bounds."""
+        active = [w for w in self.session.windows(app) if w.get("app_id") == app
+                  and w.get("active") and w.get("window")]
+        area = window_area(active[0]) if len(active) == 1 else None
+        if not area:
+            raise Failed(f"expected one focused window of {app}")
+        return active[0], tuple(area)
+
+    @staticmethod
+    def targets_inside(area, targets):
+        left, top, width, height = area
+        shown = []
+        for target in targets:
+            if is_chrome(target) or not drawn(target):
+                continue
+            x, y, w, h = part_to_press(target["name"], target)
+            if left <= x + w / 2 < left + width and top <= y + h / 2 < top + height:
+                shown.append(target)
+        return shown
+
+    def live_root(self, app, root, workspace, operations):
+        """Read the running peer and its document actions from the same catalogue.
+        The package alias also publishes root actions, including when a window is closed."""
+        peer = None
+
+        def page(request):
+            nonlocal peer
+            reply = self.session.control(request)
+            response = reply["message"]["CatalogueResponse"]
+            asked = request["message"]["CatalogueRequest"]
+            if (set(reply) != {"message", "version"} or type(reply["version"]) is not int
+                    or reply["version"] != real_apps.FRAME_VERSION
+                    or set(reply["message"]) != {"CatalogueResponse"}
+                    or set(response) != {"correlation", "result"}
+                    or type(response["correlation"]) is not int
+                    or response["correlation"] != asked["correlation"]
+                    or set(response["result"]) not in ({"Ok"}, {"Err"})):
+                raise Failed("mismatched catalogue response")
+            listing = response["result"].get("Ok")
+            if listing is not None and not listing.get("stale_cursor"):
+                if (not isinstance(listing["revision"], str) or not listing["revision"]
+                        or ("cursor" in asked["query"] and asked["query"]["revision"] != listing["revision"])
+                        or not isinstance(listing["rows"], list) or listing.get("unavailable")):
+                    raise Failed("invalid catalogue page or revision")
+                live = [p.get("provider") for p in listing.get("providers", [])
+                        if p.get("live") is True and p.get("workspace") == workspace
+                        and p.get("app_id") == app]
+                if (len(live) != 1 or not isinstance(live[0], str)
+                        or not re.fullmatch("[0-9]+", live[0]) or peer not in (None, live[0])):
+                    raise Failed(f"expected one stable live provider of {app}")
+                peer = live[0]
+            return reply
+
+        try:
+            rows, _ = real_apps.listing(page, app=app)
+            bound = {}
+            for op in operations:
+                # The package alias is legitimate. A competing document offering
+                # this root operation would make the active window ambiguous.
+                offered = [r for r in rows if r.get("app_id") == app and address(r)
+                           and address(r)[1] == op and address(r)[0] != "tl:" + app]
+                hits = [r for r in offered if address(r)[0] == root]
+                if op != "read" and len(offered) != 1:
+                    raise Failed(f"ambiguous {op} for {app}")
+                if (len(hits) != 1 or not peer or hits[0].get("provider") != peer
+                        or hits[0].get("resource", {}).get("id") != root):
+                    raise Failed(f"expected one live {op} on {root}")
+                bound[op] = hits[0]
+        except (KeyError, AttributeError, TypeError, ValueError) as error:
+            raise Failed(f"invalid live listing for {app}") from error
+        return peer, bound
+
+    def files_window(self):
+        windows = [w for w in self.session.windows(FILES_APP) if w.get("app_id") == FILES_APP]
+        if len(windows) != 1:
+            raise Failed("expected one Files window")
+        window, = windows
+        workspace = window_workspace(self.session, window)
+        if (not window["active"] or "resource" not in window or window["resource"] not in (None, FILES_ROOT)
+                or (self.files_instance and self.files_instance[:3] !=
+                    (window["window"], window["tab"], workspace))):
+            raise Failed("the Files window changed or lost focus")
+        return dict(window, workspace_id=workspace)
+
+    def files_action(self, operation):
+        window = self.files_window()
+        workspace = window["workspace_id"]
+        peer, rows = self.live_root(FILES_APP, FILES_ROOT, workspace, [operation])
+        instance = (window["window"], window["tab"], workspace, peer)
+        if self.files_instance not in (None, instance) or held_workspace(self.session) != workspace:
+            raise Failed("the Files workspace or provider changed")
+        self.files_instance = instance
+        self.files_window()
+        row = rows[operation]
+        signature = {"key_on": [("focused", "text", True), ("key", "text", True)],
+                     "open_entry": [("path", "text", True)],
+                     "go": [("place", "text", True), ("carrying", "boolean", False)],
+                     "selected_entries": [], "clipboard_status": []}.get(operation)
+        if signature is not None:
+            params = row["action"].get("params")
+            if (not isinstance(params, list) or len(params) != len(signature)
+                    or any(not isinstance(p, dict) or p.get("name") != name
+                           or p.get("ty") != ty or p.get("required", False) is not required
+                           for (name, ty, required), p in zip(signature, params))):
+                raise Failed(f"unexpected Files parameters for {operation}")
+        return row
+
+    def files_call(self, operation, args=None):
+        row = self.files_action(operation)
+        request = real_apps.invocation(row["provider"], *address(row), args, 10000)
+        output = checked_output(self.session, request, operation)
+        self.files_window()
+        if held_workspace(self.session) != self.files_instance[2]:
+            raise Failed("the Files workspace changed during the call")
+        return output
+
+    def op_files_here(self, folder):
+        """Read the single session the author sees and the folder its list stands in."""
+        output = self.files_call("read", {"field": "sessions"})
+        value = output.get("value")
+        sessions = at_path(value, "fields.sessions")
+        if (at_path(value, "item") != FILES_ROOT or not isinstance(sessions, dict)
+                or type(sessions.get("count")) is not int or sessions["count"] != 1
+                or not isinstance(sessions.get("items"), list) or len(sessions["items"]) != 1
+                or "next" in sessions or at_path(sessions, "items.0.fields.here") != folder):
+            raise Failed(f"Files is not listing the expected folder {folder!r}")
+        return {"folder": folder, "instance": self.files_instance, "resource": FILES_ROOT}
+
+    def op_files_row(self, value):
+        """One pointer gesture in the live workspace list. Activating a file opens
+        it directly, so an extra Enter can reach the destination instead."""
+        path = value["path"]
+        if any(part in ("", ".", "..") for part in path.split("/")):
+            raise Failed("expected a workspace-relative entry")
+        folder, _, name = path.rpartition("/")
+        operation = "go" if value.get("folder") else "open_entry"
+        identity = FILES_ROOT + ID_SEP + operation
+        self.op_files_here(folder)
+        app = value.get("opens")
+        if app and self.session.windows(app):
+            raise Failed(f"{app} was already open before pressing {name}")
+
+        def verify():
+            self.op_files_here(folder)
+            self.files_action(operation)
+            if app and self.session.windows(app):
+                raise Failed(f"{app} appeared before pressing {name}")
+
+        result = press_live_row(self.session, self.files_window, name, identity,
+                                FILES_ROOT + ID_SEP + "touch_entry", verify, value.get("menu"))
+        self.opening_file = app
+        self.file_handler = None
+        self.file_press = result["pressed_at"]
+        return {**result, "path": path, "provider": self.files_instance[3],
+                "workspace": self.files_instance[2]}
+
+    def op_files_view(self, value) -> dict:
+        """Files keeps its view switch in the bar or in View options.
+        Paste is always the menu row. The button itself may be folded."""
+        overflow = {"key": "nav-more-open:content"}
+        menu = "View options"
+        pressed = []
+
+        def find(selectors, in_menu=False):
+            marker = "Sort by name"
+            area = window_area(self.files_window())
+            if not area:
+                raise Failed("Files has no content bounds")
+            targets = targets_of(self.session, [*selectors, marker] if in_menu else selectors)
+            listed = self.targets_inside(area, targets)
+            if in_menu and not any(matches(t, marker) and t.get("pressable") for t in listed):
+                return None
+            for selector in selectors:
+                hits = [t for t in listed if matches(t, selector) and t.get("pressable")]
+                if len(hits) > 1:
+                    raise Failed(f"ambiguous Files control {selector!r}")
+                if hits:
+                    return selector, hits[0]
+            return None
+
+        def tap(selectors, in_menu=False):
+            selector, target = until_shown(f"Files to show {selectors}",
+                                           lambda: find(selectors, in_menu))
+            x, y, w, h = part_to_press(selector, target)
+            if find(selectors, in_menu) != (selector, target):
+                raise Failed(f"the Files control {selector!r} changed before the press")
+            self.files_window()
+            if self.session.click_at(x + w / 2, y + h / 2) != {"ok": {}}:
+                raise Failed(f"press on {selector!r} was not acknowledged")
+            pressed.append(selector)
+            return selector
+
+        route = tap([menu, overflow] if value == "Paste" else [value, menu, overflow])
+        if route == value:
+            until_shown(f"Files to select {value}", lambda: (hit := find([value]))
+                        and hit[1].get("selected"))
+        else:
+            if route == overflow:
+                tap([menu])
+            # A closed overflow lists its hidden commands too. Wait for the
+            # open menu, then its actual row, each time the walk chooses.
+            tap([value], in_menu=True)
+            until_shown("the Files view menu to close", lambda: not find(["Sort by name"]))
+        return {"pressed": pressed}
 
     def op_press(self, value) -> dict:
         selector = pick(value, self.variant)
@@ -3858,26 +4397,29 @@ class Walk:
             or (row.get("by") or {}).get("name") or "",
         } for row in self.waiting_asks()]}
 
-    def waiting_asks(self) -> list:
-        """The calls waiting for the person's yes, as the workspace's invocations
-        read them (`tilo.invocations`): each an invocation whose `asked` names
-        the record the person answers with its own `resolve`."""
-        workspace = held_workspace(self.session)
-        if not workspace:
-            return []
+    def invocations(self, workspace: str) -> list:
+        """A refused or malformed read cannot establish that a question went away."""
         try:
             reading = record(self.session.control, workspace, INVOCATIONS_APP, "")
-        except Refused as error:
-            # A daemon reconnecting, or a workspace not looked at yet: nothing
-            # is answered for it now, which is no question waiting. What it said
-            # is kept for a step that waits in vain to name.
-            self.asks_read = f"the read of {workspace}'s invocations was refused: {error}"
-            return []
-        rows = asked_rows(reading)
+        except (KeyError, TypeError, json.JSONDecodeError) as error:
+            raise Failed("invalid invocations reading") from error
+        rows = asked_rows(reading, required=True)
         self.asks_read = (f"{workspace}'s invocations list {len(rows)} calls: "
                           + ", ".join(f"{row.get('status')}{' asked' if row.get('asked') else ''}"
                                       for row in rows[:12]))
-        return [row for row in rows if row.get("status") == "waiting" and row.get("asked")]
+        for row in rows:
+            if (self.answered.get(row.get("id")) == "approve"
+                    and row["status"] in ("failed", "cancelled", "undone")):
+                raise Failed(f"answered call {row['id']} {row['status']}")
+        return rows
+
+    def waiting_asks(self, workspace: str | None = None) -> list:
+        """The calls waiting for the person's answer, by default in the workspace in front."""
+        workspace = workspace or held_workspace(self.session)
+        if not workspace:
+            return []
+        return [row for row in self.invocations(workspace)
+                if row.get("status") == "waiting" and row.get("asked")]
 
     def op_must(self, value) -> dict:
         """What a person must see now: every control the list names drawn on the
@@ -4733,6 +5275,18 @@ class Walk:
         time until that control shows where a person can point at it, turning the other way at
         the list's end. Without `"to"` it turns once, and `"from_out_of_view"` names a control
         that must be listed showing nothing after the turn, read once that window has drawn it."""
+        app = value.get("app", self.v.get("id"))
+
+        def window():
+            if "app" not in value:
+                return self.window_of()
+            # Files stays behind the document. Wait for Writer's frames.
+            active = next((w for w in self.session.windows(app)
+                           if w.get("app_id") == app and w.get("active")), None)
+            if not active:
+                raise Failed(f"{app} lost focus while scrolling")
+            return active
+
         dy = float(value["dy"])
         at = value.get("at")
         to = value.get("to")
@@ -4742,9 +5296,9 @@ class Walk:
             return {"scrolled_to": to, "turns": 0, "at": at, "rect": found["shown"]}
         over = until_shown(f"the control {at!r}", lambda: control(self.session, at)) if at else None
         shown = over.get("shown") if over is not None and drawn(over) else None
-        content = shown or window_area(self.window_of()) or (self.window_of() or {}).get("rect")
+        content = shown or window_area(window()) or (window() or {}).get("rect")
         if not content or len(content) != 4:
-            raise Failed(f"no window of {self.v['id']} to scroll in")
+            raise Failed(f"no window of {app} to scroll in")
         x, y = content[0] + content[2] / 2, content[1] + content[3] / 2
         if to is None:
             self.session.control({"op": "scroll", "x": x, "y": y, "dy": dy})
@@ -4784,16 +5338,16 @@ class Walk:
                 stood = settled()
                 if stood is not None and drawn(stood):
                     return {"scrolled_to": to, "turns": turns, "at": at, "rect": stood["shown"]}
-            frames = (self.window_of() or {}).get("frames", self.session.presented_frames())
+            frames = (window() or {}).get("frames", self.session.presented_frames())
             self.session.control({"op": "scroll", "x": x, "y": y, "dy": dy})
             with contextlib.suppress(Failed):
                 # A turn with nowhere left to go draws nothing; a frame late on a busy machine
                 # still moves the list, so the end is read once this window's turn is drawn.
-                until(f"the window of {self.v['id']} to draw the turn",
-                      lambda: (self.window_of() or {})
+                until(f"the window of {app} to draw the turn",
+                      lambda: (window() or {})
                       .get("frames", self.session.presented_frames()) > frames,
                       TURN_END_WITHIN, 0.01)
-            if (self.window_of() or {}).get("frames", self.session.presented_frames()) == frames:
+            if (window() or {}).get("frames", self.session.presented_frames()) == frames:
                 dy = -dy
         raise Failed(f"no turn of the wheel by {dy} brings {to!r} into view")
 
@@ -4883,7 +5437,50 @@ class Walk:
         self.speed = SpeedDouble(self.out / "speed-double")
         return self.speed.stage()
 
-    def op_read(self, value) -> dict:
+    def handler_read(self, value, prior):
+        """Read the very document the file opened. The package alias offers
+        root actions too, but has no document read of its own."""
+        root = value.get("handler_root")
+        record = value.get("record")
+        app = (record or value)["app"]
+        operation = "read" if record else value["operation"]
+        operations = [record["with_action"], operation] if record else [operation]
+        if (app != self.opening_file or not self.file_handler or not self.files_instance
+                or not isinstance(root, str) or not re.fullmatch(r"tl:" + re.escape(app) + r":root-\w+", root)):
+            raise Failed("expected the opened file handler and its document")
+        workspace = self.files_instance[2]
+
+        def place():
+            window = self.file_destination(app)
+            if (not window or self.file_handler != (app, window["window"], window["tab"], workspace)
+                    or "resource" not in window or "item" not in window):
+                raise Failed("the file handler or its document changed")
+            # A layout can name an item under the root (a sheet or photo).
+            # Keep its whole address pinned, even though read targets its parent.
+            resource = window["resource"]
+            if resource is not None and (not isinstance(resource, str)
+                    or not re.fullmatch(re.escape(root) + r"(?:/[^/]+)*", resource)):
+                raise Failed("the file handler is showing another document")
+            item = window["item"]
+            if item is not None and (not isinstance(item, str) or not item):
+                raise Failed("invalid file handler item")
+            return resource, item
+
+        shown = place()
+        peer, rows = self.live_root(app, root, workspace, operations)
+        if prior is not None and prior != (peer, shown):
+            raise Failed("the file handler or provider changed between reads")
+        if place() != shown:
+            raise Failed("the file handler changed during lookup")
+        request = real_apps.invocation(peer, *address(rows[operation]), value.get("args"), 10000)
+        output = checked_output(self.session, request, operation)
+        if "value" not in output or (record and at_path(output["value"], "item") != root):
+            raise Failed("the file handler did not return the requested document")
+        if self.live_root(app, root, workspace, operations)[0] != peer or place() != shown:
+            raise Failed("the file handler or provider changed during the read")
+        return (peer, shown), f"{app} {operation}", output["value"]
+
+    def op_read(self, value, *, record_row=None) -> dict:
         """Call a read action and hold what it answered to the choices a person
         made: `{"app": "so.tilo.settings", "operation": "inspect-appearance",
         "args": {...}, "is": {"theme": "dark"}}` finds the action the app
@@ -4898,25 +5495,42 @@ class Walk:
         `app` publishes on the root resource its window shows, which is its own
         and not another app's record it also draws. For an app with several
         records, `with_action` names an action on the one to read.
+        `handler_root` binds a file handler's read to its open window and live provider.
         `{"within": seconds}` asks again while the app catches up with typing
         that commits a moment later. A read that is refused, or answers
         something else, is the step's finding."""
         within = float(value.get("within", 0)) if isinstance(value, dict) else 0.0
         end = time.monotonic() + within
+        handler = None
 
         def call() -> tuple[str, object]:
+            nonlocal handler
+            if "handler_root" in value or (self.opening_file and record_row is None):
+                handler, invoked, result = self.handler_read(value, handler)
+                return invoked, result
             if "record" in value:
                 app = value["record"]["app"]
                 # The app's own root resource, minted afresh each run: the record its
                 # window shows, never one of another app it draws beside its own.
-                if marker := value["record"].get("with_action"):
+                row = record_row
+                if row is not None:
+                    own = address(row)[0]
+                elif (app == "so.tilo.store"
+                      and value["record"].get("with_action") == "import_package"):
+                    workspace = held_workspace(self.session)
+                    self.store_window(workspace)
+                    peer, rows = self.live_root(app, STORE_ROOT, workspace, ["import_package", "read"])
+                    if peer != self.install_provider:
+                        raise Failed("the Store provider changed after installation")
+                    own, row = STORE_ROOT, rows["read"]
+                elif marker := value["record"].get("with_action"):
                     sibling = app_action(self.session, app, marker)
                     if sibling is None:
                         raise NotListed(f"{app} publishes no {marker!r}")
                     own = address(sibling)[0]
                 else:
                     own = own_resource(self.session, app)
-                row = app_action(self.session, app, "read", own)
+                row = row or app_action(self.session, app, "read", own)
                 if row is None:
                     # A read the step was told to make and the app publishes none of, once its
                     # `within` is spent, is the step's finding, said whole: the family's walks
@@ -4925,10 +5539,32 @@ class Walk:
                         f"{self.v.get('id') or self.variant}, step {self.step_index} "
                         f"({self.step_id}): no read row: {app} publishes no 'read' of its "
                         f"root {own}")
-                return f"{app}'s own read", value_of(self.session.invoke_row(row))
+                if value.get("private"):
+                    # Private records may contain file references, even on failure.
+                    request = real_apps.invocation(row["provider"], *address(row), value.get("args"), 10000)
+                    try:
+                        result = checked_output(self.session, request, "private read")["value"]
+                        if at_path(result, "item") != own:
+                            raise Failed("read of another document")
+                    except (KeyError, Failed):
+                        raise Failed(f"{app}'s read returned no unambiguous result") from None
+                    if record_row is None and app == "so.tilo.store":
+                        self.store_window(held_workspace(self.session))
+                    return f"{app}'s own read", result
+                reply = (self.session.invoke_row(row, value["args"]) if "args" in value
+                         else self.session.invoke_row(row))
+                return f"{app}'s own read", value_of(reply)
             if "app" in value:
                 app, operation = value["app"], value["operation"]
                 args = value.get("args")
+
+                if app == FILES_APP and operation in ("selected_entries", "clipboard_status"):
+                    if args is not None:
+                        raise Failed(f"{operation} takes no arguments")
+                    output = self.files_call(operation)
+                    if "value" not in output:
+                        raise Failed(f"{operation} returned no value")
+                    return f"{app} {operation}", output["value"]
 
                 def row_now():
                     row = app_action(self.session, app, operation)
@@ -4966,9 +5602,11 @@ class Walk:
                             f"{json.dumps(answer, ensure_ascii=False)[:2000]}")
             wanted = {path: pick(each, self.variant)
                       for path, each in (value.get("is") or {}).items()}
-            wrong = {path: at_path(answer, path) for path, each in wanted.items()
-                     if at_path(answer, path) != each}
+            actual = {path: at_path(answer, path) if path else answer for path in wanted}
+            wrong = {path: actual[path] for path, each in wanted.items() if actual[path] != each}
             if wrong:
+                if value.get("private"):
+                    return f"{invoked} did not match {', '.join(wrong)}"
                 return (f"{invoked} answered {json.dumps(wrong)} for "
                         f"{json.dumps({k: wanted[k] for k in wrong})}")
             # A time an app or its program wrote: each named path must have been written within
@@ -4994,12 +5632,29 @@ class Walk:
                     raise Failed(str(not_listed)) from None
                 time.sleep(0.2)
                 continue
+            if value.get("decode_json"):
+                try:
+                    answer = json.loads(answer)
+                except (TypeError, ValueError):
+                    raise Failed(f"{invoked} did not return JSON text") from None
+            if value.get("app") == FILES_APP and value.get("operation") in (
+                    "clipboard_status", "selected_entries"):
+                paths = answer
+                if value["operation"] == "clipboard_status":
+                    if (not isinstance(answer, dict) or set(answer) != {"paths", "cut"}
+                            or type(answer["cut"]) is not bool):
+                        raise Failed("invalid Files clipboard")
+                    paths = answer["paths"]
+                if not isinstance(paths, list) or any(not isinstance(path, str) for path in paths):
+                    raise Failed("invalid Files paths")
             problem = trouble(invoked, answer)
             if problem is None or time.monotonic() >= end:
                 break
             time.sleep(0.2)
         if problem is not None:
             raise Failed(problem)
+        if value.get("private"):
+            return {"read": invoked, "matched": True}
         return {"read": invoked, "is": {path: pick(each, self.variant)
                                         for path, each in (value.get("is") or {}).items()},
                 "answered": json.dumps(answer, ensure_ascii=False)[:4000],
@@ -5016,6 +5671,14 @@ class Walk:
         app, operation = value["app"], value["operation"]
         args = value.get("args")
         names = set(args or ())
+        if app == FILES_APP and operation == "key_on":
+            if (names != {"focused", "key"} or any(not isinstance(v, str) or not v for v in args.values())
+                    or not value.get("require_completed")):
+                raise Failed("expected one typed Files row command")
+            self.op_files_here(value["folder"])
+            self.files_call(operation, args)
+            return {"did": f"{app} {operation}", "args": args, "resource": FILES_ROOT,
+                    "instance": self.files_instance, "completed": True}
 
         def rows():
             found = [a for a in self.session.actions(operation, app=app)
@@ -5028,7 +5691,14 @@ class Walk:
         listed = until_value(
             f"{app} to publish {operation!r} taking {sorted(names)}",
             rows, self.PRESS_ANY_WITHIN, 0.05)
+        if value.get("require_completed") and len(listed) != 1:
+            raise Failed(f"ambiguous {app} {operation}")
         answer = self.session.invoke_row(listed[0], args)
+        if value.get("require_completed") and (
+                not isinstance(answer, dict) or set(answer) != {"Completed"}
+                or not isinstance(answer["Completed"], dict)
+                or not isinstance(answer["Completed"].get("output"), dict)):
+            raise Failed(f"{app} {operation} did not complete")
         if isinstance(answer, dict) and ("Failed" in answer or "Refused" in answer):
             raise Failed(f"{app} {operation} answered {json.dumps(answer)[:500]}")
         return {"did": f"{app} {operation}", "args": args, "answered": json.dumps(answer)[:2000]}
@@ -5058,12 +5728,42 @@ class Walk:
         self.session.click_at(x + w / 2, y + h / 2)
         return {"pressed": target.get("name"), **self.identity(target)}
 
+    def file_destination(self, ident):
+        windows = self.session.windows()
+        owners = [w for w in windows if w.get("app_id") == FILES_APP and w.get("window")]
+        others = [w for w in windows if w.get("window") and w.get("app_id") != FILES_APP]
+        if not self.files_instance or len(owners) != 1:
+            raise Failed("the Files window changed during the open")
+        owner, = owners
+        if (owner["window"], owner.get("tab")) != self.files_instance[:2]:
+            raise Failed("the Files tab changed during the open")
+        if not others:
+            return None
+        if len(others) != 1 or others[0].get("app_id") != ident:
+            raise Failed(f"the file opened in an unexpected window instead of {ident}")
+        handler, = others
+        if not handler.get("active"):
+            return None
+        if (owner.get("active") is not False
+                or window_workspace(self.session, owner, handler) != self.files_instance[2]):
+            raise Failed("the file handler changed workspace or focus")
+        return handler
+
     def op_wait_window(self, value) -> dict:
         """Wait for the window of the app `value` (a directory name or id) to be
         the shell's, within `within` seconds (a minute by default)."""
         ident = value if isinstance(value, str) else value["app"]
         ident = ident if "." in ident else real_apps.app_id(ident)
         deadline = float(value.get("within", 60)) if isinstance(value, dict) else 60.0
+        if self.opening_file:
+            if self.opening_file != ident:
+                raise Failed("the requested window differs from the file handler")
+
+            window = until_value(f"the active window of {ident}",
+                                 lambda: self.file_destination(ident), deadline)
+            self.file_handler = (ident, window["window"], window["tab"], self.files_instance[2])
+            return {"window": ident, "instance": window["window"], "tab": window["tab"],
+                    "workspace": self.files_instance[2]}
         until_value(f"the window of {ident}",
                     lambda: next((w for w in self.session.windows(ident)
                                   if w.get("app_id") == ident), None), deadline)
@@ -5170,6 +5870,26 @@ class Walk:
         made.write_bytes(picture_named(name))
         path = self.place(made, name)
         return {"image": str(path)}
+
+    def op_image_copy(self, value) -> dict:
+        """Read the mount as the session account. A stale destination, a
+        move, or two files with the same wrong bytes must all fail."""
+        import hashlib
+        name, folder = value["name"], value["folder"]
+        root = self.files()
+        account = self.session.account
+        prefix = as_account(account) if account is not None else []
+        if value.get("before"):
+            if run([*prefix, "ls", "-A", "--", str(root / folder)]):
+                raise Failed("the destination was not empty before Paste")
+        paths = [root / name]
+        if not value.get("before"):
+            paths.append(root / folder / name)
+        expected = hashlib.sha256(picture_named(name)).hexdigest()
+        sums = run([*prefix, "sha256sum", "--", *map(str, paths)]).splitlines()
+        if [line[:64] for line in sums] != [expected] * len(paths):
+            raise Failed("the original or pasted picture differs from the fixture")
+        return {"matched": [str(path.relative_to(root)) for path in paths]}
 
     def op_fixture(self, value) -> dict:
         """Put a step's fixture file where a person's file chooser reaches it,
@@ -5365,9 +6085,159 @@ class Walk:
 
         name = value["name"] if isinstance(value, dict) else value
         shown = value.get("as") if isinstance(value, dict) else None
-        built = build_tapp(name, self.out / "build" / self.variant / "package", self.state)
+        out = self.out / "build" / self.variant / "package"
+        if isinstance(value, dict) and value.get("unverified"):
+            # The session trusts its own publisher and every prebuilt app's.
+            # tilolang creates a fresh private identity at a new path. Keep it
+            # outside the report and discard it before placing the signed file.
+            workspace = held_workspace(self.session)
+            if not workspace or not shown or shown in self.packages:
+                raise Failed("expected one new package in the active workspace")
+            with tempfile.TemporaryDirectory() as scratch:
+                identity = Path(scratch).resolve() / "publisher.json"
+                built = build_tapp(name, out, self.state, identity=identity)
+                publisher = run([str(BUILD / "bin/tilo-runtime-bundle"), "key", "pubkey",
+                                 "--identity", str(identity)]).strip()
+            size = built.stat().st_size
+            root = inspected_package(built, publisher, size)
+            self.place(built, shown)
+            self.packages[shown] = (workspace, root, publisher, size)
+            return {"file": shown, "bytes": size}
+        built = build_tapp(name, out, self.state)
         path = self.place(built, shown or f"{name}.tapp")
         return {"file": str(path), "bytes": self.placed_size(path)}
+
+    def op_succeeded(self, value) -> dict:
+        """Unlike requires (step selection), gate an operation on an earlier result."""
+        prior = [step for step in self.steps if step["id"] == value]
+        if len(prior) != 1 or "failed" in prior[0]:
+            raise Failed(f"expected one successful {value} step in this walk")
+        return {"succeeded": value}
+
+    def review_button(self, value):
+        """Bind the Store record and its visible warning to the file we made."""
+        name, app = value["file"], value["app"]
+        if name not in self.packages:
+            raise Failed("no signed fixture for this review")
+        workspace, root, publisher, size = self.packages[name]
+        if (held_workspace(self.session) != workspace
+                or inspected_package(self.files() / name, publisher, size, self.session.account) != root):
+            raise Failed("the package or its workspace changed")
+        key = " ".join(publisher[i:i+4] for i in range(0, 16, 4))
+        # A press of install_reviewed(s) names the published action on the
+        # very Store root that imported the file. Use one catalogue snapshot.
+        store = "so.tilo.store"
+        self.store_window(workspace)
+        peer, rows = self.live_root(store, STORE_ROOT, workspace,
+                                    ["import_package", "install_reviewed", "read"])
+        # A collection's default page can omit this app. Read by identity
+        # and require exactly one match, including the full public key.
+        self.op_read({"record": {"app": store},
+                      "args": {"field": "apps", "where": {"identity": app}},
+                      "is": {"fields.reviewed_app": app, "fields.reviewed_root": root,
+                             "fields.reviewed_file.file.name": name,
+                             "fields.reviewed_file.file.size": size,
+                             "fields.apps.count": 1, "fields.apps.items#len": 1,
+                             "fields.apps.items.0.fields.identity": app,
+                             "fields.apps.items.0.fields.publisher": publisher,
+                             "fields.apps.items.0.fields.key": key,
+                             "fields.apps.items.0.fields.trust": "unverified",
+                             "fields.apps.items.0.fields.installed": ""},
+                      "private": True}, record_row=rows["read"])
+        review = {"reviewed_app": app, "reviewed_root": root, "publisher": publisher,
+                  "key": key, "provider": peer, "install": STORE_ROOT + ID_SEP + "install_reviewed"}
+        target = self.install_target(value, review)
+        review["window"], review["tab"] = target[:2]
+        return review, target
+
+    def store_window(self, workspace):
+        window, area = self.focused_window("so.tilo.store")
+        surface = window.get("surface") or {}
+        if (window_workspace(self.session, window) != workspace or not self.files_instance
+                or self.files_instance[2] != workspace
+                or self.file_handler != (window["app_id"], window["window"], window["tab"], workspace)
+                or "resource" not in window or window["resource"] not in (None, STORE_ROOT)
+                or surface.get("mapped") is not True or surface.get("covered_by")
+                or surface.get("clip") is not None):
+            raise Failed("the Store review has no matching workspace or window")
+        return window, area
+
+    def install_target(self, value, review):
+        window, area = self.store_window(self.packages[value["file"]][0])
+        warning = f"Signed with key {review['key']}. Install it only if you know who made it."
+        button = "Install reviewed package"
+        names = [value["title"], "Unverified publisher", warning, button]
+        forbidden = ["Package installed. Open it from its app details.",
+                     "App Store wants to use the internet", "Package verified"]
+        # The session lists every offered surface. Include differently named
+        # controls too: an overlay could receive the pointer at this point.
+        offered = self.session.targets()
+        shown = self.targets_inside(area, offered)
+        labels = [t["name"] for t in shown]
+        if (any(label not in labels for label in names)
+                or [label for label in labels if label.startswith("Signed with key ")] != [warning]
+                or any(label in labels for label in forbidden)):
+            raise Failed("the Store is not showing the fixture publisher's warning")
+        buttons = [t for t in offered if t.get("name") == button
+                   or t.get("identity") == review["install"]]
+        if (len(buttons) != 1 or buttons[0] not in shown or buttons[0]["name"] != button
+                or buttons[0].get("identity") != review["install"]
+                or buttons[0].get("pressable") is not True or not buttons[0].get("shown")):
+            raise Failed("expected one visible, enabled Store install action")
+        x, y, w, h = part_to_press(button, buttons[0])
+        frame = window_frame(window, offered)
+        for other in offered:
+            if other is buttons[0] or other is frame or not other.get("pressable") or not drawn(other):
+                continue
+            a, b, width, height = part_to_press(other["name"], other)
+            if a <= x + w / 2 < a + width and b <= y + h / 2 < b + height:
+                raise Failed("another control covers the Install button")
+        return (window["window"], window.get("tab"), tuple(window.get("rect") or ()), area,
+                tuple(buttons[0].get("rect") or ()), (x, y, w, h))
+
+    def op_review_package(self, value) -> dict:
+        review, _ = self.review_button(value)
+        return review
+
+    def successful_op(self, step_id, name) -> dict:
+        self.op_succeeded(step_id)
+        step = next(step for step in self.steps if step["id"] == step_id)
+        matches = [op for op in step["ops"] if name in op and op.get("found")]
+        if len(matches) != 1:
+            raise Failed(f"expected one successful {name} in {step_id}")
+        return matches[0]
+
+    def op_press_reviewed(self, value) -> dict:
+        """Only press after a complete, successful review, including its shots."""
+        prior = self.successful_op(value, "review_package")
+        package = prior["review_package"]
+        name = package["file"]
+        if name in self.installs_sent:
+            raise Failed("Install was already pressed for this package")
+        review, target = self.review_button(package)
+        if review != prior["found"]:
+            raise Failed("the package changed since its review")
+        # click_named acts as a caller. Install needs the person's press.
+        current = self.install_target(package, review)
+        if current != target:
+            raise Failed("the Store window or Install button moved before the press")
+        x, y, w, h = current[-1]
+        self.installs_sent.add(name)
+        try:
+            reply = self.session.click_at(x + w / 2, y + h / 2)
+        except (TypeError, ValueError) as error:
+            raise Failed("invalid Install reply") from error
+        if reply != {"ok": {}}:
+            raise Failed("Install press was not acknowledged")
+        self.install_provider = review["provider"]
+        return {"pressed": "Install reviewed package", "key": review["key"], "file": name}
+
+    def op_installed_package(self, value) -> dict:
+        installed = self.successful_op(value, "press_reviewed")["found"]
+        package = self.packages.get(installed.get("file"))
+        if not package or held_workspace(self.session) != package[0]:
+            raise Failed("the installed package belongs to another workspace")
+        return installed
 
     def chooser_question(self) -> dict | None:
         """The file chooser asking the person now, if one is: the call that
@@ -5375,55 +6245,118 @@ class Walk:
         return next((q for q in self.waiting_asks() if (q.get("asked") or {}).get("files")),
                     None)
 
-    def answerable_question(self) -> dict | None:
-        """A call waiting for the person's yes now that their yes alone answers."""
-        return answerable_ask(self.waiting_asks())
+    def answer_selector(self, value):
+        """Answer one new call by exact action. The requester defaults to the walk's
+        app. A program permission also names the words the person is asked."""
+        if (not isinstance(value, dict)
+                or value.keys() - {"app", "action", "words", "resolution"}):
+            raise Failed("answer expects an app, action, optional words and resolution")
+        resolution = value.get("resolution", "approve")
+        action, words = value.get("action"), value.get("words")
+        app = value.get("app", self.v.get("id"))
+        if (not isinstance(app, str) or not app or not isinstance(action, str)
+                or resolution not in ("approve", "decline")
+                or (words is not None and not isinstance(words, str))
+                or (action == "session.asks#answer" and not words)
+                or (action != "session.asks#answer"
+                    and not re.fullmatch(re.escape(app) + r"#[^#\s]+", action))):
+            raise Failed("answer needs a specific question and a one-time resolution")
+        return app, action, words, resolution
 
     def op_answer(self, value) -> dict:
-        """Answer the question the app asks now with the person's yes: the asked
-        record's own `resolve`, as the shell's sheet answers it. `value` is the
-        answer (`"approve"`), or `{"resolution": ..}` names another.
+        """A single explicit answer, or one of a step's declared independent answers."""
+        app, action, words, resolution = self.answer_selector(value)
+        workspace = held_workspace(self.session)
+        if not workspace or self.answer_workspace not in (None, workspace):
+            raise Failed("no matching workspace in front to answer the question")
+        self.answer_workspace = workspace
+        if self.opening_file and (self.opening_file != app or self.files_instance[2] != workspace):
+            raise Failed("question outside the requested file handler or workspace")
+        since_ms = int((self.file_press if self.opening_file else self.step_epoch) * 1000)
+        person = session_person(self.session)
+        seen = []
 
-        The question the shell draws stands on the display as it is answered, and
-        its shot is the step's evidence that the person was asked, not only that
-        a call waited: `<step>-asked.png`, linked with the step's shots."""
-        resolution = value if isinstance(value, str) else (value or {}).get("resolution", "approve")
-        since_ms = int(getattr(self, "step_epoch", 0.0) * 1000)
+        def one_raised_here(pinned=None):
+            nonlocal seen
+            seen = self.waiting_asks(workspace)
+            current = asks_since_start(seen, since_ms)
+            if self.pending_answers is None:
+                question = answerable_ask(current)
+                if question:
+                    check_question(question, workspace, app, action, words, resolution, person, since_ms)
+                    if question["id"] in self.resolves_sent:
+                        raise Failed(f"question {question['id']} was already answered")
+                return question
 
-        def one_raised_here() -> dict | None:
-            asks = asks_since_start(self.waiting_asks(), since_ms)
-            return asks[0] if len(asks) == 1 else None
+            # Validate the entire set before answering any of it. An already observed
+            # second question cannot disappear or be replaced while the first is taken.
+            if len(current) != len(seen):
+                raise Failed("unexpected earlier question or file picker")
+            found = {}
+            for row in current:
+                key = row["asked"].get("action")
+                if not isinstance(key, str) or key not in self.pending_answers or key in found:
+                    raise Failed("unexpected or duplicate question")
+                expected = self.answer_selector(self.pending_answers[key])
+                if expected[0] != app:
+                    raise Failed("unexpected second requester")
+                check_question(row, workspace, *expected, person, since_ms)
+                if row["id"] in self.resolves_sent:
+                    raise Failed(f"question {row['id']} was already answered")
+                if self.pinned_questions.setdefault(key, row) != row:
+                    raise Failed("a pending question changed")
+                found[key] = row
+            if self.pinned_questions.keys() - found.keys():
+                raise Failed("a pending question disappeared")
+            if pinned is not None:
+                return found.get(pinned)
+            return next((found[k] for k in self.pending_answers if k in found), None)
 
         try:
-            question = until_value("the call this step raised waiting for the person's yes",
-                                   one_raised_here, 30)
+            question = until_value(f"the question from {app} for {action}", one_raised_here, 30)
         except Failed as error:
-            seen = [row for row in self.waiting_asks()
-                    if not (row.get("asked") or {}) or
-                    (row.get("asked") or {}).get("files") is None]
-            raise Failed(
-                f"{error}: this step's press raised no one yes-only call waiting now; "
-                f"the calls waiting are {json.dumps(seen)}; "
-                f"{getattr(self, 'asks_read', 'nothing was read')}") from None
-        invocation = question.get("id") or ""
-        if not invocation:
-            raise Failed(f"the question names no asked record: {question!r}")
-        shot = None
-        if self.v.get("id") is not None:
-            shot = f"{self.step_index:02d}-{self.step_id}-asked"
-            asked_shot = self.shots / f"{shot}.png"
-            try:
-                self.session.snapshot(asked_shot)
-                self.shots_held.append({"shot": shot, "path": str(asked_shot)})
-            except Failed:
-                shot = None
-        self.session.invoke(INVOCATIONS_APP, invocation, ASKED_RESOLVE,
-                            {"resolution": resolution})
-        until("the answer to be taken",
-              lambda: self.answerable_question() is None, 30)
-        asked = question.get("asked") or {}
-        return {"answered": asked.get("words") or asked.get("action") or question.get("app") or "",
-                "resolution": resolution, "question": invocation, **({"shot": shot} if shot else {})}
+            raise Failed(f"{error}; calls waiting: {question_names(seen)}; "
+                         f"{getattr(self, 'asks_read', 'nothing was read')}") from error
+        if self.pending_answers is not None:
+            action = question["asked"]["action"]
+            app, action, words, resolution = self.answer_selector(self.pending_answers[action])
+        invocation = question["id"]
+        shot = f"{self.step_index:02d}-{self.step_id}-asked"
+        if self.answered:
+            shot += f"-{len(self.answered) + 1}"
+        asked_shot = self.shots / f"{shot}.png"
+        self.session.snapshot(asked_shot)
+        self.shots_held.append({"shot": shot, "path": str(asked_shot)})
+        again = one_raised_here(action)
+        if (not again or again["id"] != invocation or again["asked"] != question["asked"]
+                or again["started_ms"] != question["started_ms"]
+                or held_workspace(self.session) != workspace or session_person(self.session) != person):
+            raise Failed(f"question {invocation} changed before it could be answered")
+        # The control socket accepts <workspace>/<record>. The receipt belongs to
+        # this resolve call, whose id is distinct from the question's record id.
+        request = real_apps.invocation(INVOCATIONS_APP, f"{workspace}/{invocation}",
+                                       ASKED_RESOLVE, {"resolution": resolution}, 10000)
+        # A lost reply does not make it safe to answer this id again, even
+        # in a later step. Only a successful resolve counts as answered.
+        self.resolves_sent.add(invocation)
+        # resolve_kept_here returns ActionOutput::default(), serialized as {}.
+        if checked_output(self.session, request, f"resolve of {invocation}") != {}:
+            raise Failed(f"resolve of {invocation} did not complete with empty output")
+        self.answered[invocation] = resolution
+        if self.pending_answers is not None:
+            del self.pending_answers[action]
+            del self.pinned_questions[action]
+
+        def taken():
+            # A session question can disappear altogether. An app's call may
+            # still be running, and may already have raised the next question.
+            return not any(row.get("id") == invocation and row["status"] == "waiting"
+                           for row in self.invocations(workspace))
+
+        until(f"the answer to {invocation} to be taken", taken, 30)
+        asked = question["asked"]
+        return {"answered": words or asked["action"], "resolution": resolution,
+                "question": invocation, "shot": shot}
 
     def op_choose(self, value) -> dict:
         """Answer the app's file request with the file it asked for: the person's
@@ -5487,6 +6420,10 @@ class Walk:
         # When this step began, on the clock the calls' own records keep: an `answer` takes the
         # call this step's press raised, never one that waited before it.
         self.step_epoch = time.time()
+        self.opening_file = None
+        self.pending_answers = None
+        self.answered.clear()
+        self.answer_workspace = None
         self.step_index, self.step_id = index, step["id"]
         theme_waited_before = self.theme_waited_ms
         record = {"id": step["id"], "said": step["said"], "ops": [], "found": [],
@@ -5501,6 +6438,7 @@ class Walk:
         self.listed = None
         self.frames_seen = {}
         self.shots_held = []
+        record["shots_held"] = self.shots_held
         self.opened_window = None
         self.sidebar_failure = None
         self.step_on = step.get("on")
@@ -5528,6 +6466,14 @@ class Walk:
         store = getattr(self.session, "store", None)
         work_began = app_work(roots, store) if roots else None
         try:
+            if step.get("answers_in_any_order"):
+                self.pending_answers = {}
+                self.pinned_questions = {}
+                for spec in (op["answer"] for op in ops if "answer" in op):
+                    _, action, _, _ = self.answer_selector(spec)
+                    if action in self.pending_answers:
+                        raise Failed("duplicate answer selector")
+                    self.pending_answers[action] = spec
             for op in ops:
                 # Each op's own time, so a step over its budget says where the time went, and
                 # both instants it spans by the session log's clock — the one it began and the
@@ -5536,11 +6482,26 @@ class Walk:
                 # before it.
                 op_began = time.monotonic()
                 op_epoch = time.time()
-                found = self.op(op)
+                if self.pending_answers and "answer" in op:
+                    selectors = self.pending_answers.copy()
+                    found = self.op(op)
+                    answered, = selectors.keys() - self.pending_answers.keys()
+                    op = {"answer": selectors[answered]}
+                else:
+                    found = self.op(op)
                 record["ops"].append({**op, "found": found,
                                       "epoch": round(op_epoch, 3),
                                       "done": round(time.time(), 3),
                                       "took_ms": round((time.monotonic() - op_began) * 1000)})
+            # Multiple explicit answers may follow one press. The step still has
+            # to leave no unanswered yes-only call after its final answer.
+            if self.answer_workspace is not None:
+                if held_workspace(self.session) != self.answer_workspace:
+                    raise Failed("the workspace changed after answering")
+                pending = [row for row in self.waiting_asks(self.answer_workspace)
+                           if row["asked"].get("files") is None]
+                if pending:
+                    raise Failed(f"questions still waiting after the step: {question_names(pending)}")
             # What a person waited: the press the step opens with to the instant its own waits
             # were met — the app's content on screen — read here, before the walk looks at the
             # surface, checks a window is not blank, or shoots anything of its own. A step that
@@ -5604,7 +6565,6 @@ class Walk:
                         self.settle_theme(False, self.set_dark(False), before)
                     spent("back_to_light", part_began)
             record["shots_ms"] = round((time.monotonic() - shots_began) * 1000)
-            record["shots_held"] = self.shots_held
             # A window the accessibility tree reads whole can still show something else: the
             # display shows the shell's background where its surface should be, or a frame the
             # app drew in the appearance before. Every shot of the step looks at the pixels
@@ -6022,10 +6982,26 @@ def prebuilt_publishers() -> list[str]:
                    if path.is_file()})
 
 
-def build_tapp(name: str, out: Path, state: Path) -> Path:
+def inspected_package(path: Path, publisher: str, size: int, account=None) -> str:
+    """The signed root, as Store's review_bytes reads it. Only the inspector's
+    header speaks for the package. The manifest below it is publisher text."""
+    prefix = as_account(account) if account is not None else []
+    report = run([*prefix, str(BUILD / "bin/tilo-app-package"), "inspect", str(path)])
+    header, marker, _ = report.partition("\n--- manifest.toml ---\n")
+    roots = re.findall(r"^package-id: tapp:([0-9a-f]{64})$", header, re.M)
+    if (not marker or len(roots) != 1 or not re.fullmatch("[0-9a-f]{64}", publisher)
+            or re.findall(r"^publisher-identity: (.*)$", header, re.M) != ["ed25519:" + publisher]
+            or re.findall(r"^archive-size: (.*)$", header, re.M) != [f"{size} bytes"]
+            or re.findall(r"^signature: (.*)$", header, re.M) != ["valid"]
+            or re.findall(r"^form: (.*)$", header, re.M) != ["full"]):
+        raise Failed("expected a complete package signed by the fixture publisher")
+    return roots[0]
+
+
+def build_tapp(name: str, out: Path, state: Path, *, identity: Path | None = None) -> Path:
     """`tilolang build` the package `name` ([`package_dir`]) against the session's runtime:
     its signed package, which the session installs as an app."""
-    built = prebuilt_tapp(name)
+    built = prebuilt_tapp(name) if identity is None else None
     if built is not None:
         # A package that carries Rust is built where Cargo has its crates, by its own check
         # (`package-build/<path>`), and the walk installs what that check signed: what ships.
@@ -6044,7 +7020,7 @@ def build_tapp(name: str, out: Path, state: Path) -> Path:
     run([str(tool), "build", "--locked", str(package_dir(name)),
          "--search", str(REPO / "apps/tl"),
          "--out", str(out), "--tilo-runtime", f"tilo-runtime/{runtime}",
-         "--identity", str(real_apps.publisher_identity(state))])
+         "--identity", str(identity or real_apps.publisher_identity(state))])
     tapp = out / f"{tapp_name(name)}.tapp"
     if not tapp.is_file():
         raise Failed(f"tilolang build made no {tapp}")

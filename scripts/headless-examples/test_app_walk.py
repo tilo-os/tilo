@@ -543,7 +543,7 @@ class TheAsksAWalkReads(unittest.TestCase):
         # The calls a level too high, as a walk that missed the reading's records read them.
         self.assertEqual(walk.asked_rows({"items": [{"id": "a"}]}), [])
 
-    def test_the_answer_a_walk_gives_is_the_first_question_a_yes_answers(self):
+    def test_the_answer_a_walk_gives_is_the_only_question_a_yes_answers(self):
         chooser = {"id": "f", "asked": {"files": {}}}
         # The wire writes every asked record with `files`, null where the person
         # picks none: a yes it answers is the one whose files hold no choice.
@@ -603,6 +603,1003 @@ class TheQuestionAWalkPressesIfAsked(unittest.TestCase):
         self.assertLess(time.monotonic() - began, 2, "it waits only its own time")
 
 
+# state_dump serializes the layout, with IDs and no workspace names.
+# windows separately renders the names. Two workspaces can show the same one.
+WORKSPACE = "10000000-0000-4000-8000-000000000001"
+OTHER_WORKSPACE = "10000000-0000-4000-8000-000000000002"
+
+
+def wire_window(app, *, window=1, tab=5, group=9, active=True, title="Files"):
+    return {"workspace": "Studio", "strip": 4, "group": group, "tab": tab, "window": window,
+            "kind": "Foreign", "app_id": app, "title": title, "active": active, "floating": False,
+            "rect": [32, 4, 1216, 784], "frames": 8, "resource": None, "item": None,
+            "surface": {"mapped": True, "geometry": [0, 52, 1280, 662],
+                        "window_geometry": [0, 0, 1280, 662], "outputs": ["HEADLESS-1"],
+                        "buffer": {"attached": True, "size": [1280, 662], "scale": 1},
+                        "commits": 8, "last_commit_ms": 555, "clip": None,
+                        "effect": {"offset": [0.0, 0.0], "scale": 1.0, "opacity": 1.0},
+                        "covered_by": [], "pictured": [], "stack": 0, "protected": False},
+            "app_draws_dark": False}
+
+
+def wire_state(*windows, workspace=WORKSPACE):
+    groups = {}
+    front, = [w for w in windows if w["active"]]
+    for w in windows:
+        group = groups.setdefault(w["group"], {"id": w["group"], "active_tab": w["tab"],
+                                               "tabs": [], "width": "Normal", "maximized": False})
+        if w["active"]:
+            group["active_tab"] = w["tab"]
+        group["tabs"].append({"id": w["tab"], "title": w["title"],
+                              "tile": {"Foreign": {"app_id": w["app_id"], "surface_id": w["window"]}}})
+    strip = {"id": front["strip"], "name": "", "window_groups": list(groups.values())}
+    return {"workspace_tree": {"schema_version": 1, "active": workspace,
+                               "active_strip": {workspace: strip["id"]},
+                               "active_group": {str(strip["id"]): front["group"]},
+                               "workspaces": [{"id": workspace, "strips": [strip]}]},
+            "held_workspaces": [{"workspace": workspace}],
+            "chrome": {"session_locked": False, "in_transition": False, "overlays": {}}}
+
+
+def live_page(rows, app, *, peer="12", workspace=WORKSPACE, other=()):
+    page = {"rows": rows, "revision": "1", "exhausted": True,
+            "providers": [{"app_id": app, "workspace": workspace, "provider": peer, "live": True},
+                          *other]}
+    return walk.real_apps.frame({"CatalogueResponse": {"correlation": 1, "result": {"Ok": page}}})
+
+
+def live_action(app, resource, action, params=(), peer="12"):
+    return {"app_id": app, "provider": peer, "resource": {"id": resource},
+            "action": {"address": {"resource": resource, "action": action},
+                       "params": [{"name": p, "ty": "text", "required": True} for p in params]}}
+
+
+class LiveRows(unittest.TestCase):
+    def setUp(self):
+        from unittest.mock import Mock
+        self.window = {"app_id": "example", "window": 2, "tab": 8, "rect": [200, 80, 500, 300],
+                       "active": True, "frames": 5, "surface": {
+                           "mapped": True, "geometry": [200, 120, 500, 260], "covered_by": [],
+                           "effect": {"offset": [0, 0], "scale": 1, "opacity": 1},
+                           "buffer": {"size": [500, 260]}}}
+        self.session = Mock()
+        self.session.click_at.return_value = {"ok": {}}
+        self.session.presented_frames.side_effect = lambda: self.window["frames"]
+        self.listing = {"identity": "list", "name": "Entries", "shown": [220, 150, 440, 210]}
+        self.row = {"identity": "open", "name": "one", "rect": [220, 330, 470, 60],
+                    "shown": [220, 330, 460, 45], "pressable": True}
+        self.session.targets.return_value = [self.listing, self.row]
+
+    def press(self, verify=lambda: None):
+        return walk.press_live_row(self.session, lambda: self.window, "one", "open", "list", verify)
+
+    def test_scrolled_window_origin_and_list_clip_bound_the_single_press(self):
+        result = self.press()
+        self.assertEqual(result["shown"], (220, 330, 440, 30))
+        self.session.click_at.assert_called_once_with(440, 345)
+        self.session.control.assert_not_called()
+        result = walk.into_view(self.session, "one", self.window, self.row)
+        self.assertEqual(result["shown"], [220, 330, 460, 45])
+        self.session.control.assert_not_called()
+
+    def test_after_a_wheel_the_pressed_row_is_the_one_the_window_now_shows(self):
+        self.row.update(rect=[220, 425, 440, 30], shown=None)
+
+        def scroll(request):
+            self.assertEqual(request["op"], "scroll")
+            self.assertLess(request["dy"], 0)
+            self.assertEqual(request["y"], 250)
+            self.window["frames"] += 1
+            self.row.update(rect=[220, 280, 440, 30], shown=[220, 280, 440, 30])
+            return {"ok": {}}
+
+        self.session.control.side_effect = scroll
+        self.assertTrue(self.press()["scrolled"])
+        self.session.click_at.assert_called_once_with(440, 295)
+        self.session.control.assert_called_once()
+
+    def test_disappearance_after_a_turn_cannot_fall_back_to_a_label_or_old_rect(self):
+        self.row.update(rect=[220, 425, 440, 30], shown=None)
+
+        def scroll(request):
+            self.window["frames"] += 1
+            self.session.targets.return_value = [self.listing, dict(self.row, identity="other")]
+            return {"ok": {}}
+
+        self.session.control.side_effect = scroll
+        with self.assertRaises(walk.Failed):
+            self.press()
+        self.session.click_at.assert_not_called()
+
+    def test_last_sample_must_still_show_the_same_enabled_unobstructed_row(self):
+        for change in ({"shown": None}, {"name": "other"}, {"identity": "other"},
+                       {"rect": [220, 325, 470, 60]}, {"pressable": False}):
+            self.session.targets.return_value = [self.listing, self.row]
+            with self.subTest(change=change), self.assertRaises(walk.Failed):
+                self.press(lambda: setattr(self.session.targets, "return_value",
+                                           [self.listing, dict(self.row, **change)]))
+        for extra in (dict(self.row), dict(self.row, name="popup", identity="reply")):
+            self.session.targets.return_value = [self.listing, self.row, extra]
+            with self.assertRaises(walk.Failed):
+                self.press()
+        self.session.click_at.assert_not_called()
+
+    def test_changed_active_window_or_popup_at_the_final_sample_gets_no_press(self):
+        for changed in ({"active": False}, {"tab": 9}, {"window": 3}, {"app_id": "elsewhere"},
+                        {"surface": dict(self.window["surface"], covered_by=[4])},
+                        {"surface": dict(self.window["surface"], mapped=False)}):
+            initial = self.window.copy()
+            with self.subTest(change=changed), self.assertRaises(walk.Failed):
+                self.press(lambda: self.window.update(changed))
+            self.window = initial
+        self.session.click_at.assert_not_called()
+
+    def test_a_reflow_and_adjacent_row_require_new_stable_bounds(self):
+        first = dict(self.row, rect=[220, 210, 400, 36], shown=[220, 210, 400, 36])
+        adjacent = dict(first, name="two")
+        current = [self.listing, adjacent, self.row]
+        self.session.targets.side_effect = [[self.listing, first], current, current, current]
+        self.press()
+        self.session.click_at.assert_called_once_with(440, 345)
+
+    def test_a_different_surface_origin_rejects_the_final_sample(self):
+        def translate():
+            self.window["surface"]["geometry"] = [800, 120, 500, 260]
+        with self.assertRaises(walk.Failed):
+            self.press(translate)
+        self.session.control.assert_not_called()
+        self.session.click_at.assert_not_called()
+
+    def test_failed_wheel_ack_is_final_even_if_the_row_moves(self):
+        self.row.update(rect=[220, 425, 440, 30], shown=None)
+        def scroll(request):
+            self.window["frames"] += 1
+            self.row.update(rect=[220, 280, 440, 30], shown=[220, 280, 440, 30])
+            return {"ok": {}, "error": "uncertain"}
+        self.session.control.side_effect = scroll
+        with self.assertRaisesRegex(walk.Failed, "not acknowledged"):
+            self.press()
+        self.session.control.assert_called_once()
+        self.session.click_at.assert_not_called()
+
+    def test_an_uncertain_pointer_result_does_not_repeat_the_open(self):
+        self.session.click_at.return_value = {"ok": {}, "error": "uncertain"}
+        with self.assertRaisesRegex(walk.Failed, "not acknowledged"):
+            self.press()
+        self.session.click_at.assert_called_once()
+
+
+class FilesDispatch(unittest.TestCase):
+    def setUp(self):
+        from unittest.mock import Mock
+        spec = walk.load_walk("files")[1]
+        self.app, self.root = "so.tilo.file-explorer", "tl:so.tilo.file-explorer:root-rbuvwnu3"
+        self.ops = {s["id"]: s["ops"] for s in spec["steps"]}
+        self.session = Mock()
+        self.driver = walk.Walk(spec, "tl", Path("/nonexistent"), Path("/nonexistent"),
+                                session=self.session)
+        self.driver.step_on = None
+        self.window = wire_window(self.app)
+        self.session.state_dump.return_value = wire_state(self.window)
+        self.session.windows.return_value = [self.window]
+        self.session.control.side_effect = self.control
+        self.peer = "12"
+        self.folder = "Archive"
+        self.offered = [live_action(self.app, resource, op, args)
+                        for resource in ("tl:" + self.app, self.root)
+                        for op, args in [("read", []), ("selected_entries", []),
+                                         ("clipboard_status", []), ("key_on", ["focused", "key"])]]
+        self.calls = []
+        self.command, = [op for op in self.ops["copy-paste"] if "do_app" in op]
+        self.responses = {"selected_entries": [], "clipboard_status": '{"paths":["walk.png"],"cut":false}'}
+
+    def control(self, request):
+        message = request["message"]
+        if "CatalogueRequest" in message:
+            return live_page(self.offered, self.app, peer=self.peer)
+        call = message["Invoke"]
+        self.calls.append(call)
+        op = call["target"]["address"]["action"]
+        self.responses["read"] = {"item": self.root, "fields": {"sessions": {"count": 1, "items": [
+            {"fields": {"here": self.folder}}]}}}
+        output = {"value": self.responses[op]} if op in self.responses else {}
+        return walk.real_apps.frame({"Receipt": {"invocation": call["invocation"],
+                                                  "status": {"Completed": {"output": output}}}})
+
+    def test_tab_membership_does_not_follow_the_workspace_label(self):
+        from unittest.mock import patch
+        self.window["workspace"] = "Renamed"
+        self.driver.op_files_here(self.folder)
+        self.assertEqual(self.driver.files_instance, (1, 5, WORKSPACE, self.peer))
+        self.calls.clear()
+        switched = wire_state(self.window, workspace=OTHER_WORKSPACE)
+        switched["held_workspaces"].append({"workspace": WORKSPACE})
+        with patch.object(self.session, "state_dump", return_value=switched):
+            with self.assertRaises(walk.Failed):
+                self.driver.op(self.command)
+        self.assertEqual(self.calls, [])
+
+    def test_only_the_current_mapped_surface_can_read_the_list(self):
+        from unittest.mock import patch
+        for change in ("wrong_owner", "closed", "stale", "foreign", "other_group", "replaced",
+                       "duplicate", "hidden_tree", "wrong_id_field", "unheld", "locked", "tab_switched"):
+            state = wire_state(self.window)
+            tree = state["workspace_tree"]
+            ws, = tree["workspaces"]
+            strip, = ws["strips"]
+            group, = strip["window_groups"]
+            tab, = group["tabs"]
+            if change == "wrong_owner":
+                ws["id"] = OTHER_WORKSPACE
+            elif change == "closed":
+                group["tabs"] = []
+            elif change == "stale":
+                tab["tile"] = {"LocalApp": {"app_id": self.app, "label": "Files", "note": ""}}
+            elif change == "foreign":
+                tab["tile"]["Foreign"]["app_id"] = "so.tilo.store"
+            elif change == "other_group":
+                group["id"] += 1
+            elif change == "replaced":
+                tab["tile"]["Foreign"]["surface_id"] += 1
+            elif change == "duplicate":
+                tree["workspaces"].append(dict(ws, id=OTHER_WORKSPACE))
+            elif change == "hidden_tree":
+                # A scoped state dump can retain the held ID but omit the layout.
+                tree["workspaces"] = []
+            elif change == "wrong_id_field":
+                ws["workspace"] = ws.pop("id")
+            elif change == "unheld":
+                state["held_workspaces"] = []
+            elif change == "locked":
+                state["chrome"]["session_locked"] = True
+            elif change == "tab_switched":
+                group["tabs"].append(dict(tab, id=99))
+                group["active_tab"] = 99
+            with self.subTest(change=change), patch.object(self.session, "state_dump", return_value=state):
+                with self.assertRaises(walk.Failed):
+                    self.driver.op_files_here(self.folder)
+        self.assertEqual(self.calls, [])
+
+    def test_filtered_and_unfiltered_windows_bind_the_same_foreign_tab(self):
+        # Exercise the real session adapters, including their different response envelopes.
+        from unittest.mock import Mock
+        handler = wire_window("so.tilo.pdf-viewer", window=12, tab=14, group=18, title="PDF")
+        dormant = wire_window("so.tilo.video", window=15, tab=16, active=False)
+        held = [self.window, dormant]
+        state = wire_state(*held)
+        session = walk.Session(Path("/nonexistent"))
+        self.driver.session = session
+
+        def control(req):
+            if req.get("op") == "state_dump":
+                return {"state": state}
+            if req.get("op") == "windows":
+                listed = [w for w in held if "app_id" not in req or req["app_id"] == w["app_id"]]
+                return {"answer": {"windows": listed, "frames": 15}}
+            return self.control(req)
+
+        session.control = Mock(side_effect=control)
+        self.driver.op_files_here(self.folder)
+        self.driver.opening_file = handler["app_id"]
+        held[:] = [dict(self.window, active=False), handler]
+        state = wire_state(*held)
+        self.assertEqual(self.driver.op_wait_window(handler["app_id"])["tab"], 14)
+        session.control.assert_any_call({"op": "windows", "app_id": self.app})
+        session.control.assert_any_call({"op": "windows"})
+        # The same display name, different workspace. Both IDs are held.
+        target = state["workspace_tree"]["workspaces"][0]
+        moved = target["strips"][0]["window_groups"].pop()
+        state["workspace_tree"]["workspaces"].append({
+            "id": OTHER_WORKSPACE, "strips": [{"id": 8, "name": "", "window_groups": [moved]}]})
+        state["held_workspaces"].append({"workspace": OTHER_WORKSPACE})
+        with self.assertRaises(walk.Failed):
+            self.driver.op_wait_window(handler["app_id"])
+
+    def handler_read(self, step, root_id, answer):
+        """A file opened in another tab, with both addresses for its root action."""
+        read, = [op["read"] for op in self.ops[step] if "read" in op]
+        app = self.ops[step][0]["files_row"]["opens"]
+        root = f"tl:{app}:root-{root_id}"
+        marker = read["record"]["with_action"] if "record" in read else read["operation"]
+        handler = wire_window(app, window=11, tab=15, title="walk")
+        self.held = [dict(self.window, active=False), handler]
+        self.offered = [live_action(app, "tl:" + app, marker), live_action(app, root, marker),
+                        live_action(app, root, "read")]
+        self.result = {"item": root, "fields": answer} if "record" in read else answer
+        self.calls.clear()
+        self.driver.session = walk.Session(Path("/nonexistent"))
+        self.driver.session.control = self.handler_control
+        self.driver.opening_file = app
+        self.driver.files_instance = (1, 5, WORKSPACE, "7")
+        self.driver.op_wait_window(app)
+        return dict(read, within=0), root
+
+    def handler_control(self, req):
+        if req.get("op") == "state_dump":
+            return {"state": wire_state(*self.held)}
+        if req.get("op") == "windows":
+            return {"answer": {"windows": [w for w in self.held
+                                           if "app_id" not in req or w["app_id"] == req["app_id"]]}}
+        if "CatalogueRequest" in req["message"]:
+            return live_page(self.offered, self.driver.opening_file, peer=self.peer)
+        call = req["message"]["Invoke"]
+        self.calls.append(call)
+        output = {"value": self.result}
+        return walk.real_apps.frame({"Receipt": {"invocation": call["invocation"],
+                                                  "status": {"Completed": {"output": output}}}})
+
+    def test_file_handlers_read_the_live_document_in_either_catalogue_order(self):
+        for step, root_id, answer, action in [
+                ("music", "aymfw7yu", {"tracks": {"count": 1}, "history": {
+                    "count": 1, "items": [{"fields": {"title": "walk"}}]}}, "read"),
+                ("photo", "j45kskqf", {"photos": {"count": 1, "items": [
+                    {"fields": {"name": "walk.png", "picture_state": "here"}}]}}, "read"),
+                ("code", "a34gxw47", {"files": {"count": 1, "items": [
+                    {"fields": {"name": "walk.rs", "text": "fn walked_by_files() {}\n"}}]}}, "read"),
+                ("writer", "swntfsuf", "Writer walked this file", "read_content"),
+                ("sheets", "lpy3iqko", ["Fruit", "Qty", "Apricots", "7"], "read_cells")]:
+            for reverse in [False, True]:
+                with self.subTest(step=step, reverse=reverse):
+                    read, root = self.handler_read(step, root_id, answer)
+                    if reverse:
+                        self.offered.reverse()
+                        self.held[-1]["resource"] = root + "/entry"
+                        self.held[-1]["item"] = root + "/entry"
+                    self.driver.op_read(read)
+                    call, = self.calls
+                    self.assertEqual(call["target"], {"provider": self.peer,
+                        "address": {"resource": root, "action": action}})
+                    self.assertEqual(call["argument"], {"Json": {"sheet": "walk", "range": "A1:B2"}}
+                                     if step == "sheets" else "None")
+
+    def test_unbound_file_handler_reads_never_dispatch(self):
+        for change in ("alias_only", "missing_read", "wrong_marker_peer", "wrong_read_peer",
+                       "duplicate", "other_document", "wrong_resource", "replaced", "wrong_owner",
+                       "missing_root", "other_root", "missing_window_resource", "missing_item",
+                       "malformed_item", "ambiguous_provider"):
+            with self.subTest(change=change):
+                read, root = self.handler_read("photo", "j45kskqf", {})
+                alias, marker, reader = self.offered
+                if change == "alias_only":
+                    self.offered = [alias, reader]
+                elif change == "missing_read":
+                    self.offered.pop()
+                elif change == "wrong_marker_peer":
+                    marker["provider"] = "9"
+                elif change == "wrong_read_peer":
+                    reader["provider"] = "9"
+                elif change == "duplicate":
+                    self.offered.append(reader)
+                elif change == "other_document":
+                    self.offered.append(live_action(marker["app_id"], root + "/other", "import_photo"))
+                elif change == "wrong_resource":
+                    reader["resource"]["id"] = root + "/other"
+                elif change == "replaced":
+                    self.held[-1]["tab"] += 1
+                elif change == "wrong_owner":
+                    self.held[-1]["resource"] = "tl:so.tilo.photos:root-other"
+                elif change == "missing_root":
+                    del read["handler_root"]
+                elif change == "other_root":
+                    read["handler_root"] = "tl:so.tilo.photos:root-other"
+                elif change == "missing_window_resource":
+                    del self.held[-1]["resource"]
+                elif change == "missing_item":
+                    del self.held[-1]["item"]
+                elif change == "malformed_item":
+                    self.held[-1]["item"] = [root]
+                else:
+                    app = marker["app_id"]
+                    other = {"app_id": app, "workspace": WORKSPACE, "provider": "13", "live": True}
+                    self.driver.session.control = lambda req: (
+                        live_page(self.offered, app, other=[other])
+                        if "CatalogueRequest" in req.get("message", {}) else self.handler_control(req))
+                self.offered.reverse()
+                with self.assertRaises(walk.Failed):
+                    self.driver.op_read(read)
+                self.assertEqual(self.calls, [])
+
+    def test_file_handler_rejects_stale_results_without_trying_the_alias(self):
+        for change in ("peer", "window", "resource", "opened_item", "item", "receipt", "failed"):
+            with self.subTest(change=change):
+                self.peer = "12"
+                read, root = self.handler_read("photo", "j45kskqf", {"photos": {"count": 1,
+                    "items": [{"fields": {"name": "walk.png", "picture_state": "here"}}]}})
+                self.offered.reverse()
+
+                def control(request):
+                    reply = self.handler_control(request)
+                    if "Invoke" in request.get("message", {}):
+                        if change == "peer":
+                            self.peer = "13"
+                            for row in self.offered:
+                                row["provider"] = self.peer
+                        elif change == "window":
+                            self.held[-1]["window"] += 1
+                        elif change == "resource":
+                            self.held[-1]["resource"] = root + "/other"
+                        elif change == "opened_item":
+                            self.held[-1]["item"] = root + "/other"
+                        elif change == "item":
+                            self.result["item"] = root + "/other"
+                        elif change == "receipt":
+                            reply["message"]["Receipt"]["invocation"] = "different"
+                        else:
+                            reply["message"]["Receipt"]["status"] = {"Failed": {}}
+                    return reply
+
+                self.driver.session.control = control
+                with self.assertRaises(walk.Failed):
+                    self.driver.op_read(read)
+                self.assertEqual(len(self.calls), 1)
+
+    def test_a_file_still_loading_cannot_switch_providers_between_reads(self):
+        read, _ = self.handler_read("writer", "swntfsuf", "")
+
+        def control(request):
+            if "CatalogueRequest" in request.get("message", {}) and self.calls:
+                if self.result:
+                    self.peer = "13"
+                    for row in self.offered:
+                        row["provider"] = self.peer
+                self.result = "Writer walked this file"
+            return self.handler_control(request)
+
+        self.driver.session.control = control
+        with self.assertRaisesRegex(walk.Failed, "provider changed between reads"):
+            self.driver.op_read(dict(read, within=2))
+        self.assertEqual(len(self.calls), 1)
+
+    def test_a_named_strip_with_two_tabs_keeps_the_live_surface(self):
+        self.window.update(group=2**63 + 13, tab=2**63 + 17, strip=2**63 + 11)
+        sibling = wire_window("so.tilo.video", window=10, tab=12, group=self.window["group"], active=False)
+        state = wire_state(sibling, self.window)
+        state["workspace_tree"]["workspaces"][0]["strips"][0]["name"] = "Desktop"
+        self.window["strip"] = "Desktop"
+        self.session.state_dump.return_value = state
+        self.assertEqual(self.driver.op_files_here(self.folder)["instance"],
+                         (1, self.window["tab"], WORKSPACE, self.peer))
+
+    def test_authoritative_reads_and_stale_shortcut_use_the_same_peer_and_root(self):
+        ops = self.ops["copy-paste"]
+        i = ops.index(self.command)
+        for op in ops[i-2:i+3]:
+            self.driver.op(op)
+        self.assertEqual([c["target"]["address"]["action"] for c in self.calls],
+                         ["selected_entries", "clipboard_status", "read", "key_on",
+                          "clipboard_status", "selected_entries"])
+        for c in self.calls:
+            self.assertEqual(c["target"]["provider"], "12")
+            self.assertEqual(c["target"]["address"]["resource"], self.root)
+        self.assertEqual(self.calls[0]["argument"], "None")
+        self.assertEqual(self.calls[1]["argument"], "None")
+        self.assertEqual(self.calls[3]["argument"], {"Json": {"focused": "walk.rtf", "key": "Ctrl+C"}})
+
+    def test_a_live_file_uses_its_row_and_one_press_without_enter_or_selection(self):
+        self.folder = ""
+        row = self.ops["pdf"][0]
+        self.assertIn("files_row", row)
+        name, app = row["files_row"]["path"], row["files_row"]["opens"]
+        self.window.update(rect=[120, 110, 640, 430], surface={
+            "mapped": True, "geometry": [120, 140, 640, 400], "covered_by": [],
+            "effect": {"offset": [0, 0], "scale": 1, "opacity": 1}, "buffer": {"size": [640, 400]}})
+        self.session.windows.side_effect = lambda ident=None: [] if ident == app else [self.window]
+        self.offered.append(live_action(self.app, self.root, "open_entry", ["path"]))
+        self.session.targets.return_value = [
+            {"identity": self.root + "\x1ftouch_entry", "shown": [200, 190, 500, 300]},
+            {"identity": self.root + "\x1fopen_entry", "name": name, "pressable": True,
+             "rect": [200, 210, 490, 38], "shown": [200, 210, 490, 38]}]
+        self.session.click_at.return_value = {"ok": {}}
+        result = self.driver.op(row)
+        self.assertEqual(result["path"], name)
+        self.session.click_at.assert_called_once_with(445, 229)
+        self.session.key.assert_not_called()
+        self.assertEqual([c["target"]["address"]["action"] for c in self.calls], ["read", "read"])
+        self.session.windows.side_effect = None
+        self.session.windows.return_value = [
+            dict(self.window, active=False), wire_window(app, window=7, tab=22, group=11, title="PDF")]
+        self.session.state_dump.return_value = wire_state(*self.session.windows.return_value)
+        self.assertEqual(self.driver.op(self.ops["pdf"][1])["tab"], 22)
+
+    def test_an_unbound_or_ambiguous_live_provider_is_not_the_active_document(self):
+        for page in [live_page(self.offered, self.app, workspace="other"),
+                     live_page(self.offered, self.app, other=[{"workspace": WORKSPACE, "provider": "7",
+                                                              "app_id": self.app, "live": True}])]:
+            self.session.control.side_effect = lambda req: page
+            with self.assertRaises(walk.Failed):
+                self.driver.op(self.command)
+        self.assertEqual(self.calls, [])
+
+    def test_unrelated_record_or_untyped_clipboard_does_not_count(self):
+        def wrong_record(request):
+            reply = self.control(request)
+            if "Receipt" in reply["message"]:
+                self.responses["read"]["item"] = "another"
+            return reply
+        self.session.control.side_effect = wrong_record
+        with self.assertRaises(walk.Failed):
+            self.driver.op(self.command)
+        self.assertEqual(len(self.calls), 1)
+        self.session.control.side_effect = self.control
+        self.responses["clipboard_status"] = '{"paths":["walk.png"],"cut":0}'
+        ops = self.ops["copy-paste"]
+        with self.assertRaises(walk.Failed):
+            self.driver.op(ops[ops.index(self.command)-1])
+
+    def test_exact_address_and_matching_id_are_required_on_every_catalogue_page(self):
+        from unittest.mock import patch
+        for change in ("wrong_peer", "wrong_request", "unknown_version", "other_revision", "no_provider"):
+            def control(req):
+                if "CatalogueRequest" not in req.get("message", {}):
+                    return self.control(req)
+                page = live_page(self.offered, self.app)
+                response = page["message"]["CatalogueResponse"]
+                listing = response["result"]["Ok"]
+                if "cursor" not in req["message"]["CatalogueRequest"]["query"]:
+                    listing.update(rows=[], exhausted=False, next_cursor=[1])
+                elif change == "wrong_peer":
+                    listing["providers"][0]["provider"] = "23"
+                elif change == "wrong_request":
+                    response["correlation"] += 1
+                elif change == "unknown_version":
+                    page["version"] += 1
+                elif change == "other_revision":
+                    listing["revision"] = "unrelated"
+                else:
+                    del listing["providers"]
+                return page
+            with self.subTest(change=change), patch.object(self.session, "control", side_effect=control):
+                with self.assertRaises(walk.Failed):
+                    self.driver.op(self.command)
+        self.assertEqual(self.calls, [])
+
+    def test_a_replacement_provider_with_a_consistent_new_catalogue_is_still_foreign(self):
+        self.driver.op_files_here(self.folder)
+        self.peer = "21"
+        for row in self.offered:
+            row["provider"] = self.peer
+        with self.assertRaises(walk.Failed):
+            self.driver.op(self.command)
+        self.assertEqual(len(self.calls), 1)
+
+    def test_workspace_switch_between_catalogue_and_call_dispatches_nothing(self):
+        def switch(request):
+            result = self.control(request)
+            self.session.state_dump.return_value = wire_state(self.window, workspace=OTHER_WORKSPACE)
+            return result
+        self.session.control.side_effect = switch
+        with self.assertRaises(walk.Failed):
+            self.driver.op(self.command)
+        self.assertEqual(self.calls, [])
+
+    def test_folder_menu_hits_one_clipped_row_among_repeated_actions(self):
+        spec, = [op for op in self.ops["rename"] if "files_row" in op]
+        self.folder = ""
+        go = self.root + "\x1fgo"
+        action = live_action(self.app, self.root, "go", ["place"])
+        action["action"]["params"].append({"name": "carrying", "ty": "boolean"})
+        self.offered.append(action)
+        self.session.targets.return_value = [
+            {"name": name, "identity": identity, "rect": bounds, "shown": bounds, "pressable": True,
+             "level": None, "selected": False}
+            for name, identity, bounds in [
+                ("Files", self.root + "\x1ftouch_entry", [280, 108, 700, 606]),
+                ("Other", go, [280, 108, 684, 36]),
+                ("Projects", go, [280, 144, 684, 36])]]
+        presses = []
+        def control(req):
+            if "op" not in req:
+                return self.control(req)
+            presses.append(req)
+            return {"ok": {}}
+        self.session.control.side_effect = control
+        self.driver.op(spec)
+        self.assertEqual(presses, [{"op": "click_at", "button": "right", "x": 622, "y": 162}])
+        self.session.click_named.assert_not_called()
+        self.session.click_doing.assert_not_called()
+
+    def test_clipboard_and_selection_formats_cannot_be_interchanged(self):
+        ops = self.ops["copy-paste"]
+        idx = ops.index(self.command)
+        for action, reply, offset in [("selected_entries", "[]", -2),
+                                      ("clipboard_status", {"paths": ["walk.png"], "cut": False}, -1),
+                                      ("clipboard_status", '{"paths":["other"],"cut":false}', -1)]:
+            self.responses[action] = reply
+            with self.subTest(action=action), self.assertRaises(walk.Failed):
+                self.driver.op(ops[idx+offset])
+
+    def test_duplicated_root_foreign_peer_and_wrong_parameters_never_dispatch(self):
+        row = self.offered[-1]
+        other = self.offered[:-1]
+        for rows in [other, self.offered + [row], other + [dict(row, provider="8")],
+                     self.offered + [live_action(self.app, "tl:" + self.app + ":root-other",
+                                                 "key_on", ["focused", "key"])],
+                     other + [dict(row, resource={"id": "other"})],
+                     other + [live_action(self.app, self.root, "key_on", ["key", "else"])]]:
+            self.offered = rows
+            with self.assertRaises(walk.Failed):
+                self.driver.op(self.command)
+        self.assertTrue(all(c["target"]["address"]["action"] == "read" for c in self.calls))
+
+    def test_no_command_after_window_provider_workspace_or_folder_changes(self):
+        from unittest.mock import patch
+        self.driver.op_files_here(self.folder)
+        for change in ({"active": False}, {"tab": 9}, {"window": 19}, {"resource": "other"}):
+            with patch.dict(self.window, change), self.assertRaises(walk.Failed):
+                self.driver.op(self.command)
+        with patch.object(self.session.windows, "return_value", [self.window, dict(self.window, tab=6)]):
+            with self.assertRaises(walk.Failed):
+                self.driver.op(self.command)
+        for field, value in (("peer", "99"), ("folder", "Other")):
+            with patch.object(self, field, value), self.assertRaises(walk.Failed):
+                self.driver.op(self.command)
+        with patch.object(walk, "held_workspace", return_value="away"), self.assertRaises(walk.Failed):
+            self.driver.op(self.command)
+        self.assertTrue(all(c["target"]["address"]["action"] == "read" for c in self.calls))
+
+    def test_wrong_receipt_or_unconfirmed_update_fails_without_retry(self):
+        for changed in ({"invocation": "another"}, {"status": {"Cancelled": {}}},
+                        {"status": {"Failed": {}}}, {"status": "Accepted"}):
+            self.calls.clear()
+            def reply(req):
+                response = self.control(req)
+                if self.calls and self.calls[-1]["target"]["address"]["action"] == "key_on":
+                    response["message"]["Receipt"].update(changed)
+                return response
+            self.session.control.side_effect = reply
+            with self.assertRaises(walk.Failed):
+                self.driver.op(self.command)
+            self.assertEqual(len(self.calls), 2)
+
+    def test_each_fixture_opens_once_and_still_checks_the_destination(self):
+        opened = []
+        for ops in self.ops.values():
+            for i, op in enumerate(ops):
+                row = op.get("files_row", {})
+                if "opens" in row:
+                    opened.append(row["path"])
+                    self.assertIn({"wait_window": row["opens"]}, ops[i+1:])
+                    self.assertNotEqual(ops[i+1], {"key": "Enter"})
+        self.assertEqual(len(set(opened)), 10)
+        self.driver.files_instance = (1, 5, WORKSPACE, self.peer)
+        self.driver.opening_file = "so.tilo.sheets"
+        self.session.windows.return_value = [self.window, {"app_id": "so.tilo.pdf-viewer",
+                                                           "window": 9, "tab": 19, "active": True}]
+        with self.assertRaises(walk.Failed):
+            self.driver.op_wait_window(self.driver.opening_file)
+        self.session.click_at.assert_not_called()
+
+
+class FilesControls(unittest.TestCase):
+    def test_view_options_and_both_layouts_use_only_drawn_files_controls(self):
+        from unittest.mock import Mock
+        spec = walk.load_walk("files")[1]
+        app = spec["tl"]["id"]
+        actions = [op for step in spec["steps"] for op in step["ops"] if "files_view" in op]
+        self.assertEqual([op["files_view"] for op in actions], ["Paste", "Grid", "List"])
+        session = Mock()
+        window = wire_window(app, tab=8)
+        window["rect"] = [100, 0, 800, 600]
+        window["surface"]["geometry"] = [100, 0, 800, 600]
+        window["surface"]["buffer"]["size"] = [800, 600]
+        session.state_dump.return_value = wire_state(window)
+        session.windows.return_value = [window]
+        driver = walk.Walk(spec, "tl", Path("/nonexistent"), Path("/nonexistent"), session=session)
+
+        def target(name, x, **extra):
+            return {"name": name, "shown": [x, 20, 20, 20], "pressable": True, **extra}
+
+        more = target("More actions", 110, identity="nav-more-open:content")
+        view = target("View options", 150)
+        grid, rows = target("Grid", 200), target("List", 230)
+        menu = [target("Sort by name", 300), target("Paste", 350), grid, rows]
+
+        def exercise(frames, clicks):
+            session.reset_mock()
+            # A different window's button, the sidebar's overflow and a
+            # closed menu all advertise names the walk must not press.
+            other = [target("View options", 0), dict(more, identity="nav-more-open:sidebar"),
+                     dict(view, shown=None), dict(menu[1], shown=None)]
+            session.targets.side_effect = lambda **kw: other + frames[0]
+            session.click_at.side_effect = lambda x, y: (frames.pop(0), {"ok": {}})[1]
+            for op in actions:
+                driver.op(op)
+            self.assertEqual([c.args[0] for c in session.click_at.call_args_list], clicks)
+
+        exercise([[view, grid, rows], menu, [grid, rows], [dict(grid, selected=True), rows],
+                  [grid, dict(rows, selected=True)]], [160, 360, 210, 240])
+        exercise([[more], [view], menu] * 3 + [[more]],
+                 [120, 160, 360, 120, 160, 210, 120, 160, 240])
+        session.reset_mock()
+        frames = [[view], [*menu, target("Paste", 400)]]
+        session.targets.side_effect = lambda **kw: frames[0]
+        session.click_at.side_effect = lambda x, y: (frames.pop(0), {"ok": {}})[1]
+        with self.assertRaisesRegex(walk.Failed, "ambiguous Files control"):
+            driver.op(actions[0])
+        session.click_at.assert_called_once_with(160, 30)
+        window["active"] = False
+        session.reset_mock()
+        with self.assertRaises(walk.Failed):
+            driver.op(actions[0])
+        session.click_at.assert_not_called()
+
+    def test_copy_cannot_be_a_move_a_stale_file_or_a_different_picture(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as folder:
+            state = Path(folder)
+            driver = walk.Walk(walk.load_walk("files")[1], "tl", state, state)
+            dest = state / "home/Archive"
+            dest.mkdir(parents=True)
+            original = dest.parent / "walk.png"
+            original.write_bytes(walk.picture_named(original.name))
+            copy = dest / original.name
+            check = {"name": original.name, "folder": "Archive"}
+            driver.op_image_copy(dict(check, before=True))
+            copy.write_bytes(original.read_bytes())
+            driver.op_image_copy(check)
+            with self.assertRaises(walk.Failed):
+                driver.op_image_copy(dict(check, before=True))
+            copy.write_bytes(walk.picture_named("other.png"))
+            with self.assertRaises(walk.Failed):
+                driver.op_image_copy(check)
+            original.replace(copy)
+            with self.assertRaises(walk.Failed):
+                driver.op_image_copy(check)
+
+
+class FilesPackage(unittest.TestCase):
+    """A synthetic inspector and a separate Store read. No signer or install here."""
+
+    def setUp(self):
+        from unittest.mock import Mock, patch
+        spec = walk.load_walk("files")[1]
+        self.ops = {step["id"]: step["ops"] for step in spec["steps"]}
+        self.review = self.ops["package"][-1]
+        self.press, = [op for op in self.ops["package-install"] if "press_reviewed" in op]
+        session = self.session = Mock(account=None, state=Path("/nonexistent"))
+        store = "so.tilo.store"
+        window = wire_window(store, tab=2, title="App Store")
+        window["rect"] = [0, 0, 800, 600]
+        window["surface"]["geometry"] = [0, 0, 800, 600]
+        window["surface"]["buffer"]["size"] = [800, 600]
+        session.windows.return_value = [window]
+        session.state_dump.return_value = wire_state(window)
+        resource = "tl:so.tilo.store:root-r4polcvt"
+        session.actions.return_value = [
+            live_action(store, resource, verb) for verb in ("read", "import_package", "install_reviewed")]
+        self.reads = Mock()
+        def control(req):
+            if "CatalogueRequest" in req["message"]:
+                return live_page(session.actions.return_value, store)
+            call = req["message"]["Invoke"]
+            return walk.real_apps.frame({"Receipt": {"invocation": call["invocation"],
+                                                      "status": self.reads(call)}})
+        session.control.side_effect = control
+        session.click_at.return_value = {"ok": {}}
+        self.driver = walk.Walk(spec, "tl", session.state, session.state, session=session)
+        self.driver.step_on = None
+        signer = "1234567890abcdef" * 4
+        root = "ab" * 32
+        self.driver.packages["walk.tapp"] = (WORKSPACE, root, signer, 512)
+        self.driver.files_instance = (3, 5, WORKSPACE, "8")
+        self.driver.file_handler = (store, 1, 2, WORKSPACE)
+        self.inspect = self.enterContext(patch.object(walk, "run"))
+        self.inspect.return_value = (f"package-id: tapp:{root}\narchive-size: 512 bytes\nform: full\n"
+                                     f"publisher-identity: ed25519:{signer}\nsignature: valid\n"
+                                     "--- manifest.toml ---\n")
+        self.app = {"identity": "so.tilo.lang.counter", "publisher": signer,
+                    "key": "1234 5678 90ab cdef", "trust": "unverified", "installed": ""}
+        self.fields = {"reviewed_app": self.app["identity"], "reviewed_root": root,
+                       "reviewed_file": {"file": {"name": "walk.tapp", "size": 512}},
+                       "apps": {"count": 1, "items": [{"fields": self.app}]}}
+        value = {"item": resource, "fields": self.fields}
+        self.reads.return_value = {"Completed": {"output": {"value": value}}}
+        self.targets = session.targets.return_value = [
+            {"name": name, "shown": [10, 10, 50, 20], "pressable": False}
+            for name in ["Counter", "Unverified publisher",
+                         "Signed with key 1234 5678 90ab cdef. Install it only if you know who made it.",
+                         "Install reviewed package"]]
+        self.targets[-1].update(identity=resource + "\x1finstall_reviewed", pressable=True)
+
+    def reviewed(self):
+        found = self.driver.op(self.review)
+        self.driver.steps.append({"id": "package", "ops": [{**self.review, "found": found}]})
+        self.session.click_at.assert_not_called()
+
+    def test_only_the_reviewed_file_is_pressed_once_after_two_reads(self):
+        self.reviewed()
+        result = self.driver.op(self.press)
+        self.session.click_at.assert_called_once_with(35, 20)
+        self.assertEqual(self.reads.call_count, 2)
+        for call in self.reads.call_args_list:
+            self.assertEqual(call.args[0]["target"], {"provider": "12", "address": {
+                "resource": "tl:so.tilo.store:root-r4polcvt", "action": "read"}})
+        self.assertEqual(self.reads.call_args.args[0]["argument"]["Json"],
+                         {"field": "apps", "where": {"identity": "so.tilo.lang.counter"}})
+        self.driver.steps.append({"id": "package-install", "ops": [{**self.press, "found": result}]})
+        self.session.click_doing.assert_not_called()
+        self.session.click_named.assert_not_called()
+        for name in ("package-records", "package-settings"):
+            self.driver.op(self.ops[name][0])
+        self.session.state_dump.return_value = {"workspace_tree": {"active": "away"},
+                                                "held_workspaces": [{"workspace": "away"}]}
+        for name in ("package-records", "package-settings"):
+            with self.assertRaisesRegex(walk.Failed, "workspace"):
+                self.driver.op(self.ops[name][0])
+
+    def test_post_install_read_stays_with_the_reviewed_window_and_peer(self):
+        from unittest.mock import patch
+        self.reviewed()
+        self.driver.op(self.press)
+        read, = [op for op in self.ops["package-install"] if "read" in op]
+        self.fields.update(reviewed_app="", reviewed_root="")
+        self.driver.op(read)
+        self.assertEqual(self.reads.call_count, 3)
+        with patch.object(self.driver, "file_handler", None), self.assertRaises(walk.Failed):
+            self.driver.op(read)
+        store = "so.tilo.store"
+        rows = [dict(row, provider="30") for row in self.session.actions.return_value]
+        self.session.control.side_effect = lambda req: live_page(rows, store, peer="30")
+        with self.assertRaisesRegex(walk.Failed, "provider changed"):
+            self.driver.op(read)
+        self.assertEqual(self.reads.call_count, 3)
+        self.session.click_at.assert_called_once()
+
+    def test_store_aliases_are_never_the_document_that_authorizes_install(self):
+        store = "so.tilo.store"
+        rows = self.session.actions.return_value
+        rows[:0] = [live_action(store, "tl:" + store, op)
+                    for op in ("read", "import_package", "install_reviewed")]
+        self.reviewed()
+        self.assertEqual(self.reads.call_args.args[0]["target"]["address"],
+                         {"resource": "tl:so.tilo.store:root-r4polcvt", "action": "read"})
+        rows[-1]["provider"] = "23"
+        with self.assertRaises(walk.Failed):
+            self.driver.op(self.press)
+        self.session.click_at.assert_not_called()
+
+    def test_only_one_store_root_with_its_own_read_and_install_can_be_reviewed(self):
+        rows = self.session.actions.return_value
+        for row in rows:
+            for changed in [rows + [row], [r for r in rows if r is not row],
+                            [dict(r, app_id="other") if r is row else r for r in rows]]:
+                self.session.actions.return_value = changed
+                with self.assertRaises(walk.Failed):
+                    self.driver.op(self.review)
+        self.reads.assert_not_called()
+        self.session.click_at.assert_not_called()
+
+    def test_install_rechecks_the_actual_control_and_window_after_the_workspace(self):
+        from unittest.mock import patch
+        self.reviewed()
+        button = self.targets[-1]
+        other = "tl:other:root-r4polcvt\x1finstall_reviewed"
+        for change in [dict(identity=other), dict(identity=None),
+                       dict(identity="tl:so.tilo.store:root-r4polcvt\x1f7cabzl2m"),
+                       dict(identity="tl:so.tilo.store:root-other\x1finstall_reviewed"),
+                       dict(pressable=False), dict(shown=None), dict(shown=[50, 10, 50, 20])]:
+            changed = [*self.targets[:-1], dict(button, **change)]
+            with self.subTest(change=change), patch.object(
+                    self.session, "targets", side_effect=[self.targets, changed]):
+                with self.assertRaises(walk.Failed):
+                    self.driver.op(self.press)
+        for overlay in [dict(button, identity=other), dict(button, name="Other", identity=other)]:
+            with patch.object(self.session, "targets", return_value=[overlay, *self.targets]):
+                with self.assertRaises(walk.Failed):
+                    self.driver.op(self.press)
+        window, = self.session.windows.return_value
+        for change in [dict(active=False), dict(window=2), dict(tab=3), dict(rect=[0, 0, 700, 600])]:
+            with patch.object(self.session, "windows",
+                              side_effect=[[window], [window], [dict(window, **change)]]):
+                with self.assertRaises(walk.Failed):
+                    self.driver.op(self.press)
+        here = self.session.state_dump.return_value
+        self.session.state_dump.side_effect = [here, here, {}]
+        with self.assertRaisesRegex(walk.Failed, "workspace"):
+            self.driver.op(self.press)
+        self.session.click_at.assert_not_called()
+
+    def test_only_the_owning_shell_frame_can_surround_the_install_control(self):
+        window, = self.session.windows.return_value
+        area = window["rect"]
+        self.assertEqual(window["surface"]["geometry"], area)
+        frame = {"name": "App Store", "rect": area, "shown": area, "pressable": True,
+                 "identity": "tl:so.tilo.shell:root-oomdh5mi\x1fstrip\x1fbring_forward"}
+        self.targets.append(frame)
+        self.reviewed()
+        for other in (frame, dict(frame, name="Other"), dict(frame, shown=[0, 0, 400, 200]),
+                      dict(frame, identity="tl:other:root-a\x1fstrip\x1fbring_forward")):
+            self.targets.append(other)
+            with self.assertRaises(walk.Failed):
+                self.driver.op(self.press)
+            self.targets.pop()
+        self.session.click_at.assert_not_called()
+
+    def test_review_rejects_a_foreign_receipt_even_if_the_payload_matches(self):
+        control = self.session.control.side_effect
+        def wrong(request):
+            reply = control(request)
+            if "Receipt" in reply["message"]:
+                reply["message"]["Receipt"]["invocation"] = "elsewhere"
+            return reply
+        self.session.control.side_effect = wrong
+        with self.assertRaisesRegex(walk.Failed, "no unambiguous result"):
+            self.driver.op(self.review)
+        self.session.click_at.assert_not_called()
+
+    def test_a_store_title_does_not_establish_workspace_ownership(self):
+        self.reviewed()
+        state = self.session.state_dump.return_value
+        ws, = state["workspace_tree"]["workspaces"]
+        other = dict(ws, id=OTHER_WORKSPACE)
+        ws["strips"] = []
+        state["workspace_tree"]["workspaces"].append(other)
+        state["held_workspaces"].append({"workspace": OTHER_WORKSPACE})
+        with self.assertRaises(walk.Failed):
+            self.driver.op(self.press)
+        self.session.click_at.assert_not_called()
+
+    def test_store_review_must_be_the_handler_that_opened_the_file(self):
+        self.reviewed()
+        self.driver.file_handler = ("so.tilo.store", 1, 4, WORKSPACE)
+        with self.assertRaises(walk.Failed):
+            self.driver.op(self.press)
+        self.session.click_at.assert_not_called()
+
+    def test_install_never_retries_an_uncertain_press(self):
+        self.reviewed()
+        self.session.click_at.return_value = {"ok": {}, "error": "lost"}
+        with self.assertRaisesRegex(walk.Failed, "acknowledged"):
+            self.driver.op(self.press)
+        with self.assertRaisesRegex(walk.Failed, "already pressed"):
+            self.driver.op(self.press)
+        self.session.click_at.assert_called_once_with(35, 20)
+
+    def test_a_ready_store_does_not_replace_a_successful_step(self):
+        self.reviewed()
+        prior, = self.driver.steps
+        for records in [[], [dict(prior, failed="late failure")], [prior, prior],
+                        [dict(prior, ops=[])], [dict(prior, ops=prior["ops"] * 2)]]:
+            self.driver.steps = records
+            with self.assertRaises(walk.Failed):
+                self.driver.op(self.press)
+        self.session.click_at.assert_not_called()
+        for records in [[], [{"id": "package-install", "ops": []}],
+                        [{"id": "package-install", "failed": "no receipt"}]]:
+            self.driver.steps = records
+            for name in ["package-records", "package-settings"]:
+                with self.assertRaises(walk.Failed):
+                    self.driver.op(self.ops[name][0])
+
+    def test_a_substitution_even_with_the_same_short_key_stops_the_press(self):
+        from unittest.mock import patch
+        self.reviewed()
+        for record, field, wrong in [
+                (self.fields, "reviewed_root", "cd" * 32),
+                (self.fields, "reviewed_app", "another"),
+                (self.fields["reviewed_file"]["file"], "name", "other.tapp"),
+                (self.fields["apps"], "count", 2),
+                (self.app, "identity", "other"), (self.app, "trust", "attestor"),
+                (self.app, "publisher", self.app["publisher"][:-1] + "0"),
+                (self.targets[2], "name", "Signed with key another"),
+                (self.targets[3], "pressable", False)]:
+            with self.subTest(field=field), patch.dict(record, {field: wrong}):
+                with self.assertRaises(walk.Failed):
+                    self.driver.op(self.press)
+        reading = self.reads.return_value
+        for reply in [{"Failed": "private file reference"}, dict(reading, Failed={})]:
+            with patch.object(self, "reads", return_value=reply):
+                with self.assertRaisesRegex(walk.Failed, "no unambiguous result") as failure:
+                    self.driver.op(self.press)
+                self.assertNotIn("private file reference", str(failure.exception))
+        header = self.inspect.return_value
+        for field in ["signature: valid", "form: full", "ab" * 32, self.app["publisher"]]:
+            self.inspect.return_value = header.replace(field, "cd" * 32) + field + "\n"
+            with self.assertRaises(walk.Failed):
+                self.driver.op(self.press)
+        self.session.click_at.assert_not_called()
+
+
 class TheAskAStepAnswers(unittest.TestCase):
     """An `answer` takes the call this step's press raised — the one that started after the step
     began — never one a step before it left waiting, which is what answered the internet ask
@@ -626,6 +1623,369 @@ class TheAskAStepAnswers(unittest.TestCase):
         twin = dict(self.OWN, id="twin", started_ms=5_001)
         self.assertEqual([q["id"] for q in walk.asks_since_start([self.OWN, twin], 4_000)],
                          ["own", "twin"])
+
+
+class AnsweringCalls(unittest.TestCase):
+    """Drive the walk through the session's normal read and resolve frames."""
+
+    NETWORK = {"app": "so.tilo.music", "action": "session.asks#answer",
+               "words": "Music wants to use the internet", "resolution": "approve"}
+    PLAY = {"app": "so.tilo.music", "action": "so.tilo.music#play_song", "resolution": "approve"}
+
+    def setUp(self):
+        from unittest.mock import patch
+        self.enterContext(patch.object(walk, "session_person", return_value="local"))
+        self.network = self.call("network", "session.asks#answer",
+                                 {"program": {"app_id": "so.tilo.music"}},
+                                 words="Music wants to use the internet")
+        self.play = self.call("play", "so.tilo.music#play_song",
+                              {"app": {"app": "so.tilo.music"}}, verb="Play song")
+        self.session = self.Session()
+        self.driver = walk.Walk({"tl": {"id": "so.tilo.file-explorer"}}, "tl",
+                                Path("/nonexistent"), Path("/nonexistent"), session=self.session)
+        self.driver.step_epoch = 4
+        self.driver.unmade = {}
+
+    @staticmethod
+    def call(ident, action, by, **facts):
+        return {"id": ident, "status": "waiting", "started_ms": 5000, "person": "local",
+                "by": {"kind": "person", "id": "local"}, "action": action, "asked": {
+            "askedAtMs": 5000, "takes": [], "choices": [], "app": action.split("#")[0], "action": action, "by": by, "workspace": "here",
+            "record": {"record": ident, "workspace": "here"}, "words": "", "verb": "", "files": None,
+            "offers": ["approve", "decline"], "answeredBy": None, **facts}}
+
+    class Session(walk.Session):
+        def __init__(self):
+            super().__init__(Path("/nonexistent"))
+            self.rows = []
+            self.after = []
+            self.calls = []
+            self.shots = []
+            self.status = {"Completed": {"output": {}}}
+            self.pages = 0
+
+        def snapshot(self, path):
+            self.shots.append(path.name)
+
+        def control(self, request, timeout=30):
+            if request.get("op") == "state_dump":
+                return {"state": {"workspace_tree": {"active": "here"},
+                                  "held_workspaces": [{"workspace": "here"}]}}
+            if request.get("op") in ("windows", "settings"):
+                return {"answer": {"windows": []}}
+            if request.get("op") == "list_targets":
+                return {"targets": [{"name": "walk", "rect": [0, 0, 10, 10]}]}
+            message = request["message"]
+            if "ResourceRead" in message:
+                assert message["ResourceRead"]["read"] == {
+                    "workspace": "here", "app": "tilo.invocations", "record": ""}
+                result = {"Ok": json.dumps({"records": [{"value": {"items": self.rows}}]})}
+                if self.rows == "denied":
+                    result = {"Err": "NotPermitted"}
+                return walk.real_apps.frame({"ResourceReading": {"result": result}})
+            if "CatalogueRequest" in message:
+                self.pages += 1
+                page = {"revision": str(self.pages // 22), "next_cursor": [self.pages % 22],
+                        "stale_cursor": self.pages % 22 == 0}
+                return walk.real_apps.frame({"CatalogueResponse": {"result": {"Ok": page}}})
+            call = message["Invoke"]
+            assert call["target"]["provider"] == "tilo.invocations"
+            self.calls.append((call["target"]["address"], call["argument"]["Json"]))
+            self.rows = self.after.pop(0)
+            return walk.real_apps.frame({"Receipt": {"invocation": call["invocation"],
+                                                     "status": self.status}})
+
+    def music_step(self, any_order=False):
+        from unittest.mock import patch
+        clock = iter([4])
+        with patch.object(walk.time, "time", side_effect=lambda: next(clock, 6)), patch.object(
+                walk, "patience_cut_by", None), patch.dict(walk.never_came), patch.dict(
+                walk.real_apps.LISTED):
+            return self.driver.step(7, {
+                "id": "music", "said": "Play a song", "answers_in_any_order": any_order,
+                "ops": [{"answer": self.NETWORK}, {"answer": self.PLAY}, {"must": ["walk"]}]})
+
+    def test_only_the_two_explicit_music_questions_can_be_taken_together(self):
+        spec = walk.load_walk("files")[1]
+        step, = [s for s in spec["steps"] if s.get("answers_in_any_order")]
+        self.assertEqual(step["id"], "music")
+        self.assertEqual([op["answer"] for op in step["ops"] if "answer" in op],
+                         [self.NETWORK, self.PLAY])
+        self.session.rows = [self.play, self.network]
+        self.session.after = [[self.play], []]
+        result = self.music_step(any_order=True)
+        self.assertNotIn("failed", result)
+        self.assertEqual([a["resource"] for a, _ in self.session.calls], ["here/network", "here/play"])
+
+    def test_network_arriving_during_the_play_shot_preserves_the_pinned_id(self):
+        snapshot = self.session.snapshot
+        def during(path):
+            snapshot(path)
+            if len(self.session.shots) == 1:
+                self.session.rows.append(self.network)
+        self.session.snapshot = during
+        self.session.rows = [self.play]
+        self.session.after = [[self.network], []]
+        result = self.music_step(any_order=True)
+        self.assertNotIn("failed", result)
+        self.assertEqual([op["answer"] for op in result["ops"][:2]], [self.PLAY, self.NETWORK])
+        self.assertEqual([a["resource"] for a, _ in self.session.calls], ["here/play", "here/network"])
+
+    def test_duplicate_unrelated_or_stale_questions_prevent_either_answer(self):
+        duplicate = self.call("second", self.PLAY["action"], self.play["asked"]["by"])
+        for extra in [duplicate, dict(duplicate, started_ms=2),
+                      self.call("other", "so.tilo.music#delete", self.play["asked"]["by"]),
+                      dict(duplicate, asked=dict(duplicate["asked"], workspace="other"))]:
+            self.session.rows = [self.network, self.play, extra]
+            self.assertIn("failed", self.music_step(any_order=True))
+            self.assertEqual(self.session.calls, [])
+
+    def test_a_question_before_the_row_press_is_stale_even_in_the_same_step(self):
+        self.driver.opening_file = self.PLAY["app"]
+        self.driver.files_instance = (1, 5, "here", "12")
+        self.driver.file_press = 5.1
+        self.driver.pending_answers = {self.PLAY["action"]: self.PLAY}
+        self.driver.pinned_questions = {}
+        self.session.rows = [self.play]
+        with self.assertRaisesRegex(walk.Failed, "earlier question"):
+            self.driver.op_answer(self.PLAY)
+        self.assertEqual(self.session.calls, [])
+
+    def test_replacing_a_pinned_second_request_stops_after_the_first_receipt(self):
+        self.session.rows = [self.network, self.play]
+        self.session.after = [[self.call("new", self.PLAY["action"], self.play["asked"]["by"])]]
+        self.assertIn("failed", self.music_step(any_order=True))
+        self.assertEqual([a["resource"] for a, _ in self.session.calls], ["here/network"])
+
+    def test_the_next_call_can_already_be_waiting_when_the_first_answer_is_taken(self):
+        self.session.rows = [self.network]
+        self.session.after = [[self.play], [{"id": "play", "status": "running"}]]
+        result = self.music_step()
+        self.assertNotIn("failed", result)
+        self.assertEqual(self.session.calls, [
+            ({"resource": f"here/{name}", "action": "resolve"}, {"resolution": "approve"})
+            for name in ("network", "play")])
+        self.assertEqual([op["found"]["question"] for op in result["ops"][:2]], ["network", "play"])
+        self.assertEqual(self.session.shots, ["07-music-asked.png", "07-music-asked-2.png",
+                                              "07-music.png"])
+        self.assertEqual(self.session.pages, 0)
+
+    def test_after_a_refused_read_a_new_step_can_wait_for_its_first_question(self):
+        self.session.rows = "denied"
+        self.assertIn("not_permitted", self.music_step()["failed"])
+        self.assertEqual(self.session.calls, [])
+        self.session.rows, self.session.after = [], [[self.play], []]
+        control = self.session.control
+
+        def first_read_empty(request, timeout=30):
+            response = control(request, timeout)
+            if "ResourceRead" in request.get("message", {}):
+                self.session.control = control
+                self.session.rows = [self.network]
+            return response
+
+        self.session.control = first_read_empty
+        result = self.music_step()
+        self.assertNotIn("failed", result)
+        self.assertEqual([op["found"]["question"] for op in result["ops"][:2]], ["network", "play"])
+
+    def test_a_third_question_fails_the_step_before_the_diagnostic_listing_runs_out(self):
+        self.session.rows = [self.network]
+        self.session.after = [[self.play], [self.network]]
+        result = self.music_step()
+        self.assertEqual(len(self.session.calls), 2)
+        self.assertEqual(len([shot for shot in result["shots_held"] if shot.get("path")]), 2)
+        self.assertTrue(result["failed"].startswith("questions still waiting"), result)
+        self.assertIn("its offered actions are unread", result["failed"])
+        self.assertIn("ran past 256 pages: restarted 11 times", result["failed"])
+        self.assertNotIn("actions", result)
+
+    def test_wrong_requester_action_words_or_duplicate_never_resolves(self):
+        def changed(row, **changes):
+            return dict(row, asked={**row["asked"], **changes})
+
+        for expected, rows in [
+                (self.NETWORK, [self.play]), (self.PLAY, [self.network]),
+                (self.NETWORK, [changed(self.network, words="Music wants the microphone")]),
+                (self.NETWORK, [changed(self.network, by={"program": {"app_id": "other"}})]),
+                (self.NETWORK, [changed(self.network, by={"program": {"appId": "so.tilo.music"}})]),
+                (self.PLAY, [changed(self.play, by={"app": {"app": "other"}})]),
+                (self.PLAY, [changed(self.play, by={"app": "so.tilo.music"})]),
+                (self.PLAY, [changed(self.play, by={"agent": {}, **self.play["asked"]["by"]})]),
+                (self.PLAY, [changed(self.play, action="so.tilo.music#remove")]),
+                (self.PLAY, [changed(self.play, app="so.tilo.contacts")]),
+                (self.NETWORK, [dict(self.network, action="app.camera:here:so.tilo.music#answer")]),
+                (self.NETWORK, [changed(self.network, app="so.tilo.music")]),
+                (self.PLAY, [dict(self.play, person="someone else")]),
+                (self.PLAY, [dict(self.play, by={"kind": "person", "id": "other"})]),
+                (self.PLAY, [dict(self.play, action="so.tilo.music#delete")]),
+                (self.PLAY, [dict(self.play, started_ms="5000")]),
+                (self.PLAY, [changed(self.play, askedAtMs=3999)]),
+                (self.PLAY, [self.play, dict(self.play, status="ended")]),
+                (self.PLAY, [changed(self.play, verb=42)]),
+                (self.PLAY, [changed(self.play, choices=["one"])]),
+                (self.PLAY, [changed(self.play, takes=[{}])]),
+                (self.PLAY, [changed(self.play, offers=["decline"])]),
+                (self.PLAY, [changed(self.play, answeredBy="other/form#submit")]),
+                (self.PLAY, [changed(self.play, record={"workspace": "here", "record": "other"})]),
+                (self.PLAY, [changed(self.play, record={"workspace": "away", "record": "play"})]),
+                (self.PLAY, [changed(self.play, workspace="elsewhere")]),
+                (self.PLAY, [self.play, self.play]), (self.PLAY, [self.network, self.play]),
+                ("approve", [self.play])]:
+            with self.subTest(expected=expected, rows=rows):
+                self.session.rows = rows
+                with self.assertRaises(walk.Failed):
+                    self.driver.op_answer(expected)
+                self.assertEqual(self.session.calls, [])
+
+    def test_a_changed_question_is_not_answered_after_its_shot(self):
+        self.session.rows = [self.play]
+        self.session.snapshot = lambda path: self.session.rows.clear()
+        with self.assertRaisesRegex(walk.Failed, "changed before"):
+            self.driver.op_answer(self.PLAY)
+        self.assertEqual(self.session.calls, [])
+
+    def test_even_the_walks_own_app_needs_an_exact_action(self):
+        self.driver.v["id"] = "so.tilo.music"
+        self.session.rows = [self.play]
+        self.session.after = [[]]
+        for value in ("approve", {"resolution": "approve"}, {"action": "so.tilo.music#remove"}):
+            with self.assertRaises(walk.Failed):
+                self.driver.op_answer(value)
+        self.assertEqual(self.session.calls, [])
+        answer = self.driver.op_answer({"action": "so.tilo.music#play_song"})
+        self.assertEqual(answer["question"], "play")
+
+    def test_the_walks_answer_only_the_action_their_press_asks_about(self):
+        for name, step_id, verb in [
+                ("calendar", "delete", "remove"), ("tasks", "delete", "remove"),
+                ("contacts", "favorite", "publish_priority"),
+                ("contacts", "merge-duplicate", "merge_into"),
+                ("video-player", "recent", "clear_recent")]:
+            with self.subTest(walk=name, step=step_id):
+                spec = walk.load_walk(name)[1]
+                app = spec["tl"]["id"]
+                source = walk.package_dir(spec["tl"]["package"]) / "app.tl"
+                self.assertRegex(source.read_text(), rf"\baction {verb}\(")
+                step = next(step for step in spec["steps"] if step["id"] == step_id)
+                value, = (v for variant, op, v in ops_of(step)
+                          if variant in (None, "tl") and op == "answer")
+                session = self.Session()
+                driver = walk.Walk(spec, "tl", Path("/nonexistent"), Path("/nonexistent"),
+                                   session=session)
+                driver.step_epoch, driver.step_on = 4, None
+                by = {"app": {"app": app, "title": spec["said"], "author": None}}
+                session.rows = [self.call("other", f"{app}#delete", by)]
+                with self.assertRaises(walk.Failed):
+                    driver.op({"answer": value})
+                self.assertEqual(session.calls, [])
+                session.rows = [self.call("right", f"{app}#{verb}", by)]
+                session.after = [[{"id": "right", "status": "ended"}]]
+                self.assertEqual(driver.op({"answer": value})["question"], "right")
+                self.assertEqual(session.calls, [
+                    ({"resource": "here/right", "action": "resolve"}, {"resolution": "approve"})])
+
+    def test_a_different_receipt_cannot_prove_the_answer_even_if_the_record_is_gone(self):
+        control = self.session.control
+
+        def other_receipt(request, timeout=30):
+            response = control(request, timeout)
+            if "Invoke" in request.get("message", {}):
+                response["message"]["Receipt"]["invocation"] = "another"
+            return response
+
+        self.session.control = other_receipt
+        self.session.rows, self.session.after = [self.play], [[]]
+        with self.assertRaisesRegex(walk.Failed, "different resolve"):
+            self.driver.op_answer(self.PLAY)
+        self.assertFalse(self.driver.answered)
+
+    def test_an_older_question_and_an_answered_id_are_never_picked_up(self):
+        self.session.rows = [dict(self.play, started_ms=4000), self.network]
+        self.session.after = [[]]
+        self.driver.op_answer(self.NETWORK)
+        self.session.rows = [self.network]
+        with self.assertRaisesRegex(walk.Failed, "already answered"):
+            self.driver.op_answer(self.NETWORK)
+        self.assertEqual(len(self.session.calls), 1)
+
+    def test_a_refusal_failure_or_unreadable_result_is_no_answer(self):
+        for status, rows, reason in [
+                ({"Rejected": {"error": "NotPermitted"}}, [], "not_permitted"),
+                ({"Failed": {"error": "failed"}}, [], "Failed"),
+                ({"Cancelled": {}}, [], "Cancelled"), ("Accepted", [], "Accepted"),
+                ({"Unknown": {}}, [], "did not complete"),
+                ({"Completed": {"output": {"Failed": {}}}}, [], "did not complete"),
+                ({"Completed": {"output": {"value": None}}}, [], "did not complete"),
+                ({"Completed": {"output": {}, "error": "bad"}}, [], "did not complete"),
+                (self.session.status, [{"id": "play", "status": "lost"}], "no valid list"),
+                ({"Completed": None}, [], "did not complete"),
+                ({"Completed": {}}, [], "did not complete"),
+                (self.session.status, "denied", "not_permitted"),
+                (self.session.status, None, "no valid list"),
+                (self.session.status, [dict(self.play, id=None)], "no valid list"),
+                (self.session.status, [{"id": "play", "status": "cancelled"}], "play cancelled"),
+                (self.session.status, [{"id": "play", "status": "undone"}], "play undone"),
+                (self.session.status, [{"id": "play", "status": "failed"}], "play failed")]:
+            with self.subTest(reason=reason):
+                self.driver.answered.clear()
+                self.driver.resolves_sent.clear()
+                self.session.rows, self.session.status, self.session.after = [self.play], status, [rows]
+                with self.assertRaisesRegex(walk.Failed, reason):
+                    self.driver.op_answer(self.PLAY)
+
+    def test_resolve_requires_the_sessions_versioned_reply(self):
+        from unittest.mock import patch
+        control = self.session.control
+        version = walk.real_apps.FRAME_VERSION
+        for outer in [{}, {"version": version + 1}, {"version": float(version)},
+                      {"version": str(version)}, {"version": version, "status": "Failed"}]:
+            def changed(request):
+                response = control(request)
+                if "Invoke" in request.get("message", {}):
+                    return dict(outer, message=response["message"])
+                return response
+
+            self.driver.resolves_sent.clear()
+            self.session.rows, self.session.after = [self.play], [[]]
+            with self.subTest(outer=outer), patch.object(self.session, "control", changed):
+                with self.assertRaisesRegex(walk.Failed, "invalid resolve frame"):
+                    self.driver.op_answer(self.PLAY)
+                self.assertFalse(self.driver.answered)
+
+    def test_lost_receipt_is_a_step_failure_and_never_replays(self):
+        control = self.session.control
+
+        def malformed(request, timeout=30):
+            response = control(request, timeout)
+            if "Invoke" in request.get("message", {}):
+                return json.loads("{")
+            return response
+
+        self.session.control = malformed
+        self.session.rows, self.session.after = [self.network], [[]]
+        self.assertIn("invalid receipt", self.music_step()["failed"])
+        self.assertFalse(self.driver.answered)
+        self.session.rows = [self.network]
+        self.assertIn("already answered", self.music_step()["failed"])
+        self.assertEqual(len(self.session.calls), 1)
+
+    def test_resource_description_and_a_device_specific_card(self):
+        self.network.update(action="app.network:here:so.tilo.music#answer")
+        self.network["asked"]["record"]["device"] = "here-only"
+        self.play.update(by={"kind": "app", "id": "so.tilo.music"})
+        self.play["asked"].update(verb="Lire", offers=["approve", "approve_and_grant", "decline"])
+        self.session.rows = [self.network]
+        self.session.after = [[self.play], []]
+        self.assertNotIn("failed", self.music_step())
+        self.assertEqual(len(self.session.calls), 2)
+
+    def test_a_decline_is_sent_as_offered(self):
+        self.session.rows = [self.play]
+        self.session.after = [[{"id": "play", "status": "failed"}]]
+        self.driver.op_answer(dict(self.PLAY, resolution="decline"))
+        self.assertEqual(self.session.calls, [
+            ({"resource": "here/play", "action": "resolve"}, {"resolution": "decline"})])
 
 
 class ThePlacesAWalkPicks(unittest.TestCase):
@@ -1550,6 +2910,32 @@ class AControlAScrollHoldsOutOfView(unittest.TestCase):
 
     def test_a_listing_with_no_shown_part_is_read_where_it_laid_the_control(self):
         self.assertTrue(walk.drawn({"name": "Appearance", "rect": [8, 396, 260, 32]}))
+
+    def test_writer_wheels_over_the_visible_anchor_and_waits_for_its_own_frame(self):
+        from unittest.mock import Mock
+        spec = walk.load_walk("files")[1]
+        ops = next(step["ops"] for step in spec["steps"] if step["id"] == "writer")
+        scroll, = [op for op in ops if "scroll" in op]
+        session = Mock()
+        app = "so.tilo.word-processor"
+        row = {"app_id": app, "window": 2, "active": True, "frames": 1}
+        session.windows.return_value = [row]
+        session.presented_frames.side_effect = lambda: row["frames"]
+
+        def targets(names, **_):
+            label, = names
+            anchor = label == "More actions for walk"
+            return [{"name": label, "shown": [30, 60, 40, 20] if anchor or row["frames"] > 1
+                     else None}]
+
+        session.targets.side_effect = targets
+        session.control.side_effect = lambda event: row.update(frames=2)
+        driver = walk.Walk(spec, "tl", Path("/nonexistent"), Path("/nonexistent"), session=session)
+        self.assertEqual(driver.op(scroll)["turns"], 1)
+        session.control.assert_called_once_with({"op": "scroll", "x": 50, "y": 70, "dy": -240})
+        self.assertTrue(all(call.args == (app,) for call in session.windows.call_args_list))
+        self.assertEqual(driver.op(scroll)["turns"], 0)
+        session.control.assert_called_once()
 
 
 class TheTurnAListIsWheeled(unittest.TestCase):

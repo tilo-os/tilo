@@ -62,7 +62,7 @@
         {
           "tone": {
             "name": "walk.wav",
-            "seconds": 2,
+            "seconds": 15,
             "hz": 440
           }
         },
@@ -86,7 +86,8 @@
         {
           "package": {
             "name": "counter",
-            "as": "walk.tapp"
+            "as": "walk.tapp",
+            "unverified": true
           }
         }
       ],
@@ -95,6 +96,7 @@
     {
       "id": "open",
       "said": "Open Files on the person's home folder",
+      "requires": ["fixtures"],
       "ops": [
         {
           "launch": true
@@ -117,6 +119,9 @@
           "wait_for": {
             "shown": "walk.tapp"
           }
+        },
+        {
+          "files_here": ""
         }
       ],
       "budget_ms": 60000
@@ -124,12 +129,10 @@
     {
       "id": "pdf",
       "said": "A PDF opens in the PDF reader, showing its page",
+      "requires": ["open"],
       "ops": [
         {
-          "click": "walk.pdf"
-        },
-        {
-          "key": "Enter"
+          "files_row": {"path": "walk.pdf", "opens": "so.tilo.pdf-viewer"}
         },
         {
           "wait_window": "so.tilo.pdf-viewer"
@@ -153,12 +156,10 @@
     {
       "id": "video",
       "said": "A video opens in the video player, showing its clip",
+      "requires": ["open"],
       "ops": [
         {
-          "click": "walk.mp4"
-        },
-        {
-          "key": "Enter"
+          "files_row": {"path": "walk.mp4", "opens": "so.tilo.video"}
         },
         {
           "wait_window": "so.tilo.video"
@@ -178,19 +179,17 @@
     },
     {
       "id": "book",
-      "said": "An EPUB opens in Books on its first chapter, once the person lets it use the internet",
+      "said": "Books opens the local EPUB on its first chapter without asking for internet access",
+      "requires": ["open"],
       "ops": [
         {
-          "click": "walk.epub"
-        },
-        {
-          "key": "Enter"
-        },
-        {
-          "answer": "approve"
+          "files_row": {"path": "walk.epub", "opens": "so.tilo.ebook"}
         },
         {
           "wait_window": "so.tilo.ebook"
+        },
+        {
+          "focused": "so.tilo.ebook"
         },
         {
           "must": {
@@ -201,6 +200,14 @@
           }
         },
         {
+          "says": "A chapter opened from Files."
+        },
+        {
+          "must_not": [
+            "Books wants to use the internet"
+          ]
+        },
+        {
           "close_app": "so.tilo.ebook"
         }
       ],
@@ -208,16 +215,37 @@
     },
     {
       "id": "writer",
-      "said": "A document opens in Writer with its words",
+      "said": "Open the RTF in Writer and bring its first paragraph into view",
+      "requires": ["open"],
       "ops": [
         {
-          "click": "walk.rtf"
-        },
-        {
-          "key": "Enter"
+          "files_row": {"path": "walk.rtf", "opens": "so.tilo.word-processor"}
         },
         {
           "wait_window": "so.tilo.word-processor"
+        },
+        {
+          "focused": "so.tilo.word-processor"
+        },
+        {
+          "read": {
+            "app": "so.tilo.word-processor",
+            "handler_root": "tl:so.tilo.word-processor:root-swntfsuf",
+            "operation": "read_content",
+            "contains": "Writer walked this file",
+            "within": 5
+          }
+        },
+        {
+          "must": ["walk"]
+        },
+        {
+          "scroll": {
+            "app": "so.tilo.word-processor",
+            "at": "More actions for walk",
+            "to": "Writer walked this file",
+            "dy": -240
+          }
         },
         {
           "must": {
@@ -228,6 +256,9 @@
           }
         },
         {
+          "focused": "so.tilo.word-processor"
+        },
+        {
           "close_app": "so.tilo.word-processor"
         }
       ],
@@ -235,24 +266,47 @@
     },
     {
       "id": "sheets",
-      "said": "A table opens in Sheets with its cells",
+      "said": "Sheets opens directly on the imported table with Apricots in A2",
+      "requires": ["open"],
       "ops": [
         {
-          "click": "walk.csv"
-        },
-        {
-          "key": "Enter"
+          "files_row": {"path": "walk.csv", "opens": "so.tilo.sheets"}
         },
         {
           "wait_window": "so.tilo.sheets"
         },
         {
+          "focused": "so.tilo.sheets"
+        },
+        {
+          "read": {
+            "app": "so.tilo.sheets",
+            "handler_root": "tl:so.tilo.sheets:root-lpy3iqko",
+            "operation": "read_cells",
+            "args": {
+              "sheet": "walk",
+              "range": "A1:B2"
+            },
+            "is": {
+              "0": "Fruit",
+              "1": "Qty",
+              "2": "Apricots",
+              "3": "7"
+            },
+            "within": 5
+          }
+        },
+        {
           "must": {
             "see": [
-              "Apricots"
+              "walk",
+              "A2"
             ],
             "within": 30
           }
+        },
+        {
+          "says": "Apricots"
         },
         {
           "close_app": "so.tilo.sheets"
@@ -262,26 +316,65 @@
     },
     {
       "id": "music",
-      "said": "A song opens in Music and plays, once the person lets it use the internet",
+      "answers_in_any_order": true,
+      "said": "Allow Music to use the internet and approve Play song once to play the chosen audio file",
+      "requires": ["open"],
       "ops": [
         {
-          "click": "walk.wav"
+          "files_row": {"path": "walk.wav", "opens": "so.tilo.music"}
         },
         {
-          "key": "Enter"
+          "answer": {
+            "app": "so.tilo.music",
+            "action": "session.asks#answer",
+            "words": "Music wants to use the internet",
+            "resolution": "approve"
+          }
         },
         {
-          "answer": "approve"
+          "answer": {
+            "app": "so.tilo.music",
+            "action": "so.tilo.music#play_song",
+            "resolution": "approve"
+          }
         },
         {
           "wait_window": "so.tilo.music"
         },
         {
+          "focused": "so.tilo.music"
+        },
+        {
           "must": {
             "see": [
-              "walk"
+              "walk",
+              "Pause"
             ],
             "within": 30
+          }
+        },
+        {
+          "must_not": [
+            "Music wants to use the internet",
+            "This song won't play here",
+            {
+              "prefix": "The stream stopped at "
+            }
+          ]
+        },
+        {
+          "read": {
+            "handler_root": "tl:so.tilo.music:root-aymfw7yu",
+            "record": {
+              "app": "so.tilo.music",
+              "with_action": "open_audio_file"
+            },
+            "is": {
+              "fields.tracks.count": 1,
+              "fields.history.count": 1,
+              "fields.history.items.0.fields.title": "walk"
+            },
+            "within": 10
           }
         },
         {
@@ -292,21 +385,52 @@
     },
     {
       "id": "photo",
-      "said": "A photograph opens in Photos in its library",
+      "said": "Photos shows the chosen picture in its viewer and adds it to the library once",
+      "requires": ["open"],
       "ops": [
         {
-          "click": "walk.png"
-        },
-        {
-          "key": "Enter"
+          "files_row": {"path": "walk.png", "opens": "so.tilo.photos"}
         },
         {
           "wait_window": "so.tilo.photos"
         },
         {
+          "focused": "so.tilo.photos"
+        },
+        {
+          "must": {
+            "see": [
+              "walk.png",
+              "Zoom in"
+            ],
+            "within": 30
+          }
+        },
+        {
+          "must_not": [
+            "Waiting for the photo",
+            "Could not open this photo"
+          ]
+        },
+        {
+          "read": {
+            "handler_root": "tl:so.tilo.photos:root-j45kskqf",
+            "record": {
+              "app": "so.tilo.photos",
+              "with_action": "import_photo"
+            },
+            "is": {
+              "fields.photos.count": 1,
+              "fields.photos.items.0.fields.name": "walk.png",
+              "fields.photos.items.0.fields.picture_state": "here"
+            },
+            "within": 10
+          }
+        },
+        {
           "count": {
-            "see": "walk.png",
-            "is": 2,
+            "see": "Fit to view",
+            "is": 1,
             "within": 30
           }
         },
@@ -319,19 +443,39 @@
     {
       "id": "code",
       "said": "A source file opens in the code editor with its words",
+      "requires": ["open"],
       "ops": [
         {
-          "click": "walk.rs"
-        },
-        {
-          "key": "Enter"
+          "files_row": {"path": "walk.rs", "opens": "so.tilo.code-editor"}
         },
         {
           "wait_window": "so.tilo.code-editor"
         },
         {
+          "focused": "so.tilo.code-editor"
+        },
+        {
+          "read": {
+            "handler_root": "tl:so.tilo.code-editor:root-a34gxw47",
+            "record": {
+              "app": "so.tilo.code-editor",
+              "with_action": "open_source"
+            },
+            "is": {
+              "fields.files.count": 1,
+              "fields.files.items.0.fields.name": "walk.rs",
+              "fields.files.items.0.fields.text": "fn walked_by_files() {}\n"
+            },
+            "within": 10
+          }
+        },
+        {
+          "says": "fn walked_by_files() {}"
+        },
+        {
           "must": {
             "see": [
+              "walk.rs",
               "walked_by_files"
             ],
             "within": 30
@@ -345,21 +489,47 @@
     },
     {
       "id": "hex",
-      "said": "A binary opens in the hex editor with its bytes",
+      "said": "Find the seven bytes of HEXWALK in the binary opened in Hex Editor",
+      "requires": ["open"],
       "ops": [
         {
-          "click": "walk.bin"
-        },
-        {
-          "key": "Enter"
+          "files_row": {"path": "walk.bin", "opens": "so.tilo.hex-editor"}
         },
         {
           "wait_window": "so.tilo.hex-editor"
         },
         {
+          "focused": "so.tilo.hex-editor"
+        },
+        {
+          "count": {
+            "see": "walk.bin, 7 bytes, cursor at 00000000, overwrite mode, little endian",
+            "is": 1,
+            "within": 30
+          }
+        },
+        {
+          "chord": [
+            "Control",
+            "f"
+          ]
+        },
+        {
+          "wait_for": {
+            "shown": "de ad be ef"
+          }
+        },
+        {
+          "type": "48455857414c4b"
+        },
+        {
+          "key": "Enter"
+        },
+        {
           "must": {
             "see": [
-              "HEXWALK"
+              "1 of 1",
+              "Next match"
             ],
             "within": 30
           }
@@ -372,26 +542,51 @@
     },
     {
       "id": "package",
-      "said": "A package file opens in the Store for review, once the person lets it use the internet; nobody this device trusts vouches for the key that signed it, so the review says it is from an unverified publisher and shows the key",
+      "said": "The App Store opens Counter for review without an internet prompt and shows its unverified signer's key",
+      "requires": ["open"],
       "ops": [
         {
-          "click": "walk.tapp"
+          "succeeded": "fixtures"
         },
         {
-          "key": "Enter"
+          "succeeded": "open"
         },
         {
-          "answer": "approve"
+          "files_row": {"path": "walk.tapp", "opens": "so.tilo.store"}
         },
         {
           "wait_window": "so.tilo.store"
         },
         {
+          "focused": "so.tilo.store"
+        },
+        {
           "must": {
             "see": [
-              "Unverified publisher"
+              "Counter",
+              "Unverified publisher",
+              {
+                "prefix": "Signed with key "
+              },
+              "Install reviewed package"
             ],
             "within": 60
+          }
+        },
+        {
+          "must_not": [
+            "App Store wants to use the internet",
+            "Package installed. Open it from its app details.",
+            {
+              "prefix": "unknown_action"
+            }
+          ]
+        },
+        {
+          "review_package": {
+            "file": "walk.tapp",
+            "app": "so.tilo.lang.counter",
+            "title": "Counter"
           }
         }
       ],
@@ -401,14 +596,45 @@
     {
       "id": "package-install",
       "said": "One press installs the package the review names, as an ordinary app",
+      "requires": ["package"],
       "ops": [
         {
-          "press_any": [
+          "focused": "so.tilo.store"
+        },
+        {
+          "must": [
+            "Counter",
+            "Unverified publisher",
+            {
+              "prefix": "Signed with key "
+            },
             "Install reviewed package"
           ]
         },
         {
+          "press_reviewed": "package"
+        },
+        {
           "wait_for": "Package installed. Open it from its app details."
+        },
+        {
+          "must_not": [
+            "Install reviewed package"
+          ]
+        },
+        {
+          "read": {
+            "record": {
+              "app": "so.tilo.store",
+              "with_action": "import_package"
+            },
+            "is": {
+              "fields.reviewed_app": "",
+              "fields.reviewed_root": ""
+            },
+            "private": true,
+            "within": 10
+          }
         },
         {
           "close_app": "so.tilo.store"
@@ -418,9 +644,16 @@
     {
       "id": "package-records",
       "said": "The installed app keeps its own records: its count goes up",
+      "requires": ["package-install"],
       "ops": [
         {
+          "installed_package": "package-install"
+        },
+        {
           "open": "so.tilo.lang.counter"
+        },
+        {
+          "focused": "so.tilo.lang.counter"
         },
         {
           "do_app": {
@@ -442,43 +675,9 @@
       ]
     },
     {
-      "id": "package-settings",
-      "said": "Settings lists the app among the workspace's apps, from an unverified publisher, by its key",
-      "dark": true,
-      "ops": [
-        {
-          "open": "settings"
-        },
-        {
-          "do_app": {
-            "app": "so.tilo.settings",
-            "operation": "open_pane",
-            "args": {
-              "page": "apps"
-            }
-          }
-        },
-        {
-          "do_app": {
-            "app": "so.tilo.settings",
-            "operation": "read_installed_apps"
-          }
-        },
-        {
-          "must": {
-            "see": [
-              "Installed",
-              "Counter",
-              "Unverified publisher"
-            ],
-            "within": 30
-          }
-        }
-      ]
-    },
-    {
       "id": "new-folder",
       "said": "A folder is made in the home folder and named",
+      "requires": ["open"],
       "ops": [
         {
           "press": {
@@ -507,9 +706,10 @@
     {
       "id": "rename",
       "said": "The folder is renamed from its own menu",
+      "requires": ["new-folder"],
       "ops": [
         {
-          "right_click": "Projects"
+          "files_row": {"path": "Projects", "folder": true, "menu": true}
         },
         {
           "must": {
@@ -549,12 +749,10 @@
     {
       "id": "favorite",
       "said": "The folder shown is marked in Favorites and taken out again by the same button",
+      "requires": ["rename"],
       "ops": [
         {
-          "click": "Archive"
-        },
-        {
-          "key": "Enter"
+          "files_row": {"path": "Archive", "folder": true}
         },
         {
           "wait_for": {
@@ -583,7 +781,11 @@
     {
       "id": "copy-paste",
       "said": "A file copied from the folder is pasted into another one",
+      "requires": ["favorite"],
       "ops": [
+        {
+          "succeeded": "favorite"
+        },
         {
           "press": "Up one folder"
         },
@@ -593,7 +795,16 @@
           }
         },
         {
-          "right_click": "walk.png"
+          "read": {
+            "app": "so.tilo.file-explorer",
+            "operation": "clipboard_status",
+            "decode_json": true,
+            "is": {"paths": [], "cut": false},
+            "within": 0
+          }
+        },
+        {
+          "files_row": {"path": "walk.png", "menu": true}
         },
         {
           "must": {
@@ -611,10 +822,16 @@
           }
         },
         {
-          "click": "Archive"
+          "read": {
+            "app": "so.tilo.file-explorer",
+            "operation": "clipboard_status",
+            "decode_json": true,
+            "is": {"paths": ["walk.png"], "cut": false},
+            "within": 5
+          }
         },
         {
-          "key": "Enter"
+          "files_row": {"path": "Archive", "folder": true}
         },
         {
           "wait_for": {
@@ -622,21 +839,80 @@
           }
         },
         {
-          "press_any": [
-            "View options"
-          ]
+          "image_copy": {"name": "walk.png", "folder": "Archive", "before": true}
+        },
+        {
+          "read": {
+            "app": "so.tilo.file-explorer",
+            "operation": "selected_entries",
+            "is": {"": []}
+          }
+        },
+        {
+          "read": {
+            "app": "so.tilo.file-explorer",
+            "operation": "clipboard_status",
+            "decode_json": true,
+            "is": {"paths": ["walk.png"], "cut": false}
+          }
+        },
+        {
+          "do_app": {
+            "app": "so.tilo.file-explorer",
+            "operation": "key_on",
+            "folder": "Archive",
+            "args": {"focused": "walk.rtf", "key": "Ctrl+C"},
+            "require_completed": true
+          }
+        },
+        {
+          "read": {
+            "app": "so.tilo.file-explorer",
+            "operation": "clipboard_status",
+            "decode_json": true,
+            "is": {"paths": ["walk.png"], "cut": false},
+            "within": 0
+          }
+        },
+        {
+          "read": {
+            "app": "so.tilo.file-explorer",
+            "operation": "selected_entries",
+            "is": {"": []}
+          }
+        },
+        {
+          "files_view": "Paste"
         },
         {
           "wait_for": {
-            "shown": {
-              "menuitem": "Paste"
-            }
+            "shown": "walk.png"
           }
         },
         {
-          "press": {
-            "menuitem": "Paste"
+          "image_copy": {"name": "walk.png", "folder": "Archive"}
+        }
+      ],
+      "budget_ms": 60000
+    },
+    {
+      "id": "grid",
+      "said": "The folder draws as a grid of cards and as rows again",
+      "requires": ["copy-paste"],
+      "ops": [
+        {
+          "succeeded": "copy-paste"
+        },
+        {
+          "files_view": "Grid"
+        },
+        {
+          "wait_for": {
+            "shown": "walk.png"
           }
+        },
+        {
+          "files_view": "List"
         },
         {
           "wait_for": {
@@ -647,27 +923,46 @@
       "budget_ms": 60000
     },
     {
-      "id": "grid",
-      "said": "The folder draws as a grid of cards and as rows again",
+      "id": "package-settings",
+      "said": "Settings lists the app among the workspace's apps, from an unverified publisher, by its key",
+      "dark": true,
+      "requires": ["package-install"],
       "ops": [
         {
-          "press": "Grid"
+          "installed_package": "package-install"
         },
         {
-          "wait_for": {
-            "shown": "walk.png"
+          "open": "settings"
+        },
+        {
+          "focused": "so.tilo.settings"
+        },
+        {
+          "do_app": {
+            "app": "so.tilo.settings",
+            "operation": "open_pane",
+            "args": {
+              "page": "apps"
+            }
           }
         },
         {
-          "press": "List"
+          "do_app": {
+            "app": "so.tilo.settings",
+            "operation": "read_installed_apps"
+          }
         },
         {
-          "wait_for": {
-            "shown": "walk.png"
+          "must": {
+            "see": [
+              "Installed",
+              "Counter",
+              "Unverified publisher"
+            ],
+            "within": 30
           }
         }
-      ],
-      "budget_ms": 60000
+      ]
     }
   ]
 }

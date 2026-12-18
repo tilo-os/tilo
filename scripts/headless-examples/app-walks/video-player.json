@@ -303,7 +303,10 @@
           }
         },
         {
-          "answer": "approve"
+          "answer": {
+            "action": "so.tilo.video#clear_recent",
+            "resolution": "approve"
+          }
         },
         {
           "must": [

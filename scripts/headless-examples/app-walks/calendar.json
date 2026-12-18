@@ -463,7 +463,10 @@
             }
           },
           {
-            "answer": "approve"
+            "answer": {
+              "action": "so.tilo.calendar#remove",
+              "resolution": "approve"
+            }
           },
           {
             "must_not": [

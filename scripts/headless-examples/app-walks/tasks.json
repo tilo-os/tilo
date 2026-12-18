@@ -429,7 +429,10 @@
           }
         },
         {
-          "answer": "approve"
+          "answer": {
+            "action": "so.tilo.tasks#remove",
+            "resolution": "approve"
+          }
         },
         {
           "must_not": [
