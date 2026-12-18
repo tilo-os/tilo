@@ -450,3 +450,41 @@ fn a_draggable_result_keeps_its_app_row_inside_the_link() {
         .expect("the same row activates in a window");
     assert_eq!(queue.take().len(), 1);
 }
+
+#[test]
+fn a_document_keeps_its_hierarchy_and_markers_in_a_narrow_page() {
+    let markdown = "# Spring release\n\n## Before launch\n\n### Checklist\n\n1. Review the updated designs on a phone and a desktop.\n2. Publish the notes\n\n- Notify the team\n\n> Keep the original files.\n\n```\n    print(plan)\n```\n\nAfter publishing\n\n```\narchive(plan)\n```";
+    for read_only in [false, true] {
+        let editor = tilo_rich_edit::BlockEditor::from_markdown(markdown).with_read_only(read_only);
+        let mut frame = framed(Box::new(editor), (390, 760));
+        let html = Page::new().render(&shown(&mut frame));
+        for face in ["h1", "h2", "h3", "numbered", "bullet", "quote", "code"] {
+            assert!(
+                html.contains(&format!("data-paragraph=\"{face}\"")),
+                "{face}"
+            );
+        }
+        for marker in ["1.", "2.", "•"] {
+            assert!(
+                html.contains(&format!("data-marker=\"{marker}\"")),
+                "{marker}"
+            );
+        }
+        let mut snippets = html.split("data-t=\"notes.code-copy:");
+        assert!(
+            snippets
+                .next()
+                .is_some_and(|intro| intro.contains("Keep the original files."))
+        );
+        assert!(snippets.next().is_some_and(
+            |first| first.contains("    print(plan)") && first.contains("After publishing")
+        ));
+        assert!(
+            snippets
+                .next()
+                .is_some_and(|second| second.contains("archive(plan)"))
+        );
+        assert!(snippets.next().is_none());
+        assert_eq!(html.contains("data-a=\"edit\""), !read_only);
+    }
+}

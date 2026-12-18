@@ -213,3 +213,28 @@ fn a_paragraph_split_made_while_a_press_is_unanswered_keeps_its_paragraphs() {
         "the document keeps the two paragraphs the person made"
     );
 }
+
+/// A linked Writer view can be narrower than the original window. Opening the published
+/// document there keeps its heading editable and leaves the underlying text alone.
+#[test]
+fn a_linked_writer_document_keeps_its_heading_at_phone_width() {
+    use tilolang_process::window::shown_on_page::{ShownOnPage, resize};
+
+    let mut session = Session::open("so.tilo.word-processor", "ada", Window::in_harness);
+    session.settle();
+    let replace = session.identity_doing("Document", "replace_body");
+    session.invoke_doing_ok(&replace, &serde_json::json!({"markdown":"# Q3 Planning"}));
+    session.settle();
+    let before = first_paragraph(&mut session);
+    let (id, _) = super::offers::document_actions(session.instance())
+        .into_iter()
+        .find(|(_, action)| action == "read_content")
+        .expect("Writer publishes the open document");
+    resize(session.window.harness(), 390, 720);
+    session.settle();
+    let shown = ShownOnPage::new().open(session.window.harness(), Some(&id));
+    assert!(shown.body.contains("data-paragraph=\"h1\""));
+    assert!(shown.body.contains("Q3 Planning"));
+    assert!(shown.body.contains("data-a=\"edit\""));
+    assert_eq!(first_paragraph(&mut session), before);
+}

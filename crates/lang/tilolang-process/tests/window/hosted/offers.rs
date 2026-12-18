@@ -155,7 +155,7 @@ fn a_seat_taken_at_the_window_offers_leaving_the_table() {
 
 /// The actions the host publishes on the document the window opens, by the resource and the
 /// action: what an agent or a person reads of the document's own resource.
-fn document_actions(hosted: &Hosted) -> std::collections::BTreeSet<(String, String)> {
+pub(super) fn document_actions(hosted: &Hosted) -> std::collections::BTreeSet<(String, String)> {
     hosted
         .published()
         .iter()

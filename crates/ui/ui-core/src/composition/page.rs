@@ -1244,6 +1244,19 @@ impl Page {
             }
             return swatch;
         }
+        // A read-only paragraph has no edit action. Its exact contents
+        // (including code indentation) still belong to the document.
+        if context == Context::Document
+            && node.state.read_only
+            && !node.state.protected
+            && matches!(node.role, Role::MultilineTextInput | Role::TextInput)
+        {
+            let mut line = Element::new("div");
+            line.id = Some(self.id(key));
+            line.attr("class", "tilo-block");
+            line.own = escape(node.value.as_deref().unwrap_or_default());
+            return line;
+        }
         let shows = shows(Some(node), None);
         let context = if node.role == Role::Document {
             Context::Document
@@ -1263,6 +1276,9 @@ impl Page {
             _ => self.id(key),
         });
         self.semantics_attrs(&mut element, node, shows);
+        if context == Context::Document && node.role == Role::ListItem {
+            document_row(&mut element, node);
+        }
         if shows != Shows::Field
             && pressable(node)
             && node.action_target.is_some()
@@ -1275,6 +1291,8 @@ impl Page {
             if let Some(target) = &node.action_target {
                 element.attr("data-t", target);
             }
+        } else if node.block_face == Some(tilo_ui_base::a11y::BlockFace::Divider) {
+            // The rule itself is the content, even with no editing controls.
         } else if node.children.is_empty() || matches!(element.tag, "button" | "a") {
             if let Some(drawn) = &node.drawn {
                 drawn_into(&mut element, node, drawn);
@@ -1486,6 +1504,37 @@ fn synthetic_key(node: &AccessNode, index: usize) -> String {
         .clone()
         .or_else(|| node.key.map(|key| format!("k{key:x}")))
         .unwrap_or_else(|| index.to_string())
+}
+
+/// Presentation stays on the row so list markers never enter the editable
+/// text or the offsets the browser sends back to the document.
+fn document_row(row: &mut Element, node: &AccessNode) {
+    use tilo_ui_base::a11y::BlockFace;
+    if let Some(depth) = node.level.and_then(|level| level.checked_sub(1))
+        && depth > 0
+    {
+        row.attr("style", &format!("--tilo-depth:{depth}"));
+    }
+    let Some(face) = node.block_face else { return };
+    let style = match face {
+        BlockFace::Heading(1) => "h1",
+        BlockFace::Heading(2) => "h2",
+        BlockFace::Heading(_) => "h3",
+        BlockFace::Numbered { ordinal, depth } => {
+            let marker = tilo_ui_base::richtext::list_marker::ordinal_label(ordinal, depth);
+            row.attr("data-marker", &marker);
+            "numbered"
+        }
+        BlockFace::Bullet => {
+            row.attr("data-marker", "•");
+            "bullet"
+        }
+        BlockFace::Quote => "quote",
+        BlockFace::Callout => "callout",
+        BlockFace::Code => "code",
+        BlockFace::Divider => "divider",
+    };
+    row.attr("data-paragraph", style);
 }
 
 /// The editable field a text node is: an `<input>`, a `<textarea>`, or in a document a block a

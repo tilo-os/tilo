@@ -196,6 +196,13 @@ textarea.tilo-field{padding:8px 12px;scrollbar-width:none;field-sizing:content;o
 .tilo-view input[role=switch]::after{content:"";width:16px;height:16px;border-radius:50%;background:var(--tilo-on-accent);box-shadow:0 1px 2px rgba(0,0,0,.25);}
 .tilo-view input[role=switch]:checked::after{transform:translateX(14px);}
 .tilo-view article{display:flex;flex-direction:column;gap:4px;min-width:0;outline:none;padding-inline:28px 12px;}
+/* The native editor's inset includes its drag handles. A standalone page
+   needs its own reading margins and scroll surface. */
+.tilo-view article[data-root] {
+  overflow:auto;padding-inline:clamp(28px,calc((100% - 70ch)/2),50%)!important;
+  padding-block:8px 32px!important;scroll-padding-block:16px;
+}
+.tilo-view article[data-root]>[role=listitem],.tilo-view article[data-root]>button {flex:none;}
 .tilo-view article>[role=menu]:not(:has([role^=menuitem])){display:none;}
 .tilo-view article [role=listitem]{position:relative;padding:2px 0;border-radius:4px;background:none;}
 .tilo-view article [role=listitem]>button,.tilo-view article [role=listitem]>a{position:absolute;opacity:0;pointer-events:none;}
@@ -203,24 +210,51 @@ textarea.tilo-field{padding:8px 12px;scrollbar-width:none;field-sizing:content;o
 .tilo-view article [role=listitem]:has(>label>input:checked)>.tilo-block{text-decoration:line-through;color:var(--tilo-text-dim);}
 .tilo-view .tilo-block{margin:0;padding:2px 0;white-space:pre-wrap;overflow-wrap:anywhere;outline:none;min-height:1.5em;font-size:var(--tilo-body-size);letter-spacing:var(--tilo-body-tracking,0);line-height:1.65;}
 .tilo-view .tilo-block:focus-visible{outline:none;}
-.tilo-view [aria-roledescription^="Heading 1"]>.tilo-block,.tilo-view [aria-roledescription^="heading 1"]>.tilo-block,.tilo-view [aria-roledescription^="Überschrift 1"]>.tilo-block{font-size:var(--tilo-title-size,24px);letter-spacing:var(--tilo-title-tracking,-0.02em);line-height:1.25;font-weight:700;margin-top:14px;margin-bottom:4px;}
-.tilo-view [aria-roledescription^="Heading 2"]>.tilo-block,.tilo-view [aria-roledescription^="heading 2"]>.tilo-block,.tilo-view [aria-roledescription^="Überschrift 2"]>.tilo-block{font-size:var(--tilo-heading-size,19px);letter-spacing:var(--tilo-heading-tracking,-0.015em);line-height:1.3;font-weight:650;margin-top:12px;margin-bottom:2px;}
-.tilo-view [aria-roledescription^="Heading 3"]>.tilo-block,.tilo-view [aria-roledescription^="heading 3"]>.tilo-block,.tilo-view [aria-roledescription^="Überschrift 3"]>.tilo-block{font-size:var(--tilo-subheading-size,16px);letter-spacing:var(--tilo-subheading-tracking,-0.01em);line-height:1.35;font-weight:600;margin-top:10px;}
-.tilo-view [aria-roledescription^=Heading]>.tilo-block,.tilo-view [aria-roledescription^=heading]>.tilo-block,.tilo-view [aria-roledescription^=Überschrift]>.tilo-block{font-size:var(--tilo-title-size,24px);letter-spacing:var(--tilo-title-tracking,-0.02em);line-height:1.25;font-weight:700;margin-top:14px;margin-bottom:4px;}
+/* Document typography follows the editor, independent of the reader's language. */
+.tilo-view article [role=listitem] {
+  margin-inline-start:min(calc(var(--tilo-depth,0) * 1.4em),30%);
+}
+.tilo-view [data-paragraph=h1]>.tilo-block {
+  font-size:var(--tilo-large-title-size,28px);letter-spacing:var(--tilo-large-title-tracking,-.025em);
+  font-weight:var(--tilo-large-title-weight,700);line-height:var(--tilo-large-title-leading,1.2);margin-block:14px 4px;
+}
+.tilo-view [data-paragraph=h2]>.tilo-block {
+  font-size:var(--tilo-title-size,22px);letter-spacing:var(--tilo-title-tracking,-.02em);
+  font-weight:var(--tilo-title-weight,650);line-height:var(--tilo-title-leading,1.25);margin-block:12px 2px;
+}
+.tilo-view [data-paragraph=h3]>.tilo-block {
+  font-size:var(--tilo-heading-size,18px);letter-spacing:var(--tilo-heading-tracking,-.015em);
+  font-weight:var(--tilo-heading-weight,600);line-height:var(--tilo-heading-leading,1.3);margin-block-start:8px;
+}
+.tilo-view article [role=listitem][data-marker] {
+  display:grid;grid-template-columns:minmax(1.4em,max-content) minmax(0,1fr);column-gap:.6em;
+  align-items:baseline;font-variant-numeric:tabular-nums;
+}
+.tilo-view article [data-marker]::before {
+  content:attr(data-marker);text-align:end;color:var(--tilo-text-dim);user-select:none;
+}
+.tilo-view [data-paragraph=quote]>.tilo-block {
+  padding-inline-start:14px;border-inline-start:3px solid var(--tilo-accent);color:var(--tilo-text-dim);font-style:italic;
+}
+.tilo-view [data-paragraph=callout]>.tilo-block {
+  padding:10px 14px;border-radius:var(--tilo-radius,8px);border-inline-start:3px solid var(--tilo-accent);
+  background:color-mix(in srgb,var(--tilo-accent) 10%,var(--tilo-raised));
+}
+.tilo-view article>button[data-t^="notes.code-copy:"] {
+  align-self:flex-end;width:auto;max-width:100%;min-height:28px;padding:4px 10px;
+  font-size:var(--tilo-caption-size,12px);border-radius:7px;border:none;box-shadow:none;
+}
+.tilo-view [data-paragraph=code]>.tilo-block {
+  font-family:var(--tilo-mono);font-size:var(--tilo-code-size,.9em);padding:10px 14px;
+  border-radius:var(--tilo-radius,8px);background:var(--tilo-raised);box-shadow:inset 0 0 0 1px var(--tilo-border);
+}
+.tilo-view article [data-paragraph=divider] {min-height:16px;justify-content:center;}
+.tilo-view [data-paragraph=divider]::after {content:"";display:block;width:100%;height:1px;background:var(--tilo-border);}
 .tilo-view [data-w="Chip"]{display:inline-flex;flex-direction:row;align-items:center;gap:5px;min-height:26px;height:26px;padding:0 10px;border:none;border-radius:999px;background:var(--tilo-raised);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--tilo-border) 70%,transparent);font-size:var(--tilo-caption-size,12px);line-height:1;width:auto!important;max-width:100%;}
 .tilo-view [data-w="Chip"]:has(>button[data-t$="/remove"]){padding:0 6px 0 10px;}
 .tilo-view [data-w="Chip"]:has(>button[data-t$="/remove"])::before{content:attr(aria-label);font-size:var(--tilo-caption-size,12px);line-height:1;white-space:nowrap;}
 .tilo-view [data-w="Chip"]>button[data-t$="/remove"]{width:16px;height:16px;min-height:16px;padding:0;border:none!important;border-radius:50%;background:transparent;box-shadow:none!important;font-size:0;color:var(--tilo-text-dim);}
 .tilo-view [data-w="Chip"]>button[data-t$="/remove"]::after{content:"×";font-size:13px;line-height:1;}
-.tilo-view [aria-roledescription*=Quote]>.tilo-block,.tilo-view [aria-roledescription*=quote]>.tilo-block,.tilo-view [aria-roledescription*=Zitat]>.tilo-block{padding-left:14px;border-left:3px solid var(--tilo-accent);color:var(--tilo-text-dim);font-style:italic;}
-.tilo-view [aria-roledescription*=Callout]>.tilo-block,.tilo-view [aria-roledescription*=callout]>.tilo-block,.tilo-view [aria-roledescription*=Hinweis]>.tilo-block{padding:10px 14px;border-radius:var(--tilo-radius,8px);border-left:3px solid var(--tilo-accent);background:color-mix(in srgb,var(--tilo-accent) 10%,var(--tilo-raised));box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--tilo-accent) 22%,transparent);}
-.tilo-view [aria-roledescription*=Code]>.tilo-block,.tilo-view [aria-roledescription*=code]>.tilo-block{font-family:var(--tilo-mono);font-size:0.9em;padding:10px 14px;border-radius:var(--tilo-radius,8px);background:var(--tilo-raised);box-shadow:inset 0 0 0 1px var(--tilo-border);}
-.tilo-view [aria-roledescription*=Bullet]>.tilo-block,.tilo-view [aria-roledescription*=bullet]>.tilo-block,.tilo-view [aria-roledescription*=Aufzählung]>.tilo-block{padding-left:18px;position:relative;}
-.tilo-view [aria-roledescription*=Bullet]>.tilo-block::before,.tilo-view [aria-roledescription*=bullet]>.tilo-block::before,.tilo-view [aria-roledescription*=Aufzählung]>.tilo-block::before{content:"•";position:absolute;left:4px;color:var(--tilo-text-dim);}
-.tilo-view [aria-roledescription*=Numbered]>.tilo-block,.tilo-view [aria-roledescription*=numbered]>.tilo-block,.tilo-view [aria-roledescription*=Nummeriert]>.tilo-block{padding-left:22px;position:relative;}
-.tilo-view [aria-roledescription*=Numbered]>.tilo-block::before,.tilo-view [aria-roledescription*=numbered]>.tilo-block::before,.tilo-view [aria-roledescription*=Nummeriert]>.tilo-block::before{content:"•";position:absolute;left:6px;color:var(--tilo-text-dim);font-variant-numeric:tabular-nums;}
-.tilo-view [aria-roledescription*=Divider],.tilo-view [aria-roledescription*=divider],.tilo-view [aria-roledescription*=Trennlinie]{min-height:16px;justify-content:center;}
-.tilo-view [aria-roledescription*=Divider]::after,.tilo-view [aria-roledescription*=divider]::after,.tilo-view [aria-roledescription*=Trennlinie]::after{content:"";display:block;width:100%;height:1px;background:var(--tilo-border);}
 .tilo-view .tilo-field[aria-label="Titel"],.tilo-view .tilo-field[aria-label="Title"]{background:transparent;box-shadow:none;padding-inline:0;font-size:var(--tilo-title-size,28px);font-weight:700;letter-spacing:-0.025em;line-height:1.2;min-height:40px;}
 .tilo-view .tilo-field[aria-label="Titel"]:focus,.tilo-view .tilo-field[aria-label="Title"]:focus{box-shadow:none;}
 .tilo-view .tilo-presence-layer{position:fixed;inset:0;pointer-events:none;z-index:60;overflow:hidden;}

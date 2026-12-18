@@ -3629,7 +3629,7 @@ impl BlockEditor {
         control: Option<&RowControl<'_>>,
     ) -> Option<tilo_ui_base::a11y::SharedAccessNode> {
         use tilo_ui_base::{a11y::AccessNode, a11y::AccessState, a11y::Role};
-        let mut children: Vec<AccessNode> = self
+        let children: Vec<AccessNode> = self
             .formula_chrome
             .iter()
             .enumerate()
@@ -3666,35 +3666,38 @@ impl BlockEditor {
                 )
             })
             .collect();
-        children.extend(
-            self.code_copy_hits
-                .iter()
-                .filter_map(|(bounds, start, end)| {
-                    let run = self.blocks.get(*start..=*end)?;
-                    let language = run.first().and_then(|block| match &block.kind {
-                        BlockKind::CodeBlock { lang } => lang.as_deref(),
-                        _ => None,
-                    });
-                    Some(
-                        AccessNode::new(Role::Button)
-                            .with_name(language.map_or_else(
-                                || widget_text("block-editor-copy-code-hint"),
-                                |lang| {
-                                    widget_format(
-                                        "block-a11y-copy-lang",
-                                        &[("lang", lang.to_string().into())],
-                                    )
-                                },
-                            ))
-                            .with_action_target(self.code_copy_run_target(*start, *end)?)
-                            .with_bounds(*bounds)
-                            .with_state(AccessState::new().focusable(true)),
-                    )
-                }),
-        );
+        // Read each copy control just before the code it acts on. The layout
+        // records runs in document order, so each row is consumed once.
         let mut children: Vec<std::sync::Arc<AccessNode>> =
             children.into_iter().map(std::sync::Arc::new).collect();
-        children.extend(self.access_rows(control));
+        let mut rows = self.access_rows(control).into_iter();
+        let mut cursor = 0;
+        for (bounds, start, end) in &self.code_copy_hits {
+            children.extend(rows.by_ref().take(start.saturating_sub(cursor)));
+            cursor = *start;
+            let Some(run) = self.blocks.get(*start..=*end) else {
+                continue;
+            };
+            let Some(target) = self.code_copy_run_target(*start, *end) else {
+                continue;
+            };
+            let language = run.first().and_then(|block| match &block.kind {
+                BlockKind::CodeBlock { lang } => lang.as_deref(),
+                _ => None,
+            });
+            let copy = AccessNode::new(Role::Button)
+                .with_name(language.map_or_else(
+                    || widget_text("block-editor-copy-code-hint"),
+                    |lang| {
+                        widget_format("block-a11y-copy-lang", &[("lang", lang.to_string().into())])
+                    },
+                ))
+                .with_action_target(target)
+                .with_bounds(*bounds)
+                .with_state(AccessState::new().focusable(true));
+            children.push(std::sync::Arc::new(copy));
+        }
+        children.extend(rows);
         if let Some(mut menu) = Widget::accessibility(&*self.slash_menu) {
             fn namespace_targets(node: &mut AccessNode) {
                 if let Some(target) = node.action_target.take() {
@@ -3932,7 +3935,7 @@ impl BlockEditor {
         inputs: &AccessRowInputs<'_>,
         labels: &AccessRowContext<'_>,
     ) -> tilo_ui_base::a11y::AccessNode {
-        use tilo_ui_base::{a11y::AccessNode, a11y::AccessState, a11y::Role};
+        use tilo_ui_base::{a11y::AccessNode, a11y::AccessState, a11y::BlockFace, a11y::Role};
         let AccessRowInputs {
             indent,
             ordinal,
@@ -4246,7 +4249,7 @@ impl BlockEditor {
             }
             block_children.push(checkbox);
         }
-        let group = AccessNode::new(Role::ListItem)
+        let mut group = AccessNode::new(Role::ListItem)
             .with_name(name)
             .with_item(block.id.clone())
             .with_action_target(format!("notes.block:{}", block.id))
@@ -4256,6 +4259,22 @@ impl BlockEditor {
             .with_level(level)
             .with_bounds(line)
             .with_children(block_children);
+        group.block_face = match block.kind {
+            BlockKind::Heading(level) => Some(BlockFace::Heading(level)),
+            BlockKind::Numbered { indent } => Some(BlockFace::Numbered {
+                ordinal,
+                depth: indent,
+            }),
+            BlockKind::Bullet { .. } => Some(BlockFace::Bullet),
+            BlockKind::Quote => Some(BlockFace::Quote),
+            BlockKind::Callout(_) => Some(BlockFace::Callout),
+            BlockKind::CodeBlock { .. } => Some(BlockFace::Code),
+            BlockKind::Divider => Some(BlockFace::Divider),
+            BlockKind::Paragraph
+            | BlockKind::Checklist { .. }
+            | BlockKind::Table { .. }
+            | BlockKind::Toc => None,
+        };
         if level > 1 {
             group.with_description(widget_format(
                 "block-a11y-level",

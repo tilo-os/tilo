@@ -8324,3 +8324,53 @@ test('hosted Assistant keeps a live conversation and its draft while inspecting 
   await tab.waitFor("!document.querySelector('iframe')", {timeout:4000});
   assert.equal(await tab.evaluate('kept()'), true);
 });
+
+test('hosted document headings and hanging list markers survive narrow previews', async t => {
+  const tab = await hostedConversationFixture(t);
+  const result = await tab.evaluate(`(() => {
+    const view = document.createElement('div');
+    view.className = 'tilo-view';
+    view.style.cssText = 'width:320px;height:200px;--tilo-body-size:16px';
+    const doc = document.createElement('article');
+    doc.dataset.root = '';
+    doc.style.padding = '0 0 0 22px';
+    view.append(doc);
+    document.body.append(view);
+    const row = (face, text, marker) => {
+      const item = document.createElement('div');
+      item.role = 'listitem';
+      item.dataset.paragraph = face;
+      if (marker) item.dataset.marker = marker;
+      const line = document.createElement('div');
+      line.className = 'tilo-block';
+      line.textContent = text;
+      item.append(line);
+      doc.append(item);
+      return line;
+    };
+    const sizes = ['h1','h2','h3'].map(face => parseFloat(getComputedStyle(row(face,'Plan')).fontSize));
+    const step = row('numbered','Prepare the new release','12.');
+    const sub = row('numbered','Review all the files with the team before publishing the final report.','(a)');
+    sub.parentElement.style.setProperty('--tilo-depth','1');
+    const range = document.createRange();
+    range.selectNodeContents(sub.parentElement);
+    doc.scrollTop = doc.scrollHeight;
+    const textRange = document.createRange();
+    textRange.selectNodeContents(sub.firstChild);
+    // Pre-wrap can give trailing whitespace a separate rectangle on the same line.
+    const lines = [...textRange.getClientRects()].filter((r,i,all) => !i || all[i-1].top !== r.top);
+    return {
+      hierarchy:sizes[0] > sizes[1] && sizes[1] > sizes[2],
+      marker:getComputedStyle(sub.parentElement,'::before').content,
+      indented:sub.getBoundingClientRect().left > step.getBoundingClientRect().left,
+      fits:doc.scrollWidth <= doc.clientWidth && sub.getBoundingClientRect().right < doc.getBoundingClientRect().right,
+      reachesEnd:doc.scrollTop > 0 && sub.getBoundingClientRect().bottom <= doc.getBoundingClientRect().bottom,
+      hangs:lines.length > 1 && lines.every(r => Math.abs(r.left - lines[0].left) < 1),
+      copied:range.toString()
+    };
+  })()`);
+  assert.deepEqual(result, {
+    hierarchy:true, marker:'"(a)"', indented:true, fits:true, reachesEnd:true, hangs:true,
+    copied:'Review all the files with the team before publishing the final report.'
+  });
+});

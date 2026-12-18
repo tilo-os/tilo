@@ -466,9 +466,26 @@ pub struct AccessNode {
     /// alone, as the app does.
     #[serde(skip)]
     pub drawn: Option<Drawn>,
+    /// What a document row draws. A host must not infer formatting from
+    /// the localized words a screen reader speaks.
+    #[serde(skip)]
+    pub block_face: Option<BlockFace>,
     /// For numeric range controls (sliders, gauges): `[min, max, step, value]`.
     #[serde(skip)]
     pub numeric_range: Option<[f64; 4]>,
+}
+
+/// The presentation of a document row, supplied by the editor along with
+/// its text. The editor computes ordinals across the whole list.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BlockFace {
+    Heading(u8),
+    Numbered { ordinal: u32, depth: u8 },
+    Bullet,
+    Quote,
+    Callout,
+    Code,
+    Divider,
 }
 
 /// What a row draws ([`AccessNode::drawn`]) beside its glyph, check and chevron, which its node
@@ -548,6 +565,7 @@ impl AccessNode {
             carries_out: None,
             icon: None,
             drawn: None,
+            block_face: None,
             numeric_range: None,
         }
     }

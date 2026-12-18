@@ -210,6 +210,7 @@ pub fn theme_css(theme: &Theme) -> String {
     let content = colors.surfaces.content;
     let mut type_roles = String::new();
     for (name, role) in [
+        ("large-title", TextRole::LargeTitle),
         ("title", TextRole::Title),
         ("heading", TextRole::Heading),
         ("subheading", TextRole::Subheading),

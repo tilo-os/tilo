@@ -292,6 +292,7 @@ fn access_own_eq(a: &AccessNode, b: &AccessNode) -> bool {
         carries_out,
         icon,
         drawn,
+        block_face,
         numeric_range,
     } = a;
     *role == b.role
@@ -319,6 +320,7 @@ fn access_own_eq(a: &AccessNode, b: &AccessNode) -> bool {
         && *carries_out == b.carries_out
         && *icon == b.icon
         && *drawn == b.drawn
+        && *block_face == b.block_face
         && *numeric_range == b.numeric_range
 }
 

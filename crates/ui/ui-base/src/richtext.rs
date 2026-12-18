@@ -12,6 +12,7 @@ use crate::text_break::OffsetMap;
 use crate::text_selection::{TextAffinity, TextPosition};
 
 pub mod inline_emoji;
+pub mod list_marker;
 #[path = "richtext_paragraphs.rs"]
 mod paragraphs;
 #[cfg(any(test, feature = "test-support"))]
