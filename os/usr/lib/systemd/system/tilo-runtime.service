@@ -62,6 +62,8 @@ ReadWritePaths=/var/lib/tilo/user-identity
 # The computer's store of apps, which it installs and every person's session
 # starts apps from (tmpfiles' tilo.conf makes it readable to them).
 ReadWritePaths=/var/lib/tilo/apps
+# Stage and verify package downloads before installing them in the app store.
+ReadWritePaths=/var/lib/tilo/device-control/content
 ProtectHome=yes
 PrivateTmp=yes
 PrivateDevices=yes
