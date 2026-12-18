@@ -295,6 +295,8 @@ type Store {
     trouble: Text = ""
     /// Why Flathub's catalogue could not be read, when it could not.
     flathub_trouble: Text = ""
+    /// The next page to browse on Flathub. Zero means the last page is here.
+    flathub_next: Int = 1
     /// Why a command that was no app's change could not be carried out: adding a repository,
     /// reviewing a package, refreshing a report.
     command_trouble: Text = ""
@@ -683,8 +685,7 @@ fn bot_trigger_words(kind: Text) -> Text {
     } else if kind == "message" { "When a message arrives" } else { kind }
 }
 
-/// Reads the workspace's sources again: the registries, Flathub and this computer's Flatpak
-/// repositories, and what the workspace runs.
+/// Read the workspace's registries, its installed apps and this computer's Flatpak repositories.
 // ---------------------------------------------------------------- reading the sources
 action refresh(s: Store) (icon: .refresh) {
     if s.reading != "" {
@@ -1017,45 +1018,46 @@ action take_catalogue(s: Store, status: Text) uses web {
             }
         },
     }
-    // Flathub's catalogue is read after the registries', so a Tilo app of the same name is the
-    // one a person gets.
-    read_flathub(s)
 }
 
-/// Reads Flathub's catalogue over its own search API, a page at a time, and keeps every app
-/// beside the registry's. A person's language names the rows, as every other source's does.
+/// Read one more page when the person browses Flathub. A refresh of
+/// installed apps must finish even when this website cannot be reached.
 // ---------------------------------------------------------------- Flathub
 action read_flathub(s: Store) uses web {
+    let page = s.flathub_next
+    if page > 0 {
+        let last = flathub_page(s, page, false)
+        if s.flathub_trouble == "" {
+            s.flathub_next = if last > page { page + 1 } else { 0 }
+        }
+    }
+}
+
+/// Read a page of apps and return the number of pages in the result.
+action flathub_page(s: Store, page: Int, importing: Bool) -> Int uses web {
+    let size = if importing { 500 } else { 48 }
     let language = locale_language()
-    let last = 1
-    for page in [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12] {
-        if page > last {
-            return
+    let ask = json.encode(FlathubAsk(page: page, hits_per_page: size))
+    let answer = web.post(
+        "https://flathub.org/api/v2/search?locale={language}",
+        body: ask,
+        headers: ["Content-Type: application/json"],
+    )
+    if not answer.ok {
+        s.flathub_trouble = std.say("Flathub did not answer. Try again later.")
+        return 0
+    }
+    match json.parse(answer.text()) {
+        .err(why) => {
+            s.flathub_trouble = std.say("Flathub's catalogue could not be read: {why}")
+            return 0
         }
-        let ask = json.encode(FlathubAsk(page: page))
-        let answer = web.post(
-            "https://flathub.org/api/v2/search?locale={language}",
-            body: ask,
-            headers: ["Content-Type: application/json"],
-        )
-        if not answer.ok {
-            if page == 1 {
-                s.flathub_trouble = "Flathub did not answer. Its apps are missing from the catalogue."
+        .ok(root) => {
+            s.flathub_trouble = ""
+            for hit in list_at(root, "hits") {
+                if let item = flathub_item(s, hit) { absorb_text(s, json.encode(item)) }
             }
-            return
-        }
-        match json.parse(answer.text()) {
-            .err(why) => {
-                s.flathub_trouble = std.say("Flathub's catalogue could not be read: {why}")
-                return
-            }
-            .ok(root) => {
-                s.flathub_trouble = ""
-                last = number_at(root, "totalPages").to_int()
-                for hit in list_at(root, "hits") {
-                    if let item = flathub_item(s, hit) { absorb_text(s, json.encode(item)) }
-                }
-            }
+            return number_at(root, "totalPages").to_int()
         }
     }
 }
@@ -1779,7 +1781,19 @@ action get_flatpaks(s: Store, ids: List<Text>) -> List<Text> uses web (
     label: "Get these apps",
     icon: .download,
 ) {
-    if not s.apps.any(a -> a.origin == "flathub") { read_flathub(s) }
+    // Import can start after browsing just one page. Stop as soon as
+    // every requested app is known, even on a large catalogue.
+    let last = 1
+    for page in [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12] {
+        if page <= last
+            and ids.any(
+                id -> not s.apps.any(
+                    a -> a.identity == id and a.origin != "tilo" and a.origin != "local",
+                ),
+            ) {
+            last = flathub_page(s, page, true)
+        }
+    }
     let missing: List<Text> = []
     for id in ids {
         let offered = s.apps.find(

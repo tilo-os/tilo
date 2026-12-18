@@ -25,7 +25,9 @@ view catalogue(s: Store) {
     let category = if chosen.starts_with("category:") {
         chosen.slice("category:".len(), chosen.len())
     } else { "" }
-    let by_place = if let p = place { browsable(s).matching(p) } else { browsable(s) }
+    let by_place = if chosen == "flathub" {
+        browsable(s).filter(a -> a.origin == "flathub")
+    } else if let p = place { browsable(s).matching(p) } else { browsable(s) }
     let listed = if category == "" {
         by_place
     } else {
@@ -34,6 +36,8 @@ view catalogue(s: Store) {
     let found = if searched.is_empty() { listed } else { listed.matching(searched) }
     let title = if searched != "" {
         "Search"
+    } else if chosen == "flathub" {
+        "Flathub"
     } else if let p = place {
         p.label
     } else if category != "" { category_words(category) } else { "All apps" }
@@ -55,7 +59,7 @@ view catalogue(s: Store) {
                 stack(gap: .related) {
                     if s.reading != "" {
                         ui.Banner("Reading the sources", message: s.status, kind: .info)
-                    } else if s.trouble != "" {
+                    } else if chosen != "flathub" and s.trouble != "" {
                         ui.Banner(
                             "Could not read the sources",
                             message: if s.trouble.starts_with("unknown_action") {
@@ -67,7 +71,7 @@ view catalogue(s: Store) {
                             on act: refresh(s)
                         }
                     }
-                    if s.flathub_trouble != "" {
+                    if chosen == "flathub" and s.flathub_trouble != "" {
                         ui.Banner(
                             "Flathub could not be read",
                             message: s.flathub_trouble,
@@ -93,17 +97,18 @@ view catalogue(s: Store) {
                     }
                     // Keep earlier results while refreshing. A failed or pending
                     // first read says nothing about which apps are available.
-                    if not found.is_empty() or s.reading == "" and s.trouble == "" {
+                    let flathub = chosen == "flathub"
+                    if flathub or not found.is_empty() or s.reading == "" and s.trouble == "" {
                         if chosen == "" and searched == "" {
                             discover(s)
-                        } else if found.is_empty() {
+                        } else if found.is_empty() and (not flathub or s.flathub_next == 0) {
                             ui.EmptyState(
                                 "No apps found",
                                 message: "Try a different search or category.",
                                 icon: .store,
                             )
                         } else {
-                            app_list(found, s)
+                            app_list(found, s, flathub)
                         }
                     }
                 }
@@ -169,6 +174,15 @@ view catalogue_actions(s: Store, page: State<Text>) {
 view catalogue_sidebar(s: Store, places: List<Filter<App>>, chosen: State<Text>) {
     let categories = categories_of(browsable(s))
     std.places(chosen, places, "All apps", icon: "package") {
+        if s.flathub_next == 1 {
+            ui.NavItem("flathub", "Flathub", icon: .box) {
+                on select: set(chosen, "flathub").then(read_flathub(s))
+            }
+        } else {
+            ui.NavItem("flathub", "Flathub", icon: .box) {
+                on select: set(chosen, "flathub")
+            }
+        }
         if not categories.is_empty() {
             ui.NavSection("Categories") {
                 for c in categories {
@@ -261,10 +275,10 @@ view discover(s: Store) {
                 }
             }
             if featured.is_empty() and recent.is_empty() {
-                app_list(fresh, s)
+                app_list(fresh, s, false)
             } else {
                 ui.Section("All apps") {
-                    app_list(fresh, s)
+                    app_list(fresh, s, false)
                 }
             }
         }
@@ -280,7 +294,7 @@ view app_card(a: App) {
 }
 
 /// Apps as rows, the first `shown` of them.
-view app_list(items: List<App>, s: Store) {
+view app_list(items: List<App>, s: Store, flathub: Bool) {
     state opened: Option<App> = .none
     state shown: Int = 48
     stack(gap: .related) {
@@ -292,6 +306,11 @@ view app_list(items: List<App>, s: Store) {
         if items.len() > shown {
             ui.Button("Show more", icon: .chevron_down) {
                 on press: set(shown, shown + 48)
+            }
+        } else if flathub and s.flathub_next > 0 {
+            let label = if s.flathub_trouble != "" { "Try again" } else { "More from Flathub" }
+            ui.Button(label, icon: .chevron_down) {
+                on press: set(shown, shown + 48).then(read_flathub(s))
             }
         }
     }

@@ -308,6 +308,7 @@ d-5ynamzdl = Geprüfte App
 d-vihbdrl7 = Geprüfte Datei
 
 d-r4polcvt-filter-flatpak = Flatpak
+d-r4polcvt-filter-flathub_next = Nächste Flathub-Seite
 
 d-r4polcvt-filter-unanswered = Ohne Antwort
 
@@ -861,7 +862,7 @@ d-3asz6773 = Ein Paket, das ein Attestor geprüft hat, dem dieser Computer schon
     .doc = Ein Paket, das ein Attestor geprüft hat, dem dieser Computer schon vertraut.
 
 d-2klx4tra = Aktualisieren
-    .doc = Liest die Quellen des Arbeitsbereichs erneut: die Registries, Flathub und die Flatpak-Repositories dieses Computers, und was der Arbeitsbereich ausführt.
+    .doc = Liest die Registries und installierten Apps des Arbeitsbereichs sowie die Flatpak-Repositories dieses Computers.
 
 d-e3kequ3n = Lesen bewegt
     .doc = Das Lesen ging weiter: die Zeile, die das Fenster zeigt, während es läuft.
@@ -912,7 +913,18 @@ d-kcpgrqgg = Katalog übernehmen
 d-kcpgrqgg-status = Status
 
 d-f3masrhu = Flathub lesen
-    .doc = Liest Flathubs Katalog über seine eigene Such-API, eine Seite nach der anderen, und behält jede App neben denen der Registries.
+    .doc = Liest beim Stöbern auf Flathub eine weitere Seite.
+
+d-sus7osr6 = Nächste Flathub-Seite
+    .doc = Die nächste Seite auf Flathub. Null bedeutet, dass die letzte Seite geladen ist.
+
+d-f6v4i37d-page = Seite
+
+d-f6v4i37d-importing = Import
+
+d-f6v4i37d = Flathub-Seite
+    .w-flathub-did-not-answer-try-again = Flathub antwortet nicht. Versuche es später noch einmal.
+    .doc = Liest eine Seite mit Apps und gibt die Seitenzahl des Ergebnisses zurück.
     .w-flathub-s-catalogue-could-not-be = Flathubs Katalog konnte nicht gelesen werden: { $why }
 
 d-ij4f6k4m = Flathub-Angaben lesen
@@ -1229,6 +1241,7 @@ d-cm5whz4i = Einspruch~present
 d-bixeamzz = Status aktualisieren~present
 
 d-xo5mha7p = Katalog
+    .w-flathub = Flathub
     .w-search = Suche
     .w-all-apps = Alle Apps
     .w-app-store = App Store
@@ -1257,6 +1270,8 @@ d-nncj3afc = Entdecken
 d-alb5chrj = App-Karte
 
 d-ck3o6mji = App-Liste
+    .w-try-again = Erneut versuchen
+    .w-more-from-flathub = Mehr von Flathub
     .w-show-more = Mehr anzeigen
 
 d-pmrqekaa = App-Zeile

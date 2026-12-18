@@ -584,6 +584,9 @@ action open_app(app_name: Text) {
             m.ended("done", &done_words());
             assert_eq!(m.text(&m.root, "reading"), "", "the read is over");
             assert_eq!(m.text(&m.root, "status"), "Store refreshed.");
+            assert!(m.flathub.asked.borrow().is_empty(), "updates never wait for Flathub");
+            assert_eq!(m.apps().len(), 1);
+            m.call_root("read_flathub");
             let apps = m.apps();
             assert_eq!(
                 apps.len(),
@@ -605,7 +608,7 @@ action open_app(app_name: Text) {
             let page: serde_json::Value =
                 serde_json::from_str(asked[0].body.as_deref().expect("a body")).unwrap();
             assert_eq!(page["page"], 1);
-            assert_eq!(page["hits_per_page"], 500);
+            assert_eq!(page["hits_per_page"], 48);
             let glade = m.app("org.gnome.Glade");
             assert_eq!(m.text(&glade, "origin"), "flathub");
             assert_eq!(m.text(&glade, "registry"), "Flathub");
@@ -645,6 +648,7 @@ action open_app(app_name: Text) {
         {
             let m = Market::new();
             m.read();
+            m.call_root("read_flathub");
             let glade = m.app("org.gnome.Glade");
             m.call("show_details", vec![Value::resource(&m.root), Value::resource(&glade)]);
             assert!(m.flag(&glade, "details_read"), "the page read its documents");
@@ -773,6 +777,7 @@ action open_app(app_name: Text) {
         {
             let m = Market::new();
             m.read();
+            m.call_root("read_flathub");
             let spotify = m.app("com.spotify.Client");
             let before = m.engine.ops().len();
             let refused = m.try_call("get", vec![Value::resource(&spotify)]);
@@ -1007,6 +1012,7 @@ action open_app(app_name: Text) {
         {
             let m = Market::new();
             m.read();
+            m.call_root("read_flathub");
             let window = m.window();
             let tree = window.tree();
             assert!(
@@ -1348,13 +1354,21 @@ action open_app(app_name: Text) {
             let m = Market::new();
             *m.flathub.offline.borrow_mut() = true;
             m.read();
+            let mut window = m.window();
+            let item = of_kind(window.tree(), "ui.NavItem")
+                .into_iter()
+                .find(|item| item.props.get("label").and_then(Value::as_text) == Some("Flathub"))
+                .expect("the sidebar offers Flathub")
+                .key.clone();
+            window.fire(&item, "select").unwrap();
+            window.poll_patches().unwrap();
+
             assert_eq!(m.text(&m.root, "trouble"), "", "the read itself finished");
             assert!(
                 m.text(&m.root, "flathub_trouble").starts_with("Flathub did not answer"),
                 "{}",
                 m.text(&m.root, "flathub_trouble")
             );
-            let window = m.window();
             let tree = window.tree();
             let flathub = of_kind(tree, "ui.Banner")
                 .into_iter()
@@ -1370,11 +1384,28 @@ action open_app(app_name: Text) {
                     .and_then(Value::as_text)
                     .is_some_and(|m| m.starts_with("Flathub did not answer"))
             );
-            assert!(
-                !rows(tree).is_empty(),
-                "what the registry offered stands: {}",
-                dump(tree)
-            );
+            let retry = of_kind(tree, "ui.Button")
+                .into_iter()
+                .find(|button| button.props.get("label").and_then(Value::as_text) == Some("Try again"))
+                .expect("a failed page can be retried")
+                .key.clone();
+            *m.flathub.offline.borrow_mut() = false;
+            window.fire(&retry, "press").unwrap();
+            window.poll_patches().unwrap();
+            assert_eq!(rows(window.tree()), ["Glade"]);
+            assert_eq!(m.text(&m.root, "flathub_trouble"), "");
+            assert!(!of_kind(window.tree(), "ui.Button").iter().any(|b| b.props.get("label").and_then(Value::as_text) == Some("More from Flathub")));
+            let requests = m.flathub.asked.borrow().len();
+            m.call_root("read_flathub");
+            assert_eq!(m.flathub.asked.borrow().len(), requests, "already on the last page");
+            let updates = of_kind(window.tree(), "ui.NavItem")
+                .into_iter()
+                .find(|item| item.props.get("label").and_then(Value::as_text) == Some("Updates"))
+                .expect("updates are still available")
+                .key.clone();
+            window.fire(&updates, "select").unwrap();
+            window.poll_patches().unwrap();
+            assert_eq!(rows(window.tree()), ["Notes"]);
         }
 
         phase a_report_that_did_not_leave_stays_a_draft;
