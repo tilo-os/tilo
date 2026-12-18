@@ -1582,6 +1582,9 @@ fn changing_one_docks_size_leaves_the_other_at_its_chosen_size() {
     shell.harness.click_at(left.center().x, left.center().y);
     shell.exchange();
     settle(&mut shell);
+    assert!(shell.shows("Remove shortcut"));
+    shell.press("Back to dock");
+    settle(&mut shell);
     shell.press("Size");
     settle(&mut shell);
     shell.press("Regular");
@@ -1602,6 +1605,8 @@ fn changing_one_docks_size_leaves_the_other_at_its_chosen_size() {
 
     shell.harness.click_at(main.center().x, main.center().y);
     shell.exchange();
+    settle(&mut shell);
+    shell.press("Back to dock");
     settle(&mut shell);
     shell.press("Small");
     settle(&mut shell);
