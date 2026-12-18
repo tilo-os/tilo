@@ -209,9 +209,16 @@ fn encoded(reading: Result<Value, String>, folder: &str) -> Option<Vec<u8>> {
 /// Whether `write` changed the tree of `workspace`: a write of one of its records, the tree's
 /// own or a chunk of it.
 fn wrote_tree(write: &ResourceWrite, workspace: &str) -> bool {
-    write.workspace == workspace
-        && write.app == FILES_APP
-        && tree::chunk_of_record(&write.record).is_some()
+    if write.workspace != workspace || write.app != FILES_APP {
+        return false;
+    }
+    // A write received through the store names the document holding the tree record.
+    let record = match collab_types::store_content_resource(&write.record) {
+        Some((tree::TREE_KIND, id)) => id,
+        Some(_) => return false,
+        None => &write.record,
+    };
+    tree::chunk_of_record(record).is_some()
 }
 
 /// Wait until `workspace`'s tree changed: `Some` to read the folder again, and `None` when the
@@ -358,6 +365,34 @@ mod tests {
     use super::*;
     use std::sync::Arc;
     use tilo_action_policy::Answer;
+
+    #[tokio::test]
+    async fn folder_watch_follows_tree_records_and_their_stored_content() {
+        for chunk in [0, 1] {
+            let id = tree::chunk_document_id(chunk);
+            let document =
+                tilo_resource_store::content_id(collab_types::EVERY_MEMBER, tree::TREE_KIND, &id);
+            let other = tilo_resource_store::content_id(
+                collab_types::EVERY_MEMBER,
+                collab_types::store::WORKSPACE_MEMBERS_KIND,
+                &id,
+            );
+            for (record, expected) in [(id, Some(())), (document, Some(())), (other, None)] {
+                let (send, mut writes) = tokio::sync::broadcast::channel(1);
+                let write = ResourceWrite {
+                    workspace: "studio".into(),
+                    app: FILES_APP.into(),
+                    record,
+                    together: Arc::default(),
+                };
+                let mut elsewhere = send.subscribe();
+                send.send(write).unwrap();
+                drop(send);
+                assert_eq!(tree_wrote(&mut writes, "studio").await, expected);
+                assert_eq!(tree_wrote(&mut elsewhere, "elsewhere").await, None);
+            }
+        }
+    }
 
     /// A folder's entry names its time in milliseconds; a record keeps the second it fell in.
     /// `Shared plan.md` is listed with `new_file`'s own time, and Files#show then opens it.
