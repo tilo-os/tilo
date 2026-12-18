@@ -183,6 +183,10 @@ async function railMenus(tab, url) {
   await key(tab, 'Delete');
   await until(tab, 'document.querySelectorAll(".w-window-tab").length === 4', 'close the selected tab');
   await launcherTabs(tab, press, nativeKey);
+  await tab.evaluate("shell.openApp('shell')");
+  await until(tab, `document.querySelector('.w-split-primary [data-tl-dir="apps/tl/shell"]')?.innerText.includes('Schreibtischlayout')`,
+    'Shell settings in the app pane');
+  assert.ok(await tab.evaluate("!!workspaceButton() && !rail.innerText.includes('Schreibtischlayout')"));
   await tab.evaluate("shell.openApp('files')");
   await until(tab, `document.querySelector('.w-split-primary [data-tl-dir="apps/tl/files"]')?.innerText.includes('Dateien')`, 'Files');
   await open();

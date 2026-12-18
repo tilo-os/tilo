@@ -7490,9 +7490,9 @@ export function mountTilolangApp({
       const height = Math.max(44, Math.round(rect.height || 720));
       // Open empty (`scenario: ""`) — real state comes from the live workspace via `web_hydrate`
       const opts = {width, height, dark: isDark, scenario: ''};
-      // The desktop renders the layout. Opening Shell as an ordinary app
-      // still uses its declared window, the person's shell settings.
-      if (appId === 'so.tilo.shell' && container.classList.contains('tilo-web-rail')) opts.root = 'layout';
+      // The page defaults to the desktop. An app pane opens Shell's settings
+      // and knows the package directory before it learns the app ID.
+      if (appDir === 'apps/tl/shell') opts.root = webRail ? 'layout' : 'shell';
       if (locale) opts.locale = locale;
       const viewerId = client?.peer?.userPublicKey || '';
       if (viewerId) {
