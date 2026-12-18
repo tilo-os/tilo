@@ -43,7 +43,7 @@ impl ParsedWorkbook {
     /// (`xlsx`/`ods`) where that codec's export looks for them.
     pub(crate) fn apply(self, wb: &mut Workbook, format: &str) {
         for sheet in self.sheets {
-            let id = wb.add_sheet(&sheet.name);
+            let id = wb.add_sheet_with_visibility(&sheet.name, sheet.hidden);
             for (reference, cell) in sheet.cells {
                 wb.set_cell(&id, &reference, cell);
             }

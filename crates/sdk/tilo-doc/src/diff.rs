@@ -602,7 +602,7 @@ fn diff_sheet(old: &SheetView, new: &SheetView) -> SheetChange {
             (Some(_), Some(_)) | (None, None) => {}
         }
     }
-    let op = if name_change.is_some() || !cells.is_empty() {
+    let op = if old.hidden != new.hidden || name_change.is_some() || !cells.is_empty() {
         SheetOp::Changed
     } else {
         SheetOp::Equal

@@ -8,7 +8,7 @@ use crate::model::required_map;
 use crate::sheet::schema::{
     CELL_FORMULA, CELL_STYLE, CELL_TYPE, CELL_VALUE, KEY_SHEET_META, KEY_SHEET_PRESERVED,
     KEY_SHEET_PROPS, KEY_SHEET_SCHEMA, KEY_SHEET_SCHEMA_VERSION, KEY_SHEETS, SHEET_CELLS,
-    SHEET_NAME, SHEET_ORDER, SHEET_SCHEMA_ID, SHEET_SCHEMA_VERSION,
+    SHEET_HIDDEN, SHEET_NAME, SHEET_ORDER, SHEET_SCHEMA_ID, SHEET_SCHEMA_VERSION,
 };
 use crate::sheet::snapshot::{CellType, CellView, SheetView, WorkbookSnapshot};
 use automerge::transaction::Transactable;
@@ -182,7 +182,9 @@ pub fn materialize_sheet(doc: &AutoCommit, c: &SheetContainers, id: &str) -> She
         id: id.to_string(),
         name,
         cells,
-        hidden: false,
+        hidden: sheet_obj(doc, c, id)
+            .and_then(|obj| doc.bool_at(&obj, SHEET_HIDDEN))
+            .unwrap_or(false),
     }
 }
 
@@ -280,12 +282,20 @@ impl Workbook {
     }
 
     pub fn add_sheet(&mut self, name: &str) -> String {
+        self.add_sheet_with_visibility(name, false)
+    }
+
+    /// Append an imported sheet with its initial visibility in the same change.
+    pub fn add_sheet_with_visibility(&mut self, name: &str, hidden: bool) -> String {
         let after = self.sheet_ids_in_order().last().cloned();
-        self.add_sheet_after(name, after.as_deref())
+        self.insert_sheet(name, after.as_deref(), hidden)
     }
 
     /// Add a sheet after the sheet with id `after`, or at the front if `None`.
-    ///
+    pub fn add_sheet_after(&mut self, name: &str, after: Option<&str>) -> String {
+        self.insert_sheet(name, after, false)
+    }
+
     /// # Panics
     ///
     /// Panics if the sheets container no longer resolves in `self.doc` — see the note on
@@ -294,7 +304,7 @@ impl Workbook {
         clippy::unwrap_used,
         reason = "self.c.sheets was resolved by open()/init() at construction and this API never invalidates it"
     )]
-    pub fn add_sheet_after(&mut self, name: &str, after: Option<&str>) -> String {
+    fn insert_sheet(&mut self, name: &str, after: Option<&str>, hidden: bool) -> String {
         let key = sheet_order_after(&self.doc, &self.c, after);
         let id = self.ids.mint();
         let obj = self
@@ -305,11 +315,30 @@ impl Workbook {
             .put(&obj, SHEET_ORDER, ScalarValue::Bytes(key))
             .unwrap();
         self.doc.put(&obj, SHEET_NAME, name).unwrap();
+        if hidden {
+            self.doc.put(&obj, SHEET_HIDDEN, true).unwrap();
+        }
         self.doc
             .put_object(&obj, SHEET_CELLS, ObjType::Map)
             .unwrap();
         self.doc.commit();
         id
+    }
+
+    /// Change only the visibility field. Returns false for an unknown sheet.
+    #[allow(
+        clippy::unwrap_used,
+        reason = "the sheet map was just resolved and cannot disappear during this edit"
+    )]
+    pub fn set_sheet_hidden(&mut self, id: &str, hidden: bool) -> bool {
+        let Some(obj) = sheet_obj(&self.doc, &self.c, id) else {
+            return false;
+        };
+        if self.doc.bool_at(&obj, SHEET_HIDDEN).unwrap_or(false) != hidden {
+            self.doc.put(&obj, SHEET_HIDDEN, hidden).unwrap();
+            self.doc.commit();
+        }
+        true
     }
 
     fn cells_container(&mut self, sheet_id: &str) -> Option<ObjId> {

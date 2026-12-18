@@ -1,7 +1,8 @@
 //! The canonical spreadsheet automerge layout (schema v1). Public ABI: the
 //! spreadsheet codecs and the workbook snapshot depend on these field names. A
 //! workbook is a separate CRDT schema from the rich-text [`crate::schema`]: `sheets
-//! : Map<sheet_id, sheet>`, a sheet's `order` (fractional tab key), `name` and
+//! : Map<sheet_id, sheet>`, a sheet's `order` (fractional tab key), `name`, optional
+//! `hidden` (boolean, absent means visible) and
 //! `cells : Map<cell_ref, cell>`, a cell's `value`, `type`, optional `formula`
 //! (source without the leading `=`) and `style`, plus `meta` with `props` and
 //! `preserved` parts. Cells keyed by A1 reference is the CRDT-friendly shape: two
@@ -20,6 +21,7 @@ pub const KEY_SHEET_PROPS: &str = "props";
 
 pub const SHEET_ORDER: &str = "order";
 pub const SHEET_NAME: &str = "name";
+pub const SHEET_HIDDEN: &str = "hidden";
 pub const SHEET_CELLS: &str = "cells";
 
 pub const CELL_VALUE: &str = "value";

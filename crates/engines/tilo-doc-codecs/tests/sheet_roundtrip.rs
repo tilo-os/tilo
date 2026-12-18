@@ -861,6 +861,74 @@ fn ods_visibility_rejects_ambiguous_or_incomplete_rules() {
 }
 
 #[test]
+fn ods_visibility_and_xlsx_survive_workbook_import_reload_and_export() {
+    let mut snap = snapshot_of(vec![
+        ("Inventory", vec![number_cell("A1", "12", None)]),
+        ("Notes", vec![number_cell("A1", "7", None)]),
+    ]);
+    snap.sheets[1].hidden = true;
+    let preserved = std::collections::BTreeMap::new();
+    let mut hidden = Vec::new();
+    for (codec, bytes) in [
+        (
+            &XlsxCodec as &dyn SheetProvider,
+            XlsxCodec::export_snapshot(&snap, &preserved).unwrap(),
+        ),
+        (
+            &OdsCodec as &dyn SheetProvider,
+            OdsCodec::export_snapshot(&snap, &preserved).unwrap(),
+        ),
+    ] {
+        let mut imported = imp(codec, &bytes);
+        let loaded = Workbook::load(&imported.save()).unwrap();
+        let reopened = imp(codec, &codec.export(&loaded).unwrap());
+        for wb in [&imported, &loaded, &reopened] {
+            let view = wb.materialize();
+            assert_eq!(view.sheets.len(), 2);
+            for (sheet, expected) in view.sheets.iter().zip(&snap.sheets) {
+                assert_eq!(sheet.name, expected.name);
+                assert_eq!(sheet.cells, expected.cells);
+                hidden.push(sheet.hidden);
+            }
+        }
+    }
+    assert_eq!(hidden, [false, true].repeat(6));
+}
+
+#[test]
+fn sheet_visibility_merges_with_cell_edits_without_replacing_the_sheet() {
+    let mut wb = Workbook::new();
+    let id = wb.add_sheet("Notes");
+    assert!(wb.set_cell(&id, "A1", CellInput::number("7")));
+    let mut wb = Workbook::load(&wb.save()).unwrap();
+    let before = wb.materialize();
+    assert!(!before.sheets[0].hidden);
+    let versions = wb.versions().len();
+    assert!(!wb.set_sheet_hidden("missing", true));
+    assert!(wb.set_sheet_hidden(&id, false));
+    assert_eq!(wb.versions().len(), versions);
+
+    let mut peer = wb.fork();
+    assert!(wb.set_sheet_hidden(&id, true));
+    assert!(wb.set_sheet_hidden(&id, true));
+    assert_eq!(wb.versions().len(), versions.saturating_add(1));
+    let diff = tilo_doc::diff_workbooks(&before, &wb.materialize());
+    assert_eq!(diff.changed_sheets().count(), 1);
+    assert_eq!(diff.summary.cells_changed, 0);
+    assert!(peer.set_cell(&id, "B1", CellInput::text("Rates")));
+    wb.merge(&mut peer);
+    peer.merge(&mut wb);
+    assert_eq!(wb.materialize(), peer.materialize());
+    assert!(peer.materialize().sheets[0].hidden);
+    assert!(peer.set_sheet_hidden(&id, false));
+    wb.merge(&mut peer);
+    let reopened = Workbook::load(&wb.save()).unwrap();
+    assert!(!reopened.materialize().sheets[0].hidden);
+    assert_eq!(reopened.cell(&id, "A1").unwrap().value, "7");
+    assert_eq!(reopened.cell(&id, "B1").unwrap().value, "Rates");
+}
+
+#[test]
 fn malformed_ods_parts_never_apply_partial_visibility_or_cells() {
     let (content, styles) = visibility_parts(HIDE, "", CHILD, "Local");
     let mut invalid_utf8 = styles.as_bytes().to_vec();
