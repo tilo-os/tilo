@@ -859,7 +859,7 @@ pub async fn chat_saying(peer: &Link, host: &DaemonHost, workspace: &str, text: 
     .await
 }
 
-/// Read the phone's actual Chat documents, including rich-text marks omitted by AutoSerde.
+/// Read the phone's actual Chat documents, including rich-text marks omitted by `AutoSerde`.
 pub async fn chat_matching<T>(
     peer: &Link,
     host: Option<&DaemonHost>,
