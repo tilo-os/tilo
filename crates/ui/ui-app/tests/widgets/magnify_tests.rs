@@ -1018,6 +1018,26 @@ fn a_wheel_moves_the_dock_under_a_stationary_pointer() {
 }
 
 #[test]
+fn trackpad_drift_does_not_reverse_a_crowded_shelf() {
+    let mut driver = crowded_shelf();
+    let point = driver.targets()["t2"].center();
+    driver.hover_at(point.x, point.y);
+    assert!(settle(&mut driver, &mut Vec::new()));
+    let stroke = |x, y| WindowEvent::MouseWheel {
+        device_id: DeviceId::dummy(),
+        delta: MouseScrollDelta::PixelDelta(winit::dpi::PhysicalPosition::new(x, y)),
+        phase: TouchPhase::Moved,
+    };
+    let offset = |driver: &mut Driver| driver.widget_mut::<Scrollable>().unwrap().offset_x();
+    driver.send(&stroke(1.0, -60.0));
+    assert_eq!(offset(&mut driver), 60.0);
+    driver.send(&stroke(-40.0, 2.0));
+    assert_eq!(offset(&mut driver), 100.0);
+    driver.send(&stroke(-2.0, 36.0));
+    assert_eq!(offset(&mut driver), 64.0);
+}
+
+#[test]
 fn new_mail_while_pressing_a_tile_preserves_its_press_and_settles() {
     use tilo_ui_app::widget::{ButtonProps, ButtonRole};
     use tilo_ui_base::component::{Event, Fired, Intent};

@@ -217,7 +217,7 @@ impl Scrollable {
             && let MouseScrollDelta::LineDelta(x, y) = *delta
         {
             let across = self.axis_has_horizontal();
-            let ticks = if across && x != 0.0 { x } else { y };
+            let ticks = if across && x.abs() >= y.abs() { x } else { y };
             return self.advance_strip(-ticks * line, tilo_ui_base::tokens::MotionSource::Pointer);
         }
         self.scroll_to.take_over(tilo_ui_base::motion::frame_now());
@@ -280,7 +280,23 @@ impl Scrollable {
                 -f32_of_f64(pp.y / scale_factor),
             ),
         };
-        if shift && self.axis_has_horizontal() && dx == 0.0 {
+        // A trackpad often reports a little sideways drift during a
+        // vertical stroke. Feed the stronger component to a horizontal
+        // control strip, including the samples used for its release velocity.
+        // Leave a surrounding page the gesture when there is no more strip.
+        if pixel && self.horizontal_strip() && !self.snaps() && dy.abs() > dx.abs() {
+            let can_move = if dy > 0.0 {
+                self.offset_x + self.viewport_w < self.content_w - FIT_EPS
+            } else {
+                self.offset_x > FIT_EPS
+            };
+            if !can_move && !self.band.is_stretched(tilo_ui_base::motion::frame_now()) {
+                self.kinetic.reset();
+                return false;
+            }
+            dx = dy;
+            dy = 0.0;
+        } else if shift && self.axis_has_horizontal() && dx == 0.0 {
             dx = dy;
             dy = 0.0;
         }

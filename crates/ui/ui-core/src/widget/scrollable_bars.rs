@@ -354,7 +354,11 @@ impl Scrollable {
                     &RoundedRect::from_rect(track, self.bar_thickness / 2.0),
                 );
             }
-            let thumb = tilo_ui_base::scroll::scrollbar::thumb_face(thumb, vertical, progress);
+            let thumb = if self.strip && self.overlay {
+                tilo_ui_base::scroll::scrollbar::strip_thumb_face(thumb, vertical, progress)
+            } else {
+                tilo_ui_base::scroll::scrollbar::thumb_face(thumb, vertical, progress)
+            };
             let radius = thumb.width().min(thumb.height()) / 2.0;
             let color = tilo_ui_base::scroll::scrollbar::thumb_color(theme, active || self.focused)
                 .with_alpha_factor(opacity);

@@ -195,12 +195,28 @@ fn reveal_target(theme: &Theme, near: bool) -> f64 {
 /// Keep the centre and both ends fixed, even on a very short track.
 #[must_use]
 pub fn thumb_face(thumb: Rect, vertical: bool, progress: f64) -> Rect {
+    revealed_face(thumb, vertical, progress, false)
+}
+
+/// A strip has one row of controls, often with running indicators right
+/// beside the track. Only the resting ink shrinks. Hit geometry is shared.
+#[must_use]
+pub fn strip_thumb_face(thumb: Rect, vertical: bool, progress: f64) -> Rect {
+    revealed_face(thumb, vertical, progress, true)
+}
+
+fn revealed_face(thumb: Rect, vertical: bool, progress: f64, strip: bool) -> Rect {
     let width = if vertical {
         thumb.width()
     } else {
         thumb.height()
     };
-    let rest = (width * 0.5).clamp(3.0, 4.0).min(width);
+    let rest = if strip {
+        2.0
+    } else {
+        (width * 0.5).clamp(3.0, 4.0)
+    }
+    .min(width);
     let inset = (width - rest) * 0.5 * (1.0 - progress);
     if vertical {
         thumb.inflate(-inset, 0.0)
@@ -658,6 +674,11 @@ mod tests {
                 (Rect::new(0., 0., 8., 70.), true, Rect::new(2., 0., 6., 70.)),
                 (Rect::new(0., 0., 5., 12.), false, Rect::new(0., 4., 5., 8.)),
             ] {
+                let marker = strip_thumb_face(thumb, vertical, reveal.progress(&theme, false));
+                assert_eq!(marker.center(), thumb.center());
+                assert_eq!(marker.width().min(marker.height()), 2.0);
+                assert_eq!(strip_thumb_face(thumb, vertical, reveal.progress(&theme, true)), thumb);
+                assert_eq!(strip_thumb_face(thumb, vertical, reveal.progress(&Theme::high_contrast(), false)), thumb);
                 assert_eq!(thumb_face(thumb, vertical, reveal.progress(&theme, false)), rest);
                 assert_eq!(thumb_face(thumb, vertical, reveal.progress(&theme, true)), thumb);
                 assert_eq!(thumb_face(thumb, vertical, reveal.progress(&Theme::high_contrast(), false)), thumb);
