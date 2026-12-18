@@ -429,7 +429,7 @@ function morphNode(existing, next, activeEl, preserveInputValue) {
   for (const attr of existing.getAttributeNames()) {
     if (attr === 'open' && keepOpen) continue;
     if (attr === 'disabled' && existing.classList.contains('w-tool-page')) continue;
-    if (attr === 'data-paged' && existing.classList.contains('document-tools')) continue;
+    if ((attr === 'data-paged' || attr === 'data-slots') && existing.classList.contains('document-tools')) continue;
     if (attr === 'data-show' && existing.classList.contains('w-history-jump')) continue;
     if (attr === 'popover' && existing.matches('.w-msg > .w-hover-toolbar')) continue;
     if (attr === 'data-sidebar-collapsed' || attr === 'data-drawer-open' || attr === 'data-restoring') continue;
@@ -945,27 +945,51 @@ function navigateStrip(event, lane, shortcut, vertical = false, select = false) 
 function documentTools(surface) {
   const win = surface.ownerDocument.defaultView;
   const selector = '.w-nav-head.document-tools > .w-toolbar';
-  function update(strip) {
+  const slots = win.CSS.supports('width: calc(100% / attr(data-slots type(<number>)))');
+  function update(strip, layout = false) {
     const head = strip.parentElement;
     const next = head.querySelector(':scope > .w-tool-page[data-step="1"]');
     if (!next) return;
     const prev = head.querySelector(':scope > .w-tool-page');
-    const width = strip.clientWidth, total = strip.scrollWidth;
-    const room = width + prev.offsetWidth + next.offsetWidth;
-    const at = Math.abs(strip.scrollLeft);
-    // Reserve at least 80px for commands between the paging buttons.
-    const paged = room >= (win.matchMedia('(pointer: coarse)').matches ? 168 : 144) && total > room;
-    if (paged !== head.hasAttribute('data-paged')) {
+    if (layout) {
+      const room = strip.clientWidth + prev.offsetWidth + next.offsetWidth;
+      const touch = win.matchMedia('(pointer: coarse)').matches;
+      const buttons = slots ? [...strip.querySelectorAll(':scope > button')] : [];
+      const icons = buttons.length && buttons.every(b => b.matches('.w-btn.icon-only'));
+      // Square icon buttons keep their height even when their columns widen.
+      // Reserve one whole target per column, including after the arrows appear.
+      const pitch = icons && Math.max(touch ? 44 : 30, ...buttons.map(b => b.offsetHeight));
+      const overflow = icons ? pitch * buttons.length > room : strip.scrollWidth > room;
+      const paged = overflow && room >= (touch ? 176 : 144);
       head.toggleAttribute('data-paged', paged);
+      if (icons) {
+        const count = Math.max(1, Math.floor(strip.clientWidth / pitch));
+        if (Number(head.dataset.slots) !== count) head.dataset.slots = count;
+      } else head.removeAttribute('data-slots');
     }
+    const at = Math.abs(strip.scrollLeft);
     prev.toggleAttribute('disabled', at < 1);
-    next.toggleAttribute('disabled', at >= total - strip.clientWidth - 1);
+    next.toggleAttribute('disabled', at >= strip.scrollWidth - strip.clientWidth - 1);
+  }
+  // Vertical trackpad deltas can be much smaller than a snap interval.
+  // Keep their fractional progress while the browser snaps the visible strip.
+  const wheels = new WeakMap();
+  function scrollTools(strip, delta, time) {
+    const end = strip.scrollWidth - strip.clientWidth;
+    const at = Math.abs(strip.scrollLeft);
+    const wheel = wheels.get(strip);
+    const from = wheel?.at === at && time - wheel.time < 180 ? wheel.to : at;
+    const to = Math.max(0, Math.min(end, from + delta));
+    if (to === from) return false;
+    strip.scrollLeft = (strip.matches(':dir(rtl)') ? -1 : 1) * to;
+    wheels.set(strip, {time, to, at:Math.abs(strip.scrollLeft)});
+    return true;
   }
   const observer = new win.ResizeObserver(entries => {
     // Observe the header. Showing the buttons changes the strip's own width.
     for (const {target} of entries) {
       const strip = target.querySelector(':scope > .w-toolbar');
-      if (strip) update(strip);
+      if (strip) update(strip, true);
     }
   });
   surface.addEventListener('scroll', event => {
@@ -976,7 +1000,7 @@ function documentTools(surface) {
     if (!page) return;
     const strip = page.parentElement.querySelector(':scope > .w-toolbar');
     const direction = strip.matches(':dir(rtl)') ? -1 : 1;
-    const step = Math.max(40, strip.clientWidth - 36);
+    const step = strip.parentElement.dataset.slots ? strip.clientWidth : Math.max(40, strip.clientWidth - 36);
     strip.scrollBy({left:direction * Number(page.dataset.step) * step,
       behavior:win.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth'});
   });
@@ -986,6 +1010,7 @@ function documentTools(surface) {
     if (strip) navigateStrip(event, strip, ':scope > button');
   });
   return {
+    scrollTools,
     refresh() {
       observer.disconnect();
       for (const strip of surface.querySelectorAll(selector)) observer.observe(strip.parentElement);
@@ -4930,6 +4955,10 @@ export function mountTilolangApp({
     if (!strip?.matches('.strip.across, .w-toolbar') || strip.scrollWidth <= strip.clientWidth) return;
     const before = strip.scrollLeft;
     const step = ev.deltaMode === 1 ? 16 : ev.deltaMode === 2 ? strip.clientWidth : 1;
+    if (tools && strip.matches('.document-tools[data-slots] > .w-toolbar')) {
+      if (tools.scrollTools(strip, ev.deltaY * step, ev.timeStamp)) ev.preventDefault();
+      return;
+    }
     const direction = strip.matches(':dir(rtl)') ? -1 : 1;
     strip.scrollLeft += direction * ev.deltaY * step;
     if (strip.scrollLeft !== before) ev.preventDefault();

@@ -3383,9 +3383,25 @@ button.w-quote-lines:hover .w-quote-body { color: inherit; }
   & > .w-nav-head-lead { flex: none; }
   & > .w-nav-head-lead:empty { display: none; }
   & > .w-toolbar {
-    min-width: 0; gap: 2px; padding-inline: 0; flex-wrap: nowrap; overflow-x: auto;
+    flex: 1 1 0; min-width: 0; gap: 2px; padding-inline: 0; flex-wrap: nowrap; overflow-x: auto;
     scrollbar-width: none; border: none; background: transparent;
     @media (forced-colors: active) { scrollbar-width: auto; }
+  }
+  /* Each snap position shows a whole set of commands. Group rules sit
+     on column boundaries so a divider never consumes a touch target. */
+  &[data-slots] {
+    --tool-slots: attr(data-slots type(<number>));
+    & > .w-toolbar {
+      gap: 0; scroll-snap-type: inline mandatory; border-radius: 0;
+      & > .w-btn.icon-only {
+        position: relative; flex: 0 0 calc(100% / var(--tool-slots)); scroll-snap-align: start;
+      }
+      & > .w-toolbar-sep { display: none; }
+      & > .w-toolbar-sep + .w-btn::before {
+        content: ""; position: absolute; inset-inline-start: -1px; height: 18px;
+        width: 1px; background: var(--tilo-border); pointer-events: none;
+      }
+    }
   }
   &[data-paged] > .w-tool-page {
     display: inline-flex; flex: none; width: 32px; height: 36px; padding: 0;
@@ -4290,8 +4306,23 @@ button.w-quote-lines:hover .w-quote-body { color: inherit; }
 @property --strip-end-fade { syntax: "<length>"; inherits: false; initial-value: 0px; }
 @keyframes strip-start { from { --strip-start-fade: 0px; } to { --strip-start-fade: 24px; } }
 @keyframes strip-end { from { --strip-end-fade: 24px; } to { --strip-end-fade: 0px; } }
+/* A touch strip too narrow for paging arrows still shows where the
+   visible commands sit. Let native scrolling drive the marker directly. */
+@keyframes tool-position { from { background-position-x: 0%; } to { background-position-x: 100%; } }
+.w-nav-head.document-tools[data-slots]:not([data-paged]):has(> .w-tool-page:enabled) > .w-toolbar {
+  scrollbar-width: thin;
+  @supports (animation-timeline: scroll(self inline)) {
+    @media (forced-colors: none) {
+      scrollbar-width: none;
+      background: linear-gradient(color-mix(in srgb, var(--tilo-text-dim) 58%, transparent) 0 0) left bottom / 25% 2px no-repeat;
+      animation: tool-position linear both;
+      animation-timeline: scroll(self inline);
+      &:dir(rtl) { animation-direction: reverse; }
+    }
+  }
+}
 @supports (animation-timeline: scroll(self inline)) {
-  .w-nav-head.document-tools > .w-toolbar,
+  .w-nav-head.document-tools:not([data-slots]) > .w-toolbar,
   .w-docked-foot .w-scroll.strip.across:has(.w-chip-rm),
   .w-chrome-body .w-scroll.strip:has(.w-magnify):not([data-wave-room]) {
     --run-direction: to bottom;

@@ -232,7 +232,9 @@ test('styled paragraphs follow peer edits and send the text surrounding a real k
 
 test('standalone touch document pages tools without clipping the document or covering actions', async t => {
   const css = readFileSync(new URL('../../../../ui/ui-base/src/web_components.css', import.meta.url), 'utf8');
-  const buttons = Array.from({length:14}, (_,i) => '<button class="w-btn icon-only">' + i + '</button>').join('');
+  const buttons = Array.from({length:14}, (_,i) =>
+    (i && i % 4 === 0 ? '<span class="w-toolbar-sep"></span>' : '') +
+    '<button class="w-btn icon-only">' + i + '</button>').join('');
   const html = '<div style="width:320px"><header class="w-nav-head"><div class="w-nav-head-lead">' +
     '<button class="w-btn w-sidebar-toggle">☰</button></div><div class="w-toolbar">' + buttons +
     '</div><div class="w-nav-actions"><button class="w-btn icon-only">+</button></div></header>' +
@@ -258,10 +260,57 @@ test('standalone touch document pages tools without clipping the document or cov
     await new Promise(requestAnimationFrame);
     const rect = el => el.getBoundingClientRect();
     const start = prev.disabled && !next.disabled;
-    for (let i = 0; i < 15 && !next.disabled; i++) {
-      next.click();
-      await new Promise(requestAnimationFrame);
+    const tick = () => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+    const seen = new Set();
+    function inspect() {
+      const bounds = rect(tools);
+      for (const button of tools.querySelectorAll('button')) {
+        const r = rect(button);
+        const visible = Math.min(bounds.right, r.right) - Math.max(bounds.left, r.left);
+        if (visible <= 1) continue;
+        if (visible < r.width - 1 || r.width < 44) throw Error('Clipped tool ' + button.textContent);
+        seen.add(button.textContent);
+      }
     }
+    for (const dir of ['rtl','ltr']) {
+      tools.parentElement.dir = dir;
+      tools.scrollLeft = 0;
+      await tick();
+      inspect();
+      for (let i = 0; i < 8; i++) {
+        tools.dispatchEvent(new WheelEvent('wheel', {bubbles:true, cancelable:true, deltaY:7}));
+      }
+      await tick();
+      if (Math.abs(tools.scrollLeft) < 1) throw Error('Fine wheel input was lost');
+      inspect();
+      for (let i = 0; i < 15 && !next.disabled; i++) {
+        next.click();
+        await tick();
+        inspect();
+      }
+      if (!next.disabled || seen.size !== 14) throw Error('Skipped tools in ' + dir + ': ' + [...seen]);
+      seen.clear();
+    }
+    const header = tools.parentElement.parentElement;
+    header.style.width = '268px';
+    await tick();
+    if (prev.offsetWidth || next.offsetWidth) throw Error('Too narrow for paging');
+    tools.scrollLeft = 0;
+    await tick();
+    const marker = () => getComputedStyle(tools).backgroundPositionX;
+    const leading = marker();
+    tools.scrollLeft = tools.scrollWidth;
+    await tick();
+    inspect();
+    if (CSS.supports('animation-timeline: scroll(self inline)') && marker() === leading) throw Error('Static scroll marker');
+    header.style.width = '760px';
+    await tick();
+    if (prev.offsetWidth || next.offsetWidth || tools.scrollWidth > tools.clientWidth) throw Error('Unneeded paging');
+    header.style.width = '320px';
+    await tick();
+    tools.scrollLeft = tools.scrollWidth;
+    await tick();
+    inspect();
     return [start, next.offsetWidth, next.disabled, !prev.disabled,
       rect(tools.lastElementChild).right <= rect(next).left + 1,
       rect(next).right <= rect(root.querySelector('.w-nav-actions')).left + 1,
