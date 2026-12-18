@@ -536,6 +536,10 @@ async fn flow_laptop_picks_the_canvas_shell_and_it_is_their_layout() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn flow_chat_turn_writes_a_view_backed_by_a_dataset() {
     const QUESTION: &str = "Child mortality in Africa by country since 2000";
+    const SHEETS: &str = "so.tilo.sheets";
+    const BOOK: &str = "tl:so.tilo.sheets:root-lpy3iqko";
+    const TITLE: &str = "Child mortality per 1,000 live births (fictional sample)";
+
     let f = Box::pin(rig_admitting(&[], &["chat", "sheets"])).await;
     let fake = fake_model_providers::FakeProviders::start().await.unwrap();
     let laptop = f.client(&f.laptop_session, &f.laptop, "laptop");
@@ -559,8 +563,6 @@ async fn flow_chat_turn_writes_a_view_backed_by_a_dataset() {
 
     // The source data is fictional. Put it in the workspace through Sheets, outside
     // the conversation, so an echo of the question cannot supply the result.
-    const SHEETS: &str = "so.tilo.sheets";
-    const BOOK: &str = "tl:so.tilo.sheets:root-lpy3iqko";
     let cells = [
         "Country", "2000", "2020", "Luma", "71", "35", "Neri", "83", "46",
     ];
@@ -583,7 +585,6 @@ async fn flow_chat_turn_writes_a_view_backed_by_a_dataset() {
     )
     .await
     .expect("the laptop writes the sample dataset");
-    const TITLE: &str = "Child mortality per 1,000 live births (fictional sample)";
     fake.reply_with_tool(
         QUESTION,
         "answer_with_document",
