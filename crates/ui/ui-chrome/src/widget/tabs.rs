@@ -3586,6 +3586,7 @@ impl Widget for TabBar {
             self.toolbar_row.measure_strip(
                 theme,
                 (width - 2.0 * super::window_controls::EDGE_INSET).max(0.0),
+                false,
             );
         }
         // `TAB_BAR_HEIGHT` is a fixed 44px layout constant, well inside `f32`'s

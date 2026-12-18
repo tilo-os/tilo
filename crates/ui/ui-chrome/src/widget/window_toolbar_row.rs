@@ -763,8 +763,8 @@ impl ToolbarRow {
         self.strip.height()
     }
 
-    pub(crate) fn measure_strip(&mut self, theme: &Theme, width: f64) -> bool {
-        self.strip.measure(theme, width)
+    pub(crate) fn measure_strip(&mut self, theme: &Theme, width: f64, floating: bool) -> bool {
+        self.strip.measure(theme, width, floating)
     }
 
     pub(crate) fn place_strip(&mut self, rect: Rect) {

@@ -1,4 +1,4 @@
-//! A notice's own strip, where the window is compact: the notice's whole text, on up to two lines,
+//! A notice's own strip, where the window is compact: the notice's text
 //! and its actions as buttons that name themselves, on the bar's own surface. The row stands as it
 //! does without a notice, and the strip comes and goes on the standard motion. The shell's bar
 //! grows by the strip, so the window's content moves down once as the notice comes and back once it
@@ -10,7 +10,10 @@ use tilo_ui::window_toolbar::ToolbarNotice;
 use tilo_ui_base::motion::Appearing;
 use tilo_ui_base::{tokens::EffectiveMotion, tokens::TextRole};
 
-const MAX_LINES: usize = 2;
+// A floating card can wrap a recovery instruction without taking rows
+// away from the application. The embedded strip shares the tab bar.
+const CARD_LINES: usize = 4;
+const BAR_LINES: usize = 2;
 
 #[derive(Clone, Debug, Default)]
 pub(super) struct NoticeStrip {
@@ -28,6 +31,7 @@ struct Measured {
     actions: Vec<String>,
     width: f64,
     text_scale: u32,
+    floating: bool,
     lines: Vec<String>,
     line_height: f64,
     gap: f64,
@@ -65,7 +69,7 @@ impl NoticeStrip {
     /// them; where it would be cut short there they go on rows of their own
     /// under it, as many to a row as fit, so the text keeps the whole
     /// width. Every button names itself.
-    pub(super) fn measure(&mut self, theme: &Theme, width: f64) -> bool {
+    pub(super) fn measure(&mut self, theme: &Theme, width: f64, floating: bool) -> bool {
         let before = self.height();
         if !self.open && !self.appearing.is_drawn() {
             self.notice = None;
@@ -88,6 +92,7 @@ impl NoticeStrip {
                     && m.actions == actions
                     && (m.width - width).abs() < 0.5
                     && m.text_scale == text_scale
+                    && m.floating == floating
             })
         {
             return false;
@@ -105,7 +110,7 @@ impl NoticeStrip {
                     &notice.text,
                     &style,
                     tilo_ui_base::num::f32_of_f64(spare.max(0.0)),
-                    MAX_LINES,
+                    if floating { CARD_LINES } else { BAR_LINES },
                 )
             };
             let lead = LOCATION_ICON_PX + gap;
@@ -180,6 +185,7 @@ impl NoticeStrip {
             actions,
             width,
             text_scale,
+            floating,
             lines,
             line_height,
             gap,
@@ -259,7 +265,39 @@ impl NoticeStrip {
         let opacity = tilo_ui_base::num::f32_of_f64(self.appearing.progress().clamp(0.0, 1.0));
         let text_rect = self.text_rect();
         let origin = self.rect.origin().to_vec2();
-        layered(scene, transform, self.rect, opacity, |scene| {
+        // Fade one composited surface. Painting the ground separately
+        // leaves a blank rectangle at either end of the transition.
+        let elevation = &theme.tokens.elevation.floating;
+        let pad = f64::from(theme.tokens.spacing.s3);
+        let card = self.rect.inflate(pad, 0.0);
+        let clip = if measured.floating {
+            tilo_ui_base::surface::shadow_bounds(card, elevation)
+                .unwrap_or(card)
+                .union(card)
+        } else {
+            self.rect
+        };
+        layered(scene, transform, clip, opacity, |scene| {
+            if measured.floating {
+                let radius = f64::from(theme.tokens.radii.panel);
+                tilo_ui_base::surface::shadow(scene, transform, card, radius, elevation);
+                let shape = vello::kurbo::RoundedRect::from_rect(card, radius);
+                let ground = theme.tokens.colors.surfaces.raised;
+                scene.fill(
+                    vello::peniko::Fill::NonZero,
+                    transform,
+                    ground,
+                    None,
+                    &shape,
+                );
+                scene.stroke(
+                    &vello::kurbo::Stroke::new(f64::from(theme.tokens.metrics.chrome_rule_px)),
+                    transform,
+                    tilo_ui_base::surface::edge_on(ground),
+                    None,
+                    &shape,
+                );
+            }
             let icon = Point::new(
                 text_rect.x0 + LOCATION_ICON_PX / 2.0,
                 text_rect.y0 + measured.line_height / 2.0,
@@ -310,6 +348,12 @@ impl super::ToolbarRow {
 
     pub(crate) fn strip_moving(&self) -> bool {
         self.strip.needs_frame()
+    }
+
+    /// Keep painting a departing card after it has stopped accepting input.
+    pub(crate) fn painted_strip_band(&self) -> Option<Rect> {
+        let rect = self.strip.rect();
+        (self.strip.appearing.is_drawn() && rect.area() > 0.0).then_some(rect)
     }
 
     /// Where the notice's strip stands while one is up and laid out.

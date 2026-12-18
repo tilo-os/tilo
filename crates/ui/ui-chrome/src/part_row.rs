@@ -436,8 +436,9 @@ impl PartRow {
 
     fn place_notice(&mut self, theme: &tilo_ui_base::theme::Theme, rect: Rect, window_height: f64) {
         let pad = f64::from(theme.tokens.spacing.s3);
-        let across = (rect.width() - 2.0 * pad).clamp(0.0, NOTICE_STRIP_MAX_WIDTH);
-        self.repaint |= self.row.measure_strip(theme, across);
+        // Leave a gutter outside the card as well as padding inside it.
+        let across = (rect.width() - 4.0 * pad).clamp(0.0, NOTICE_STRIP_MAX_WIDTH);
+        self.repaint |= self.row.measure_strip(theme, across, true);
         let strip = self.row.strip_height();
         let foot = rect.y0 + window_height - pad;
         let x0 = rect.center().x - across / 2.0;
@@ -614,7 +615,7 @@ impl PartRow {
         // where only the opacity changed or the strip disappeared.
         let strip = self
             .row
-            .strip_band()
+            .painted_strip_band()
             .map(|rect| (rect, self.row.strip_opacity()));
         self.repaint |= self.painted_strip != strip;
         self.painted_strip = strip;
@@ -629,28 +630,9 @@ impl PartRow {
             None,
             &band,
         );
-        let strip_card = self.strip_card(theme);
-        if let Some(card) = strip_card {
-            let card =
-                vello::kurbo::RoundedRect::from_rect(card, f64::from(theme.tokens.radii.control));
-            scene.fill(
-                vello::peniko::Fill::NonZero,
-                transform,
-                theme.tokens.colors.surfaces.raised,
-                None,
-                &card,
-            );
-            scene.stroke(
-                &vello::kurbo::Stroke::new(f64::from(theme.tokens.metrics.chrome_rule_px)),
-                transform,
-                tilo_ui_base::surface::edge_on(theme.tokens.colors.surfaces.raised),
-                None,
-                &card,
-            );
-        }
         // On a strip card the row and its controls take the ink that ground gives, the one a
         // disabled glyph is measured on, so every mark reads on the pill it stands on.
-        let on = if strip_card.is_some() {
+        let on = if strip.is_some() {
             theme.on_ground(theme.tokens.colors.surfaces.raised)
         } else {
             theme.clone()
@@ -992,13 +974,6 @@ impl PartRow {
         nodes
     }
 
-    /// The card a notice stands on over the app while one is up: the strip, padded at its
-    /// sides.
-    pub(crate) fn strip_card(&self, theme: &tilo_ui_base::theme::Theme) -> Option<Rect> {
-        let pad = f64::from(theme.tokens.spacing.s3);
-        self.row.strip_band().map(|strip| strip.inflate(pad, 0.0))
-    }
-
     /// Perform `action` on the part of the row `target` names (a `window-toolbar-*` part,
     /// a `window-search-*` part, or one of the window's own controls), as assistive
     /// technology and automation do; what it runs reaches the app as a press does, and a
@@ -1274,6 +1249,32 @@ mod tests {
                 "the app's parts keep their area before the search: {part:?}"
             );
         }
+    }
+
+    #[test]
+    fn a_phone_notice_keeps_the_recovery_instruction_and_action_inside_the_window() {
+        use tilo_ui::widget::toast::ToastKind;
+        use tilo_ui::window_toolbar::{ToolbarNotice, notify};
+
+        let mut row = PartRow::new();
+        let theme = Theme::light();
+        let bounds = Rect::new(0.0, 0.0, 320.0, 568.0);
+        let notice = ToolbarNotice::new(
+            "You cannot save the changes here. Ask the owner of this workspace for access.",
+            ToastKind::Error,
+        )
+        .action(ToolbarAction::new("retry", "refresh", "Try again"));
+        notify(Some(notice));
+        row.refresh_held_notice(&theme, bounds);
+        let (_, words, whole, buttons) = row.toolbar_row().strip_notice().expect("shown");
+        assert!(whole);
+        let button = buttons.first().expect("retry");
+        assert!(words.x1 <= button.x0 || words.y1 <= button.y0);
+        assert!(words.y0 >= bounds.y0 && button.y1 < bounds.y1);
+        assert!(words.x0 > 0.0 && button.x1 < bounds.x1);
+        notify(None);
+        row.refresh_held_notice(&theme, bounds);
+        assert!(row.toolbar_row().strip_notice().is_none());
     }
 
     #[test]
