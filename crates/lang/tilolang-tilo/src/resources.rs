@@ -5177,6 +5177,11 @@ impl ResourceStore {
             }
         }
         let who = stamp.invoked_by();
+        // Signed keystrokes share a gesture even when each has its own invocation.
+        let gesture = match stamp.context.and_then(|context| context.gesture) {
+            Some(id) => id.0.to_string(),
+            None => stamp.invocation.clone(),
+        };
         let named = (stamp.verb == Stamp::CHECKPOINT_VERB)
             .then(|| stamp.args.first()?.as_str().map(str::to_owned))
             .flatten();
@@ -5213,7 +5218,7 @@ impl ResourceStore {
                 serde_json::from_str::<Actor>(&stamp.suggested_by).ok()
             ),
             count: 1,
-            gesture: Some(stamp.invocation.clone()),
+            gesture: Some(gesture),
             invocation: Some(stamp.invocation),
             undoes: stamp.undoes,
             taken_back: Vec::new(),

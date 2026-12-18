@@ -259,6 +259,7 @@ fn a_run_of_signed_keystrokes_is_one_undo() {
     let item = add(&ada, &at, "Buy milk");
     let view = ada.view(APP);
     let store = ada.host.store();
+    let before = ada.versions(&item).len();
     let mut text = String::from("Buy milk");
     for letter in " today".chars() {
         text.push(letter);
@@ -267,6 +268,14 @@ fn a_run_of_signed_keystrokes_is_one_undo() {
         store.serve(None);
     }
     assert_eq!(title(&ada, &item), "Buy milk today");
+    let versions = ada.versions(&item);
+    let keys = &versions[before..];
+    assert_eq!(keys.len(), " today".len());
+    assert!(keys[0].gesture.is_some());
+    for pair in keys.windows(2) {
+        assert_ne!(pair[0].invocation, pair[1].invocation);
+        assert_eq!(pair[0].gesture, pair[1].gesture, "one entry in History");
+    }
     assert!(ada.undo_last());
     assert_eq!(
         title(&ada, &item),
