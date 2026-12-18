@@ -33,6 +33,9 @@ enum Stands {
 /// How the toolbar is shown, shared by the row that decides and the toolbar that draws.
 #[derive(Default)]
 struct Shown {
+    /// Input belongs to the strip as soon as it opens, including the first
+    /// animation frame when the painted opacity is still zero.
+    active: Cell<bool>,
     openness: Cell<f64>,
     changed: Cell<bool>,
 }
@@ -297,7 +300,7 @@ impl HoverToolbar {
     /// wrapped row (so list reordering does not hijack clicks on the row's buttons/checkboxes).
     #[must_use]
     pub fn claims_pointer(&self, point: Point) -> bool {
-        if self.shown.openness.get() > 0.0
+        if self.shown.active.get()
             && self
                 .layers
                 .children()
@@ -315,6 +318,7 @@ impl HoverToolbar {
 
     fn follow(&mut self) {
         let want = self.hovered || self.focused;
+        self.shown.active.set(want);
         let now = tilo_ui_base::motion::frame_now();
         if want != self.presence.is_open() {
             let source = if self.hovered {
@@ -373,6 +377,9 @@ impl Decorator for HoverToolbar {
             }
             _ => {}
         }
+        // Deliver the revealing move itself. A click can follow before
+        // the compositor has presented even one frame of the fade.
+        self.shown.active.set(self.hovered || self.focused);
         self.layers.handle_event(event, ctx);
         self.focused = self.focus_shows();
         self.follow();
@@ -457,7 +464,11 @@ impl Decorator for ToolbarFace {
                 | WindowEvent::MouseWheel { .. }
                 | WindowEvent::Touch(_)
         );
-        if pointer && !self.visible() {
+        if pointer
+            && !self.shown.active.get()
+            && !self.visible()
+            && self.bar.modal_capture().is_none()
+        {
             return;
         }
         self.bar.handle_event(event, ctx);

@@ -80,6 +80,29 @@ tilo_test_env::scenario! {
     }
 }
 
+#[test]
+fn the_first_click_does_not_wait_for_the_reveal_to_paint() {
+    use tilo_ui_base::synthetic_input::{cursor_moved, mouse_press, mouse_release};
+    let now = tilo_process_services::time::now();
+    tilo_process_services::time::testing::with_monotonic_time(now, || {
+        let mut laid = message();
+        let row = Widget::get_rect(&*laid);
+        let strip = Widget::children(&*laid)[1].get_rect();
+        let target = Point::new(strip.x0 + strip.width() / 4.0, strip.center().y);
+        laid.send(&cursor_moved(row.center().x, row.center().y));
+        laid.send(&cursor_moved(target.x, target.y));
+        assert!(laid.claims_pointer(target));
+        assert!(
+            laid.send(&mouse_press()),
+            "the visible action receives the down event"
+        );
+        assert!(
+            laid.send(&mouse_release()),
+            "the action completes before the next frame"
+        );
+    });
+}
+
 fn focus_button(widget: &mut dyn Widget, label: Option<&str>, done: &mut bool) {
     if *done {
         return;
