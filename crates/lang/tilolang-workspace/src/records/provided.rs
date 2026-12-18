@@ -1969,6 +1969,69 @@ action ran(b: Bridge, at: Text) {
         server.shutdown().await;
     }
 
+    /// Tasks imports Notes. The same person can list each collection through
+    /// its own app, but naming its parent cannot move it to the other's page.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn an_imported_parent_does_not_publish_its_children_in_the_importer() {
+        const NOTES: &str = "so.tilo.notes";
+        let dir = tempfile::tempdir().unwrap();
+        let (key, owner) = hosting_device();
+        let server = test_host(dir.path(), &key, &owner).await;
+        let workspaces = server.workspaces().clone();
+        workspaces.provide_tilolang(crate::host()).unwrap();
+        tilo_app_host::test_support::decide_record_reads(&workspaces);
+        let workspace = workspaces.create("Team").await.unwrap().workspace;
+        register(&workspaces);
+        let ada = hex::encode(owner.user_public_key);
+        let caller = Caller::authenticated(owner.user_public_key, owner.device_public_key)
+            .in_workspace(workspace.clone());
+        let root = add_tasks(&workspaces, &workspace, &ada, vec!["Plan".to_owned()]).await;
+        calls::call(
+            &workspaces,
+            &caller,
+            NOTES,
+            "new_note",
+            serde_json::json!({"title": "Plan"}),
+        )
+        .await
+        .expect("a note is made");
+        let notes = built_in(NOTES).unwrap().expect("Notes is built in");
+        let notebook = with_tl_record(
+            &workspaces,
+            &workspace,
+            &notes,
+            (member(tilo_actions::MemberId::person(ada.clone())), &ada),
+            |opened| {
+                Ok(tilolang_tilo::naming::resource_id(
+                    NOTES,
+                    &opened.open_root()?.id_string(),
+                ))
+            },
+        )
+        .await
+        .unwrap();
+        for (app, own, foreign) in [(TASKS, &root, &notebook), (NOTES, &notebook, &root)] {
+            let records = BuiltInRecords {
+                workspaces: workspaces.clone(),
+                app,
+                runtime: tokio::runtime::Handle::current(),
+            };
+            let under = |parent: &str| CatalogueQuery {
+                parent_resource: Some(parent.to_owned()),
+                max_results: 40,
+                ..CatalogueQuery::default()
+            };
+            assert!(!page_of(&records, &caller, under(own)).await.rows.is_empty());
+            assert!(
+                page_of(&records, &caller, under(foreign))
+                    .await
+                    .rows
+                    .is_empty()
+            );
+        }
+        server.shutdown().await;
+    }
+
     /// A thousand tasks, read a page at a time by the provider the dispatch asks: the record
     /// stays open for its reader between asks, and a task another write made since is offered
     /// by the next ask, its rows found by the exact action a caller re-resolves before it

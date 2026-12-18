@@ -2452,6 +2452,11 @@ impl Publications {
         published: &str,
     ) -> Option<(ResourceRef, Arc<ActionTypes>)> {
         let app = app_of(published)?;
+        // A loaded import can resolve a genuine parent of another app.
+        // A scoped catalogue holds only the parents of its own documents.
+        if self.own_app.as_deref().is_some_and(|own| own != app) {
+            return None;
+        }
         let path = published.strip_prefix(resource_id(app, "").as_str())?;
         let (doc, item) = tilolang_runtime::value::split_id(path)?;
         let types = self.types_of_doc(host, planner, doc)?;
