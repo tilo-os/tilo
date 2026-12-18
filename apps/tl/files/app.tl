@@ -583,6 +583,18 @@ agents action hold_entries(l: Listing, files: Files, source: Text) uses files, t
             }
         }
     }
+    // Retire vanished paths when the active folder catches up. A later file at
+    // the same path must not inherit the selection. A drag keeps its own payload.
+    if source == "workspace" and l.path == s.here and s.selected != "" {
+        let present = wanted.map(e -> e.path)
+        let remaining = s.chosen.filter(p -> present.contains(p) or parent_of(p) != s.here)
+        if remaining.len() != s.chosen.len() {
+            s.chosen = remaining
+        }
+        if not present.contains(s.selected) and parent_of(s.selected) == s.here {
+            s.selected = remaining.last() ?? ""
+        }
+    }
     if source == "disk" or source == "trash" {
         l.error = ""
         l.read = true
@@ -1359,9 +1371,9 @@ fn cloud_chosen_name(c: Cloud) -> Text {
     } else { "" }
 }
 
-/// The files a drag of `e` carries: every chosen entry when `e` is one of them, else `e` alone.
-fn dragged(s: Session, e: Entry) -> List<Text> {
-    if s.chosen.contains(e.path) { s.chosen } else { [e.path] }
+/// A drag or row command takes the whole selection only when it includes this path.
+fn row_paths(chosen: List<Text>, path: Text) -> List<Text> {
+    if chosen.contains(path) { chosen } else { [path] }
 }
 
 /// The folders a "Move to…", "Copy to…" or "Extract to…" row offers: the folders beside the
@@ -1846,7 +1858,10 @@ action choose(f: Files, paths: List<Text>) uses files, time {
 /// Chooses every entry the folder shown places: what a press on "Select all" does.
 action select_all(f: Files) uses files {
     let s = f.sessions.first() ?? f.sessions.insert(Session())
-    if let l = place_listing(s) {
+    if workspace_place(s.here) {
+        s.chosen = visible_entries(s).map(e -> e.path)
+        s.selected = s.chosen.last() ?? ""
+    } else if let l = place_listing(s) {
         s.chosen = l.entries.filter(e -> not e.hidden or s.hidden).map(e -> e.path)
         s.selected = s.chosen.last() ?? ""
     }
@@ -1866,11 +1881,29 @@ fn place_entry(f: Files, path: Text) -> Option<Entry> {
     } else { .none }
 }
 
+/// Resolve the choice against the rows in display order, even before sync_tree runs.
+fn selected_rows(s: Session, entries: List<Entry>) -> List<Entry> {
+    let paths = s.chosen
+    if paths.len() <= 1 {
+        let path = paths.first() ?? s.selected
+        if path == "" { [] } else if let e = entries.find(e -> e.path == path) { [e] } else { [] }
+    } else {
+        entries.filter(e -> paths.contains(e.path))
+    }
+}
+
+/// Keep the active row if it survived, otherwise use the last remaining row.
+fn active_path(s: Session, paths: List<Text>) -> Text {
+    if paths.contains(s.selected) { s.selected } else { paths.last() ?? "" }
+}
+
 /// The entries an action runs on: what the person chose, or the one the inspector shows when the
 /// list holds no selection of its own.
 fn acted_on(f: Files) -> List<Text> {
     if let s = f.sessions.first() {
-        if not s.chosen.is_empty() {
+        if workspace_place(s.here) {
+            selected_rows(s, visible_entries(s)).map(e -> e.path)
+        } else if not s.chosen.is_empty() {
             s.chosen
         } else if s.selected != "" { [s.selected] } else { [] }
     } else { [] }
@@ -2471,10 +2504,27 @@ fn content_of(file: File) -> Text {
     "tilo.content:" + file.url.replace("tilo-blob://", "")
 }
 
+/// A row command can arrive after its row has left the folder.
+fn row_targets(f: Files, path: Text) -> List<Text> {
+    if let s = f.sessions.first() {
+        if workspace_place(s.here) {
+            let rows = visible_entries(s)
+            if not rows.any(e -> e.path == path) {
+                return []
+            }
+            return row_paths(selected_rows(s, rows).map(e -> e.path), path)
+        }
+    }
+    row_paths(acted_on(f), path)
+}
+
 /// A key pressed on the row `focused`: what Files does with a copy, a cut or a delete over the
 /// entries the person chose, or over that row when it is not among them.
 action key_on(f: Files, focused: Text, key: Text) uses files, time {
-    let chosen = if acted_on(f).contains(focused) { acted_on(f) } else { [focused] }
+    let chosen = row_targets(f, focused)
+    if chosen.is_empty() {
+        return
+    }
     if key == "Ctrl+C" {
         carry(f, chosen, false)
     } else if key == "Ctrl+X" {
@@ -2485,15 +2535,15 @@ action key_on(f: Files, focused: Text, key: Text) uses files, time {
 /// Remembers what a copy from the row at `path` takes: the entries the person chose when that row
 /// is one of them, and the row alone otherwise.
 action carry_row(f: Files, path: Text, cut: Bool) {
-    if acted_on(f).contains(path) { carry(f, acted_on(f), cut) } else { carry(f, [path], cut) }
+    let paths = row_targets(f, path)
+    if not paths.is_empty() { carry(f, paths, cut) }
 }
 
 /// Moves to Trash what a delete from the row at `path` takes: the entries the person chose when
 /// that row is one of them, and the row alone otherwise.
 action trash_row(f: Files, path: Text) uses files, time {
-    if acted_on(f).contains(path) {
-        trash_entries(f, acted_on(f))
-    } else { trash_entries(f, [path]) }
+    let paths = row_targets(f, path)
+    if not paths.is_empty() { trash_entries(f, paths) }
 }
 
 /// Marks the place `place` in the sidebar, standing `at` among the favorites, or last when `at`
@@ -3077,11 +3127,7 @@ fn visible_entries(s: Session) -> List<Entry> {
     let tree = workspace_place(s.here)
     // The trash holds what the workspace's tree put away, then what this device did.
     if tree {
-        // The workspace's folder stands as the entries the app publishes for it, kept in
-        // step with the tree while the window shows them, so a row's actions are offered.
-        if let l = listing {
-            shown(l.entries.map(e -> e), s)
-        } else { shown(workspace_entries(s.here), s) }
+        shown(workspace_entries(s.here), s)
     } else if let l = listing {
         if s.here == "trash" {
             shown(workspace_trash() + l.entries.map(e -> e), s)
@@ -3158,7 +3204,9 @@ view folder_contents(f: Files) {
 /// A separate canvas place. A cleared or removed row must withdraw its contents.
 view selection_preview(f: Files) {
     if let s = f.sessions.first() {
-        if let e = place_entry(f, s.selected) {
+        let rows = visible_entries(s)
+        let active = active_path(s, selected_rows(s, rows).map(e -> e.path))
+        if let e = rows.find(row -> row.path == active) {
             stack(gap: .section, padding: .section, fill) {
                 row(gap: .related, align: .center) {
                     ui.Text(e.name, path: true, role: .heading, lines: 1, fill)
@@ -3216,18 +3264,8 @@ view files(f: Files) {
         let tree = workspace_place(s.here)
         let listing = place_listing(s)
         let visible = visible_entries(s)
-        // Resolve a single selection once for both the action bar and inspector.
-        // Only a batch needs to visit the rest of the folder to total its sizes.
-        let picked: Option<Entry> = if s.selected != "" and s.chosen.len() <= 1 {
-            visible.find(e -> e.path == s.selected)
-        } else { .none }
-        let chosen: List<Entry> = if s.chosen.is_empty() {
-            []
-        } else if s.chosen.len() == 1 and s.chosen.contains(s.selected) {
-            if let e = picked { [e] } else { [] }
-        } else {
-            visible.filter(e -> s.chosen.contains(e.path))
-        }
+        let chosen = selected_rows(s, visible)
+        let picked: Option<Entry> = if chosen.len() == 1 { chosen.first() } else { .none }
         // The previews of the pictures in the folder shown fill in while the window shows it.
         if previews_waiting(s) {
             every 1s: preview_step(f)
@@ -3459,8 +3497,7 @@ view files(f: Files) {
                         ui.EmptyState("Reading “{name_of(s.here)}”…", icon: .folder)
                     }
                     // Keep the file under the pointer when selection changes.
-                    if folder_place(s.here)
-                        and (not s.chosen.is_empty() or not s.carrying.is_empty()) {
+                    if folder_place(s.here) and (not chosen.is_empty() or not s.carrying.is_empty()) {
                         // Empty states take their natural height. A populated list already
                         // fills the space between the path and the action bar.
                         if visible.is_empty() {
@@ -3796,7 +3833,9 @@ view path_bar(f: Files, s: Session, typing: State<Bool>, typed: State<Text>) {
 /// How the folder is read: as rows or cards, in which order, and which names show.
 view view_options(f: Files, s: Session, naming: State<Text>, name: State<Text>) {
     ui.MenuButton("View options", icon: .sliders_horizontal, icon_only: true) {
-        let has_selection = not acted_on(f).is_empty()
+        let paths = acted_on(f)
+        let has_selection = not paths.is_empty()
+        let active = active_path(s, paths)
         if space.width_class != .expanded and space.width_class != .wide {
             ui.MenuItem("List", icon: .list, checked: not s.grid and not s.columns) {
                 on choose: choose_view(f, 0)
@@ -3892,21 +3931,21 @@ view view_options(f: Files, s: Session, naming: State<Text>, name: State<Text>) 
             }
         }
         ui.MenuItem("Version history…", icon: .history, disabled: not workspace_place(s.here)) {
-            on choose: show_history(f, s.selected)
+            on choose: show_history(f, active)
         }
         if has_selection {
             ui.MenuSeparator()
             ui.MenuItem("Share…", icon: .share) {
-                on choose: start_share(f, s.selected)
+                on choose: start_share(f, active)
             }
             ui.MenuItem("Keep offline", icon: .pin) {
-                on choose: keep_entry(f, s.selected, true)
+                on choose: keep_entry(f, active, true)
             }
             ui.MenuItem("Use automatic storage", icon: .pin_off) {
-                on choose: keep_entry(f, s.selected, false)
+                on choose: keep_entry(f, active, false)
             }
             ui.MenuItem("Free local space", icon: .trash, destructive: true) {
-                on choose: free_entry(f, s.selected)
+                on choose: free_entry(f, active)
             }
             ui.MenuSeparator()
             ui.MenuItem("Copy", icon: .copy, key: "Ctrl+C") {
@@ -4185,11 +4224,19 @@ view entry_list(
     naming: State<Text>,
     name: State<Text>,
 ) {
+    let chosen = if workspace_place(s.here) {
+        selected_rows(s, entries).map(e -> e.path)
+    } else { s.chosen }
+    // A move can leave the list tracking a destination in another folder.
+    // That path has no row here and never joins a drag or selection command.
+    let tracked = if workspace_place(s.here) and chosen.is_empty() {
+        s.chosen.filter(p -> parent_of(p) != s.here)
+    } else { chosen }
     ui.VirtualList(
         name: "Files",
         multi_select: true,
         in_column: true,
-        chosen_values: if s.chosen.is_empty() { .none } else { .some(s.chosen) },
+        chosen_values: if tracked.is_empty() { .none } else { .some(tracked) },
     ) {
         on select_value(path: Text): touch_entry(f, path)
         on selected_values(paths: List<Text>): choose(f, paths)
@@ -4199,7 +4246,7 @@ view entry_list(
                 // Picked up and dragged, an entry leaves Files as the file itself — with the rest
                 // of the chosen entries when it is one of them — for an app beside it to take, or
                 // a folder's row here; a press that does not travel still opens it.
-                ui.DragSource("", files: dragged(s, e), title: e.name) {
+                ui.DragSource("", files: row_paths(chosen, e.path), title: e.name) {
                     if e.folder {
                         ui.DropTarget {
                             on drop_files(paths: List<Text>): drop_into(f, paths, e.path)
@@ -4395,7 +4442,7 @@ view entry_grid(f: Files, s: Session, entries: List<Entry>, chosen: List<Text>) 
                                     on choose: trash_row(f, e.path)
                                 }
                             }
-                            ui.DragSource("", files: dragged(s, e), title: e.name) {
+                            ui.DragSource("", files: row_paths(chosen, e.path), title: e.name) {
                                 if e.folder {
                                     ui.DropTarget {
                                         on drop_files(paths: List<Text>): drop_into(
@@ -4737,17 +4784,17 @@ view selection_bar(
     stack(gap: .none) {
         divider()
         row(gap: .related, align: .center, padding: .related) {
-            if not s.chosen.is_empty() {
+            if not selected_entries.is_empty() {
                 stack(gap: .tight, max: 10rem) {
                     ui.Text(
-                        if s.chosen.len() == 1 {
+                        if selected_entries.len() == 1 {
                             "1 selected"
-                        } else { "{s.chosen.len()} selected" },
+                        } else { "{selected_entries.len()} selected" },
                         role: .label,
                         lines: 1,
                         truncate,
                     )
-                    if s.chosen.len() > 1 and roomy {
+                    if selected_entries.len() > 1 and roomy {
                         let total_bytes = selected_entries.map(e -> e.size).sum()
                         text(std.size(total_bytes, false), role: .caption, secondary: true)
                     }
@@ -4774,7 +4821,7 @@ view selection_bar(
                     ui.ToolbarButton("Compress", icon: .file_archive, priority: 5) {
                         on press: compress_selection(f, true)
                     }
-                    if s.chosen.len() == 1 {
+                    if selected_entries.len() == 1 {
                         if let single = selected_entries.first() {
                             ui.ToolbarButton(
                                 "Rename",
@@ -4841,7 +4888,8 @@ view entry_columns(
             shown(workspace_entries(parent), s)
         } else if let l = s.listings.find(x -> x.path == parent) { folder_shown(l) } else { [] }
     } else { [] }
-    let picked = entries.find(e -> e.path == s.selected)
+    let active = active_path(s, selected_rows(s, entries).map(e -> e.path))
+    let picked = entries.find(e -> e.path == active)
     let child_entries: List<Entry> = if let e = picked {
         if e.folder {
             if workspace_place(e.path) {
@@ -5009,12 +5057,12 @@ view shared_files(f: Files, s: Session) {
 /// What is chosen: its kind, its size, when it changed and where it stands, and the picture or
 /// the first words a file holds. Small selections show each name alongside their combined size.
 view inspected(f: Files, s: Session, picked: Option<Entry>, chosen_entries: List<Entry>) {
-    if s.chosen.len() > 1 {
+    if chosen_entries.len() > 1 {
         let total_size = chosen_entries.map(e -> e.size).sum()
         let folder_count = chosen_entries.filter(e -> e.folder).len()
         let file_count = chosen_entries.len() - folder_count
         stack(gap: .group) {
-            text("{s.chosen.len()} items selected", role: .title)
+            text("{chosen_entries.len()} items selected", role: .title)
             ui.PropertyList {
                 ui.Property("Total size", std.size(total_size, false))
                 if folder_count > 0 {

@@ -3456,3 +3456,159 @@ fn a_paste_the_desktop_carried_out_is_recorded_once_and_a_restore_stands_under_r
         "the folder reads again: {words:?}"
     );
 }
+
+fn publish_root_files(host: &Host, names: &[&str]) {
+    let entries: Vec<_> = names
+        .iter()
+        .enumerate()
+        .map(|(i, name)| {
+            serde_json::json!({
+                "id": format!("n{i}"), "name": name, "path": name, "kind": "file",
+                "size": 620, "changed": "2026-12-01T23:07:36.351Z"
+            })
+        })
+        .collect();
+    let folder = serde_json::json!({
+        "folder": "", "from": 0, "next": null, "total": entries.len(),
+        "error": "", "entries": entries
+    });
+    host.runtime()
+        .set_reading(&reading("workspace_folder"), &folder.to_string())
+        .unwrap();
+}
+
+/// A workspace reading can arrive after Files has published the first entry's actions.
+/// The open window follows the folder without a click or another action to refresh it.
+#[cfg(target_os = "linux")]
+#[test]
+fn workspace_rows_follow_the_open_folder_as_its_contents_arrive() {
+    use crate::common::{exchange_driver, opened_window};
+
+    let (mut instance, mut window) = opened_window(
+        "so.tilo.file-explorer",
+        |host| {
+            host.load_builtin(SOURCE, include_str!("../../../../apps/tl/files/app.ids"))
+                .unwrap();
+            publish_root_files(host, &["walk.pdf"]);
+            0
+        },
+        (1280, 800),
+    );
+    exchange_driver(&mut instance, &mut window, 24);
+    assert!(window.a11y_node_named("walk.pdf").is_some());
+    let host = instance.host().unwrap();
+    publish_root_files(&host, &["walk.pdf", "walk.tapp"]);
+    exchange_driver(&mut instance, &mut window, 24);
+    assert!(window.a11y_node_named("walk.tapp").is_some());
+    publish_root_files(&host, &["guide.pdf", "walk.tapp"]);
+    exchange_driver(&mut instance, &mut window, 24);
+    assert!(window.a11y_node_named("walk.pdf").is_none());
+    assert!(window.a11y_node_named("guide.pdf").is_some());
+    assert!(window.a11y_node_named("walk.tapp").is_some());
+}
+
+#[test]
+fn workspace_selection_follows_the_visible_paths_before_refresh() {
+    let app = Files::new();
+    publish_root_files(&app.host, &["walk.pdf"]);
+    app.call("arrive", vec![app.root_value()]);
+    let mut window = app.window();
+    app.call(
+        "choose",
+        vec![app.root_value(), Value::List(vec![Files::text("walk.pdf")])],
+    );
+    publish_root_files(&app.host, &["walk.pdf", "walk.bin"]);
+    window.poll_patches().unwrap();
+    assert_eq!(chosen_in(&mut window), ["walk.pdf"]);
+    assert!(has(&mut window, "walk.bin"));
+    app.call("select_all", vec![app.root_value()]);
+    window.poll_patches().unwrap();
+    assert_eq!(chosen_in(&mut window), ["walk.bin", "walk.pdf"]);
+    app.call("refresh", vec![app.root_value()]);
+    window.poll_patches().unwrap();
+    assert_eq!(chosen_in(&mut window), ["walk.bin", "walk.pdf"]);
+}
+
+#[test]
+fn workspace_refresh_keeps_only_live_targets_and_the_path_draft() {
+    let app = Files::new();
+    publish_root_files(&app.host, &["guide.pdf", "walk.pdf", ".hidden"]);
+    app.call("arrive", vec![app.root_value()]);
+    let mut window = app.window();
+    app.call("select_all", vec![app.root_value()]);
+    window.poll_patches().unwrap();
+    assert_eq!(chosen_in(&mut window), ["guide.pdf", "walk.pdf"]);
+    let edit = window
+        .tree()
+        .of_kind("ui.Button")
+        .into_iter()
+        .find(|item| item.props.get("label") == Some(&Value::text("Edit path")))
+        .unwrap()
+        .key
+        .clone();
+    window.fire(&edit, "press").unwrap();
+    window.poll_patches().unwrap();
+    let input = window.tree().of_kind("ui.TextInput")[0].key.clone();
+    let draft = Value::text("Plans/next");
+    window.edit(&input, &draft).unwrap();
+
+    publish_root_files(&app.host, &["guide.pdf", "new.pdf"]);
+    window.poll_patches().unwrap();
+    let targets = || app.call("selected_entries", vec![app.root_value()]);
+    assert_eq!(targets(), Value::List(vec![Files::text("guide.pdf")]));
+    assert_eq!(chosen_in(&mut window), ["guide.pdf"]);
+    assert!(has(&mut window, "1 selected"));
+    assert!(!has(&mut window, "walk.pdf"));
+    assert_eq!(window.bound_value(&input), Some(draft.clone()));
+    // Ctrl+C only records paths in this Files session. A late key on a vanished
+    // row must leave that choice alone.
+    for focused in ["guide.pdf", "walk.pdf"] {
+        app.call(
+            "key_on",
+            vec![
+                app.root_value(),
+                Files::text(focused),
+                Files::text("Ctrl+C"),
+            ],
+        );
+        assert_eq!(carried(&app)["paths"], serde_json::json!(["guide.pdf"]));
+    }
+
+    app.call("refresh", vec![app.root_value()]);
+    publish_root_files(&app.host, &["guide.pdf", "walk.pdf"]);
+    set_workspace_folder(
+        &app,
+        "Plans",
+        r#"{"id":"late","name":"late.pdf","path":"Plans/late.pdf","kind":"file","size":1,"changed":"2026-12-01T23:07:36.351Z"}"#,
+    );
+    window.poll_patches().unwrap();
+    assert_eq!(targets(), Value::List(vec![Files::text("guide.pdf")]));
+    assert_eq!(chosen_in(&mut window), ["guide.pdf"]);
+    assert!(!has(&mut window, "late.pdf"));
+    assert_eq!(window.bound_value(&input), Some(draft));
+
+    publish_root_files(&app.host, &["walk.pdf"]);
+    window.poll_patches().unwrap();
+    assert_eq!(targets(), Value::List(vec![]));
+    assert!(!has(&mut window, "1 selected"));
+
+    publish_root_files(&app.host, &["guide.pdf", "walk.pdf", ".hidden"]);
+    app.call(
+        "choose",
+        vec![
+            app.root_value(),
+            Value::List(vec![
+                Files::text("guide.pdf"),
+                Files::text(".hidden"),
+                Files::text("walk.pdf"),
+            ]),
+        ],
+    );
+    app.call("ascending", vec![app.root_value(), Value::Bool(false)]);
+    window.poll_patches().unwrap();
+    assert_eq!(chosen_in(&mut window), ["walk.pdf", "guide.pdf"]);
+    assert_eq!(
+        targets(),
+        Value::List(vec![Files::text("walk.pdf"), Files::text("guide.pdf")])
+    );
+}
