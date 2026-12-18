@@ -1397,6 +1397,17 @@ d-fcxy4mu5 = Shell-Ansicht
     .w-workspace-settings = Einstellungen des Arbeitsbereichs
     .w-overview = Übersicht
     .w-style-settings = Stileinstellungen
+    .w-size = Größe
+    .w-style = Stil
+    .w-items = Einträge
+    .w-preview = Vorschau
+    .w-dock-style = Dock-Stil
+    .w-desktop = Desktop
+    .w-add-dock = Dock hinzufügen
+    .w-done = Fertig
+    .w-top-bar = Obere Leiste
+    .w-dock = Dock
+    .w-dock-edge = Dock-Kante
 
 d-54b5rqo4 = Zeilen der Shell
     .w-no-window-here-yet = Noch kein Fenster hier
@@ -3224,22 +3235,6 @@ d-p5kvyqun = Dock bearbeiten
     .w-dock-fit = Dock-Form
     .w-dock-material = Dock-Material
     .w-add-shortcut = Verknüpfung hinzufügen
-
-d-je7wp2nt = Schreibtischeditor
-
-d-d4hvfyj7 = Desktop bearbeiten
-    .w-size = Größe
-    .w-style = Stil
-    .w-items = Einträge
-    .w-preview = Vorschau
-    .w-dock-style = Dock-Stil
-    .w-desktop = Desktop
-    .w-edit-desktop = Schreibtisch bearbeiten
-    .w-add-dock = Dock hinzufügen
-    .w-done = Fertig
-    .w-top-bar = Obere Leiste
-    .w-dock = Dock
-    .w-dock-edge = Dock-Kante
 
 d-nfewxw6e = Schreibtischmenüs
     .w-select-all = Alles auswählen

@@ -344,38 +344,54 @@ view edit_dock(s: Shell, page: Int) {
 
 /// The inspector lives above the work. Changes apply to the shell as they are made.
 // Use the desktop's offer. The inspector itself is always a narrow column.
-view desktop_editor(s: Shell, compact: Bool, room: Float, height_px: Float) {
+view desktop_editor(
+    s: Shell,
+    compact: Bool,
+    room: Float,
+    height_px: Float,
+    previewing: State<Text>,
+) {
     let wide = not compact and room >= 1060.0
     let viewport = (height_px - if compact { 304.0 } else { 350.0 }).max(100.0).min(480.0)
-    let selected = s.docks.find(d -> d.id() == s.editing)
-    let current = if s.editing == "bar" { s.bar_edge } else { selected?.edge ?? s.dock_edge }
+    let element = if s.editing != "" { s.editing } else { previewing }
+    let selected = s.docks.find(d -> d.id() == element)
+    let current = if element == "bar" { s.bar_edge } else { selected?.edge ?? s.dock_edge }
     // At phone widths, favour a clear view of the selected edge. A
     // centred inspector can cover half of a side dock on these screens.
     let leading = current == .left or current != .right and s.docks.any(d -> d.edge == .left)
     let trailing = current == .right or current != .left and s.docks.any(d -> d.edge == .right)
     let width = if compact { 288.0 } else { 364.0 }
+    // Keep the live workspace usable. Stay clear of a bottom bar or a short window.
+    let low = s.editing == "" and height_px >= 440.0 and not (s.bar_shown and s.bar_edge == .bottom)
     if compact and (leading or trailing) {
         stack(
-            at: if leading { .trailing } else { .leading },
+            at: if low {
+                if leading { .bottom_trailing } else { .bottom_leading }
+            } else if leading { .trailing } else { .leading },
             padding: if room < 350.0 { .related } else { .group },
         ) {
-            edit_panel(s, compact, viewport, width.min((room - 114.0).max(216.0)))
+            edit_panel(s, compact, viewport, width.min((room - 114.0).max(216.0)), previewing, low)
         }
     } else if not wide {
-        stack(at: .center) {
-            edit_panel(s, compact, viewport, width)
+        stack(at: if low { .bottom } else { .center }) {
+            edit_panel(s, compact, viewport, width, previewing, low)
         }
     } else {
         // Leave the edge drop lane clear, including when a handle other
         // than the selected one is picked up. Keep the panel still on drag.
         let left = current == .right or trailing and not leading
-        stack(at: if left { .leading } else { .trailing }, padding: .related) {
+        stack(
+            at: if low {
+                if left { .bottom_leading } else { .bottom_trailing }
+            } else if left { .leading } else { .trailing },
+            padding: .related,
+        ) {
             row(fill: 0, align: .center, gap: .none) {
                 if left {
                     stack(min: edge_lane() * 1dp) {
                     }
                 }
-                edit_panel(s, compact, viewport, width)
+                edit_panel(s, compact, viewport, width, previewing, low)
                 if not left {
                     stack(min: edge_lane() * 1dp) {
                     }
@@ -385,8 +401,14 @@ view desktop_editor(s: Shell, compact: Bool, room: Float, height_px: Float) {
     }
 }
 
-view edit_panel(s: Shell, compact: Bool, viewport: Float, width: Float) {
-    state previewing: Text = ""
+view edit_panel(
+    s: Shell,
+    compact: Bool,
+    viewport: Float,
+    width: Float,
+    previewing: State<Text>,
+    low: Bool,
+) {
     state dock_page: Int = 0
     let dock_selected = s.editing != "windows" and s.editing != "bar"
     // The bar and a dock may occupy the same edge. Shift the inspector
@@ -405,17 +427,34 @@ view edit_panel(s: Shell, compact: Bool, viewport: Float, width: Float) {
         .filter(edge -> edge != s.dock_edge and not s.docks.any(d -> d.edge == edge))
     let selected = s.docks.find(d -> d.id() == s.editing)
     // Keep a way back on screen while inspecting the dock at full size.
-    // Selecting another element opens its controls immediately.
-    if previewing == s.editing {
-        ui.FloatingPanel(width: width.min(240.0)) {
-            body: {
-                row(align: .center, distribute: .center) {
-                    ui.Button("Edit desktop", icon: .sliders_horizontal) {
-                        on press: set(previewing, "")
+    // A dock removed during preview no longer has an inspector.
+    if s.editing == "" {
+        let resume = if previewing == "windows"
+            or previewing == "bar"
+            or s.docks.any(d -> d.id() == previewing) {
+            previewing
+        } else { "dock" }
+        stack(gap: .none) {
+            ui.FloatingPanel(width: width.min(208.0)) {
+                body: {
+                    row(align: .center, distribute: .center) {
+                        ui.Button("Edit desktop", icon: .sliders_horizontal, role: .plain) {
+                            on press: edit_desktop(s, resume).then(set(previewing, ""))
+                        }
+                        ui.Button("Done", icon: .check, icon_only: true, role: .primary) {
+                            on press: set(previewing, "")
+                        }
                     }
-                    ui.Button("Done", icon: .check, icon_only: true, role: .primary) {
-                        on press: finish_editing(s)
-                    }
+                }
+            }
+            if low {
+                let bottom = s.docks.find(d -> d.edge == .bottom)
+                let clearance = if s.dock_shown and s.dock_edge == .bottom {
+                    s.dock_scale
+                } else { bottom?.scale ?? 0.0 }
+                stack(
+                    height: if clearance > 0.0 { (40.0 + 48.0 * clearance) * 1dp } else { 16dp },
+                ) {
                 }
             }
         }
@@ -462,7 +501,7 @@ view edit_panel(s: Shell, compact: Bool, viewport: Float, width: Float) {
                             }
                             if width < 260.0 {
                                 ui.MenuItem("Preview", icon: .eye) {
-                                    on choose: set(previewing, s.editing)
+                                    on choose: set(previewing, s.editing).then(finish_editing(s))
                                 }
                             }
                             if not inline_add {
@@ -476,7 +515,7 @@ view edit_panel(s: Shell, compact: Bool, viewport: Float, width: Float) {
                         spacer()
                         if width >= 260.0 {
                             ui.Button("Preview", icon: .eye, icon_only: true, role: .plain) {
-                                on press: set(previewing, s.editing)
+                                on press: set(previewing, s.editing).then(finish_editing(s))
                             }
                         }
                         if inline_add and not free.is_empty() {
@@ -494,7 +533,7 @@ view edit_panel(s: Shell, compact: Bool, viewport: Float, width: Float) {
                             icon_only: compact,
                             role: .primary,
                         ) {
-                            on press: finish_editing(s)
+                            on press: set(previewing, "").then(finish_editing(s))
                         }
                     }
                 }

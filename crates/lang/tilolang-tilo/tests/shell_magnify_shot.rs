@@ -1542,6 +1542,16 @@ fn the_dock_inspector_switches_pages_and_edits_the_live_run() {
             .harness
             .render_png(&out.join(format!("editor-{}.png", page.to_lowercase())));
     }
+    shell.press("Preview");
+    settle(&mut shell);
+    assert!(editor_grip(shell.harness.root_widget(), true).is_none());
+    assert!(!shell.shows("Pinned items"));
+    assert_eq!(dock(&shell).len(), original.len());
+    shell.harness.render_png(&out.join("editor-preview.png"));
+    shell.press("Edit desktop");
+    settle(&mut shell);
+    assert!(editor_grip(shell.harness.root_widget(), true).is_some());
+    assert!(shell.shows("Pinned items"));
     shell.press("Remove");
     settle(&mut shell);
     let edited = dock(&shell);

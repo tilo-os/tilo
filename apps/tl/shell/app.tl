@@ -33,6 +33,8 @@ default view shell_settings for Shell
 /// that do read it — the style menu, the person's menu — say why where they stand, and the bar
 /// and the dock, which are the person's way out, keep drawing.
 view shell_view(a: Layout) screen "Desktop shell" {
+    // Only this display needs a way back from a live preview.
+    state previewing: Text = ""
     let chosen = shown_style()
     layers {
         // A secondary press on the shell, where nothing of it took the press, is the workspaces'
@@ -129,8 +131,14 @@ view shell_view(a: Layout) screen "Desktop shell" {
         }
         // The control hints stand over all of it: a hint teaches a control beside where it is,
         // whatever the style drew there.
-        if shell.editing != "" {
-            desktop_editor(shell, space.compact, space.width * space.rem, space.height * space.rem)
+        if shell.editing != "" or previewing != "" and not shell.settings_open {
+            desktop_editor(
+                shell,
+                space.compact,
+                space.width * space.rem,
+                space.height * space.rem,
+                previewing,
+            )
         } else {
             control_hints()
         }
