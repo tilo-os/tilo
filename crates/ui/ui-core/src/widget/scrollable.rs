@@ -1858,6 +1858,10 @@ impl tilo_ui_base::widget::Decorator for ViewportContent {
 impl Widget for Scrollable {
     tilo_ui_base::provides!(dyn tilo_ui_base::widget::controls::ActionControls);
 
+    fn follows_end(&self) -> bool {
+        self.follow_end
+    }
+
     fn primary_vertical_scroll(&self) -> Option<tilo_ui_base::widget::PrimaryScrollRegion> {
         Some(tilo_ui_base::widget::PrimaryScrollRegion {
             key: "primary",

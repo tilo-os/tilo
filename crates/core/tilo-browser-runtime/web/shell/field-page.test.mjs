@@ -4958,6 +4958,55 @@ test('fallback touch message actions stay below the reply and fit a narrow conve
   assert.deepEqual(result, {visible:true, reachable:true, fits:true});
 });
 
+test('hosted replies follow growth and remember a reader across pane replacements and Back', async t => {
+  const tab = await fixture(t);
+  const hosted = readFileSync(new URL('../../../tilo-runtime/src/device/keep/web/page/page.mjs', import.meta.url), 'utf8');
+  const css = readFileSync(new URL('../../../../ui/ui-base/src/page.css', import.meta.url), 'utf8');
+  const result = await tab.evaluate(`(async () => {
+    const url = URL.createObjectURL(new Blob([${JSON.stringify(hosted)}], {type:'text/javascript'}));
+    const {followConversations} = await import(url);
+    URL.revokeObjectURL(url);
+    document.head.appendChild(document.createElement('style')).textContent = ${JSON.stringify(css)};
+    const page = document.body;
+    const update = followConversations(page);
+    const paint = () => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => done())));
+    const open = async address => {
+      page.innerHTML = '<div class="tilo-view" style="height:300px"><section data-w="Docked">' +
+        '<main><div data-follow-end="true" style="height:800px"></div></main>' +
+        '<footer style="height:40px"></footer></section></div>';
+      update(address);
+      await paint();
+      return page.querySelector('main');
+    };
+    const first = '/w/home/assistant/one';
+    let pane = await open(first);
+    const atEnd = () => pane.scrollHeight === pane.scrollTop + pane.clientHeight;
+    const opened = atEnd();
+    pane.firstChild.style.height = '960px';
+    update(first);
+    await paint();
+    const streamed = atEnd();
+    pane.scrollTop = 115;
+    await paint();
+    pane.firstChild.style.height = '1120px';
+    update(first);
+    await paint();
+    const paused = pane.scrollTop;
+    pane = await open(first);
+    const replaced = pane.scrollTop;
+    pane = await open('/w/home/assistant/two');
+    const other = atEnd();
+    pane = await open(first);
+    const back = pane.scrollTop;
+    pane.scrollTop = pane.scrollHeight;
+    await paint();
+    page.querySelector('footer').style.height = '96px';
+    await paint();
+    return {opened, streamed, paused, replaced, other, back, resumed:atEnd()};
+  })()`);
+  assert.deepEqual(result, {opened:true, streamed:true, paused:115, replaced:115, other:true, back:115, resumed:true});
+});
+
 test('conversation history keeps the reading position and offers unread and latest jumps', async t => {
   const css = readFileSync(new URL('../../../../ui/ui-base/src/web_components.css', import.meta.url), 'utf8');
   const tab = await fixture(t, `

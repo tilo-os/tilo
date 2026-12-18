@@ -383,3 +383,20 @@ fn an_empty_canvas_stands_on_the_page_named_too() {
         "the page names the empty canvas: {html}"
     );
 }
+
+#[test]
+fn the_page_follows_only_scroll_regions_that_request_it() {
+    for follow in [true, false] {
+        let region = tilo_ui_app::widget::Scrollable::new_vertical()
+            .fill_parent_height()
+            .with_child(Box::new(tilo_ui_base::widget::Spacer::fixed(1200.0)));
+        let region = if follow {
+            region.following_end()
+        } else {
+            region
+        };
+        let mut frame = framed(Box::new(region), (390, 460));
+        let html = Page::new().render(&shown(&mut frame));
+        assert_eq!(html.contains("data-follow-end=\"true\""), follow, "{html}");
+    }
+}

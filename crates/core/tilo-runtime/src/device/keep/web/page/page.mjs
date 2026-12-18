@@ -677,9 +677,67 @@ export function describePageProblem(kind, {refusal = null, address = null, link 
   }
 }
 
+// A hosted page may replace an entire conversation in one answer. Keep
+// reading positions outside those nodes, local to this tab and address.
+export function followConversations(page) {
+  const positions = new Map();
+  const live = new Map();
+  const paneFor = list => list.closest('[data-w="Docked"] > :first-child') ?? list;
+  const pin = pane => {
+    if (live.get(pane)?.position.pinned && pane.clientHeight) {
+      pane.scrollTop = pane.scrollHeight;
+    }
+  };
+  const resize = new ResizeObserver(entries => {
+    for (const {target} of entries) pin(paneFor(target));
+  });
+  const remember = pane => {
+    const state = live.get(pane);
+    if (!state || !pane.clientHeight) return;
+    const {position} = state;
+    position.top = pane.scrollTop;
+    position.pinned = pane.scrollHeight - pane.clientHeight - position.top <= 2;
+  };
+  page.addEventListener('scroll', event => remember(event.target), true);
+  return address => {
+    const lists = page.querySelectorAll('[data-follow-end]');
+    if (!lists.length && !live.size) return;
+    const current = new Set();
+    for (const [index, list] of lists.entries()) {
+      const pane = paneFor(list);
+      if (current.has(pane)) continue;
+      current.add(pane);
+      const key = JSON.stringify([address, index]);
+      const previous = live.get(pane);
+      if (previous?.list === list && previous.key === key) {
+        // A patch can grow the content of a fixed-height scroll region
+        // without changing its own size.
+        if (pane === list) pin(pane);
+        continue;
+      }
+      if (previous) resize.unobserve(previous.list);
+      const position = positions.get(key) ?? {pinned: true, top: 0};
+      live.set(pane, {key, list, position});
+      positions.delete(key);
+      positions.set(key, position);
+      if (positions.size > 64) positions.delete(positions.keys().next().value);
+      pane.scrollTop = position.pinned ? pane.scrollHeight : position.top;
+      resize.observe(pane);
+      resize.observe(list);
+    }
+    for (const [pane, state] of live) {
+      if (current.has(pane)) continue;
+      resize.unobserve(state.list);
+      resize.unobserve(pane);
+      live.delete(pane);
+    }
+  };
+}
+
 function start() {
   const config = JSON.parse(document.getElementById('tilo-page-config').textContent);
   const page = document.getElementById('tilo-page');
+  const conversations = followConversations(page);
   const style = document.getElementById('tilo-page-css');
   const base = `/w/${config.address.workspace}` + (config.address.app ? `/${config.address.app}` : '');
   // Where this host's own routes are reached over HTTP: its public origin, which the page asks
@@ -1565,6 +1623,7 @@ function start() {
       else history.pushState({tilo: true}, '', url);
     }
     restoring = false;
+    conversations(location.pathname);
   };
 
   // Once nothing typed waits for its answer, a field shows what the server

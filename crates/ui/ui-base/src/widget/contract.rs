@@ -553,6 +553,11 @@ pub trait Widget {
         false
     }
 
+    /// Keep new content visible while the reader is at the bottom.
+    fn follows_end(&self) -> bool {
+        false
+    }
+
     /// Explicit app-owned region; never search secondary children implicitly.
     fn primary_vertical_scroll(&self) -> Option<PrimaryScrollRegion> {
         None

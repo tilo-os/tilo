@@ -576,6 +576,7 @@ decorator_trait! {
         #[doc(hidden)]
         fn relaid_layout_node() -> Option<NodeId>;
         fn is_default_keyboard_focus() -> bool;
+        fn follows_end() -> bool;
         fn primary_vertical_scroll() -> Option<PrimaryScrollRegion>;
     }
 

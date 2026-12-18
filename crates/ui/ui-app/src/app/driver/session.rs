@@ -602,6 +602,7 @@ impl<'a> Walk<'a> {
             Some(grid) => Some(format!("{}{grid}", css.unwrap_or_default())),
             None => css,
         };
+        composed.follow_end = widget.follows_end();
         composed.scroll = widget.primary_vertical_scroll().map(|region| {
             [
                 region.metrics.offset,

@@ -3256,6 +3256,10 @@ impl Widget for VirtualRows {
         self.drawn()
     }
 
+    fn follows_end(&self) -> bool {
+        self.follow_end
+    }
+
     fn is_focusable(&self) -> bool {
         true
     }

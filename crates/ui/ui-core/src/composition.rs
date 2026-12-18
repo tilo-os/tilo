@@ -22,6 +22,9 @@ pub struct Composed {
     /// Its layout node's CSS, when it has one.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub layout: Option<String>,
+    /// Follow new content until the reader scrolls away from the end.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub follow_end: bool,
     /// It scrolls vertically: `[offset, content, viewport]`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub scroll: Option<[f64; 3]>,
@@ -92,6 +95,7 @@ impl Composed {
             rect,
             clip: None,
             layout: None,
+            follow_end: false,
             scroll: None,
             semantics: None,
             focusable: false,

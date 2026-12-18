@@ -820,6 +820,9 @@ impl Page {
             (None, _) => Element::new("div"),
         };
         element.id = Some(self.id(&node.path));
+        if node.follow_end {
+            element.attr("data-follow-end", "true");
+        }
         element.attr("data-w", &node.widget);
         if let Some(role) = node.button_role {
             element.attr("data-role", role);
