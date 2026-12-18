@@ -4536,7 +4536,7 @@ view entry_card(s: Session, e: Entry) {
                 entry_art(e, s.zoom == 0)
             }
         }
-        ui.Text(e.name, path: true, role: .label, lines: 1, truncate)
+        ui.Text(e.name, path: true, role: .label, lines: 2, truncate)
         row(gap: .related, align: .center) {
             let ext = extension(e.name)
             ui.Text(
@@ -4548,7 +4548,7 @@ view entry_card(s: Session, e: Entry) {
                 fill,
             )
             if not e.folder {
-                text(std.size(e.size, false), role: .caption, secondary: true)
+                ui.Text(std.size(e.size, false), role: .caption, secondary: true, numeric: true)
             }
         }
     }

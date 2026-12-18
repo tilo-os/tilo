@@ -1571,6 +1571,15 @@ fn files_grid_selects_without_opening_and_keeps_the_other_files_selected() {
             .unwrap_or_else(|| panic!("missing {label}"));
         fire(page, tag)
     };
+    let grid = initial["body"].as_str().expect("Files grid");
+    let budget = grid
+        .split_once(r#"aria-label="Budget for the November field workshop.csv""#)
+        .expect("the full name stays available to assistive technology")
+        .1
+        .split("</section>")
+        .next()
+        .unwrap();
+    assert!(budget.contains("w-path-lines") && budget.contains("<span>.csv</span>"));
     let one = select(&initial, "Select Draft.pdf");
     let two = select(&one, "Select Originals");
     let body = two["body"].as_str().unwrap();

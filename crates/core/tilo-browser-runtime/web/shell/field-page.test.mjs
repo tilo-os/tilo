@@ -2525,15 +2525,20 @@ test('a touch file grid keeps two columns, folder navigation and selection separ
   const result = await tab.evaluate(`(() => {
     document.head.appendChild(document.createElement('style')).textContent = ${JSON.stringify(css)};
     const nav = '<button class="w-btn plain icon-only">←</button>';
-    const card = '<section class="w-card interactive" tabindex="0"><div class="w-row" style="justify-content:center">' +
-      '<span class="w-icon file-preview"></span></div>Draft.pdf<div class="w-hover-toolbar">' +
+    const card = name => '<section class="w-card interactive" tabindex="0"><div class="w-card-body">' +
+      '<div class="w-layer"><div class="w-drag-source"><div class="w-col">' +
+      '<div class="w-row" style="justify-content:center"><span class="w-icon file-preview"></span></div>' +
+      '<span class="w-text role-label path multiline">' + name + '</span>' +
+      '<div class="w-row"><span>CSV</span><span>46 kB</span></div></div></div></div></div><div class="w-hover-toolbar">' +
       '<button class="w-btn plain icon-only">○</button></div></section>';
     document.body.innerHTML = '<div class="w-nav-content" data-kind="grid" style="height:568px">' +
       '<div class="w-col" style="flex:1"><div class="w-row" style="padding:10px;gap:10px">' + nav.repeat(3) +
       '<div class="w-col" style="flex:1"><nav class="w-breadcrumb"><button class="w-bc-seg">Files</button>' +
       '<span class="w-bc-sep"><svg class="tilo-glyph"></svg></span><span class="w-bc-seg current">Workshop</span>' +
       '</nav></div>' + nav + '</div><div class="w-scroll"><div class="w-col" style="padding:24px">' +
-      '<div class="w-grid" style="--grid-min:8rem">' + card.repeat(12) + '</div></div></div></div></div>';
+      '<div class="w-grid" style="--grid-min:8rem">' +
+      card('<span class="w-path-lines"><span>Budget for </span><span class="w-path"><span>November workshop</span><span>.csv</span></span></span>') +
+      card('Draft.csv').repeat(11) + '</div></div></div></div></div>';
     const grid = document.querySelector('.w-grid');
     const crumb = document.querySelector('.w-breadcrumb');
     const boxes = [...grid.children].map(el => el.getBoundingClientRect());
@@ -2542,6 +2547,16 @@ test('a touch file grid keeps two columns, folder navigation and selection separ
       return b.width >= 44 && b.height >= 44 && document.elementFromPoint(b.left+5,b.top+5) === button;
     });
     const art = grid.querySelector('.file-preview').getBoundingClientRect();
+    const [long, short] = grid.querySelectorAll('.w-text.path');
+    const [size, other] = grid.querySelectorAll('.w-text.path + .w-row');
+    const suffix = long.querySelector('.w-path > :last-child');
+    const ext = suffix.getBoundingClientRect();
+    if (ext.top < long.getBoundingClientRect().top + short.offsetHeight - 1 ||
+        ext.right > boxes[0].right || suffix.scrollWidth > suffix.clientWidth ||
+        ext.bottom > size.getBoundingClientRect().top ||
+        size.getBoundingClientRect().top !== other.getBoundingClientRect().top) {
+      throw Error('A wrapped name hid the suffix or displaced the sizes');
+    }
     return {paired:boxes[0].top === boxes[1].top && boxes[2].top > boxes[1].bottom,
       controls, path:crumb.clientWidth === crumb.scrollWidth,
       clear:art.right < grid.querySelector('button').getBoundingClientRect().left};

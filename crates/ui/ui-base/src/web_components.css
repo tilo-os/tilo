@@ -1678,9 +1678,24 @@ textarea.w-input { resize: vertical; min-height: 64px; }
 .w-grid > .w-card.interactive:has(> .w-hover-toolbar) {
   container: selectable-card / inline-size;
   & .w-icon.file-preview {
-    width: clamp(28px, 100cqi - 72px, 48px);
+    --preview-size: clamp(48px, 26cqi, 62px);
+    width: clamp(28px, 100cqi - 72px, var(--preview-size));
+    height: var(--preview-size);
     justify-content: center;
     align-items: center;
+  }
+  /* When one name wraps, keep the size and type on the same baseline
+     across the grid row. Short names still take a single line. */
+  &:has(.w-text.path.multiline + .w-row) {
+    padding-block: 12px;
+    & > .w-card-body { flex: 1; }
+    & :is(.w-drag-source, .w-drop-target, .w-col:has(> .w-text.path)) { height: 100%; }
+    & .w-text.path.role-label {
+      font-size: var(--tilo-label-size, 13px);
+      font-weight: var(--tilo-label-weight, 500);
+      line-height: var(--tilo-label-leading, 1.3);
+      & + .w-row { margin-block-start: auto; }
+    }
   }
   @media (prefers-reduced-motion: no-preference) {
     & .w-icon.file-preview { transition: translate var(--tilo-move) var(--tilo-settle); }

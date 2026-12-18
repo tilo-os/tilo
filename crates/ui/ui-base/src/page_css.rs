@@ -41,7 +41,7 @@ pub fn path_label(text: &str) -> String {
     file_label(text, false)
 }
 
-/// Offer a second line at a natural break near the middle of the name.
+/// Offer a second line at a natural break near the middle of the stem.
 /// The browser decides whether both pieces fit together. The final piece
 /// keeps the suffix beside the stem, even when the row must elide it.
 #[must_use]
@@ -60,7 +60,9 @@ fn file_label(text: &str, wrap: bool) -> String {
         crate::text_break::line_break_opportunities(text)
             .map(|(offset, _)| offset)
             .filter(|&offset| offset > 0 && offset < stem.len())
-            .min_by_key(|offset| offset.abs_diff(text.len() / 2))
+            // The suffix has its own reserved space. Keep the first half
+            // short enough to avoid cutting both lines on a narrow card.
+            .min_by_key(|offset| offset.abs_diff(stem.len() / 2))
             .and_then(|offset| stem.split_at_checked(offset))
             .unwrap_or(("", stem))
     } else {

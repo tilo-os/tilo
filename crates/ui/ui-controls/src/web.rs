@@ -255,6 +255,9 @@ impl WebRender for Text {
         if props.secondary {
             cls.push_str(" secondary");
         }
+        if props.path && !props.secret {
+            cls.push_str(" path");
+        }
         if props.numeric {
             cls.push_str(" numeric");
         }
@@ -287,6 +290,8 @@ impl WebRender for Text {
         if props.secret {
             let dots = "•".repeat(props.value.chars().count().clamp(6, 16));
             out.push_str(&dots);
+        } else if props.path && props.lines == Some(2) {
+            out.push_str(&tilo_ui_base::page_css::wrapping_path_label(&props.value));
         } else if props.path
             && (props.lines == Some(1) || (props.lines.is_none() && props.truncate))
         {
