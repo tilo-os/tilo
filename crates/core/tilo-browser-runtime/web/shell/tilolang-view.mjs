@@ -753,6 +753,43 @@ const SESSION_OPEN_ACTIONS = new Set([
   'open',
 ]);
 
+// Keep a reader's hour through app updates and zoom changes. A new
+// period opens just before its first meeting, with midnight still reachable.
+const hourGrids = new WeakMap();
+function refreshHours(grid, nowMs) {
+  const {period, offset, nowZone} = grid.dataset;
+  const hour = parseFloat(grid.style.getPropertyValue('--hour-h'));
+  let state = hourGrids.get(grid);
+  if (!state || state.period !== period || state.zone !== nowZone) {
+    state = {period, hour, zone:nowZone};
+    hourGrids.set(grid, state);
+    grid.scrollTop = Number(offset);
+  } else if (hour !== state.hour) {
+    grid.scrollTop *= hour / state.hour;
+    state.hour = hour;
+  }
+  if (nowZone === undefined) return false;
+  if (!state.clock) {
+    const options = {year:'numeric', month:'2-digit', day:'2-digit', hour:'2-digit', minute:'2-digit', hourCycle:'h23'};
+    try {
+      state.clock = new Intl.DateTimeFormat('en-US', {...options, timeZone:nowZone || undefined});
+    } catch {
+      state.clock = new Intl.DateTimeFormat('en-US', options);
+    }
+  }
+  const parts = Object.fromEntries(state.clock.formatToParts(nowMs).map(p => [p.type, p.value]));
+  const today = [parts.year, parts.month, parts.day].join('-');
+  for (const date of grid.querySelectorAll('.w-timeline-date time')) {
+    if (date.dateTime === today) date.setAttribute('aria-current','date');
+    else date.removeAttribute('aria-current');
+  }
+  for (const line of grid.querySelectorAll('.w-timeline-now')) {
+    line.hidden = line.parentElement.dataset.day !== today;
+    if (!line.hidden) line.style.top = (Number(parts.hour) + parts.minute / 60) * hour + 'px';
+  }
+  return true;
+}
+
 // Refresh on mount and after every patch, then only at the next visible
 // change. A finished timer and an ordinary app both have no deadline.
 export function refreshTimeWidgets(surface, locale, nowMs = Date.now()) {
@@ -760,6 +797,9 @@ export function refreshTimeWidgets(surface, locale, nowMs = Date.now()) {
   const write = (node, value) => {
     if (node && node.textContent !== value) node.textContent = value;
   };
+  for (const grid of surface.querySelectorAll('.w-timeline-grid[data-period]')) {
+    if (refreshHours(grid, nowMs)) cadence = 60000;
+  }
   for (const el of surface.querySelectorAll('.w-clock[data-zone]')) {
     const timeEl = el.querySelector('.w-clock-time');
     if (!timeEl) continue;

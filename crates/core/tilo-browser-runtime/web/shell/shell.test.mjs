@@ -1199,7 +1199,7 @@ test('shell recovery-words request stays browser-local, surfaces non-secret fall
 test('live clocks wake at the next visible change and stop when the last timer expires', () => {
   const clocks = [];
   const timers = [];
-  const surface = {querySelectorAll: selector => selector.includes('data-zone') ? clocks : timers};
+  const surface = {querySelectorAll: selector => selector.includes('data-zone') ? clocks : selector.includes('data-at') ? timers : []};
   const reading = {textContent: ''};
   const ring = {
     setAttribute(name, value) { this[name] = value; },

@@ -4293,3 +4293,39 @@ test('Browser keeps the trusted focused address through submit dispatch', async 
   await tab.waitFor('!!document.querySelector("iframe[src]")');
   assert.deepEqual(await tab.evaluate('[submissions, document.querySelector("iframe").src === location.origin + "/index.html"]'), [2, true]);
 });
+
+test('hour grid tracks local midnight and keeps the reader at the same hour during zoom', async t => {
+  const tab = await fixture(t);
+  const css = readFileSync(new URL('../../../../ui/ui-base/src/web_components.css', import.meta.url), 'utf8');
+  const result = await tab.evaluate(`(async()=>{
+    const {refreshTimeWidgets} = await import('/shell/tilolang-view.mjs');
+    document.head.appendChild(document.createElement('style')).textContent = ${JSON.stringify(css)};
+    document.body.innerHTML = '<div class="w-timeline-grid" data-now-zone="America/New_York" data-period="2026-06-30" ' +
+      'data-offset="480" style="--hour-h:60px;--days:2;height:360px">' +
+      '<div class="w-timeline-head"><div></div>' + ['2026-06-30','2026-07-01'].map(day =>
+        '<div class="w-timeline-date"><time datetime="'+day+'"></time></div>').join('') + '</div>' +
+      '<div class="w-timeline-body"><div>' + '<div class="w-timeline-hour"></div>'.repeat(24) + '</div>' +
+      ['2026-06-30','2026-07-01'].map(day =>
+        '<div class="w-timeline-col" data-day="'+day+'"><div class="w-timeline-now" hidden></div></div>').join('') +
+      '</div></div>';
+    const grid = document.querySelector('.w-timeline-grid');
+    const tick = time => refreshTimeWidgets(document.body, 'en-US', Date.parse(time));
+    const read = () => {
+      const line = document.querySelector('.w-timeline-now:not([hidden])');
+      return [line.parentElement.dataset.day, document.querySelector('time[aria-current]').dateTime,
+        Math.round(line.getBoundingClientRect().top-line.parentElement.getBoundingClientRect().top),grid.scrollTop];
+    };
+    const wait = tick('2026-07-01T03:59:59.900Z');
+    const before = read();
+    grid.scrollTop = 600;
+    tick('2026-07-01T04:00:00Z');
+    const after = read();
+    grid.style.setProperty('--hour-h','90px');
+    tick('2026-07-01T05:30:00Z');
+    const zoom = read();
+    tick('2026-07-03T05:30:00Z');
+    return [wait,before,after,zoom,document.querySelectorAll('.w-timeline-now:not([hidden]),time[aria-current]').length];
+  })()`);
+  assert.deepEqual(result, [100,['2026-06-30','2026-06-30',1439,480],
+    ['2026-07-01','2026-07-01',0,600],['2026-07-01','2026-07-01',135,900],0]);
+});

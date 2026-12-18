@@ -5,6 +5,10 @@ use std::fmt::Write as _;
 use tilo_ui_base::component::{WebRender, WebRenderCtx};
 use tilo_ui_base::page_css::escape;
 
+use crate::timeline::{
+    MINUTES_PER_DAY, TimelineItemProps, hour_label, local_day_minute, minute_text, period_days,
+    splits_for,
+};
 use crate::{
     Timeline, TimelineMode, TimelineProps, TimelineTone, TrackTimeline, TrackTimelineProps,
 };
@@ -20,18 +24,21 @@ fn tone_class(tone: TimelineTone) -> &'static str {
     }
 }
 
-fn format_hm(secs: i64) -> String {
-    let day_secs = secs.rem_euclid(86_400);
-    let h = (day_secs / 3600) as i8;
-    let m = ((day_secs % 3600) / 60) as i8;
-    tilo_ui_base::format::time(tilo_ui_base::format::Time::new(h, m, 0, 0).unwrap_or_default())
-}
-
 fn format_tc(secs: f64) -> String {
     tilo_ui_base::format::timecode(secs.max(0.0).round() as u64)
 }
 
-fn render_month(props: &TimelineProps, out: &mut String) {
+/// The open_day handler accepts a Time. Local noon is on the requested
+/// date even where a summer-time change skips midnight.
+fn day_action(day: jiff::civil::Date, attrs: &str) -> Option<String> {
+    if attrs.is_empty() {
+        return None;
+    }
+    let at = tilo_ui_base::clock::instant_of(day.at(12, 0, 0, 0))?;
+    Some(format!(r#" type="button"{attrs} data-val="{at}""#))
+}
+
+fn render_month(props: &TimelineProps, attrs: &str, out: &mut String) {
     out.push_str("<div class=\"w-timeline-month\">");
     for day in tilo_ui_base::format::week() {
         let label = tilo_ui_base::format::weekday_short(day);
@@ -69,11 +76,23 @@ fn render_month(props: &TimelineProps, out: &mut String) {
         } else {
             ""
         };
+        let _ = write!(out, r#"<div class="w-timeline-cell{outside}{selected}">"#);
+        let action = day_action(day, attrs);
+        if let Some(button) = &action {
+            let _ = write!(
+                out,
+                r#"<button class="w-month-date"{button} aria-label="{}">"#,
+                escape(&tilo_ui_base::format::day_heading_short(day))
+            );
+        }
         let _ = write!(
             out,
-            "<div class=\"w-timeline-cell{outside}{selected}\"><time datetime=\"{day}\" class=\"w-timeline-daynum\"{current}>{}</time>",
+            r#"<time datetime="{day}" class="w-timeline-daynum"{current}>{}</time>"#,
             day.day()
         );
+        if action.is_some() {
+            out.push_str("</button>");
+        }
         for (minute, item) in bucket {
             let title = item.title.as_deref().unwrap_or("Event");
             let time = (!item.all_day).then(|| crate::timeline::minute_text(minute));
@@ -98,6 +117,177 @@ fn render_month(props: &TimelineProps, out: &mut String) {
     out.push_str("</div>");
 }
 
+struct Slot<'a> {
+    item: &'a TimelineItemProps,
+    start: i64,
+    end: i64,
+}
+
+#[derive(Default)]
+struct Column<'a> {
+    all_day: Vec<&'a TimelineItemProps>,
+    timed: Vec<Slot<'a>>,
+}
+
+/// Split at local midnights. A timed meeting ending at midnight belongs
+/// entirely to the previous day. All-day ranges include their last date.
+fn columns<'a>(items: &'a [TimelineItemProps], days: &[jiff::civil::Date]) -> Vec<Column<'a>> {
+    let mut cols: Vec<Column<'_>> = days.iter().map(|_| Column::default()).collect();
+    for item in items {
+        let (first, start) = local_day_minute(item.start);
+        let (last, end) = item.end.map_or((first, MINUTES_PER_DAY), local_day_minute);
+        for (&day, col) in days.iter().zip(&mut cols) {
+            if day < first || day > last {
+                continue;
+            }
+            if item.all_day {
+                col.all_day.push(item);
+            } else if day == first || day != last || end > 0 {
+                let from = if day == first { start } else { 0 };
+                let to = if day == last { end } else { MINUTES_PER_DAY };
+                col.timed.push(Slot {
+                    item,
+                    start: from,
+                    end: if to <= from {
+                        (from + 15).min(MINUTES_PER_DAY)
+                    } else {
+                        to
+                    },
+                });
+            }
+        }
+    }
+    for col in &mut cols {
+        col.timed.sort_by_key(|s| (s.start, -s.end));
+    }
+    cols
+}
+
+fn render_slots(slots: &[Slot<'_>], hour: f64, out: &mut String) {
+    // Keep a short meeting legible without covering the next meeting's button.
+    let min_minutes = (24.0 * 60.0 / hour).ceil() as i64;
+    let intervals: Vec<_> = slots
+        .iter()
+        .map(|s| {
+            let start = s.start.min(MINUTES_PER_DAY - min_minutes);
+            (start, s.end.max(start + min_minutes))
+        })
+        .collect();
+    let stacks: Vec<_> = slots.iter().map(|s| s.item.stack).collect();
+    for ((slot, (start, end)), split) in slots
+        .iter()
+        .zip(&intervals)
+        .zip(splits_for(&intervals, &stacks))
+    {
+        let item = slot.item;
+        let title = item.title.as_deref().unwrap_or_default();
+        let at = minute_text(slot.start);
+        let location = item.location.as_deref().filter(|s| !s.is_empty());
+        let mut label = format!("{title} · {at}");
+        if let Some(place) = location {
+            let _ = write!(label, " · {place}");
+        }
+        let height = (end - start) as f64 * hour / 60.0;
+        let top = *start as f64 * hour / 60.0;
+        let tone = tone_class(item.tone);
+        let _ = write!(
+            out,
+            r#"<button type="button" class="w-timeline-block {tone}" data-a="fire" data-ev="pressed" data-k="{}" style="top:{top:.2}px;height:{height:.2}px;--lane:{};--lanes:{}" title="{label}" aria-label="{label}"><span class="w-timeline-title">{}</span>"#,
+            escape(&item.key),
+            split.index,
+            split.of,
+            escape(title),
+            label = escape(&label)
+        );
+        if height >= 40.0 {
+            let _ = write!(
+                out,
+                r#"<span class="w-timeline-time">{}</span>"#,
+                escape(&at)
+            );
+        }
+        if height >= 58.0
+            && let Some(place) = location
+        {
+            let _ = write!(
+                out,
+                r#"<span class="w-timeline-loc">{}</span>"#,
+                escape(place)
+            );
+        }
+        out.push_str("</button>");
+    }
+}
+
+fn render_hours(props: &TimelineProps, attrs: &str, out: &mut String) {
+    let (anchor, _) = local_day_minute(props.start);
+    let days = period_days(props.range, anchor);
+    let cols = columns(&props.items, &days);
+    let hour = (64.0 * props.zoom.clamp(1.0, 2.5)).round();
+    let first = cols
+        .iter()
+        .filter_map(|col| col.timed.first())
+        .map(|s| s.start)
+        .min()
+        .unwrap_or(9 * 60);
+    let offset = (first / 60 - 1).max(0) as f64 * hour;
+    let _ = write!(
+        out,
+        r#"<div class="w-timeline-grid" style="--hour-h:{hour}px;--days:{}" data-offset="{offset}" data-period="{}""#,
+        days.len(),
+        days[0]
+    );
+    if props.show_now {
+        let zone = tilo_ui_base::clock::Zone::here().name().unwrap_or_default();
+        let _ = write!(out, r#" data-now-zone="{}""#, escape(&zone));
+    }
+    out.push_str(r#"><div class="w-timeline-head"><div class="w-timeline-corner"></div>"#);
+    for (day, col) in days.iter().zip(&cols) {
+        let _ = write!(out, r#"<div class="w-timeline-heading" data-day="{day}">"#);
+        let action = day_action(*day, attrs);
+        let tag = if action.is_some() { "button" } else { "div" };
+        let button = action.as_deref().unwrap_or_default();
+        let weekday = tilo_ui_base::format::weekday_short(day.weekday());
+        let _ = write!(
+            out,
+            r#"<{tag} class="w-timeline-date"{button} aria-label="{}"><span>{}</span><time datetime="{day}">{}</time></{tag}>"#,
+            escape(&tilo_ui_base::format::day_heading_short(*day)),
+            escape(&weekday),
+            day.day()
+        );
+        for item in &col.all_day {
+            let tone = tone_class(item.tone);
+            let title = escape(item.title.as_deref().unwrap_or_default());
+            let _ = write!(
+                out,
+                r#"<button type="button" class="w-timeline-chip {tone}" data-a="fire" data-ev="pressed" data-k="{}" title="{title}">{title}</button>"#,
+                escape(&item.key)
+            );
+        }
+        out.push_str("</div>");
+    }
+    out.push_str(
+        r#"</div><div class="w-timeline-body"><div class="w-timeline-hours" aria-hidden="true">"#,
+    );
+    for h in 0..24 {
+        let _ = write!(
+            out,
+            r#"<div class="w-timeline-hour">{}</div>"#,
+            escape(&hour_label(h))
+        );
+    }
+    out.push_str("</div>");
+    for (day, col) in days.iter().zip(&cols) {
+        let _ = write!(out, r#"<div class="w-timeline-col" data-day="{day}">"#);
+        render_slots(&col.timed, hour, out);
+        if props.show_now {
+            out.push_str(r#"<div class="w-timeline-now" aria-hidden="true" hidden></div>"#);
+        }
+        out.push_str("</div>");
+    }
+    out.push_str("</div></div>");
+}
+
 impl WebRender for Timeline {
     fn render_web(props: TimelineProps, ctx: &mut WebRenderCtx<'_>, out: &mut String) {
         let mode_str = match props.range {
@@ -117,105 +307,12 @@ impl WebRender for Timeline {
         }
         out.push('>');
 
-        // All-day strip
-        let all_day_items: Vec<_> = props.items.iter().filter(|i| i.all_day).collect();
-        if props.range != TimelineMode::Month && !all_day_items.is_empty() {
-            out.push_str("<div class=\"w-timeline-allday\"><span class=\"w-timeline-gutter-lbl\">All day</span><div class=\"w-timeline-allday-lane\">");
-            for item in all_day_items {
-                let title = item.title.as_deref().unwrap_or("Untitled event");
-                let tone = tone_class(item.tone);
-                let _ = write!(
-                    out,
-                    "<button type=\"button\" class=\"w-timeline-chip {tone}\" data-a=\"fire\" data-ev=\"pressed\" data-k=\"{}\">{}</button>",
-                    escape(&item.key),
-                    escape(title)
-                );
-            }
-            out.push_str("</div></div>");
-        }
-
-        let timed: Vec<_> = props.items.iter().filter(|i| !i.all_day).collect();
-        match props.range {
-            TimelineMode::Month => {
-                render_month(&props, out);
-            }
-            TimelineMode::Day | TimelineMode::Week => {
-                let cols = if matches!(props.range, TimelineMode::Week) {
-                    7
-                } else {
-                    1
-                };
-                let day0 = props.start.0 - props.start.0.rem_euclid(86_400);
-                let hour_px = (44.0 * props.zoom.clamp(0.7, 2.5)).round();
-                let grid_h = hour_px * 16.0; // 06:00..22:00 primary window
-                let _ = write!(
-                    out,
-                    "<div class=\"w-timeline-grid cols-{cols}\" style=\"--hour-h:{hour_px}px;min-height:{grid_h}px\">"
-                );
-                // Hour gutter (06:00 - 21:00)
-                out.push_str("<div class=\"w-timeline-hours\" aria-hidden=\"true\">");
-                for h in 6..22 {
-                    let _ = write!(out, "<div class=\"w-timeline-hour\">{h:02}:00</div>");
-                }
-                out.push_str("</div>");
-
-                // Day columns
-                out.push_str("<div class=\"w-timeline-cols\">");
-                for c in 0..cols {
-                    let col_start = day0 + i64::from(c) * 86_400;
-                    let col_end = col_start + 86_400;
-                    out.push_str("<div class=\"w-timeline-col\">");
-                    for item in &timed {
-                        let in_col = if cols == 1 {
-                            true
-                        } else {
-                            item.start.0 >= col_start && item.start.0 < col_end
-                        };
-                        if !in_col {
-                            continue;
-                        }
-                        let start_sec = item.start.0.rem_euclid(86_400) as f64;
-                        let end_sec = item
-                            .end
-                            .map(|e| e.0.rem_euclid(86_400) as f64)
-                            .unwrap_or(start_sec + 3600.0)
-                            .max(start_sec + 1800.0);
-                        let top_pct =
-                            (((start_sec / 3600.0) - 6.0) / 16.0 * 100.0).clamp(0.0, 94.0);
-                        let height_pct = (((end_sec - start_sec) / 3600.0) / 16.0 * 100.0)
-                            .clamp(4.0, 100.0 - top_pct);
-                        let title = item.title.as_deref().unwrap_or("Untitled event");
-                        let tone = tone_class(item.tone);
-                        let time_str = format_hm(item.start.0);
-                        let _ = write!(
-                            out,
-                            "<button type=\"button\" class=\"w-timeline-block {tone}\" \
-                             style=\"top:{top_pct:.2}%;height:{height_pct:.2}%\" \
-                             data-a=\"fire\" data-ev=\"pressed\" data-k=\"{}\">",
-                            escape(&item.key)
-                        );
-                        let _ = write!(
-                            out,
-                            "<span class=\"w-timeline-time\">{time_str}</span>\
-                             <span class=\"w-timeline-title\">{}</span>",
-                            escape(title)
-                        );
-                        if let Some(loc) = item.location.as_deref().filter(|s| !s.is_empty()) {
-                            let _ = write!(
-                                out,
-                                "<span class=\"w-timeline-loc\">{}</span>",
-                                escape(loc)
-                            );
-                        }
-                        out.push_str("</button>");
-                    }
-                    if props.show_now && c == 0 {
-                        out.push_str("<div class=\"w-timeline-now\" style=\"top:38%\"></div>");
-                    }
-                    out.push_str("</div>");
-                }
-                out.push_str("</div></div>");
-            }
+        let mut attrs = String::new();
+        ctx.write_event_attrs("open_day", &mut attrs);
+        if props.range == TimelineMode::Month {
+            render_month(&props, &attrs, out);
+        } else {
+            render_hours(&props, &attrs, out);
         }
         out.push_str("</div>");
     }
@@ -292,6 +389,36 @@ mod tests {
     use tilo_ui_base::component::Moment;
 
     #[test]
+    fn local_midnight_ends_a_meeting_and_splits_one_that_continues() {
+        let days = [
+            jiff::civil::date(2026, 3, 18),
+            jiff::civil::date(2026, 3, 19),
+        ];
+        let moment = |i: usize, hour| {
+            Moment(
+                tilo_ui_base::clock::instant_of(days[i].at(hour, 0, 0, 0))
+                    .unwrap()
+                    .as_second(),
+            )
+        };
+        let meeting = |end| TimelineItemProps {
+            start: moment(0, 23),
+            end: Some(moment(1, end)),
+            ..Default::default()
+        };
+        let items = [meeting(0), meeting(2)];
+        let cols = columns(&items, &days);
+        assert_eq!(cols[0].timed.len(), 2);
+        assert_eq!(cols[1].timed.len(), 1);
+        let next = &cols[1].timed[0];
+        assert_eq!((next.start, next.end), (0, 120));
+        let mut html = String::new();
+        render_slots(&cols[0].timed, 64.0, &mut html);
+        assert!(html.contains("--lane:0;--lanes:2"));
+        assert!(html.contains("--lane:1;--lanes:2"));
+    }
+
+    #[test]
     fn web_month_shows_the_whole_leap_month_and_keeps_an_event_on_its_date() {
         let at = Moment(
             "2024-02-15T12:00:00Z"
@@ -313,6 +440,7 @@ mod tests {
                 }],
                 ..Default::default()
             },
+            "",
             &mut html,
         );
         assert!(html.contains("datetime=\"2024-02-01\""));

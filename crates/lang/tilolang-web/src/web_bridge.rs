@@ -1004,6 +1004,21 @@ impl WebUiPage {
                         return Ok(self.render());
                     };
                     (level, key, Some(item))
+                } else if ev == "pressed"
+                    && let Some((level, item)) = self.window.find_node(key)
+                    && item.kind == "ui.TimelineItem"
+                {
+                    // A recurring occurrence presents the series resource. Resolve
+                    // it from this view, never from an id sent by the page.
+                    let value = match item.props.get("item") {
+                        Some(WireVal::Opt(value)) => value.as_deref(),
+                        other => other,
+                    };
+                    (
+                        level,
+                        key,
+                        value.filter(|v| matches!(v, WireVal::Ref(_))).cloned(),
+                    )
                 } else if ev == "select"
                     && let Some(tree) = val
                     && let Some((level, item)) = self.window.tree_selection(tree, key)

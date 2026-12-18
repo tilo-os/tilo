@@ -241,6 +241,91 @@ fn a_song_playing_plays_the_tone_the_package_ships() {
 }
 
 #[test]
+fn compact_calendar_keeps_a_visible_title_when_switching_to_day() {
+    let files = files_json(&app_files());
+    let answer = open(
+        &files,
+        "apps/tl/calendar",
+        r#"{"scenario":"a week of work","width":390,"height":720}"#,
+    );
+    let page = handle(&answer);
+    let body = answer["body"].as_str().expect("month");
+    let button = body
+        .split_once(">Day</span>")
+        .expect("day view")
+        .0
+        .rsplit("<button ")
+        .next()
+        .expect("day action");
+    let opened = fire(page, button);
+    let day = opened["body"].as_str().expect("day");
+    assert!(day.contains("mode-day"));
+    let title = day
+        .split_once(r#"<h1 class="w-nav-title">"#)
+        .expect("day title")
+        .1
+        .split('<')
+        .next()
+        .expect("date");
+    assert!(!title.trim().is_empty());
+    tilolang_web::app_close(page);
+}
+
+#[test]
+fn calendar_week_opens_the_selected_day_and_its_recurring_event() {
+    let files = files_json(&app_files());
+    let answer = open(
+        &files,
+        "apps/tl/calendar",
+        r#"{"scenario":"a week of work","width":1050,"height":760}"#,
+    );
+    let page = handle(&answer);
+    let body = answer["body"].as_str().expect("calendar");
+    let week = body
+        .split_once(">Week</span>")
+        .expect("week view")
+        .0
+        .rsplit("<button ")
+        .next()
+        .expect("week action");
+    let grid = fire(page, week);
+    let html = grid["body"].as_str().expect("week");
+    let index = html
+        .split("class=\"w-timeline-col\"")
+        .skip(1)
+        .position(|col| col.contains(">Standup</span>"))
+        .expect("a standup in the week");
+    let header = html
+        .split('<')
+        .filter(|tag| tag.starts_with("button class=\"w-timeline-date\""))
+        .nth(index)
+        .expect("weekday");
+    let date = html
+        .split("class=\"w-timeline-heading\" data-day=\"")
+        .nth(index + 1)
+        .expect("date")
+        .split('"')
+        .next()
+        .expect("day");
+    let opened = fire(page, header);
+    let day = opened["body"].as_str().expect("day");
+    assert!(day.contains("mode-day"));
+    assert!(day.contains(&format!(r#"data-period="{date}""#)));
+    let event = day
+        .split('<')
+        .find(|tag| tag.contains("w-timeline-block ") && tag.contains("Standup"))
+        .expect("standup");
+    let detail = fire(page, event);
+    assert!(
+        detail["body"]
+            .as_str()
+            .expect("event")
+            .contains(">Standup</h1>")
+    );
+    tilolang_web::app_close(page);
+}
+
+#[test]
 fn a_task_ticked_on_the_page_is_done_in_the_next_render() {
     fn haircut(body: &str) -> Option<&str> {
         body.split("<input ")

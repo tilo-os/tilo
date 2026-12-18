@@ -544,6 +544,19 @@ pub fn hour_label(hour: u32) -> String {
         .unwrap_or_default()
 }
 
+pub(crate) fn period_days(mode: TimelineMode, anchor: Date) -> Vec<Date> {
+    match mode {
+        TimelineMode::Day => vec![anchor],
+        TimelineMode::Week => {
+            let first = tilo_ui_base::format::first_weekday();
+            let into_week = i64::from(anchor.weekday().since(first));
+            let start = anchor - jiff::Span::new().days(into_week);
+            (0..7).map(|i| start + jiff::Span::new().days(i)).collect()
+        }
+        TimelineMode::Month => month_grid(anchor),
+    }
+}
+
 /// The complete weeks intersecting the month, aligned to the person's first weekday.
 #[must_use]
 pub fn month_grid(anchor: Date) -> Vec<Date> {

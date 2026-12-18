@@ -28,7 +28,7 @@ use super::MonthTarget;
 use super::face::{MonthFace, TimelineFace};
 use super::{
     MINUTES_PER_DAY, Split, TimelineGeom, TimelineItem, TimelineMode, TimelineTokens, block_rect,
-    column_at, geometry, in_split, minute_at, natural_height, snap_minute, splits_for,
+    column_at, geometry, in_split, minute_at, natural_height, period_days, snap_minute, splits_for,
 };
 
 const DRAG_THRESHOLD: f64 = tilo_ui_base::dnd::DRAG_START_THRESHOLD_PX;
@@ -907,19 +907,6 @@ impl Timeline {
     #[cfg(any(test, feature = "test-support"))]
     pub fn set_item_menus_for_test(&mut self, menus: Vec<super::ItemMenu>) {
         self.item_menus = menus;
-    }
-}
-
-fn period_days(mode: TimelineMode, anchor: Date) -> Vec<Date> {
-    match mode {
-        TimelineMode::Day => vec![anchor],
-        TimelineMode::Week => {
-            let first = tilo_ui_base::format::first_weekday();
-            let into_week = i64::from(anchor.weekday().since(first));
-            let start = anchor - jiff::Span::new().days(into_week);
-            (0..7).map(|i| start + jiff::Span::new().days(i)).collect()
-        }
-        TimelineMode::Month => super::month_grid(anchor),
     }
 }
 

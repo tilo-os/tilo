@@ -183,7 +183,11 @@ impl WebRender for NavShell {
                 );
             }
             let title = if compact {
-                props.title_short.as_deref().or(props.title.as_deref())
+                props
+                    .title_short
+                    .as_deref()
+                    .filter(|s| !s.trim().is_empty())
+                    .or(props.title.as_deref())
             } else {
                 props.title.as_deref()
             };
