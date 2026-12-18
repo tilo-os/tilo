@@ -3984,9 +3984,6 @@ mod tests {
         panic!("{what}");
     }
 
-    /// Content the store starts or stops holding while a batch of this folder's own changes
-    /// gathers is taken once a pass, not woken for key by key: a folder copied in writes content
-    /// for every file, and a wake for each kept the pass that sends the batch from ever running
     /// A folder shows before its first count ends: opening returns with the count still to run,
     /// the folder says it is counting, and the count ends on the pass's own event rather than a
     /// clock. A person never waits for the bytes to see their folder.
@@ -4017,8 +4014,9 @@ mod tests {
         }
     }
 
-    /// while the copy went. With no batch gathering, a note wakes the sync at once.
-    #[tokio::test(flavor = "current_thread", start_paused = true)]
+    /// During a folder copy, handle content notifications once per batch.
+    /// With no batch gathering, a notification wakes the sync immediately.
+    #[tokio::test]
     async fn content_notes_while_a_batch_gathers_are_taken_once_a_pass() {
         let dir = tempfile::tempdir().unwrap();
         let store = Arc::new(
@@ -4061,7 +4059,9 @@ mod tests {
         )
         .await;
 
-        // A second file starts a batch, which gathers until [`BATCH`] after its first change.
+        // Freeze only the batch window. Both wait_sent calls need real time because
+        // the clock can skip to their timeout while filesystem work is still running.
+        tokio::time::pause();
         let made = laptop.namespace.lock_recover().create_file(
             crate::namespace::ROOT_INO,
             "second.bin",
@@ -4096,6 +4096,7 @@ mod tests {
         );
 
         // The batch still goes out, and the notes gathered while it waited are taken with it.
+        tokio::time::resume();
         store.ingest(second).await.unwrap();
         laptop
             .wait_sent(Duration::from_secs(30))
