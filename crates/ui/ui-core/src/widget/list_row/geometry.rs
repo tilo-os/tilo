@@ -255,6 +255,18 @@ impl ListRowFace<'_> {
             .max(value)
     }
 
+    /// Keep the start of the title outside the check's touch target. In an
+    /// indented row the target can grow into the gutter on both sides. At
+    /// the leading edge the whole target has to fit inside the row.
+    fn after_leading(&self, row: Rect, leading: Rect, m: &RowMetrics) -> f64 {
+        if leading.width() <= 0.0 {
+            return leading.x0;
+        }
+        let start = leading.x1 + m.column_gap;
+        self.check_hit(row, leading, m)
+            .map_or(start, |hit| start.max(hit.x1))
+    }
+
     /// How many lines the title wraps to in a card `width` wide, up to [`CARD_TITLE_LINES`]:
     /// a card is as tall as its title needs, and never cuts a title that fits.
     pub(super) fn card_title_lines(
@@ -266,11 +278,11 @@ impl ListRowFace<'_> {
         let m = RowMetrics::card(theme);
         let left = m.bleed;
         let (lead_w, _) = self.leading_extent(&m, text, theme);
-        let text_x = if lead_w > 0.0 {
-            left + lead_w + m.column_gap
-        } else {
-            left
-        };
+        let text_x = self.after_leading(
+            Rect::new(0.0, 0.0, width, 0.0),
+            Rect::new(left, 0.0, left + lead_w, 0.0),
+            &m,
+        );
         let spare = (width - m.bleed - text_x).max(0.0);
         let lines = text.clamp_to_lines(
             self.title,
@@ -390,11 +402,7 @@ impl ListRowFace<'_> {
         let mut geo = RowGeometry::default();
         let (lead_w, lead_h) = self.leading_extent(m, text, theme);
         geo.leading = Rect::new(left, cy - lead_h / 2.0, left + lead_w, cy + lead_h / 2.0);
-        geo.text_x = if lead_w > 0.0 {
-            left + lead_w + m.column_gap
-        } else {
-            left
-        };
+        geo.text_x = self.after_leading(rect, geo.leading, m);
         if self.disclosure {
             geo.disclosure = Some(Rect::new(
                 right - m.icon,
@@ -641,18 +649,15 @@ impl ListRowFace<'_> {
         let title_line = RowMetrics::line(text, &self.title_style(m));
         let top = self.card_content_top(rect, m, text, theme);
         let first_cy = top + title_line / 2.0;
+        let leading = Rect::new(
+            left,
+            first_cy - lead_h / 2.0,
+            left + lead_w,
+            first_cy + lead_h / 2.0,
+        );
         let mut geo = RowGeometry {
-            leading: Rect::new(
-                left,
-                first_cy - lead_h / 2.0,
-                left + lead_w,
-                first_cy + lead_h / 2.0,
-            ),
-            text_x: if lead_w > 0.0 {
-                left + lead_w + m.column_gap
-            } else {
-                left
-            },
+            leading,
+            text_x: self.after_leading(rect, leading, m),
             ..RowGeometry::default()
         };
         geo.text_right = right;
@@ -842,21 +847,22 @@ impl ListRowFace<'_> {
     pub fn leading_rect(&self, rect: Rect, text: &mut TextRenderer, theme: &Theme) -> Rect {
         let m = self.metrics(theme);
         let geo = self.geometry(rect, &m, text, theme);
+        self.check_hit(rect, geo.leading, &m).unwrap_or(geo.leading)
+    }
+
+    fn check_hit(&self, rect: Rect, leading: Rect, m: &RowMetrics) -> Option<Rect> {
         let Some(RowLeading::Checkbox { icon, .. }) = self.leading else {
-            return geo.leading;
+            return None;
         };
-        let hit = match icon {
-            None => Rect::new(geo.leading.x0 - m.bleed, rect.y0, geo.text_x, rect.y1),
-            // Only the box takes the press; the glyph after it is what the row is, unless the
-            // target grown below reaches it.
-            Some(_) => Rect::new(
-                geo.leading.x0 - m.bleed,
-                rect.y0,
-                geo.leading.x0 + m.icon,
-                rect.y1,
-            ),
+        // A glyph after the check belongs to the row. Otherwise use the
+        // space up to the title, then allow for the minimum touch target.
+        let end = if icon.is_some() {
+            leading.x0 + m.icon
+        } else {
+            leading.x1 + m.column_gap
         };
-        self.reach_target(hit, checkbox_box(geo.leading, icon, &m), rect)
+        let hit = Rect::new(leading.x0 - m.bleed, rect.y0, end, rect.y1);
+        Some(self.reach_target(hit, checkbox_box(leading, icon, m), rect))
     }
 
     /// `hit` grown about `boxed` to the smallest target a pointer needs, kept inside `row` by

@@ -892,3 +892,55 @@ fn a_crowded_checklist_keeps_the_title_and_date_readable() {
         assert!(geo.meta_left >= geo.text_x && geo.meta_right < geo.value_left);
     }
 }
+
+#[test]
+fn a_checklist_title_wraps_clear_of_the_touch_target_and_recovers_on_resize() {
+    use taffy::prelude::TaffyMaxContent;
+    use tilo_ui_base::interaction::InteractionEnvironment;
+
+    let theme = Theme::light();
+    let mut text = tilo_ui_base::font_catalog::fixture_renderer();
+    let title = "Call the landlord about the boiler";
+    for depth in [0, 2] {
+        let mut row = ListRow::new("call", title)
+            .checkbox(false, |_| {})
+            .value("#5")
+            .secondary("9:00 AM")
+            .depth(depth);
+        row.set_interaction_environment(InteractionEnvironment::TOUCH);
+        row.build_layout(
+            &mut taffy::TaffyTree::new(),
+            &theme,
+            &mut std::collections::HashMap::new(),
+        );
+        let mut measure = |width| {
+            let size = row.measure(
+                taffy::Size {
+                    width: Some(width),
+                    height: None,
+                },
+                taffy::Size::MAX_CONTENT,
+                &mut text,
+            );
+            let band = Rect::new(0.0, 0.0, f64::from(width), f64::from(size.height));
+            row.with_face(|face| {
+                let frame = face.text_frame(band, &face.metrics(&theme), &mut text, &theme);
+                let hit = face.leading_rect(band, &mut text, &theme);
+                let min = f64::from(InteractionEnvironment::TOUCH.minimum_target());
+                assert!(hit.width() >= min && hit.height() >= min);
+                assert!(hit.x1 <= frame.title_x, "{hit:?} reaches the task name");
+                assert_eq!(
+                    frame.lines.join(" ").split_whitespace().collect::<Vec<_>>(),
+                    title.split_whitespace().collect::<Vec<_>>()
+                );
+                (frame.lines.len(), size.height)
+            })
+        };
+        let wide = measure(640.0);
+        assert_eq!(wide.0, 1);
+        let (lines, height) = measure(260.0);
+        assert_eq!(lines, 2);
+        assert!(height > wide.1);
+        assert_eq!(measure(640.0), wide);
+    }
+}

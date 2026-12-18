@@ -2287,7 +2287,7 @@ impl ListRow {
         (!trailing.wrapped).then(|| trailing.element.get_rect().width())
     }
 
-    /// Wrapped titles and portrait rows use a second line only if needed. Measure in the same
+    /// Checklists, portraits and rows asking to wrap use a second line only if needed. Measure in the same
     /// column as paint so the room used by a check, disclosure or fact is reserved.
     /// The band already excludes a trailing control, if there is one.
     fn fit_row_title(&mut self, width: f64, text: &mut TextRenderer) {
@@ -2295,6 +2295,7 @@ impl ListRow {
             return;
         }
         let lines = if (self.wrap_title
+            || matches!(self.leading, Some(Leading::Checkbox { .. }))
             || matches!(
                 self.leading,
                 Some(Leading::Media {
