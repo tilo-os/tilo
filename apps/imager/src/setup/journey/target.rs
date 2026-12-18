@@ -69,21 +69,7 @@ fn select_profile(
     {
         return Err("installer-preview-target-sd-board");
     }
-    let apple = ["Apple", "Apple Inc.", "Apple Inc"]
-        .iter()
-        .any(|s| vendor.eq_ignore_ascii_case(s));
-    let names_apple_chip = |word: &str| {
-        ["M1", "M2", "M3", "M4"]
-            .iter()
-            .any(|chip| word.eq_ignore_ascii_case(chip))
-    };
-    if apple
-        && (architecture == "aarch64"
-            || model
-                .split_whitespace()
-                .chain(variant.split_whitespace())
-                .any(names_apple_chip))
-    {
+    if hardware_report::is_apple_silicon(architecture, vendor, model, variant) {
         return Err("installer-preview-target-apple-silicon");
     }
 

@@ -1,5 +1,24 @@
 //! Native host architecture for selecting bootable installation media.
 
+/// Recognize a Mac that needs Apple's boot chain. A manual selection can
+/// still carry the preparing computer's architecture, so also check the
+/// chip in a model name such as "Mac mini (M4, 2024)".
+#[must_use]
+pub fn is_apple_silicon(architecture: &str, vendor: &str, model: &str, variant: &str) -> bool {
+    ["Apple", "Apple Inc.", "Apple Inc"]
+        .iter()
+        .any(|name| vendor.trim().eq_ignore_ascii_case(name))
+        && (architecture == "aarch64"
+            || [model, variant].iter().any(|text| {
+                text.split(|c: char| !c.is_ascii_alphanumeric())
+                    .any(|word| {
+                        ["M1", "M2", "M3", "M4"]
+                            .iter()
+                            .any(|chip| word.eq_ignore_ascii_case(chip))
+                    })
+            }))
+}
+
 /// Native boot architecture, including when the process runs under emulation.
 /// An unknown processor has no eligible installation media.
 ///

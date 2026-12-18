@@ -572,6 +572,7 @@ tilo_test_env::scenario! {
         setup.apply(InstallerPreviewEffect::ContinuePreview).unwrap();
         setup.target.set_architecture("x86_64".into()).unwrap();
         for (vendor, model, variant, reason) in [
+            ("Apple", "Mac mini (M4, 2024)", "", "installer-preview-target-apple-silicon"),
             ("Apple", "Mac mini", "Apple M4 Pro", "installer-preview-target-apple-silicon"),
             ("Raspberry Pi", "5 Model B", "D0", "installer-preview-target-sd-board"),
             ("Dell", "XPS 13 9345", "OLED", "installer-preview-target-snapdragon"),

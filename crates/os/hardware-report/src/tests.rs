@@ -643,6 +643,44 @@ tilo_test_env::scenario! {
         report.validate().unwrap();
     }
 
+    phase an_existing_linux_efi_chain_on_a_mac_does_not_make_generic_media_bootable;
+    {
+        let root = tempfile::tempdir().unwrap();
+        let sys = root.path();
+        std::fs::create_dir_all(sys.join("sys/firmware/efi")).unwrap();
+        let path = "sys/firmware/devicetree/base/compatible";
+        write(sys, "sys/firmware/devicetree/base/model", "private device name\0");
+        write(sys, "sys/firmware/devicetree/base/serial-number", "private serial\0");
+        for (board, soc, label) in [
+            ("j313", "t8103", "Apple MacBook Air (M1)"),
+            ("j180d", "t6022", "Apple Mac Pro (M2 Ultra)"),
+            ("j514m", "t6034", "Apple MacBook Pro (M3 Max)"),
+            ("j773g", "t8132", "Apple Mac mini (M4)"),
+            ("j575c", "t6041", "Apple Mac Studio (M4 Max)"),
+        ] {
+            write(sys, path, &format!("apple,{board}\0apple,{soc}\0apple,arm-platform\0"));
+            let scan = linux::probe_root_for_arch(sys, "aarch64");
+            let saved = scan.to_json().unwrap();
+            assert!(!String::from_utf8_lossy(&saved).contains("private"));
+            let report = SupportReport::import_json(&saved).unwrap();
+            assert_eq!(report.identity.label(), label);
+            assert_eq!(report.identity.board, Some(format!("apple,{board}")));
+            let boot = component(&report, ComponentKind::Boot);
+            assert_eq!(boot.reason, SupportReason::AppleSilicon);
+            assert!(boot.blocks_install());
+            assert!(report.components.iter().any(|c| c.kind == ComponentKind::Storage));
+        }
+        for other in [
+            "apple,j313\0apple,t8112\0apple,arm-platform\0",
+            "apple,j160\0apple,t8012\0apple,arm-platform\0",
+            "apple,j313\0apple,t8103",
+            "vendor,other\0apple,j313\0apple,t8103\0",
+        ] {
+            write(sys, path, other);
+            assert!(!linux::probe_root_for_arch(sys, "aarch64").identity.is_specific());
+        }
+    }
+
     phase an_image_built_for_another_architecture_cannot_start_here;
     {
         let other = if std::env::consts::ARCH == "aarch64" {

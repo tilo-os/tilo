@@ -10,7 +10,7 @@
 use serde::{Deserialize, Serialize};
 
 mod architecture;
-pub use architecture::native_architecture;
+pub use architecture::{is_apple_silicon, native_architecture};
 mod assemble;
 #[cfg(target_os = "linux")]
 mod linux;

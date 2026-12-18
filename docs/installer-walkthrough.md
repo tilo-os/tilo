@@ -121,8 +121,11 @@ From a terminal you can also run
 
 On the preparing computer, choose **Import hardware report** in guided
 setup and select the file. The report helps choose an image. The destination
-still checks its own hardware before installing. A Mac report includes the
-model identifier, chip and native architecture. It does not test peripherals.
+still checks its own hardware before installing. On macOS the report includes
+the model identifier, chip and native architecture, without testing peripherals.
+On Linux, Imager can also identify M1–M4 Macs from the board and chip in the
+running device tree. It keeps the Linux device observations. An existing EFI
+boot menu on that Mac does not establish that a new image can start there.
 An Apple silicon Mac can prepare media for another computer, but the current
 generic ARM64 image cannot boot that Mac.
 

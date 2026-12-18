@@ -11,9 +11,9 @@
 
 use super::{
     Applicability, ComponentKind, ComponentSupport, DestinationIdentity, DeviceBinding, Evidence,
-    EvidenceFact, EvidenceScope, REPORT_SCHEMA, RawBattery, RawBoard, RawDevice, RawDisk,
-    RawDisplay, RawGraphics, RawNetwork, RawReport, RawSoundCard, Remedy, ReportSource,
-    SupportReason, SupportReport, SupportState,
+    EvidenceFact, EvidenceScope, REPORT_SCHEMA, RawBattery, RawDevice, RawDisk, RawDisplay,
+    RawGraphics, RawNetwork, RawReport, RawSoundCard, Remedy, ReportSource, SupportReason,
+    SupportReport, SupportState,
 };
 
 pub(super) fn assemble(raw: RawReport) -> SupportReport {
@@ -38,18 +38,7 @@ pub(super) fn assemble(raw: RawReport) -> SupportReport {
 
 fn components(raw: &RawReport) -> Vec<ComponentSupport> {
     if raw.mac_boot_only {
-        let (state, reason) = match raw.architecture.as_deref() {
-            Some("aarch64") => (SupportState::Unsupported, SupportReason::AppleSilicon),
-            _ => (SupportState::Unverified, SupportReason::StartupUnknown),
-        };
-        return vec![observed(
-            ComponentKind::Boot,
-            "",
-            true,
-            state,
-            reason,
-            Vec::new(),
-        )];
+        return vec![boot(raw)];
     }
     vec![
         graphics(&raw.graphics),
@@ -63,14 +52,7 @@ fn components(raw: &RawReport) -> Vec<ComponentSupport> {
         fingerprint(&raw.fingerprint),
         power(raw.battery.as_ref(), raw.ac_online, &raw.suspend_states),
         acpi(raw.acpi_tables, raw.kernel.as_deref()),
-        boot(
-            raw.uefi,
-            raw.secure_boot,
-            raw.tpm.as_deref(),
-            raw.architecture.as_deref(),
-            raw.board.as_ref(),
-            &raw.virtualization,
-        ),
+        boot(raw),
         storage(&raw.disks),
         input(&raw.inputs),
     ]
@@ -772,14 +754,29 @@ fn acpi(tables: Option<usize>, kernel: Option<&str>) -> ComponentSupport {
     clippy::too_many_lines,
     reason = "the firmware half and the architecture half of one answer, read together"
 )]
-fn boot(
-    uefi: Option<bool>,
-    secure_boot: Option<bool>,
-    tpm: Option<&str>,
-    architecture: Option<&str>,
-    board: Option<&RawBoard>,
-    virtualization: &[String],
-) -> ComponentSupport {
+fn boot(raw: &RawReport) -> ComponentSupport {
+    let architecture = raw.architecture.as_deref();
+    let apple_silicon = super::is_apple_silicon(
+        architecture.unwrap_or_default(),
+        raw.identity.manufacturer.as_deref().unwrap_or_default(),
+        raw.identity.model.as_deref().unwrap_or_default(),
+        raw.identity.variant.as_deref().unwrap_or_default(),
+    );
+    // Linux can see EFI through an existing Apple boot chain. That does
+    // not make the generic ARM64 installer bootable on this Mac.
+    if apple_silicon || raw.mac_boot_only {
+        let (state, reason) = if apple_silicon {
+            (SupportState::Unsupported, SupportReason::AppleSilicon)
+        } else {
+            (SupportState::Unverified, SupportReason::StartupUnknown)
+        };
+        return observed(ComponentKind::Boot, "", true, state, reason, Vec::new());
+    }
+    let uefi = raw.uefi;
+    let secure_boot = raw.secure_boot;
+    let tpm = raw.tpm.as_deref();
+    let board = raw.board.as_ref();
+    let virtualization = &raw.virtualization;
     let (mut component, remedy) = match uefi {
         Some(true) => (
             observed(
@@ -885,7 +882,7 @@ fn boot(
         component.evidence.push(Evidence {
             scope: EvidenceScope::Observation,
             fact: EvidenceFact::Virtualization {
-                names: virtualization.to_vec(),
+                names: virtualization.clone(),
             },
         });
     }
