@@ -4297,6 +4297,72 @@ test('minimize reveals a clipped destination before landing and respects later m
   await tab.evaluate('pane.dispose()');
 });
 
+test('the dock opens a preview slot and reverses from the visible shortcut without losing clicks', async t => {
+  const css = readFileSync(new URL('../../../../ui/ui-base/src/web_components.css', import.meta.url), 'utf8');
+  const tab = await fixture(t, `
+    export default function init() {}
+    export function web_open_app() { return JSON.stringify({ok:true,handle:1,body:'<div></div>'}); }
+    export function web_set_reading(_, key, body) { return JSON.stringify({ok:true,body}); }
+    export function web_close_app() {}
+  `);
+  await tab.send('Emulation.setDeviceMetricsOverride',{width:390,height:720,deviceScaleFactor:1,mobile:false});
+  await tab.evaluate(`(async () => {
+    const {mountTilolangApp} = await import('/shell/tilolang-view.mjs');
+    document.head.appendChild(document.createElement('style')).textContent = ${JSON.stringify(css)};
+    await new Promise(onReady => window.app = mountTilolangApp({
+      container:document.body, appDir:'apps/tl/shell', appId:'so.tilo.shell', onReady,
+    }));
+    window.show = (held, label='Mail') => {
+      const tile = (id, name, landing='') => '<div class="w-layer" data-k="'+id+'">' +
+        '<div class="w-magnify tiled" style="zoom:'+(held?1:1.25)+';--grow:.6" '+landing+'>' +
+        '<button class="w-btn tile large icon-only" aria-label="'+name+'"></button></div></div>';
+      app.setReading('desktop','<div class="w-row" style="width:390px;justify-content:center;margin-top:180px">' +
+        '<div class="w-chrome-body rounded" data-edge="bottom"><div class="w-scroll strip across">' +
+        '<div class="w-row" style="gap:0">' + (held?tile('note','Restore','data-landing="note"'):'') +
+        '<div class="w-drag-run" data-k="pins">' + ['Launcher',label,'Files','Chat','Notes'].map((name,i)=>
+          '<div class="w-part" data-run-item="'+i+'">'+tile('pin'+i,name)+'</div>').join('') +
+        '</div><div class="w-drawing" data-k="resize" data-drag-start style="width:16px;height:44px"></div>' +
+        '</div></div></div></div>');
+    };
+    show(false);
+    window.button = document.querySelector('[aria-label=Launcher]');
+    window.at = () => {
+      const r = button.getBoundingClientRect();
+      const x = r.left+r.width/2, y = r.top+r.height/2;
+      if (Math.abs(r.width-r.height) > .1 || !button.contains(document.elementFromPoint(x,y))) throw Error('miss at '+x);
+      const grip = document.querySelector('[data-drag-start]').getBoundingClientRect();
+      const last = document.querySelector('[aria-label=Notes]').getBoundingClientRect();
+      if (grip.left < last.right || grip.left-last.right > 10) throw Error('resize grip left the last icon');
+      return x;
+    };
+    window.motion = () => button.closest('.w-layer').getAnimations()[0];
+  })()`);
+  const result = await tab.evaluate(`(() => {
+    const start = at();
+    show(true);
+    const slide = motion();
+    slide.pause();
+    slide.currentTime = 0;
+    const continuous = Math.abs(start-at()) < .1;
+    slide.currentTime = 45;
+    const midway = at();
+    show(true,'Mail, 2 new');
+    const same = slide === motion();
+    show(false);
+    const back = motion();
+    back.pause();
+    back.currentTime = 0;
+    const reversed = Math.abs(midway-at()) < .1;
+    back.currentTime = 70;
+    return [continuous,midway > start+5,same,reversed,at() < midway];
+  })()`);
+  assert.deepEqual(result,[true,true,true,true,true]);
+  await tab.send('Emulation.setEmulatedMedia',{features:[{name:'prefers-reduced-motion',value:'reduce'}]});
+  await tab.waitFor('!motion()');
+  assert.equal(await tab.evaluate('show(true); !motion() && at() > 80'),true);
+  await tab.evaluate('app.dispose()');
+});
+
 test('a second minimize recenters both destinations without restarting the first window', async t => {
   const tab = await fixture(t, `
     export default function init() {}

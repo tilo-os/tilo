@@ -5373,10 +5373,10 @@ button.w-quote-lines:hover .w-quote-body { color: inherit; }
 .w-chrome-body .w-scroll:has(.w-magnify) > .w-row { width: max-content; }
 /* In an overflowing lane the transformed ends must not change the scroll
    range. Clip only along the run, leaving the wave free to rise. */
-.w-chrome-body .w-scroll:not([data-wave-room]):has(.w-magnify) > :first-child {
+.w-chrome-body .w-scroll:not([data-wave-room],[data-sliding]):has(.w-magnify) > :first-child {
   overflow-x: clip;
 }
-.w-chrome-body .w-scroll:not([data-wave-room]):has(.w-magnify.vertical) > :first-child {
+.w-chrome-body .w-scroll:not([data-wave-room],[data-sliding]):has(.w-magnify.vertical) > :first-child {
   height: max-content;
   overflow: visible clip;
 }
@@ -5404,7 +5404,7 @@ button.w-quote-lines:hover .w-quote-body { color: inherit; }
 @supports (animation-timeline: scroll(self inline)) {
   .document-tools:not([data-slots]) > .w-toolbar,
   .w-docked-foot .w-scroll.strip.across:has(.w-chip-rm),
-  .w-chrome-body .w-scroll.strip:has(.w-magnify):not([data-wave-room]) {
+  .w-chrome-body .w-scroll.strip:has(.w-magnify):not([data-wave-room],[data-sliding]) {
     --run-direction: to bottom;
     mask-image: linear-gradient(var(--run-direction), transparent, black var(--strip-start-fade),
       black calc(100% - var(--strip-end-fade)), transparent);
@@ -5419,7 +5419,10 @@ button.w-quote-lines:hover .w-quote-body { color: inherit; }
     &:is(.across, .w-toolbar):dir(rtl) { --run-direction: to left; }
   }
 }
-.w-chrome-body .w-scroll[data-wave-room]:has(.w-magnify) { overflow: visible; }
+/* A fitting shelf has room outside its new bounds for the previous
+   pose. Only the moving controls should take clicks during the slide. */
+.w-scroll[data-sliding] .w-drag-run > [data-run-item] { pointer-events: none; }
+.w-chrome-body .w-scroll:is([data-wave-room],[data-sliding]):has(.w-magnify) { overflow: visible; }
 .w-chrome-body .w-drawing[data-drag-start] {
   align-self: center; transform: translateX(var(--grip-shift, 0px));
   transition: transform var(--dock-follow) var(--tilo-settle, ease-out);

@@ -2762,6 +2762,10 @@ function revealDockTile(tile, instant, shifts) {
     width:rect.width, height:rect.height};
 }
 
+// Hover measures the resting slots even while the compositor slides their
+// contents into place. Otherwise the first hover caches an intermediate pose.
+const settlingSlots = new WeakMap();
+
 // Measure at handoff and on workspace resize. The compositor owns the
 // frames in between, including when the canvas is zoomed.
 function windowFlights(surface, send) {
@@ -2772,6 +2776,104 @@ function windowFlights(surface, send) {
   const shifts = new WeakMap();
   const retarget = new WeakMap();
   const starts = new Map();
+  const shelfItems = '.w-layer:has(> .w-magnify), .w-drawing[data-drag-start]';
+  const slots = new Map();
+  const slides = new Set();
+  const slidingLanes = new Map();
+  function clearSlides() {
+    for (const motion of slides) {
+      settlingSlots.delete(motion.effect.target);
+      motion.cancel();
+    }
+    slides.clear();
+    for (const lane of slidingLanes.keys()) delete lane.dataset.sliding;
+    slidingLanes.clear();
+  }
+  function rememberShelf(tiles, next) {
+    slots.clear();
+    const incoming = next.querySelectorAll('[data-landing]');
+    if (tiles.length === incoming.length &&
+        [...tiles].every((tile, i) => tile.dataset.landing === incoming[i].dataset.landing)) return;
+    for (const lane of surface.querySelectorAll('.w-chrome-body.rounded .w-scroll.strip')) {
+      // A scrolling lane has its own reveal motion. Don't compete with it.
+      const span = lane.classList.contains('across') ? 'offsetWidth' : 'offsetHeight';
+      if (!lane[span] || lane.firstElementChild?.[span] > lane[span]) continue;
+      const boxes = new Map();
+      for (const layer of lane.querySelectorAll(shelfItems)) {
+        boxes.set(layer, layer.getBoundingClientRect());
+      }
+      const body = lane.closest('.w-chrome-body');
+      const rim = body.getBoundingClientRect();
+      const previous = slidingLanes.get(lane);
+      if (previous?.motion) {
+        const t = previous.motion.effect.getComputedTiming().progress ?? 1;
+        for (const key of ['x','y','width','height']) rim[key] += (previous.rim[key] - rim[key]) * (1 - t);
+      }
+      slots.set(lane, {span, boxes, body, rim});
+    }
+    // Capture the visible pose before reversing an unfinished slide.
+    clearSlides();
+  }
+  function settleShelf() {
+    const landing = new Set([...active.values()].map(flight => flight.to));
+    for (const [lane, {span, boxes, body, rim}] of slots) {
+      if (!surface.contains(lane) || !lane[span] || lane.firstElementChild?.[span] > lane[span]) continue;
+      const moves = [];
+      for (const layer of lane.querySelectorAll(shelfItems)) {
+        const prior = boxes.get(layer);
+        const preview = layer.querySelector(':scope > .w-magnify[data-landing]');
+        if (!prior) {
+          if (preview) moves.push({layer});
+          continue;
+        }
+        // A window in flight already targets the final preview position.
+        if (preview && landing.has(preview.dataset.landing)) continue;
+        const box = layer.getBoundingClientRect();
+        if (!box.width || !box.height || !prior.width || !prior.height) continue;
+        if (['x','y','width','height'].some(k => Math.abs(prior[k] - box[k]) > .5)) {
+          moves.push({layer, box, prior});
+        }
+      }
+      if (!moves.length) continue;
+      const bounds = body.getBoundingClientRect();
+      const timing = {duration:210, easing:'cubic-bezier(.2,.75,.22,1)', composite:'add'};
+      const group = {rim};
+      const moving = [];
+      if (bounds.width && bounds.height && rim.width && rim.height) {
+        // Resize the painted rim without scaling the hit targets or the
+        // backdrop blur. The pointer wave keeps its own transform.
+        group.motion = body.animate([{transform:pose(bounds, rim)}, {transform:'none'}],
+          {...timing, pseudoElement:'::before'});
+        moving.push(group.motion);
+      }
+      slidingLanes.set(lane, group);
+      lane.dataset.sliding = '';
+      for (const {layer, box, prior} of moves) {
+        // Packed rows spend horizontal padding. Scale by the cross axis
+        // so the square face never stretches as the gaps close.
+        const scale = box && (span === 'offsetWidth' ? prior.height / box.height : prior.width / box.width);
+        const motion = box
+          ? layer.animate([{transform:pose(box, prior, scale)}, {transform:'none'}], timing)
+          : layer.animate([{opacity:0}, {opacity:0, offset:.32}, {opacity:1}], {duration:230});
+        if (box) settlingSlots.set(layer, box);
+        moving.push(motion);
+      }
+      let remaining = moving.length;
+      for (const motion of moving) {
+        slides.add(motion);
+        motion.oncancel = motion.onfinish = () => {
+          if (!slides.delete(motion)) return;
+          settlingSlots.delete(motion.effect.target);
+          remaining--;
+          if (!remaining) {
+            slidingLanes.delete(lane);
+            delete lane.dataset.sliding;
+          }
+        };
+      }
+    }
+    slots.clear();
+  }
   function sample(el) {
     return {rect: el.getBoundingClientRect(), opacity: Number(doc.defaultView.getComputedStyle(el).opacity)};
   }
@@ -2791,6 +2893,7 @@ function windowFlights(surface, send) {
         if (flight.animation && restored.has(flight.to)) starts.set(flight.to, sample(frame));
       }
     }
+    rememberShelf(tiles, next);
     // The compact shell replaces the front frame and can resize the
     // workspace when the dock overflows. Preserve its actual first pose,
     // including a restore reversed before it finished.
@@ -2829,10 +2932,10 @@ function windowFlights(surface, send) {
     const center = rect ?? box;
     return {x:center.x + (center.width - width) / 2, y:center.y + (center.height - height) / 2, width, height};
   }
-  function pose(box, rect) {
+  function pose(box, rect, scale) {
     const x = (rect.x + rect.width / 2 - box.x) / box.width * 100 - 50;
     const y = (rect.y + rect.height / 2 - box.y) / box.height * 100 - 50;
-    return 'translate(' + x + '%, ' + y + '%) scale(' + rect.width / box.width + ', ' + rect.height / box.height + ')';
+    return 'translate(' + x + '%, ' + y + '%) scale(' + (scale ?? rect.width / box.width) + ', ' + (scale ?? rect.height / box.height) + ')';
   }
   function animate(frame, box, start, end, fade, timing, destination) {
     let at = 0;
@@ -2902,6 +3005,8 @@ function windowFlights(surface, send) {
         if (start && frame.animate) restore(frame, start);
       }
     }
+    for (const lane of slidingLanes.keys()) lane.dataset.sliding = '';
+    if (slots.size) settleShelf();
     const pending = [...surface.querySelectorAll('[data-flight-to]')].filter(frame => !active.has(frame));
     if (!pending.length && !active.size) return;
     const targets = new Map([...surface.querySelectorAll('[data-landing]')].map(el => [el.dataset.landing, el]));
@@ -2969,6 +3074,7 @@ function windowFlights(surface, send) {
   }
   function settle() {
     if (!reduced.matches && !doc.hidden) return;
+    clearSlides();
     for (const flight of arriving.values()) flight.animation.finish();
     for (const flight of active.values()) flight.animation?.finish();
   }
@@ -2979,12 +3085,14 @@ function windowFlights(surface, send) {
     refresh,
     // The debounced tilolang layout can move the dock again after CSS reflow.
     resized() {
+      clearSlides();
       for (const flight of active.values()) retarget.get(flight.animation)?.();
       for (const flight of arriving.values()) retarget.get(flight.animation)?.();
     },
     dispose() {
       reduced.removeEventListener('change', settle);
       doc.removeEventListener('visibilitychange', settle);
+      clearSlides();
       for (const flight of arriving.values()) flight.animation.cancel();
       arriving.clear();
       for (const flight of active.values()) flight.animation?.cancel();
@@ -3338,7 +3446,7 @@ function dockMotion(surface) {
     const span = vertical ? 'offsetHeight' : 'offsetWidth';
     const items = Array.from(tiles, tile => {
       const layer = tile.parentElement;
-      const rect = layer.getBoundingClientRect();
+      const rect = settlingSlots.get(layer) ?? layer.getBoundingClientRect();
       const extent = vertical ? rect.height : rect.width;
       const center = (vertical ? rect.top : rect.left) + extent / 2;
       const grow = Number(tile.style.getPropertyValue('--grow'));
