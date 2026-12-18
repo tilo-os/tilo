@@ -1250,6 +1250,24 @@ action open_app(app_name: Text) {
             );
         }
 
+        phase an_unavailable_workspace_is_not_an_empty_catalogue;
+        {
+            let m = Market::new();
+            m.call_root("refresh");
+            m.ended("failed", &serde_json::json!({ "why": "unknown_action: no such action is offered" }));
+            let window = m.window();
+            let tree = window.tree();
+            assert!(
+                of_kind(tree, "ui.Banner").iter().any(|banner| {
+                    banner.props.get("message").and_then(Value::as_text)
+                        .is_some_and(|message| message.contains("unavailable in this workspace"))
+                }),
+                "the person sees why apps are missing: {}",
+                dump(tree)
+            );
+            assert!(of_kind(tree, "ui.EmptyState").is_empty(), "{}", dump(tree));
+        }
+
         phase a_person_reads_the_sources_again_from_the_banner_that_says_they_failed;
         {
             let m = Market::new();

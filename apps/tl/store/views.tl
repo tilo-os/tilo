@@ -58,7 +58,9 @@ view catalogue(s: Store) {
                     } else if s.trouble != "" {
                         ui.Banner(
                             "Could not read the sources",
-                            message: s.trouble,
+                            message: if s.trouble.starts_with("unknown_action") {
+                                "The app list is unavailable in this workspace. Try refreshing it."
+                            } else { failure_words(s.trouble) },
                             kind: .error,
                             action: "Refresh apps",
                         ) {
@@ -89,16 +91,20 @@ view catalogue(s: Store) {
                             numeric: true,
                         )
                     }
-                    if chosen == "" and searched == "" {
-                        discover(s)
-                    } else if found.is_empty() {
-                        ui.EmptyState(
-                            "No apps found",
-                            message: "Try a different search or category.",
-                            icon: .store,
-                        )
-                    } else {
-                        app_list(found, s)
+                    // Keep earlier results while refreshing. A failed or pending
+                    // first read says nothing about which apps are available.
+                    if not found.is_empty() or s.reading == "" and s.trouble == "" {
+                        if chosen == "" and searched == "" {
+                            discover(s)
+                        } else if found.is_empty() {
+                            ui.EmptyState(
+                                "No apps found",
+                                message: "Try a different search or category.",
+                                icon: .store,
+                            )
+                        } else {
+                            app_list(found, s)
+                        }
                     }
                 }
             }

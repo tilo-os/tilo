@@ -1241,6 +1241,7 @@ d-xo5mha7p = Katalog
     .w-categories = Kategorien
     .w-reading-the-sources = Quellen werden gelesen
     .w-could-not-read-the-sources = Quellen konnten nicht gelesen werden
+    .w-the-app-list-is-unavailable-in = Die App-Liste ist in diesem Arbeitsbereich nicht verfügbar. Versuche, sie zu aktualisieren.
     .w-no-apps-found = Keine Apps gefunden
     .w-try-a-different-search-or-category = Versuche eine andere Suche oder Kategorie.
     .w-flathub-could-not-be-read = Flathub konnte nicht gelesen werden
