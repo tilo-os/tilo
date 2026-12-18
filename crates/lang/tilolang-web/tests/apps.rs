@@ -2052,7 +2052,7 @@ fn chat_compact_tools_send_formatting_to_the_draft() {
 }
 
 #[test]
-fn browser_embeds_an_address_submitted_here_and_drops_it_on_an_unsupported_scheme() {
+fn browser_offers_recovery_only_for_the_locally_submitted_starting_address() {
     let files = files_json(&app_files());
     let opened = open(
         &files,
@@ -2062,6 +2062,7 @@ fn browser_embeds_an_address_submitted_here_and_drops_it_on_an_unsupported_schem
     let h = handle(&opened);
     let body = opened["body"].as_str().expect("new page");
     assert!(!body.contains("<iframe"));
+    assert!(!body.contains("data-copy-text"));
     let key = body
         .split("<input ")
         .filter_map(|input| input.split_once('>'))
@@ -2070,19 +2071,53 @@ fn browser_embeds_an_address_submitted_here_and_drops_it_on_an_unsupported_schem
         .and_then(|(_, key)| key.split_once('"'))
         .expect("address field")
         .0;
-    let submit = |address: &str| {
-        let cmd = serde_json::json!({
-            "kind":"fire", "key":key, "level":"root", "event":"submit", "value":address
-        });
+    let act = |cmd: Json| {
         let answer: Json = serde_json::from_str(&tilolang_web::web_act(h, &cmd.to_string()))
-            .expect("submit response");
+            .expect("address response");
+        assert_eq!(answer["ok"], true, "{}", answer["message"]);
         answer["body"].as_str().expect("updated page").to_owned()
     };
-    let shown = submit("https://garden.example/seed");
-    assert!(shown.contains(r#"src="https://garden.example/seed""#));
-    assert!(shown.contains("sandbox="));
+    let edit = |address: &str| act(serde_json::json!({"kind":"edit", "key":key, "text":address}));
+    let submit = |address: &str| {
+        act(serde_json::json!({
+            "kind":"fire", "key":key, "level":"root", "event":"submit", "value":address
+        }))
+    };
+    let first = "https://garden.example/seed?a=a&b=b#sky";
+    assert!(!edit(first).contains("data-copy-text"));
+    let shown = submit(first);
+    let start = "https://garden.example/seed?a=a&amp;b=b#sky";
+    assert!(shown.contains(&format!(r#"src="{start}""#)));
+    assert!(shown.contains(r#"sandbox="allow-scripts allow-forms allow-popups""#));
     assert!(!shown.contains("allow-same-origin"));
-    assert!(!submit("file:///garden").contains("<iframe"));
+    assert!(shown.contains(r#"aria-label="Starting address""#));
+    assert!(shown.contains("Page blank?"));
+    assert!(shown.contains(&format!(r#"data-copy-text="{start}""#)));
+    let link = shown
+        .split("<a ")
+        .filter_map(|s| s.split_once('>'))
+        .find(|(attrs, _)| attrs.contains(&format!(r#"href="{start}""#)))
+        .expect("explicit link to the starting address")
+        .0;
+    assert!(link.contains(r#"target="_blank""#));
+    assert!(link.contains(r#"rel="noopener noreferrer""#));
+    let next = "http://garden.example/beans";
+    let draft = edit(next);
+    assert!(draft.contains(r#"aria-label="Address and search""#));
+    assert!(draft.contains(&format!(r#"data-copy-text="{start}""#)));
+    assert!(draft.contains(&format!(r#"href="{start}""#)));
+    let corrected = submit(next);
+    assert!(corrected.contains(r#"data-copy-text="http://garden.example/beans""#));
+    assert!(!corrected.contains(start));
+    assert!(!corrected.contains("target=\"_blank\""));
+    for rejected in ["file:///garden", "https://ada@garden.example", "https://"] {
+        edit(rejected);
+        let body = submit(rejected);
+        assert!(!body.contains("<iframe"));
+        assert!(!body.contains("data-copy-text"));
+        assert!(!body.contains("target=\"_blank\""));
+        assert!(!body.contains("Page blank?"));
+    }
     assert!(tilolang_web::app_close(h));
 }
 

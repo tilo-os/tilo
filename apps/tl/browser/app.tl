@@ -4103,6 +4103,17 @@ view page_view(p: Page) {
         // At the smallest width the window buttons and Back leave enough room for the
         // site alone. Never squeeze the address behind its own controls.
         let inset = p.url != "" and (not compact or space.width >= 27.0 and not editing)
+        // A link or redirect inside a frame can change the page without telling us.
+        // Only offer the address this window actually submitted, never a draft.
+        let start = if p.load_error == "web_view_only"
+            and not isolated(p)
+            and p.account == ""
+            and submitted == p.retry_address
+            and (submitted.starts_with("https://") or submitted.starts_with("http://"))
+            and origin_of(submitted) != ""
+            and not submitted.contains("@") {
+            submitted
+        } else { "" }
         ui.NavShell(
             content_kind: .canvas,
             title: if p.title != "" {
@@ -4122,6 +4133,7 @@ view page_view(p: Page) {
                     reading,
                     failed,
                     submitted,
+                    start != "" and not drafting and address.trim() == start,
                     compact,
                     inset,
                     roomy,
@@ -4149,7 +4161,7 @@ view page_view(p: Page) {
                         settled,
                         failed,
                         answer_text,
-                        submitted,
+                        start,
                     )
                 }
             }
@@ -4168,7 +4180,7 @@ view page_content(
     settled: State<Text>,
     failed: State<Text>,
     answer_text: State<Text>,
-    submitted: State<Text>,
+    start: Text,
 ) {
     if drafting and not isolated(p) and settled != address {
         ui.Timer(after: 0.15, restart: address) {
@@ -4178,7 +4190,7 @@ view page_content(
     page_extension_notices(p)
     page_find(p)
     page_progress(p)
-    page_body(b, p, address, drafting, editing, failed, submitted)
+    page_body(b, p, address, drafting, editing, failed, start)
     page_dialog(p, answer_text)
     if not isolated(p) {
         page_logins(p)
@@ -4219,6 +4231,7 @@ view page_address(
     reading: State<Bool>,
     failed: State<Text>,
     submitted: State<Text>,
+    showing_start: Bool,
     compact: Bool,
     inset: Bool,
     roomy: Bool,
@@ -4266,6 +4279,8 @@ view page_address(
                         bind: address,
                         name: if p.private_window {
                             "Private address and search"
+                        } else if showing_start {
+                            "Starting address"
                         } else { "Address and search" },
                         placeholder: if compact { "Address" } else { "Address and search" },
                         key: "Ctrl+L",
@@ -4519,22 +4534,34 @@ view page_body(
     drafting: State<Bool>,
     editing: State<Bool>,
     failed: State<Text>,
-    submitted: State<Text>,
+    start: Text,
 ) {
     let why = if p.retry_address == "" { failed } else { p.load_error }
-    if why == "web_view_only"
-        and not isolated(p)
-        and p.account == ""
-        and submitted == p.retry_address
-        and (submitted.starts_with("https://") or submitted.starts_with("http://"))
-        and origin_of(submitted) != ""
-        and not submitted.contains("@") {
-        ui.Text(
-            "Embedded page. The address stays at the starting page. Use your browser’s Back and Forward buttons for links.",
-            role: .caption,
-            secondary: true,
-        )
-        ui.WebView(title: submitted, uri: submitted, continuable: false)
+    if start != "" {
+        ui.DisclosureRow(
+            "Page blank?",
+            secondary: "Links don’t update the address bar.",
+            dense: true,
+        ) {
+            ui.Scroll(
+                label: "If copying is blocked, select the starting address and copy it manually.",
+            ) {
+                stack(gap: .tight) {
+                    ui.Text(
+                        "Some sites won’t open inside another page. Copy the starting address to open it elsewhere. Use your browser’s Back and Forward buttons to revisit links.",
+                        role: .caption,
+                        secondary: true,
+                    )
+                    if start.starts_with("https://") {
+                        ui.Link(start, label: "Open starting address in a new browser tab")
+                    }
+                    ui.PropertyList {
+                        ui.Property("Starting address", start, copyable: true)
+                    }
+                }
+            }
+        }
+        ui.WebView(title: "Embedded page", uri: start, continuable: false)
     } else if why == "web_view_only" and not isolated(p) and p.account == "" {
         ui.EmptyState(
             "Enter a full web address",
