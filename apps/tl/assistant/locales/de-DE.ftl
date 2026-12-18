@@ -474,3 +474,9 @@ d-d4cmskxa-up_to = Bis Nachricht
 d-d4cmskxa-name = Name
 
 d-i5nh7c74 = Chat verzweigen
+
+d-bvxibvgk = Nachrichtenaktionen
+    .w-reply = Antworten
+    .w-fork-from-here = Ab hier verzweigen
+    .w-edit-message = Nachricht bearbeiten
+    .w-regenerate = Neu generieren

@@ -3094,6 +3094,37 @@ button.w-change-mark {
     margin-inline-end: 40px;
   }
   & .w-msg-more { inset-inline-end: -6px; top: -4px; }
+  /* The last line is where a reader copies or follows up. Keep the
+     targets still as the icons appear, including on a touch display. */
+  & > .w-msg[data-agent] > .w-row:has(> .w-btn[data-icon="copy"] + .w-btn[data-icon="reply"]) {
+    align-self: flex-start;
+    margin-inline-start: -7px;
+    & > .w-btn.icon-only {
+      width: 32px;
+      height: 32px;
+      padding: 0;
+      border-radius: 50%;
+      border-color: transparent;
+      box-shadow: none;
+      &:not(.toggled, :hover, :active, :focus-visible, [aria-pressed="true"]) {
+        color: var(--tilo-text-dim);
+        background: transparent;
+      }
+      &:hover:enabled { background: var(--tilo-hover); }
+      @media (pointer: coarse) {
+        width: 44px;
+        height: 44px;
+      }
+      @media (prefers-reduced-motion: no-preference) {
+        & > .tilo-glyph {
+          transition: opacity var(--tilo-fade, 120ms) ease, transform var(--tilo-move, 160ms) var(--tilo-settle, ease-out);
+          @starting-style { opacity: 0; transform: translateY(3px) scale(.9); }
+        }
+        &:active:enabled > .tilo-glyph { transform: scale(.85); transition-duration: 65ms; }
+      }
+    }
+    @media (pointer: coarse) { margin-inline-start: -11px; }
+  }
   /* Line up step descriptions with the disclosure labels, including
      the active step while completed work is collapsed. */
   & > .w-msg[data-agent] {
@@ -3835,6 +3866,18 @@ button.w-change-mark {
   font: inherit; font-size: 12px; text-align: start;
 }
 button.w-quote-lines { cursor: pointer; }
+.w-docked-foot .w-quote {
+  border-radius: 12px;
+  padding: 5px 6px 5px 10px;
+  background: color-mix(in srgb, var(--tilo-accent) 6%, var(--tilo-ground));
+  & .w-quote-lines { font-size: 13px; line-height: 1.35; gap: 2px 5px; }
+  & .w-btn.icon-only { flex: none; }
+  @media (pointer: coarse) { & .w-btn.icon-only { width: 44px; height: 44px; } }
+  @media (prefers-reduced-motion: no-preference) {
+    transition: opacity var(--tilo-fade, 120ms) ease, translate var(--tilo-move, 160ms) var(--tilo-settle, ease-out);
+    @starting-style { opacity: 0; translate: 0 5px; }
+  }
+}
 .w-quote-lines span { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .w-quote-author { font-weight: 600; }
 .w-quote-body { color: var(--tilo-text-dim); }
@@ -4673,6 +4716,9 @@ button.w-quote-lines:hover .w-quote-body { color: inherit; }
   word-wrap: break-word;
 }
 .w-reading p { margin: 0; }
+/* A single Markdown paragraph break already gets the column gap.
+   Keep additional blank lines and the space of an empty document. */
+.w-reading > p:not(:empty) + p:empty:has(+ p:not(:empty)) { display: none; }
 .w-reading h1, .w-reading h2, .w-reading h3, .w-reading h4 {
   margin: 8px 0 2px;
   font-weight: 650;

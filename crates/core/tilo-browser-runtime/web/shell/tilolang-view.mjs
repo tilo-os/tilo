@@ -4333,7 +4333,18 @@ export function mountTilolangApp({
       ? ':scope > button:is(.primary,[data-icon="send"])[data-record]'
       : ':scope > button.primary[data-record]');
     if (!button || (control !== field && control !== button)) {
-      sendWebCmd(cmd, {submitted});
+      // Only a gesture in this conversation can hand focus to its draft.
+      // A quote arriving with a remote update must not interrupt reading.
+      const reply = control.matches('.w-msg [data-icon="reply"]');
+      const dismiss = control.matches('.w-docked-foot .w-quote [data-ev="dismiss"]');
+      const dock = (reply || dismiss) && control.closest('.w-docked');
+      const result = sendWebCmd(cmd, {submitted});
+      if (result?.ok && dock?.isConnected) {
+        const foot = dock.querySelector(':scope > .w-docked-foot');
+        if (foot && !!foot.querySelector('.w-quote') === reply) {
+          foot.querySelector('textarea.w-rich-input[data-submit]')?.focus({preventScroll:true});
+        }
+      }
       return;
     }
     if (checkingSend.has(field) || pendingQuestions.has(field)) return;

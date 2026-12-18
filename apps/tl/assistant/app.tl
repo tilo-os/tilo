@@ -1584,14 +1584,19 @@ view sub_agent_card(
                                             )
                                             .then(
                                                 set(sent_to, s.id),
-                                            )
-                                            .then(
-                                                set(answering, ""),
                                             ),
                                         speakers: [who],
                                         attach: .some(file.choose(chat.attach(draft))),
                                         ready: not draft.files.is_empty(),
                                     )
+                                    // Keep the field mounted until the job moves on.
+                                    // A refused send can restore the same draft here.
+                                    if sent_to == s.id {
+                                        if draft.body.is_empty() and draft.files.is_empty() {
+                                            ui.Badge("Reply sent", tone: .success)
+                                        }
+                                        after 3s: set(sent_to, "")
+                                    }
                                 }
                             }
                         } else {
@@ -1605,10 +1610,6 @@ view sub_agent_card(
                                         .then(
                                             set(answering, s.id),
                                         )
-                                }
-                                if sent_to == s.id {
-                                    ui.Badge("Reply sent", tone: .success)
-                                    after 3s: set(sent_to, "")
                                 }
                             }
                         }
@@ -2503,12 +2504,17 @@ view transcript(
             let mine = made?.owner == invoker
             let from_agent = m.turn != ""
                 or if let created_by = made { created_by.who.kind() == .agent } else { false }
-            let ended_turn: Option<host.Invoked> = if m.turn != "" and not same_next {
-                if let t = invoked(m.turn) {
-                    if t.state == "ended" or t.state == "failed" or t.state == "cancelled" {
-                        .some(t)
-                    } else { .none }
+            let record = if m.turn != "" and not same_next { invoked(m.turn) } else { .none }
+            let ended_turn: Option<host.Invoked> = if let t = record {
+                if t.state == "ended" or t.state == "failed" or t.state == "cancelled" {
+                    .some(t)
                 } else { .none }
+            } else { .none }
+            let reply = set(reply_scope, scope).then(set(replying, .some(m)))
+            let edit: Option<Action> = if mine and not from_agent and not m.body.is_empty() {
+                .some(
+                    set(edit_scope, scope).then(set(revised, m.body)).then(set(editing, .some(m))),
+                )
             } else { .none }
             ui.ListItem(item: m, author: chat.writer_of(m), time: made?.at) {
                 answer(
@@ -2521,18 +2527,22 @@ view transcript(
                     same_next,
                     composer_turn,
                     who,
-                    scope,
                     place,
-                    replying,
-                    reply_scope,
                     active_edit,
                     editing,
-                    edit_scope,
                     revised,
+                    from_agent
+                        and not same_next
+                        and not m.body.is_empty()
+                        and (record == .none or ended_turn != .none),
+                    ended_turn,
+                    reply,
+                    edit,
+                    mine,
                 )
                 menu: {
                     ui.MenuItem(std.say("Reply"), icon: .reply) {
-                        on choose: set(reply_scope, scope).then(set(replying, .some(m)))
+                        on choose: reply
                     }
                     if not m.body.is_empty() {
                         ui.MenuItem(std.say("Copy"), icon: .copy) {
@@ -2546,11 +2556,9 @@ view transcript(
                             } else { chat.fork_thread(d, d, up_to: .some(m)) }
                         }
                     }
-                    if mine and not from_agent and not m.body.is_empty() {
+                    if let change = edit {
                         ui.MenuItem(std.say("Edit message"), icon: .pencil) {
-                            on choose: set(edit_scope, scope)
-                                .then(set(revised, m.body))
-                                .then(set(editing, .some(m)))
+                            on choose: change
                         }
                     }
                     if let t = ended_turn {
@@ -2601,7 +2609,7 @@ view transcript(
 
 /// One message of the conversation: optional model-switch banner, reply quote, pinned indicator,
 /// live/folded reasoning, Markdown body or inline editor, attachments, calm tool trace, linked
-/// workspace items, and hover quick actions (Copy, Reply, Fork, Edit, Regenerate, Continue, Pin, Delete).
+/// workspace items and actions.
 view answer(
     m: chat.Message,
     held: Option<chat.Direct>,
@@ -2612,14 +2620,15 @@ view answer(
     same_next: Bool,
     composer_turn: Option<host.Invoked>,
     who: Actor,
-    scope: Text,
     place: State<Text>,
-    replying: State<Option<chat.Message>>,
-    reply_scope: State<Text>,
     active_edit: Option<chat.Message>,
     editing: State<Option<chat.Message>>,
-    edit_scope: State<Text>,
     revised: State<RichText>,
+    show_actions: Bool,
+    ended_turn: Option<host.Invoked>,
+    reply: Action,
+    edit: Option<Action>,
+    mine: Bool,
 ) {
     if m.turn != "" and not same_prev {
         if let t = invoked(m.turn) {
@@ -2720,54 +2729,62 @@ view answer(
             std.linked(m, compact: true)
         }
     }
-    let mine = created(m)?.owner == invoker
-    let from_agent = m.turn != ""
-        or if let made = created(m) { made.who.kind() == .agent } else { false }
-    let ended_turn: Option<host.Invoked> = if m.turn != "" and not same_next {
-        if let t = invoked(m.turn) {
-            if t.state == "ended" or t.state == "failed" or t.state == "cancelled" {
-                .some(t)
-            } else { .none }
-        } else { .none }
-    } else { .none }
-    ui.HoverToolbar {
-        if not m.body.is_empty() {
-            button(chat.copy_text(m), icon_only: true)
+    // A long answer ends far from its heading. Keep actions with
+    // the last line once the turn settles, clear of streaming text.
+    if show_actions {
+        row(gap: .none, align: .center, wrap: true) {
+            message_actions(m, held, thread, ended_turn, reply, edit, mine)
         }
-        ui.Button(std.say("Reply"), icon: .reply, icon_only: true) {
-            on press: set(reply_scope, scope).then(set(replying, .some(m)))
+    } else {
+        ui.HoverToolbar {
+            message_actions(m, held, thread, ended_turn, reply, edit, mine)
         }
-        if let d = held {
-            ui.Button(std.say("Fork from here"), icon: .git_branch, icon_only: true) {
-                on press: if let th = thread {
-                    chat.fork_thread(d, th, up_to: .some(m))
-                } else { chat.fork_thread(d, d, up_to: .some(m)) }
-            }
+    }
+}
+
+view message_actions(
+    m: chat.Message,
+    held: Option<chat.Direct>,
+    thread: Option<chat.Thread>,
+    ended_turn: Option<host.Invoked>,
+    reply: Action,
+    edit: Option<Action>,
+    mine: Bool,
+) {
+    if not m.body.is_empty() {
+        button(chat.copy_text(m), icon_only: true)
+    }
+    ui.Button(std.say("Reply"), icon: .reply, icon_only: true) {
+        on press: reply
+    }
+    if let d = held {
+        ui.Button(std.say("Fork from here"), icon: .git_branch, icon_only: true) {
+            on press: if let th = thread {
+                chat.fork_thread(d, th, up_to: .some(m))
+            } else { chat.fork_thread(d, d, up_to: .some(m)) }
         }
-        if mine and not from_agent and not m.body.is_empty() {
-            ui.Button("Edit message", icon: .pencil, icon_only: true) {
-                on press: set(edit_scope, scope)
-                    .then(set(revised, m.body))
-                    .then(set(editing, .some(m)))
-            }
+    }
+    if let change = edit {
+        ui.Button("Edit message", icon: .pencil, icon_only: true) {
+            on press: change
         }
-        if let t = ended_turn {
-            ui.Button("Regenerate", icon: .refresh, icon_only: true) {
-                on press: host.retry(t.record)
-            }
-            if let th = thread {
-                button(chat.continue_answer(th, m), icon_only: true)
-            } else if let d = held {
-                button(chat.continue_answer(d, m), icon_only: true)
-            }
+    }
+    if let t = ended_turn {
+        ui.Button("Regenerate", icon: .refresh, icon_only: true) {
+            on press: host.retry(t.record)
         }
-        button(chat.pin(m), icon_only: true)
-        if mine {
-            if let th = thread {
-                button(chat.delete(th, m), icon_only: true)
-            } else if let d = held {
-                button(chat.delete(d, m), icon_only: true)
-            }
+        if let th = thread {
+            button(chat.continue_answer(th, m), icon_only: true)
+        } else if let d = held {
+            button(chat.continue_answer(d, m), icon_only: true)
+        }
+    }
+    button(chat.pin(m), icon_only: true)
+    if mine {
+        if let th = thread {
+            button(chat.delete(th, m), icon_only: true)
+        } else if let d = held {
+            button(chat.delete(d, m), icon_only: true)
         }
     }
 }

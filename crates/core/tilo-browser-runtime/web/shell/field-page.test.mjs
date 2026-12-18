@@ -6346,6 +6346,60 @@ test('short touch panes keep wrapped Assistant starters clear of the draft in bo
   assert.deepEqual(result, [true, true]);
 });
 
+test('a finished answer hands focus to its own draft and keeps touch actions reachable', async t => {
+  const tab = await fixture(t, `
+    export default function init() {}
+    export function web_open_app() { return JSON.stringify({ok:true,handle:1,body:window.page(false)}); }
+    export function web_act(h,raw) {
+      const cmd = JSON.parse(raw);
+      return JSON.stringify({ok:true,body:window.page(cmd.key==='reply')});
+    }
+    export function web_close_app() {}
+  `);
+  const css = readFileSync(new URL('../../../../ui/ui-base/src/web_components.css', import.meta.url), 'utf8');
+  await tab.send('Emulation.setDeviceMetricsOverride',{width:320,height:600,deviceScaleFactor:1,mobile:false});
+  await tab.send('Emulation.setTouchEmulationEnabled',{enabled:true});
+  await tab.send('Emulation.setEmulatedMedia',{features:[{name:'prefers-reduced-motion',value:'reduce'}]});
+  await tab.evaluate(`(async()=>{
+    const {mountTilolangApp}=await import('/shell/tilolang-view.mjs');
+    document.head.appendChild(document.createElement('style')).textContent = ${JSON.stringify(css)};
+    const draft = '<textarea class="w-input w-rich-input" data-submit="1" data-k="draft">Existing words</textarea>';
+    const actions = ['copy','reply','git-branch','refresh','skip-forward','pin'].map(name=>
+      '<button class="w-btn icon-only" data-k="'+name+'" data-icon="'+name+'" data-ev="press" data-a="fire"></button>').join('');
+    const quote = '<blockquote class="w-quote"><div class="w-quote-lines"><span class="w-quote-cap">Replying to</span>'+
+      '<span class="w-quote-body">'+'Release plan '.repeat(20)+'</span></div>'+
+      '<button class="w-btn icon-only" data-k="stop" data-ev="dismiss" data-a="fire"></button></blockquote>';
+    window.page = replying => '<div class="w-docked"><div class="w-docked-foot">'+draft+'</div></div>'+
+      '<div class="w-docked" data-k="current"><div class="w-docked-content"><div class="w-vlist" data-page-column>'+
+      '<div class="w-msg w-list-item" data-agent="1"><article class="w-reading"><p>First</p><p></p><p>Second</p></article>'+
+      '<div class="w-row" style="gap:0;flex-wrap:wrap">'+actions+'</div></div></div></div>'+
+      '<div class="w-docked-foot">'+(replying?quote:'')+draft+'</div></div>';
+    await new Promise(onReady=>window.app=mountTilolangApp({container:document.body,appId:'so.tilo.assistant',
+      appDir:'apps/tl/assistant',client:{onChanges(){return ()=>{};}},onReady}));
+  })()`);
+  const ready = await tab.evaluate(`(()=>{
+    const buttons = [...document.querySelectorAll('.w-msg button')];
+    const line = buttons[0].getBoundingClientRect().top;
+    return !document.querySelector('p:empty').getClientRects().length && buttons.every(b=>{
+      const r=b.getBoundingClientRect();
+      return r.top===line && r.width>=44 && r.height>=44 && document.elementFromPoint(r.x+22,r.y+22)===b;
+    });
+  })()`);
+  assert.equal(ready,true);
+  for (const key of ['reply','stop']) {
+    const state = await tab.evaluate(`(()=>{
+      const button = document.querySelector('[data-k="${key}"]');
+      button.focus();
+      button.click();
+      const foot = document.querySelector('[data-k="current"] .w-docked-foot');
+      return [document.activeElement===foot.querySelector('textarea'),document.activeElement.value,
+        !!foot.querySelector('.w-quote'),foot.scrollWidth<=foot.clientWidth];
+    })()`);
+    assert.deepEqual(state,[true,'Existing words',key==='reply',true]);
+  }
+  await tab.evaluate('app.dispose()');
+});
+
 test('Assistant keeps message actions clear of both authors when a mouse pane narrows', async t => {
   const tab = await fixture(t, null, {}, {
     args: ['--blink-settings=primaryHoverType=2,availableHoverTypes=2,primaryPointerType=4,availablePointerTypes=4'],
