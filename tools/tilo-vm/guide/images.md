@@ -90,9 +90,10 @@ Nothing compiles here, and no podman, sudo or loop device is needed; only `t`
 (CONTRIBUTING.md says how to set it up). The build's progress shows here, and
 a failed one names its step: `t log os-dev-image-<arch>` has the whole log.
 
-`--lean` builds the development loop's image and disk instead
-(`os-dev-image-lean-<arch>`): no local model runtimes and no commit named, so
-they build faster while working on the disk or the desktop. Their base carries
+With `--lean`, a fresh disk build (`os-dev-disk-lean-<arch>`) assembles and
+installs the image in one VM. It reuses the unpacked layers and exports only
+the disk. An upgrade (`os-dev-image-lean-<arch>`) exports the image instead.
+Both omit local model runtimes and the commit identifier. Their base carries
 the OS image's clock rather than the commit's, so a VM on a newer published
 image takes a lean image only with `--allow-older-base`; `--from local` builds
 the full one. Disks are uncompressed (a 64 GiB sparse qcow2): build one once and

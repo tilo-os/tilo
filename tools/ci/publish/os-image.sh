@@ -14,6 +14,9 @@
 #                                  keeps the OS image's local model catalog (the release's) in
 #                                  place of model-catalog-dev-ARCH's and names no commit, so it
 #                                  reads no Git (OUT/revision says development-loop)
+#   os-image.sh dev-disk ARCH IN OUT COMPILED
+#                                  install the development loop's image in the same VM,
+#                                  keeping just the disk and install records in OUT
 #   os-image.sh dev-packages ARCH BELOW OUT
 #                                  the dev image's packages (os/Containerfile.dev's `dev-packages`:
 #                                  the builder's toolchain, sshd, the dev apps) over the image's
@@ -199,13 +202,18 @@ phase() {
 trap 'phase end' EXIT
 
 case ${1:-} in
-  dev)
+  dev|dev-disk)
     arch=${2:?usage: os-image.sh dev ARCH IN OUT}
     in=${3:?}
     out=${4:?}
     [[ $(uname -m) == "$arch" ]] || die "the $arch dev image builds natively, not on $(uname -m)"
     guest_tools
     compiled=${5:?usage: os-image.sh dev ARCH IN OUT COMPILED}
+    if [[ $1 == dev-disk ]]; then
+      [[ ${TILO_DEV_LOOP:-0} == 1 ]] || die 'dev-disk is only for the development loop'
+      disk_out=$out
+      out=$scratch/dev-layout
+    fi
     if [[ ${TILO_DEV_LOOP:-0} == 1 ]]; then
       revision=development-loop
     else
@@ -274,9 +282,17 @@ case ${1:-} in
     printf '{"inputs":{},"inputsDigest":""}' > "$scratch/dev-inputs.json"
     python3 -I tools/ci/os/oci_layers.py take "$below" "$dev" "$scratch/dev-fragment" dev-image "$scratch/dev-inputs.json"
     rm -rf "$dev"
-    python3 -I tools/ci/os/oci_layers.py compose --copy "$out" "$in/oci" ${TILO_DEV_PACKAGES:+"$TILO_DEV_PACKAGES"} \
+    # An install here can reference the original blobs. Compose the same
+    # manifest either way so the installer still checks the image digest.
+    layout=(compose --copy)
+    if [[ $1 == dev-disk ]]; then layout=(view); fi
+    python3 -I tools/ci/os/oci_layers.py "${layout[@]}" "$out" "$in/oci" ${TILO_DEV_PACKAGES:+"$TILO_DEV_PACKAGES"} \
       "$scratch/dev-fragment"
     printf '%s\n' "$revision" > "$out/revision"
+    if [[ $1 == dev-disk ]]; then
+      phase install
+      bash tools/ci/publish/os-dev-disk.sh "$arch" "$out" "$disk_out"
+    fi
     ;;
   dev-packages|board-packages)
     # Hardware keeps the native build tools. Only VM acceptance runs need
@@ -346,5 +362,5 @@ case ${1:-} in
     phase disk
     install_board_disk "$board" localhost/tilo-board:ci "$out/disk"
     ;;
-  *) die 'usage: os-image.sh dev ARCH IN OUT COMPILED | dev-packages ARCH BELOW OUT | board BOARD IN OUT' ;;
+  *) die 'usage: os-image.sh dev|dev-disk ARCH IN OUT COMPILED | dev-packages ARCH BELOW OUT | board BOARD IN OUT' ;;
 esac
