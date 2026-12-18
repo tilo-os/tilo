@@ -5462,11 +5462,13 @@ name = "env-runtime-installer-{arch}"
 egress = { to = ["code.tilo.so:443"], pinned = true }
 run = """
 set -eu
-cargo build --locked --profile lounge-check -p package-actions --bin app
-install -D "$CARGO_TARGET_DIR/lounge-check/app" /target/publish/env-runtime/installer/{arch}/app
+cargo build --locked --profile lounge-check -p package-actions --bin app -p ush --bin tilo-ush --example first-environment
+for bin in app tilo-ush examples/first-environment; do
+    install -D "$CARGO_TARGET_DIR/lounge-check/$bin" /target/publish/env-runtime/installer/{arch}/"$bin"
+done
 """
 requires = ["arch={arch}"]
-outputs = ["/target/publish/env-runtime/installer/{arch}/app"]
+outputs = ["/target/publish/env-runtime/installer/{arch}/app", "/target/publish/env-runtime/installer/{arch}/tilo-ush", "/target/publish/env-runtime/installer/{arch}/examples/first-environment"]
 default = false
 [check.matrix]
 arch = ["x86_64", "aarch64"]
@@ -5475,14 +5477,23 @@ arch = ["x86_64", "aarch64"]
 name = "env-runtime-install-{source}-{arch}"
 needs = ["{producer}", "env-runtime-installer-{arch}"]
 requires = ["arch={arch}"]
+isolation = "vm"
 env = { TILO_REQUIRE_ENV_RUNTIME = "1" }
 run = """
 set -eu
-work=$(mktemp -d)
-trap 'rm -rf "$work"' EXIT
+bin=/target/publish/env-runtime/installer/{arch}
 runtime=/target/publish/env-runtime/{source}
-bash os/scripts/install-env-runtime.sh "$runtime" "$work" "$work" /target/publish/env-runtime/installer/{arch}/app
-cmp "$runtime/publisher.hex" "$work/image-publishers"
+# This VM starts with no system apps. Use the same store and publisher
+# discovery as Terminal, with a fresh home and no network.
+store=/usr/share/tilo-apps
+mkdir "$store"
+bash os/scripts/install-env-runtime.sh "$runtime" "$store" "$store" "$bin/app"
+cmp "$runtime/publisher.hex" "$store/image-publishers"
+home=$(mktemp -d)
+chown 65534:65534 "$home"
+env -i PATH=/usr/bin:/bin HOME="$home" USER=nobody LC_ALL=C \
+    setpriv --reuid=65534 --regid=65534 --clear-groups \
+    "$bin/examples/first-environment" "$bin/tilo-ush" "$(cat "$runtime/env-runtime-{arch}.id")"
 """
 default = false
 [check.matrix]

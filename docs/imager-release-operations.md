@@ -102,6 +102,10 @@ Run `t test image-env-runtime-preview` to rehearse a new runtime before
 publication. Both packages share one disposable publisher. Each native
 worker installs its package into an empty store without network access
 using the OS installer’s checksum, signature and package ID checks.
+In a fresh VM, `tilo-ush` starts Bash as an unprivileged user, checks
+the shell’s CPU architecture and runs `ls` through `/bin/sh`. A test
+workspace serves Terminal’s documents. The check verifies that the new
+environment recorded the exact runtime package ID from the installer.
 For a single platform, run `t test env-runtime-install-preview-aarch64`
 or `t test env-runtime-install-preview-x86_64`. A release tag repeats
 both installations with the actual release packages before signing the
@@ -121,6 +125,11 @@ can retry the component on that same tag with
 `t dispatch os-release-runtime --repo tilo --ref tag:vX.Y.Z --publish`,
 substituting the actual release version. A tag runs the workflow from its
 own commit, so it must already contain this check.
+
+The runtime fingerprint alone cannot tell you whether an older tag can
+publish it. For example, `v0.5.5` compares the two RPM references for
+equality. Each architecture now has its own digest. Use a release tag
+that verifies each tree against its own signed snapshot.
 
 For a local availability check, `os/dev/resolve-env-runtime.sh --exists`
 returns 1 for a missing tag and 3 for a registry lookup failure. It skips
