@@ -2511,26 +2511,33 @@ view supervision(all: Conversations) {
     let roster = workspace.agents
     match assistant(roster) {
         .none => no_assistant(all, roster),
-        .some(a) => stack(gap: .group) {
-            ui.Text("Supervision", role: .title)
-            ui.ListRow(title: "{a.name} is on", icon: .bot)
-            stack(gap: .tight) {
-                text("Model", role: .label)
-                text(
-                    match a.model {
-                        .none => "Chosen in Settings",
-                        .some(model) => model,
-                    },
-                )
-                ui.Link(
-                    "settings://agent_models",
-                    label: "Change in Settings",
-                    role: .caption,
-                )
-            }
-            stack(gap: .tight) {
-                text("Spent", role: .label)
-                text(spend_words(a))
+        .some(a) => ui.NavShell(content_kind: .page, title: "Supervision", actions: []) {
+            content: {
+                ui.Scroll(fill_height: true) {
+                    page {
+                        stack(gap: .group) {
+                            ui.ListRow(title: "{a.name} is on", icon: .bot)
+                            stack(gap: .tight) {
+                                text("Model", role: .label)
+                                text(
+                                    match a.model {
+                                        .none => "Chosen in Settings",
+                                        .some(model) => model,
+                                    },
+                                )
+                                ui.Link(
+                                    "settings://agent_models",
+                                    label: "Change in Settings",
+                                    role: .caption,
+                                )
+                            }
+                            stack(gap: .tight) {
+                                text("Spent", role: .label)
+                                text(spend_words(a))
+                            }
+                        }
+                    }
+                }
             }
         },
     }
@@ -2546,33 +2553,53 @@ view sub_agents(all: Conversations) {
         .none => no_assistant(all, roster),
         .some(a) => {
             let subs = subs_of(roster, a)
-            stack(gap: .group) {
-                ui.Text("Sub-agents of {a.name}", role: .title)
-                if subs.is_empty() {
-                    ui.EmptyState("No sub-agents", icon: .users)
-                } else {
-                    for s in subs {
-                        if let sub = s.sub {
-                            ui.Card(item: s, title: sub.job) {
-                                ui.ListRow(
-                                    title: sub.job,
-                                    secondary: sub.role,
-                                    value: standing(sub),
-                                    icon: .users,
-                                )
-                                on activate: set(opened, s)
+            let privacy = std.say(
+                "Each sub-agent has a separate conversation under Direct messages and cannot read the main chat.",
+            )
+            ui.NavShell(content_kind: .page, title: "Sub-agents of {a.name}", actions: []) {
+                actions: {
+                    if not subs.is_empty() {
+                        ui.Button("Start a sub-agent", icon: .plus, role: .primary, size: .small) {
+                            on press: open(all, view: start_sub_agent)
+                        }
+                    }
+                }
+                content: {
+                    if subs.is_empty() {
+                        ui.EmptyState(
+                            "No sub-agents",
+                            icon: .users,
+                            message: privacy,
+                            action: "Start a sub-agent",
+                        ) {
+                            on act: open(all, view: start_sub_agent)
+                        } as first_sub_agent
+                    } else {
+                        ui.Scroll(fill_height: true) {
+                            page {
+                                stack(gap: .group) {
+                                    text(privacy, role: .caption, secondary: true)
+                                    for s in subs {
+                                        if let sub = s.sub {
+                                            ui.Card(item: s, title: sub.job) {
+                                                ui.ListRow(
+                                                    title: sub.job,
+                                                    secondary: sub.role,
+                                                    value: standing(sub),
+                                                    icon: .users,
+                                                )
+                                                on activate: set(opened, s)
+                                            }
+                                        }
+                                    }
+                                    if let one = opened {
+                                        sub_agent(one)
+                                    }
+                                }
                             }
                         }
                     }
                 }
-                if let one = opened {
-                    sub_agent(one)
-                }
-                text(
-                    "Each sub-agent has its conversation of its own under Direct messages; it cannot read the main chat.",
-                    role: .caption,
-                    secondary: true,
-                )
             }
         }
     }
@@ -2632,47 +2659,60 @@ view start_sub_agent(all: Conversations) {
     match assistant(roster) {
         .none => no_assistant(all, roster),
         .some(a) => {
-            stack(gap: .group) {
-                ui.Text("Start a sub-agent", role: .title)
-                text(
-                    "{a.name} starts it in your conversation and reports there, so you follow it where it works.",
-                    role: .caption,
-                    secondary: true,
-                )
-                ui.TextInput(
-                    bind: job,
-                    lines: 3,
-                    placeholder: "Describe the task",
-                    autofocus: true,
-                ) {
-                    // The request stands in the conversation with the assistant, so the window
-                    // follows it there: the person sees what they started and the sub-agent's
-                    // reports where they arrive.
-                    on submit: {
-                        let _ = ask_for_sub_agent(all, agent: a, job: job)
-                        match direct_of(
-                            all,
-                            people_of(invoker.principal(), agent_member(a) ?? invoker),
-                        ) {
-                            .some(d) => open(d),
-                            // The assistant has no member to talk to yet: the form stays as it is.
-                            .none => set(job, job),
+            ui.NavShell(content_kind: .page, title: "Start a sub-agent", actions: []) {
+                content: {
+                    ui.Scroll(fill_height: true) {
+                        page {
+                            stack(gap: .group) {
+                                text(
+                                    "{a.name} starts it in your conversation and reports progress there.",
+                                    role: .caption,
+                                    secondary: true,
+                                )
+                                ui.TextInput(
+                                    bind: job,
+                                    lines: 3,
+                                    placeholder: "Describe the task",
+                                    autofocus: true,
+                                ) {
+                                    // The request stands in the conversation with the assistant, so the window
+                                    // follows it there: the person sees what they started and the sub-agent's
+                                    // reports where they arrive.
+                                    on submit: {
+                                        let _ = ask_for_sub_agent(all, agent: a, job: job)
+                                        match direct_of(
+                                            all,
+                                            people_of(
+                                                invoker.principal(),
+                                                agent_member(a) ?? invoker,
+                                            ),
+                                        ) {
+                                            .some(d) => open(d),
+                                            // The assistant has no member to talk to yet: the form stays as it is.
+                                            .none => set(job, job),
+                                        }
+                                    }
+                                }
+                                ui.Button("Start", icon: .play, role: .primary) {
+                                    on press: {
+                                        let _ = ask_for_sub_agent(all, agent: a, job: job)
+                                        match direct_of(
+                                            all,
+                                            people_of(
+                                                invoker.principal(),
+                                                agent_member(a) ?? invoker,
+                                            ),
+                                        ) {
+                                            .some(d) => open(d),
+                                            // The assistant has no member to talk to yet: the form stays as it is.
+                                            .none => set(job, job),
+                                        }
+                                    }
+                                } as start_sub_agent
+                            }
                         }
                     }
                 }
-                ui.Button("Start", icon: .play, role: .primary) {
-                    on press: {
-                        let _ = ask_for_sub_agent(all, agent: a, job: job)
-                        match direct_of(
-                            all,
-                            people_of(invoker.principal(), agent_member(a) ?? invoker),
-                        ) {
-                            .some(d) => open(d),
-                            // The assistant has no member to talk to yet: the form stays as it is.
-                            .none => set(job, job),
-                        }
-                    }
-                } as start_sub_agent
             }
         }
     }
@@ -2694,7 +2734,7 @@ view no_assistant(all: Conversations, record: workspace.WorkspaceAgent) {
             message: if all.assistant_trouble != "" {
                 all.assistant_trouble
             } else {
-                "An assistant works for the workspace and answers in the direct conversation under Direct messages."
+                "Create an assistant to delegate tasks and follow progress in Direct messages."
             },
             error: all.assistant_trouble != "",
             action: "Create assistant",
@@ -3086,6 +3126,16 @@ view sidebar(all: Conversations) {
                                 d: Direct => {}
                             }
                         }
+                    }
+                }
+                ui.NavSection("Assistant", collapsible: true) {
+                    ui.NavItem("/assistant/sub-agents", "Sub-agents", icon: .bot) {
+                        on select: set(shown, "/assistant/sub-agents")
+                            .then(open(all, view: sub_agents))
+                    }
+                    ui.NavItem("/assistant/supervision", "Supervision", icon: .gauge) {
+                        on select: set(shown, "/assistant/supervision")
+                            .then(open(all, view: supervision))
                     }
                 }
                 // Everyone in the workspace, on a page of their own, alongside active DMs and

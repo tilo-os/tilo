@@ -493,7 +493,7 @@
             "must": [
               "No sub-agents",
               {
-                "prefix": "Each sub-agent has its conversation of its own"
+                "prefix": "Each sub-agent has a separate conversation"
               }
             ]
           }

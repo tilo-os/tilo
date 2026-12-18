@@ -233,6 +233,9 @@ d-5rkfnkg4 = Seitenleiste
     .w-channels-are-where-your-workspace-talks = Kanäle sind, wo dein Arbeitsbereich spricht, jeder ein Thema.
     .w-notes-to-self = Notizen an mich
     .w-you = Du
+    .w-assistant = Assistent
+    .w-sub-agents = Unteragenten
+    .w-supervision = Aufsicht
     .w-direct-messages = Direktnachrichten
     .w-everyone = Alle
     .w-no-channel-open = Kein Kanal offen
@@ -1171,12 +1174,13 @@ d-bous5cgd = Aufsicht
 
 d-fm2l5rjj = Unteragenten
     .w-sub-agents-of = Unteragenten von { $name }
+    .w-start-a-sub-agent = Unteragenten starten
     .w-no-sub-agents = Keine Unteragenten
-    .w-each-sub-agent-has-its-conversation = Jeder Unteragent hat seine eigene Unterhaltung unter Direktnachrichten; den Hauptchat kann er nicht lesen.
+    .w-each-sub-agent-has-a-separate = Jeder Unteragent hat eine eigene Unterhaltung unter Direktnachrichten und kann den Hauptchat nicht lesen.
 
 d-qjqtfdyr = Kein Assistent
     .w-you-have-no-assistant-in-this = Du hast keinen Assistenten in diesem Arbeitsbereich
-    .w-an-assistant-works-for-the-workspace = Ein Assistent arbeitet für den Arbeitsbereich und antwortet in der direkten Unterhaltung unter Direktnachrichten.
+    .w-create-an-assistant-to-delegate-tasks = Erstelle einen Assistenten, um Aufgaben zu delegieren und den Fortschritt in den Direktnachrichten zu verfolgen.
     .w-create-assistant = Assistent erstellen
     .w-the-workspace-s-agents-could-not = Die Agenten des Arbeitsbereichs konnten nicht gelesen werden
 
@@ -1212,7 +1216,7 @@ d-i6unit73 = Unteragent anfragen~present
 
 d-m6qu4xya = Unteragenten starten
     .w-start-a-sub-agent = Unteragenten starten
-    .w-starts-it-in-your-conversation-and = { $name } startet ihn in deiner Unterhaltung und meldet sich dort, sodass du ihm folgst, wo er arbeitet.
+    .w-starts-it-in-your-conversation-and = { $name } startet ihn in deiner Unterhaltung und meldet dort den Fortschritt.
     .w-describe-the-task = Aufgabe beschreiben
     .w-start = Starten
 
