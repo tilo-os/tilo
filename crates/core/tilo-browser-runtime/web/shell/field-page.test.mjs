@@ -4337,6 +4337,32 @@ async function assistantReadingFixture(t) {
   return {css, tab};
 }
 
+test('a reply opens for typing and a live patch leaves focus in the subject', async t => {
+  const {tab} = await assistantReadingFixture(t);
+  const result = await tab.evaluate(`(async()=>{
+    const {mountTilolangApp}=await import('/shell/tilolang-view.mjs');
+    let app;
+    await new Promise(onReady=>app=mountTilolangApp({container:document.body,appDir:'apps/tl/mail',
+      appId:'so.tilo.mail',client:{onChanges(){return ()=>{};}},onReady}));
+    const show = (id, subject)=>app.setReading('draft',
+      '<input data-k="subject" value="'+subject+'">' +
+      '<textarea class="w-block-editor" data-k="body" data-record="'+id+'" autofocus>\\n\\n\\nOn Friday, Sam wrote:</textarea>');
+    try {
+      show('one','Re: Friday');
+      const body = ()=>app.surface.querySelector('textarea');
+      const ready = document.activeElement === body() && body().selectionStart === 0 && body().value.startsWith('\\n\\nOn');
+      const subject = app.surface.querySelector('input');
+      subject.focus();
+      subject.setSelectionRange(4,10);
+      show('one','Re: Friday afternoon');
+      const kept = document.activeElement === subject && subject.selectionStart === 4 && subject.selectionEnd === 10;
+      show('two','Re: Sunday');
+      return [ready, kept, document.activeElement === body()];
+    } finally { app.dispose(); }
+  })()`);
+  assert.deepEqual(result,[true,true,true]);
+});
+
 test('a streaming reply copies its visible code once and only confirms successful writes', async t => {
   const {css, tab} = await assistantReadingFixture(t);
   await tab.send('Emulation.setTouchEmulationEnabled', {enabled:true});

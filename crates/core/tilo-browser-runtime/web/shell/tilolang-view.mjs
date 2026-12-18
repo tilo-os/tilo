@@ -460,6 +460,8 @@ function morphNode(existing, next, activeEl, preserveInputValue) {
   );
   for (const attr of existing.getAttributeNames()) {
     if (attr === 'open' && keepOpen) continue;
+    if (attr === 'data-autofocused' && nextNames.has('autofocus') &&
+        existing.dataset.k === next.dataset.k && existing.dataset.record === next.dataset.record) continue;
     if (attr === 'aria-busy' && existing.matches('textarea.w-rich-input[data-submit]') &&
         existing.dataset.record === next.dataset.record && existing.dataset.k === next.dataset.k) continue;
     if (attr === 'disabled' && existing.classList.contains('w-tool-page')) continue;
