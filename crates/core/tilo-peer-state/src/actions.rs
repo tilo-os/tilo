@@ -14,8 +14,9 @@
 //! own-device actions span the person. The device answering checks, in this
 //! order, that
 //!
-//! 1. the transport's device is the action's `source`, where the transport
-//!    names one, so a device may only ask as itself;
+//! 1. a named inbound connection matches the action's `source`. On a link we
+//!    dialled, a workspace member may relay another member's signed request
+//!    addressed to us; it cannot send us on to a third device;
 //! 2. the signature is the source's ([`SignedDeviceAction::verify`]);
 //! 3. the invocation the request carries, if it carries one, is signed
 //!    ([`verify_invocation`]), is fresh, and its id names
@@ -372,6 +373,23 @@ impl std::fmt::Debug for ActionService {
             .field("device", &hex::encode(self.0.device.device_public_key()))
             .field("workspaces", &self.0.replicas.lock_recover().len())
             .finish_non_exhaustive()
+    }
+}
+
+/// Only a link we opened can bring back requests the other end passed on.
+/// Keep the transport identity for frame admission even on that return path.
+#[derive(Clone, Copy)]
+enum Incoming {
+    Direct(Option<[u8; 32]>),
+    Dialled([u8; 32]),
+}
+
+impl Incoming {
+    fn remote(self) -> Option<[u8; 32]> {
+        match self {
+            Self::Direct(device) => device,
+            Self::Dialled(device) => Some(device),
+        }
     }
 }
 
@@ -914,7 +932,7 @@ impl ActionService {
     /// when this one passes it on.
     async fn answer(
         &self,
-        remote: Option<[u8; 32]>,
+        incoming: Incoming,
         execution: &ExecutionLease,
         client: Option<std::net::IpAddr>,
         signed: SignedDeviceAction,
@@ -926,7 +944,7 @@ impl ActionService {
         // is for this device or for a device it reaches. A link that names no device of its own
         // carries a frame the device it dialled admitted or re-admitted, so the answer it
         // carries is that device's to vouch for, not this one's to check.
-        if remote.is_some()
+        if incoming.remote().is_some()
             && let RemoteActionMessage::Invoke(invoke) = request
             && let Err(error) = tilo_actions::remote::asked::admit_frame(
                 self.0.asked.get().map(Arc::as_ref),
@@ -935,7 +953,7 @@ impl ActionService {
         {
             return tilo_actions::remote::refuse(request, error);
         }
-        match self.decide(remote, execution, &signed).await {
+        match self.decide(incoming, execution, &signed).await {
             Ok(Decided::Serve(admitted)) => {
                 self.dispatch(&admitted.dispatcher, &admitted.caller, client, request)
                     .await
@@ -952,7 +970,7 @@ impl ActionService {
     )]
     async fn decide(
         &self,
-        remote: Option<[u8; 32]>,
+        incoming: Incoming,
         execution: &ExecutionLease,
         signed: &SignedDeviceAction,
     ) -> Result<Decided, tilo_actions::remote::ActionCallError> {
@@ -972,17 +990,21 @@ impl ActionService {
             .lock_recover()
             .get(&action.workspace)
             .cloned();
-        // A device asks as itself and nobody else: the transport already says
-        // which device is there, where it says one at all.
-        if uncertified.is_none()
-            && let Some(remote) = remote
-            && remote != source
-        {
-            return Err(not_permitted(
-                source,
-                "it came over another device's connection",
-            ));
-        }
+        let remote = incoming.remote();
+        let relay = match incoming {
+            Incoming::Dialled(host)
+                if host != source && action.target == self.device() && uncertified.is_none() =>
+            {
+                Some(host)
+            }
+            _ if uncertified.is_none() && remote.is_some_and(|device| device != source) => {
+                return Err(not_permitted(
+                    source,
+                    "it came over another device's connection",
+                ));
+            }
+            _ => None,
+        };
         if signed.verify(&source).is_err() {
             return Err(not_permitted(source, "its signature does not verify"));
         }
@@ -990,7 +1012,7 @@ impl ActionService {
         // one workspace, and the providers they reach decide what it asks.
         let placed_by = self.0.placed_by.lock_recover().clone();
         if let Some((host, workspace)) = placed_by {
-            if source != host {
+            if source != host || relay.is_some() {
                 return Err(ActionCallError::Refused {
                     reason: format!(
                         "device {} is not the host that placed this device",
@@ -1061,6 +1083,11 @@ impl ActionService {
                     Some((source, placement.as_ref())),
                     &action.workspace,
                     |peer| -> Result<(_, _, _, _, _, _, _, _), ActionCallError> {
+                        if let Some(host) = relay
+                            && (peer.permissions(host, now).is_err() || peer.permissions(source, now).is_err())
+                        {
+                            return Err(not_permitted(source, "the relay or signer is outside this workspace"));
+                        }
                         let revocations = revocations_of(peer);
                         let mut acting = source;
                         // The certificate of the owner's own key that a call on their shell
@@ -1745,7 +1772,18 @@ impl ActionService {
         execution: &ExecutionLease,
     ) -> Result<(), String> {
         let named = transport.remote();
-        let remote = (named != [0; 32]).then_some(named);
+        let incoming = Incoming::Direct((named != [0; 32]).then_some(named));
+        self.serve_streams(transport, incoming, client, execution)
+            .await
+    }
+
+    async fn serve_streams(
+        &self,
+        transport: &dyn Transport,
+        incoming: Incoming,
+        client: Option<std::net::IpAddr>,
+        execution: &ExecutionLease,
+    ) -> Result<(), String> {
         loop {
             // The link ended, from either end.
             let Ok((send, recv)) = transport.accept_bi().await else {
@@ -1755,7 +1793,7 @@ impl ActionService {
             let run = execution.clone();
             self.0.runtime.spawn(async move {
                 if let Err(error) = action_service
-                    .answer_stream(remote, &run, client, send, recv)
+                    .answer_stream(incoming, &run, client, send, recv)
                     .await
                 {
                     tracing::warn!(%error, "a remote action stream ended in error");
@@ -1843,13 +1881,14 @@ impl ActionService {
         send: StreamSend,
         recv: StreamRecv,
     ) -> Result<(), String> {
-        self.answer_stream(None, execution, None, send, recv).await
+        self.answer_stream(Incoming::Direct(None), execution, None, send, recv)
+            .await
     }
 
     /// Read one request from `recv`, answer it on `send`, and finish.
     async fn answer_stream(
         &self,
-        remote: Option<[u8; 32]>,
+        incoming: Incoming,
         execution: &ExecutionLease,
         client: Option<std::net::IpAddr>,
         mut send: StreamSend,
@@ -1864,7 +1903,7 @@ impl ActionService {
             postcard::from_bytes(&bytes).map_err(|error| error.to_string())?;
         match frame {
             ActionServiceFrame::Action(signed) => {
-                if let Some(reply) = self.answer(remote, execution, client, *signed).await {
+                if let Some(reply) = self.answer(incoming, execution, client, *signed).await {
                     let bytes = RemoteActionFrame::new(reply)
                         .encode()
                         .map_err(|error| error.to_string())?;
@@ -2422,7 +2461,7 @@ impl Device {
             let (service, link) = (ActionService(answers), connection.clone());
             self.runtime.spawn(async move {
                 let execution = ExecutionLease::mint();
-                if let Err(error) = service.serve_transport(&link, None, &execution).await {
+                if let Err(error) = service.serve_streams(&link, Incoming::Dialled(*link.remote_id().as_bytes()), None, &execution).await {
                     tracing::warn!(%error, "a dialled device's link ended in error: what it asks back over it goes unanswered");
                 }
                 execution.close();

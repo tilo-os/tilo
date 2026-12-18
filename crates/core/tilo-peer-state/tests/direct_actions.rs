@@ -1659,6 +1659,69 @@ async fn a_request_addressed_to_another_device_is_passed_on() {
     b_endpoint.close().await;
 }
 
+/// A computer dials its host. The host sends a third device's signed request
+/// back over that same connection. Only the return path admits this relay.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_dialled_host_can_pass_another_members_request_back() {
+    let root = SigningKey::from_bytes(&[1; 32]);
+    let host = certify(&root, 2, DeviceCapabilities::member());
+    let page = certify(&root, 3, DeviceCapabilities::member());
+    let computer = certify(&root, 4, DeviceCapabilities::member());
+    let roster = vec![host.1.clone(), page.1.clone(), computer.1.clone()];
+    let engine = Engine::serving(
+        Replica::new(workspace(WORKSPACE, &host, &roster)),
+        host.0.clone(),
+        Arc::new(TestProvider::new()),
+        Bounds::default(),
+    )
+    .await;
+    let dispatcher = Arc::new(TestProvider::new());
+    let endpoint = localhost_endpoint(&computer.0).await;
+    let service = ActionService::new(computer.0.clone(), dispatcher.clone());
+    service.hold(Replica::new(workspace(WORKSPACE, &computer, &roster)));
+    let remote = service.remote(&endpoint, &engine.addr(), WORKSPACE);
+    let caller = Caller::authenticated(
+        root.verifying_key().to_bytes(),
+        computer.1.device_public_key,
+    );
+    queried(&remote, &caller).await.unwrap();
+
+    let request = addressed_to(
+        &page.0,
+        page.1.device_public_key,
+        computer.1.device_public_key,
+        catalogue(),
+    );
+    // A different device submitting the same signed bytes on a direct connection fails.
+    let other = localhost_endpoint(&SigningKey::from_bytes(&[9; 32])).await;
+    let refused = send(&other, engine.addr(), &request).await.unwrap();
+    other.close().await;
+    assert!(matches!(
+        refused,
+        RemoteActionMessage::CatalogueResponse {
+            result: Err(ActionCallError::NotPermitted),
+            ..
+        }
+    ));
+    assert!(dispatcher.callers().is_empty());
+    let browser = localhost_endpoint(&page.0).await;
+    let reply = send(&browser, engine.addr(), &request).await.unwrap();
+    assert!(
+        matches!(
+            reply,
+            RemoteActionMessage::CatalogueResponse { result: Ok(_), .. }
+        ),
+        "{reply:?}"
+    );
+    assert_eq!(
+        dispatcher.callers()[0].device_public_key(),
+        Some(&page.1.device_public_key)
+    );
+    browser.close().await;
+    engine.close().await;
+    endpoint.close().await;
+}
+
 /// What `remote` answered an invocation of `request` as `caller`.
 async fn invoke_as(
     remote: &RemoteDevice,
