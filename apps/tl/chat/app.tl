@@ -4473,6 +4473,7 @@ view result_rows(results: List<host.Resource>, t: host.Invoked) {
 /// A result's reference is an address, not the resource's typed reading.
 /// Open the original address even before its reading arrives.
 view result_row(item: host.Resource, results: List<host.Resource>, t: host.Invoked) {
+    state expanded: Bool = false
     let target = resource(item.id())
     let app_key = item.id().split(":").at(1) ?? ""
     let owner = device.apps.installed.find(a -> a.key == app_key)
@@ -4499,22 +4500,50 @@ view result_row(item: host.Resource, results: List<host.Resource>, t: host.Invok
     let preview: Option<host.Resource> = if let r = target {
         if meta(r).row { .some(r) } else { .none }
     } else { .none }
-    // Keep the same address, drag handle and activation as the preview arrives.
-    ui.DragSource(item.id(), title: title) {
-        on activate: session.open(item)
-        if let r = preview {
-            show(r, row: true)
-        } else if let a = owner {
-            ui.ListRow(title, value: kind, icon: a.icon, dense: true, wrap_title: true)
-        } else {
-            ui.ListRow(
-                title,
-                secondary: if named { "" } else { detail },
-                value: kind,
-                icon: .link,
-                dense: true,
-                wrap_title: true,
-            )
+    let inline = if let r = preview { meta(r).opens } else { false }
+    let opened = inline and expanded
+    stack(gap: .none) {
+        row(gap: .tight, align: .center) {
+            stack(fill: 1.0) {
+                // Keep the same address, drag handle and activation as the preview arrives.
+                ui.DragSource(item.id(), title: title) {
+                    on activate: session.open(item)
+                    if opened {
+                        ui.ListRow("Open separately", icon: .external_link, dense: true)
+                    } else if let r = preview {
+                        show(r, row: true)
+                    } else if let a = owner {
+                        ui.ListRow(title, value: kind, icon: a.icon, dense: true, wrap_title: true)
+                    } else {
+                        ui.ListRow(
+                            title,
+                            secondary: if named { "" } else { detail },
+                            value: kind,
+                            icon: .link,
+                            dense: true,
+                            wrap_title: true,
+                        )
+                    }
+                }
+            }
+            if inline {
+                ui.Button(
+                    if opened { "Collapse {title}" } else { "Show {title} here" },
+                    icon: if opened { .chevron_up } else { .chevron_down },
+                    icon_only: true,
+                    role: .plain,
+                ) {
+                    on press: set(expanded, not expanded)
+                }
+            }
+        }
+        // Keep the editor outside the draggable link so text selection stays local.
+        if opened {
+            if let r = preview {
+                stack(height: (space.height * space.rem * 0.54).min(400.0).max(200.0) * 1dp) {
+                    show(r, fill)
+                }
+            }
         }
     }
 }

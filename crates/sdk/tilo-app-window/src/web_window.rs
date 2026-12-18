@@ -2904,10 +2904,13 @@ fn annotate_code_blocks(out: &mut String, start: usize) {
 
 /// Layout lengths use unit-tagged properties. Only finite numbers become CSS.
 fn layout_length(node: &Node, name: &str) -> Option<String> {
-    let length = |n: f64, unit: &str| (n.is_finite() && n > 0.0).then(|| format!("{n}{unit}"));
+    let length = |n: f64, unit: &str| {
+        (n.is_finite() && (n > 0.0 || (name == "height" && n == 0.0))).then(|| format!("{n}{unit}"))
+    };
     let (dp, rem) = match name {
         "min" => ("min.dp", "min.rem"),
         "max" => ("max.dp", "max.rem"),
+        "height" => ("height.dp", "height.rem"),
         _ => return None,
     };
     for (tag, unit) in [(dp, "px"), (rem, "rem"), (name, "px")] {
@@ -2945,6 +2948,9 @@ fn write_gap(node: &Node, css: &mut String) {
 
 fn write_layout_style(node: &Node, is_col: bool, out: &mut String) {
     let mut css = String::new();
+    if let Some(height) = layout_length(node, "height") {
+        let _ = write!(css, "height:{height};flex-shrink:0;");
+    }
     if let Some(max) = layout_length(node, "max") {
         let _ = write!(css, "max-width:{max};width:100%;margin-inline:auto;");
     }

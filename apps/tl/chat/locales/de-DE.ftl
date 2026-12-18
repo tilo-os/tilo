@@ -978,6 +978,9 @@ d-ibyonbaf = Ergebniszeilen
 
 d-bcn5mtra = Ergebniszeile
     .w-result = Ergebnis
+    .w-open-separately = Separat öffnen
+    .w-collapse = { $title } einklappen
+    .w-show-here = { $title } hier anzeigen
 
 d-lzqy37mf = Zugschritte
 

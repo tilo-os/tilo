@@ -2494,6 +2494,37 @@ button.w-change-mark {
     }
   }
 }
+/* A live result has two independent targets. Keep the disclosure in the
+   frame, outside the draggable link and the editor's text selection. */
+.w-msg[data-agent] .w-row:has(> .w-col > .w-drag-source[role="button"]):has(> .w-btn:is([data-icon="chevron-down"],[data-icon="chevron-up"])) {
+  border: 1px solid var(--tilo-border);
+  border-radius: var(--tilo-control-radius, 10px);
+  background: var(--tilo-raised);
+  padding-inline-end: 4px;
+  & > .w-col > .w-drag-source[role="button"]:has(> .w-list-row) {
+    background: transparent;
+    border: none;
+    & > .w-list-row::after { display: none; }
+  }
+  & > .w-btn { min-width: 40px; min-height: 40px; }
+  @media (pointer: coarse) {
+    & > .w-btn { min-width: 44px; min-height: 44px; }
+  }
+  &:has(> [data-icon="chevron-up"]) {
+    border-end-start-radius: 0;
+    border-end-end-radius: 0;
+  }
+  &:has(> [data-icon="chevron-up"]) + .w-col {
+    border: 1px solid var(--tilo-border);
+    border-top: 0;
+    border-radius: 0 0 var(--tilo-control-radius, 10px) var(--tilo-control-radius, 10px);
+    overflow: clip;
+    @media (prefers-reduced-motion: no-preference) {
+      transition: opacity var(--tilo-fade, 110ms) ease, translate var(--tilo-move, 160ms) var(--tilo-settle, ease-out);
+      @starting-style { opacity: 0; translate: 0 -5px; }
+    }
+  }
+}
 /* A result can be picked up or opened before its app's preview is ready.
    Keep the frame on the source so the preview can replace its contents. */
 .w-msg[data-agent] .w-drag-source[role="button"]:has(> .w-list-row) {

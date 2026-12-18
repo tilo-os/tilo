@@ -1885,6 +1885,104 @@ fn browser_embeds_an_address_submitted_here_and_drops_it_on_an_unsupported_schem
 }
 
 #[test]
+fn assistant_edits_a_note_in_place_and_returns_to_its_live_row() {
+    let mut files = app_files();
+    files.retain(|path, _| !path.starts_with("apps/tl/assistant/"));
+    files.insert(
+        "apps/tl/assistant/app.tl".into(),
+        r#"app so.tilo.assistant "Assistant" ()
+use so.tilo.chat as chat
+use so.tilo.notes as notes
+type Root {}
+root r: Root
+default view window for Root
+view window(r: Root) {
+    let id = "7dd61b4a-ea68-46fe-a13a-b54cd870fadc"
+    if let step = invoked(id) {
+        chat.result_rows(step.made, step)
+    } else if let n = notes.notebook.notes.first() {
+        ui.Text("Ref:{n.id()}")
+    } else {
+        ui.Text("Empty")
+    }
+}
+scenario "A result" {
+    invoke(notes.new_note(notes.notebook, "Release update", "The desktop preview moves to Friday."))
+    root Root
+}
+"#
+        .into(),
+    );
+    let opened: Json = serde_json::from_str(&tilolang_web::web_open_app(
+        &files_json(&files),
+        "apps/tl/assistant",
+        r#"{"viewerId":"ada","scenario":"A result","width":390,"height":700}"#,
+    ))
+    .expect("assistant");
+    let h = handle(&opened);
+    let body = |reply: &Json| reply["body"].as_str().expect("rendered result").to_owned();
+    let initial = body(&opened);
+    let note = initial
+        .split_once(">Ref:")
+        .expect("note address")
+        .1
+        .split('<')
+        .next()
+        .expect("id");
+    let turn = "7dd61b4a-ea68-46fe-a13a-b54cd870fadc";
+    let address = format!("tl:so.tilo.notes:{note}");
+    let records = serde_json::json!({(turn):{
+        "id":turn,"person":"ada","status":"ended","action":"agents.agent:assistant#answer",
+        "made":[address],"calls":[]
+    }});
+    let row = body(
+        &serde_json::from_str(&tilolang_web::web_set_invocations(
+            h,
+            "w",
+            &records.to_string(),
+        ))
+        .expect("result"),
+    );
+    let toggle = |html: &str, label: &str| {
+        let tag = html
+            .split('<')
+            .find(|tag| tag.starts_with("button ") && tag.contains(label))
+            .expect("inline action");
+        body(&fire(h, tag))
+    };
+    assert!(row.contains(&address) && !row.contains("<textarea"));
+    let editor = toggle(&row, "Show ");
+    let height = editor
+        .split_once("style=\"height:")
+        .expect("bounded editor")
+        .1
+        .split_once("px;")
+        .expect("logical pixels")
+        .0
+        .parse::<f64>()
+        .expect("numeric height");
+    assert!((height - 378.0).abs() < 0.01);
+    let key = editor
+        .split_once("<textarea class=\"w-input title\"")
+        .expect("note title")
+        .1
+        .split_once("data-k=\"")
+        .expect("binding")
+        .1
+        .split('"')
+        .next()
+        .expect("key");
+    let edit = serde_json::json!({"kind":"edit","key":key,"text":"Launch notes"});
+    let edited =
+        body(&serde_json::from_str(&tilolang_web::web_act(h, &edit.to_string())).expect("edit"));
+    let collapsed = toggle(&edited, "Collapse Launch notes");
+    assert!(collapsed.contains(&address) && collapsed.contains(">Launch notes</span>"));
+    assert!(!collapsed.contains("<textarea"));
+    assert!(toggle(&collapsed, "Show Launch notes here").contains(">Launch notes</textarea>"));
+    assert!(tilolang_web::web_close_app(h));
+}
+
+#[test]
 fn assistant_answers_only_the_current_viewers_live_step() {
     let mut files = app_files();
     files.retain(|path, _| !path.starts_with("apps/tl/assistant/"));
