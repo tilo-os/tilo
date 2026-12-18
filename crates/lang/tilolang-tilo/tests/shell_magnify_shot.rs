@@ -409,6 +409,45 @@ fn dock(shell: &StagedWindow) -> Vec<Rect> {
         .collect()
 }
 
+fn check_grip_press(
+    shell: &mut StagedWindow,
+    icons: &[Rect],
+    (x, y): (f64, f64),
+    idle: &[u8],
+    resting: &[u8],
+) {
+    shell.harness.press_and_hold_at(x, y);
+    shell.exchange();
+    let pressed = shell.harness.render_rgba();
+    let diff = resting.iter().zip(&pressed).filter(|(a, b)| a != b).count();
+    assert!(
+        diff > 60,
+        "grips should light on press, {diff} changed channels"
+    );
+    // Holding without movement leaves the tiles still and shows the
+    // fitted percentage above the shelf, clear of the resize rails.
+    settle(shell);
+    let held = shell.harness.render_rgba();
+    let region = |left: f64, top: f64, width: usize, height: usize, before: &[u8]| {
+        let start = usize_of_f64(left).checked_mul(4).unwrap();
+        let bytes = width.checked_mul(4).unwrap();
+        before
+            .chunks_exact(1280 * 4)
+            .zip(held.chunks_exact(1280 * 4))
+            .skip(usize_of_f64(top))
+            .take(height)
+            .flat_map(|(a, b)| a[start..][..bytes].iter().zip(&b[start..][..bytes]))
+            .map(|(a, b)| a.abs_diff(*b))
+            .collect::<Vec<_>>()
+    };
+    let caption = region(x - 32., icons[0].y0 - 76., 64, 62, idle);
+    let changed = caption.iter().filter(|d| **d > 36).count();
+    assert!(changed > 90, "no size caption above the grip: {changed}");
+    let opposite = region(1280. - x - 4., y - 12., 8, 24, resting);
+    assert!(opposite.iter().all(|d| *d == 0), "the other grip lit up");
+    assert_eq!(dock(shell), icons);
+}
+
 /// A dock containing only pinned items has no second group to balance a divider.
 #[test]
 fn pinned_icons_stay_centred_when_resized_from_either_end() {
@@ -429,6 +468,13 @@ fn pinned_icons_stay_centred_when_resized_from_either_end() {
     settle(&mut shell);
     let before = centred_width(&shell);
     for cancel in [true, false] {
+        if !cancel {
+            shell
+                .harness
+                .relayout_themed((1280, 800), tilo_ui_base::Theme::dark())
+                .expect("dark shelf");
+            settle(&mut shell);
+        }
         // Press the visible rim just outside the artwork. A control that
         // only accepts drags over the neighbouring icon would steal reorders.
         let icons = dock(&shell);
@@ -457,14 +503,14 @@ fn pinned_icons_stay_centred_when_resized_from_either_end() {
             std::fs::create_dir_all(&out).expect("the captures' directory");
             shell.harness.render_png(&out.join("dock-resize-hover.png"));
         }
-        shell.harness.press_and_hold_at(x, y);
-        shell.exchange();
-        let pressed = shell.harness.render_rgba();
-        let diff = resting.iter().zip(&pressed).filter(|(a, b)| a != b).count();
-        assert!(
-            diff > 60,
-            "grips should light on press, {diff} changed channels"
-        );
+        check_grip_press(&mut shell, &icons, (x, y), &idle, &resting);
+        let column = usize_of_f64(x);
+        let out = captures();
+        shell.harness.render_png(&out.join(if cancel {
+            "dock-resize-held.png"
+        } else {
+            "dock-resize-leading.png"
+        }));
         for delta in [4., 8., 12., 16.] {
             shell.harness.hover_at(x, y - delta);
             shell.exchange();
@@ -473,15 +519,30 @@ fn pinned_icons_stay_centred_when_resized_from_either_end() {
             centred_width(&shell) > before + 10.,
             "no preview at {x},{y}"
         );
+        settle(&mut shell);
+        if !cancel {
+            shell.harness.render_png(&out.join("dock-resize-grown.png"));
+        }
         if cancel {
             shell.harness.key("Escape");
             shell.exchange();
         }
         shell.harness.release_here();
+        shell.exchange();
         shell.harness.hover_at(4., 4.);
         shell.exchange();
         if cancel {
             assert!((centred_width(&shell) - before).abs() < f64::EPSILON);
+            settle(&mut shell);
+            let restored = shell.harness.render_rgba();
+            for row in usize_of_f64(y) - 12..usize_of_f64(y) + 12 {
+                let at = (row * 1280 + column - 4) * 4;
+                assert_eq!(
+                    idle[at..at + 32],
+                    restored[at..at + 32],
+                    "cancel left the grip highlighted"
+                );
+            }
         } else {
             assert!(
                 centred_width(&shell) > before + 10.,

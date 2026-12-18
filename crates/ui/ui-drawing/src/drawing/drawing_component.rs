@@ -173,6 +173,9 @@ impl Described for Drawing {
             .as_deref()
             .and_then(tilo_ui_base::theme::Theme::named);
         self.clip = props.clip;
+        if self.drag.held.is_some() && self.label != props.label {
+            self.dirty = true;
+        }
         self.cursor = props.cursor;
         self.set_shapes(props.shapes);
         self.meaning = props.meaning;

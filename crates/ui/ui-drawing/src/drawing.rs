@@ -5,7 +5,8 @@ use std::collections::HashMap;
 
 use taffy::{Dimension, NodeId, Size, Style, TaffyTree};
 use tilo_clock::time::Instant;
-use tilo_ui_base::motion::Timing;
+use tilo_ui_base::motion::{Appearing, Timing};
+use tilo_ui_base::widget::{Cursor, TooltipSide};
 use vello::Scene;
 use vello::kurbo::{
     Affine, Arc, BezPath, Ellipse, Line, Point, Rect, RoundedRect, Shape as _, Stroke,
@@ -519,16 +520,30 @@ struct DrawingDrag {
     key: Option<String>,
     cursor: Point,
     held: Option<Rect>,
+    caption: Option<Box<ResizeCaption>>,
 }
 
-struct HeldPointer(Point, Rect);
+struct HeldPointer(Point, Rect, Option<Box<ResizeCaption>>);
+
+/// Only a held resize handle needs a caption. Keep its last value and
+/// position through dismissal, when the label names the action again.
+struct ResizeCaption {
+    label: String,
+    rect: Rect,
+    anchor: Point,
+    appear: Appearing,
+}
 
 impl Drop for DrawingDrag {
     fn drop(&mut self) {
         if let Some(bounds) = self.held
             && let Some(key) = self.key.take()
         {
-            tilo_ui_base::motion::keep(key, None, HeldPointer(self.cursor, bounds));
+            tilo_ui_base::motion::keep(
+                key,
+                None,
+                HeldPointer(self.cursor, bounds, self.caption.take()),
+            );
         }
     }
 }
@@ -1051,6 +1066,14 @@ impl Drawing {
 }
 
 impl Drawing {
+    fn resize_side(&self) -> Option<TooltipSide> {
+        match self.cursor {
+            Some(Cursor::ResizeHorizontal) => Some(TooltipSide::Beside),
+            Some(Cursor::ResizeVertical) => Some(TooltipSide::Below),
+            _ => None,
+        }
+    }
+
     /// The point as a fraction of the drawing's box: how shapes are placed, so a gesture reads
     /// plainly against them.
     fn fraction(rect: Rect, point: Point) -> (f64, f64) {
@@ -1075,6 +1098,7 @@ impl Drawing {
                 || matches!(event, WindowEvent::KeyboardInput {event,..} if event.state == ElementState::Pressed && event.logical_key == winit::keyboard::Key::Named(winit::keyboard::NamedKey::Escape)))
         {
             self.drag.held = None;
+            self.dirty |= self.drag.caption.is_some();
             cancel();
             return true;
         }
@@ -1128,6 +1152,7 @@ impl Drawing {
                 ..
             } if self.rect.contains(self.drag.cursor) => {
                 self.drag.held = Some(self.rect);
+                self.dirty |= self.resize_side().is_some();
                 let (x, y) = Self::fraction(self.rect, self.drag.cursor);
                 if let Some(pressure) = tilo_ui_base::pen::current().map(|pen| pen.pressure)
                     && let Some(pen) = self.on_pen.as_mut()
@@ -1179,6 +1204,7 @@ impl Drawing {
                     return false;
                 };
                 let (x, y) = Self::fraction(bounds, self.drag.cursor);
+                self.dirty |= self.drag.caption.is_some();
                 if let Some(end) = self.on_drag_end.as_mut() {
                     end(x, y);
                 }
@@ -1223,10 +1249,11 @@ impl Widget for Drawing {
     ) -> NodeId {
         if let Some(key) = &self.drag.key
             && self.drag.held.is_none()
-            && let Some(HeldPointer(cursor, bounds)) = tilo_ui_base::motion::take_kept(key)
+            && let Some(HeldPointer(cursor, bounds, caption)) = tilo_ui_base::motion::take_kept(key)
         {
             self.drag.cursor = cursor;
             self.drag.held = Some(bounds);
+            self.drag.caption = caption;
         }
         self.layout_dirty = false;
         let size = if self.fills_width {
@@ -1310,6 +1337,83 @@ impl Widget for Drawing {
         self.text_boxes = text_boxes;
     }
 
+    fn tooltip(&self) -> Option<std::borrow::Cow<'_, str>> {
+        self.resize_side()?;
+        if self.drag.held.is_some() {
+            return None;
+        }
+        self.label.as_deref().map(std::borrow::Cow::Borrowed)
+    }
+
+    fn tooltip_side(&self) -> TooltipSide {
+        self.resize_side().unwrap_or_default()
+    }
+
+    fn draw_overlay(&mut self, ctx: &mut tilo_ui_base::draw::DrawCtx<'_>) {
+        use tilo_ui::widget::tooltip::{chip_paint_bounds, draw_chip, hover_chip_rect_on};
+
+        if self.drag.caption.is_none() && self.drag.held.is_none() {
+            return;
+        }
+        let (scene, transform, text, theme, env) = ctx.parts();
+        let Some(viewport) = env.viewport else { return };
+        if let Some(side) = self.resize_side()
+            && let Some(bounds) = self.drag.held
+            && let Some(label) = self.label.as_deref().filter(|s| !s.is_empty())
+        {
+            // The grip is inset from the edge of its surface. Keep the
+            // value clear of both the surface and the moving pointer.
+            let pad = f64::from(theme.tokens.spacing.s4);
+            // During capture the surface can grow past its handle. Let
+            // the pointer carry the same clearance along the resize axis.
+            let mut anchor = self.rect;
+            let pointer = self.drag.cursor;
+            match side {
+                TooltipSide::Below => {
+                    let half = bounds.height() / 2.0;
+                    anchor.y0 = anchor.y0.min(pointer.y - half);
+                    anchor.y1 = anchor.y1.max(pointer.y + half);
+                }
+                TooltipSide::Beside => {
+                    let half = bounds.width() / 2.0;
+                    anchor.x0 = anchor.x0.min(pointer.x - half);
+                    anchor.x1 = anchor.x1.max(pointer.x + half);
+                }
+            }
+            let anchor = anchor.inflate(pad, pad);
+            let rect = hover_chip_rect_on(text, theme, (anchor, side), label, viewport);
+            let caption = self.drag.caption.get_or_insert_with(|| {
+                Box::new(ResizeCaption {
+                    label: String::new(),
+                    rect,
+                    anchor: anchor.center(),
+                    appear: Appearing::closed(),
+                })
+            });
+            label.clone_into(&mut caption.label);
+            caption.rect = rect;
+            caption.anchor = anchor.center();
+            caption.appear.follow(true, theme.motion());
+        } else if let Some(caption) = &mut self.drag.caption {
+            caption.appear.follow(false, theme.motion());
+            if !caption.appear.is_drawn() {
+                self.drag.caption = None;
+            }
+        }
+        if let Some(caption) = &self.drag.caption {
+            let rect = caption.rect;
+            let pose = caption.appear.pose(rect, caption.anchor);
+            pose.paint(
+                scene,
+                transform,
+                chip_paint_bounds(rect, theme),
+                |scene, placement| {
+                    draw_chip(scene, placement, text, theme, rect, &caption.label);
+                },
+            );
+        }
+    }
+
     fn needs_redraw(&self) -> bool {
         // Paint the exact end state once even when the clock has advanced
         // beyond the spring's deadline since the previous frame.
@@ -1324,6 +1428,11 @@ impl Widget for Drawing {
     fn needs_animation_frame(&self) -> bool {
         let now = tilo_ui_base::motion::frame_now();
         self.is_moving(now)
+            || self
+                .drag
+                .caption
+                .as_ref()
+                .is_some_and(|c| c.appear.is_moving())
             || self
                 .inks
                 .values()

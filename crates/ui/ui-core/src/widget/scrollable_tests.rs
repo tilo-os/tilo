@@ -565,6 +565,24 @@ tilo_test_env::scenario! {
 
 
 
+    phase crossing_the_clip_ends_hover_once_without_consuming_motion;
+    {
+        let (child, seen) = TestLeaf::sized(200.0, 500.0).consumes().boxed();
+        let mut scroll = Scrollable::new_vertical().with_height(150.0).with_child(child);
+        let (tree, node) = crate::test_support::lay_out_measured(
+            &mut scroll, 200.0, 150.0, &Theme::dark(),
+        );
+        let mut sender = Dispatch::new().layout(&tree, node);
+        for trip in 1..=2 {
+            sender.send(&mut scroll, &cursor_moved(20.0, 20.0));
+            for y in [170.0, 180.0] {
+                assert!(!sender.send(&mut scroll, &cursor_moved(20.0, y)).handled);
+            }
+            assert_eq!(seen.pointer(), trip);
+            assert_eq!(seen.events(), trip * 2, "each entry needs one leave");
+        }
+    }
+
     phase a_section_receives_same_position_motion_after_pointer_reentry;
     {
         use crate::{widget::Section, widget::SectionHeader};

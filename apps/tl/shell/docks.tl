@@ -118,9 +118,10 @@ view dock_grip(
     // Match the resting tiles on every edge. Magnification lifts only the
     // icons, while a resize moves the rails with the centre of the shelf.
     let breadth = if cap { 12.0 } else { 16.0 }
-    let active = preview > 0.0
+    // Both ends follow the size. Only the captured end opens its rails.
+    let active = start > 0.0 and preview > 0.0
     let face = dock_face(dock_button_size(s, extra))
-    let extent = (face * if active { preview } else { scale }).max(36.0)
+    let extent = (face * if preview > 0.0 { preview } else { scale }).max(36.0)
     let aimed = hovered != .none
     let stroke = if active { 2.0 } else if aimed { 1.5 } else if cap { 3.0 } else { 1.0 } / breadth
     let length = if active { 0.8 } else if aimed { 0.54 } else if cap { 3.0 / extent } else { 0.62 }
@@ -160,7 +161,7 @@ view dock_grip(
         on drag_start(x, y): set(start, scale)
             .then(set(origin, scale - grip_position(edge, x, y)))
             .then(set(preview, scale))
-        on drag_cancel: set(preview, 0.0)
+        on drag_cancel: set(preview, 0.0).then(set(start, 0.0))
         on drag(x, y): set(
             preview,
             if grip_moved(start, face, origin, edge, x, y) {
@@ -169,6 +170,7 @@ view dock_grip(
         )
         on drag_end(x, y): resize_dock(s, element, origin, x, y, start: start)
             .then(set(preview, 0.0))
+            .then(set(start, 0.0))
     }
 }
 

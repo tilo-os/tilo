@@ -664,3 +664,71 @@ fn changing_ink_reverses_from_the_painted_frame_and_goes_idle() {
         assert!(!drawing.needs_animation_frame());
     }
 }
+
+#[test]
+fn a_resize_caption_stays_in_the_window_and_releases_the_pointer() {
+    use tilo_ui_base::draw::{DrawCtx, DrawEnv};
+    use tilo_ui_base::widget::{Cursor, Widget};
+    use vello::Scene;
+    use vello::kurbo::Affine;
+    use winit::event::{DeviceId, ElementState, MouseButton, WindowEvent};
+
+    let mut text = tilo_ui_base::font_catalog::fixture_renderer();
+    let viewport = Rect::new(0., 0., 390., 600.);
+    let button = |state| WindowEvent::MouseInput {
+        device_id: DeviceId::dummy(),
+        state,
+        button: MouseButton::Left,
+    };
+    for (cursor, rect) in [
+        (Cursor::ResizeVertical, Rect::new(20., 532., 36., 580.)),
+        (Cursor::ResizeVertical, Rect::new(310., 20., 326., 68.)),
+        (Cursor::ResizeHorizontal, Rect::new(20., 220., 68., 236.)),
+        (Cursor::ResizeHorizontal, Rect::new(322., 80., 370., 96.)),
+    ] {
+        let mut theme = Theme::dark();
+        theme.reduce_motion = true;
+        let mut grip = Drawing {
+            rect,
+            label: Some("Resize".to_owned()),
+            cursor: Some(cursor),
+            on_drag_end: Some(Box::new(|_, _| {})),
+            ..Drawing::default()
+        };
+        let mut overlay = |grip: &mut Drawing| {
+            let mut scene = Scene::new();
+            grip.draw_overlay(&mut DrawCtx::new(
+                &mut scene,
+                Affine::IDENTITY,
+                &mut text,
+                &theme,
+                DrawEnv {
+                    viewport: Some(viewport),
+                    ..DrawEnv::default()
+                },
+            ));
+            !scene.encoding().draw_tags.is_empty()
+        };
+        grip.drag.cursor = rect.center();
+        assert_eq!(grip.tooltip().as_deref(), Some("Resize"));
+        assert!(!overlay(&mut grip));
+        grip.gesture(&button(ElementState::Pressed), 1.);
+        grip.label = Some("175%".to_owned());
+        assert!(grip.tooltip().is_none());
+        assert!(overlay(&mut grip));
+        let shown = grip.drag.caption.as_ref().unwrap();
+        assert_eq!(shown.label, "175%");
+        assert_eq!(shown.rect.intersect(viewport), shown.rect);
+        assert!(shown.rect.intersect(rect).is_zero_area());
+        let before = shown.rect.center();
+        let travel = (before - rect.center()).normalize() * 16.;
+        grip.drag.cursor += travel;
+        assert!(overlay(&mut grip));
+        let after = grip.drag.caption.as_ref().unwrap().rect.center();
+        assert!((after - before).dot(travel) > 0., "caption stayed behind");
+        grip.gesture(&button(ElementState::Released), 1.);
+        assert!(!overlay(&mut grip));
+        assert!(!grip.needs_animation_frame());
+        assert!(!grip.wants_pointer_capture());
+    }
+}

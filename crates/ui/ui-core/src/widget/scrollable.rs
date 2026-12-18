@@ -189,6 +189,7 @@ pub struct Scrollable {
     /// hover edge.
     last_cursor: Point,
     cursor_initialized: bool,
+    content_hovered: bool,
     vbar: Scrollbar,
     hbar: Scrollbar,
     /// `true` (default): bar fades in on activity, out when idle. `false`:
@@ -408,6 +409,7 @@ impl Scrollable {
             strip_shift: 0.0,
             last_cursor: Point::ZERO,
             cursor_initialized: false,
+            content_hovered: false,
             vbar: Scrollbar::vertical(),
             hbar: Scrollbar::horizontal(),
             overlay: true,
@@ -2452,6 +2454,7 @@ impl Widget for Scrollable {
         match event {
             WindowEvent::CursorLeft { .. } | WindowEvent::Focused(false) => {
                 self.cursor_initialized = false;
+                self.content_hovered = false;
                 let mut changed = self.vbar.set_hover(false)
                     | self.hbar.set_hover(false)
                     | std::mem::take(&mut self.pointer_near_bar).contains(&true);
@@ -2595,11 +2598,31 @@ impl Widget for Scrollable {
                     WindowEvent::CursorMoved { .. } | WindowEvent::MouseInput { .. }
                 ));
         if !child_pointer_allowed {
+            // End hover once when crossing the clip. The leave must not
+            // consume the motion headed to a neighbouring view.
+            if let WindowEvent::CursorMoved { device_id, .. } = event
+                && std::mem::take(&mut self.content_hovered)
+                && let Some(child) = &mut self.child
+                && let Some(node) = self.child_node
+            {
+                let mut handled = false;
+                let mut leave = ctx.reborrow(ctx.path, node);
+                leave.handled = &mut handled;
+                child.handle_event(
+                    &WindowEvent::CursorLeft {
+                        device_id: *device_id,
+                    },
+                    &mut leave,
+                );
+            }
             return;
         }
         if let Some(child) = &mut self.child
             && let Some(child_node) = self.child_node
         {
+            if matches!(event, WindowEvent::CursorMoved { .. }) {
+                self.content_hovered = true;
+            }
             child.handle_event(event, &mut ctx.reborrow(ctx.path, child_node));
         }
         // A focused control takes its own navigation keys first, even when the
