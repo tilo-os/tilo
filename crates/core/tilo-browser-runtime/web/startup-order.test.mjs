@@ -17,17 +17,21 @@ test('every entry page starts compiling the runtime module right after the scrub
     const inlined = `<script>\n${scrubber}</script>\n<script>\n${compileScript}</script>`;
     assert.ok(html.includes(inlined), `${page} must inline compile.inline.js unchanged after the scrubber`);
     const at = html.indexOf(inlined);
-    assert.ok(html.indexOf('tilo_browser_runtime_bg.wasm" as="fetch" crossorigin>') < at, `${page}: the preload it takes comes first`);
+    const hint = html.slice(0, at).match(/<link rel="preload" href="[^"]*tilo_browser_runtime_bg.wasm"[^>]+>/)?.[0];
+    assert.ok(hint, `${page}: the preload it takes comes first`);
+    assert.equal(hint.includes('media="not all"'), page === 'index.html');
     assert.ok(html.indexOf('<script type="module"') > at, `${page}: no module before it`);
   }
 });
 
 /** Run the inline script on a page holding `href` as the runtime's preload. */
-function runCompile({href = 'https://tilo.example/v/1/pkg/tilo_browser_runtime_bg.wasm', streaming = true} = {}) {
+function runCompile({href = 'https://tilo.example/v/1/pkg/tilo_browser_runtime_bg.wasm', streaming = true, media, search = '', hash = '', kept = null} = {}) {
   const fetched = [];
   const compiled = [];
   const context = {
-    document: {querySelector: selector => (selector.includes('tilo_browser_runtime_bg.wasm') && href ? {href} : null)},
+    location: {search, hash}, URLSearchParams,
+    localStorage: {getItem: key => key === 'tilo-host-memberships' ? kept : null},
+    document: {querySelector: selector => (selector.includes('tilo_browser_runtime_bg.wasm') && href ? {href, media} : null)},
     fetch: (url, init) => { fetched.push([url, init]); return Promise.resolve({url}); },
     WebAssembly: {compileStreaming: streaming ? response => { compiled.push(response); return Promise.resolve({module: true}); } : undefined},
   };
@@ -81,6 +85,23 @@ function fixture({startModule} = {}) {
   else globalThis.__tiloStartModule = startModule;
   return {steps, release: () => release()};
 }
+
+test('a returning hosted visit skips both speculative starts and still supports a browser fallback', async () => {
+  const returning = {media:'not all', kept:'{"https://tilo.example":{"workspace":"home"}}'};
+  const {context, fetched} = runCompile(returning);
+  assert.deepEqual(fetched, []);
+  const {steps, release} = fixture({startModule:context.__tiloStartModule});
+  const host = await loadHost();
+  delete globalThis.__tiloStartModule;
+  await settle();
+  assert.deepEqual(steps, []);
+  release();
+  await Promise.all([host.loadRuntime(), host.loadRuntime()]);
+  assert.deepEqual(steps, ['init fetch', 'ready']);
+  for (const visit of [{kept:null}, {search:'?peer=browser'}, {hash:'#/file'}, {media:undefined}]) {
+    assert.equal(runCompile({...returning, ...visit}).fetched.length, 1);
+  }
+});
 
 test('the peer’s code waits for the page that needs it, and init takes the page’s compile', async () => {
   const {steps, release} = fixture({startModule: Promise.resolve({compiled: true})});

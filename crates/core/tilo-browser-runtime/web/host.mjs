@@ -15,8 +15,9 @@ const ready=retryableMemo(async()=>{
   const module=early&&await early.catch(()=>null);
   return init(module?{module_or_path:module}:undefined);
 });
-// Streaming compile starts on import, while the page reads its entry.
-void ready().catch(()=>{});
+// A null hint reserves the decision for boot(). If the hosted handoff
+// falls through, its first loadRuntime() starts the usual shared init.
+if(startModule!==null)void ready().catch(()=>{});
 const profileStorage=createProfileStorage({runtime});
 /** Open the store a profile's certified peer keeps its state in. `flush()`
  * resolves when writes are durable; call `release()` once. The store's code is

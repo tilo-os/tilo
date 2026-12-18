@@ -12,13 +12,9 @@
   <!-- Installable as an app window, where the browser hands the page the
        keys it keeps for its tabs (Ctrl+W, Ctrl+T, Ctrl+N). -->
   <link rel="manifest" href="manifest.json">
-  <!-- The runtime module is most of what a first visit downloads, and its
-       fetch would otherwise wait for every page module to load and run
-       (host.mjs calls init). Asked for here, it streams from the first
-       moment; init's own fetch (cors, same-origin credentials) takes it. -->
-  <link rel="preload" href="./pkg/tilo_browser_runtime_bg.wasm" as="fetch" crossorigin fetchpriority="high">
-  <!-- The live session's library, which joining a workspace imports once the
-       runtime is in: fetched now, it is not a round trip on that path. -->
+  <!-- Keep the preload scanner from fetching the desktop runtime before
+       compile.inline.js checks for a possible hosted workspace handoff. -->
+  <link rel="preload" href="./pkg/tilo_browser_runtime_bg.wasm" as="fetch" crossorigin fetchpriority="high" media="not all">
   <!-- The entry page's own module, for the same reason. Without this it is
        asked for only after the runtime wasm's preload is under way, and its
        imports then arrive in waves, each waiting on the module that imports
@@ -86,7 +82,20 @@ if(typeof addEventListener==='function'){
 // failed, init fetches and compiles the module itself as before.
 try{
  var hint=document.querySelector('link[rel="preload"][href$="tilo_browser_runtime_bg.wasm"]');
- if(!hint||typeof WebAssembly!=='object'||typeof WebAssembly.compileStreaming!=='function')return;
+ if(!hint)return;
+ // Only the desktop entry gates its preload. A remembered membership
+ // may let entry.mjs open the hosted workspace without this runtime.
+ if(hint.media==='not all'){
+  try{
+   if(['','#','#/'].includes(location.hash)&&!Object.keys(globalThis.__tiloLinkSecrets||{}).length&&
+      new URLSearchParams(location.search).get('peer')!=='browser'&&localStorage.getItem('tilo-host-memberships')){
+    globalThis.__tiloStartModule=null;
+    return;
+   }
+  }catch(error){}
+  hint.media='all';
+ }
+ if(typeof WebAssembly!=='object'||typeof WebAssembly.compileStreaming!=='function')return;
  // The preload's own request (cors, same-origin credentials), so this takes
  // its response rather than downloading the module a second time.
  var compiled=WebAssembly.compileStreaming(fetch(hint.href,{mode:'cors',credentials:'same-origin'}));

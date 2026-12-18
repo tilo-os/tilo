@@ -8,7 +8,20 @@
 // failed, init fetches and compiles the module itself as before.
 try{
  var hint=document.querySelector('link[rel="preload"][href$="tilo_browser_runtime_bg.wasm"]');
- if(!hint||typeof WebAssembly!=='object'||typeof WebAssembly.compileStreaming!=='function')return;
+ if(!hint)return;
+ // Only the desktop entry gates its preload. A remembered membership
+ // may let entry.mjs open the hosted workspace without this runtime.
+ if(hint.media==='not all'){
+  try{
+   if(['','#','#/'].includes(location.hash)&&!Object.keys(globalThis.__tiloLinkSecrets||{}).length&&
+      new URLSearchParams(location.search).get('peer')!=='browser'&&localStorage.getItem('tilo-host-memberships')){
+    globalThis.__tiloStartModule=null;
+    return;
+   }
+  }catch(error){}
+  hint.media='all';
+ }
+ if(typeof WebAssembly!=='object'||typeof WebAssembly.compileStreaming!=='function')return;
  // The preload's own request (cors, same-origin credentials), so this takes
  // its response rather than downloading the module a second time.
  var compiled=WebAssembly.compileStreaming(fetch(hint.href,{mode:'cors',credentials:'same-origin'}));
