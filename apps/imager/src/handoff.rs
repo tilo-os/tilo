@@ -1507,7 +1507,7 @@ mod tests {
             let dir = tempfile::tempdir().unwrap();
             let staged = dir.path().join("staged");
             let identity = staged
-                .join("var/home/ada/.config/tilo/identity")
+                .join("var/home/you/.config/tilo/identity")
                 .join(store);
             fs::create_dir_all(identity.join("secrets")).unwrap();
             let key = format!("secrets/{}.key", "ab".repeat(32));
@@ -1523,7 +1523,7 @@ mod tests {
                 "{store}: {refused}"
             );
             assert!(
-                !mnt.join("state/os/a/var/home/ada/.config").exists(),
+                !mnt.join("state/os/a/var/home/you/.config").exists(),
                 "{store}: the root was copied onto the target"
             );
             let device = dir.path().join("medium");
