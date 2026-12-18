@@ -55,8 +55,8 @@ work="$(mktemp -d)" || exit 1
 trap 'rm -rf "$work"' EXIT
 client="$work/order.py"
 # The daemon's order and the host's answer, as `runtime_portal::app_host` packets them: the
-# version, the message, one postcard value. The launch ordered runs `/bin/sh -c 'id -u >&2'`, and
-# what it says on its error output comes back on the connection it was started on.
+# version, the message, one postcard value. The child's effective uid comes back
+# on the same connection through its error output.
 cat > "$client" <<'PY'
 import os
 import socket
@@ -94,10 +94,16 @@ sock = socket.socket(socket.AF_UNIX, socket.SOCK_SEQPACKET)
 sock.settimeout(30)
 sock.connect("/run/tilo-app-host.sock")
 
-# ToHost::Order { program, args, env, grants }: /bin/sh -c 'id -u >&2', no environment of its
-# own and no grants.
-args = [b"-c", b"id -u >&2"]
-order = header + b"\x00" + vec(b"/bin/sh") + varint(len(args))
+# The child must wait on stdin for launch_hold::release_with_links. Otherwise
+# it can exit before the host releases it and the host writes to a closed socket.
+probe = b"""
+import os, sys
+if os.read(0, 1) != bytes([1]):
+    sys.exit("missing app host release")
+print(os.geteuid(), file=sys.stderr)
+"""
+args = [b"-I", b"-S", b"-c", probe]
+order = header + b"\x00" + vec(b"/usr/bin/python3") + varint(len(args))
 for arg in args:
     order += vec(arg)
 order += varint(0) + b"\x00"
