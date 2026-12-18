@@ -3094,12 +3094,14 @@ test('a minimized window restores from its app badge on every dock edge', async 
       }
       const button = tile.querySelector('button');
       button.setAttribute('aria-label', 'Restore Q3 plan');
+      button.setAttribute('aria-description', 'Q3 plan');
       button.innerHTML = '<svg class="tile-mark" viewBox="0 0 24 24"><rect width="24" height="24"/></svg>';
       const box = tile.getBoundingClientRect();
       return {x:box.x + box.width / 2, y:box.y + box.height / 2};
     })()`);
     await tab.send('Input.dispatchMouseEvent', {type:'mouseMoved', ...start});
     await settledDock(tab, vertical);
+    await tab.waitFor("document.querySelector('.w-dock-label')?.textContent === 'Q3 plan'");
     const point = await tab.evaluate(`(() => {
       const tile = document.querySelectorAll('.w-drag-run')[+${vertical}].querySelector('[data-landing]');
       const outer = tile.getBoundingClientRect(), mark = tile.querySelector('svg').getBoundingClientRect();
@@ -3117,6 +3119,19 @@ test('a minimized window restores from its app badge on every dock edge', async 
         buttons:type === 'mousePressed' ? 1 : 0});
     }
     assert.deepEqual(await tab.evaluate('(window.dockClicks ?? []).splice(0)'), ['app2'], edge);
+    assert.ok(await tab.evaluate(`(() => {
+      const tile = document.querySelectorAll('.w-drag-run')[+${vertical}].querySelector('[data-landing]');
+      const mark = tile.querySelector('svg');
+      const picture = tile.querySelector('.w-dock-miniature');
+      const pulse = tile.getAnimations({subtree:true}).filter(motion =>
+        motion instanceof Animation && motion.effect.getKeyframes().some(frame => Number(frame.scale) > 1));
+      const width = picture.getBoundingClientRect().width;
+      for (const motion of pulse) { motion.pause(); motion.currentTime = 76; }
+      const enlarged = getComputedStyle(mark).scale === getComputedStyle(tile, '::before').scale;
+      const stable = picture.getBoundingClientRect().width === width;
+      for (const motion of pulse) motion.finish();
+      return pulse.length === 2 && enlarged && stable && tile.querySelector('button').ariaLabel === 'Restore Q3 plan';
+    })()`), edge);
     await tab.send('Input.dispatchMouseEvent', {type:'mouseMoved', x:2, y:2});
     await settledDock(tab, vertical);
   }
@@ -4453,8 +4468,9 @@ test('minimize reveals a clipped destination before landing and respects later m
           const win = state === 'min' ? '<section inert data-flight-to="note" data-k="window" ' +
             'style="position:absolute;left:70px;top:40px;width:260px;height:180px"></section>' : '';
           const tiles = Array.from({length:8}, (_,i) =>
-            '<div class="w-magnify" style="position:relative;flex:none;width:44px;height:44px" data-keep="' + i + '" ' +
-            (i === 6 ? 'data-landing="note"><span class="w-dock-miniature" style="position:absolute;inset:3% 9% 28%"></span>' : '>') + '</div>').join('');
+            '<div class="w-magnify tiled" style="position:relative;flex:none;width:44px;height:44px" data-keep="' + i + '" ' +
+            (i === 6 ? 'data-landing="note"><button><span style="display:block;width:16px;height:16px"></span></button>' +
+              '<span class="w-dock-miniature" style="position:absolute;inset:3% 9% 28%"></span>' : '>') + '</div>').join('');
           pane.setReading('frame', win + '<div class="w-chrome-body" data-k="dock" dir="' + dir + '">' +
             '<div class="w-scroll ' + laneClass + '" data-keep="' + keep + '" style="display:flex;overflow:auto;' +
             'scrollbar-width:none;flex-direction:' + (vertical?'column':'row') + ';width:180px;height:180px">' +
@@ -4468,6 +4484,19 @@ test('minimize reveals a clipped destination before landing and respects later m
         const frame = pane.surface.querySelector('section');
         const motion = frame.getAnimations()[0];
         const rect = el => el.getBoundingClientRect();
+        const badge = lane.querySelector('[data-landing] button span');
+        const arrival = badge.getAnimations()[0];
+        if (!!arrival !== !!motion) throw Error('Badge ignored motion preference');
+        if (arrival) {
+          const picture = lane.querySelector('.w-dock-miniature');
+          arrival.pause();
+          arrival.currentTime = 0;
+          const size = rect(picture).width;
+          const small = rect(badge).width;
+          arrival.currentTime = 220;
+          if (rect(badge).width <= small || rect(picture).width !== size) throw Error('Badge moved its target');
+          arrival.play();
+        }
         if (motion) {
           motion.pause();
           motion.currentTime = 0;
@@ -4475,6 +4504,9 @@ test('minimize reveals a clipped destination before landing and respects later m
           if (['x','y','width','height'].some(key => Math.abs(original[key] - first[key]) > .01)) {
             throw Error('Window jumped as its dock changed size');
           }
+          motion.currentTime = 120;
+          if (Number(getComputedStyle(frame).opacity) < .9) throw Error('Window faded before reaching the shelf');
+          motion.currentTime = 0;
           motion.play();
           await motion.finished;
         }

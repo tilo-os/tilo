@@ -5355,7 +5355,7 @@ button.w-quote-lines:hover .w-quote-body { color: inherit; }
   inherits: false;
 }
 @media (prefers-reduced-motion: no-preference) and (forced-colors: none) and (prefers-contrast: no-preference) and (prefers-reduced-transparency: no-preference) {
-  .w-magnify.tiled:not([data-landing])::before {
+  .w-magnify.tiled::before {
     --dock-shine: clamp(0, var(--dock-lift, 0), 1);
     transition: scale var(--tilo-move) var(--tilo-settle), translate var(--tilo-move) var(--tilo-settle),
       --dock-shine var(--dock-follow, 90ms) ease-out;
@@ -5435,8 +5435,8 @@ button.w-quote-lines:hover .w-quote-body { color: inherit; }
     & > .tilo-glyph { color: white; }
   }
   & > .w-dock-miniature {
-    --paper: color-mix(in srgb, var(--tile-1) 12%, var(--tilo-raised));
-    --ink: color-mix(in srgb, var(--tilo-text-dim) 38%, var(--tilo-ground));
+    --paper: color-mix(in srgb, var(--tile-1) 10%, var(--tilo-raised));
+    --ink: color-mix(in srgb, var(--tilo-text-dim) 49%, var(--tilo-ground));
     position: absolute; pointer-events: none; z-index: -2;
     inset: 3% 9% 28%; border-radius: 13% / 15%;
     background:
@@ -5444,19 +5444,19 @@ button.w-quote-lines:hover .w-quote-body { color: inherit; }
       radial-gradient(circle at 22% 8%, var(--tilo-text-dim) 2%, transparent 3%),
       radial-gradient(circle at 31% 8%, var(--tilo-text-dim) 2%, transparent 3%),
       linear-gradient(var(--tile-1) 0 0) 24% 32% / 49% 7% no-repeat,
-      linear-gradient(var(--ink) 0 0) 35% 51% / 65% 7% no-repeat,
-      linear-gradient(var(--ink) 0 0) 19% 70% / 35% 7% no-repeat,
+      linear-gradient(var(--ink) 0 0) 35% 51% / 65% 6% no-repeat,
+      linear-gradient(var(--ink) 0 0) 19% 70% / 35% 6% no-repeat,
       linear-gradient(var(--tilo-ground) 0 0) center / 90% 66% no-repeat,
-      var(--paper);
+      linear-gradient(155deg, var(--paper), var(--tilo-raised));
     border: 1px solid var(--tilo-border);
-    box-shadow: 0 1px 3px rgb(0 0 0 / 18%);
+    box-shadow: inset 0 1px rgb(255 255 255 / 25%), 0 1px 3px rgb(0 0 0 / 18%);
     @media (prefers-reduced-motion: no-preference) {
       transition: border-color var(--tilo-fade, 120ms), box-shadow var(--tilo-fade, 120ms);
     }
   }
   &:is(:hover,:focus-within) > .w-dock-miniature {
     border-color: var(--tilo-accent-ink, var(--tilo-accent));
-    box-shadow: 0 2px 6px rgb(0 0 0 / 22%);
+    box-shadow: inset 0 1px rgb(255 255 255 / 32%), 0 2px 6px rgb(0 0 0 / 22%);
   }
   @media (forced-colors: active) {
     &::before, & > .w-dock-miniature { border: 1px solid ButtonText; }

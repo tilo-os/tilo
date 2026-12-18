@@ -2901,6 +2901,15 @@ function revealDockTile(tile, instant, shifts) {
 // contents into place. Otherwise the first hover caches an intermediate pose.
 const settlingSlots = new WeakMap();
 
+// Move the icon plate and its artwork together. The miniature underneath
+// and the button holding the pointer must stay registered to the window.
+function animateDockArt(tile, frames, timing) {
+  return [
+    tile.animate(frames, {...timing, pseudoElement:'::before'}),
+    ...Array.from(tile.querySelectorAll(':scope > button > *'), part => part.animate(frames, timing)),
+  ];
+}
+
 // Measure at handoff and on workspace resize. The compositor owns the
 // frames in between, including when the canvas is zoomed.
 function windowFlights(surface, send) {
@@ -3150,6 +3159,7 @@ function windowFlights(surface, send) {
     for (const [frame, flight] of active) {
       if (surface.contains(frame) && frame.dataset.flightTo === flight.to && frame.dataset.k === flight.key) continue;
       active.delete(frame);
+      flight.badge?.forEach(motion => motion.cancel());
       flight.animation?.cancel();
     }
     if (starts.size && !reduced.matches && !doc.hidden) {
@@ -3199,8 +3209,11 @@ function windowFlights(surface, send) {
       const start = starts.get(to);
       const opacity = start?.opacity ?? 1;
       flight.tile = tile;
+      // Opacity offsets follow the eased travel, not elapsed time. Keep
+      // the window readable until it meets the miniature on the shelf.
+      const fadeAt = tile ? .86 : .68;
       flight.animation = animate(frame, from, start?.rect ?? from, destination(from, tile),
-        [{opacity, offset:0}, {opacity:Math.min(.96, opacity), offset:.68}, {opacity:0, offset:1}],
+        [{opacity, offset:0}, {opacity:Math.min(.96, opacity), offset:fadeAt}, {opacity:0, offset:1}],
         {duration:to ? 270 : 160, easing:'cubic-bezier(.32,0,.18,1)', fill:'forwards'},
         (next, landing) => {
           if (!landing) {
@@ -3210,6 +3223,16 @@ function windowFlights(surface, send) {
           flight.tile = landing;
           return destination(next, landing);
         });
+      // Let the app badge resolve as the shrinking window reaches the
+      // picture. The window keeps its original target through the pulse.
+      const preview = targets.get(to);
+      if (preview?.matches('.w-magnify.tiled:has(> .w-dock-miniature)')) {
+        flight.badge = animateDockArt(preview, [
+          {scale:'.58', opacity:0, easing:'cubic-bezier(.2,.75,.22,1)'},
+          {scale:'1.08', opacity:1, offset:.68, easing:'ease-out'},
+          {scale:'1', opacity:1},
+        ], {duration:150, delay:120, fill:'backwards'});
+      }
       flight.animation.onfinish = finish;
     }
     const redirects = [];
@@ -3232,7 +3255,10 @@ function windowFlights(surface, send) {
     if (!reduced.matches && !doc.hidden) return;
     clearSlides();
     for (const flight of arriving.values()) flight.animation.finish();
-    for (const flight of active.values()) flight.animation?.finish();
+    for (const flight of active.values()) {
+      flight.badge?.forEach(motion => motion.cancel());
+      flight.animation?.finish();
+    }
   }
   reduced.addEventListener('change', settle);
   doc.addEventListener('visibilitychange', settle);
@@ -3251,7 +3277,10 @@ function windowFlights(surface, send) {
       clearSlides();
       for (const flight of arriving.values()) flight.animation.cancel();
       arriving.clear();
-      for (const flight of active.values()) flight.animation?.cancel();
+      for (const flight of active.values()) {
+        flight.badge?.forEach(motion => motion.cancel());
+        flight.animation?.cancel();
+      }
       active.clear();
     },
   };
@@ -3357,7 +3386,10 @@ function dockMotion(surface) {
   }
   function renderHint(item, offset) {
     if (!target || !surface.contains(target)) return hideHint();
-    const label = target.getAttribute('aria-label');
+    const restore = target.parentElement.hasAttribute('data-landing');
+    const description = target.getAttribute('aria-description');
+    // The accessible label names the action. Show the window title on its own.
+    const label = (restore && description) || target.getAttribute('aria-label');
     const body = target.closest('.w-chrome-body');
     if (!label || body?.querySelector('[data-edge-handle]')) return hideHint();
     const edge = body?.dataset.edge ?? 'bottom';
@@ -3373,10 +3405,7 @@ function dockMotion(surface) {
     } else hint.style.removeProperty('--label-room');
     hint.dataset.edge = edge;
     if (caption.textContent !== label) caption.textContent = label;
-    // Restore tiles already include the document in their accessible name.
-    // The app tile can name the next window even with its native title hidden.
-    const detail = target.matches(shortcut) && !target.parentElement.hasAttribute('data-landing') &&
-      target.getAttribute('aria-description');
+    const detail = !restore && target.matches(shortcut) && description;
     if (detail && detail !== label) {
       if (destination.textContent !== detail) destination.textContent = detail;
       if (!destination.parentElement) hint.append(destination);
@@ -3975,28 +4004,30 @@ function dockMotion(surface) {
   reduced.addEventListener('change', cancelLaunches);
   surface.addEventListener('click', event => {
     const tile = event.target.closest?.('.w-magnify.tiled > button:enabled')?.parentElement;
-    if (!tile || reduced.matches || tile.hasAttribute('data-landing')) return;
+    if (!tile || reduced.matches) return;
     const edge = tile.closest('.w-chrome-body')?.dataset.edge;
     if (!edge) return;
     if (target?.parentElement === tile) hideHint();
     // Repeated activation should never stack two kicks on the same icon.
     for (const motion of launches) if (motion.effect.target === tile) return;
+    const restore = tile.hasAttribute('data-landing');
     const travel = tile.hasAttribute('data-fixed') ? 2 : 4;
     const sign = edge === 'top' || edge === 'leading' ? 1 : -1;
     const side = edge === 'leading' || edge === 'trailing';
     const peak = (sign * travel) + 'px';
-    const frames = [
+    const frames = restore ? [
+      {scale:'1', easing:'ease-out'},
+      {scale:'1.09', offset:.36, easing:'cubic-bezier(.45,0,.22,1)'},
+      {scale:'1'},
+    ] : [
       {translate:'0px 0px', easing:'cubic-bezier(.22,.7,.42,1)'},
       {translate:side ? peak + ' 0px' : '0px ' + peak, offset:.27, easing:'cubic-bezier(.45,0,.22,1)'},
       {translate:'0px 0px'},
     ];
-    const lift = (node, pseudoElement) => {
-      const motion = node.animate(frames, {duration:290, composite:'add', pseudoElement});
+    for (const motion of animateDockArt(tile, frames, {duration:restore ? 210 : 290, composite:'add'})) {
       launches.add(motion);
       motion.onfinish = motion.oncancel = () => launches.delete(motion);
-    };
-    lift(tile, '::before');
-    for (const part of tile.querySelectorAll(':scope > button > *')) lift(part);
+    }
   });
   surface.addEventListener('pointerover', event => {
     if (!active?.pointer?.layer) move(event);
