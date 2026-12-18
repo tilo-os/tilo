@@ -506,25 +506,16 @@ await otherAgent.call('tilo_do', {path: 'notes#new-note', args: {title: noteTitl
 // second agent's among them.
 const firstSaid = await mcp.call('tilo_ls', {path: 'notes'});
 if (!firstSaid.includes(noteTitle)) await fail(`the first agent no longer reads the workspace after the second acted`);
-// The window the second agent's open put on the workspace's shared desktop
-// reaches the person's page as a window of Notes, and its content shows the
-// note it wrote. On a failure, what the page holds: its text, and the address it is at, which
-// tells a page that never opened from one showing nothing.
-const windowsHeld = `JSON.stringify({
-  page: document.getElementById('tilo-page')?.innerText?.slice(0, 600) ?? null,
-  at: location.pathname,
-})`;
-// The page the server renders shows one app at a time: the note the second
-// agent wrote is read where Notes lists it, at the app's own address.
-const pageWorkspace = await first.evaluate(`document.getElementById('tilo-page') ? (location.pathname.split('/')[2] ?? '') : ''`).catch(() => '');
-await first.navigate(`${site}/w/${pageWorkspace}/notes`);
-const opened = await first.waitFor(`[...document.querySelectorAll('#tilo-page [data-a=activate][data-t^="note-"]')]
-  .some(row => (row.innerText || '').includes(${JSON.stringify(noteTitle)}))`, {timeout: stepLimit(4)}).then(() => 'shown').catch(() => '');
-if (!opened) await fail(`the person's tab showing the note the second agent opened never happened: ${await briefly(first, windowsHeld, '(the page did not answer)')}; successful calls: ${JSON.stringify(report.calls)}`);
-const windowText = `(document.getElementById('tilo-page')?.innerText ?? '')`;
-report.noteWindow = await first.evaluate(`(${windowText}).replace(/\s+/g, ' ').slice(0, 2000)`)
-  .catch(() => '(the tab did not answer)');
-await until(first, `(${windowText}).includes(${JSON.stringify(noteTitle)})`, 'the person\'s tab showing the second agent\'s note', stepLimit(3));
+// Notes can open straight into the new document. Check the title the
+// person can read in Notes, whether it is in the list or the editor.
+const pageWorkspace = await first.evaluate(`location.pathname.split('/')[2]`);
+const openNote = async what => {
+  await first.navigate(`${site}/w/${pageWorkspace}/notes`);
+  await until(first, `(document.getElementById('tilo-page')?.innerText ?? '')
+    .split('\\n').some(line => line.trim() === ${JSON.stringify(noteTitle)})`, what, stepLimit(4));
+};
+await openNote("the person's tab showing the second agent's note");
+report.noteWindow = (await pageText(first)).slice(0, 2000);
 otherAgent.close();
 mark('a second agent on the computer wrote a note the tab shows, the first still connected');
 
@@ -557,13 +548,7 @@ if (!signedUp.workspace || after.workspace !== signedUp.workspace) {
 if (/lounge/i.test(after.title) || after.title !== signedUp.title) {
   await fail(`after a reload the tab is titled "${after.title}", not "${signedUp.title}"`);
 }
-// The reloaded tab opens its layout from the copy its profile kept of the workspace's, and shows
-// that workspace with the Notes window still on it.
-await first.navigate(`${site}/w/${pageWorkspace}/notes`);
-const reopened = await first.waitFor(`[...document.querySelectorAll('#tilo-page [data-a=activate][data-t^="note-"]')]
-  .some(row => (row.innerText || '').includes(${JSON.stringify(noteTitle)}))`, {timeout: stepLimit(4)})
-  .then(() => 'shown').catch(() => '');
-if (!reopened) await fail(`after a reload the note the second agent wrote is gone: ${await briefly(first, windowsHeld, '(the page did not answer)')}; the tab says: ${(await pageText(first)).slice(0, 600)}`);
+await openNote("the same note in the person's workspace after reload");
 mark('the reloaded tab still shows the note the second agent wrote');
 
 // 2. Back on a browser that keeps nothing: signed in through the agent.

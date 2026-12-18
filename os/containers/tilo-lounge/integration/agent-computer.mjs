@@ -31,6 +31,11 @@ export function agentComputer({home, tiloBin, log = join(home, 'daemon.log'), va
   mkdirSync(runtime, {recursive: true, mode: 0o700});
   const env = {
     PATH: `${join(home, 'bin')}:${process.env.PATH}`,
+    // Use the same signed app layer as the workspace host. Keep each
+    // computer's home, identity and writable runtime profile separate.
+    TILO_APPS_DATA_DIR: process.env.TILO_APPS_DATA_DIR,
+    TILO_LAUNCHER_TRUSTED_PUBLISHERS_FILE: process.env.TILO_LAUNCHER_TRUSTED_PUBLISHERS_FILE,
+    TILO_RUNTIME_BUNDLE_DIR: process.env.XDG_DATA_HOME && join(process.env.XDG_DATA_HOME, 'tilo-runtime'),
     HOME: home,
     XDG_STATE_HOME: join(home, 'state'),
     XDG_CONFIG_HOME: join(home, 'config'),
