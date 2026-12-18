@@ -326,6 +326,23 @@ fn calendar_week_opens_the_selected_day_and_its_recurring_event() {
 }
 
 #[test]
+fn an_undated_task_in_today_does_not_inherit_the_last_due_day() {
+    let files = files_json(&app_files());
+    let page = open(
+        &files,
+        "apps/tl/tasks",
+        r#"{"scenario":"today","width":1050,"height":760,"viewerId":"ada","viewerName":"Ada"}"#,
+    );
+    let body = page["body"].as_str().expect("today");
+    let (_, after_due) = body.split_once("Order boxes and tape").expect("dated row");
+    let (heading, _) = after_due
+        .split_once("Sort the paper mail")
+        .expect("assigned row");
+    assert!(heading.contains(">No date</h3>"), "{heading}");
+    tilolang_web::web_close_app(handle(&page));
+}
+
+#[test]
 fn a_task_ticked_on_the_page_is_done_in_the_next_render() {
     fn haircut(body: &str) -> Option<&str> {
         body.split("<input ")

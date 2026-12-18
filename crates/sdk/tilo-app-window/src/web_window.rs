@@ -3313,7 +3313,7 @@ impl<'a> ListGroup<'a> {
             return Some(Self::Calendar(date));
         }
         let Some(group) = text(row, "group") else {
-            return text(list, "ungrouped").map(Self::Words);
+            return text(list, "ungrouped_title").map(Self::Words);
         };
         Some(if text(row, "group:as") != Some("date") {
             Self::Words(group)
@@ -3357,7 +3357,16 @@ impl<'a> ListGroup<'a> {
                 escape(&label)
             );
         } else {
-            let _ = write!(out, r#"<h3 class="w-list-group-head">{}</h3>"#, escape(raw));
+            let tail = if matches!(self, Self::Tail(_)) {
+                " data-tail"
+            } else {
+                ""
+            };
+            let _ = write!(
+                out,
+                r#"<h3 class="w-list-group-head"{tail}>{}</h3>"#,
+                escape(raw)
+            );
         }
     }
 }

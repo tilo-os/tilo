@@ -469,7 +469,8 @@ function morphNode(existing, next, activeEl, preserveInputValue) {
     if (!nextNames.has(attr)) existing.removeAttribute(attr);
   }
   for (const attr of nextNames) {
-    if (attr === 'open' && existing.classList.contains('w-nav-disclosure')) continue;
+    // These groups start expanded. A live update must respect a fold, too.
+    if (attr === 'open' && existing.matches('.w-nav-disclosure, .w-list-group')) continue;
     if (attr === 'value' && (existing.tagName === 'INPUT' || existing.tagName === 'TEXTAREA')) {
       const nextVal = next.getAttribute(attr) ?? '';
       const prevAppVal = existing._tiloAppVal !== undefined
@@ -981,6 +982,43 @@ function composeHistory(root) {
   }
 }
 
+// A window cut through a group does not know its size. Leave those
+// headings in the flat list until the entire run is available.
+function groupOverview(list) {
+  if (!list.querySelector(':scope > .w-list-group-head') || list.querySelector(':scope > .w-vlist-spacer')) return;
+  const doc = list.ownerDocument;
+  const seen = new Map();
+  const items = [...list.children];
+  for (let i = 0; i < items.length;) {
+    const heading = items[i++];
+    if (!heading.classList.contains('w-list-group-head')) continue;
+    const start = i;
+    while (items[i]?.classList.contains('w-list-item')) i++;
+    const rows = items.slice(start, i);
+    if (!rows.length) continue;
+    const group = doc.createElement('details');
+    group.className = 'w-disclosure w-list-group';
+    const date = heading.querySelector('time')?.dateTime;
+    const tail = heading.hasAttribute('data-tail');
+    const key = date ? 'day:' + date : (tail ? 'tail:' : 'words:') + heading.textContent;
+    const index = seen.get(key) ?? 0;
+    seen.set(key, index + 1);
+    group.dataset.k = 'group:' + index + ':' + key;
+    group.open = !tail || rows.some(row => row.querySelector('.w-open-item[aria-current]'));
+    const summary = doc.createElement('summary');
+    summary.className = 'w-disclosure-header';
+    const arrow = doc.createElement('span');
+    arrow.className = 'w-disclosure-chevron';
+    arrow.setAttribute('aria-hidden', 'true');
+    const count = doc.createElement('span');
+    count.className = 'w-group-count';
+    count.textContent = String(rows.length);
+    heading.before(group);
+    summary.append(arrow, heading, count);
+    group.append(summary, ...rows);
+  }
+}
+
 // A standard list owns the open item. Its title is a native button so
 // checkboxes and trailing controls remain independent keyboard stops.
 function composeOverview(root) {
@@ -1013,6 +1051,7 @@ function composeOverview(root) {
         row.classList.add('selected');
       }
     }
+    groupOverview(list);
   }
 }
 
@@ -5378,6 +5417,8 @@ export function mountTilolangApp({
         .find(el => el.dataset.k === listBack.dataset.list);
       if (!list) return;
       const current = list.querySelector('.w-open-item[aria-current]');
+      const group = current?.closest('.w-list-group');
+      if (group) group.open = true;
       sendWebCmd({kind:'fire', key:list.dataset.k, event:'closed'});
       current?.focus({preventScroll:true});
       return;
@@ -5387,7 +5428,7 @@ export function mountTilolangApp({
       const open = row.querySelector(':scope > .w-row-main > .w-row-title-line > .w-open-item');
       if (open) {
         const item = row.closest('.w-list-item');
-        const list = item.parentElement;
+        const list = item.closest('.w-vlist');
         const columns = list.closest('.w-nav-columns');
         sendWebCmd({kind:'fire', key:list.dataset.k, event:'opened', row:item.dataset.k});
         const back = columns.querySelector(':scope > .w-nav-main > .w-nav-head .w-list-back');

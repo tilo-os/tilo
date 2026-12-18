@@ -4919,11 +4919,47 @@ test('result titles use a second line only when needed and keep the resource typ
   assert.deepEqual(sizes, [[line, true, true], [sizes[1][0], true, true], [line, true, true]]);
 });
 
+test('list groups keep their folds through new rows and never count partial pages', async t => {
+  const {css, tab} = await assistantReadingFixture(t);
+  const result = await tab.evaluate(`(async()=>{
+    const {mountTilolangApp}=await import('/shell/tilolang-view.mjs');
+    document.head.appendChild(document.createElement('style')).textContent = ${JSON.stringify(css)};
+    let app;
+    await new Promise(onReady=>app=mountTilolangApp({container:document.body,appDir:'apps/tl/tasks',
+      appId:'so.tilo.tasks',client:{onChanges(){return ()=>{};}},onReady}));
+    const show=(extra='',spacer='')=>app.setReading('thread',
+      '<div class="w-nav-columns"><section class="w-nav-overview"><div class="w-vlist" data-k="today" data-opens-item>' +
+      '<h3 class="w-list-group-head"><time datetime="2026-06-30">Today</time></h3>' +
+      '<div class="w-list-item">Send report</div>' + extra +
+      '<h3 class="w-list-group-head">No date</h3><div class="w-list-item">Buy boxes</div>' +
+      '<h3 class="w-list-group-head" data-tail>Done</h3><div class="w-list-item">Book ticket</div>' +
+      spacer + '</div></section></div>');
+    show();
+    const groups=()=>[...app.surface.querySelectorAll('.w-list-group')];
+    const initial=groups().map(g=>g.open);
+    const summary=groups()[0].querySelector('summary');
+    summary.focus();
+    summary.click();
+    show('<div class="w-list-item">Review budget</div>');
+    const preserved=!groups()[0].open && document.activeElement===summary &&
+      summary.querySelector('.w-group-count').textContent==='2' && groups()[1].open;
+    groups()[2].querySelector('summary').click();
+    show();
+    const completed=groups()[2].open;
+    show('', '<div class="w-vlist-spacer" data-vlist-spacer="bottom"></div>');
+    const partial=!groups().length && app.surface.querySelectorAll('.w-list-group-head').length===3;
+    app.dispose();
+    return {initial,preserved,completed,partial};
+  })()`);
+  assert.deepEqual(result,{initial:[true,true,false],preserved:true,completed:true,partial:true});
+});
+
 test('an overview opens its own row in a narrow pane and restores focus on Back', async t => {
   const css = readFileSync(new URL('../../../../ui/ui-base/src/web_components.css', import.meta.url), 'utf8');
   const body = active => `<div class="w-nav-shell has-overview${active ? '' : ' overview-only'}" style="height:500px">
     <div class="w-nav-columns">
       <section class="w-nav-overview"><div class="w-vlist" data-k="tasks" data-opens-item ${active ? 'data-open-item="book"' : ''}>
+        <h3 class="w-list-group-head"><time datetime="2026-06-30">Tuesday</time></h3>
         <div class="w-list-item" data-resource="book" data-k="row">
           <div class="w-list-row"><input type="checkbox" data-a="fire" data-stop-prop="true" data-ev="check" data-k="check">
             <div class="w-row-main"><div class="w-row-title-line"><span class="w-row-title">Return books</span></div></div>
