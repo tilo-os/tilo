@@ -4997,8 +4997,8 @@ test('Assistant keeps long activity accessible while reading earlier replies', a
 
 test('Assistant keeps the first draft focused as it settles below the reply', async t => {
   const {css, tab} = await assistantReadingFixture(t);
-  await tab.send('Emulation.setDeviceMetricsOverride', {width:800, height:760, deviceScaleFactor:1, mobile:false});
-  for (const reduced of [false, true]) {
+  for (const [width, reduced] of [[800, false], [800, true], [768, false]]) {
+    await tab.send('Emulation.setDeviceMetricsOverride', {width, height:760, deviceScaleFactor:1, mobile:false});
     await tab.send('Emulation.setEmulatedMedia', {
       features: [{name:'prefers-reduced-motion', value:reduced ? 'reduce' : 'no-preference'}],
     });
@@ -5014,7 +5014,7 @@ test('Assistant keeps the first draft focused as it settles below the reply', as
           client: {onChanges() { return () => {}; }}, onReady,
         });
       });
-      const show = body => app.setReading('thread', '<div class="w-nav-main" style="width:750px;height:680px;flex:none">' +
+      const show = body => app.setReading('thread', '<div class="w-nav-main" style="width:768px;height:680px;flex:none">' +
         '<div class="w-docked"><div class="w-docked-content">' + body +
         '</div><div class="w-docked-foot"><div class="w-row">' +
         '<div class="w-col" style="width:100%;max-width:40rem"><div class="w-col"><div class="w-row">' +
@@ -5029,8 +5029,11 @@ test('Assistant keeps the first draft focused as it settles below the reply', as
         field.setSelectionRange(1, 3);
         const y = node => node.getBoundingClientRect().top;
         const grid = app.surface.querySelector('button').parentElement;
-        if (Math.abs(grid.clientWidth - field.closest('.w-col').clientWidth) > 10) {
-          throw Error('Draft width diverged from suggestions ' + [grid.clientWidth, field.closest('.w-col').clientWidth]);
+        const draft = field.closest('.w-col').getBoundingClientRect();
+        const bounds = grid.getBoundingClientRect();
+        const inset = parseFloat(getComputedStyle(grid).paddingInlineStart);
+        if (Math.abs(bounds.left + inset - draft.left) > 1 || Math.abs(bounds.right - inset - draft.right) > 1) {
+          throw Error('Draft edges diverged from suggestions ' + [bounds.width, inset, draft.width]);
         }
         const centered = y(app.surface.querySelector('.w-empty')) < y(field) &&
           y(field) < y(app.surface.querySelector('button'));

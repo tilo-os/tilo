@@ -5648,6 +5648,8 @@ button.w-quote-lines:hover .w-quote-body { color: inherit; }
     gap: 14px;
   }
   .w-nav-main .w-docked-foot {
+    /* Keep the 720px writing column when the side gutters shrink to 12px. */
+    max-width: 744px;
     padding: 8px 12px 14px;
   }
   .w-list-item.w-msg { padding-inline: 44px 4px; }
