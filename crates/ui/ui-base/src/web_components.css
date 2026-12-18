@@ -4269,6 +4269,10 @@ button.w-quote-lines:hover .w-quote-body { color: inherit; }
 .w-layer > :not(:first-child):empty { display: none; }
 .w-layer > [data-at="top"] { top: 12px; left: 12px; right: 64px; }
 .w-layer > [data-at="bottom"] { bottom: 38px; left: 12px; right: 64px; }
+/* Dock rows already include the shell's edge padding. Keep the rest of
+   their width available to the canvas underneath. */
+.w-layer > .w-row[data-at="bottom"]:has(> .w-chrome-body[data-edge="bottom"]) { inset: auto 0 0; }
+.w-layer > .w-row[data-at="top"]:has(> .w-chrome-body[data-edge="top"]) { inset: 0 0 auto; }
 .w-layer > [data-at="trailing"], .w-layer > :nth-child(2):not([data-at]) { top: 12px; right: 12px; }
 .w-layer > :last-child:not(:first-child):not([data-at]) { bottom: 8px; left: 12px; right: 12px; display: flex; justify-content: space-between; align-items: center; }
 

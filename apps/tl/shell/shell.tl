@@ -150,7 +150,9 @@ template view shell_around(
                     at: .bottom,
                     fill,
                     align: .center,
-                    distribute: .center,
+                    distribute: if frames_style() and s.dock_fit == .floating {
+                        .start
+                    } else { .center },
                     padding: if s.dock_fit == .floating { .related } else { .none },
                 ) {
                     dock_ground(s, .bottom, dock_width, dock_span, false)

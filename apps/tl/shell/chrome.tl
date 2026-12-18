@@ -835,13 +835,11 @@ fn bar_is_traditional(s: Shell) -> Bool {
     s.based_on == s.preset and (s.preset == .windows_desktop or s.preset == .macos)
 }
 
-/// Whether the dock shows now. Never on the canvas, which is the whole screen (`canvas.md` §7):
-/// what a person launches there they ask for where they point. A person who laid the canvas's
-/// chrome out as the traditional desktop chose its dock with it, and keeps it.
+/// The dock follows the person's visibility setting on every layout. The
+/// editor keeps a dock in reach while its reveal settings are being changed.
 fn dock_shows(s: Shell) -> Bool {
     let edges = edges_here()
     s.dock_shown
-        and (s.editing != "" or not frames_style() or bar_is_traditional(s) or s.tuned)
         and (s.editing != ""
             or shows(
                 s.dock_showing,
@@ -852,7 +850,11 @@ fn dock_shows(s: Shell) -> Bool {
 
 /// A dock that floats over the workspace leaves its edge at the display.
 fn dock_reserves_space(s: Shell, compact: Bool) -> Bool {
-    (compact or s.dock_showing == .always) and dock_shows(s)
+    // The canvas runs all the way to the bottom behind its floating
+    // shortcuts. Moving them to another edge uses the usual layout.
+    not (frames_style() and s.dock_edge == .bottom and s.dock_fit == .floating)
+        and (compact or s.dock_showing == .always)
+        and dock_shows(s)
 }
 
 fn side_reserved(s: Shell, edge: Edge, compact: Bool) -> Bool {

@@ -458,6 +458,11 @@ fn the_shells_canvas_stands_its_places_where_the_layout_puts_them() {
         .next()
         .unwrap();
     assert_eq!(body.matches("w-map canvas").count(), 1);
+    let (workspace, shortcuts) = body
+        .split_once(r#"aria-label="Dock""#)
+        .expect("the canvas keeps its dock");
+    assert!(workspace.contains(r#"data-at="bottom""#));
+    assert!(shortcuts.contains(r#"aria-label="Launcher""#));
     assert!(body.contains("Ship the offline editor, then sharing."));
     let placed = body.matches("w-map-pin canvas-pin").count();
     assert!(

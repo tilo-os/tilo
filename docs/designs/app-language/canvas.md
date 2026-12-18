@@ -116,9 +116,10 @@ is shown to anyone.
   the resource's actions, reached through the handle and right-click. An app whose resources have
   only app-shaped views gets content views for them (a notes list, a task list for a set of
   tasks).
-- **The canvas is the whole screen.** In this style there is no dock and no desktop chrome: the
-  bar keeps only what a person needs on any screen (the time, notices, the person). The shell
-  style is chosen in the style menu and Settings, not in a control that is always visible.
+- **The canvas is the whole screen.** The dock floats in the lower left so the rest of the
+  bottom edge stays available for writing and panning. Edit desktop lets people move, style
+  or hide it. The bar keeps the time, notices and the person. People choose the shell style
+  in the style menu and Settings.
 - **Free space invites writing.** The pointer over free space is a text cursor. An empty canvas
   says once, quietly, at its centre: "Click anywhere and say what you want". Gone after the first
   ask. The ground is the theme's canvas role, with a grain or grid so faint it only says "surface".
