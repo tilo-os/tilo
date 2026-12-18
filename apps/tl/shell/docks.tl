@@ -632,16 +632,18 @@ view dock_tile(
                 } else { open_item(s, item.key) }
             }
         }
-        if is_running {
-            // Grow the focus mark along the edge, leaving the outward
-            // gutter and the icon's hit target unchanged on every side.
+        if item.key != "launcher" {
+            // Keep a pinned app's mark mounted. Launch and quit grow or
+            // contract it around its centre without changing the hit box.
             let taskbar = s.preset == .windows and look == .tiles
-            let span = if multiple {
+            let span = if not is_running {
+                0.0
+            } else if multiple {
                 if focused { 10.0 } else if taskbar { 6.0 } else { 4.0 }
             } else if taskbar {
                 if focused { 16.0 } else { 8.0 }
             } else if focused { 10.0 } else { 4.0 }
-            let depth = if taskbar or focused { 3.0 } else { 4.0 }
+            let depth = if not is_running { 0.0 } else if taskbar or focused { 3.0 } else { 4.0 }
             // Keep both shapes through the transition so the second dot
             // can grow and retract without changing the tile's layout.
             let tail = if multiple { depth } else { 0.0 }

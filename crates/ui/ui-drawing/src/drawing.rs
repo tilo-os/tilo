@@ -4,6 +4,8 @@
 use std::collections::HashMap;
 
 use taffy::{Dimension, NodeId, Size, Style, TaffyTree};
+use tilo_clock::time::Instant;
+use tilo_ui_base::motion::Timing;
 use vello::Scene;
 use vello::kurbo::{
     Affine, Arc, BezPath, Ellipse, Line, Point, Rect, RoundedRect, Shape as _, Stroke,
@@ -530,6 +532,32 @@ impl Drop for DrawingDrag {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum PaintPart {
+    Fill,
+    Stroke,
+}
+
+/// A reading arrives before the next paint knows the theme. Resolve roles
+/// there, but start on the same frame as the geometry, even on reversal.
+struct InkChange {
+    from: Ink,
+    to: Ink,
+    at: Instant,
+    timing: Timing,
+    colour: Option<MotionValue<Color>>,
+}
+
+impl InkChange {
+    fn sample(&mut self, theme: &Theme, now: Instant) -> Option<Color> {
+        let colour = self
+            .colour
+            .get_or_insert_with(|| MotionValue::new(self.from.colour(theme)));
+        colour.set(self.to.colour(theme), self.timing, self.at);
+        colour.is_moving(now).then(|| colour.get(now))
+    }
+}
+
 /// Shapes drawn with the design system over a box of their own.
 #[expect(
     clippy::struct_excessive_bools,
@@ -557,6 +585,8 @@ pub struct Drawing {
     /// Each number of [`Self::shapes`] on its way from the reading before, while one moves: empty
     /// at rest, when the shapes are drawn as they are.
     moving: Vec<MotionValue<f64>>,
+    /// Only the paints changing between readings own springs.
+    inks: HashMap<(usize, PaintPart), InkChange>,
     /// The motion the person allows, as the last frame drew it: `None` until then, so the first
     /// reading is drawn where it is, never grown into.
     motion: Option<EffectiveMotion>,
@@ -642,8 +672,8 @@ impl Drawing {
             })
     }
 
-    /// Take a new reading: a shape whose numbers changed moves from where it is drawn to them on the
-    /// platform's motion, and any other change lands at once.
+    /// Follow changes to geometry and theme inks together. A new figure
+    /// or a different number of shapes lands immediately.
     pub fn set_shapes(&mut self, shapes: Vec<Shape>) {
         if shapes == self.shapes {
             return;
@@ -653,12 +683,45 @@ impl Drawing {
             && shapes.iter().zip(&self.shapes).all(|(a, b)| a.same_form(b));
         let Some(motion) = self.motion.filter(|_| same_form) else {
             self.moving.clear();
+            self.inks.clear();
             self.shapes = shapes;
             return;
         };
         let now = tilo_ui_base::motion::frame_now();
         let source = tilo_ui_base::motion::recent_input(now).unwrap_or(MotionSource::Pointer);
         let timing = Reading::CHANGE.timing(Direction::Enter, self.feel.over(motion), source);
+        if timing.is_instant() {
+            self.moving.clear();
+            self.inks.clear();
+            self.shapes = shapes;
+            return;
+        }
+        for (index, (before, after)) in self.shapes.iter().zip(&shapes).enumerate() {
+            let stroke = |shape: &Shape| shape.stroke().map(|(ink, _)| ink);
+            for (part, old, new) in [
+                (PaintPart::Fill, before.fill(), after.fill()),
+                (PaintPart::Stroke, stroke(before), stroke(after)),
+            ] {
+                if old == new {
+                    continue;
+                }
+                let key = (index, part);
+                if let (Some(from), Some(to)) = (old, new) {
+                    let change = self.inks.entry(key).or_insert(InkChange {
+                        from,
+                        to,
+                        at: now,
+                        timing,
+                        colour: None,
+                    });
+                    change.to = to;
+                    change.at = now;
+                    change.timing = timing;
+                } else {
+                    self.inks.remove(&key);
+                }
+            }
+        }
         if self.moving.is_empty() {
             let mut at = Vec::new();
             for shape in &self.shapes {
@@ -720,9 +783,30 @@ impl Drawing {
         theme: &Theme,
         text_renderer: &mut TextRenderer,
     ) -> Vec<Option<Rect>> {
+        Self::paint_with(
+            scene,
+            transform,
+            bounds,
+            shapes,
+            theme,
+            text_renderer,
+            |_, _, ink| ink.colour(theme),
+        )
+    }
+
+    fn paint_with(
+        scene: &mut Scene,
+        transform: Affine,
+        bounds: Rect,
+        shapes: &[Shape],
+        theme: &Theme,
+        text_renderer: &mut TextRenderer,
+        mut colour_of: impl FnMut(usize, PaintPart, Ink) -> Color,
+    ) -> Vec<Option<Rect>> {
         shapes
             .iter()
-            .map(|shape| {
+            .enumerate()
+            .map(|(index, shape)| {
                 if let Shape::Picture { x, y, w, h, src } = shape {
                     let at = |x: f64, y: f64| {
                         Point::new(
@@ -930,7 +1014,7 @@ impl Drawing {
                     _ => {}
                 }
                 if let Some(ink) = shape.fill() {
-                    let colour = shaded(ink.colour(theme), shape.shaded_by());
+                    let colour = shaded(colour_of(index, PaintPart::Fill, ink), shape.shaded_by());
                     if shape.washed() {
                         let top = path.bounding_box();
                         let wash = Gradient::new_linear(
@@ -951,7 +1035,13 @@ impl Drawing {
                     let stroke = Stroke::new(weight.width(theme))
                         .with_caps(vello::kurbo::Cap::Round)
                         .with_join(vello::kurbo::Join::Round);
-                    scene.stroke(&stroke, transform, ink.colour(theme), None, &path);
+                    scene.stroke(
+                        &stroke,
+                        transform,
+                        colour_of(index, PaintPart::Stroke, ink),
+                        None,
+                        &path,
+                    );
                 }
                 None
             })
@@ -1167,12 +1257,21 @@ impl Widget for Drawing {
         )]
         let (scene, transform, text_renderer, running, mut env) = ctx.parts();
         let now = tilo_ui_base::motion::frame_now();
+        let theme = self.theme.as_ref().unwrap_or(running);
+        let motion = theme.motion();
+        if motion.reduced() {
+            self.moving.clear();
+        }
         let moved = self.shapes_at(now);
         if moved.is_none() {
             self.moving.clear();
         }
-        let theme = self.drawn_theme(running);
-        let motion = theme.motion();
+        if motion.reduced()
+            || theme.colors_are_forced()
+            || theme.tokens.colors.palette.high_contrast
+        {
+            self.inks.clear();
+        }
         let shapes = moved.as_deref().unwrap_or(&self.shapes);
         // A drawing that clips its shapes keeps what a view puts past its box (a picture zoomed
         // into it) inside it, so nothing paints over what stands beside it.
@@ -1186,7 +1285,26 @@ impl Widget for Drawing {
                 &clip,
             );
         }
-        let text_boxes = Self::paint(scene, transform, self.rect, shapes, theme, text_renderer);
+        let text_boxes = if self.inks.is_empty() {
+            Self::paint(scene, transform, self.rect, shapes, theme, text_renderer)
+        } else {
+            let inks = &mut self.inks;
+            let boxes = Self::paint_with(
+                scene,
+                transform,
+                self.rect,
+                shapes,
+                theme,
+                text_renderer,
+                |index, part, ink| {
+                    inks.get_mut(&(index, part))
+                        .and_then(|change| change.sample(theme, now))
+                        .unwrap_or_else(|| ink.colour(theme))
+                },
+            );
+            inks.retain(|_, change| change.colour.is_some_and(|colour| colour.is_moving(now)));
+            boxes
+        };
         if self.clip.is_some() {
             scene.pop_layer();
         }
@@ -1195,7 +1313,9 @@ impl Widget for Drawing {
     }
 
     fn needs_redraw(&self) -> bool {
-        self.dirty || self.is_moving(tilo_ui_base::motion::frame_now())
+        // Paint the exact end state once even when the clock has advanced
+        // beyond the spring's deadline since the previous frame.
+        self.dirty || !self.inks.is_empty() || !self.moving.is_empty()
     }
 
     fn mark_drawn(&mut self) {
@@ -1204,7 +1324,12 @@ impl Widget for Drawing {
 
     /// Frames only while a reading moves: a drawing at rest asks for none.
     fn needs_animation_frame(&self) -> bool {
-        self.is_moving(tilo_ui_base::motion::frame_now())
+        let now = tilo_ui_base::motion::frame_now();
+        self.is_moving(now)
+            || self
+                .inks
+                .values()
+                .any(|change| change.colour.is_some_and(|colour| colour.is_moving(now)))
     }
 
     fn wants_pointer_capture(&self) -> bool {

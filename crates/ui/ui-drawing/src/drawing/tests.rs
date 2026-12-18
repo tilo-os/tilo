@@ -558,3 +558,71 @@ fn a_drawing_shows_the_cursor_it_is_given() {
     plain.rect = drawing.rect;
     assert_eq!(plain.cursor_shape(Point::new(50.0, 60.0)), None);
 }
+
+#[test]
+fn changing_ink_reverses_from_the_painted_frame_and_goes_idle() {
+    use tilo_ui_base::draw::DrawCtx;
+    use tilo_ui_base::presence::PresenceCtx;
+    use tilo_ui_base::text_render::TextRenderer;
+    use tilo_ui_base::widget::Widget;
+    use vello::Scene;
+    use vello::kurbo::Affine;
+
+    // Hold the geometry still so the paint alone has to keep frames coming.
+    let shapes = |ink| {
+        vec![Shape::Rect {
+            x: 0.0,
+            y: 0.0,
+            w: 1.0,
+            h: 1.0,
+            round: 0.5,
+            fill: Some(ink),
+            stroke: None,
+            weight: Weight::Hairline,
+        }]
+    };
+    let mut text = TextRenderer::new();
+    for theme in [Theme::light(), Theme::dark()] {
+        let mut drawing = Drawing {
+            rect: Rect::new(0.0, 0.0, 16.0, 6.0),
+            ..Drawing::default()
+        };
+        let mut paint = |drawing: &mut Drawing| {
+            let mut scene = Scene::new();
+            drawing.draw(&mut DrawCtx::new(
+                &mut scene,
+                Affine::IDENTITY,
+                &mut text,
+                &theme,
+                PresenceCtx::empty().draw_env(),
+            ));
+            drawing.mark_drawn();
+            scene.encoding().draw_data.clone()
+        };
+        let start = tilo_clock::time::now();
+        let initial = {
+            let _frame = tilo_ui_base::motion::pin_frame_at(start);
+            drawing.set_shapes(shapes(Ink::Muted));
+            let initial = paint(&mut drawing);
+            drawing.set_shapes(shapes(Ink::Accent));
+            assert_eq!(paint(&mut drawing), initial);
+            assert!(drawing.needs_animation_frame());
+            initial
+        };
+        {
+            let _frame = tilo_ui_base::motion::pin_frame_at(start + Duration::from_millis(60));
+            let midway = paint(&mut drawing);
+            assert_ne!(midway, initial);
+            drawing.set_shapes(shapes(Ink::Muted));
+            assert_eq!(paint(&mut drawing), midway);
+        }
+        let _frame = tilo_ui_base::motion::pin_frame_at(start + Duration::from_secs(1));
+        assert_eq!(paint(&mut drawing), initial);
+        assert!(!drawing.needs_animation_frame());
+        assert!(!drawing.needs_redraw());
+        drawing.motion = Some(EffectiveMotion::new(Motion::default(), true));
+        drawing.set_shapes(shapes(Ink::Accent));
+        assert_ne!(paint(&mut drawing), initial);
+        assert!(!drawing.needs_animation_frame());
+    }
+}

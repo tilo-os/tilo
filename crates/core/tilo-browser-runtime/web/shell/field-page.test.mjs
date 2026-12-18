@@ -2157,6 +2157,45 @@ test('dock marks stay outside the buttons and animate a change of focus in place
   }
 });
 
+test('a pinned app opens and closes around the same point without moving its neighbours', async t => {
+  const tab = await dockFixture(t);
+  const samples = await tab.evaluate(`(async () => {
+    const {morphChildren} = await import('/shell/tilolang-view.mjs');
+    const strip = document.querySelector('.w-drag-run');
+    const drawing = strip.querySelector('.w-drawing[data-reading]');
+    const mark = drawing.querySelector('rect');
+    const positions = () => [...strip.querySelectorAll('button')].map(b => b.getBoundingClientRect().x);
+    const before = positions();
+    const centre = mark.getBoundingClientRect().x + 2;
+    const samples = [];
+    for (const open of [false, true, false]) {
+      const next = drawing.cloneNode(true);
+      const shape = next.querySelector('rect');
+      for (const [key, value] of Object.entries(open
+        ? {x:3,y:1.5,width:10,height:3,rx:1.5,fill:'royalblue'}
+        : {x:8,y:3,width:0,height:0,rx:0,fill:'gray'})) shape.setAttribute(key, value);
+      morphChildren(drawing, next);
+      const motions = mark.getAnimations();
+      for (const motion of motions) {
+        motion.pause();
+        motion.currentTime = motion.effect.getTiming().duration / 2;
+      }
+      const box = mark.getBoundingClientRect();
+      const animated = motions.map(motion => motion.transitionProperty);
+      for (const motion of motions) motion.finish();
+      samples.push({before, after:positions(), open, animated, width:box.width,
+        shift:box.x + box.width / 2 - centre, end:mark.getBoundingClientRect().width});
+    }
+    return samples;
+  })()`);
+  for (const sample of samples) {
+    assert.deepEqual(sample.after, sample.before);
+    assert.ok(sample.animated.includes('fill') && sample.animated.includes('width'));
+    assert.ok(sample.width > 0 && sample.width < 10 && Math.abs(sample.shift) < 0.1, JSON.stringify(sample));
+    assert.equal(sample.end, sample.open ? 10 : 0);
+  }
+});
+
 test('a jump across the dock transfers lift directly and reverses without a flash in the middle', async t => {
   const tab = await dockFixture(t);
   for (const vertical of [false, true]) {
