@@ -48,7 +48,7 @@ fn refused(input: &Value, press: &str, reason: &str) -> Result<(), String> {
 }
 
 #[test]
-fn a_file_reviews_on_the_app_line_and_only_a_checked_press_uploads_it() -> Result<(), String> {
+fn a_file_reviews_on_the_app_line_and_only_a_checked_press_uploads_it() {
     let scratch = tempfile::tempdir().expect("a scratch runtime");
     let bytes = package::reviewed_package(scratch.path()).expect("the signed file");
     let meta =
@@ -101,15 +101,15 @@ fn a_file_reviews_on_the_app_line_and_only_a_checked_press_uploads_it() -> Resul
     for field in ["identity", "root", "publisher", "version"] {
         let mut stale = input.clone();
         stale[field] = json!("changed");
-        refused(&stale, &press(), "Review it again")?;
+        refused(&stale, &press(), "Review it again").expect(field);
     }
-    refused(&input, "", "Install reviewed package")?;
-    refused(&input, &press(), "refuses this publisher")?;
-    refused(&input, &press(), "trust list")?;
+    refused(&input, "", "Install reviewed package").expect("no invocation");
+    refused(&input, &press(), "refuses this publisher").expect("revoked publisher");
+    refused(&input, &press(), "trust list").expect("incomplete trust list");
     let accepted = press();
-    let (state, answer) = install(&input.to_string(), &accepted)?;
+    let (state, answer) = install(&input.to_string(), &accepted).expect("the job answers");
     assert!(matches!(state, State::Done), "{answer}");
-    refused(&input, &press(), "no answer left")?;
+    refused(&input, &press(), "no answer left").expect("the workspace refuses the read");
 
     let calls = served.asked().expect("the daemon stops");
     let paths: Vec<_> = calls
@@ -133,5 +133,4 @@ fn a_file_reviews_on_the_app_line_and_only_a_checked_press_uploads_it() -> Resul
     }
     assert_eq!(calls[3]["args"]["data"], hex::encode(&bytes));
     assert_eq!(calls[4]["args"]["package"], review["root"]);
-    Ok(())
 }
