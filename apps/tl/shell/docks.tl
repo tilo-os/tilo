@@ -228,7 +228,17 @@ view dock_run(s: Shell, compact_width: Float, span: Float) {
         // Keep the tray clear even at the largest scale. A long run takes
         // the whole scrolling lane, including the unused leading space.
         let tiles = count
-        let tight = compact_width > 0.0 and compact_width < 144.0 + 48.0 * tiles.to_float()
+        // A small tablet can fit the pinned apps before it can fit a
+        // separate clock, bell and person. Keep Edit desktop beside the
+        // clock menu and use the saved scale again when there is room.
+        let pack = compact_width == 0.0
+            and s.editing == ""
+            and span > 0.0
+            and span < 42.0 * space.rem
+            and span < 16.0 * space.rem + tiles.to_float() * 54.0 * s.dock_scale
+        let fitting_width = if pack { span } else { compact_width }
+        let fitting = fitting_width > 0.0
+        let tight = fitting and fitting_width < 144.0 + 48.0 * tiles.to_float()
         // Keep the launcher within thumb reach while the active window
         // scrolls into view. Respect a custom order, and put it back in
         // the drag run for editing or a continuous magnification wave.
@@ -239,18 +249,18 @@ view dock_run(s: Shell, compact_width: Float, span: Float) {
         }
         let shown = if preview > 0.0 {
             preview
-        } else if compact_width > 0.0 {
+        } else if fitting {
             s.dock_scale.min(
-                ((compact_width - 144.0) / tiles.max(1).to_float() - 4.0).max(48.0) / 48.0,
+                ((fitting_width - 144.0) / tiles.max(1).to_float() - 4.0).max(48.0) / 48.0,
             )
         } else { s.dock_scale }
         let centered = s.preset == .windows
             and space.width_class == .wide
             and space.width > 28.0 + tiles.to_float() * 4.0 * s.dock_scale
-        row(fill, gap: if space.compact { .none } else { .sibling }, align: .center) {
+        row(fill, gap: if fitting { .none } else { .sibling }, align: .center) {
             if centered {
                 spacer()
-            } else if not space.compact {
+            } else if not fitting {
                 stack(min: 6dp) {
                 }
             }
@@ -273,7 +283,7 @@ view dock_run(s: Shell, compact_width: Float, span: Float) {
                 height: extent,
             ) {
                 row(
-                    gap: if compact_width > 0.0 {
+                    gap: if fitting {
                         .none
                     } else if s.dock_look == .tiles { .tight } else { .sibling },
                     align: .center,
@@ -286,7 +296,7 @@ view dock_run(s: Shell, compact_width: Float, span: Float) {
                         fill: 0,
                         axis: .horizontal,
                         align: .center,
-                        gap: if compact_width > 0.0 {
+                        gap: if fitting {
                             .none
                         } else if s.dock_look == .tiles { .tight } else { .sibling },
                     ) {
@@ -320,7 +330,7 @@ view dock_run(s: Shell, compact_width: Float, span: Float) {
                 }
             }
             row(
-                gap: if space.compact { .related } else { .tight },
+                gap: if pack { .none } else if space.compact { .related } else { .tight },
                 align: .center,
                 distribute: .end,
                 fill: if centered { 1 } else { 0 },
@@ -330,7 +340,7 @@ view dock_run(s: Shell, compact_width: Float, span: Float) {
                         on press: edit_desktop(s, "dock")
                     }
                 }
-                clock_or_news(space.compact, bar_is_narrow(space.width), true, tight_tray: tight)
+                clock_or_news(fitting, bar_is_narrow(space.width), true, tight_tray: tight or pack)
             }
         }
     } else {

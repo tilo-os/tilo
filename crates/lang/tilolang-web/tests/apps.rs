@@ -1177,6 +1177,21 @@ fn taskbar_highlights_only_the_front_app() {
     assert!(notes.split_once('>').unwrap().0.contains("data-fixed"));
     assert!(notes.split_once("</button>").unwrap().0.contains("Notes"));
     assert!(active.next().is_none());
+    // A small tablet keeps the editor shortcut and folds quiet status
+    // controls into the clock menu before they crowd out the apps.
+    for (width, packed) in [(420, true), (1280, false)] {
+        let resized: Json =
+            serde_json::from_str(&tilolang_web::app_resize(handle(&desktop), width, 800)).unwrap();
+        let dock = resized["body"]
+            .as_str()
+            .unwrap()
+            .split_once(r#"aria-label="Dock""#)
+            .unwrap()
+            .1;
+        assert!(dock.contains(r#"aria-label="Edit desktop""#) && dock.contains("4:28 PM"));
+        assert_eq!(dock.contains(r#"aria-label="Notifications""#), !packed);
+        assert!(dock.contains(r#"aria-label="Tasks""#));
+    }
     assert!(tilolang_web::app_close(handle(&desktop)));
 }
 

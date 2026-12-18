@@ -1903,6 +1903,59 @@ const settledDock = (tab, vertical) => tab.evaluate(`(async () => {
   throw Error('dock did not settle');
 })()`);
 
+test('a fixed taskbar keeps counters inside the band and touch targets clear of the running mark', async t => {
+  const tab = await dockFixture(t);
+  await tab.evaluate(`(() => {
+    const body = document.querySelector('.w-chrome-body');
+    body.classList.remove('rounded');
+    body.setAttribute('data-reserve', '');
+    const tray = document.createElement('button');
+    tray.className = 'w-btn plain small';
+    tray.textContent = '4:28 PM';
+    const status = document.createElement('div');
+    status.className = 'w-row';
+    status.style.justifyContent = 'end';
+    status.append(tray);
+    body.append(status);
+    body.style.width = '240px';
+    body.style.display = 'flex';
+    body.style.alignItems = 'center';
+    for (const tile of body.querySelectorAll('.w-magnify')) {
+      tile.setAttribute('data-fixed', '');
+      tile.style.setProperty('--grow', 0);
+      tile.querySelector('button').classList.add('large');
+    }
+    const face = body.querySelector('.w-magnify');
+    const button = face.querySelector('button');
+    const count = document.createElement('span');
+    count.className = 'w-badge tone-accent';
+    count.textContent = '12';
+    button.append(count);
+    const mark = face.parentElement.querySelector('[data-at]');
+    const box = el => el.getBoundingClientRect();
+    window.measureBand = edge => {
+      body.dataset.edge = mark.dataset.at = edge;
+      const dot = box(mark.querySelector('rect'));
+      const lane = body.querySelector('.w-scroll');
+      if (lane.scrollWidth <= lane.clientWidth || box(lane).right > box(tray).left) {
+        throw Error('The tray covered an app instead of leaving a scrolling lane');
+      }
+      return {pitch:box(face).width, inside:box(count).top >= box(body).top + 3 &&
+        box(count).bottom <= box(body).bottom - 3, clear:edge === 'top' ?
+          dot.bottom <= box(button).top : dot.top >= box(button).bottom,
+        touch:Math.min(box(button).width, box(button).height, box(tray).height)};
+    };
+  })()`);
+  const pitch = await tab.evaluate("measureBand('bottom').pitch");
+  await tab.send('Emulation.setTouchEmulationEnabled', {enabled:true});
+  await tab.waitFor('matchMedia("(pointer: coarse)").matches');
+  for (const edge of ['bottom', 'top']) {
+    const band = await tab.evaluate(`measureBand('${edge}')`);
+    assert.equal(band.pitch, pitch);
+    assert.ok(band.inside && band.clear && band.touch >= 44, JSON.stringify(band));
+  }
+});
+
 test('dock marks stay outside the buttons and animate a change of focus in place', async t => {
   const tab = await dockFixture(t);
   const clearance = await tab.evaluate(`(() => {
