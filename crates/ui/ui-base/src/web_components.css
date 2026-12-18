@@ -219,6 +219,8 @@ html, body {
   box-shadow: none;
   padding: 0;
   padding-inline-start: 8px;
+  /* Keep the same line breaks as the welcome draft settles below a reply. */
+  & > textarea.w-rich-input { font-size: 16px; }
 }
 .w-docked-foot .w-row:has(> textarea.w-rich-input) + .w-row .w-btn.secondary:not(:hover, :active) {
   background: var(--tilo-raised);
@@ -1106,7 +1108,7 @@ html, body {
     }
     & + .w-docked-foot {
       padding-block: 12px;
-      & textarea.w-rich-input { min-height: 60px; font-size: 16px; }
+      & textarea.w-rich-input { min-height: 60px; }
       & textarea.w-rich-input ~ .w-btn.icon-only { align-self: flex-start; }
       & .w-popover-body[data-side="above"][data-flipped] {
         top: calc(100% + 6px);

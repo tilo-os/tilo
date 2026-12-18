@@ -5161,7 +5161,13 @@ test('Assistant keeps the first draft focused as it settles below the reply', as
         const panel = field.closest('.w-col');
         const tools = panel.lastElementChild;
         const origin = [field, tools].map(y);
+        const metrics = () => {
+          const {fontSize, lineHeight} = getComputedStyle(field);
+          return [fontSize, lineHeight].join('/');
+        };
+        const welcome = metrics();
         show(transcript);
+        if (metrics() !== welcome) throw Error('Draft type changed on send from ' + welcome + ' to ' + metrics());
         const history = app.surface.querySelector('.w-conversation');
         const move = foot.getAnimations()[0];
         const reveal = history.getAnimations()[0];
