@@ -23,12 +23,13 @@
 // Prints a JSON report and saves what each page showed; exits non-zero when a
 // step of either path did not happen.
 import {spawn} from 'node:child_process';
+import {createInterface} from 'node:readline';
 import {chmodSync, mkdirSync, readFileSync, readdirSync, writeFileSync} from 'node:fs';
 import {join} from 'node:path';
 import {launch, sleep} from '../../../../tools/web/chrome.mjs';
 import {agentComputer} from './agent-computer.mjs';
 import {clock} from './timing.mjs';
-import {stepLimit, shellMetrics, machine, browserMemory, reloaded} from './waits.mjs';
+import {canCapture, stepLimit, shellMetrics, machine, browserMemory, reloaded} from './waits.mjs';
 
 const [site, server, tiloBin, out] = process.argv.slice(2);
 if (!site || !server || !tiloBin || !out) {
@@ -76,9 +77,11 @@ const finish = async (code, message) => {
     writeFileSync(join(out, `${name}.log`), (tab.log ?? []).join('\n'));
     // A capture waits for the tab's next frame, which a stopped tab never
     // draws: a picture missing from the report, not a run that never ends.
-    const shot = await Promise.race([tab.screenshot().catch(() => null), sleep(stepLimit(2)).then(() => null)]);
-    if (shot) writeFileSync(join(out, `${name}.png`), shot);
-    report[`${name}Text`] = await pageText(tab);
+    // A first screen can show a live ticket, including on a failed login.
+    if (await canCapture(tab) && await tab.evaluate('document.documentElement.dataset.firstScreen === undefined').catch(() => false)) {
+      const shot = await Promise.race([tab.screenshot().catch(() => null), sleep(stepLimit(2)).then(() => null)]);
+      if (shot) writeFileSync(join(out, `${name}.png`), shot);
+    }
     // Where the browser says the tab is, and whether the page answers at all:
     // a tab mid-navigation or wedged answers nothing the reads below can show.
     report[`${name}At`] = await browser.send('Target.getTargetInfo', {targetId: tab.targetId})
@@ -93,8 +96,7 @@ const finish = async (code, message) => {
     // What the page shows of the workspace: one app at a time, so what a
     // window would have said is the page's own text.
     report[`${name}Layout`] = await read(tab, `(document.getElementById('tilo-page')?.innerText ?? '').slice(0, 6000)`);
-    report[`${name}Kept`] = await read(tab, `JSON.stringify(Object.fromEntries(Object.keys(localStorage)
-      .filter(key => /workspace|membership|entered/i.test(key)).map(key => [key, localStorage.getItem(key)])))`);
+    report[`${name}Kept`] = await read(tab, `Object.keys(localStorage).filter(key => /workspace|membership|entered/i.test(key))`);
   }
   writeFileSync(join(out, 'report.json'), JSON.stringify(report, null, 2));
   for (const browser of browsers) await browser.close().catch(() => {});
@@ -115,7 +117,7 @@ const briefly = (tab, expression, otherwise) => Promise.race([
   tab.evaluate(expression, {timeout: 5_000}).catch(error => `${otherwise}: ${error.message}`),
   sleep(10_000).then(() => `${otherwise}: no reply in 10 s`),
 ]);
-const pageText = tab => briefly(tab, `(document.body.innerText || '').replace(/\\s+/g, ' ').trim()`, '(the page did not answer)');
+const pageText = tab => briefly(tab, `(document.getElementById('tilo-page')?.innerText ?? '').replace(/\\s+/g, ' ').trim()`, '(the page did not answer)');
 // Wait until `expression` holds in the page, or fail naming what never came.
 // The page does the waiting: it reads the expression again on each change it
 // shows, and the wait carries on in the next document after a navigation.
@@ -187,7 +189,7 @@ const visit = async name => {
   browser.on(({sessionId, method, params}) => {
     if (sessionId !== tab.sessionId) return;
     if (method === 'Network.requestWillBeSent') {
-      asked.set(params.requestId, params.request.url);
+      asked.set(params.requestId, address(params.request.url));
       if (params.type === 'Document') tab.log.push(`${at()} PAGE asked for ${address(params.request.url)}`);
     } else if (method === 'Network.loadingFailed') tab.log.push(`${at()} NET ${asked.get(params.requestId) ?? params.requestId}: ${params.errorText}`);
     else if (method === 'Page.frameRequestedNavigation' && params.frameId === tab.targetId) {
@@ -357,28 +359,27 @@ const beforeSetup = await clipboardNow(first);
 await click(first, 'first-screen-agent');
 await until(first, `document.documentElement.dataset.firstScreen === 'waiting'`, 'the first screen answering the click on Set up');
 const prompt = await copied(first, 'the setup prompt', beforeSetup);
-if (prompt !== shown) await fail(`the click copied something else than the prompt shown: ${prompt} / ${shown}`);
-report.prompt = prompt;
+if (prompt !== shown) await fail(`the click copied something else than the prompt shown`);
 mark('the page copied its setup prompt');
 const setup = commandOf(prompt);
-if (!setup) await fail(`the prompt names no tilo login ticket: ${prompt}`);
+if (!setup) await fail(`the prompt names no tilo login ticket`);
 if (!/^Set up Tilo for me: run this command, then do what it tells you: curl -fsSL \S+ \| sh -s login tilo1[0-9a-f]+$/.test(prompt)) {
-  await fail(`the prompt is not the one-line setup naming the ticket: ${prompt}`);
+  await fail(`the prompt is not the one-line setup naming the ticket`);
 }
 const login = tilo(['login', setup.ticket, '--agent', agentName]);
 // The tab's steps are followed while the agent goes: the screen leaves only
 // once the agent has confirmed Tilo's tools in its own configuration.
 const following = followSteps(first, `document.documentElement.dataset.firstScreen === undefined || document.documentElement.dataset.firstScreen === 'connected'`);
 const loggedIn = await login;
-report.login = loggedIn;
-if (loggedIn.code !== 0) await fail(`tilo login failed (${loggedIn.code}): ${loggedIn.stderr}${loggedIn.stdout}`);
+report.login = {code: loggedIn.code};
+if (loggedIn.code !== 0) await fail(`tilo login failed (${loggedIn.code})`);
 if (!/restart/i.test(loggedIn.stdout) || !/\btilo_[a-z]+\b/.test(loggedIn.stdout)) {
-  await fail(`tilo login did not tell the agent to restart and which tool to call: ${loggedIn.stdout}`);
+  await fail(`tilo login did not tell the agent to restart and which tool to call`);
 }
 if (!/holds the MCP server tilo/.test(loggedIn.stdout) || !/tilo_[a-z]+/.test(loggedIn.stdout)) {
-  await fail(`tilo login did not confirm Tilo's tools in the agent's own configuration: ${loggedIn.stdout}`);
+  await fail(`tilo login did not confirm Tilo's tools in the agent's own configuration`);
 }
-if (/failed/i.test(loggedIn.stdout)) await fail(`tilo login said something failed: ${loggedIn.stdout}`);
+if (/failed/i.test(loggedIn.stdout)) await fail(`tilo login said something failed`);
 // The tool's own command added the server, as the login runs it, and the configuration it keeps
 // holds Tilo's server: what the tab shows the tools added is what the agent's own file holds.
 const calls = readFileSync(claudeCalls, 'utf8');
@@ -422,24 +423,67 @@ mark('the agent logged in and the tab is in the person\'s own workspace');
 // Who is here is live presence alone: the agent's own, on the workspace's
 // live session.
 const doing = 'Looking at the apps';
-// The agent's MCP server stays up as a restarted agent keeps it, while the
-// tab is looked at; its answers are kept for the report.
-const mcp = spawn(tiloBin, ['mcp'], {env, stdio: ['pipe', 'pipe', 'pipe']});
-let answers = '';
-mcp.stdout.on('data', chunk => { answers += chunk; report.mcp = answers.slice(-2000); });
-mcp.stderr.on('data', chunk => { answers += chunk; report.mcp = answers.slice(-2000); });
-for (const line of [
-  {jsonrpc: '2.0', id: 1, method: 'initialize', params: {protocolVersion: '2025-06-18', capabilities: {}, clientInfo: {name: 'check', version: '1'}}},
-  {jsonrpc: '2.0', method: 'notifications/initialized'},
-  {jsonrpc: '2.0', id: 2, method: 'tools/call', params: {name: 'tilo_ls', arguments: {}}},
-]) mcp.stdin.write(`${JSON.stringify(line)}\n`);
-const beside = `(() => { const row = (${peopleOf}).find(person => person.label?.includes(${JSON.stringify(agentName)})); return !!row && JSON.stringify(row).includes(${JSON.stringify(doing)}); })()`;
-// Its MCP server's own answers, on a failure: whether the tool call was
-// answered tells a slow presence from a call that never ran.
-if (!await first.waitFor(beside, {timeout: stepLimit(3)}).catch(() => false)) {
-  await fail(`${agentName} present, with "${doing}" beside its name never happened; its MCP server said: ${answers.slice(-1500) || 'nothing'}; the page: ${(await pageText(first)).slice(0, 400)}`);
+// One outstanding request per process. Read complete JSON-RPC lines and ignore
+// notifications. Presence can only follow a successful initialization.
+async function connectAgent(name) {
+  const child = spawn(tiloBin, ['mcp'], {env, stdio: ['pipe', 'pipe', 'ignore']});
+  const replies = createInterface({input: child.stdout});
+  const lines = replies[Symbol.asyncIterator]();
+  let failure;
+  const disconnected = error => {
+    failure ??= error;
+    replies.close();
+  };
+  child.on('error', disconnected);
+  child.stdin.on('error', disconnected);
+  let id = 0;
+  const send = fields => child.stdin.write(`${JSON.stringify({jsonrpc: '2.0', ...fields})}\n`);
+  const request = async (method, params) => {
+    const what = `${name} ${params.name ?? method}`;
+    const read = async () => {
+      for (;;) {
+        const {done, value} = await lines.next();
+        if (done) throw failure ?? new Error('MCP connection closed before the reply');
+        const reply = JSON.parse(value);
+        if (reply.id !== id) continue;
+        if (reply.error) throw new Error(reply.error.message);
+        if (reply.result?.isError) throw new Error('tool failed');
+        if (!reply.result) throw new Error('empty MCP reply');
+        return reply.result;
+      }
+    };
+    let timer;
+    try {
+      send({id: ++id, method, params});
+      const timeout = new Promise((_, reject) => {
+        timer = setTimeout(() => reject(new Error('no MCP reply')), Math.max(30_000, stepLimit(4)));
+      });
+      return await Promise.race([read(), timeout]);
+    } catch (error) {
+      await fail(`${what}: ${error.message}`);
+    } finally {
+      clearTimeout(timer);
+    }
+  };
+  await request('initialize', {protocolVersion: '2025-06-18', capabilities: {}, clientInfo: {name, version: '1'}});
+  send({method: 'notifications/initialized'});
+  mark(`${name} initialized`);
+  return {
+    close: () => child.stdin.end(),
+    async call(tool, args = {}) {
+      const result = await request('tools/call', {name: tool, arguments: args});
+      (report.calls ??= []).push({agent: name, tool, path: args.path});
+      return result.content.map(block => block.text).join('\n');
+    },
+  };
 }
-report.mcp = answers.slice(0, 2000);
+
+const mcp = await connectAgent('check');
+const beside = `(() => { const row = (${peopleOf}).find(person => person.label?.includes(${JSON.stringify(agentName)})); return !!row && JSON.stringify(row).includes(${JSON.stringify(doing)}); })()`;
+// Observe even a short-lived activity while the call is in flight.
+const appeared = first.waitFor(beside, {timeout: stepLimit(3)}).catch(() => false);
+await mcp.call('tilo_ls');
+if (!await appeared) await fail(`${agentName} never appeared with "${doing}" beside its name`);
 const signedUp = await person(first);
 mark('the agent is present beside its name');
 report.person = signedUp;
@@ -448,49 +492,14 @@ report.person = signedUp;
 // its own `tilo mcp` while the first stays connected: both are the one device
 // `tilo login` made, and neither cuts the other off. The person asks the second agent
 // to write a note and sees it in their tab.
-const otherAgent = spawn(tiloBin, ['mcp'], {env, stdio: ['pipe', 'pipe', 'pipe']});
-const secondAnswers = new Map();
-let secondOut = '';
-otherAgent.stdout.on('data', chunk => {
-  secondOut += chunk;
-  let at;
-  while ((at = secondOut.indexOf('\n')) >= 0) {
-    const line = secondOut.slice(0, at);
-    secondOut = secondOut.slice(at + 1);
-    try { const answer = JSON.parse(line); secondAnswers.get(answer.id)?.(answer); } catch {}
-  }
-});
-let secondId = 0;
-const ask = (method, params) => new Promise(resolve => {
-  const id = ++secondId;
-  secondAnswers.set(id, resolve);
-  otherAgent.stdin.write(`${JSON.stringify({jsonrpc: '2.0', id, method, params})}\n`);
-});
-const call = async (name, args) => {
-  const answer = await Promise.race([
-    ask('tools/call', {name, arguments: args}),
-    sleep(stepLimit(4)).then(() => ({error: {message: 'no answer'}})),
-  ]);
-  const said = (answer.result?.content ?? []).map(block => block.text).join('\n') || JSON.stringify(answer);
-  (report.secondAgent ??= []).push({name, args, said: said.slice(0, 400), link: (said.match(/link: \S+/) ?? [null])[0], notShown: (said.match(/not shown on the person's layout: .*/) ?? [null])[0]});
-  if (answer.error || answer.result?.isError) await fail(`the second agent's ${name} ${JSON.stringify(args)} failed: ${said}`);
-  return said;
-};
-await ask('initialize', {protocolVersion: '2025-06-18', capabilities: {}, clientInfo: {name: 'check-second', version: '1'}});
-otherAgent.stdin.write(`${JSON.stringify({jsonrpc: '2.0', method: 'notifications/initialized'})}\n`);
+const otherAgent = await connectAgent('check-second');
 const noteTitle = 'Hello from the second agent';
-await call('tilo_do', {path: 'notes#open'});
-await call('tilo_do', {path: 'notes#new-note', args: {title: noteTitle}});
+await otherAgent.call('tilo_do', {path: 'notes#open'});
+await otherAgent.call('tilo_do', {path: 'notes#new-note', args: {title: noteTitle}});
 // The first agent still acts after the second did: it lists the notes, the
 // second agent's among them.
-const firstAnswer = new Promise(resolve => {
-  let seen = '';
-  mcp.stdout.on('data', chunk => { seen += chunk; if (seen.includes('"id":3')) resolve(seen); });
-});
-mcp.stdin.write(`${JSON.stringify({jsonrpc: '2.0', id: 3, method: 'tools/call', params: {name: 'tilo_ls', arguments: {path: 'notes'}}})}\n`);
-const firstSaid = await Promise.race([firstAnswer, sleep(stepLimit(4)).then(() => 'no answer')]);
-report.firstAfterSecond = firstSaid.slice(-600);
-if (!firstSaid.includes(noteTitle)) await fail(`the first agent no longer reads the workspace after the second acted: ${firstSaid.slice(-600)}`);
+const firstSaid = await mcp.call('tilo_ls', {path: 'notes'});
+if (!firstSaid.includes(noteTitle)) await fail(`the first agent no longer reads the workspace after the second acted`);
 // The window the second agent's open put on the workspace's shared desktop
 // reaches the person's page as a window of Notes, and its content shows the
 // note it wrote. On a failure, what the page holds: its text, and the address it is at, which
@@ -505,12 +514,12 @@ const pageWorkspace = await first.evaluate(`document.getElementById('tilo-page')
 await first.navigate(`${site}/w/${pageWorkspace}/notes`);
 const opened = await first.waitFor(`[...document.querySelectorAll('#tilo-page [data-a=activate][data-t^="note-"]')]
   .some(row => (row.innerText || '').includes(${JSON.stringify(noteTitle)}))`, {timeout: stepLimit(4)}).then(() => 'shown').catch(() => '');
-if (!opened) await fail(`the person's tab showing the note the second agent opened never happened: ${await briefly(first, windowsHeld, '(the page did not answer)')}; the second agent was answered: ${JSON.stringify(report.secondAgent ?? []).slice(0, 1500)}`);
+if (!opened) await fail(`the person's tab showing the note the second agent opened never happened: ${await briefly(first, windowsHeld, '(the page did not answer)')}; successful calls: ${JSON.stringify(report.calls)}`);
 const windowText = `(document.getElementById('tilo-page')?.innerText ?? '')`;
 report.noteWindow = await first.evaluate(`(${windowText}).replace(/\s+/g, ' ').slice(0, 2000)`)
   .catch(() => '(the tab did not answer)');
 await until(first, `(${windowText}).includes(${JSON.stringify(noteTitle)})`, 'the person\'s tab showing the second agent\'s note', stepLimit(3));
-otherAgent.stdin.end();
+otherAgent.close();
 mark('a second agent on the computer wrote a note the tab shows, the first still connected');
 
 // Loaded again while the agent's MCP server is still connected, the tab is the
@@ -529,7 +538,7 @@ if (how !== 'presented') {
 if (pageWorkspace) await first.navigate(`${site}/w/${pageWorkspace}`);
 await until(first, `(document.querySelector('#tilo-page .tilo-people')?.innerText ?? '').includes(${JSON.stringify(agentName)})`,
   `${agentName} present in the workspace after a reload`, stepLimit(2));
-mcp.stdin.end();
+mcp.close();
 const after = await person(first);
 mark('the tab reloaded as the same person, with the agent still there');
 report.reloaded = after;
@@ -559,20 +568,19 @@ const beforeSignIn = await clipboardNow(second);
 await click(second, 'first-screen-agent-sign-in');
 await until(second, `document.documentElement.dataset.firstScreen === 'waiting'`, 'the first screen answering the click on Sign in with your agent');
 const again = await copied(second, 'the sign-in prompt', beforeSignIn);
-report.signInPrompt = again;
 const signIn = commandOf(again);
-if (!signIn) await fail(`the sign-in prompt names no ticket or code: ${again}`);
+if (!signIn) await fail(`the sign-in prompt names no ticket or code`);
 const approved = await tilo(signIn.kind === 'device add'
   ? ['device', 'add', signIn.ticket]
   : ['login', signIn.code, ...(signIn.site ? ['--site', signIn.site] : [])]);
-report.approve = approved;
-if (approved.code !== 0) await fail(`tilo login did not approve the tab (${approved.code}): ${approved.stderr}${approved.stdout}`);
+report.approve = {code: approved.code};
+if (approved.code !== 0) await fail(`tilo login did not approve the tab (${approved.code})`);
 // The person's root stays in the tab that set it up, so the computer that ran `tilo device add`
 // holds none: it hands the signing on, and the first tab, which holds the root, asks about the
 // browser it would sign in and approves it.
 if (signIn.kind === 'device add') {
   if (!/handed the signing on/.test(approved.stdout)) {
-    await fail(`tilo device add did not hand the signing on from a computer with no root: ${approved.stdout}${approved.stderr}`);
+    await fail(`tilo device add did not hand the signing on from a computer with no root`);
   }
   const askedAbout = await until(first, `(() => {
     const bar = document.getElementById('tilo-sign-in');
