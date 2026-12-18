@@ -761,7 +761,15 @@ view workspace_view(a: Assistant, ag: workspace.Agent, who: Actor) {
                                 secondary: chat.standing(sub),
                                 parent: parent_key,
                             ) {
-                                on select: set(renaming_thread, .none).then(set(place, key))
+                                on select: chat
+                                    .prepare_agent_draft(
+                                        chat.conversations,
+                                        s.id,
+                                    )
+                                    .then(
+                                        set(renaming_thread, .none),
+                                    )
+                                    .then(set(place, key))
                                 menu: {
                                     if sub.stands == .working or sub.stands == .needs_person {
                                         ui.MenuItem(
@@ -1210,7 +1218,14 @@ view workspace_inspector(
                                     selected: place == "/sub/{s.id}",
                                     dense: true,
                                 ) {
-                                    on activate: set(place, "/sub/{s.id}")
+                                    on activate: chat
+                                        .prepare_agent_draft(
+                                            chat.conversations,
+                                            s.id,
+                                        )
+                                        .then(
+                                            set(place, "/sub/{s.id}"),
+                                        )
                                 }
                             }
                         }
@@ -1338,7 +1353,14 @@ view workspace_inspector(
                                     selected: place == "/sub/{s.id}",
                                     dense: true,
                                 ) {
-                                    on activate: set(place, "/sub/{s.id}")
+                                    on activate: chat
+                                        .prepare_agent_draft(
+                                            chat.conversations,
+                                            s.id,
+                                        )
+                                        .then(
+                                            set(place, "/sub/{s.id}"),
+                                        )
                                 }
                             }
                         }
@@ -1378,6 +1400,8 @@ view sub_agents_panel(
     place: State<Text>,
 ) {
     state history_limit: Int = 8
+    state answering: Text = ""
+    state sent_to: Text = ""
     let ordered = work_order(subs)
     let history_jobs = ordered.filter(s -> not is_sub_active(s))
     let working = ordered.filter(s -> s.sub?.stands == .some(.working)).count()
@@ -1425,7 +1449,7 @@ view sub_agents_panel(
                 stack(gap: .related) {
                     for s in ordered.filter(s -> is_sub_active(s)) {
                         if let sub = s.sub {
-                            sub_agent_card(a, s, sub, place)
+                            sub_agent_card(a, s, sub, place, answering, sent_to)
                         }
                     }
                 }
@@ -1434,7 +1458,7 @@ view sub_agents_panel(
                     stack(gap: .related) {
                         for s in history_jobs.take(history_limit) {
                             if let sub = s.sub {
-                                sub_agent_card(a, s, sub, place)
+                                sub_agent_card(a, s, sub, place, answering, sent_to)
                             }
                         }
                         if history_jobs.len() > history_limit {
@@ -1479,9 +1503,18 @@ view produced_items(items: List<workspace.Produced>) {
 }
 
 /// Open the conversation from the whole card. Keep Stop out of the primary tap target.
-view sub_agent_card(a: Assistant, s: workspace.Agent, sub: workspace.Sub, place: State<Text>) {
+view sub_agent_card(
+    a: Assistant,
+    s: workspace.Agent,
+    sub: workspace.Sub,
+    place: State<Text>,
+    answering: State<Text>,
+    sent_to: State<Text>,
+) {
     ui.Card(item: s, accessible_name: sub.job) {
-        on activate: set(place, "/sub/{s.id}")
+        on activate: chat
+            .prepare_agent_draft(chat.conversations, s.id)
+            .then(set(place, "/sub/{s.id}"))
         body: {
             stack(gap: .related) {
                 row(gap: .related, align: .center) {
@@ -1491,7 +1524,7 @@ view sub_agent_card(a: Assistant, s: workspace.Agent, sub: workspace.Sub, place:
                     sub_badge(sub)
                     row(gap: .tight, align: .center, fill) {
                         ui.Text(s.name, role: .caption, lines: 1, truncate)
-                        if sub.role.trim() != "" and sub.role != s.name {
+                        if answering != s.id and sub.role.trim() != "" and sub.role != s.name {
                             ui.Text(
                                 sub.role,
                                 role: .caption,
@@ -1500,6 +1533,17 @@ view sub_agent_card(a: Assistant, s: workspace.Agent, sub: workspace.Sub, place:
                                 truncate,
                                 fill,
                             )
+                        }
+                    }
+                    if sub.stands == .needs_person and answering == s.id {
+                        ui.Button(
+                            "Close reply",
+                            icon: .x,
+                            role: .plain,
+                            icon_only: true,
+                            size: .small,
+                        ) {
+                            on press: set(answering, "")
                         }
                     }
                     if is_sub_active(s) {
@@ -1520,6 +1564,55 @@ view sub_agent_card(a: Assistant, s: workspace.Agent, sub: workspace.Sub, place:
                 ui.Text(sub.job, role: .subheading, lines: 3)
                 if sub.line.trim() != "" and sub.line != sub.job {
                     ui.Text(sub.line, role: .body, secondary: sub.stands != .needs_person, lines: 3)
+                }
+                if sub.stands == .needs_person {
+                    if let who = chat.agent_member(s) {
+                        let conversation = conversation_with(invoker.principal(), who)
+                        if answering == s.id {
+                            if let direct = conversation {
+                                if let draft = chat.draft_for(chat.conversations, direct, invoker) {
+                                    chat.draft_files(draft)
+                                    std.composer_draft(
+                                        draft,
+                                        "Reply",
+                                        chat
+                                            .send(
+                                                direct,
+                                                body: draft.body,
+                                                attachments: draft.files,
+                                                draft: .some(draft),
+                                            )
+                                            .then(
+                                                set(sent_to, s.id),
+                                            )
+                                            .then(
+                                                set(answering, ""),
+                                            ),
+                                        speakers: [who],
+                                        attach: .some(file.choose(chat.attach(draft))),
+                                        ready: not draft.files.is_empty(),
+                                    )
+                                }
+                            }
+                        } else {
+                            row(gap: .related, align: .center) {
+                                ui.Button("Reply", icon: .reply, size: .small) {
+                                    on press: chat
+                                        .prepare_agent_draft(
+                                            chat.conversations,
+                                            s.id,
+                                        )
+                                        .then(
+                                            set(answering, s.id),
+                                        )
+                                }
+                                if sent_to == s.id {
+                                    ui.Badge("Reply sent", tone: .success)
+                                    after 3s: set(sent_to, "")
+                                }
+                            }
+                        }
+                    }
                 }
                 produced_items(sub.produced)
             }
@@ -1658,25 +1751,6 @@ view sub_agent_pane(
                     .none,
                     typed,
                     "Message {s.name}",
-                    if let d = held {
-                        chat
-                            .send_with_files(
-                                chat.conversations,
-                                d,
-                                typed,
-                                reply_to: active_reply,
-                            )
-                            .then(set(replying, .none))
-                    } else {
-                        chat
-                            .write_to(
-                                chat.conversations,
-                                who,
-                                typed,
-                                reply_to: active_reply,
-                            )
-                            .then(set(replying, .none))
-                    },
                     stop,
                     said,
                     place,
@@ -1701,7 +1775,12 @@ view sub_agent_pane(
                 stack(gap: .tight, padding: .group) {
                     row(gap: .tight, align: .center, wrap: true) {
                         ui.Button(back_label, icon: .arrow_left, role: .plain, size: .small) {
-                            on press: set(place, back_path)
+                            on press: chat
+                                .prepare_agent_draft(
+                                    chat.conversations,
+                                    sub.started_by,
+                                )
+                                .then(set(place, back_path))
                         }
                         spacer()
                         sub_badge(sub)
@@ -1737,7 +1816,14 @@ view sub_agent_pane(
                                             .circle_check
                                         } else { .bot },
                                     ) {
-                                        on activate: set(place, "/sub/{kid.id}")
+                                        on activate: chat
+                                            .prepare_agent_draft(
+                                                chat.conversations,
+                                                kid.id,
+                                            )
+                                            .then(
+                                                set(place, "/sub/{kid.id}"),
+                                            )
                                     }
                                 }
                             }
@@ -2097,25 +2183,6 @@ view conversation(
                         thread,
                         typed,
                         "Ask your assistant",
-                        if let d = held {
-                            chat
-                                .send_with_files(
-                                    chat.conversations,
-                                    d,
-                                    typed,
-                                    reply_to: active_reply,
-                                )
-                                .then(set(replying, .none))
-                        } else {
-                            chat
-                                .write_to(
-                                    chat.conversations,
-                                    who,
-                                    typed,
-                                    reply_to: active_reply,
-                                )
-                                .then(set(replying, .none))
-                        },
                         stop,
                         said,
                         place,
@@ -2223,7 +2290,6 @@ view composer_bar(
     thread: Option<chat.Thread>,
     typed: State<RichText>,
     placeholder: Text,
-    send_action: Action,
     stop: Option<Action>,
     said: List<chat.Message>,
     place: State<Text>,
@@ -2270,11 +2336,57 @@ view composer_bar(
                             on press: chat.prepare_thread_draft(chat.conversations, t)
                         }
                     }
+                } else if ag.sub != .none {
+                    if draft == .none or held == .none {
+                        ui.Button(placeholder, icon: .pencil, fill) {
+                            on press: chat.prepare_agent_draft(chat.conversations, ag.id)
+                        }
+                    } else if let direct = held {
+                        if let d = draft {
+                            std.composer_draft(
+                                d,
+                                placeholder,
+                                chat
+                                    .send(
+                                        direct,
+                                        body: d.body,
+                                        reply_to: active_reply,
+                                        attachments: d.files,
+                                        draft: .some(d),
+                                    )
+                                    .then(set(replying, .none))
+                                    .then(sent),
+                                speakers: [who],
+                                stop: stop,
+                                ready: not d.files.is_empty(),
+                            )
+                        }
+                    }
                 } else {
                     std.composer(
                         typed,
                         placeholder,
-                        send_action.then(sent),
+                        if let d = held {
+                            chat
+                                .send_with_files(
+                                    chat.conversations,
+                                    d,
+                                    typed,
+                                    reply_to: active_reply,
+                                )
+                                .then(set(replying, .none))
+                                .then(sent)
+                        } else {
+                            chat
+                                .write_to(
+                                    chat.conversations,
+                                    who,
+                                    typed,
+                                    reply_to: active_reply,
+                                )
+                                .then(set(replying, .none))
+                                .then(sent)
+                        },
                         speakers: [who],
                         stop: stop,
                         ready: if let d = draft { not d.files.is_empty() } else { false },
@@ -2315,6 +2427,15 @@ view composer_bar(
                                                             chat.prepare_thread_draft(
                                                                 chat.conversations,
                                                                 t,
+                                                            )
+                                                        }
+                                                    } else if ag.sub != .none {
+                                                        if let d = draft {
+                                                            chat.insert_formatting(d, prefix)
+                                                        } else {
+                                                            chat.prepare_agent_draft(
+                                                                chat.conversations,
+                                                                ag.id,
                                                             )
                                                         }
                                                     } else {
@@ -3061,7 +3182,12 @@ view welcome(
                         role: .plain,
                         fill,
                     ) {
-                        on press: set(place, "/sub/{s.id}")
+                        on press: chat
+                            .prepare_agent_draft(
+                                chat.conversations,
+                                s.id,
+                            )
+                            .then(set(place, "/sub/{s.id}"))
                     }
                 }
             }

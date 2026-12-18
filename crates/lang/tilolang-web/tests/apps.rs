@@ -962,7 +962,8 @@ fn assistant_surfaces_questions_before_busy_jobs_and_pages_older_results() {
         "workspace/members",
         json!({"people":[
             {"actor":{"member":{"person":"ada"}},"name":"Ada"},
-            {"actor":{"member":{"agent":{"id":"assistant","person":"ada"}}},"name":"Assistant"}
+            {"actor":{"member":{"agent":{"id":"assistant","person":"ada"}}},"name":"Assistant"},
+            {"actor":{"member":{"agent":{"id":"a14","person":"ada"}}},"name":"Sam"}
         ]}),
     );
     let mut agents = vec![
@@ -1025,6 +1026,54 @@ fn assistant_surfaces_questions_before_busy_jobs_and_pages_older_results() {
             .1
             .contains("Review chapter 0")
     );
+    // Answer on the card, leave midway, then resume the same private
+    // draft from the conversation and send it back on the card.
+    fn button<'a>(body: &'a str, needle: &str) -> &'a str {
+        body.split("<button ")
+            .filter_map(|part| part.split_once("</button>").map(|(tag, _)| tag))
+            .find(|tag| tag.contains(needle))
+            .unwrap_or_else(|| panic!("missing button {needle}"))
+    }
+    let press = |body: &str, needle| {
+        fire(h, button(body, needle))["body"]
+            .as_str()
+            .expect("updated jobs")
+            .to_owned()
+    };
+    let writing = press(page, ">Reply<");
+    let editor = writing
+        .split_once("Include guests?")
+        .unwrap()
+        .1
+        .split_once("<textarea ")
+        .expect("quick reply")
+        .1
+        .split_once('>')
+        .unwrap()
+        .0;
+    let key = editor
+        .split_once("data-k=\"")
+        .unwrap()
+        .1
+        .split_once('"')
+        .unwrap()
+        .0;
+    let edit = json!({"kind":"edit","key":key,"text":"Invited guests only."});
+    let edited: Json = serde_json::from_str(&tilolang_web::web_act(h, &edit.to_string())).unwrap();
+    let closed = press(
+        edited["body"].as_str().unwrap(),
+        r#"aria-label="Close reply""#,
+    );
+    let direct = press(&closed, r#"data-nav-key="/sub/a14""#);
+    assert!(direct.contains(">Invited guests only.</textarea>"));
+    let jobs = press(&direct, r#"data-nav-key="/sub-agents""#);
+    let resumed = press(&jobs, ">Reply<");
+    assert!(resumed.contains(">Invited guests only.</textarea>"));
+    let sent = press(&resumed, r#"aria-label="Send""#);
+    assert!(sent.contains("Reply sent"));
+    let posted = press(&sent, r#"data-nav-key="/sub/a14""#);
+    assert_eq!(posted.matches("Invited guests only.").count(), 1);
+    assert!(!posted.contains(">Invited guests only.</textarea>"));
     assert!(tilolang_web::web_close_app(h));
 }
 

@@ -1260,6 +1260,18 @@ action prepare_thread_draft(all: Conversations, t: Thread) {
     }
 }
 
+/// A view can open the same private draft as Chat without navigating away.
+action prepare_agent_draft(all: Conversations, agent_id: Text) {
+    if let agent = workspace.agents.agents.find(x -> x.id == agent_id and x.sub != .none) {
+        if let who = agent_member(agent) {
+            let d = message_person(all, who)
+            if draft_for(all, d, invoker) == .none {
+                all.drafts.insert(Draft(conversation: d, body: RichText("")))
+            }
+        }
+    }
+}
+
 /// Whether a send names nothing to say: the draft's words when it sends one, else the body given.
 fn empty_writing(draft: Option<Draft>, body: RichText) -> Bool {
     if let writing = draft {
