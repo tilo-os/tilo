@@ -1,13 +1,18 @@
 """Copy historical Notes, Tasks and text files through two separately authorized Tilo CLIs."""
 
 import argparse
+import contextlib
 import json
 import os
 import subprocess
 import sys
 import unicodedata
 from pathlib import Path
-from uuid import UUID
+from uuid import UUID, uuid4
+
+
+# Files accepts at most this many bytes of text in one create-only write.
+MAX_TEXT_BYTES = 256 * 1024
 
 
 def require(condition, reason):
@@ -23,6 +28,9 @@ def cli(workspace, *args, calls=None):
 
 
 def parts(path):
+    # Files routes a leading slash or tilde to a computer's own disk.
+    require(isinstance(path, str) and not path.startswith(("/", "~")),
+            "Choose a relative path inside the workspace")
     names = path.split("/")
     require(all(x and x.strip() == x and len(x.encode()) <= 255 and x not in (".", "..") and not x.startswith("-")
                 and x == unicodedata.normalize("NFC", x) and x.isprintable()
@@ -30,29 +38,121 @@ def parts(path):
     return names
 
 
+def file_result(workspace, action, *args):
+    reply = cli(workspace, "do", action, *args)
+    require(isinstance(reply, dict) and reply.get("status") == "ok"
+            and isinstance(reply.get("result"), dict),
+            "Files did not complete the read")
+    return reply["result"]
+
+
 def entries(workspace, folder):
-    args = ["folder=" + folder] if folder else []
-    page = cli(workspace, "do", "files#list", *args)["result"]
-    require(page["folder"] == folder and page["next"] is None
-            and len(page["entries"]) == page["total"], "Incomplete folder listing")
-    return page["entries"]
-
-
-def read(workspace, path):
-    result = cli(workspace, "do", "files#read-text", "file=" + path)["result"]
-    require(result["file"] == path and result["from"] == 0 and result["next"] is None
-            and len(result["text"].encode()) == result["size"], "Incomplete text file")
-    return result["text"]
-
-
-def export_files(workspace, folder="", unsupported=None):
+    # The CLI parses option values as JSON and treats a bare @- as stdin.
+    args = ["folder=" + json.dumps(folder)] if folder else []
     rows = []
-    for entry in entries(workspace, folder):
+    total = None
+    while True:
+        start = len(rows)
+        cursor = [f"from={start}"] if start else []
+        page = file_result(workspace, "files#list", *args, *cursor)
+        if total is None:
+            total = page["total"]
+        # A historical listing that fits in one answer need not carry a cursor.
+        position = page.get("from", 0 if not start and page["next"] is None else None)
+        require(page["folder"] == folder and type(page["total"]) is int and page["total"] == total
+                and type(position) is int and position == start
+                and isinstance(page["entries"], list), "Folder listing changed during the read")
+        rows.extend(page["entries"])
+        if page["next"] is None:
+            require(len(rows) == total == len({row["name"] for row in rows}),
+                    "Incomplete or repeated folder entries")
+            return rows
+        require(type(page["next"]) is int and start < page["next"] == len(rows) < total,
+                "Incomplete folder listing")
+
+
+def file_version(row, *, optional=False):
+    require(type(row.get("size")) is int and 0 <= row["size"] <= MAX_TEXT_BYTES,
+            "Files accepts up to 256 KiB of text")
+    # A single legacy response can lack both fields. Never accept partial
+    # identity information, or a missing version for an explicit selection.
+    if optional and "id" not in row and "changed" not in row:
+        return None
+    require(isinstance(row.get("id"), str) and row["id"] and type(row.get("changed")) is int
+            and row["changed"] >= 0,
+            "Files did not identify this version of the file")
+    return row["id"], row["changed"], row["size"]
+
+
+def read(workspace, path, *, version=None, source_versions=None):
+    parts(path)
+    if source_versions is not None and path in source_versions and version is not None:
+        require(source_versions[path] == version, "Source changed during export")
+
+    def fetch(offset):
+        args = ["file=" + json.dumps(path)]
+        if offset:
+            args.append(f"from={offset}")
+        page = file_result(workspace, "files#read-text", *args)
+        require(page["file"] == path and type(page["from"]) is int and page["from"] == offset
+                and isinstance(page["text"], str), "Invalid text page")
+        return page
+
+    first = page = fetch(0)
+    observed = file_version(first, optional=version is None)
+    size = first["size"]
+    if version is not None:
+        require(observed == version, "File changed after listing")
+    if source_versions is not None:
+        # Even when a legacy listing lacks IDs, retain the version the read
+        # returned. These identities never enter the portable archive.
+        require(source_versions.setdefault(path, observed) == observed, "Source changed during export")
+
+    # The cursor counts Unicode characters. The write limit and final check use bytes.
+    chunks = [first["text"]]
+    offset = len(first["text"])
+    total = first.get("total", offset)
+    require(type(total) is int and 0 <= total <= size, "Invalid text length")
+    while page["next"] is not None:
+        require(page["text"] and type(page["next"]) is int
+                and page["next"] == offset < total, "Incomplete text page")
+        page = fetch(offset)
+        require(observed is not None and file_version(page) == observed and type(page.get("total")) is int
+                and page["total"] == total, "File changed between pages")
+        chunks.append(page["text"])
+        offset += len(page["text"])
+    result = "".join(chunks)
+    require(total == offset and len(result.encode()) == size, "Incomplete text file")
+    return result
+
+
+def selected_entries(workspace, paths):
+    """List just the containing folders. Never descend into a selected directory."""
+    require(paths, "Select at least one file")
+    validate_paths(paths)
+    folders = {}
+    selected = []
+    for index, path in enumerate(paths, 1):
+        folder, _, name = path.rpartition("/")
+        if folder not in folders:
+            folders[folder] = {entry["name"]: entry for entry in entries(workspace, folder)}
+        match = folders[folder].get(name)
+        require(match is not None and match["path"] == path and match["kind"] == "file",
+                f"Selection {index} must name one visible file. Check the exact path and access.")
+        selected.append((folder, match))
+    return selected
+
+
+def export_files(workspace, folder="", unsupported=None, *, only=None, versions=None, native=False):
+    rows = []
+    listing = (selected_entries(workspace, only) if only is not None
+               else ((folder, entry) for entry in entries(workspace, folder)))
+    for parent, entry in listing:
         path = entry["path"]
-        require(parts(path) == ([*parts(folder)] if folder else []) + [entry["name"]],
+        require(parts(path) == ([*parts(parent)] if parent else []) + [entry["name"]],
                 "Unexpected file path")
         if entry["kind"] == "folder":
-            children = export_files(workspace, path, unsupported)
+            children = export_files(workspace, path, unsupported, versions=versions, native=native)
             if unsupported is not None and not children:
                 unsupported.append({"folder": path, "reason": "No readable files"})
                 continue
@@ -61,43 +161,76 @@ def export_files(workspace, folder="", unsupported=None):
         else:
             require(entry["kind"] == "file", "Unknown file type")
             try:
-                text = read(workspace, path)
+                version = file_version(entry, optional=only is None and not native)
+                text = read(workspace, path, version=version, source_versions=versions)
                 require(len(text.encode()) == entry["size"], "File size changed")
-            except (ValueError, subprocess.CalledProcessError):
+            except (ValueError, subprocess.CalledProcessError) as error:
+                reason = (str(error) if type(error) is ValueError else
+                          "Files could not read this file as text. Check the format and your access.")
                 if unsupported is None:
-                    raise
-                unsupported.append({"file": path, "reason": "Incomplete or unreadable as text"})
+                    guidance = "Run inspect files with the same selection."
+                    raise ValueError(f"{reason.rstrip('.')}. {guidance}") from error
+                unsupported.append({"file": path, "reason": reason})
                 continue
             rows.append({"path": path, "text": text})
     return rows
 
 
-def files_by_path(rows):
+def validate_paths(paths):
     names = {}
     folders = set()
-    expected = {}
-    for row in rows:
-        require(set(row) == {"path", "text"} and isinstance(row["text"], str), "Invalid file")
-        path = row["path"]
+    seen = set()
+    for path in paths:
         components = parts(path)
         for end in range(1, len(components) + 1):
             prefix = "/".join(components[:end])
             require(names.setdefault(prefix.casefold(), prefix) == prefix, "Ambiguous path")
             if end < len(components):
                 folders.add(prefix)
-        require(path not in expected, "Duplicate path")
-        expected[path] = row["text"]
-    require(not folders.intersection(expected), "File also used as folder")
-    return expected
+        require(path not in seen, "Duplicate path")
+        seen.add(path)
+    require(not folders.intersection(seen), "File also used as folder")
+    return folders
+
+
+def file_plan(rows):
+    for row in rows:
+        require(isinstance(row, dict) and set(row) == {"path", "text"}
+                and isinstance(row["text"], str), "Invalid file")
+        require(len(row["text"].encode()) <= MAX_TEXT_BYTES, "Files accepts up to 256 KiB of text")
+    folders = validate_paths(row["path"] for row in rows)
+    return {row["path"]: row["text"] for row in rows}, folders
+
+
+def destination_index(workspace, sizes, folders):
+    """Refuse an unexpected tree from its metadata before opening any file."""
+    found = {}
+    pending = [""]
+    conflict = "Destination contains other files or folders. Nothing replaced."
+    while pending:
+        parent = pending.pop()
+        listing = entries(workspace, parent)
+        require(listing or not parent, conflict)
+        for entry in listing:
+            path = entry["path"]
+            require(parts(path) == ([*parts(parent)] if parent else []) + [entry["name"]], conflict)
+            if entry["kind"] == "folder":
+                require(path in folders and entry.get("size") is None, conflict)
+                pending.append(path)
+            else:
+                require(entry["kind"] == "file" and path in sizes and path not in found
+                        and type(entry.get("size")) is int and entry["size"] == sizes[path], conflict)
+                found[path] = file_version(entry, optional=True)
+    return found
 
 
 def restore_files(workspace, rows):
-    expected = files_by_path(rows)
-    current = export_files(workspace)
-    files_by_path(current)
-    require(all(expected.get(row["path"]) == row["text"] for row in current),
-            "Destination contains other files. Nothing replaced.")
-    present = {row["path"] for row in current}
+    expected, folders = file_plan(rows)
+    sizes = {path: len(text.encode()) for path, text in expected.items()}
+    present = destination_index(workspace, sizes, folders)
+    for path, version in present.items():
+        require(read(workspace, path, version=version) == expected[path],
+                "Destination contains different text. Nothing replaced.")
     for path, text in expected.items():
         if path in present:
             continue
@@ -115,10 +248,15 @@ def restore_files(workspace, rows):
                     and result["replaced"] is False, guidance)
         except (subprocess.CalledProcessError, KeyError, TypeError, ValueError) as error:
             raise ValueError(guidance) from error
-        require(any(entry["path"] == path for entry in entries(workspace, folder))
-                and read(workspace, path) == text, "File readback differs")
-    require({r["path"]: r["text"] for r in export_files(workspace)} == expected,
-            "File tree differs after import")
+        after = destination_index(workspace, sizes, folders)
+        require(path in after and after == {**present, path: after[path]},
+                "Destination changed during file creation")
+        require(read(workspace, path, version=after[path]) == text, "File readback differs")
+        present = after
+    final = destination_index(workspace, sizes, folders)
+    require(final == present and final.keys() == expected.keys(), "File tree differs after import")
+    for path, version in final.items():
+        require(read(workspace, path, version=version) == expected[path], "File readback differs")
     print(f"Verified {len(rows)} files")
 
 
@@ -376,10 +514,10 @@ def unique_object(pairs):
     return result
 
 
-def snapshot(workspace, kind, native=False):
+def snapshot(workspace, kind, native=False, *, only=None, versions=None):
     if kind == "files":
-        rows = export_files(workspace)
-        files_by_path(rows)
+        rows = export_files(workspace, only=only, versions=versions, native=native)
+        file_plan(rows)
         return rows
     if native:
         rows = records(workspace, "so.tilo." + kind, "notes" if kind == "notes" else "items",
@@ -391,9 +529,52 @@ def snapshot(workspace, kind, native=False):
 def require_owner(workspace):
     account = subprocess.run(["tilo", "--json", "do", "account/workspaces#list"],
                              check=True, stdout=subprocess.PIPE)
-    workspaces = json.loads(account.stdout)["result"]["workspaces"]
-    require(any(w["id"] == str(workspace) and w["role"] == "owner" and w["kept_here"]
+    reply = json.loads(account.stdout)
+    require(isinstance(reply, dict) and reply.get("status") == "ok",
+            "Could not confirm workspace ownership")
+    workspaces = reply["result"]["workspaces"]
+    require(any(w["id"] == str(workspace) and w["role"] == "owner" and w["kept_here"] is True
                 for w in workspaces), "Choose a local workspace you own")
+
+
+def publish(path, data, *, indent=None):
+    """Finish a private file before making its requested name visible."""
+    require(path.name and path.name != "..", "Choose a new output filename")
+    with contextlib.ExitStack() as resources:
+        # Keep the same parent for creation, publication and cleanup, even if
+        # a directory is renamed. Do not follow symlinks in the output path.
+        parent = None
+        for part in path.parent.parts or (".",):
+            parent = os.open(part, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=parent)
+            resources.callback(os.close, parent)
+
+        staging = f".tilo-transfer-{uuid4().hex}.tmp"
+        require(staging != path.name, "Choose a different output filename")
+        flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW
+        fd = os.open(staging, flags, 0o600, dir_fd=parent)
+        resources.callback(os.close, fd)
+
+        def still_ours():
+            staged = os.stat(staging, dir_fd=parent, follow_symlinks=False)
+            return os.path.samestat(staged, os.fstat(fd))
+
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8", closefd=False) as out:
+                json.dump(data, out, indent=indent)
+                out.flush()
+                os.fsync(fd)
+            require(still_ours(), "Temporary output changed during export")
+            # link creates the final name only if absent, including when a
+            # second exporter or a dangling symlink already owns that name.
+            os.link(staging, path.name, src_dir_fd=parent, dst_dir_fd=parent, follow_symlinks=False)
+        finally:
+            with contextlib.suppress(FileNotFoundError):
+                if still_ours():
+                    os.unlink(staging, dir_fd=parent)
+        try:
+            os.fsync(parent)
+        except OSError as error:
+            raise ValueError("Output complete but directory sync failed. Check the file before retrying.") from error
 
 
 def main():
@@ -407,7 +588,12 @@ def main():
                         help="Confirm exclusive offline access for non-atomic pin and priority writes")
     parser.add_argument("--native-source", action="store_true",
                         help="Read native Notes, Tasks or Files from a local workspace you own")
+    parser.add_argument("--only-file", action="append", metavar="PATH",
+                        help="Inspect or export this exact native workspace file. Repeat for more files.")
     args = parser.parse_args()
+    if args.only_file is not None and (not args.native_source or args.kind != "files"
+                                       or args.operation == "import"):
+        parser.error("--only-file requires inspect or export files with --native-source")
     if args.native_source and args.operation == "import":
         parser.error("--native-source is only for inspect and export")
     kind = args.kind
@@ -422,8 +608,12 @@ def main():
         try:
             if kind == "files":
                 report["unsupported"] = []
-                rows = export_files(args.workspace, unsupported=report["unsupported"])
-                files_by_path(rows)
+                if args.only_file is not None:
+                    report["selected_files"] = args.only_file
+                    report["outside_scope"].append("Every file outside the selection")
+                rows = export_files(args.workspace, unsupported=report["unsupported"],
+                                    only=args.only_file, native=args.native_source)
+                file_plan(rows)
                 if report["unsupported"]:
                     report["retain_entire_collection"] = True
             else:
@@ -432,17 +622,17 @@ def main():
         except (ValueError, KeyError, TypeError, OSError, subprocess.CalledProcessError) as error:
             report["retain_entire_collection"] = True
             report["reason"] = str(error) if type(error) is ValueError else "Read failed"
-        with args.file.open("x", encoding="utf-8") as out:
-            json.dump(report, out, indent=2)
+        publish(args.file, report, indent=2)
         require("retain_entire_collection" not in report, "Review the collection manifest")
     elif args.operation == "export":
-        rows = snapshot(args.workspace, kind, args.native_source)
+        versions = {}
+        rows = snapshot(args.workspace, kind, args.native_source, only=args.only_file, versions=versions)
         require(rows, "No records found. No archive written.")
-        data = snapshot(args.workspace, kind, args.native_source)
+        data = snapshot(args.workspace, kind, args.native_source, only=args.only_file, versions=versions)
         require(data == rows, "Source changed during export")
-        with args.file.open("x", encoding="utf-8") as out:
-            json.dump({"version": 1, "source": str(args.workspace), "kind": kind, "rows": data}, out)
-        print(f"Exported {len(data)} {kind}")
+        publish(args.file, {"version": 1, "source": str(args.workspace), "kind": kind, "rows": data})
+        label = "selected files" if args.only_file is not None else kind
+        print(f"Exported {len(data)} {label}")
     else:
         require(args.confirm_destination == args.workspace, "Confirm the exact destination UUID")
         archive = json.loads(args.file.read_bytes(), object_pairs_hook=unique_object)
@@ -461,6 +651,8 @@ def main():
 if __name__ == "__main__":
     try:
         main()
+    except FileExistsError:
+        sys.exit("Transfer stopped: output already exists. Choose a new filename.")
     except (ValueError, KeyError, TypeError, OSError, subprocess.CalledProcessError) as error:
         reason = str(error) if type(error) is ValueError else "CLI, archive or filesystem error"
         sys.exit(f"Transfer stopped: {reason}")

@@ -72,6 +72,10 @@ the check. A separate, unaffected profile can still start normally.
 3. For urgent access, the owner can save individual documents through the
    previous build's normal export actions where available. Exported content
    cannot restore membership, consent, permissions or change history.
+   If the owner already has authorized access to a working native copy,
+   [copy only the text files you need](../tools/workspace-transfer/README.md#copy-only-the-text-files-you-need).
+   The tool needs a working CLI and service. It cannot read a refused
+   profile. Keep the original intact even after checking the copies.
 
 There is no automatic conversion. Do not reset membership, re-create the
 workspace, move identity files between devices or connect old peers to a

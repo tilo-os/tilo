@@ -14,6 +14,13 @@ the CLI and service if this action is unavailable. Never substitute `files put`.
 The reader needs the selected-workspace content fix and headless record export support.
 Keep the plaintext archives private. Only use archives you made and reviewed yourself.
 
+Choose a private output directory on a filesystem that supports hard links. Use a new
+filename and a path without symlinks. For both export and inspection, the tool finishes
+and syncs a private file in that directory before publishing the final name. If two
+copies race for one name, only one can create it. A failed write leaves that name free
+for retry unless another writer took it. After a power loss or forced termination,
+a hidden `.tilo-transfer-*.tmp` may remain. Never import a staging file.
+
 ## What can move
 
 - Tasks carries backlog or completed issue titles and completion state. Bodies, labels,
@@ -22,12 +29,57 @@ Keep the plaintext archives private. Only use archives you made and reviewed you
 - Notes carries uniquely titled, single-block Markdown notes. Readback uses Markdown export
   so emphasis is checked. Nested notes must follow their parent in depth-first order. Tags, pictures, links and multi-block notes require
   manual export. Block identifiers and edit history remain on the source.
-- Files carries complete UTF-8 text returned by a single path read, including relative paths.
-  Binary files, partial reads, paged folders and empty folders require manual export.
+- Files carries complete UTF-8 text up to 256 KiB per file, including relative paths.
+  It checks all pages of a folder listing or long document and the final byte count.
+  Binary files, larger documents, incomplete reads and empty folders need separate review.
   File metadata and old content references are not restored.
 - Other applications, discussions, membership and cross-resource relationships require separate
   review on the old system. The tool only inspects the requested collection. Review inbound
   references and any associations outside these views before using the copies.
+
+## Copy only the text files you need
+
+Use this when an unrelated binary file or empty folder prevents a whole-tree export.
+You need a working native source that you own and keep locally. If startup refused
+the profile, [preserve the complete profile and backups](../../docs/recovery.md#when-workspace-membership-fails-verification-after-an-upgrade).
+This tool uses the authorized CLI. It cannot open the underlying store.
+
+Pause other writers and sync. Confirm the source UUID with `tilo --json do account/workspaces#list`.
+Use the exact relative paths shown in Files. Repeat `--only-file` for every document you
+want together in one archive. For example, from this directory run the following review.
+
+```sh
+python3 transfer.py inspect files "$SOURCE" review.json --native-source \
+    --only-file 'Studio/Brief.md' --only-file 'Studio/Costs.csv'
+```
+
+Check the selected paths and count in the private report. The tool lists their containing
+folders and reads only the named files. A directory does not select its contents. A missing,
+unreadable or changed selection stops the export. Both reads must agree on the path,
+file ID, modification time, byte size and text. A replacement with identical text still
+stops the copy. The archive contains only each path and its text alongside the archive
+header. Check the path, access and file format on the source. Keep unsupported documents
+there. To copy a smaller set, explicitly review that set again. Omitting every
+`--only-file` requests the entire tree.
+
+```sh
+python3 transfer.py export files "$SOURCE" selected.json --native-source \
+    --only-file 'Studio/Brief.md' --only-file 'Studio/Costs.csv'
+```
+
+Use new filenames and keep both outputs private. Review the paths and text in the archive
+before moving it. In a separate, empty destination that you own, confirm the destination UUID
+independently and import the same archive as a unit.
+
+```sh
+python3 transfer.py import files "$DESTINATION" selected.json --confirm-destination "$CONFIRMED_UUID"
+```
+
+After an interruption, retry this same import with the unchanged archive. Matching copies
+are left in place. The importer checks visible names, types and sizes before reading
+file bodies, after each creation and at final verification. An extra file or folder
+stops the import without opening the extra file. Check the copies before relying on
+them. Retain the original workspace, including all unselected data.
 
 ## Native content from a recent workspace
 
@@ -104,6 +156,9 @@ earlier actions remain visible. If verification fails, keep the old environment 
 new records before deciding whether to continue. No rollback step writes to the source.
 
 ## Product check
+
+Run `python3 -m unittest test_files` from this directory for the offline transfer checks.
+They use fictional CLI replies. The following product check requires separate disposable workspaces.
 
 The fictional source used the CLI, API and server from 0e60744816d on loopback. In a fresh
 disposable workspace the following actions prepare the fixture before export.
