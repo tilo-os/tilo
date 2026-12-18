@@ -376,12 +376,16 @@ const fn supported() -> bool {
 pub fn log_milestone(what: &str) {
     #[cfg(all(target_os = "linux", target_env = "gnu"))]
     {
+        use std::io::Write as _;
+
         // SAFETY: mallinfo2 only reads allocator statistics; it takes no
         // arguments and returns a plain struct by value.
         let info = unsafe { libc::mallinfo2() };
         let mib = |bytes: usize| bytes >> 20;
-        // A measurement line for the session log, like RENDERER-MEMORY.
-        eprintln!(
+        // A late trim can outlive the session log reader during shutdown.
+        // Losing a measurement must never panic the compositor.
+        let _ = writeln!(
+            std::io::stderr(),
             "HEAP-MILESTONE what={what} in_use_mib={} heap_free_mib={} rss_anon_mib={} mem_available_mib={}",
             mib(info.uordblks),
             mib(info.fordblks),

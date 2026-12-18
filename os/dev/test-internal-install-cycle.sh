@@ -612,8 +612,12 @@ target_reboot_started="$(date +%s)"
 boot_installed
 sign_in_after_reboot 13-greeter 13-desktop "$target_reboot_started"
 root_id=$(jq -er '.facts.tilo_root | select(test("^[0-9a-f-]{36}$"))' "$evidence/12-check-final.json")
+# A successful second login can hide a panic during the first shutdown.
+# Inspect headers as the signed-in user. Only a fixed marker crosses the console.
 probe=$(cat <<'PROBE'
 export LC_ALL=C
+reports="/var/home/$SUDO_USER/.cache/tilo/crashes"
+test ! -d "$reports" || runuser -u "$SUDO_USER" -- find "$reports" -maxdepth 1 -type f -name '*.log' -exec awk 'FNR==1 {session=($0=="tilo session panic")} session && /^contained:/ {if ($2=="no:") print "session-panic"; session=0}' {} +
 dev=$(findmnt -nro SOURCE --nofsroot /sysroot | head -1)
 partition=$(readlink -e "/dev/disk/by-partuuid/$root_id")
 dm=$(basename "$(readlink -e "$dev")")
@@ -625,6 +629,9 @@ printf '\ncapacity=%s,%s,%s\n' "$header" "$mapped" "$fs"
 PROBE
 )
 finish_installed 13-poweroff "root_id=$root_id; ${probe//$'\n'/; }"
+if grep -qx 'session-panic' <<< "$console_result"; then
+  die "the installed desktop panicked before the second login check"
+fi
 capacity=$(grep -E '^capacity=[0-9]*,[0-9]*,[0-9]*$' <<< "$console_result") || die "no capacity report from the installed system"
 IFS=, read -r header mapped fs <<< "${capacity#capacity=}"
 echo "LUKS header: ${header:-missing}, mapping: ${mapped:-missing}, filesystem: ${fs:-missing} bytes" >&2
