@@ -1636,7 +1636,16 @@ mod youtube {
             /// what it would do, they say yes, and the session delivers the call admitted. Answers
             /// what the action came to.
             fn call_and_approve(&self, action: &str, args: Vec<Value>) -> InvokeOutcome {
-                use tilolang_runtime::delegate::Invoked;
+                self.approve_until(action, args, None)
+            }
+
+            fn approve_until(
+                &self,
+                action: &str,
+                args: Vec<Value>,
+                stop: Option<&str>,
+            ) -> InvokeOutcome {
+                use tilolang_runtime::delegate::{Invocation, Invoked};
                 let mut outcome = self.call(action, args);
                 let mut asked = false;
                 loop {
@@ -1653,6 +1662,13 @@ mod youtube {
                         }
                         InvokeOutcome::WaitsJob { job, .. } => {
                             panic!("the run waits on the job {job}")
+                        }
+                        InvokeOutcome::Waits { .. }
+                            if stop.is_some_and(|target| {
+                                matches!(self.dispatch.waiting(), Invocation::Action { name, .. } if name == target)
+                            }) =>
+                        {
+                            return outcome;
                         }
                         InvokeOutcome::Waits { run, .. } => {
                             asked = true;
@@ -2458,6 +2474,51 @@ mod youtube {
             }
             0.0
         }
+
+        #[test]
+        fn a_pending_session_cannot_supply_readers_for_a_discarded_one() {
+            let w = Watch::new();
+            w.channel("field", "Field notes");
+            let video = w.video("v1", "At the lake", "field", "Field notes");
+            let pending_queue = || {
+                let outcome =
+                    w.approve_until("play", vec![Value::resource(&video)], Some("play_list"));
+                let InvokeOutcome::Waits { run, .. } = outcome else {
+                    panic!("playing asks to fill the queue")
+                };
+                run
+            };
+            let run = pending_queue();
+            let (action, args) = w.dispatch.asked();
+            let tilolang_runtime::RunOutcome::Waits { run, .. } = w.dispatch.confirm(&w.rt, &run)
+            else {
+                panic!("resuming asks after the queue is filled")
+            };
+            decline(&w.rt, &run);
+            assert_eq!(w.rt.read(&w.yt, "sessions").unwrap(), Value::List(vec![]));
+
+            // A second play has its own new session. The old queue's parent
+            // never reached the store and cannot inherit from this one.
+            let run = pending_queue();
+            let (_, fresh) = w.dispatch.asked();
+            assert_ne!(args.first(), fresh.first());
+            let Some(Value::Ref(old)) = args.first() else {
+                panic!("play_list targets a session")
+            };
+            let missing = format!("not found: {}", old.target.id_string());
+            let refused = w.rt.invoke_action(&me(), (action, args)).unwrap_err();
+            assert!(refused.to_string().contains(&missing), "{refused}");
+            decline(&w.rt, &run);
+            w.call_and_approve("play", vec![Value::resource(&video)]);
+            let Value::List(sessions) = w.rt.read(&w.yt, "sessions").unwrap() else {
+                panic!("the sessions are a collection")
+            };
+            let [Value::Ref(session)] = sessions.as_slice() else {
+                panic!("only the successful play made a session")
+            };
+            assert_eq!(w.text(&session.target, "track"), "v1");
+        }
+
         tilo_test_env::scenario! {
             fn the_community_marks_take_their_colours_and_what_they_skip_is_said;
 

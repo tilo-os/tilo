@@ -2884,6 +2884,65 @@ impl ResourceStore {
         rehearsal.or_else(named).map(|(run, _)| run.clone())
     }
 
+    /// An admitted call can fill a resource its caller just created. Its children
+    /// cannot inherit readers until the store sees that creation. Keep only a run
+    /// confined to that new resource and its new children with the creating run.
+    fn pending_creation(&self, run: &str) -> Option<String> {
+        if self.inner.runs.borrow().len() < 2 {
+            return None;
+        }
+        let pending = self.inner.unsent.borrow();
+        let commands = || {
+            pending
+                .iter()
+                .filter_map(|(of, command)| (of.as_deref() == Some(run)).then_some(command))
+        };
+        let (parent, writer) = commands().find_map(|command| match command {
+            Command::Put {
+                resource, stamp, ..
+            } if resource.read.is_none() => Some((resource.parent.as_ref()?, stamp)),
+            _ => None,
+        })?;
+        let same_writer =
+            |stamp: &Stamp| stamp.invoker == writer.invoker && stamp.acted_for == writer.acted_for;
+        let owner = pending
+            .iter()
+            .take_while(|(of, _)| of.as_deref() != Some(run))
+            .find_map(|(of, command)| match command {
+                Command::Put {
+                    id,
+                    resource,
+                    stamp,
+                    ..
+                } if id == parent && resource.read.is_none() && same_writer(stamp) => of.as_ref(),
+                _ => None,
+            })?;
+        let mut children = HashSet::new();
+        for command in commands() {
+            match command {
+                Command::Put {
+                    id,
+                    resource,
+                    stamp,
+                    ..
+                } if same_writer(stamp) => {
+                    if id != parent {
+                        if resource.parent.as_ref() != Some(parent)
+                            || (resource.read.is_some() && !children.contains(id))
+                        {
+                            return None;
+                        }
+                        children.insert(id);
+                    }
+                }
+                Command::Edit { id, stamp, .. }
+                    if same_writer(stamp) && (id == parent || children.contains(id)) => {}
+                _ => return None,
+            }
+        }
+        Some(owner.clone())
+    }
+
     /// Ends the run `run` taking back what it wrote, and only that: what other runs and people
     /// wrote while it was open stands. Told again, when `told`, as the store holds it now.
     fn take_back(&self, run: &str, told: bool) {
@@ -7381,28 +7440,32 @@ impl Store for ResourceStore {
     }
 
     fn end_run(&mut self, run: &str) -> Result<(), StoreError> {
+        let owner = self.pending_creation(run);
         {
             let mut runs = self.inner.runs.borrow_mut();
             let Some(at) = runs.iter().position(|(open, _)| open == run) else {
                 return Ok(());
             };
-            runs.remove(at);
+            let (_, before) = runs.remove(at);
+            if let Some((_, original)) = runs.iter_mut().find(|(id, _)| Some(id) == owner.as_ref())
+            {
+                for (id, was) in before {
+                    original.entry(id).or_insert(was);
+                }
+            }
             if runs.is_empty() {
                 self.inner.keys.borrow_mut().clear();
             }
         }
-        // What the run wrote is final once it ends: it is sent now, in order, though a run that
-        // waits on a call it made has not ended. A run inside a rehearsal wrote nothing of its
-        // own: the rehearsal holds it, to take back whole.
-        let ended = Some(run.to_owned());
+        // Keep the order and original stamps. Only the time of delivery changes.
         for (of, _) in self.inner.unsent.borrow_mut().iter_mut() {
-            if *of == ended {
-                *of = None;
+            if of.as_deref() == Some(run) {
+                of.clone_from(&owner);
             }
         }
         for heard in self.inner.heard.borrow_mut().iter_mut() {
-            if heard.run == ended {
-                heard.run = None;
+            if heard.run.as_deref() == Some(run) {
+                heard.run.clone_from(&owner);
             }
         }
         self.settle()
