@@ -512,22 +512,23 @@ impl Shape {
 }
 
 /// A preview can rebuild a drawing and move its bounds on every pointer
-/// event. Keep only the pointer, never callbacks from the old view.
+/// event. Measure drag travel against the box at press time, as on the web.
+/// Hover and hit testing still follow the current artwork.
 #[derive(Default)]
 struct DrawingDrag {
     key: Option<String>,
     cursor: Point,
-    held: bool,
+    held: Option<Rect>,
 }
 
-struct HeldPointer(Point);
+struct HeldPointer(Point, Rect);
 
 impl Drop for DrawingDrag {
     fn drop(&mut self) {
-        if self.held
+        if let Some(bounds) = self.held
             && let Some(key) = self.key.take()
         {
-            tilo_ui_base::motion::keep(key, None, HeldPointer(self.cursor));
+            tilo_ui_base::motion::keep(key, None, HeldPointer(self.cursor, bounds));
         }
     }
 }
@@ -1052,13 +1053,10 @@ impl Drawing {
 impl Drawing {
     /// The point as a fraction of the drawing's box: how shapes are placed, so a gesture reads
     /// plainly against them.
-    fn fraction(&self, point: Point) -> (f64, f64) {
-        let width = self.rect.width().max(1.0);
-        let height = self.rect.height().max(1.0);
-        (
-            (point.x - self.rect.x0) / width,
-            (point.y - self.rect.y0) / height,
-        )
+    fn fraction(rect: Rect, point: Point) -> (f64, f64) {
+        let width = rect.width().max(1.0);
+        let height = rect.height().max(1.0);
+        ((point.x - rect.x0) / width, (point.y - rect.y0) / height)
     }
 
     /// The gesture `event` makes on the drawing, when the pointer is over it: a pointer's move, a
@@ -1071,19 +1069,19 @@ impl Drawing {
         ) {
             self.hover(None);
         }
-        if self.drag.held
+        if self.drag.held.is_some()
             && let Some(cancel) = self.on_drag_cancel.as_mut()
             && (matches!(event, WindowEvent::Focused(false))
                 || matches!(event, WindowEvent::KeyboardInput {event,..} if event.state == ElementState::Pressed && event.logical_key == winit::keyboard::Key::Named(winit::keyboard::NamedKey::Escape)))
         {
-            self.drag.held = false;
+            self.drag.held = None;
             cancel();
             return true;
         }
         match event {
             WindowEvent::CursorMoved { position, .. } => {
                 self.drag.cursor = Point::new(position.x / scale_factor, position.y / scale_factor);
-                let (x, y) = self.fraction(self.drag.cursor);
+                let (x, y) = Self::fraction(self.rect, self.drag.cursor);
                 if self.rect.contains(self.drag.cursor)
                     && let Some(pointer) = self.on_pointer.as_mut()
                 {
@@ -1107,7 +1105,8 @@ impl Drawing {
                     }
                     return true;
                 }
-                if self.drag.held {
+                if let Some(bounds) = self.drag.held {
+                    let (x, y) = Self::fraction(bounds, self.drag.cursor);
                     if let Some(drag) = self.on_drag.as_mut() {
                         drag(x, y);
                     }
@@ -1128,8 +1127,8 @@ impl Drawing {
                 button: MouseButton::Left,
                 ..
             } if self.rect.contains(self.drag.cursor) => {
-                self.drag.held = true;
-                let (x, y) = self.fraction(self.drag.cursor);
+                self.drag.held = Some(self.rect);
+                let (x, y) = Self::fraction(self.rect, self.drag.cursor);
                 if let Some(pressure) = tilo_ui_base::pen::current().map(|pen| pen.pressure)
                     && let Some(pen) = self.on_pen.as_mut()
                 {
@@ -1150,7 +1149,7 @@ impl Drawing {
                 ..
             } if self.rect.contains(self.drag.cursor) => {
                 self.panning = true;
-                let (x, y) = self.fraction(self.drag.cursor);
+                let (x, y) = Self::fraction(self.rect, self.drag.cursor);
                 if let Some(start) = self.on_pan_start.as_mut() {
                     start(x, y);
                 }
@@ -1165,7 +1164,7 @@ impl Drawing {
                     return false;
                 }
                 self.panning = false;
-                let (x, y) = self.fraction(self.drag.cursor);
+                let (x, y) = Self::fraction(self.rect, self.drag.cursor);
                 if let Some(end) = self.on_pan_end.as_mut() {
                     end(x, y);
                 }
@@ -1176,11 +1175,10 @@ impl Drawing {
                 button: MouseButton::Left,
                 ..
             } => {
-                if !self.drag.held {
+                let Some(bounds) = self.drag.held.take() else {
                     return false;
-                }
-                self.drag.held = false;
-                let (x, y) = self.fraction(self.drag.cursor);
+                };
+                let (x, y) = Self::fraction(bounds, self.drag.cursor);
                 if let Some(end) = self.on_drag_end.as_mut() {
                     end(x, y);
                 }
@@ -1224,11 +1222,11 @@ impl Widget for Drawing {
         node_map: &mut HashMap<NodeId, *mut dyn Widget>,
     ) -> NodeId {
         if let Some(key) = &self.drag.key
-            && !self.drag.held
-            && let Some(HeldPointer(cursor)) = tilo_ui_base::motion::take_kept(key)
+            && self.drag.held.is_none()
+            && let Some(HeldPointer(cursor, bounds)) = tilo_ui_base::motion::take_kept(key)
         {
             self.drag.cursor = cursor;
-            self.drag.held = true;
+            self.drag.held = Some(bounds);
         }
         self.layout_dirty = false;
         let size = if self.fills_width {
@@ -1333,7 +1331,7 @@ impl Widget for Drawing {
     }
 
     fn wants_pointer_capture(&self) -> bool {
-        self.drag.held
+        self.drag.held.is_some()
             && (self.on_drag.is_some()
                 || self.on_drag_end.is_some()
                 || self.on_drag_at.is_some()

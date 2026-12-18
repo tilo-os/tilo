@@ -359,6 +359,44 @@ tilo_test_env::scenario! {
         assert_eq!(*hits.borrow(), [Some(0), None, Some(0), None]);
     }
 
+    phase resizing_the_preview_does_not_move_the_pointer;
+    {
+        use std::cell::RefCell;
+        use std::rc::Rc;
+        use winit::event::{DeviceId, ElementState, MouseButton, WindowEvent};
+
+        let travel = Rc::new(RefCell::new(Vec::new()));
+        let record = || {
+            let travel = Rc::clone(&travel);
+            Box::new(move |x, y| travel.borrow_mut().push((x, y))) as Box<dyn FnMut(f64, f64)>
+        };
+        let mut drawing = Drawing {
+            rect: Rect::new(0., 40., 16., 80.),
+            on_drag: Some(record()),
+            on_drag_end: Some(record()),
+            ..Drawing::default()
+        };
+        let moved = |y| WindowEvent::CursorMoved {
+            device_id: DeviceId::dummy(),
+            position: winit::dpi::PhysicalPosition::new(16., y),
+        };
+        let button = |state| WindowEvent::MouseInput {
+            device_id: DeviceId::dummy(),
+            state,
+            button: MouseButton::Left,
+        };
+        drawing.gesture(&moved(120.), 2.);
+        drawing.gesture(&button(ElementState::Pressed), 2.);
+        drawing.gesture(&moved(100.), 2.);
+        drawing.rect = Rect::new(4., 30., 20., 80.);
+        drawing.gesture(&moved(100.), 2.);
+        drawing.gesture(&button(ElementState::Released), 2.);
+        assert_eq!(*travel.borrow(), [(0.5, 0.25); 3]);
+        drawing.gesture(&button(ElementState::Pressed), 2.);
+        drawing.gesture(&button(ElementState::Released), 2.);
+        assert_eq!(travel.borrow().last(), Some(&(0.25, 0.4)));
+    }
+
     phase a_pen_presses_and_middles_pan;
     {
         use std::cell::RefCell;

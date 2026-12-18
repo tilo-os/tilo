@@ -80,6 +80,10 @@ action resize_dock(s: Shell, element: Text, origin: Float, x: Float, y: Float) (
     }
 }
 
+fn dock_face(size: Size) -> Float {
+    if size == .large { 40.0 } else if size == .regular { 32.0 } else { 26.0 }
+}
+
 /// Only the release writes to the document. The drag preview belongs to this run.
 view dock_grip(
     s: Shell,
@@ -95,13 +99,12 @@ view dock_grip(
     let side = edge == .left or edge == .right
     let scale = if fitted > 0.0 { fitted } else { extra?.scale ?? s.dock_scale }
     // A divider between groups, a short grip at each end of a single group.
-    // Both open into rails on the shared drawing motion. Only the ink changes
-    // during a drag, keeping the pointer's coordinate system stable.
+    // Match the resting tiles on every edge. Magnification lifts only the
+    // icons, while a resize moves the rails with the centre of the shelf.
     let breadth = if cap { 12.0 } else { 16.0 }
     let active = preview > 0.0
-    let extent = if dock_button_size(s, extra) == .large {
-        (40.0 * scale).max(36.0).min(48.0)
-    } else { 36.0 }
+    let extent = (dock_face(dock_button_size(s, extra)) * if active { preview } else { scale })
+        .max(36.0)
     let aimed = hovered != .none
     let stroke = if active { 2.0 } else if aimed { 1.5 } else if cap { 3.0 } else { 1.0 } / breadth
     let length = if active { 0.8 } else if aimed { 0.54 } else if cap { 3.0 / extent } else { 0.62 }
@@ -155,7 +158,7 @@ fn fitted_scale(s: Shell, room: Float, count: Int, running: Int) -> Float {
     } else {
         let size = dock_button_size(s, .none)
         let large = size == .large
-        let face = if large { 40.0 } else if size == .regular { 32.0 } else { 26.0 }
+        let face = dock_face(size)
         let gap = if s.dock_look == .tiles { 4.0 } else { 12.0 }
         let wave = if s.dock_zoom { 2.25 * s.dock_zoom_amount } else { 0.0 }
         let free = room - 60.0 - gap * count.to_float() - (12.0 - gap) * running.to_float()
