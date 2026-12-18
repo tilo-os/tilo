@@ -1720,7 +1720,12 @@ view notes(nb: Notebook) {
 
 /// One note in a list: its title, the start of its body, and a pin when it is pinned.
 view note_row(n: Note) {
-    ui.ListRow(title: meta(n).title, secondary: n.body.excerpt, mark: if n.pinned { .pin })
+    ui.ListRow(
+        title: meta(n).title,
+        wrap_title: true,
+        secondary: n.body.excerpt,
+        mark: if n.pinned { .pin },
+    )
 }
 
 /// A note's window of its own: its page, as a document the window is for.
@@ -1831,6 +1836,8 @@ template view note_page(
     // one page from the next.
     state page_place: Int = 0
     state page_ask: Int = 0
+    state children_open: Bool = true
+    state backlinks_open: Bool = true
     let sub_notes: List<Note> = nb.notes.filter(x -> x.parent == n and not x.archived)
     let backlinks: List<Note> = nb.notes.filter(
         other -> other != n
@@ -1911,34 +1918,44 @@ template view note_page(
         if not sub_notes.is_empty() or not backlinks.is_empty() {
             std.after_body {
                 if not sub_notes.is_empty() {
-                    section("Sub-notes ({sub_notes.len()})") {
-                        stack(gap: .tight) {
-                            for child in sub_notes {
-                                ui.ListRow(
-                                    title: meta(child).title,
-                                    secondary: child.body.excerpt,
-                                    icon: if child.pinned { .pin } else { .file_text },
-                                ) {
-                                    on activate: open(child)
-                                }
-                            }
-                            ui.Button("New sub-note", icon: .plus, role: .plain) {
-                                on press: new_child(n)
+                    ui.DisclosureRow(
+                        "Sub-notes ({sub_notes.len()})",
+                        dense: true,
+                        expanded: children_open,
+                    ) {
+                        on toggle(open: Bool): set(children_open, open)
+                        trailing: {
+                            add_child(n)
+                        }
+                        for child in sub_notes {
+                            ui.ListRow(
+                                title: meta(child).title,
+                                item: child,
+                                secondary: child.body.excerpt,
+                                wrap_title: true,
+                                icon: if child.pinned { .pin } else { .file_text },
+                            ) {
+                                on activate: open(child)
                             }
                         }
                     }
                 }
                 if not backlinks.is_empty() {
-                    section("Backlinks ({backlinks.len()})") {
-                        stack(gap: .tight) {
-                            for b in backlinks {
-                                ui.ListRow(
-                                    title: meta(b).title,
-                                    secondary: b.body.excerpt,
-                                    icon: .link,
-                                ) {
-                                    on activate: open(b)
-                                }
+                    ui.DisclosureRow(
+                        "Backlinks ({backlinks.len()})",
+                        dense: true,
+                        expanded: backlinks_open,
+                    ) {
+                        on toggle(open: Bool): set(backlinks_open, open)
+                        for b in backlinks {
+                            ui.ListRow(
+                                title: meta(b).title,
+                                item: b,
+                                secondary: b.body.excerpt,
+                                wrap_title: true,
+                                icon: .link,
+                            ) {
+                                on activate: open(b)
                             }
                         }
                     }

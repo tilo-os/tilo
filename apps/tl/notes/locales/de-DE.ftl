@@ -163,7 +163,7 @@ d-mapbyngl = Schlagwort~present
 d-2f5tmgbl = Schlagwort umbenennen~present
 
 d-ojfhuiuf = Untergeordnete hinzufügen
-    .w-new-sub-note = Untergeordnete Notiz
+    .w-new-sub-note = Neue Unternotiz
 
 d-5y75taxm = Notizknoten
 
@@ -199,7 +199,6 @@ d-akcqjax3 = Notizbuch
     .w-archive = Archivieren
     .w-copy-link = Link kopieren
     .w-sub-notes = Unternotizen ({ $len })
-    .w-new-sub-note = Neue Unternotiz
     .w-backlinks = Rückverweise ({ $len })
     .w-outline = Gliederung
     .w-tags = Schlagwörter
@@ -247,7 +246,6 @@ d-6wqou47w = Notizeditor
     .w-callout = Hinweisbox
     .w-divider = Trennlinie
     .w-sub-notes = Unternotizen ({ $len })
-    .w-new-sub-note = Neue Unternotiz
     .w-unpin = Loslösen
     .w-pin = Anpinnen
     .w-archive = Archivieren
