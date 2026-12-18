@@ -1301,6 +1301,23 @@ action open_file(p: Project, file: File) uses files (
     icon: .file_plus,
     label: "Open a file",
     did: "opened a file",
+) {
+    match file.text() {
+        .ok(text) => {
+            p.files.insert(file_entry(file, text))
+            p.trouble = ""
+        }
+        .err(why) => {
+            p.trouble = "Couldn’t open {file.name}: {why}"
+        }
+    }
+}
+
+/// A file handed to the project opens on its own entry, even when another file is open.
+action open_source(p: Project, file: File) -> Entry uses files (
+    icon: .file_plus,
+    label: "Open a source file",
+    did: "opened a file",
     opens: [
     "text/rust",
     "text/x-rust",
@@ -1355,24 +1372,22 @@ action open_file(p: Project, file: File) uses files (
     .svh,
 ],
 ) {
+    let text = ""
     match file.text() {
-        .ok(text) => {
-            let made = p.files.insert(
-                Entry(
-                    kind: .file,
-                    name: file.name,
-                    language: language_of(file.name),
-                    text: text,
-                    written: text,
-                ),
-            )
-            made
-            p.trouble = ""
+        .ok(words) => {
+            text = words
         }
         .err(why) => {
-            p.trouble = "Couldn’t open {file.name}: {why}"
+            std.refuse("Couldn’t open {file.name}: {why}")
         }
     }
+    p.trouble = ""
+    p.files.insert(file_entry(file, text))
+}
+
+/// A file imported as content has no device path. The words it came with are its saved text.
+fn file_entry(file: File, text: Text) -> Entry {
+    Entry(kind: .file, name: file.name, language: language_of(file.name), text: text, written: text)
 }
 
 /// Writes a file's text to the device, checking first that the bytes there are the ones this

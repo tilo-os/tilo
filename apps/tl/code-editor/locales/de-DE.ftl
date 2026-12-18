@@ -877,6 +877,13 @@ d-ip74dfdt = Open a file
 
 d-ip74dfdt-file = Datei
 
+d-p4ng7pfi = Quellcodedatei öffnen
+    .doc = Zeigt die übergebene Datei im Editor an, auch wenn im Projekt bereits eine andere Datei geöffnet ist.
+    .did = öffnete eine Datei
+    .w-couldn-t-open = { $name } konnte nicht geöffnet werden. { $why }
+
+d-p4ng7pfi-file = Datei
+
 d-pgtuoai2 = Speichern
     .doc = Writes a file's text to the device, checking first that the bytes there are the ones this project read: a file something else changed is not written over without the person saying so.
     .w-a-folder-has-no-text = A folder has no text
