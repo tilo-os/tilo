@@ -4747,6 +4747,38 @@ test('Assistant keeps long activity accessible while reading earlier replies', a
         const group = pane.querySelector('details');
         const heading = group.firstElementChild;
         const top = node => node.getBoundingClientRect().top;
+        const draft = app.surface.querySelector('textarea');
+        draft.value = 'Review the fourth step';
+        draft.setSelectionRange(11,17);
+        const bottom = node => node.getBoundingClientRect().bottom;
+        pane.scrollTop += bottom(heading) - bottom(pane) + 6;
+        await frame();
+        heading.click();
+        const fourth = group.querySelectorAll('.w-row-icon')[3].closest('summary');
+        const visible = () => fourth.offsetHeight > 0 && bottom(fourth) <= Math.min(bottom(group), bottom(pane));
+        for (let i=0; i<60 && !visible(); i++) await frame();
+        if (!visible() || top(heading)<top(pane)+80) throw Error('Lost activity context');
+        if (draft.value!=='Review the fourth step' || draft.selectionStart!==11 || draft.selectionEnd!==17) {
+          throw Error('Reading steps changed the draft');
+        }
+        pane.scrollTo({top:pane.scrollTop,behavior:'instant'});
+        heading.click();
+        await frame();
+        group.getAnimations({subtree:true}).forEach(a=>a.finish());
+        await frame();
+        pane.scrollTop += bottom(heading) - bottom(pane) + 6;
+        await frame();
+        const before = pane.scrollTop;
+        heading.click();
+        pane.dispatchEvent(new WheelEvent('wheel', {deltaY:-20}));
+        await frame();
+        group.getAnimations({subtree:true}).forEach(a=>a.finish());
+        await frame();
+        if (Math.abs(pane.scrollTop-before)>1) throw Error('Scroll input should cancel the reveal');
+        heading.click();
+        await frame();
+        group.getAnimations({subtree:true}).forEach(a=>a.finish());
+        await frame();
         pane.scrollTop += top(group) - top(pane) - 40;
         await frame();
         heading.click();

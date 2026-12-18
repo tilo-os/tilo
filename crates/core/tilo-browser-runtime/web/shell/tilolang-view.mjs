@@ -5065,10 +5065,12 @@ export function mountTilolangApp({
         // Native smooth scrolling keeps its original destination even if
         // more text arrives. Resume following only if we reached that point.
         let latestTop;
-        const cancelJump = () => { latestTop = undefined; opening = null; };
+        let activity;
+        const cancelJump = () => { latestTop = undefined; opening = activity = null; };
         const finishJump = () => {
           const target = latestTop;
-          cancelJump();
+          latestTop = undefined;
+          opening = null;
           if (target !== undefined && !state.later && Math.abs(pane.scrollTop - target) <= 1) {
             state.pinned = true;
             pin();
@@ -5118,14 +5120,43 @@ export function mountTilolangApp({
               {duration:170, easing:'cubic-bezier(.2,.8,.2,1)'});
           }
         };
-        // Opening history is a request to read here. Keep its heading in
-        // place as the disclosure grows, even when motion is disabled.
+        // A turn near the composer may open almost entirely below the
+        // fold. Reveal the first few steps, or the output of one step,
+        // keeping the reply above them and any sticky title in view.
+        const revealActivity = () => {
+          const header = activity;
+          const group = header.parentElement;
+          if (!group?.open || !list.contains(group)) {
+            activity = null;
+            return;
+          }
+          const body = group.querySelector(':scope > .w-disclosure-body');
+          const view = pane.getBoundingClientRect();
+          const box = header.getBoundingClientRect();
+          const preview = Math.min(body?.getBoundingClientRect().height ?? 0, view.height * .45, 228);
+          // The animated details box initially has no scroll range. Wait
+          // until this portion exists, then issue a single native scroll.
+          if (group.getBoundingClientRect().height + 1 < box.height + preview) return;
+          activity = null;
+          const parent = group.parentElement.closest('.w-disclosure[open]')?.querySelector(':scope > summary');
+          const top = parent && win.getComputedStyle(parent).position === 'sticky'
+            ? Math.max(view.top, parent.getBoundingClientRect().bottom) : view.top;
+          const distance = Math.min(box.top - top - 8, box.bottom + preview + 8 - view.bottom);
+          if (distance > 1) pane.scrollBy({top:distance, behavior:motion.matches ? 'smooth' : 'instant'});
+        };
+        // Opening history is a request to read here. Leave the heading
+        // in place when there is already room to read the steps.
         const readHere = event => {
           opening = event.target.closest?.('[data-result-toggle][aria-expanded="false"]');
           const header = event.target.closest?.('.w-disclosure > summary');
           if (!header || event.target.closest('[data-stop-prop]')) return;
+          activity = null;
           if (!header.parentElement.open) {
+            stopGlide();
             state.pinned = false;
+            if (header.closest('.w-msg[data-agent]') && header.parentElement.querySelector('summary > .w-row-icon')) {
+              activity = header;
+            }
           } else if (win.getComputedStyle(header).position === 'sticky') {
             // Closing a long trace from its pinned heading should leave
             // this reply here, even if many more replies follow it.
@@ -5136,6 +5167,7 @@ export function mountTilolangApp({
         // Tabbing backwards can focus a step that the browser considers
         // visible even when a pinned (possibly wrapped) heading covers it.
         const revealStep = event => {
+          if (activity && event.target !== activity) activity = null;
           const group = event.target.closest?.('.w-msg[data-agent] > .w-col > .w-disclosure[open]');
           const header = group?.querySelector(':scope > summary');
           if (!header || header.contains(event.target) || win.getComputedStyle(header).position !== 'sticky') return;
@@ -5176,6 +5208,11 @@ export function mountTilolangApp({
           previousReply = reply;
           width = w;
           height = h;
+          if (activity) {
+            showJump();
+            revealActivity();
+            if (activity) return;
+          }
           // Collapsing history can bring the end into view without a scroll.
           if (!state.pinned) return track();
           const from = pane.scrollTop;
@@ -5200,6 +5237,7 @@ export function mountTilolangApp({
         };
         const resize = new ResizeObserver(pin);
         state = {list, last, pinned: true, refresh, dispose() {
+          activity = null;
           resize.disconnect();
           arrival?.cancel();
           stopGlide();
