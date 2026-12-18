@@ -2198,7 +2198,10 @@ const SITE_HOST_CHECK_MS = 8_000;
 function hostRefusal(code, message, retryAfter = null, entry = null) {
   const error = new Error(message);
   error.name = 'DeviceRefusal';
-  error.code = code;
+  // The session reports an unavailable action link as Entry::Refused
+  // (ENTRY_UNREACHABLE). No entry answered, so keep this on the same
+  // path as a timeout. Renewing the device key cannot repair a link.
+  error.code = code === 'not-connected' ? 'unanswered' : code;
   if (Number.isFinite(retryAfter) && retryAfter > 0) error.retryAfter = retryAfter;
   if (entry) error.entry = entry;
   return error;

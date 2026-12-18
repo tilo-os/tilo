@@ -146,6 +146,10 @@ test('only a host not answering at all is unreachable, never its refusal', () =>
   assert.ok(hostUnreachable(Object.assign(new Error('connection refused or lost before https://h answered'), {code: 'unanswered'})));
   assert.ok(!hostUnreachable(Object.assign(new Error('needs an invitation'), {name: 'HostAdmissionError', code: 'invitation-only'})));
   assert.ok(!hostUnreachable(Object.assign(new Error('refused'), {name: 'AdmissionError', code: 'refused'})));
+  for (const [name, code] of [['HostAdmissionError', 'invitation-only'], ['HostAdmissionError', 'refused'],
+    ['AdmissionError', 'no-access'], ['DeviceRefusal', 'refused'], ['Error', 'device-revoked']]) {
+    assert.equal(hostUnreachable(Object.assign(new Error('Failed to fetch'), {name, code})), false, code);
+  }
   assert.ok(!hostUnreachable(null));
 });
 

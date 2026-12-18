@@ -82,9 +82,14 @@ const UNREACHED_WINDOW_MS = 10 * 60 * 1000;
 /** Whether `error` is a host not answering at all (restarting, or the
  * network between): nothing it refused. A session that never got through
  * to its host fails `unanswered` (`hostUnreached` in peer.mjs). */
-export const hostUnreachable = error => (error?.name === 'HostAdmissionError' && error.code === 'unavailable')
-  || error?.code === 'unanswered'
-  || /^(fetch failed|Failed to fetch|NetworkError|Load failed)/.test(String(error?.message ?? ''));
+export function hostUnreachable(error) {
+  // An explicit decision stands even if its explanation mentions a network failure.
+  if (permanentRefusal(error)) return false;
+  if (error?.name === 'HostAdmissionError') return error.code === 'unavailable';
+  if (error?.code === 'unanswered') return true;
+  if (error?.name === 'DeviceRefusal' || error?.name === 'AdmissionError') return false;
+  return /^(fetch failed|Failed to fetch|NetworkError|Load failed)/.test(String(error?.message ?? ''));
+}
 
 /**
  * The host did not answer the page before it got in (a host restarting

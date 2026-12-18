@@ -552,6 +552,10 @@ test('an entry is entered on the session itself: its first connect asks, and the
 
 test('an entry that refuses on the session says so in its own code, and a workspace refusal is a refused join', async () => {
   for (const [entry, check] of [
+    [{outcome: 'refused', code: 'not-connected', message: "the host's action service is not reachable"},
+      error => error.name === 'DeviceRefusal' && error.code === 'unanswered' && error.message.includes('action service')],
+    [{outcome: 'refused', code: 'refused', message: "the host's action service is not reachable"},
+      error => error.name === 'DeviceRefusal' && error.code === 'refused'],
     [{outcome: 'refused', code: 'full', message: 'come back later', retryAfterSecs: 30},
       error => error.name === 'DeviceRefusal' && error.code === 'full' && error.retryAfter === 30],
     [{outcome: 'refused', code: 'not-admitted', message: 'key known under another certificate'},

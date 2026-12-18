@@ -534,6 +534,9 @@ test('a workspace whose host needs an invitation, or a call without a person, is
 test('an entry not reached, and one that refuses for a reason of its own, are told', async () => {
   const down = harness({entry: [{code: 'unanswered', error: 'The workspace\'s entry was not reached'}]});
   await assert.rejects(joinViaHost(down.options), error => error instanceof HostAdmissionError && error.code === 'unavailable');
+  assert.equal(down.calls.posted.length, 1);
+  assert.equal(down.calls.renewed.length, 0);
+  assert.equal(down.calls.waited.length, 0, 'the page handles the outage without joining again as a new device');
   const other = harness({entry: [{code: 'refused', error: 'the entry answered 500'}]});
   await assert.rejects(joinViaHost(other.options), error => error instanceof HostAdmissionError && error.code === 'refused');
 });
