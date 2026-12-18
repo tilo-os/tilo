@@ -171,17 +171,39 @@ fn current(
         .ok_or_else(|| "the record's reading was not kept".to_owned())
 }
 
+/// Whether another app's store write can touch a type this reading loads, including
+/// imports and roots it has not listed yet. An opaque parent id tells us no type:
+/// keep the notice and let the store invalidate that parent's document.
+fn shared_record(kinds: &tilolang_tilo::resources::Kinds, record: &str) -> bool {
+    if let Some((kind, _)) = collab_types::store_content_resource(record) {
+        return kinds.of_kind(kind).is_some();
+    }
+    let Some(owner) = collab_types::placed_owner(record) else {
+        return false;
+    };
+    if let Some(ty) = tilolang_tilo::runtime::store::doc_of(owner).strip_prefix("root-") {
+        return kinds.get(ty).is_some();
+    }
+    kinds.of_kind(owner).is_some() || collab_types::app_surface::app_of_kind(owner).is_none()
+}
+
 /// Tell `reading`'s store what the workspace's writes to `app`'s record of `workspace` moved
 /// since it last read them: those documents are read again, and the rest stands. A reading that
 /// fell behind more writes than were kept for it forgets all it read.
 fn caught_up(reading: &mut Reading, workspace: &str, app: &str) {
+    let store = reading.opened.host().store();
     let mut moved = BTreeSet::new();
     let mut whole = false;
     loop {
         match reading.writes.try_recv() {
-            Ok(write) if write.workspace == workspace && write.app == app => {
+            Ok(write) if write.workspace == workspace => {
                 let records = std::iter::once(&write.record).chain(write.together.iter());
                 for record in records {
+                    // Store documents are shared. An action through another app can
+                    // change a collection this reading already published.
+                    if write.app != app && !shared_record(&store.kinds(), record) {
+                        continue;
+                    }
                     // The app's own document is no store's: whatever it held may have moved.
                     if record.is_empty() {
                         whole = true;
@@ -195,7 +217,6 @@ fn caught_up(reading: &mut Reading, workspace: &str, app: &str) {
             Err(TryRecvError::Empty | TryRecvError::Closed) => break,
         }
     }
-    let store = reading.opened.host().store();
     if whole {
         store.moved();
     } else {

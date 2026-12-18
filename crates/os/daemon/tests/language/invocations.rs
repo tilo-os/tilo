@@ -862,6 +862,13 @@ fn a_task_writes_into_a_populated_notebook() {
         let task = task["result"]["id"].as_str().expect("a task");
         let path = format!("{TASKS}/{task}#write_note");
         let made = done(&agent, &path, json!({}), None).await;
+        let listed = agent
+            .tool_structured("tilo_ls", &json!({"path": format!("{NOTES}/Notebook")}))
+            .await;
+        let rows = listed["structuredContent"]["rows"]
+            .as_array()
+            .expect("the notebook lists");
+        assert_eq!(rows.iter().filter(|row| row["name"] == "Plan").count(), 1);
         let last = done(&agent, &new_note, json!({"title": "Travel"}), None).await;
         let mut ids = std::collections::BTreeSet::new();
         for note in [&first, &made, &last] {
