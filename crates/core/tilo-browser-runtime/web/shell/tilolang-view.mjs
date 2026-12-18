@@ -1540,7 +1540,7 @@ function documentTools(surface) {
       behavior:win.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth'});
   });
   surface.addEventListener('keydown', event => {
-    if (!event.target.matches?.('button')) return;
+    if (!event.target.matches?.('.w-toolbar > button')) return;
     const strip = event.target.closest(selector);
     if (strip) navigateStrip(event, strip, ':scope > button');
   });
@@ -1591,8 +1591,8 @@ function composePageHeaders(root) {
     const commands = header.querySelector(':scope > .w-toolbar');
     const selection = header.classList.contains('w-row');
     if (commands && !commands.querySelector(selection
-        ? ':scope > :not(button,.w-toolbar-spacer:first-child,.w-toolbar-sep)'
-        : ':scope > :not(button,.w-toolbar-sep)')) {
+        ? ':scope > :not(button,.w-toolbar-spacer:first-child,.w-toolbar-sep,.w-menu-popup[data-menu-for])'
+        : ':scope > :not(button,.w-toolbar-sep,.w-menu-popup[data-menu-for])')) {
       header.classList.add('document-tools');
       for (const [step, label] of [[-1, 'Previous tools'], [1, 'Next tools']]) {
         const page = header.ownerDocument.createElement('button');
@@ -5582,7 +5582,7 @@ export function mountTilolangApp({
       if (key) {
         const mw = Math.max(224, menu.offsetWidth || 240);
         const mh = Math.min(400, menu.offsetHeight || 260);
-        const inLeftRail = tr.left < 64 && tr.width <= 48 && vh - tr.bottom > 64;
+        const inLeftRail = !trigger.closest('.w-toolbar') && tr.left < 64 && tr.width <= 48 && vh - tr.bottom > 64;
         let left = inLeftRail ? tr.right + 8 : tr.left;
         let top = inLeftRail ? tr.top : tr.bottom + 6;
         if (left + mw > vw - 8) left = Math.max(8, vw - mw - 8);
@@ -7358,7 +7358,8 @@ export function mountTilolangApp({
     }
     if (ev.key === 'Escape' && surface.querySelector('.w-menu-wrap.open, .w-menu-popup[data-menu-for]')) {
       ev.preventDefault();
-      const trigger = railMenu?.menu.parentElement.querySelector('button[data-a=menu_toggle]');
+      const trigger = railMenu?.menu.parentElement.querySelector('button[data-a=menu_toggle]')
+        ?? surface.querySelector('.w-toolbar > button[data-menu-toggle][aria-expanded=true]');
       ctxMenuAnchor = null;
       sendWebCmd({kind: 'menu_close'});
       trigger?.focus({preventScroll:true});

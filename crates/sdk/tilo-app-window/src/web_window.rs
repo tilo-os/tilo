@@ -1272,15 +1272,7 @@ impl WebWindow {
                 tilo_ui_base::icons::glyph_svg(tilo_ui_base::icons::Icon::MoreHorizontal)
             );
             if menu_open {
-                let _ = write!(
-                    out,
-                    "<div class=\"w-menu-popup w-ctx-popup\" role=\"menu\" data-menu-for=\"{}\">",
-                    escape(&node.key)
-                );
-                for item in menu_items {
-                    self.render_node(level, item, out);
-                }
-                out.push_str("</div>");
+                self.render_menu_popup(level, node, menu_items, out);
             }
             out.push_str("</div>");
         }
@@ -1761,7 +1753,16 @@ impl WebWindow {
                 let dis = if enabled { "" } else { " disabled" };
                 let _ = write!(out, "<button type=\"button\" class=\"{cls}\"{dis}");
                 write_node_key(node, out);
-                if enabled {
+                let menu = node_menu_children(node);
+                let has_menu = enabled && !menu.is_empty() && !node.key.is_empty();
+                let open = has_menu && self.open_menus.contains(&node.key);
+                if has_menu {
+                    let _ = write!(
+                        out,
+                        r#" data-a="menu_toggle" data-menu-toggle="{}" aria-haspopup="menu" aria-expanded="{open}""#,
+                        escape(&node.key)
+                    );
+                } else if enabled {
                     write_node_event(node, None, "press", out);
                 }
                 if let Some(on) = toggled {
@@ -1801,6 +1802,9 @@ impl WebWindow {
                     let _ = write!(out, "<kbd class=\"w-kbd\">{}</kbd>", escape(key_hint));
                 }
                 out.push_str("</button>");
+                if open {
+                    self.render_menu_popup(level, node, menu, out);
+                }
             }
             "ToolbarSeparator" => {
                 out.push_str("<span class=\"w-toolbar-sep\" role=\"separator\"></span>");
@@ -2066,15 +2070,25 @@ impl WebWindow {
             self.render_node(level, child, out);
         }
         if menu_open {
-            let _ = write!(
-                out,
-                "<div class=\"w-menu-popup w-ctx-popup\" role=\"menu\" data-menu-for=\"{}\">",
-                escape(&node.key)
-            );
-            for item in menu_items {
-                self.render_node(level, item, out);
-            }
-            out.push_str("</div>");
+            self.render_menu_popup(level, node, menu_items, out);
+        }
+        out.push_str("</div>");
+    }
+
+    fn render_menu_popup(
+        &self,
+        level: Level,
+        node: &Node,
+        menu_items: Vec<&Node>,
+        out: &mut String,
+    ) {
+        let _ = write!(
+            out,
+            "<div class=\"w-menu-popup w-ctx-popup\" role=\"menu\" data-menu-for=\"{}\">",
+            escape(&node.key)
+        );
+        for item in menu_items {
+            self.render_node(level, item, out);
         }
         out.push_str("</div>");
     }

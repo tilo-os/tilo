@@ -3970,6 +3970,49 @@ test('a touch file grid keeps two columns, folder navigation and selection separ
   assert.deepEqual(result, {paired:true, controls:true, path:true, clear:true});
 });
 
+test('a style menu stays below its tool without disturbing toolbar paging', async t => {
+  const css = readFileSync(new URL('../../../../ui/ui-base/src/web_components.css', import.meta.url), 'utf8');
+  const html = open => '<header class="w-nav-head" style="width:320px"><div class="w-toolbar" role="toolbar">' +
+    '<button class="w-btn plain small icon-only" data-k="style" data-a="menu_toggle" data-menu-toggle="style" ' +
+    'aria-haspopup="menu" aria-expanded="' + open + '">T</button>' +
+    (open ? '<div class="w-menu-popup w-ctx-popup" role="menu" data-menu-for="style">' +
+      '<button role="menuitem" class="w-menu-item">Body text</button>' +
+      '<button role="menuitem" class="w-menu-item">Heading 1</button></div>' : '') +
+    '<button class="w-btn plain small icon-only">B</button>'.repeat(14) + '</div></header>';
+  const tab = await fixture(t, `
+    export default function init() {}
+    const body = ${JSON.stringify([html(false),html(true)])};
+    export function web_open_app() {
+      return JSON.stringify({ok:true, handle:1, body:body[0], css:${JSON.stringify(css)}});
+    }
+    export function web_act(handle, raw) {
+      return JSON.stringify({ok:true, body:body[+(JSON.parse(raw).kind === 'menu_toggle')]});
+    }
+    export function web_close_app() {}
+  `);
+  await tab.evaluate(`(async () => {
+    const {mountTilolangApp} = await import('/shell/tilolang-view.mjs');
+    await new Promise(onReady => window.pane = mountTilolangApp({container:document.body,
+      appDir:'apps/tl/notes', appId:'so.tilo.notes', client:{onChanges(){return ()=>{};}}, onReady}));
+    window.styleTool = pane.surface.querySelector('[data-menu-toggle]');
+  })()`);
+  await tab.waitFor("!!document.querySelector('.document-tools[data-paged]')", {timeout:3500});
+  await tab.evaluate('styleTool.focus()');
+  await tab.send('Input.dispatchKeyEvent',{type:'keyDown',key:'Enter',code:'Enter',windowsVirtualKeyCode:13,text:'\r'});
+  await tab.waitFor("!!document.querySelector('[data-menu-for]')", {timeout:3500});
+  assert.ok(await tab.evaluate(`(() => {
+    const rect = document.querySelector('[data-menu-for]').getBoundingClientRect();
+    return styleTool.isConnected && !!styleTool.closest('[data-paged]') &&
+      rect.top >= styleTool.getBoundingClientRect().bottom &&
+      !!document.elementFromPoint(rect.left + 24, rect.top + 20).closest('[role=menuitem]');
+  })()`));
+  await tab.send('Input.dispatchKeyEvent',{type:'keyDown',key:'ArrowDown',code:'ArrowDown'});
+  assert.equal(await tab.evaluate("document.activeElement.textContent.slice(0,20)"),'Body text');
+  await tab.send('Input.dispatchKeyEvent',{type:'keyDown',key:'Escape',code:'Escape'});
+  await tab.waitFor("!document.querySelector('[data-menu-for]')", {timeout:3500});
+  assert.equal(await tab.evaluate('document.activeElement === styleTool'), true);
+});
+
 test('a strip keeps the document footer and the last tool reachable under a shared header', async t => {
   const css = readFileSync(new URL('../../../../ui/ui-base/src/web_components.css', import.meta.url), 'utf8');
   const buttons = Array.from({length:14}, (_,i) => '<button class="w-btn">' + i + '</button>').join('');
