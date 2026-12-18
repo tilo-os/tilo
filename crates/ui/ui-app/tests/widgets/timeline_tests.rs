@@ -49,7 +49,7 @@ tilo_test_env::scenario! {
             Theme::dark(),
         );
         host.relayout();
-        let composition = host.composition();
+        let mut composition = host.composition();
         let grid = by_widget(&composition.root, "Timeline").expect("the grid is composed");
         let access = grid.semantics.as_ref().expect("the grid says what it is");
 
@@ -113,6 +113,15 @@ tilo_test_env::scenario! {
                 "the event at {value} is a time on the page: {html}"
             );
         }
+
+        // Once the host supplies the grid, the same page shows the grid
+        // and its hit targets, with no second list of the week's events.
+        host.paint_pictures(&mut composition);
+        let painted = tilo_ui_app::composition::page::Page::new().render(&composition);
+        assert!(painted.contains("class=\"tilo-paint\""));
+        assert!(painted.contains("class=\"tilo-over\""));
+        assert!(painted.contains("data-a=\"activate\" data-t=\"tilo.key-action:timeline:"));
+        assert!(!painted.contains("<section"));
     }
 
     phase activating_an_events_element_presses_what_a_click_on_it_presses;

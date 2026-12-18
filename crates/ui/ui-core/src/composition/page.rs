@@ -781,7 +781,14 @@ impl Page {
             // never a still of it.
             Shows::Call
         } else if leaf {
-            if node.paint_html.is_some() || node.picture.is_some() {
+            // A timeline can describe its days and events before a host
+            // paints the grid. Overlays alone would leave the page blank.
+            if node.paint_html.is_some()
+                || node
+                    .picture
+                    .as_ref()
+                    .is_some_and(|picture| picture.data.is_some() || node.widget != "Timeline")
+            {
                 Shows::Paint
             } else {
                 match shows(semantics, Some(node.rect[2])) {
