@@ -7,7 +7,6 @@ repo="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 access="$repo/os/dev/validation-access.sh"
 disk="$repo/os/dev/disk-image.sh"
 vm="$repo/os/dev/vm.sh"
-build="$repo/os/dev/build-image.sh"
 image="$repo/os/Containerfile"
 fail=0
 ok() { printf 'ok    %s\n' "$*"; }
@@ -122,9 +121,8 @@ else
   bad 'signed validation DDI can fail extension-release lookup on a virtio block device'
 fi
 
-# build-image.sh passes the validation overlay only when asked; the image still
-# carries no SSH server.
-if grep -Fq 'disk_args+=(--etc-overlay "$TILO_VALIDATION_ETC")' "$build" \
+# Check both invocations of the real build driver up to the disk writer.
+if python3 "$repo/os/tests/image_build_profile.py" ImageBuildProfileTests.test_validation_access_only_reaches_the_requested_disk \
    && grep -Fq 'openssh-server' "$repo/os/scripts/verify-runtime-crypto-packages.sh" \
    && ! grep -Eq 'dnf install[^&]*openssh-server' "$image"; then
   ok 'validation access reaches only a disk built with it; the image stays sshd-free'

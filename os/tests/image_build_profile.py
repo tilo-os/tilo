@@ -32,6 +32,7 @@ class ImageBuildProfileTests(unittest.TestCase):
         # Run the complete production script, normalizing a Windows checkout's
         # line endings only. All profile/ref decisions remain production code.
         self.write("os/dev/build-image.sh", (REPO / "os/dev/build-image.sh").read_text())
+        self.write("os/dev/install-built-image.sh", (REPO / "os/dev/install-built-image.sh").read_text())
         self.write("os/dev/hardware_profile.py", (REPO / "os/dev/hardware_profile.py").read_text())
         self.write("os/dev/raw-rootfs-receipt.py", (REPO / "os/dev/raw-rootfs-receipt.py").read_text())
         self.write("os/dev/windows_provider.py", (REPO / "os/dev/windows_provider.py").read_text())
@@ -260,6 +261,34 @@ esac
         result = self.run_builder()
         self.assertEqual(result.returncode, BUILD_INTERCEPTED, result.stderr)
         self.assertTrue(marker.exists(), "a fresh build still needs its pinned assets")
+
+    def test_validation_access_only_reaches_the_requested_disk(self):
+        self.write("os/account.env", "TILO_ACCOUNT=fixture\n")
+        self.write("bin/podman", """\
+#!/bin/sh
+[ "$1" != --remote=false ] || shift
+[ "$1 $2" = "image exists" ]
+""", executable=True)
+        self.write("os/dev/disk-image.sh", """\
+#!/bin/sh
+printf '%s\\0' "$@" > "$TILO_TEST_DISK_LOG"
+mkdir -p "$2"
+touch "$2/disk.qcow2"
+""", executable=True)
+        log = self.root / "disk-args"
+        overlay = str(self.root / "validation overlay")
+        for extra in ({"TILO_VALIDATION_ETC": overlay}, {}):
+            with self.subTest(validation=bool(extra)):
+                log.unlink(missing_ok=True)
+                result = self.run_builder(TILO_SKIP_BUILD="1", TILO_TEST_DISK_LOG=str(log), **extra)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                args = log.read_text().split("\0")
+                if extra:
+                    self.assertEqual(args.count("--etc-overlay"), 1)
+                    self.assertEqual(args[args.index("--etc-overlay") + 1], overlay)
+                else:
+                    self.assertNotIn("--etc-overlay", args)
+                    self.assertNotIn(overlay, args)
 
     def development_pipeline_inputs(self):
         inputs = self.development_inputs()

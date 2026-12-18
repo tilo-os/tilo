@@ -344,8 +344,8 @@ if [ -x "$prediction_signer" ] \
    && grep -Fq 'broker signed the prediction with a key other than Tilo' "$prediction_signer" \
    && ! grep -Eq 'PRIVATE[_-]?KEY|private-key' "$prediction_signer" \
    && grep -Fq 'TILO_REQUIRE_PCR_PREDICTION' "$repo_root/os/dev/build-custom-installer.sh" \
-   && grep -Fq 'sign-target-prediction.sh" "$TILO_IMAGE"' "$repo_root/os/dev/build-image.sh" \
-   && grep -Fq 'TILO_ALLOW_LOCAL_PCR_SIGNING' "$repo_root/os/dev/build-image.sh" \
+   && grep -Fq 'sign-target-prediction.sh" "$TILO_IMAGE"' "$repo_root/os/dev/install-built-image.sh" \
+   && grep -Fq 'TILO_ALLOW_LOCAL_PCR_SIGNING' "$repo_root/os/dev/install-built-image.sh" \
    && grep -Fq 'TILO_ALLOW_LOCAL_PCR_SIGNING' "$repo_root/os/dev/build-custom-installer.sh" \
    && ! grep -Fq 'TILO_ALLOW_LOCAL_PCR_SIGNING=1' "$repo_root/t.toml"; then
   ok "release prediction path uses systemd-measure and a signer without private-key storage, and no check signs media with a local key"
