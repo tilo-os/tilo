@@ -3555,7 +3555,7 @@ export function mountTilolangApp({
     const chat = resolvedAppId === 'so.tilo.chat' && !!client?.resolveTarget;
     const row = (assistant || chat) && control.parentElement;
     const field = row && row.querySelector(assistant
-      ? ':scope > textarea.w-rich-input[data-submit][data-record][data-a="edit"]:not([data-field])'
+      ? ':scope > textarea.w-rich-input[data-submit][data-record][data-a="edit"]'
       : ':scope > textarea.w-rich-input[data-submit][data-field]');
     const button = field && row.querySelector(assistant
       ? ':scope > button:is(.primary,[data-icon="send"])[data-record]'
@@ -4836,9 +4836,11 @@ export function mountTilolangApp({
         if (entry && pressed.length === 1) pressed[0]._entry = entry;
         if (question && pressed.length === 1) {
           const [p] = pressed;
-          if (!p.call_id && parseTargetApp(p, resolvedAppId) === 'so.tilo.chat'
-              && (p.action === 'write_to' || p.action === 'send_with_files')
-              && question.text && p.argument?.body === question.text) {
+          const provider = parseTargetApp(p, resolvedAppId);
+          const direct = provider === 'so.tilo.chat' &&
+            (p.action === 'write_to' || p.action === 'send_with_files');
+          const thread = provider === 'so.tilo.assistant' && p.action === 'ask_in_thread';
+          if (!p.call_id && (direct || thread) && question.text && p.argument?.body === question.text) {
             pendingQuestions.set(question.field, question);
             question.field.setAttribute('aria-busy', 'true');
             p._question = question;

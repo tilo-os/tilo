@@ -591,7 +591,8 @@ test('a direct question follows its signed result without consuming later input'
     function draw(pressed = []) {
       return JSON.stringify({ok:true, handle:1, pressed,
         body:'<div class="w-docked-foot"><textarea class="w-rich-input" data-submit="1" data-a="edit" data-k="ask"'
-          + ' data-record="root-assistant">' + draft + '</textarea>'
+          + (window.thread ? ' data-record="tl:so.tilo.chat:root-chat/private" data-field="body">' : ' data-record="root-assistant">')
+          + draft + '</textarea>'
           + '<button class="w-btn plain icon-only" data-icon="send" data-record="root-assistant" data-k="send" data-ev="press" aria-label="Send"><svg class="tilo-glyph"></svg></button></div>'});
     }
     export function web_open_app() { return draw(); }
@@ -604,6 +605,8 @@ test('a direct question follows its signed result without consuming later input'
       // The window can't place a new private conversation for the agent.
       // For an existing one it can clear its local field optimistically.
       if (window.existing) draft = '';
+      if (window.thread) return draw([{resource:'tl:so.tilo.assistant:root-assistant',
+        action:'ask_in_thread', argument}]);
       return draw([{resource:'tl:so.tilo.chat:root-chat', argument,
         action:window.existing ? 'send_with_files' : 'write_to'}]);
     }
@@ -673,9 +676,19 @@ test('a direct question follows its signed result without consuming later input'
   await tab.evaluate('settle(false)');
   await tab.waitFor('notices.length === 1');
   assert.deepEqual(await tab.evaluate('[field.value, field.ariaBusy]'), ['Next', null]);
+  await tab.evaluate('window.thread = true');
+  await type(' chat');
+  await tab.waitFor('!!document.querySelector("textarea[data-field]")');
+  await tab.evaluate('window.field = document.querySelector("textarea"); field.focus()');
+  await enter();
+  await tab.waitFor('sent.length === 4 && field.ariaBusy === "true"');
+  await enter();
+  assert.deepEqual(await tab.evaluate('sent.slice(3)'), [['so.tilo.assistant','ask_in_thread','Next chat']]);
+  await tab.evaluate('settle(false)');
+  await tab.waitFor('notices.length === 2 && !field.ariaBusy');
   await tab.evaluate('peer.resourceScope = undefined');
   await enter();
-  assert.deepEqual(await tab.evaluate('[field.value, sent.length, notices.length]'), ['Next', 3, 2]);
+  assert.deepEqual(await tab.evaluate('[field.value, sent.length, notices.length]'), ['Next chat', 4, 3]);
   await tab.evaluate('pane.dispose()');
 });
 
