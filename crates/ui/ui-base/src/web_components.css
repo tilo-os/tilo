@@ -3489,6 +3489,31 @@ button.w-change-mark {
   gap: 8px;
   z-index: 70;
 }
+/* Keep the draft and the newest message usable, including in a split.
+   The shell places its own toasts below this stack when composing. */
+.w-root:has(.w-docked-foot textarea.w-rich-input) > .w-notices {
+  position: absolute;
+  inset: 60px 12px auto auto;
+  max-width: calc(100% - 24px);
+  @media (max-width: 768px) { left: 12px; }
+  &:has(> .w-notice + .w-notice) {
+    max-height: max(80px, 25%);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+  & .w-notice-msg {
+    max-height: max(44px, 20dvh);
+    overflow-y: auto;
+  }
+  & > .w-notice {
+    flex: none;
+    min-width: 0;
+    @media (prefers-reduced-motion: no-preference) {
+      transition: opacity var(--tilo-fade) ease, translate var(--tilo-move) var(--tilo-settle);
+      @starting-style { opacity: 0; translate: 0 -4px; }
+    }
+  }
+}
 .w-notice {
   display: inline-flex;
   align-items: center;
@@ -3507,7 +3532,7 @@ button.w-change-mark {
 .w-notice.kind-warning { border-left: 3px solid var(--tilo-warning); }
 .w-notice.kind-success { border-left: 3px solid var(--tilo-success); }
 .w-notice.kind-info { border-left: 3px solid var(--tilo-info); }
-.w-notice-msg { flex: 1 1 auto; min-width: 0; }
+.w-notice-msg { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
 .w-notice-actions { display: inline-flex; align-items: center; gap: 4px; flex-shrink: 0; }
 .w-notice-dismiss {
   appearance: none;
@@ -3524,6 +3549,9 @@ button.w-change-mark {
   flex-shrink: 0;
 }
 .w-notice-dismiss .tilo-glyph { width: 14px; height: 14px; flex: 0 0 14px; }
+@media (pointer: coarse) {
+  .w-notice-dismiss { width: 44px; height: 44px; }
+}
 .w-notice-dismiss:hover { background: var(--tilo-hover); color: var(--tilo-text); }
 
 @supports (backdrop-filter: blur(1px)) {

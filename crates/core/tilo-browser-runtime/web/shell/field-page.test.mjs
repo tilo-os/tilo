@@ -527,6 +527,64 @@ test('a focused composer draft never crosses channel, thread, or state-field swi
   });
 });
 
+test('workspace and app notices leave a conversation draft reachable', async t => {
+  const css = readFileSync(new URL('../../../../ui/ui-base/src/web_components.css', import.meta.url), 'utf8');
+  const tab = await fixture(t, `
+    export default function init() {}
+    let next = 0;
+    export function web_open_app(_, path) {
+      const body = path === 'apps/tl/shell' ? '<nav></nav>'
+        : '<div class="w-root"><main class="w-nav-main"><div class="w-docked">' +
+          '<div class="w-docked-content">Conversation</div><div class="w-docked-foot">' +
+          '<textarea class="w-rich-input" style="height:116px;width:100%">Unsent</textarea></div></div></main>' +
+          '<div class="w-notices"><div class="w-notice"><span class="w-notice-msg">' +
+          'attachment-'.repeat(8) + ' failed</span><button class="w-notice-dismiss">×</button></div></div></div>';
+      return JSON.stringify({ok:true, handle:++next, body});
+    }
+    export function web_set_reading() { return '{"ok":true}'; }
+    export function web_close_app() {}
+  `);
+  await tab.send('Emulation.setDeviceMetricsOverride', {width:390,height:700,deviceScaleFactor:1,mobile:false});
+  await tab.send('Emulation.setTouchEmulationEnabled',{enabled:true});
+  await tab.evaluate(`(async () => {
+    document.head.appendChild(document.createElement('style')).textContent = ${JSON.stringify(css)};
+    const {mountWebShell} = await import('/shell/host.mjs');
+    window.shell = mountWebShell({peer:{workspace:'test'}});
+  })()`);
+  await tab.waitFor('document.documentElement.dataset.entry === "open"');
+  await tab.evaluate(`(async () => {
+    const field = document.querySelector('.w-split-primary textarea');
+    field.focus();
+    await shell.showRecoveryWords();
+  })()`);
+  for (const width of [390, 1050]) {
+    await tab.send('Emulation.setDeviceMetricsOverride', {width,height:700,deviceScaleFactor:1,mobile:false});
+    await tab.evaluate('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true))))');
+    const positions = await tab.evaluate(`(() => {
+      const rect = query => document.querySelector(query).getBoundingClientRect().toJSON();
+      const app = rect('.w-notice'), host = rect('.w-toast-host > div'), draft = rect('.w-split-primary textarea');
+      const close = rect('.w-notice-dismiss');
+      return {app,host,draft,close,focused:document.activeElement.value==='Unsent'};
+    })()`);
+    const {app,host,draft,close,focused} = positions;
+    assert.ok(focused && app.width > 0 && app.top >= 0 && app.right <= width && close.right <= width &&
+      host.height > 0 && app.bottom < host.top && host.bottom < draft.top, JSON.stringify(positions));
+  }
+  const stack = await tab.evaluate(`(async () => {
+    const group = document.querySelector('.w-notices');
+    for (let i = 0; i < 6; i++) group.append(group.firstElementChild.cloneNode(true));
+    await new Promise(requestAnimationFrame);
+    group.scrollTop = group.scrollHeight;
+    const last = group.lastElementChild.getBoundingClientRect();
+    const host = document.querySelector('.w-toast-host').getBoundingClientRect();
+    const draft = document.querySelector('.w-split-primary textarea').getBoundingClientRect();
+    return group.scrollTop > 0 && last.bottom < host.top && host.bottom < draft.top &&
+      document.activeElement.value === 'Unsent';
+  })()`);
+  assert.ok(stack);
+  await tab.evaluate('shell.dispose()');
+});
+
 test('the launcher takes the first key, keeps app drafts private and returns the caret on Escape', async t => {
   const tab = await fixture(t, `
     export default function init() {}

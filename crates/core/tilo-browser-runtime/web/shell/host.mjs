@@ -628,17 +628,30 @@ export function mountWebShell({
 
   /** Coordinate `toastHost` placement so host toasts NEVER overlap `.w-notices` / `.w-notice`. */
   function positionToastHost() {
-    const baseBottom = isCompact() ? 72 : 16;
-    let noticesHeight = 0;
+    // Streaming replies can update every frame. Only measure when the
+    // shell has something to place, and ignore hidden cached apps.
+    if (!toastHost.childElementCount) return;
+    const drafts = [...appSlot.querySelectorAll('.w-docked-foot textarea.w-rich-input')]
+      .filter(field => field.getClientRects().length);
+    const composing = drafts.length > 0;
+    const base = isCompact() ? 72 : 16;
+    let offset = composing ? 60 : base;
     for (const group of doc.querySelectorAll('.w-notices')) {
-      const count = group.querySelectorAll('.w-notice').length;
-      if (count === 0) continue;
-      const rect = group.getBoundingClientRect?.();
-      const h = rect && rect.height > 0 ? Math.ceil(rect.height) : count * 52;
-      if (h > noticesHeight) noticesHeight = h;
+      if (!group.childElementCount) continue;
+      const rect = group.getBoundingClientRect();
+      if (!rect.height) continue;
+      if (drafts.some(field => group.parentElement.contains(field))) {
+        offset = Math.max(offset, Math.ceil(rect.bottom) + 10);
+      } else if (!composing) {
+        offset = Math.max(offset, base + Math.ceil(rect.height) + 10);
+      }
     }
-    const offset = noticesHeight > 0 ? baseBottom + noticesHeight + 10 : baseBottom;
-    toastHost.style.bottom = `${offset}px`;
+    const stacked = composing && toastHost.childElementCount > 1;
+    toastHost.style.maxHeight = stacked ? 'max(72px, 25dvh)' : '';
+    toastHost.style.overflowY = stacked ? 'auto' : '';
+    toastHost.style.pointerEvents = stacked ? 'auto' : 'none';
+    toastHost.style.top = composing ? offset + 'px' : 'auto';
+    toastHost.style.bottom = composing ? 'auto' : offset + 'px';
   }
 
   const noticesObserver = typeof MutationObserver === 'function'
@@ -675,7 +688,7 @@ export function mountWebShell({
     item.dataset.toastText = text;
     if (isSpec && messageOrSpec.id) item.dataset.notificationId = String(messageOrSpec.id);
     item.setAttribute('role', 'status');
-    item.style.cssText = 'pointer-events:auto;display:flex;align-items:center;gap:10px;padding:10px 14px;border-radius:10px;background:var(--tilo-floating-ground,var(--tilo-overlay,#1e1f24));color:var(--tilo-text,#ececf0);box-shadow:0 8px 28px rgba(0,0,0,0.36),inset 0 0 0 1px var(--tilo-border,rgba(255,255,255,0.12));font-size:13px;line-height:1.4;backdrop-filter:blur(16px);';
+    item.style.cssText = 'pointer-events:auto;flex:none;overflow-wrap:anywhere;display:flex;align-items:center;gap:10px;padding:10px 14px;border-radius:10px;background:var(--tilo-floating-ground,var(--tilo-overlay,#1e1f24));color:var(--tilo-text,#ececf0);box-shadow:0 8px 28px rgba(0,0,0,0.36),inset 0 0 0 1px var(--tilo-border,rgba(255,255,255,0.12));font-size:13px;line-height:1.4;backdrop-filter:blur(16px);';
 
     const bodyWrap = doc.createElement('div');
     bodyWrap.style.cssText = 'flex:1;min-width:0;display:flex;flex-direction:column;gap:2px;';
