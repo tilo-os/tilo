@@ -248,9 +248,16 @@ pub fn enroll_into(
     if !bootstrap.records.is_empty() {
         return Err("the fixture supplied seeded application records".into());
     }
+    let workspace = pending.workspace();
     owner
         .install(&finalize(intent, pending, bootstrap)?, now)
         .map_err(|error| error.to_string())?;
+    let signer: std::sync::Arc<dyn collab_types::signer::DeviceSigner> =
+        std::sync::Arc::new(key.clone());
+    owner.replica(workspace)?.write(|peer| {
+        peer.write_as_device(certificate.device_public_key);
+        peer.hold_device_signer(signer)
+    })?;
     Ok(fixture)
 }
 pub fn raw_fixture() -> RawFixture {
