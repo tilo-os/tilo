@@ -2339,19 +2339,21 @@ impl WebHost for WebNodeHost<'_> {
             let unseen = self.node.props.get("unseen_from").and_then(wire_key_ref);
             for row in &window.rows {
                 let inner = unwrap_single_fragment(row);
-                if unseen.is_some() && presented_id(inner, None) == unseen {
-                    let label = tilo_ui_base::i18n::widget_format("conversation-new-messages", &[]);
-                    let _ = write!(
-                        out,
-                        r#"<div class="w-day-sep" data-unread role="separator"><span>{}</span></div>"#,
-                        escape(&label)
-                    );
+                let unread = unseen.is_some() && presented_id(inner, None) == unseen;
+                let author = (component_name(&inner.kind) == Some("ListItem"))
+                    .then(|| list_item_author_key(inner))
+                    .flatten();
+                let dt = author
+                    .as_ref()
+                    .and_then(|_| inner.props.get("time").and_then(parse_wire_datetime));
+                let day = dt
+                    .map(tilo_ui_base::format::DateTime::date)
+                    .filter(|day| Some(*day) != prev_day);
+                write_transcript_divider(out, day, unread);
+                if unread {
                     prev_author = None;
                 }
-                if component_name(&inner.kind) == Some("ListItem")
-                    && let Some(author_key) = list_item_author_key(inner)
-                {
-                    let dt = inner.props.get("time").and_then(parse_wire_datetime);
+                if let Some(author_key) = author {
                     let context = if let Some(cur_dt) = dt {
                         let mut grouped = false;
                         let cur_day = cur_dt.date();
@@ -2360,14 +2362,6 @@ impl WebHost for WebNodeHost<'_> {
                             .saturating_add(i32::from(cur_dt.minute()).saturating_mul(60))
                             .saturating_add(i32::from(cur_dt.second()));
                         if prev_day != Some(cur_day) {
-                            let label = format_day_divider(cur_day);
-                            if !label.is_empty() {
-                                let _ = write!(
-                                    out,
-                                    "<div class=\"w-day-sep\" role=\"separator\"><span>{}</span></div>",
-                                    escape(&label)
-                                );
-                            }
                             prev_day = Some(cur_day);
                             prev_author = Some((author_key, cur_secs));
                         } else if let Some((ref prev_a, prev_s)) = prev_author
@@ -3149,6 +3143,27 @@ fn parse_wire_datetime(val: &WireVal) -> Option<tilo_ui_base::format::DateTime> 
     }
 }
 
+// Keep one scroll target when the first unread message also opens a day.
+fn write_transcript_divider(
+    out: &mut String,
+    day: Option<tilo_ui_base::format::Date>,
+    unread: bool,
+) {
+    use ui::widget::section_divider::{day_with_unread, unread_label};
+    let label = match (day.map(format_day_divider), unread) {
+        (Some(day), true) => day_with_unread(&day),
+        (Some(day), false) => day,
+        (None, true) => unread_label(),
+        (None, false) => return,
+    };
+    let mark = if unread { " data-unread" } else { "" };
+    let _ = write!(
+        out,
+        r#"<div class="w-day-sep"{mark} role="separator"><span>{}</span></div>"#,
+        escape(&label)
+    );
+}
+
 fn format_day_divider(day: tilo_ui_base::format::Date) -> String {
     format_day_divider_from(day, tilo_ui_base::clock::today())
 }
@@ -3924,13 +3939,16 @@ mod tests {
         use tilo_render_protocol::patch::{Actor, ResourceRef};
         use tilo_ui_base::format;
         let mut window = WebWindow::new((390, 720), Theme::dark());
+        let mut list = Node::empty("ui.VirtualList", "chat");
+        list.props
+            .insert("unseen_from".into(), WireVal::Text("a".into()));
         window.apply(ToUi::Open {
             level: Level::Root,
             target: ResourceRef {
                 id: "chat".into(),
                 ty: "Root".into(),
             },
-            tree: Node::empty("ui.VirtualList", "chat"),
+            tree: list,
             front: None,
             capture_protected: false,
         });
@@ -3938,6 +3956,13 @@ mod tests {
         let mut times = Vec::new();
         for (key, name, minute) in [("a", "Ada", 1), ("b", "Ada", 2), ("c", "Mia", 9)] {
             let mut msg = Node::empty("ui.ListItem", key);
+            msg.props.insert(
+                "item".into(),
+                WireVal::Ref(ResourceRef {
+                    id: key.into(),
+                    ty: "Message".into(),
+                }),
+            );
             msg.props.insert(
                 "author".into(),
                 WireVal::Actor(Actor {
@@ -3964,6 +3989,12 @@ mod tests {
         let html = window.render();
         assert_eq!(html.matches(r#"class="w-day-sep""#).count(), 1);
         assert_eq!(html.matches(r#"class="w-msg-head""#).count(), 2);
+        let day = format_day_divider(times[0].date());
+        let label = ui::widget::section_divider::day_with_unread(&day);
+        assert!(html.contains(&format!(
+            r#"data-unread role="separator"><span>{}</span>"#,
+            escape(&label)
+        )));
         for at in times {
             assert!(html.contains(&format!(
                 r#"title="{}">{}</time>"#,
