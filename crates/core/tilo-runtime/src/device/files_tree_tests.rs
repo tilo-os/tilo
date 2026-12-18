@@ -932,6 +932,217 @@ async fn a_folder_waits_for_the_files_service_until_a_mount_links_or_says_goodby
     .await;
 }
 
+/// The guest's ordinary files daemon has a cache and no capability file. Its tree socket
+/// supplies the authority as well as the tree. Drive the same requests as a mounted save.
+#[cfg(target_os = "linux")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_session_without_a_capability_file_enforces_the_guests_access() {
+    use tilo_fs::fs::layout::{Layout, SERVED_INO};
+    use tilo_fs::tree_sync::remote;
+    use tilo_workspace_service::workspaces::{AddMemberRequest, MemberPlace};
+
+    let (owner, _) = tilo_user_identity::UserIdentity::generate("Owner", 1);
+    let (key, cert) = enrol(&owner, "First", DeviceCapabilities::primary());
+    let state = tempfile::tempdir().unwrap();
+    let (site, hosted) = Site::start(state.path(), &owner, (&key, &cert)).await;
+    let workspace = &site.workspace;
+    let plan = PathBuf::from(tree_of(workspace)).join("plan.md");
+    let bytes = b"Launch on Friday.\n";
+    use std::os::unix::fs::MetadataExt as _;
+    let account = state.path().metadata().unwrap();
+    let caller = || tilo_fs::fs::Asker::new(std::process::id(), account.uid(), account.gid());
+    let mut guests = Vec::new();
+    for (name, role) in [("Writer", Role::Editor), ("Reader", Role::Viewer)] {
+        let (guest, _) = tilo_user_identity::UserIdentity::generate(name, 1);
+        let (key, cert) = enrol(&guest, name, DeviceCapabilities::primary());
+        hosted
+            .add_member(
+                workspace,
+                &site.cert,
+                AddMemberRequest {
+                    request_id: fresh_id(),
+                    user_public_key: cert.user_public_key,
+                    place: MemberPlace::Role(role),
+                    name: Some(name.into()),
+                },
+            )
+            .await
+            .unwrap();
+        hosted.enter(workspace, (&cert, &key)).await.unwrap();
+        let summary = hosted.summary(workspace).await.unwrap();
+        let signed = summary
+            .members
+            .iter()
+            .find(|member| !member.removed && member.root() == Some(cert.user_public_key));
+        assert_eq!(signed.and_then(|member| member.role), Some(role));
+        let dir = state.path().join(name);
+        let device = laptop(&dir, (&key, &cert), &site).await;
+        let records = Arc::new(crate::device::records::DeviceRecords::at(
+            &dir.join("own"),
+            device.device,
+        ));
+        records
+            .set(
+                tilo_session_client::device_records::SHOWN,
+                serde_json::json!({ "active": workspace }),
+            )
+            .unwrap();
+        device.own.hold_device_records(records);
+        let store = Arc::new(tilo_fs::ContentStore::memory());
+        let service = remote::link(
+            device.socket.clone(),
+            (device.device, device.person),
+            Arc::clone(&store),
+        );
+        let (handle, who) =
+            remote::mount_acl(Some(&service), None).expect("a session always binds an ACL");
+        assert_eq!(who, device.person);
+        assert!(!handle.permits(&who, &format!("/{}", plan.display()), Access::Write));
+        let mut shown = service.shown();
+        let told = tilo_test_env::within("the guest's session names the workspace", async {
+            shown
+                .wait_for(Option::is_some)
+                .await
+                .unwrap()
+                .clone()
+                .unwrap()
+        })
+        .await;
+        assert_eq!(&told, workspace);
+        let layout = Layout::default();
+        layout.serve(&told).unwrap();
+        let tree = service
+            .attach(told, dir.join("tree"), None, None, dir.join("folder"))
+            .await
+            .unwrap();
+        let hydrator = tilo_fs::Hydrator::new(store).with_source(service.source());
+        let fs = tilo_fs::QuickFS::over(Arc::clone(&tree.namespace), Arc::new(hydrator))
+            .with_layout(layout)
+            .with_acl(handle, who)
+            .with_actor(fs_protocol::FileActor {
+                person: collab_types::Ed25519PublicKey(device.person),
+                device: collab_types::Ed25519PublicKey(device.device),
+            })
+            .with_writers(Arc::new(tilo_fs::writer::WriterResolver::default()))
+            .with_owner(Some((account.uid(), account.gid())))
+            .with_hosted_apps(None, &service.policy())
+            .with_written_content(service.written());
+        let mut access = service.access();
+        tilo_test_env::within("the session grants this guest a view of the tree", async {
+            access
+                .wait_for(|list| {
+                    list.is_some() && fs.check_access(tilo_fs::ROOT_INO, Access::Read).is_ok()
+                })
+                .await
+                .unwrap();
+        })
+        .await;
+        tilo_test_env::within("the mount receives its own workspace's app policy", async {
+            while service.policy().of(Some(workspace)).is_none() {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await;
+        let trees = tilo_fs::fs::layout::TREES_INO;
+        let (root, _) = fs
+            .lookup_request(caller(), trees, workspace.as_bytes())
+            .unwrap();
+        assert_eq!(root.ino.0, SERVED_INO);
+        if role == Role::Editor {
+            std::thread::scope(|scope| {
+                scope
+                    .spawn(|| {
+                        let (file, handle) = fs
+                            .create_request(caller(), SERVED_INO, b"plan.md", 0o644, libc::O_WRONLY)
+                            .unwrap();
+                        assert_eq!(
+                            fs.write_request(file.ino.0, handle, 0, bytes).unwrap() as usize,
+                            bytes.len()
+                        );
+                        fs.flush_request(caller(), file.ino.0).unwrap();
+                        fs.release_request(file.ino.0, handle).unwrap();
+                        assert_eq!(fs.read_path(&plan).unwrap(), bytes);
+                    })
+                    .join()
+                    .unwrap();
+            });
+        } else {
+            let ino =
+                tilo_test_env::within("the viewer receives the editor's committed file", async {
+                    loop {
+                        let mut changed = {
+                            let mut ns = tree.namespace.lock().unwrap();
+                            if let Some(ino) = ns.resolve_path_ino("plan.md")
+                                && ns.hash_for(ino).is_some()
+                            {
+                                break ino;
+                            }
+                            ns.subscribe_changes()
+                        };
+                        changed.changed().await.unwrap();
+                    }
+                })
+                .await;
+            let read = || {
+                std::thread::scope(|scope| {
+                    scope.spawn(|| fs.read_path(&plan)).join().unwrap().unwrap()
+                })
+            };
+            let (found, _) = fs.lookup_request(caller(), SERVED_INO, b"plan.md").unwrap();
+            assert_eq!(found.ino.0, ino);
+            let opened = fs.open_request(caller(), ino, libc::O_RDONLY).unwrap();
+            assert_eq!(read(), bytes);
+            fs.release_request(ino, opened).unwrap();
+            assert_eq!(
+                fs.create_request(caller(), SERVED_INO, b"new.md", 0o644, libc::O_WRONLY)
+                    .unwrap_err(),
+                libc::EROFS
+            );
+            assert_eq!(
+                fs.open_request(caller(), ino, libc::O_WRONLY),
+                Err(libc::EROFS)
+            );
+            assert_eq!(fs.check_access(ino, Access::Write), Err(libc::EROFS));
+            assert_eq!(fs.write_request(ino, 0, 0, b"changed"), Err(libc::EROFS));
+            assert_eq!(
+                fs.mkdir_request(caller(), SERVED_INO, b"drafts", 0o755)
+                    .unwrap_err(),
+                libc::EROFS
+            );
+            assert_eq!(
+                fs.rename_request(
+                    caller(),
+                    (SERVED_INO, b"plan.md"),
+                    (SERVED_INO, b"old.md"),
+                    false
+                ),
+                Err(libc::EROFS)
+            );
+            assert!(
+                tree.namespace
+                    .lock()
+                    .unwrap()
+                    .resolve_path_ino("new.md")
+                    .is_none()
+            );
+            assert_eq!(read(), bytes);
+        }
+        guests.push((device, service, tree, fs));
+    }
+    for (_device, service, _tree, fs) in guests {
+        service.goodbye().await;
+        assert_eq!(
+            fs.check_access(tilo_fs::ROOT_INO, Access::Read),
+            Err(libc::ENOENT)
+        );
+        assert_eq!(
+            fs.mkdir_request(caller(), SERVED_INO, b"lost", 0o755)
+                .unwrap_err(),
+            libc::ENOENT
+        );
+    }
+}
+
 /// A mount reaching the daemon is told the workspace this device's session shows, once the
 /// device holds it: the folder a mount serves is the session's, and it opens that tree.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

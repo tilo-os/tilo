@@ -1140,10 +1140,8 @@ impl QuickFS {
         if staged.lock().workspace() != workspace {
             return Err(libc::EXDEV);
         }
-        if workspace.is_some()
-            && let Some(path) = &path
-        {
-            self.check_path(path, Access::Write)?;
+        if self.enforcement.is_some() || workspace.is_some() {
+            self.check_path(path.as_deref().ok_or(ENOENT)?, Access::Write)?;
         }
         if let Err(error) = self.fill_stage(&staged) {
             self.buffer_states().entry(ino).or_default().failure = Some(EIO);
@@ -3933,7 +3931,7 @@ impl QuickFS {
             Some((hash, len)) => (Some(hash), len),
             None => (None, 0),
         };
-        if workspace.is_some() {
+        if self.enforcement.is_some() || workspace.is_some() {
             self.check_access(ino, Access::Write)
                 .map_err(crate::errno::error)?;
         }

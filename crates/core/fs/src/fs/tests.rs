@@ -2625,6 +2625,72 @@ mod shipped_access_tests {
         serde_json::to_string(&FsAuthority { capabilities }).unwrap()
     }
 
+    /// A tree without scoped content keys still checks the live ACL on a handle's
+    /// next write and before a staged version is committed.
+    #[cfg(target_os = "linux")]
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn an_open_handle_obeys_the_current_session_list() {
+        use crate::acl::AclHandle;
+        use crate::caps_file::session_acl;
+        use crate::fs::layout::{Layout, SERVED_INO};
+
+        let layout = Layout::default();
+        layout.serve("team").unwrap();
+        let bound = |list: Option<&str>| session_acl(list, "team", ME);
+        let handle = AclHandle::new(bound(None));
+        let namespace = host();
+        let fs = QuickFS::over(
+            Arc::clone(&namespace),
+            Arc::new(Hydrator::new(Arc::new(ContentStore::memory()))),
+        )
+        .with_layout(layout)
+        .with_acl(handle.clone(), ME);
+        let pid = std::process::id();
+        let create = || fs.create_request(pid, SERVED_INO, b"draft", 0o644, libc::O_WRONLY);
+        assert_eq!(create().unwrap_err(), ENOENT);
+        let edit = sessions_list("team");
+        handle.replace(bound(Some(&edit)));
+        let (file, fh) = create().unwrap();
+        let ino = file.ino.0;
+        assert_eq!(fs.write_request(ino, fh, 0, b"first"), Ok(5));
+        let other = sessions_list("other");
+        let ordinary = serde_json::to_string(&tilo_capabilities::FsAuthority::from(vec![
+            tilo_capabilities::CapOverride::grant(
+                tilo_action_policy::Grantee::person(hex::encode(ME)),
+                tilo_capabilities::Scope::FsPath(tilo_paths::WORKSPACE_MOUNT.into()),
+                tilo_capabilities::Access::Write,
+            ),
+        ]))
+        .unwrap();
+        for list in [
+            None,
+            Some("{"),
+            Some(other.as_str()),
+            Some(ordinary.as_str()),
+        ] {
+            handle.replace(bound(list));
+            assert_eq!(fs.write_request(ino, fh, 0, b"later"), Err(ENOENT));
+            assert_eq!(fs.flush_request(pid, ino), Err(ENOENT));
+            assert!(namespace.lock_recover().hash_for(ino).is_none());
+            handle.replace(bound(Some(&edit)));
+            assert_eq!(fs.check_access(ino, Access::Write), Ok(()));
+        }
+        std::thread::scope(|scope| {
+            scope
+                .spawn(|| {
+                    fs.flush_request(pid, ino).unwrap();
+                    fs.release_request(ino, fh).unwrap();
+                    assert_eq!(
+                        fs.read_path(std::path::Path::new(".workspaces/team/draft"))
+                            .unwrap(),
+                        b"first"
+                    );
+                })
+                .join()
+                .unwrap();
+        });
+    }
+
     /// The mount holds no one's files at its root and opens a workspace's folder only by the
     /// role the session reports: until the session's list arrives, the list the image seeds
     /// refuses every write, at the root as a read-only file system and under a workspace's

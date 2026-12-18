@@ -31,7 +31,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
 use fs_protocol::TreeChunk;
@@ -219,6 +219,27 @@ pub fn link(
     }
 }
 
+/// A kept tree always enforces the session's authority. An explicit file also keeps
+/// the list between runs. Only a standalone tree can have neither source.
+#[must_use]
+pub fn mount_acl(
+    service: Option<&Service>,
+    file: Option<&crate::CapabilityFile>,
+) -> Option<(crate::AclHandle, crate::IdentityKey)> {
+    if let Some(file) = file {
+        return Some((file.handle(), file.identity()));
+    }
+    let service = service?;
+    let acl = service
+        .link
+        .mount
+        .get_or_init(|| crate::AclHandle::new(crate::WorkspaceAcl::new()));
+    service
+        .link
+        .apply_access(service.link.access.borrow().as_deref());
+    Some((acl.clone(), service.person))
+}
+
 /// Tell the session where the folder stands each time that changes, until the sync is gone: with
 /// the mount it stands at, which is the place a file manager shows the workspace by.
 async fn tell_status(
@@ -280,7 +301,7 @@ impl Service {
             .take()
             .ok_or_else(|| std::io::Error::other("this session's tree was attached already"))?;
         let tree = TreeSync::start(Config {
-            workspace,
+            workspace: workspace.clone(),
             device: self.device,
             person: Some(self.person),
             kept_at,
@@ -293,6 +314,10 @@ impl Service {
             fill,
         })
         .await?;
+        // A list can arrive during attach. Only the opened tree may use it, never
+        // the placeholder namespace it replaces.
+        self.link.attached.get_or_init(|| (workspace, self.person));
+        self.link.apply_access(self.link.access.borrow().as_deref());
         tokio::spawn(tell_status(
             Arc::clone(&self.link),
             tree.status_changes(),
@@ -351,7 +376,7 @@ impl Service {
     }
 
     /// The capability list (JSON) the session last said the mount enforces: `None` until it said
-    /// one on this run.
+    /// one on this connection.
     #[must_use]
     pub fn access(&self) -> tokio::sync::watch::Receiver<Option<String>> {
         self.link.access.subscribe()
@@ -408,6 +433,12 @@ struct Link {
     state: Mutex<PeerState>,
     /// This device's store of file bytes, which the session's record content reads and keeps.
     store: Arc<crate::ContentStore>,
+    /// The live list for a session mount with no file, and the tree it actually opened.
+    mount: OnceLock<crate::AclHandle>,
+    attached: OnceLock<(String, crate::IdentityKey)>,
+    /// A reader aborted on disconnect may still finish a frame. Only a reader of
+    /// the current connection may install its list.
+    access_epoch: AtomicU64,
     /// The access the session said last.
     access: tokio::sync::watch::Sender<Option<String>>,
     /// The policy of the workspace the session shows, as the session said it last.
@@ -441,6 +472,9 @@ impl Link {
             next: AtomicU64::new(0),
             state: Mutex::new(PeerState::default()),
             store,
+            mount: OnceLock::new(),
+            attached: OnceLock::new(),
+            access_epoch: AtomicU64::new(0),
             access: tokio::sync::watch::channel(None).0,
             policy: Arc::default(),
             shown: Mutex::new(None),
@@ -502,8 +536,21 @@ impl Link {
         }
     }
 
+    /// Run under the access watch's read or write lock, so installing the first list
+    /// cannot race a replacement or the loss of the connection.
+    fn apply_access(&self, list: Option<&str>) {
+        if let (Some(acl), Some((workspace, person))) = (self.mount.get(), self.attached.get()) {
+            acl.replace(crate::caps_file::session_acl(list, workspace, *person));
+        }
+    }
+
     /// Take one answer or state of the session's: `false` once the sync is gone.
-    fn take(&self, told: Told, wakes: &mpsc::UnboundedSender<Wake>) -> Result<bool, String> {
+    fn take(
+        &self,
+        told: Told,
+        wakes: &mpsc::UnboundedSender<Wake>,
+        epoch: u64,
+    ) -> Result<bool, String> {
         let id = match &told {
             Told::Refused(why) => return Err(why.clone()),
             // This device's files service speaks another folder protocol: dialling again on a
@@ -548,7 +595,15 @@ impl Link {
             }
             Told::Wake(_) => return Ok(true),
             Told::Access(capabilities) => {
-                self.access.send_replace(Some(capabilities.clone()));
+                self.access.send_modify(|current| {
+                    if self.done.load(Ordering::SeqCst)
+                        || self.access_epoch.load(Ordering::SeqCst) != epoch
+                    {
+                        return;
+                    }
+                    self.apply_access(Some(capabilities));
+                    *current = Some(capabilities.clone());
+                });
                 return Ok(true);
             }
             Told::Policy(policy) => {
@@ -618,6 +673,14 @@ impl Link {
 
     /// The connection ended: nothing waits for its answers, and what it said is unsaid.
     fn lost(&self) {
+        self.access.send_if_modified(|current| {
+            self.access_epoch.fetch_add(1, Ordering::SeqCst);
+            if current.take().is_none() {
+                return false;
+            }
+            self.apply_access(None);
+            true
+        });
         *self.out.lock_recover() = None;
         self.waiting.lock_recover().clear();
         let mut state = self.state.lock_recover();
@@ -802,7 +865,8 @@ async fn served_once(
     // the stream reading an answer as a length.
     let mut reading = FrameReader({
         let (link, wakes) = (Arc::clone(link), mpsc::UnboundedSender::clone(wakes));
-        tokio::spawn(async move { read_tolds(reader, &link, &wakes).await })
+        let epoch = link.access_epoch.load(Ordering::SeqCst);
+        tokio::spawn(async move { read_tolds(reader, &link, &wakes, epoch).await })
     });
     // Which workspace this device's session shows comes first: the daemon keeps it, and the
     // tree this mount serves can only be opened once the session said one.
@@ -877,6 +941,7 @@ async fn read_tolds(
     mut reader: tokio::io::ReadHalf<tilo_files::native::socket::tokio::Stream>,
     link: &Arc<Link>,
     wakes: &mpsc::UnboundedSender<Wake>,
+    epoch: u64,
 ) -> Result<(), String> {
     loop {
         let told = FRAMING
@@ -899,7 +964,7 @@ async fn read_tolds(
             if wakes.send(wake).is_err() {
                 return Ok(());
             }
-        } else if !link.take(told, wakes)? {
+        } else if !link.take(told, wakes, epoch)? {
             return Ok(());
         }
     }

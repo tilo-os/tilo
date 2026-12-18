@@ -42,7 +42,8 @@ struct Cli {
 /// How the mount enforces per-identity file access.
 #[derive(Args, Debug, Clone, Default)]
 struct AclArgs {
-    /// Enforce this capability list (JSON array of `tilo_capabilities::CapOverride`); a load failure aborts the mount.
+    /// Keep the session's access list in this file. Without it a session mount
+    /// enforces the live list in memory. An unreadable file aborts the mount.
     #[arg(long, value_name = "FILE")]
     acl: Option<PathBuf>,
     /// The identity this mount acts as: 64 hex chars (Ed25519 public key). Defaults to the certified human root.
@@ -452,9 +453,8 @@ fn parse_member(spec: &str) -> Result<MemberId> {
     })
 }
 
-/// Resolve `--acl`, `--identity` and `--member` into the ACL the mount enforces (`None` if none
-/// requested). Fail-closed: any resolution failure refuses the mount rather than falling back to
-/// unenforced; the certified human root is the production default identity.
+/// Resolve an explicit capability file. Errors refuse the mount. Without a file,
+/// a session mount binds the certified person through `remote::mount_acl`.
 fn resolve_acl(
     args: &AclArgs,
     default_identity: IdentityKey,
@@ -623,7 +623,6 @@ async fn serve(
     // Files act as the certified person by default; device-specific grants use the device's
     // public key.
     let caps = resolve_acl(&acl_args, credentials.user_public_key())?;
-    let acl = caps.as_ref().map(|c| (c.handle(), c.identity()));
     let _reload = caps
         .clone()
         .map(|c| spawn_acl_reload(c, acl_args.acl_once))
@@ -666,6 +665,7 @@ async fn serve(
             Arc::clone(&store),
         )
     });
+    let acl = tilo_fs::tree_sync::remote::mount_acl(service.as_ref(), caps.as_deref());
     let hydrator = Hydrator::new(store.clone());
     let hydrator = match &service {
         Some(service) => hydrator.with_source(service.source()),
@@ -1037,6 +1037,44 @@ async fn seed_from_dir(
 mod tests {
     use super::*;
 
+    /// A service mount names the account of the mount point even when no
+    /// --native-owner is passed. A root-owned folder must answer nobody.
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn a_root_owned_service_mount_refuses_the_workspace_lookup() {
+        use tilo_fs::fs::Asker;
+        use tilo_fs::fs::layout::{Layout, TREES_INO};
+        let dir = tempfile::tempdir().unwrap();
+        let point = dir.path().join("Tilo").join("Studio");
+        std::fs::create_dir_all(&point).unwrap();
+        let (uid, gid) = mount_point_owner(&point).unwrap();
+        let layout = Layout::default();
+        layout.serve("team").unwrap();
+        let fs = QuickFS::over(
+            Arc::new(Mutex::new(Namespace::new("host").unwrap())),
+            Arc::new(Hydrator::new(Arc::new(ContentStore::memory()))),
+        )
+        .with_layout(layout)
+        .with_writers(Arc::new(tilo_fs::writer::WriterResolver::default()))
+        .with_owner(Some((uid, gid)))
+        .with_hosted_apps(None, &Arc::default());
+        let caller = Asker::new(std::process::id(), uid, gid);
+        let lookup = |fs: &QuickFS, who| fs.lookup_request(who, TREES_INO, b"team");
+        if uid == 0 {
+            assert_eq!(lookup(&fs, caller).unwrap_err(), libc::EACCES);
+        } else {
+            assert_eq!(fs.account(), Some(uid));
+            lookup(&fs, caller).unwrap();
+        }
+        let root = fs.with_owner(Some((0, 0)));
+        assert_eq!(root.account(), None);
+        assert_eq!(lookup(&root, caller).unwrap_err(), libc::EACCES);
+        assert_eq!(
+            lookup(&root, Asker::new(std::process::id(), 0, 0)).unwrap_err(),
+            libc::EACCES
+        );
+    }
+
     fn os_file(rel: &str) -> PathBuf {
         // This crate lives in crates/core/fs; shipped image inputs remain
         // at the workspace root rather than alongside the relocated crate.
@@ -1182,7 +1220,7 @@ mod tests {
                 assert_eq!(
                     acl.acl.as_deref(),
                     Some(Path::new("/var/lib/tilo/fs/capabilities.json")),
-                    "fs.service must pass --acl or the shipped mount enforces nothing"
+                    "fs.service must keep the session list between starts"
                 );
                 assert!(
                     !acl.acl_once,
@@ -1328,9 +1366,10 @@ mod tests {
             {
                 let resolved =
                     resolve_acl(&acl_args_from(&[]), NODE_KEY).expect("no ACL is not an error");
+                assert!(tilo_fs::tree_sync::remote::mount_acl(None, resolved.as_deref()).is_none());
                 assert!(
                     resolved.is_none(),
-                    "omitting --acl must leave the mount unbound, not bind an empty ACL"
+                    "omitting --acl must leave the file absent so a session uses its live list"
                 );
             }
             {
@@ -1364,7 +1403,7 @@ mod tests {
                 let caps = resolve_acl(&args, NODE_KEY)
                     .expect("an empty list is valid")
                     .expect("--acl was given, so an ACL must be bound");
-                let (acl, identity) = (caps.handle(), caps.identity());
+                let (acl, identity) = tilo_fs::tree_sync::remote::mount_acl(None, Some(&caps)).unwrap();
                 assert_eq!(identity, NODE_KEY, "identity defaults to this node's key");
                 assert!(!acl.permits(&identity, "/", Access::Read));
                 assert!(!acl.permits(&identity, "/anything", Access::Write));
@@ -1398,7 +1437,7 @@ mod tests {
                     &hex::encode(who),
                 ]);
                 let caps = resolve_acl(&args, NODE_KEY).unwrap().unwrap();
-                let (acl, identity) = (caps.handle(), caps.identity());
+                let (acl, identity) = tilo_fs::tree_sync::remote::mount_acl(None, Some(&caps)).unwrap();
                 assert_eq!(identity, who, "--identity overrides the node key");
                 assert!(acl.permits(&who, "/w/docs/a.md", Access::Read));
                 assert!(!acl.permits(&who, "/w/docs/a.md", Access::Write));

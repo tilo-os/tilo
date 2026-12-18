@@ -15,8 +15,8 @@
 //! The three outcomes are deliberately not treated alike. A changed,
 //! parseable file swaps in — the point. A **gone** file binds an empty
 //! (deny-everything) ACL: removing the file is the producer saying "this
-//! identity holds nothing" (distinct from never passing `--acl`, which
-//! leaves the mount unenforced). An **unreadable or malformed** file keeps
+//! identity holds nothing". A session mount without a file enforces the
+//! live list in memory. An **unreadable or malformed** file keeps
 //! the previous list and logs — the file is rewritten in place rather than
 //! renamed over, so a reader can catch it truncated mid-write, and denying
 //! everything for that transient window would make the reloader itself the outage.
@@ -210,6 +210,35 @@ impl CapabilityFile {
 /// Build the ACL for one identity from a capability list. `now: None` ⇒ every check reads the live clock, so a time-limited capability expires.
 fn build(identity: IdentityKey, caps: &[CapOverride], members: &[MemberId]) -> WorkspaceAcl {
     WorkspaceAcl::from_capabilities(identity, caps, members, None)
+}
+
+/// A session list covers several workspaces and can include ordinary sandbox grants.
+/// Only the boundary for the attached tree makes its workspace decisions authoritative.
+/// A missing or malformed replacement must never leave an earlier grant in force.
+#[cfg(any(feature = "tree-sync", test))]
+pub(crate) fn session_acl(
+    list: Option<&str>,
+    workspace: &str,
+    identity: IdentityKey,
+) -> WorkspaceAcl {
+    let Some(list) = list else {
+        return WorkspaceAcl::new();
+    };
+    let Ok(authority) = serde_json::from_str::<tilo_capabilities::FsAuthority>(list) else {
+        tracing::warn!("the session sent an invalid file access list");
+        return WorkspaceAcl::new();
+    };
+    let acl = build(identity, &authority.capabilities, &[]);
+    let root = tilo_paths::workspace_tree(Path::new("/"), workspace);
+    if root
+        .as_deref()
+        .and_then(Path::to_str)
+        .is_some_and(|path| acl.bounds_tree(path))
+    {
+        acl
+    } else {
+        WorkspaceAcl::new()
+    }
 }
 
 fn read_capabilities(path: &Path) -> Result<(Vec<CapOverride>, FileStamp), CapsError> {

@@ -294,6 +294,18 @@ impl WorkspaceAcl {
         self.grant(identity, path_prefix, true, true)
     }
 
+    /// Whether a session's list includes the decisions for this exact tree. Without
+    /// its boundary an ordinary sandbox grant could reach a workspace the list omits.
+    pub(crate) fn bounds_tree(&self, root: &str) -> bool {
+        self.bindings
+            .iter()
+            .flat_map(|binding| &binding.caps)
+            .any(|cap| {
+                cap.effect == Effect::WorkspaceFileBoundary
+                    && matches!(&cap.scope, Scope::FsPath(path) if path == root)
+            })
+    }
+
     pub fn capability_count(&self) -> usize {
         self.bindings.iter().map(|b| b.caps.len()).sum()
     }
@@ -480,16 +492,9 @@ impl AclHandle {
         path: &str,
         access: Access,
     ) -> bool {
-        self.acl.read().is_ok_and(|acl| {
-            acl.bindings
-                .iter()
-                .flat_map(|binding| &binding.caps)
-                .any(|cap| {
-                    cap.effect == Effect::WorkspaceFileBoundary
-                        && matches!(&cap.scope, Scope::FsPath(root) if root == path)
-                })
-                && acl.permits(identity, path, access)
-        })
+        self.acl
+            .read()
+            .is_ok_and(|acl| acl.bounds_tree(path) && acl.permits(identity, path, access))
     }
 
     /// Whether moving this path would move a workspace file tree out of its scope.

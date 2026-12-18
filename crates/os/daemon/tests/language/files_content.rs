@@ -436,10 +436,12 @@ fn an_editor_founds_a_public_workspace_tree_and_a_viewer_does_not() {
         // into the folder is its record write, and the first change founds the tree.
         let editor = host::Second::joined(&host, &lounge, "Ada", Role::Editor, &[], &[]).await;
         let folder = editor.mount("Lounge");
-        std::fs::write(folder.join("plan.md"), b"Launch on Friday.\n")
-            .expect("the editor's mount takes the write");
-        let tree = crate::language::files_support::kept_when(&host, &lounge, |tree| {
-            crate::language::files_support::file_at(tree, "", "plan.md").is_some()
+        let bytes = b"Launch on Friday.\n";
+        std::fs::write(folder.join("plan.md"), bytes).expect("the editor's mount takes the write");
+        assert_eq!(std::fs::read(folder.join("plan.md")).unwrap(), bytes);
+        let tree = kept_when(&host, &lounge, |tree| {
+            crate::language::files_support::file_at(tree, "", "plan.md")
+                .is_some_and(|file| file.hash.is_some() && file.size == bytes.len() as u64)
         })
         .await;
         assert!(
@@ -451,18 +453,29 @@ fn an_editor_founds_a_public_workspace_tree_and_a_viewer_does_not() {
         // workspace's tree gains nothing.
         let viewer = host::Second::joined(&host, &lounge, "Vic", Role::Viewer, &[], &[]).await;
         let read_only = viewer.mount("Lounge");
-        let refused = std::fs::write(read_only.join("other.md"), b"Nothing of mine.\n")
-            .expect_err("a viewer's folder takes no write");
+        let plan = read_only.join("plan.md");
+        let read = tilo_test_env::wait_for("the editor's file in the viewer's folder", || {
+            match std::fs::read(&plan) {
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+                other => Some(other),
+            }
+        });
+        assert_eq!(read.expect("the viewer reads the editor's file"), bytes);
+        let result = std::fs::write(read_only.join("other.md"), b"Nothing of mine.\n");
+        let tree = kept_when(&host, &lounge, |_| true).await;
+        let present = crate::language::files_support::file_at(&tree, "", "other.md").is_some();
+        let Err(refused) = result else {
+            panic!(
+                "viewer read the editor's bytes and wrote successfully (host has other.md at this check={present})"
+            )
+        };
         assert_eq!(
             refused.kind(),
             std::io::ErrorKind::ReadOnlyFilesystem,
             "{refused}"
         );
-        let tree = crate::language::files_support::kept_when(&host, &lounge, |_| true).await;
-        assert!(
-            crate::language::files_support::file_at(&tree, "", "other.md").is_none(),
-            "the viewer's folder wrote nothing",
-        );
+        assert!(!present, "the viewer's folder wrote nothing");
+        assert_eq!(std::fs::read(&plan).unwrap(), bytes);
     });
 }
 

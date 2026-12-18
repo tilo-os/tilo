@@ -3,7 +3,7 @@
 //! by an invitation the owner hands its person, and keeps it as a member copy.
 
 use std::ffi::OsString;
-use std::os::unix::fs::{DirBuilderExt as _, PermissionsExt as _};
+use std::os::unix::fs::{DirBuilderExt as _, MetadataExt as _, PermissionsExt as _};
 use std::path::PathBuf;
 use std::process::{Child, Command, Output, Stdio};
 use std::time::{Duration, Instant};
@@ -30,9 +30,9 @@ pub struct Second {
 
 impl Drop for Second {
     fn drop(&mut self) {
-        // A test that fails prints this computer's own account of what it did: its daemon and
-        // its mounts run as processes of their own, so nothing else of it reaches the output.
-        if std::thread::panicking() {
+        // The mounted tests report the observed mount and access state themselves.
+        // Keep their private daemon and mount logs out of the test output.
+        if std::thread::panicking() && self.mounts.get_mut().is_empty() {
             let root = self
                 .log
                 .parent()
@@ -42,12 +42,6 @@ impl Drop for Second {
                 std::fs::read_to_string(&self.log).unwrap_or_default(),
                 std::fs::read_to_string(root.join("daemon.err")).unwrap_or_default(),
             );
-            for name in ["fs.log", "fs.err"] {
-                eprintln!(
-                    "this computer's mount {name}:\n{}",
-                    std::fs::read_to_string(self.home.join(name)).unwrap_or_default()
-                );
-            }
         }
         let _ = self.daemon.kill();
         let _ = self.daemon.wait();
@@ -264,6 +258,11 @@ impl Second {
     pub fn mount(&self, name: &str) -> PathBuf {
         let point = self.home.join("Tilo").join(name);
         std::fs::create_dir_all(&point).expect("the folder to mount at");
+        let root_owned = point
+            .metadata()
+            .expect("the mount point has an owner")
+            .uid()
+            == 0;
         let cache = self.home.join(".cache").join("tilo-fs");
         std::fs::create_dir_all(&cache).expect("the mount's cache");
         let log = self.home.join("fs.log");
@@ -299,21 +298,20 @@ impl Second {
             .join(&self.workspace);
         let deadline = Instant::now() + Duration::from_secs(120);
         loop {
-            let mounted = std::fs::read_to_string("/proc/self/mountinfo")
-                .unwrap_or_default()
-                .lines()
-                .any(|line| line.contains(point.to_str().expect("the mount point is text")));
-            if mounted && tree.is_dir() {
+            let mounted = tilo_fs::fuse_session::is_mounted(&point);
+            let folder = tree
+                .metadata()
+                .map(|info| info.is_dir())
+                .map_err(|error| error.kind());
+            if mounted && folder == Ok(true) {
                 return tree;
             }
             assert!(
-                Instant::now() < deadline,
-                "the workspace's folder mounts at {}: {}\n{}\nthis computer's daemon: {}\n{}",
-                tree.display(),
-                std::fs::read_to_string(&log).unwrap_or_default(),
-                std::fs::read_to_string(self.home.join("fs.err")).unwrap_or_default(),
-                std::fs::read_to_string(&self.log).unwrap_or_default(),
-                std::fs::read_to_string(self.log.with_file_name("daemon.err")).unwrap_or_default(),
+                Instant::now() < deadline
+                    && !(mounted
+                        && root_owned
+                        && folder == Err(std::io::ErrorKind::PermissionDenied)),
+                "workspace folder unavailable (FUSE mounted={mounted}, root-owned={root_owned}, folder={folder:?})",
             );
             std::thread::sleep(Duration::from_millis(100));
         }
