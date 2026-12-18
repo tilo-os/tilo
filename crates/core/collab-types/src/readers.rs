@@ -350,6 +350,25 @@ mod tests {
         assert_eq!(Readers::parse("@device:ab"), None);
     }
 
+    /// Layout 28 writers exist on both sides of the introduction of exclusion sets.
+    /// Changing a stored set's group would strand the writes sealed under its key.
+    #[test]
+    fn version_28_reader_groups_still_name_the_same_keys() {
+        let workspace = WorkspaceId::from_uuid(uuid::uuid!("302d59e0-f586-42e1-a59e-3aa613f0f866"));
+        let person = "01".repeat(32);
+        for (text, group) in [
+            (person.as_str(), "5f952384-07ed-8957-b359-a99f904315d1"),
+            ("@role:moderator", "d10c4c13-48dd-8311-9890-c5d12c01ea99"),
+            (
+                &format!("*!{person}"),
+                "1faf4f6a-2475-8f9e-9765-945b9869a10c",
+            ),
+        ] {
+            assert_eq!(reader_group(workspace, text).unwrap().to_string(), group);
+        }
+        assert_eq!(reader_group(workspace, "*!"), None);
+    }
+
     #[test]
     fn a_set_of_everyone_but_some_people_keeps_them_out_and_no_one_else() {
         let (ada, bob) = ([0xaa_u8; 32], [0xbb_u8; 32]);

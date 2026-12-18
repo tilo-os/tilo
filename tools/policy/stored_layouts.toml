@@ -921,3 +921,31 @@ types = [
   "tilo-runtime-portal/src/origin_connector.rs:Ready",
   "tilo-runtime-portal/src/origin_connector.rs:Attach",
 ]
+
+[[layout]]
+format = "peer durable state"
+version = 29
+digest = "9655af2549776cee"
+what = """A replica's durable state and the key groups of its sealed writes. Version 29 records the extension of Readers and reader_group to everyone except named people. Version 28 stored reader sets as text both before and after that extension. Every existing set retains its exact text and key group, so only the version number changes."""
+types = [
+  "tilo-peer-state/src/state/durable.rs:Durable",
+  "tilo-neighbour-wire/src/lib.rs:NeighbourMsg",
+  "tilo-peer-state/src/state.rs:DurableDocument",
+  "tilo-collab-types/src/op.rs:SignedOp",
+  "tilo-collab-types/src/op.rs:DocumentMutation",
+  "tilo-collab-types/src/op.rs:EncryptionMetadata",
+  "tilo-collab-types/src/op.rs:document_artifact_id",
+  "tilo-collab-types/src/op.rs:document_attestation_id",
+  "tilo-collab-types/src/op.rs:derived_document_uuid",
+  "tilo-collab-types/src/op.rs:derived_uuid",
+  "tilo-collab-types/src/op.rs:DOCUMENT_ATTESTATION_DOMAIN",
+  "tilo-collab-types/src/readers.rs:content_artifact_id",
+  "tilo-collab-types/src/readers.rs:reader_group",
+  "tilo-collab-types/src/readers.rs:app_document_id",
+  "tilo-collab-types/src/readers.rs:store_document_readers",
+  "tilo-collab-types/src/readers.rs:reader_set_name",
+  "tilo-collab-types/src/readers.rs:EVERY_MEMBER",
+  "tilo-collab-types/src/readers.rs:CONTENT_ARTIFACT_DOMAIN",
+  "tilo-collab-types/src/readers.rs:READER_GROUP_DOMAIN",
+  "tilo-server-protocol/src/live.rs:live_artifact",
+]
