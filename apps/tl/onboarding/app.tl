@@ -30,7 +30,7 @@ fn gutter() -> Float {
 /// under the page, and the page's own end, would sit past its edge where nobody reaches them.
 fn panel_height(s: session.Setup, large: Bool) -> Float {
     if s.step == "tour" {
-        if large { 672.0 } else { 640.0 }
+        if large { 672.0 } else { 512.0 }
     } else if large {
         672.0
     } else if s.step == "ready" {
@@ -292,7 +292,7 @@ view setup_card(s: session.Setup, fullscreen: Bool, stage: Text, content: View) 
         } else {
             let measure = if s.step == "ready" or s.step == "backup" {
                 528.0
-            } else { panel_width() }
+            } else if s.step == "tour" { 592.0 } else { panel_width() }
             let width = (space.width * space.rem - 2.0 * gutter()).min(measure).max(0.0)
             let height = (space.height * space.rem - 2.0 * gutter())
                 .min(panel_height(s, space.rem > 16.0))
@@ -1021,133 +1021,102 @@ view done_page(s: session.Setup, short: Bool) {
 }
 
 // ---------------------------------------------------------------- the tour
-/// A page of the tour: a title, its idea, and the cards that teach it. The last page is a numbered
-/// checklist for the first minutes on the desktop.
+/// Each page starts with something a person can try on the desktop.
 view tour_page(s: session.Setup) {
-    if s.tour == 1 {
-        stack(gap: .group) {
-            page_title("Everything is close at hand")
-            paragraph(
-                "The desktop stays calm until you ask for something. Every gesture here has a keyboard route too.",
-            )
-            tour_card(
-                "Search",
-                if s.mac { "Command+K or Option+Space" } else { "Super+Space" },
-                "Open it without typing to see your tabs, apps and actions; type to find any app, file, setting, or action.",
-            )
-            tour_card(
-                "Overview",
-                "Super+Tab or pinch",
-                "See every workspace and window group, then use Up, Down, and Enter to choose one.",
-            )
-            tour_card(
-                "Move",
-                "Super+arrow keys or three-finger swipe",
-                "Left and right step between tiled windows along the current strip; up maximizes the window and down restores it. Ctrl+Super+Up and Down, or a three-finger swipe up or down, go to the strip above or below, and Super+1 to 9 straight to a strip; Super+Page Up and Page Down, or a four-finger swipe, switch workspaces.",
-            )
-        }
-    } else if s.tour == 2 {
-        stack(gap: .group) {
-            page_title("A place for each kind of work")
-            paragraph(
-                "The layout is simple once its four levels have names. Tilo remembers the layout for you.",
-            )
-            tour_card(
-                "Workspace",
-                "",
-                "A durable place for a project, its people, permissions, apps, and history.",
-            )
-            tour_card(
-                "Strip",
-                "",
-                "A horizontal run of window groups inside a workspace. Add another strip when work needs a second row.",
-            )
-            tour_card(
-                "Window group",
-                "",
-                "A tiled frame for tabs that belong together. Move between groups with Super+Left or Super+Right.",
-            )
-            tour_card(
-                "Tab",
-                "",
-                "An app or document inside a window group. Drag tabs to arrange them without overlapping windows.",
-            )
-        }
-    } else if s.tour == 3 {
-        stack(gap: .group) {
-            page_title("Sharing stays deliberate")
-            paragraph(
-                "Collaboration is built into the workspace, not bolted onto individual apps. Nothing becomes shared merely because it is open.",
-            )
-            tour_card(
-                "Invite from Workspace settings",
-                "",
-                "Choose a role and review exactly which workspace the invitation opens.",
-            )
-            tour_card(
-                "Follow only when you choose",
-                "",
-                "People keep their own focus and view. Follow is an explicit, reversible action.",
-            )
-            tour_card(
-                "Undo and permissions are system features",
-                "",
-                "History follows authorship, and apps ask Tilo for capabilities instead of receiving ambient access.",
-            )
-        }
-    } else {
-        // The step numbers already group and order the first tasks; a second card around them
-        // would push the last one below the footer on a laptop's display.
-        stack(gap: .section) {
-            page_title("Your first five minutes")
-            paragraph(
-                "Start with one outcome, then let the workspace grow with the project. Find this again from Search as Desktop tour.",
-            )
+    stack(gap: .section) {
+        if s.tour == 1 {
             stack(gap: .related) {
-                first_task(
-                    1,
-                    "Name the workspace",
-                    "Open Workspace settings from the title and choose a recognisable project name.",
+                page_title("Everything is close at hand")
+                if not space.compact {
+                    paragraph("Find a note, run an app or return to an open window.")
+                }
+            }
+            tour_tip(
+                "Search",
+                "Type Notes to open the app, or type the name of a file to open it directly.",
+            ) {
+                ui.Icon(.search, accent: true)
+            }
+            tour_tip("Overview", "Pinch or press Super+Tab to see all windows and workspaces.") {
+                ui.Icon(.layout_grid, accent: true)
+            }
+            tour_tip(
+                "Move between windows",
+                "Hold Super and press Left or Right to switch windows.",
+            ) {
+                ui.Icon(.monitor, accent: true)
+            }
+            ui.KeyHints {
+                ui.KeyHint(if s.mac { ["Command", "K"] } else { ["Super", "Space"] }, "Search")
+            }
+        } else if s.tour == 2 {
+            stack(gap: .related) {
+                page_title("A place for each kind of work")
+                paragraph("Try planning a trip with a map beside your notes.")
+            }
+            tour_tip(
+                "Put windows side by side",
+                "Open Maps, then Notes. Tilo puts them side by side.",
+            ) {
+                ui.Icon(.layout_grid, accent: true)
+            }
+            tour_tip(
+                "Keep related tabs together",
+                "Drag a tab into another window to group them.",
+            ) {
+                ui.Icon(.layers, accent: true)
+            }
+            tour_tip(
+                "Pick up on another device",
+                "Use your Tilo identity to open the same workspace there.",
+            ) {
+                ui.Icon(.monitor_smartphone, accent: true)
+            }
+        } else if s.tour == 3 {
+            stack(gap: .related) {
+                page_title("Sharing stays deliberate")
+                paragraph(
+                    "Before you bring in files or connect mail, check who can open this workspace.",
                 )
-                first_task(
-                    2,
-                    "Open a shared starting point",
-                    "Choose Notes, Calendar, or Chat, then add other apps beside it.",
-                )
-                first_task(
-                    3,
-                    "Invite the right people",
-                    "Choose Invite people in Workspace settings and review each role before sharing.",
-                )
-                first_task(
-                    4,
-                    "Check work and recover mistakes",
-                    "Open Activity to catch up, compare versions, or undo only the change that went wrong.",
-                )
+            }
+            tour_tip("Check access", "People and access lists members and agents.") {
+                ui.Icon(.users, accent: true)
+            }
+            tour_tip(
+                "Invite someone",
+                "In Workspace settings, choose Invite people and review their role.",
+            ) {
+                ui.Icon(.user, accent: true)
+            }
+            tour_tip("See what changed", "In Activity, review changes and undo your edits.") {
+                ui.Icon(.history, accent: true)
+            }
+        } else {
+            stack(gap: .related) {
+                page_title("Your first five minutes")
+                paragraph("Open Search to find these options or revisit the Desktop tour.")
+            }
+            tour_tip(
+                "Migrations",
+                "Review files and browser data before copying them into this workspace.",
+            ) {
+                ui.Icon(.hard_drive, accent: true)
+            }
+            tour_tip("Accounts", "Connect your mail, calendars or cloud storage in Settings.") {
+                ui.Icon(.user, accent: true)
+            }
+            tour_tip("Assistant", "Try asking “How do I add my other computer?”") {
+                ui.Icon(.sparkles, accent: true)
             }
         }
     }
 }
 
-/// One idea of the tour under its title, with the keys and gesture that reach it where it has
-/// them.
-view tour_card(title: Text, keys: Text, body: Text) {
-    ui.Section(title) {
-        stack(gap: .tight) {
-            if keys != "" {
-                ui.Text(keys, role: .label)
-            }
-            paragraph(body)
-        }
-    }
-}
-
-/// One task of the first minutes, under its number.
-view first_task(number: Int, title: Text, body: Text) {
-    row(gap: .sibling, align: .start) {
-        ui.Text("{number}", role: .label, secondary: true, numeric: true)
+view tour_tip(title: Text, body: Text, icon: View) {
+    row(gap: if space.compact { .related } else { .group }, align: .start) {
+        icon
         stack(gap: .tight, fill: 1.0) {
-            ui.Text(title, role: .label)
+            ui.Text(title, role: .heading)
             paragraph(body)
         }
     }
