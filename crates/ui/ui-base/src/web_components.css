@@ -2223,6 +2223,83 @@ button.w-change-mark {
     & > [data-jump="latest"] .tilo-glyph { width: 16px; height: 16px; flex-basis: 16px; }
   }
 }
+/* Keep the transcript measure fixed. The prompt index opens into the
+   margin without moving the draft, message controls or scrollbar. */
+.w-conversation:has(> .w-prompts > :nth-child(3)) { position: relative; }
+.w-prompts { display: none; }
+@container draft-pane (width >= 820px) and (height >= 460px) {
+  .w-prompts:has(> :nth-child(3)) {
+    position: absolute;
+    z-index: 2;
+    inset-inline-end: 18px;
+    top: 45%;
+    translate: 0 -50%;
+    display: flex;
+    flex-direction: column;
+    width: 32px;
+    max-height: 68%;
+    padding: 6px 4px;
+    border-radius: 14px;
+    overflow: hidden auto;
+    scrollbar-width: none;
+    overscroll-behavior: contain;
+    & > button {
+      display: flex;
+      flex: none;
+      align-items: center;
+      justify-content: center;
+      min-height: 32px;
+      background: transparent;
+      color: var(--tilo-text-dim);
+      border: 0;
+      border-radius: 9px;
+      padding: 0;
+      cursor: pointer;
+      &:focus-visible { outline-offset: -2px; }
+      &::after {
+        content: "";
+        flex: none;
+        width: 12px;
+        height: 3px;
+        background: currentColor;
+        border-radius: 4px;
+        opacity: .42;
+      }
+      &[aria-current], &:is(:hover,:focus-visible) {
+        color: var(--tilo-accent-ink, var(--tilo-accent));
+        &::after { width: 19px; opacity: 1; }
+      }
+      @media (pointer: coarse) { min-height: 44px; }
+    }
+    @media (pointer: coarse) { width: 52px; }
+    &:is(:hover:not([data-dismissed]), :has(:focus-visible), [data-touch]) {
+      width: 300px;
+      background: var(--tilo-ground);
+      box-shadow: 0 0 0 1px var(--tilo-border), 0 6px 24px #0002;
+      & > button {
+        padding-inline: 10px 3px;
+        gap: 12px;
+        font-size: 13px;
+        &:is(:hover,:focus-visible) { background: var(--tilo-selected); }
+        &::before {
+          content: attr(aria-label);
+          overflow: hidden;
+          white-space: nowrap;
+          text-overflow: ellipsis;
+          flex: 1;
+          text-align: start;
+        }
+      }
+    }
+    @media (prefers-reduced-motion: no-preference) {
+      transition: background-color var(--tilo-fade) ease, box-shadow var(--tilo-fade) ease;
+      & > button { transition: color var(--tilo-fade) ease, background-color var(--tilo-fade) ease; }
+      & > button::after { transition: width var(--tilo-fade) ease, opacity var(--tilo-fade) ease; }
+      & > button::before { animation: prompt-in var(--tilo-fade) ease-out; }
+    }
+  }
+}
+@keyframes prompt-in { from { opacity: 0; translate: 6px 0; } }
 /* The running step borrows the return button's space. Keep its localized
    action name in the accessibility tree and leave unread navigation intact. */
 .w-conversation > .w-history-jump[data-show~="latest"] > .w-btn:has(.w-current-step) {

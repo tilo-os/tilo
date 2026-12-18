@@ -438,6 +438,8 @@ function morphNode(existing, next, activeEl, preserveInputValue) {
     revealSwap(existing, next);
   }
   if (next.heldEditor === existing) return;
+  // Streaming a reply leaves the reader's prompt selection and scroll intact.
+  if (next.classList.contains('w-prompts') && existing.classList.contains('w-prompts')) return;
   // Keep brief feedback while unrelated parts of an answer stream in.
   if (existing.hasAttribute('data-copied') && next.matches('[data-copy-code],[data-copy-text]') &&
       existing.dataset.copyDone === next.dataset.copyDone &&
@@ -943,10 +945,33 @@ function moveMonthFocus(ev) {
   target.focus();
 }
 
+// Keep only prompts reachable in the loaded page. Reuse the controls as
+// text streams so the reader can keep exploring the index uninterrupted.
+function updatePrompts(list, rail) {
+  const prompts = [];
+  for (const body of list.querySelectorAll(':scope > .w-msg[data-mine] > .w-reading')) {
+    const text = body.textContent.trim().replace(/\s+/g, ' ');
+    if (!text) continue;
+    let button = rail.children[prompts.length];
+    if (!button) {
+      button = list.ownerDocument.createElement('button');
+      button.type = 'button';
+      button.dataset.prompt = prompts.length;
+      button.tabIndex = -1;
+      rail.append(button);
+    }
+    const title = text.length > 160 ? text.slice(0, 159) + '…' : text;
+    if (button.getAttribute('aria-label') !== title) button.setAttribute('aria-label', title);
+    prompts.push(body.parentElement);
+  }
+  while (rail.childElementCount > prompts.length) rail.lastElementChild.remove();
+  return prompts;
+}
+
 // Give the transcript and its navigation separate hit areas. Compose the
 // detached tree before reconciliation so the live scroller, draft and
 // focused controls stay mounted while a reply streams.
-function composeHistory(root) {
+function composeHistory(root, assistant) {
   for (const jump of root.querySelectorAll('.w-vlist[data-follow-end] + .w-history-jump')) {
     const pane = jump.closest('.w-docked-content, .w-scroll, .w-nav-content');
     if (!pane?.matches('.w-docked > .w-docked-content')) continue;
@@ -1011,6 +1036,11 @@ function composeHistory(root) {
     history.className = 'w-conversation';
     pane.replaceWith(history);
     history.append(pane, jump);
+    if (assistant) {
+      const rail = history.ownerDocument.createElement('nav');
+      rail.className = 'w-prompts';
+      history.append(rail);
+    }
     pane.tabIndex = -1;
     // The resource link and its disclosure are separate keyboard stops.
     const toggles = '.w-msg[data-agent] .w-col:has(> .w-drag-source[data-resource]) + .w-btn:is([data-icon="chevron-down"],[data-icon="chevron-up"])';
@@ -4824,7 +4854,67 @@ export function mountTilolangApp({
         const history = pane.parentElement?.matches('.w-conversation') ? pane.parentElement : list.parentElement;
         const jump = history.querySelector(':scope > .w-history-jump');
         let opening, request, followEnd = false;
+        const rail = history.querySelector(':scope > .w-prompts');
+        let prompts, current;
+        const locatePrompt = () => {
+          if (!rail || prompts.length < 3) return;
+          const buttons = rail.children;
+          // The prompt at the reading line owns the reply below it. While
+          // following a stream the last prompt stays current without layout reads.
+          let low = 0, high = buttons.length;
+          if (state.pinned) low = high;
+          else {
+            const line = pane.getBoundingClientRect().top + 56;
+            while (low < high) {
+              const mid = (low + high) >>> 1;
+              if (prompts[mid].getBoundingClientRect().top <= line) low = mid + 1;
+              else high = mid;
+            }
+          }
+          const button = buttons[Math.max(0, low - 1)];
+          if (current === button) return;
+          if (current) {
+            current.removeAttribute('aria-current');
+            current.tabIndex = -1;
+          }
+          current = button;
+          current.setAttribute('aria-current', 'location');
+          current.tabIndex = 0;
+          if (!rail.matches(':hover,:focus-within') && buttons.length > 3) {
+            rail.scrollTop = button.offsetTop - (rail.clientHeight - button.offsetHeight) / 2;
+          }
+        };
+        const resetPrompt = event => {
+          if (rail.contains(event.relatedTarget)) return;
+          rail.removeAttribute(event.type === 'focusout' ? 'data-touch' : 'data-dismissed');
+        };
+        const readPrompt = event => {
+          if (event.target.parentElement !== rail) return;
+          if (event.type === 'keydown') {
+            if (event.key !== 'Escape') return navigateStrip(event, rail, 'button', true);
+            event.preventDefault();
+          }
+          // A first tap reveals the text. Selecting a line is a separate
+          // gesture, so a touch user never has to guess from the marks.
+          if (event.pointerType === 'touch' && !rail.hasAttribute('data-touch')) {
+            rail.setAttribute('data-touch', '');
+            event.target.focus({preventScroll:true});
+            return;
+          }
+          if (rail.matches(':hover')) rail.setAttribute('data-dismissed', '');
+          pane.focus({preventScroll:true});
+          if (event.type === 'keydown') return;
+          const message = prompts[event.target.dataset.prompt];
+          cancelJump();
+          stopGlide();
+          state.pinned = false;
+          showJump();
+          const distance = message.getBoundingClientRect().top - pane.getBoundingClientRect().top - 12;
+          pane.scrollBy({top:distance, behavior:motion.matches ? 'smooth' : 'instant'});
+          if (!motion.matches || Math.abs(distance) < 1) track();
+        };
         const refresh = () => {
+          prompts = rail && updatePrompts(list, rail);
           state.marker = list.querySelector(':scope > [data-unread]');
           const card = list.lastElementChild?.querySelector('[data-step-request]');
           if (card !== request) {
@@ -4857,6 +4947,7 @@ export function mountTilolangApp({
           showJump();
         };
         const showJump = () => {
+          locatePrompt();
           if (jump) {
             const above = state.marker && state.marker.getBoundingClientRect().bottom <= pane.getBoundingClientRect().top;
             const beforePage = !state.marker && state.earlier && !state.later && list.hasAttribute('data-has-unread');
@@ -5041,6 +5132,10 @@ export function mountTilolangApp({
           stopGlide();
           if (frame) doc.defaultView.cancelAnimationFrame(frame);
           jump?.removeEventListener('click', go);
+          rail?.removeEventListener('click', readPrompt);
+          rail?.removeEventListener('keydown', readPrompt);
+          rail?.removeEventListener('pointerout', resetPrompt);
+          rail?.removeEventListener('focusout', resetPrompt);
           pane.removeEventListener('scroll', track);
           pane.removeEventListener('scrollend', finishJump);
           pane.removeEventListener('wheel', cancelJump);
@@ -5050,6 +5145,10 @@ export function mountTilolangApp({
         }};
         following.set(pane, state);
         jump?.addEventListener('click', go);
+        rail?.addEventListener('click', readPrompt);
+        rail?.addEventListener('keydown', readPrompt);
+        rail?.addEventListener('pointerout', resetPrompt);
+        rail?.addEventListener('focusout', resetPrompt);
         pane.addEventListener('scroll', track, {passive: true});
         pane.addEventListener('scrollend', finishJump);
         pane.addEventListener('wheel', cancelJump, {passive:true});
@@ -5193,7 +5292,7 @@ export function mountTilolangApp({
       if (html.includes('w-nav-head') || html.includes('w-view-tabs') || html.includes('w-toolbar-spacer')) composePageHeaders(surface);
       if (html.includes('w-seg-group')) prepareSegments(surface);
       if (html.includes('data-opens-item')) composeOverview(surface);
-      if (html.includes('w-history-jump')) composeHistory(surface);
+      if (html.includes('w-history-jump')) composeHistory(surface, resolvedAppId === 'so.tilo.assistant');
       if (resolvedAppId === 'so.tilo.calendar' && html.includes('w-timeline-month')) prepareMonth(surface);
     } else {
       const tpl = doc.createElement('template');
@@ -5204,7 +5303,7 @@ export function mountTilolangApp({
       if (html.includes('w-nav-head') || html.includes('w-view-tabs') || html.includes('w-toolbar-spacer')) composePageHeaders(tpl.content);
       if (html.includes('w-seg-group')) prepareSegments(tpl.content);
       if (html.includes('data-opens-item')) composeOverview(tpl.content);
-      if (html.includes('w-history-jump')) composeHistory(tpl.content);
+      if (html.includes('w-history-jump')) composeHistory(tpl.content, resolvedAppId === 'so.tilo.assistant');
       if (resolvedAppId === 'so.tilo.calendar' && html.includes('w-timeline-month')) prepareMonth(tpl.content);
       if (resolvedAppId === 'so.tilo.notes' && !noteDraft && active?.matches?.(noteEditor)
           && surface.contains(active)) {

@@ -4368,6 +4368,65 @@ test('a streaming reply copies its visible code once and only confirms successfu
     writes:[code,code,'return 42;','return 42;'], errors:['Fehler','Fehler']});
 });
 
+test('Assistant jumps between questions without following a streaming reply or losing the draft', async t => {
+  const {css, tab} = await assistantReadingFixture(t);
+  await tab.send('Emulation.setDeviceMetricsOverride',{width:1080,height:800,deviceScaleFactor:1,mobile:false});
+  await tab.send('Emulation.setEmulatedMedia',{features:[{name:'prefers-reduced-motion',value:'reduce'}]});
+  const result = await tab.evaluate(`(async()=>{
+    const {mountTilolangApp}=await import('/shell/tilolang-view.mjs');
+    document.head.appendChild(document.createElement('style')).textContent = ${JSON.stringify(css)};
+    let app;
+    await new Promise(onReady=>app=mountTilolangApp({container:document.body,appDir:'apps/tl/assistant',
+      appId:'so.tilo.assistant',client:{onChanges(){return ()=>{};}},onReady}));
+    const frame = () => new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(done)));
+    const show = (suffix='', count=8) => app.setReading('thread',
+      '<main class="w-nav-main"><div class="w-docked" style="width:960px;height:680px;flex:none">' +
+      '<div class="w-docked-content"><div class="w-vlist" data-page-column data-follow-end="true">' +
+      Array.from({length:count},(_,i)=>'<div class="w-msg" data-mine="1"><article class="w-reading"><p>Plan '+i+'</p></article></div>' +
+        '<div class="w-msg" data-agent="1" style="min-height:420px">Reply '+i+(i===count-1?suffix:'')+'</div>').join('') +
+      '</div><div class="w-history-jump"><button class="w-btn" data-jump="latest">Latest</button></div></div>' +
+      '<div class="w-docked-foot"><textarea class="w-rich-input" data-k="draft">My draft</textarea></div></div></main>');
+    try {
+      show();
+      await frame();
+      const find = selector => app.surface.querySelector(selector);
+      const pane = find('.w-docked-content'), rail = find('.w-prompts'), draft = find('textarea');
+      const current = () => rail.querySelector('[aria-current]')?.getAttribute('aria-label');
+      draft.focus();
+      draft.setSelectionRange(1,4);
+      const last = current(), narrow = rail.offsetWidth;
+      rail.lastElementChild.focus();
+      const key = key=>document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{key,bubbles:true,cancelable:true}));
+      key('Home');
+      key('ArrowDown');
+      const open = rail.offsetWidth > narrow && document.activeElement === rail.children[1];
+      document.activeElement.click();
+      await frame();
+      const offset = () => app.surface.querySelectorAll('[data-mine]')[1].getBoundingClientRect().top - pane.getBoundingClientRect().top;
+      const jumped = [current(),Math.round(offset()),document.activeElement === pane];
+      show(' more');
+      await frame();
+      const steady = Math.round(offset()) === 12 && draft.selectionStart === 1 && draft.selectionEnd === 4;
+      find('[data-jump=latest]').click();
+      await frame();
+      const latest = current();
+      const tap = () => rail.children[2].dispatchEvent(new PointerEvent('click', {pointerType:'touch',bubbles:true}));
+      tap();
+      const preview = rail.offsetWidth > narrow && current() === latest;
+      tap();
+      await frame();
+      const touch = preview && rail.offsetWidth === narrow && current() === 'Plan 2';
+      find('.w-docked').style.width = '500px';
+      const collapsed = !rail.offsetWidth;
+      show('',2);
+      await frame();
+      return {last,narrow,open,jumped,steady,latest,touch,collapsed,short:!rail.offsetWidth};
+    } finally { app.dispose(); }
+  })()`);
+  assert.deepEqual(result, {last:'Plan 7',narrow:32,open:true,jumped:['Plan 1',12,true],steady:true,
+    latest:'Plan 7',touch:true,collapsed:true,short:true});
+});
+
 test('Assistant shows the current step on the way back to the live reply', async t => {
   const {css, tab} = await assistantReadingFixture(t);
   await tab.send('Emulation.setDeviceMetricsOverride', {width:320, height:568, deviceScaleFactor:1, mobile:false});
