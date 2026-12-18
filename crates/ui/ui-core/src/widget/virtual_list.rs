@@ -435,6 +435,8 @@ pub struct VirtualRows {
     edges: Option<Box<dyn ListEdges>>,
     content_gutter: f64,
     rows_beside_bar: bool,
+    // Requested outer height stays stable when navigation takes a row.
+    fixed_height: f64,
     fill_height: bool,
     /// Where the rows a list as tall as them comes to end: an empty node after the mounted rows,
     /// which stand in its layout's flow, that carries the list on from the last of them to the end
@@ -663,6 +665,7 @@ impl VirtualRows {
             edges: None,
             content_gutter: 0.0,
             rows_beside_bar: false,
+            fixed_height: DEFAULT_VIEWPORT_HEIGHT,
             fill_height: false,
             natural: None,
             laid_bottom: 0.0,
@@ -945,7 +948,8 @@ impl VirtualRows {
     }
 
     pub fn set_viewport_height(&mut self, height: f32) {
-        self.viewport.set_viewport(f64::from(height));
+        self.fixed_height = f64::from(height);
+        self.viewport.set_viewport(self.fixed_height);
         self.keep_end();
         self.visible_window_changed();
     }
@@ -990,17 +994,7 @@ impl VirtualRows {
             .edges
             .as_mut()
             .map_or((self.content_gutter, 0.0), |edges| edges.edges(width));
-        // An unread jump can remain visible even at the end. Leave the last
-        // message a clear line above it, without shortening the scroll viewport.
-        let foot = if self.follow_end
-            && self.rect.height() > self.pill_height * 2.0
-            && self.jump() == Some(crate::widget::jump::Jump::Unread)
-        {
-            self.pill_height + self.gutter.max(self.bleed)
-        } else {
-            0.0
-        };
-        self.viewport.set_edges(lead, trail.max(foot))
+        self.viewport.set_edges(lead, trail)
     }
 
     /// Everything the list draws: its box, and the bleed a row's lift hangs past either side of
@@ -1512,6 +1506,13 @@ impl VirtualRows {
         use std::hash::{Hash, Hasher};
         let mut hasher = std::collections::hash_map::DefaultHasher::new();
         self.is_focused.hash(&mut hasher);
+        if self.follow_end {
+            self.jump()
+                .map(crate::widget::jump::Jump::slot)
+                .hash(&mut hasher);
+            self.jump_hovered.hash(&mut hasher);
+            self.jump_focused.hash(&mut hasher);
+        }
         self.focused_key.hash(&mut hasher);
         self.delegate_selection.hash(&mut hasher);
         self.reorder.is_active().hash(&mut hasher);
@@ -1659,7 +1660,7 @@ impl VirtualRows {
     }
 
     fn row_at(&self, cursor: Point) -> Option<(usize, ListKey)> {
-        if !self.rect.contains(cursor) {
+        if !self.rows_rect().contains(cursor) {
             return None;
         }
         if self.grid.is_some() {
@@ -2277,7 +2278,7 @@ impl Widget for VirtualRows {
             tilo_ui_controls::widget::ControlSize::Regular,
             theme,
         );
-        // A pill floats over the rows it covers, so its width is the one its words need: measured
+        // Give the navigation button the width its words need: measured
         // here, where the face's theme is known, so a list laid out and never drawn offers the
         // words whole.
         self.pill_widths = tilo_ui_base::text_render::with_layout_renderer(theme, |text| {
@@ -2345,7 +2346,7 @@ impl Widget for VirtualRows {
                     height: if self.fit_rows || self.fill_height {
                         Dimension::auto()
                     } else {
-                        Dimension::length(px(self.viewport.viewport()))
+                        Dimension::length(px(self.fixed_height))
                     },
                 },
                 // Taking its parent's height, it can always be as short as the parent leaves it:
@@ -2483,14 +2484,15 @@ impl Widget for VirtualRows {
         if !self.in_place {
             self.set_open(None);
         }
-        if (self.fill_height || self.most.is_some())
-            && self.rect.height() > 0.0
-            && (self.rect.height() - self.viewport.viewport()).abs() > 0.5
+        let rows_height = self.available_rows().height();
+        if (self.fill_height || self.most.is_some() || self.follow_end)
+            && rows_height > 0.0
+            && (rows_height - self.viewport.viewport()).abs() > 0.5
         {
             // Rows stand at offsets from the list's top: only a scroll or a bar the height brings
             // (or rows it shows, below) lays them out again.
             let offset = self.viewport.offset();
-            self.viewport.set_viewport(self.rect.height());
+            self.viewport.set_viewport(rows_height);
             self.keep_end();
             let beside_bar = self.keeps_bar_gutter();
             if self.viewport.offset().to_bits() != offset.to_bits()
@@ -2607,6 +2609,8 @@ impl Widget for VirtualRows {
             remeasured |= geometry(&self.viewport) != before && (shown - height).abs() > 0.25;
         }
         remeasured |= self.keep_end();
+        // Measuring a message can bring the unread boundary into view.
+        remeasured |= self.follow_end && (self.available_rows().height() - rows_height).abs() > 0.5;
         remeasured |= (self.end_slack() - slack).abs() > 0.5;
         // Rows measured above the one the person reads keep it in place: the list scrolled by
         // what they came to, and its rows stand that much higher in this frame.
@@ -3556,7 +3560,7 @@ pub mod test_support {
     ) -> (TaffyTree<()>, NodeId) {
         let doc = AutoCommit::new();
         list.sync(&doc, &automerge::ROOT);
-        let height = px(list.viewport.viewport());
+        let height = px(list.fixed_height);
         crate::test_support::lay_out_in(list, width, height)
     }
     pub fn cursor(y: f64) -> WindowEvent {

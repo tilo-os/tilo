@@ -429,6 +429,10 @@ impl VirtualRows {
     /// inside a page hangs its rows' lift past its edge; that lift is drawn, not part of the row.
     pub(super) fn row_reach(&self, index: usize) -> Option<Rect> {
         let row = self.row_box(index)?;
+        if self.follow_end {
+            let visible = row.intersect(self.rows_rect());
+            return (visible.height() > 0.0).then_some(visible);
+        }
         Some(Rect::new(
             row.x0.max(self.rect.x0),
             row.y0,

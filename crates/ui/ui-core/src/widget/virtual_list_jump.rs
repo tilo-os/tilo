@@ -38,6 +38,8 @@ impl VirtualRows {
         }
         let before = self.unread_row();
         self.unread = item;
+        // An offscreen marker can add or remove the navigation row.
+        self.layout_dirty |= self.follow_end;
         let after = self.unread_row();
         for row in before.into_iter().chain(after) {
             if self.mounted.iter().any(|mounted| mounted.key == row) {
@@ -120,13 +122,33 @@ impl VirtualRows {
         }
     }
 
-    /// Where the pill stands in `area`: against the trailing edge, a gutter in, half a control's
-    /// height above the foot, and as wide as the words it says.
-    ///
-    /// The pill floats over the rows it covers, so it never trades its words for a share of the
-    /// width: a way back cut to "Jump to first unre…" names nothing at the window it is for. Only
-    /// the box it stands in can bound it, and the words a way back is written in fit that at every
-    /// width a window opens at.
+    /// Navigation is outside the scrolling rows. Keep the full box for the
+    /// scrollbar and the jump target, including the minimum touch area.
+    pub(super) fn available_rows(&self) -> Rect {
+        let mut area = self.rect;
+        if self.follow_end
+            && let Some(target) = self.pill_target()
+        {
+            let top = target.y0 - self.gutter.max(self.bleed) / 2.0;
+            // In a very short pane, keep at least one line available.
+            if top >= area.y0 + self.pill_height {
+                area.y1 = top;
+            }
+        }
+        area
+    }
+
+    /// The same clip for drawing, picking and accessibility, without
+    /// resolving the unread item again for every row.
+    pub(super) fn rows_rect(&self) -> Rect {
+        let mut area = self.rect;
+        if self.follow_end {
+            area.y1 = area.y1.min(area.y0 + self.viewport.viewport());
+        }
+        area
+    }
+
+    /// Where the button stands in the full box, against the trailing edge.
     pub(super) fn pill_rect_for(&self, area: Rect) -> Option<(crate::widget::jump::Jump, Rect)> {
         let jump = self.jump()?;
         let rect = crate::widget::jump::pill_rect(

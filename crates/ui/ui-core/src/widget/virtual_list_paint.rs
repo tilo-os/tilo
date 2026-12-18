@@ -45,7 +45,7 @@ impl VirtualRows {
                 .zip(moved)
                 .map_or(self.viewport.offset(), |(position, moved)| position - moved),
             moved_known: moved.is_some(),
-            rect: self.rect,
+            rect: self.rows_rect(),
             transform: tilo_ui_base::scroll_copy::on_screen(transform),
             beside_bar: self.rows_beside_bar,
             chrome: self.chrome_fingerprint(),
@@ -55,12 +55,14 @@ impl VirtualRows {
             places: self.places_near(),
             headings: self.headings_drawn(),
         });
+        let mut clip = self.drawn();
+        clip.y1 = self.rows_rect().y1;
         scene.push_layer(
             vello::peniko::Fill::NonZero,
             vello::peniko::BlendMode::default(),
             opacity,
             transform,
-            &self.drawn(),
+            &clip,
         );
         let accent = theme.tokens.colors.intent.accent_ink;
         let frame_transform = transform;

@@ -1299,9 +1299,25 @@ fn a_transcript_offers_the_way_to_what_is_unread_or_to_what_is_now() {
     .with_id("transcript")
     .unread_from(Some("250".to_owned()));
     list.set_key_presenting(|id: &str| id.parse::<u32>().ok());
-    let (taffy, node) = lay_out(&mut list, 300.0);
+    let _ = lay_out(&mut list, 300.0);
     assert_eq!(list.jump(), Some(Jump::Unread));
-    assert!(list.pill_rect().is_some(), "the pill has a rectangle");
+    let pill = list.pill_rect().expect("the jump is available");
+    assert!(list.row_rect(&299).unwrap().y1 <= pill.y0);
+    assert_eq!(list.key_at_point(pill.center()), None);
+    let outer = list.get_rect();
+    let earlier = list.scroll_offset() - 240.0;
+    list.set_scroll_offset(earlier);
+    let (taffy, node) = lay_out(&mut list, 300.0);
+    assert_eq!(list.get_rect(), outer);
+    assert_eq!(list.key_at_point(Point::new(30.0, pill.center().y)), None);
+    // The mounted range includes overscan. Only on-screen rows offer bounds.
+    let last = list
+        .visible_range()
+        .rev()
+        .find_map(|index| list.row_reach(index))
+        .expect("rows above navigation");
+    assert!(last.y1 <= pill.y0);
+    assert!(list.key_at_point(last.center()).is_some());
     let _ = dispatch(
         &mut list,
         &tilo_ui_base::synthetic_input::named_key(NamedKey::Home),
@@ -1317,6 +1333,8 @@ fn a_transcript_offers_the_way_to_what_is_unread_or_to_what_is_now() {
         list.visible_range()
     );
     assert_eq!(list.jump(), None, "nothing more to go to");
+    assert_eq!(list.get_rect(), outer);
+    assert!(list.key_at_point(pill.center()).is_some());
 
     let mut reading = VirtualList::from_items(
         (0..300_u32).collect(),
@@ -1333,7 +1351,10 @@ fn a_transcript_offers_the_way_to_what_is_unread_or_to_what_is_now() {
     reading.set_scroll_offset(back);
     let _ = lay_out(&mut reading, 300.0);
     assert_eq!(reading.jump(), Some(Jump::Present));
-    reading.jump_to_present();
+    let button = reading.pill_rect().unwrap().center();
+    assert_eq!(reading.key_at_point(button), None);
+    assert!(reading.focus_pill());
+    assert!(reading.press_pill());
     let _ = lay_out(&mut reading, 300.0);
     assert!(reading.is_at_end(), "it went back to the newest row");
     assert_eq!(reading.jump(), None);

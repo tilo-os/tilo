@@ -335,7 +335,7 @@ impl VirtualRows {
             _ => return true,
         };
         let Some(at) = at else { return true };
-        self.rect.contains(at)
+        self.rows_rect().contains(at)
             || self
                 .mounted
                 .iter()
@@ -363,7 +363,7 @@ impl VirtualRows {
             } else {
                 self.rect.x1
             },
-            self.rect.y1,
+            self.rows_rect().y1,
         );
         keep.visible_within(transform.transform_rect_bbox(content))
     }
