@@ -27,6 +27,8 @@
   ],
   "boot_modules": [
     "sdhci-of-dwcmshc",
+    "dw_mmc-rockchip",
+    "dwmac-rk",
     "mmc_block",
     "mmc_core",
     "cfg80211",

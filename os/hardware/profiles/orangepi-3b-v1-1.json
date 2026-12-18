@@ -1,0 +1,48 @@
+{
+  "schema_version": 2,
+  "id": "orangepi-3b-v1-1",
+  "architecture": "aarch64",
+  "devicetree": "rockchip/rk3566-orangepi-3b-v1.1.dtb",
+  "system_firmware": [],
+  "firmware_exclude": [
+    "nvidia-gpu-firmware",
+    "amd-gpu-firmware",
+    "intel-gpu-firmware",
+    "intel-audio-firmware",
+    "intel-npu-firmware",
+    "amd-ucode-firmware",
+    "mt7xxx-firmware",
+    "nxpwireless-firmware",
+    "tiwilink-firmware"
+  ],
+  "always_on": false,
+  "crash_record": {
+    "storage": "none",
+    "watchdog": "none",
+    "lockup": "none"
+  },
+  "kernel_args": [
+    "earlycon",
+    "console=ttyS2,1500000n8"
+  ],
+  "boot_modules": [
+    "sdhci-of-dwcmshc",
+    "dw_mmc-rockchip",
+    "dwmac-rk",
+    "mmc_block",
+    "mmc_core",
+    "pwrseq_simple",
+    "rk8xx-core",
+    "rk8xx-i2c",
+    "rk808-regulator",
+    "clk-rk808",
+    "io-domain",
+    "pinctrl-rockchip",
+    "gpio-rockchip",
+    "rockchipdrm",
+    "dw-hdmi",
+    "phy-rockchip-inno-hdmi",
+    "display-connector"
+  ],
+  "firmware": {}
+}

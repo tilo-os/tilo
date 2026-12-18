@@ -844,7 +844,7 @@ fi
 # ESP. TILO_ROCKCHIP_LOADER names the loader directory for an image built
 # elsewhere (TILO_SKIP_BUILD); the loader is rebuilt only when its pinned
 # sources change.
-if [ "$TILO_HARDWARE_PROFILE" = orangepi-3b-v2-1 ] || [ -n "${TILO_ROCKCHIP_LOADER:-}" ]; then
+if [[ $TILO_HARDWARE_PROFILE == orangepi-3b-v[12]-1 ]] || [ -n "${TILO_ROCKCHIP_LOADER:-}" ]; then
   loader="${TILO_ROCKCHIP_LOADER:-$TILO_OUTPUT/orangepi-3b-loader}"
   "$TILO_OS_DIR/dev/build-orangepi-uboot.sh" "$loader"
   disk_args+=(--boot-gap 16M --rockchip-loader "$loader")

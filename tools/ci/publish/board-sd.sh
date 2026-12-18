@@ -5,7 +5,7 @@ set -euo pipefail
 board=${1:?usage: board-sd.sh BOARD BOARD_OUTPUT OUT}
 input=${2:?}
 out=${3:?}
-[[ ( $board == raspberry-pi-* || $board == orangepi-3b-v2-1 ) && $board =~ ^[a-z0-9-]+$ && $(<"$input/board") == "$board" ]] ||
+[[ ( $board == raspberry-pi-* || $board == orangepi-3b-v[12]-1 ) && $board =~ ^[a-z0-9-]+$ && $(<"$input/board") == "$board" ]] ||
   { echo "wrong board disk for $board" >&2; exit 1; }
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
@@ -14,7 +14,7 @@ raw="tilo-dev-$board.img"
 qemu-img convert -f qcow2 -O raw "$input/disk/disk.qcow2" "$work/$raw"
 python3 -I os/dev/sd-boot.py "$board" "$work/esp" --verify-disk "$work/$raw"
 
-if [[ $board == orangepi-3b-v2-1 ]]; then
+if [[ $board == orangepi-3b-v[12]-1 ]]; then
   loader=$input/disk/rockchip
   python3 -I os/dev/install-rockchip-loader.py --verify-only "$work/$raw" \
     "$loader/idbloader.img" "$loader/u-boot.itb"

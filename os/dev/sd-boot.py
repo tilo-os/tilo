@@ -15,6 +15,7 @@ DEV = Path(__file__).resolve().parent
 ASSETS = DEV.parent / "external-assets"
 RPM = "uboot-images-armv8-2026.04-2.fc44.noarch.rpm"
 PREFIX = "rpi-12eeaa1-"
+ROCKCHIP_BOARDS = ("orangepi-3b-v1-1", "orangepi-3b-v2-1")
 BOARD_FILES = {
     "raspberry-pi-4b": ("start4.elf", "fixup4.dat", "bcm2711-rpi-4-b.dtb"),
     "raspberry-pi-400": ("start4.elf", "fixup4.dat", "bcm2711-rpi-400.dtb"),
@@ -98,7 +99,7 @@ def verify_disk(board, stage, disk):
     loader = stage / "BOOTAA64.EFI"
     subprocess.run(["mcopy", "-i", image, "::/EFI/BOOT/BOOTAA64.EFI", loader], check=True)
     verify_loader(loader)
-    if board == "orangepi-3b-v2-1":
+    if board in ROCKCHIP_BOARDS:
         if table["sectorsize"] != 512 or esps[0]["start"] != 32768:
             raise ValueError("Orange Pi requires the EFI system partition at 16 MiB")
         return
@@ -140,7 +141,7 @@ def install(board, stage, esp):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("board", choices=[*BOARD_FILES, "orangepi-3b-v2-1"])
+    parser.add_argument("board", choices=[*BOARD_FILES, *ROCKCHIP_BOARDS])
     parser.add_argument("stage", type=Path)
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--verify-disk", type=Path, metavar="RAW")

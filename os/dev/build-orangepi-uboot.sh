@@ -4,7 +4,7 @@
 # idbloader.img is the Rockchip TPL plus SPL. u-boot.itb is U-Boot proper.
 # The TPL is Rockchip's DDR init blob, fetched and hash-checked here and never
 # committed. BL31 is upstream Trusted Firmware-A. U-Boot is mainline, and its
-# board description selects rk3566-orangepi-3b-v2.1 on a v2.1 board.
+# board detection selects the v1.1 or v2.1 device tree at boot.
 set -euo pipefail
 
 out="${1:?usage: build-orangepi-uboot.sh OUTPUT_DIR}"

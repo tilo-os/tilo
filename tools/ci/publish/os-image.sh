@@ -167,7 +167,7 @@ install_board_disk() {
     size=16G pi=$board
     export TILO_ASSET_OFFLINE=1
     command -v rpm2archive >/dev/null || dnf install -y --setopt=install_weak_deps=False /usr/bin/rpm2archive
-  elif [[ $board == orangepi-3b-v2-1 ]]; then
+  elif [[ $board == orangepi-3b-v[12]-1 ]]; then
     size=16G loader=$scratch/rockchip-loader
     rpm -q bc bison flex gcc make dtc swig python3-devel python3-pyelftools python3-setuptools \
       gnutls-devel openssl-devel-engine >/dev/null 2>&1 \

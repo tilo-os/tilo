@@ -12,7 +12,7 @@ case ${1:?usage: board-firmware.sh BOARD} in
       --profile lenovo-83ed --architecture aarch64 --repo "$repo_root" >/dev/null ;;
   orangepi-3b-v2-1)
     TILO_ASSET_OFFLINE=1 bash "$repo_root/os/dev/fetch-orangepi-wifi-firmware.sh" ;;
-  lenovo-21n1-lcd|lenovo-21n1-oled|dell-xps13-9345|raspberry-pi-4b|raspberry-pi-400|raspberry-pi-cm4-io|raspberry-pi-5|raspberry-pi-5-d0)
+  lenovo-21n1-lcd|lenovo-21n1-oled|dell-xps13-9345|orangepi-3b-v1-1|raspberry-pi-4b|raspberry-pi-400|raspberry-pi-cm4-io|raspberry-pi-5|raspberry-pi-5-d0)
     # No local OEM files. The laptops use the RPM snapshot and the Pi boots from its ESP.
     mkdir -p "$repo_root/os/hardware/firmware/$1" ;;
   *) die "no firmware source for the board $1" ;;
