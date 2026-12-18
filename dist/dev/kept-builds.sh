@@ -65,7 +65,7 @@ repo_name() {
 check_inputs() {
     local rc=0
     case $1 in
-        session-cli | session-tilolang | app-open-tilolang)
+        app-surfaces-tool-x86_64 | session-cli | session-tilolang | app-open-tilolang)
             printf '%s\n' crates/lang apps/tl/session/surface.json apps/tl/migrate-engine/surface.json \
                 crates/desktop/device-surfaces/device-surface.json crates/desktop/device-surfaces/views/device_view.tl \
                 crates/desktop/settings-sections/published.json crates/desktop/session-core/activity-surface.json \

@@ -72,25 +72,28 @@ if merge_head=$(git rev-parse -q --verify MERGE_HEAD); then
 fi
 note() { printf '  %s\n' "$*" >&2; }
 
-# Main's kept tilolang compiler: the `session-cli` check's `tilolang`, at the newest commit of
-# main that passed it whose tilolang crates this commit stages (dist/dev/kept-builds.sh, which
-# the development session and the local tilo.sh stack take their programs through). A commit
-# after a rebase finds a stamp from another tree and used to build the compiler for minutes
-# there before it could format a `.tl` file. Prints the binary's path, or nothing: another tree's
-# tilolang crates are another compiler, and the tree builds its own.
+# Formatting and catalogue generation need no window. Prefer main's smaller
+# catalogue compiler, then the full session compiler. Both must match the
+# staged compiler inputs. Keep the download private to this invocation so
+# another worktree cannot replace the binary while the hook is using it.
 kept_tilolang() {
-  local dir
-  # session-cli ships a Linux x86_64 executable. Other hosts need their own compiler.
+  local check binary dir="$staged_check_dir/compiler"
   [ "$(uname -s)" = Linux ] && [ "$(uname -m)" = x86_64 ] || return 1
   [ -x "$root/dist/dev/kept-builds.sh" ] || return 1
   command -v t >/dev/null 2>&1 || return 1
-  dir=${XDG_CACHE_HOME:-$HOME/.cache}/tilo/kept-builds/session-cli
-  # --index: the compiler this commit stages must be the one its tilolang crates are
-  # (dist/dev/kept-builds.sh decides, the comparison its other callers use).
-  TILO_KEPT_INDEX="$full_index" TILO_KEPT_WAIT=60 \
-    "$root/dist/dev/kept-builds.sh" fetch --index session-cli "$dir" >/dev/null 2>&1 || return 1
-  [ -x "$dir/target/session-pieces/cli/tilolang" ] || return 1
-  printf '%s\n' "$dir/target/session-pieces/cli/tilolang"
+  for check in app-surfaces-tool-x86_64 session-cli; do
+    case "$check" in
+      app-surfaces-tool-x86_64) binary="$dir/target/app-surfaces-tool/x86_64/tilolang" ;;
+      session-cli) binary="$dir/target/session-pieces/cli/tilolang" ;;
+    esac
+    TILO_KEPT_INDEX="$full_index" TILO_KEPT_WAIT=30 \
+      "$root/dist/dev/kept-builds.sh" fetch --index "$check" "$dir" >/dev/null 2>&1 || continue
+    if [ -x "$binary" ]; then
+      printf '%s\n' "$binary"
+      return 0
+    fi
+  done
+  return 1
 }
 
 # Every crate on disk must be a workspace member (`check-workspace-complete.sh`),

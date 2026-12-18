@@ -217,10 +217,15 @@ class PreCommitTilolangCompilerTests(unittest.TestCase):
         helper = self.root / "dist/dev/kept-builds.sh"
         helper.parent.mkdir(parents=True)
         self.script(helper, """set -eu
-[ "$*" = "fetch --index session-cli $4" ]
-[ "$TILO_KEPT_WAIT" = 60 ]
-touch fetched
-dir="$4/target/session-pieces/cli"
+[ "$1 $2" = "fetch --index" ]
+echo "$3" >> fetched
+case "$3" in
+  app-surfaces-tool-x86_64)
+    [ ! -f no-catalogue ] || exit 1
+    dir="$4/target/app-surfaces-tool/x86_64" ;;
+  session-cli) dir="$4/target/session-pieces/cli" ;;
+  *) exit 1 ;;
+esac
 mkdir -p "$dir"
 printf '#!/bin/sh\\ntouch "%s/used-kept"\\n' "$PWD" > "$dir/tilolang"
 chmod +x "$dir/tilolang"
@@ -228,6 +233,18 @@ chmod +x "$dir/tilolang"
 
     def test_linux_x86_64_reuses_the_kept_compiler(self):
         self.offer_kept_compiler("Linux", "x86_64")
+        self.cargo_saying("exit 1\n")
+        self.stage_package()
+        result = self.commit_staged()
+        self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+        self.assertTrue((self.root / "used-kept").exists())
+        self.assertFalse(self.marked.exists())
+
+        self.assertEqual((self.root / "fetched").read_text().splitlines(), ["app-surfaces-tool-x86_64"])
+
+    def test_session_compiler_when_the_catalogue_compiler_is_unavailable(self):
+        self.offer_kept_compiler("Linux", "x86_64")
+        (self.root / "no-catalogue").touch()
         self.cargo_saying("exit 1\n")
         self.stage_package()
         result = self.commit_staged()
