@@ -5414,7 +5414,58 @@ test('a narrow pane opens its own sidebar, keeps focus inside and releases it on
     })()`);
     assert.deepEqual(result,{moving:!reduced,selected:'Chats',wrapped:'Tasks',fits:true,closed:true,restored:true});
   }
-  await tab.evaluate("toggle.click();shell.style.width='960px'");
+  await tab.send('Emulation.setTouchEmulationEnabled',{enabled:true});
+  await tab.evaluate(`(()=>{
+    const draft=document.createElement('textarea');
+    draft.value='Finish this tomorrow';
+    draft.setSelectionRange(7,11);
+    shell.querySelector('main').append(draft);
+    panel.innerHTML='<div class="w-nav-pane-body"><nav class="w-nav-list">'+
+      '<button class="w-nav-item selected">Chats</button>'.repeat(24)+'</nav></div>';
+    window.list=panel.firstChild;
+    window.activations=0;
+    panel.onclick=()=>activations++;
+  })()`);
+  for (const rtl of [false,true]) {
+    const sign=rtl ? 1 : -1;
+    const {x,y}=await tab.evaluate(`(async()=>{
+      shell.dir='${rtl?'rtl':'ltr'}';
+      list.scrollTop=0;
+      toggle.click();
+      await settle();
+      const row=panel.querySelector('button').getBoundingClientRect();
+      return {x:row.left+row.width*${rtl?0.2:0.8},y:row.top+20};
+    })()`);
+    const touch=(type,dx=0,dy=0)=>tab.send('Input.dispatchTouchEvent',{type,
+      touchPoints:type==='touchStart'||type==='touchMove'?[{x:x+sign*dx,y:y+dy,id:1}]:[]});
+    await touch('touchStart');
+    await touch('touchMove',24);
+    await touch('touchMove',90);
+    await tab.waitFor(`Math.abs(panel.getBoundingClientRect().left -
+      (shell.getBoundingClientRect().${rtl?'right - panel.getBoundingClientRect().width':'left'}) - ${90*sign}) < 2`);
+    assert.ok(await tab.evaluate("Number(getComputedStyle(shell.firstElementChild).opacity) < 0.8"));
+    await touch('touchMove',18);
+    await touch('touchEnd');
+    await tab.waitFor("shell.dataset.drawerOpen && !panel.style.translate");
+    await touch('touchStart');
+    await touch('touchMove',70);
+    await touch('touchCancel');
+    await tab.waitFor("shell.dataset.drawerOpen && !panel.style.translate");
+    await touch('touchStart');
+    await touch('touchMove',25);
+    await touch('touchMove',170);
+    await touch('touchEnd');
+    await tab.waitFor("!shell.dataset.drawerOpen && document.activeElement===toggle");
+    assert.deepEqual(await tab.evaluate(`(()=>{const draft=shell.querySelector('textarea');
+      return [activations,draft.value,draft.selectionStart,draft.selectionEnd]})()`),[0,'Finish this tomorrow',7,11]);
+  }
+  await tab.evaluate("toggle.click()");
+  const {x,y}=await tab.evaluate("list.getBoundingClientRect().toJSON()");
+  for (const dy of [260,220,160,100]) await tab.send('Input.dispatchTouchEvent',{
+    type:dy===260?'touchStart':'touchMove',touchPoints:[{x:x+80,y:y+dy,id:1}]});
+  await tab.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
+  await tab.waitFor("list.scrollTop>0 && shell.dataset.drawerOpen && !panel.style.translate");
+  await tab.evaluate("shell.style.width='960px'");
   await tab.waitFor("!shell.dataset.drawerOpen && getComputedStyle(panel).position!=='absolute'");
   await tab.evaluate('pane.dispose()');
 });

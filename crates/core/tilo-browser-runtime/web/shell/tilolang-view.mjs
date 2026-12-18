@@ -5234,14 +5234,75 @@ export function mountTilolangApp({
     }
   }
 
+  // Drag only an open drawer. Leave the browser's edge navigation alone.
+  function drawerSwipe(shell, panel, backdrop, dismiss) {
+    const controller = new AbortController();
+    const on = (type, handler) => shell.addEventListener(type, handler, {signal:controller.signal});
+    let drag;
+    function refresh() {
+      if (!drag?.width) return;
+      panel.style.transition = backdrop.style.transition = 'none';
+      panel.style.translate = `${drag.sign * drag.progress * 100}% 0`;
+      backdrop.style.opacity = String(1 - drag.progress);
+    }
+    function reset() {
+      if (drag?.width) {
+        panel.style.removeProperty('translate');
+        backdrop.style.removeProperty('opacity');
+        panel.style.removeProperty('transition');
+        backdrop.style.removeProperty('transition');
+      }
+      drag = null;
+    }
+    on('pointerdown', e => {
+      if (e.pointerType !== 'touch') return;
+      reset();
+      if (!e.isPrimary || !(panel.contains(e.target) || e.target === backdrop) ||
+          e.target.closest('input,textarea,select,[contenteditable],[role="slider"],[draggable="true"]')) return;
+      drag = {id:e.pointerId, x:e.clientX, y:e.clientY, time:e.timeStamp,
+        sign:panel.matches(':dir(rtl)') ? 1 : -1};
+    });
+    on('pointermove', e => {
+      if (drag?.id !== e.pointerId) return;
+      const dx = (e.clientX - drag.x) * drag.sign;
+      if (!drag.width) {
+        const dy = Math.abs(e.clientY - drag.y);
+        if (Math.max(Math.abs(dx), dy) < 8) return;
+        if (dx <= dy) return reset();
+        // Capture on the shell so releasing over a chat cannot activate it.
+        shell.setPointerCapture(e.pointerId);
+        const rect = panel.getBoundingClientRect();
+        const bounds = shell.getBoundingClientRect();
+        drag.width = rect.width;
+        drag.start = drag.sign > 0 ? rect.right - bounds.right : bounds.left - rect.left;
+      }
+      drag.distance = dx;
+      drag.progress = Math.max(0, Math.min(1, (drag.start + dx) / drag.width));
+      refresh();
+    });
+    on('pointerup', e => {
+      if (drag?.id !== e.pointerId) return;
+      const flick = drag.distance > 40 && drag.distance > (e.timeStamp - drag.time) * 0.65;
+      const close = drag.progress >= 0.4 || flick;
+      reset();
+      if (close) dismiss();
+    });
+    on('pointercancel', e => { if (drag?.id === e.pointerId) reset(); });
+    on('lostpointercapture', e => {
+      if (e.target === shell && drag?.id === e.pointerId) reset();
+    });
+    return {refresh, dispose() { controller.abort(); reset(); }};
+  }
+
   let drawer = null;
   const drawerQuery = ':scope > .w-nav-columns > .w-nav-sidebar';
   const focusable = 'button:enabled, summary, [href], input:enabled, select:enabled, textarea:enabled, [tabindex]:not([tabindex="-1"])';
   function closeDrawer(restore = true) {
     if (!drawer) return;
-    const {shell, trigger, observer} = drawer;
+    const {shell, trigger, observer, swipe} = drawer;
     drawer = null;
     observer.disconnect();
+    swipe?.dispose();
     shell.removeAttribute('data-drawer-open');
     trigger.removeAttribute('aria-expanded');
     if (restore && trigger.isConnected) trigger.focus({preventScroll:true});
@@ -5258,6 +5319,8 @@ export function mountTilolangApp({
     observer.observe(shell);
     const panel = shell.querySelector(drawerQuery);
     if (!panel) return;
+    const backdrop = shell.querySelector(':scope > .w-drawer-backdrop');
+    if (backdrop) drawer.swipe = drawerSwipe(shell, panel, backdrop, closeDrawer);
     const selected = panel.querySelector('.w-nav-item[aria-current], .w-nav-item.selected');
     const first = [...panel.querySelectorAll(focusable)].find(el => el.getClientRects().length);
     const item = selected?.getClientRects().length ? selected : first;
@@ -5431,7 +5494,10 @@ export function mountTilolangApp({
     positionOpenMenus();
     if (drawer) {
       if (!surface.contains(drawer.trigger) || !surface.contains(drawer.shell)) closeDrawer(false);
-      else drawer.trigger.setAttribute('aria-expanded', 'true');
+      else {
+        drawer.trigger.setAttribute('aria-expanded', 'true');
+        drawer.swipe?.refresh();
+      }
     }
     followReplies();
     if (start !== null && firstDraft.isConnected) settleDraft(firstDraft, start);

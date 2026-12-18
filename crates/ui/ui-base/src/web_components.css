@@ -3977,6 +3977,12 @@ button.w-quote-lines:hover .w-quote-body { color: inherit; }
   }
 }
 @container navigation (width <= 768px) {
+  .w-nav-shell.has-sidebar > .w-nav-columns > .w-nav-sidebar,
+  .w-nav-sidebar > .w-nav-pane-body,
+  .w-nav-sidebar .w-nav-list,
+  .w-nav-shell.has-sidebar > .w-drawer-backdrop {
+    touch-action: pan-y pinch-zoom;
+  }
   .w-nav-shell.has-sidebar > .w-drawer-backdrop {
     display: block;
     position: absolute;
