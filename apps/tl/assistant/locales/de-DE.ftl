@@ -304,11 +304,13 @@ d-t6uhjun5 = Arbeitsbereich
     .w-no-response-arrived-yet = Noch keine Antwort eingetroffen
     .w-the-model-may-be-unreachable-or = Das Modell ist möglicherweise nicht erreichbar oder ausgelastet. Du kannst es erneut versuchen oder das Modell wechseln.
     .w-dismiss = Schließen
+    .w-turn-output = Ausgabe des Durchlaufs
+
+d-72nywlxm = Änderungen
     .w-undo = Rückgängig
     .w-workspace-updated = Arbeitsbereich aktualisiert
     .w-workspace-changes = { $edited_count } Änderungen im Arbeitsbereich
     .w-1-workspace-change = 1 Änderung im Arbeitsbereich
-    .w-turn-output = Ausgabe des Durchlaufs
 
 d-yepoa7rt = Modell-Untertitel
     .w-vision = Bildverständnis

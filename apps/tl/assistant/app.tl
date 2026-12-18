@@ -2551,10 +2551,12 @@ view turn_trace(
     if let t = invoked(m.turn) {
         let total = t.calls.count()
         let active = t.state == "running" or t.state == "waiting"
-        let edited_count = turn_change_count(t)
+        let edits = turn_edits(t)
         let made_items = chat.turn_results(t, m)
         // A search can reveal results without editing the workspace.
-        let has_changes = edited_count > 0 or t.undoable
+        let has_changes = not edits.is_empty()
+        let summary_undo = t.undoable
+            or edits.count() == 1 and edits.first()?.undoable == .some(true)
         // Archived chats have no composer. An older concurrent run needs
         // its own control too, even when it streams text without a tool.
         let separate_stop = active and composer_turn?.record != .some(t.record)
@@ -2622,7 +2624,7 @@ view turn_trace(
                         for c in t.calls {
                             if let s = invoked(c) {
                                 if not live_steps or is_step_done(s) {
-                                    chat.turn_step(c, s, t.undoable)
+                                    chat.turn_step(c, s, summary_undo)
                                 }
                             }
                         }
@@ -2672,7 +2674,7 @@ view turn_trace(
                     for c in t.calls {
                         if let s = invoked(c) {
                             if not is_step_done(s) {
-                                chat.turn_step(c, s, t.undoable)
+                                chat.turn_step(c, s, summary_undo)
                             }
                         }
                     }
@@ -2697,24 +2699,7 @@ view turn_trace(
                     }
                 }
                 if has_changes {
-                    row(gap: .tight, align: .center, wrap: true) {
-                        ui.Icon(.pencil, size: .small, tone: .info)
-                        ui.Text(
-                            if edited_count == 1 {
-                                "1 workspace change"
-                            } else if edited_count > 1 {
-                                "{edited_count} workspace changes"
-                            } else { "Workspace updated" },
-                            role: .caption,
-                            secondary: true,
-                        )
-                        spacer()
-                        if t.undoable {
-                            ui.Button("Undo", icon: .undo_2, size: .small, role: .plain) {
-                                on press: host.undo(t.record)
-                            }
-                        }
-                    }
+                    change_summary(t, edits)
                 }
                 chat.result_rows(made_items, t)
                 if active and total == 0 and t.duration_ms >= 1000 {
@@ -3886,17 +3871,64 @@ fn is_step_done(s: host.Invoked) -> Bool {
     s.state == "ended" or s.state == "undone"
 }
 
-/// Total workspace changes made by a turn's tool steps (or by an undoable turn itself).
-fn turn_change_count(t: host.Invoked) -> Int {
-    let total = if t.undoable { t.changes } else { 0 }
-    for c in t.calls {
-        if let s = invoked(c) {
-            if s.undoable or not s.made.is_empty() or s.changes > 0 {
-                total = total + s.changes
+/// A broker can count every revealed result as a change. Only label it an
+/// edit when the record supplies edit evidence beyond those results.
+fn standing_edit(s: host.Invoked) -> Bool {
+    s.state != "undone"
+        and (s.undoable or s.changes > s.undone and (s.summary != "" or s.changes > s.made.count()))
+}
+
+fn turn_edits(t: host.Invoked) -> List<host.Invoked> {
+    if t.state == "undone" {
+        return []
+    }
+    let steps = t.calls.flat_map(
+        c -> match invoked(c) {
+            .some(s) => if standing_edit(s) { [s] } else { [] },
+            .none => [],
+        },
+    )
+    // A turn can own Undo for its steps without adding an edit of its own.
+    if standing_edit(t) and (t.changes > 0 or steps.is_empty()) { [t] + steps } else { steps }
+}
+
+/// The summary names only the newest change. Never use that one label to
+/// describe a batch, or offer a single step's Undo for the entire batch.
+view change_summary(t: host.Invoked, edits: List<host.Invoked>) {
+    let edited_count = edits.map(s -> s.changes - s.undone).sum()
+    let single: Option<host.Invoked> = if edits.count() == 1 { edits.first() } else { .none }
+    let label = if let s = single {
+        if edited_count > 1 or s.undone > 0 {
+            ""
+        } else if s.summary.trim() != "" {
+            s.summary.trim()
+        } else if s.made.is_empty() and s.record != t.record and s.state == "ended" {
+            s.title.trim()
+        } else { "" }
+    } else { "" }
+    let undo: Option<host.Invoked> = if t.undoable { .some(t) } else { single }
+    row(gap: .tight, align: .center) {
+        ui.Icon(.pencil, size: .small, tone: .info)
+        ui.Text(
+            if label != "" {
+                label
+            } else if edited_count == 1 {
+                "1 workspace change"
+            } else if edited_count > 1 {
+                "{edited_count} workspace changes"
+            } else { "Workspace updated" },
+            role: .caption,
+            secondary: true,
+            fill: 1.0,
+        )
+        if let edit = undo {
+            if edit.undoable {
+                ui.Button("Undo", icon: .undo_2, size: .small, role: .plain) {
+                    on press: host.undo(edit.record)
+                }
             }
         }
     }
-    total
 }
 
 /// Concise header line for a turn's disclosure row.

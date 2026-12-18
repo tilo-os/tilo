@@ -601,6 +601,8 @@ fn open_second_result(ada: &Replica, open: &mut ViewInstance) {
     runtime.set_invoked(
         "turn-1",
         Some(&Invoked {
+            // The broker counts revealed addresses even for a read.
+            changes: 1,
             made: vec![first.to_owned()],
             ..invoked(
                 "turn-1",
@@ -628,7 +630,11 @@ fn open_second_result(ada: &Replica, open: &mut ViewInstance) {
     open.poll_patches().expect("the step reaches the window");
     assert_shows(open, "I added the task.");
     assert_shows(open, "Added Buy milk");
-    assert!(!shown(open).iter().any(|text| text == "Workspace updated"));
+    assert!(
+        !shown(open)
+            .iter()
+            .any(|text| text == "Workspace updated" || text.contains("workspace change"))
+    );
     // The first result was reported twice. Both addresses must be reachable
     // from the reply even before the Tasks reading arrives.
     let messages = rows(open);
@@ -1134,6 +1140,53 @@ fn rich_turn_trace_shows_plan_progress_action_details_output_and_undo() {
     open.poll_patches().expect("message sent");
 
     answer(&ada, &answering, "Updated your tasks.", "turn-rich");
+    publish_task_steps(&ada);
+    open.poll_patches().expect("rich turn reaches window");
+    let trees = drawn_all(&mut open);
+    let history = trees
+        .iter()
+        .flat_map(|tree| tree.of_kind("ui.DisclosureRow"))
+        .find(|row| row.props.get("title") == Some(&Value::text("Completed 1 of 2 steps")))
+        .expect("the progress summary opens the completed steps");
+    assert_ne!(history.props.get("expanded"), Some(&Value::Bool(true)));
+    let details = crate::fixtures::text_words(history);
+    assert!(details.iter().any(|text| text == "Created task #42"));
+    assert!(!details.iter().any(|text| text == "Updating weekly note"));
+    assert!(
+        drawn_all(&mut open)
+            .iter()
+            .flat_map(crate::fixtures::text_words)
+            .any(|text| text == "Updating weekly note"),
+        "the running action needs visible text alongside its spinner"
+    );
+    assert_shows(&mut open, "so.tilo.tasks#new_task");
+    assert_shows(&mut open, "240 ms");
+    assert_shows(&mut open, "Created task #42");
+    assert_shows(&mut open, "2 workspace changes");
+    assert!(
+        !shown(&mut open)
+            .iter()
+            .any(|text| text == "Created Buy milk")
+    );
+    assert_shows(&mut open, "Undo");
+    assert_shows(&mut open, "Stop");
+
+    assert_failed_step(&ada, &mut open);
+    let final_trees = drawn_all(&mut open);
+    let same_history = final_trees
+        .iter()
+        .flat_map(|tree| tree.of_kind("ui.DisclosureRow"))
+        .find(|row| row.key == history.key)
+        .expect("the open step history survives the end of the turn");
+    assert!(
+        crate::fixtures::text_words(same_history)
+            .iter()
+            .any(|text| text == "Created task #42")
+    );
+}
+
+/// One completed task creation and a second edit still in progress.
+fn publish_task_steps(ada: &Replica) {
     let runtime = ada.host.runtime();
     runtime.set_invoked(
         "turn-rich",
@@ -1155,6 +1208,7 @@ fn rich_turn_trace_shows_plan_progress_action_details_output_and_undo() {
         Some(&Invoked {
             duration_ms: 240,
             output: "Created task #42".to_owned(),
+            summary: "Created Buy milk".to_owned(),
             changes: 1,
             undoable: true,
             made: vec![MILK.to_owned()],
@@ -1179,43 +1233,6 @@ fn rich_turn_trace_shows_plan_progress_action_details_output_and_undo() {
                 &[],
             )
         }),
-    );
-    open.poll_patches().expect("rich turn reaches window");
-    let trees = drawn_all(&mut open);
-    let history = trees
-        .iter()
-        .flat_map(|tree| tree.of_kind("ui.DisclosureRow"))
-        .find(|row| row.props.get("title") == Some(&Value::text("Completed 1 of 2 steps")))
-        .expect("the progress summary opens the completed steps");
-    assert_ne!(history.props.get("expanded"), Some(&Value::Bool(true)));
-    let details = crate::fixtures::text_words(history);
-    assert!(details.iter().any(|text| text == "Created task #42"));
-    assert!(!details.iter().any(|text| text == "Updating weekly note"));
-    assert!(
-        drawn_all(&mut open)
-            .iter()
-            .flat_map(crate::fixtures::text_words)
-            .any(|text| text == "Updating weekly note"),
-        "the running action needs visible text alongside its spinner"
-    );
-    assert_shows(&mut open, "so.tilo.tasks#new_task");
-    assert_shows(&mut open, "240 ms");
-    assert_shows(&mut open, "Created task #42");
-    assert_shows(&mut open, "2 workspace changes");
-    assert_shows(&mut open, "Undo");
-    assert_shows(&mut open, "Stop");
-
-    assert_failed_step(&ada, &mut open);
-    let final_trees = drawn_all(&mut open);
-    let same_history = final_trees
-        .iter()
-        .flat_map(|tree| tree.of_kind("ui.DisclosureRow"))
-        .find(|row| row.key == history.key)
-        .expect("the open step history survives the end of the turn");
-    assert!(
-        crate::fixtures::text_words(same_history)
-            .iter()
-            .any(|text| text == "Created task #42")
     );
 }
 
@@ -1251,6 +1268,13 @@ fn assert_failed_step(ada: &Replica, open: &mut ViewInstance) {
     );
     open.poll_patches()
         .expect("the failure reaches the conversation");
+    // Once only one edit stands, the reply identifies what Undo affects.
+    assert_shows(open, "Created Buy milk");
+    assert!(rows(open).iter().any(|row| {
+        row.of_kind("ui.ListRow")
+            .iter()
+            .any(|item| item.props.get("title") == Some(&Value::text("Added Buy milk")))
+    }));
     assert_shows(open, "Try again");
     assert!(
         !shown(open).iter().any(|text| text == "Retry"),

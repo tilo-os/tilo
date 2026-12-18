@@ -4476,8 +4476,18 @@ view result_row(item: host.Resource, results: List<host.Resource>, t: host.Invok
     let target = resource(item.id())
     let app_key = item.id().split(":").at(1) ?? ""
     let owner = device.apps.installed.find(a -> a.key == app_key)
+    // Give a single unresolved result its step's name while its preview
+    // loads. A shared step title cannot distinguish siblings in a batch.
+    let detail = if target == .none and (owner == .none or results.count() == 1) {
+        if let c = t.calls.find(c -> (invoked(c)?.made ?? []).contains(item)) {
+            (invoked(c)?.title ?? "").trim()
+        } else { "" }
+    } else { "" }
+    let named = results.count() == 1 and detail != ""
     let title = if let r = target {
         meta(r).title
+    } else if named {
+        detail
     } else {
         let name = if let a = owner { a.name } else { std.say("Result") }
         if results.count() > 1 {
@@ -4499,14 +4509,9 @@ view result_row(item: host.Resource, results: List<host.Resource>, t: host.Invok
             on activate: session.open(item)
         }
     } else {
-        let detail = if target == .none {
-            if let c = t.calls.find(c -> (invoked(c)?.made ?? []).contains(item)) {
-                invoked(c)?.title ?? ""
-            } else { "" }
-        } else { "" }
         ui.ListRow(
             title,
-            secondary: detail,
+            secondary: if named { "" } else { detail },
             value: kind,
             icon: .arrow_up_right,
             dense: true,
