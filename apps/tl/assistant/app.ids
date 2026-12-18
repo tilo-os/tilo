@@ -132,7 +132,6 @@ working_hint.wait_secs = 3mcaq4mf
 workspace_inspector = rjgvnuxh
 workspace_inspector.inspector_tab = c7kgx6jr
 workspace_view = t6uhjun5
-workspace_view.draft_thread = cfjvnb4n
 workspace_view.inspector_open = nlishxnr
 workspace_view.main_draft = qjexgctq
 workspace_view.place = 4dmibg42
@@ -148,7 +147,6 @@ workspace_view.show.sub_agents = t7yt7tok
 workspace_view.show.supervision = yw4e36n3
 workspace_view.show.work = qwsxr3mv
 workspace_view.show_archived = 26pwpt2j
-workspace_view.thread_draft = tmy75byg
 
 # retired
 acted_in = uha7kacu
@@ -170,3 +168,5 @@ turn_meta_caption = eqgn6frn
 use_key@Assistant = rzhg3c6v
 use_key@Assistant~present = m2wocpg5
 working = inu65gie
+workspace_view.draft_thread = cfjvnb4n
+workspace_view.thread_draft = tmy75byg

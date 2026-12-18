@@ -945,10 +945,9 @@ fn separate_chats_keep_their_messages_in_their_own_threads() {
     assert_shows(&mut open, "What can I do for you?");
     // The first thread auto-titled from its first prompt in the sidebar, while its draft and
     // messages stay isolated from the newly opened chat.
+    let input = key_of(&open, "ui.RichInput");
     assert!(
-        shown(&mut open)
-            .iter()
-            .all(|word| !word.contains("First chat draft")),
+        matches!(open.bound_value(&input), Some(Value::Rich(r)) if r.is_empty()),
         "the first chat's unsent draft must not leak into a new chat"
     );
     assert!(
@@ -956,7 +955,6 @@ fn separate_chats_keep_their_messages_in_their_own_threads() {
         "the newly opened chat has no messages from the first chat"
     );
 
-    let input = key_of(&open, "ui.RichInput");
     open.edit(
         &input,
         &Value::Rich(RichValue::from_text("Second chat only")),
@@ -969,6 +967,11 @@ fn separate_chats_keep_their_messages_in_their_own_threads() {
 
     select(&mut open, &format!("/thread/{}", first.id_string()));
     assert_shows(&mut open, "First chat only");
+    let input = key_of(&open, "ui.RichInput");
+    assert!(
+        matches!(open.bound_value(&input), Some(Value::Rich(r)) if r.written_text() == "First chat draft"),
+        "returning to the first chat restores its unsent message"
+    );
     let first_messages: Vec<String> = open
         .tree()
         .of_kind("ui.ListItem")

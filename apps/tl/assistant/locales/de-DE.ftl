@@ -173,6 +173,7 @@ d-krslqnkk = Zugewiesene Aufgaben
 d-qwsxr3mv = Zugewiesene Aufgaben
 
 d-t6uhjun5 = Arbeitsbereich
+    .w-attach = Anhängen
     .w-chat-actions = Chat-Aktionen
     .w-export-markdown = Als Markdown exportieren
     .w-assigned-work = Zugewiesene Aufgaben
@@ -364,6 +365,8 @@ d-b7madbju-thread = Chat
 d-b7madbju-body = Nachricht
 
 d-b7madbju-reply_to = Antwort auf
+
+d-b7madbju-from_draft = Aus Entwurf
 
 d-nf3ae7yt = Chat umbenennen
     .w-your-assistant-isn-t-set-up = Dein Assistent ist noch nicht eingerichtet

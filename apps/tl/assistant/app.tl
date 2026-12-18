@@ -56,6 +56,7 @@ action ask_in_thread(
     thread: chat.Thread,
     body: RichText,
     reply_to: Option<chat.Message> = .none,
+    from_draft: Bool = false,
 ) (icon: .send, label: "Ask in chat") {
     require main_assistant(workspace.agents) != .none "Your assistant isn't set up yet"
     require main_assistant_member() != .none "Your assistant is unavailable"
@@ -64,7 +65,12 @@ action ask_in_thread(
         let titled = auto_thread_title(body.text)
         if titled != "" { chat.rename_thread(thread, titled) }
     }
-    chat.send_with_files(chat.conversations, thread, body, reply_to: reply_to)
+    if from_draft {
+        let draft = chat.draft_for(chat.conversations, thread, invoker)
+        chat.send(thread, body, reply_to: reply_to, draft: draft)
+    } else {
+        chat.send_with_files(chat.conversations, thread, body, reply_to: reply_to)
+    }
 }
 
 action rename_chat(a: Assistant, thread: chat.Thread, name: Text) (
@@ -463,8 +469,6 @@ view workspace_view(a: Assistant, ag: workspace.Agent, who: Actor) {
     state place: Text = "/chat"
     state selected_skill: Option<chat.Skill> = .none
     state main_draft: RichText = RichText("")
-    state thread_draft: RichText = RichText("")
-    state draft_thread: Text = ""
     state renaming_thread: Option<chat.Thread> = .none
     state rename_draft: Text = ""
     state show_archived: Bool = false
@@ -478,8 +482,9 @@ view workspace_view(a: Assistant, ag: workspace.Agent, who: Actor) {
     on show supervision "Supervision": set(place, "/supervision")
     on show models_and_keys "Models & keys": set(place, "/models")
     on show(s: chat.Skill): set(selected_skill, s).then(set(place, "/skills"))
-    on show(t: chat.Thread): set(thread_draft, RichText(""))
-        .then(set(draft_thread, "/thread/{t.id()}"))
+    on show(t: chat.Thread): chat
+        .prepare_thread_draft(chat.conversations, t)
+        .then(set(renaming_thread, .none))
         .then(set(place, "/thread/{t.id()}"))
     let subs = all_subs_of(workspace.agents, ag)
     let active_subs = subs.filter(s -> is_sub_active(s)).count()
@@ -535,8 +540,8 @@ view workspace_view(a: Assistant, ag: workspace.Agent, who: Actor) {
                     on press: {
                         let t = new_chat(a)
                         let path = "/thread/{t.id()}"
-                        set(thread_draft, RichText(""))
-                            .then(set(draft_thread, path))
+                        chat
+                            .prepare_thread_draft(chat.conversations, t)
                             .then(set(renaming_thread, .none))
                             .then(set(place, path))
                     }
@@ -554,9 +559,10 @@ view workspace_view(a: Assistant, ag: workspace.Agent, who: Actor) {
                                 on choose: {
                                     let created = fork_chat(a, thread: .some(t))
                                     let path = "/thread/{created.id()}"
-                                    set(thread_draft, RichText(""))
-                                        .then(
-                                            set(draft_thread, path),
+                                    chat
+                                        .prepare_thread_draft(
+                                            chat.conversations,
+                                            created,
                                         )
                                         .then(
                                             set(renaming_thread, .none),
@@ -594,6 +600,9 @@ view workspace_view(a: Assistant, ag: workspace.Agent, who: Actor) {
                         ui.MenuItem(std.say("Restore chat"), icon: .rotate_ccw) {
                             on choose: chat
                                 .archive_thread(t, archived: false)
+                                .then(
+                                    chat.prepare_thread_draft(chat.conversations, t),
+                                )
                                 .then(set(show_archived, false))
                                 .then(
                                     set(place, "/thread/{t.id()}"),
@@ -604,9 +613,10 @@ view workspace_view(a: Assistant, ag: workspace.Agent, who: Actor) {
                                 on choose: {
                                     let created = fork_chat(a, thread: .some(t))
                                     let path = "/thread/{created.id()}"
-                                    set(thread_draft, RichText(""))
-                                        .then(
-                                            set(draft_thread, path),
+                                    chat
+                                        .prepare_thread_draft(
+                                            chat.conversations,
+                                            created,
                                         )
                                         .then(
                                             set(renaming_thread, .none),
@@ -629,9 +639,10 @@ view workspace_view(a: Assistant, ag: workspace.Agent, who: Actor) {
                                 on choose: {
                                     let created = fork_chat(a)
                                     let path = "/thread/{created.id()}"
-                                    set(thread_draft, RichText(""))
-                                        .then(
-                                            set(draft_thread, path),
+                                    chat
+                                        .prepare_thread_draft(
+                                            chat.conversations,
+                                            created,
                                         )
                                         .then(
                                             set(renaming_thread, .none),
@@ -679,9 +690,10 @@ view workspace_view(a: Assistant, ag: workspace.Agent, who: Actor) {
                                 on choose: {
                                     let t = new_chat(a)
                                     let path = "/thread/{t.id()}"
-                                    set(thread_draft, RichText(""))
-                                        .then(
-                                            set(draft_thread, path),
+                                    chat
+                                        .prepare_thread_draft(
+                                            chat.conversations,
+                                            t,
                                         )
                                         .then(
                                             set(renaming_thread, .none),
@@ -697,9 +709,10 @@ view workspace_view(a: Assistant, ag: workspace.Agent, who: Actor) {
                                         on choose: {
                                             let created = fork_chat(a)
                                             let path = "/thread/{created.id()}"
-                                            set(thread_draft, RichText(""))
-                                                .then(
-                                                    set(draft_thread, path),
+                                            chat
+                                                .prepare_thread_draft(
+                                                    chat.conversations,
+                                                    created,
                                                 )
                                                 .then(
                                                     set(renaming_thread, .none),
@@ -764,21 +777,23 @@ view workspace_view(a: Assistant, ag: workspace.Agent, who: Actor) {
                             item: t,
                             secondary: if t_working { std.say("Working…") } else { "" },
                         ) {
-                            on select: if draft_thread == path {
-                                set(renaming_thread, .none).then(set(place, path))
-                            } else {
-                                set(thread_draft, RichText(""))
-                                    .then(
-                                        set(draft_thread, path),
-                                    )
-                                    .then(
-                                        set(renaming_thread, .none),
-                                    )
-                                    .then(set(place, path))
-                            }
+                            on select: chat
+                                .prepare_thread_draft(
+                                    chat.conversations,
+                                    t,
+                                )
+                                .then(set(renaming_thread, .none))
+                                .then(set(place, path))
                             menu: {
                                 ui.MenuItem(std.say("Rename chat"), icon: .pencil) {
-                                    on choose: set(rename_draft, t.name)
+                                    on choose: chat
+                                        .prepare_thread_draft(
+                                            chat.conversations,
+                                            t,
+                                        )
+                                        .then(
+                                            set(rename_draft, t.name),
+                                        )
                                         .then(
                                             set(renaming_thread, .some(t)),
                                         )
@@ -791,9 +806,10 @@ view workspace_view(a: Assistant, ag: workspace.Agent, who: Actor) {
                                         on choose: {
                                             let created = fork_chat(a, thread: .some(t))
                                             let path = "/thread/{created.id()}"
-                                            set(thread_draft, RichText(""))
-                                                .then(
-                                                    set(draft_thread, path),
+                                            chat
+                                                .prepare_thread_draft(
+                                                    chat.conversations,
+                                                    created,
                                                 )
                                                 .then(
                                                     set(renaming_thread, .none),
@@ -852,8 +868,11 @@ view workspace_view(a: Assistant, ag: workspace.Agent, who: Actor) {
                         on select: {
                             let t = new_chat(a)
                             let path = "/thread/{t.id()}"
-                            set(thread_draft, RichText(""))
-                                .then(set(draft_thread, path))
+                            chat
+                                .prepare_thread_draft(
+                                    chat.conversations,
+                                    t,
+                                )
                                 .then(set(renaming_thread, .none))
                                 .then(set(place, path))
                         }
@@ -884,6 +903,9 @@ view workspace_view(a: Assistant, ag: workspace.Agent, who: Actor) {
                                                 archived: false,
                                             )
                                             .then(
+                                                chat.prepare_thread_draft(chat.conversations, t),
+                                            )
+                                            .then(
                                                 set(show_archived, false),
                                             )
                                             .then(
@@ -895,9 +917,10 @@ view workspace_view(a: Assistant, ag: workspace.Agent, who: Actor) {
                                             on choose: {
                                                 let created = fork_chat(a, thread: .some(t))
                                                 let path = "/thread/{created.id()}"
-                                                set(thread_draft, RichText(""))
-                                                    .then(
-                                                        set(draft_thread, path),
+                                                chat
+                                                    .prepare_thread_draft(
+                                                        chat.conversations,
+                                                        created,
                                                     )
                                                     .then(
                                                         set(renaming_thread, .none),
@@ -1010,7 +1033,7 @@ view workspace_view(a: Assistant, ag: workspace.Agent, who: Actor) {
                     .some(t),
                     subs,
                     place,
-                    thread_draft,
+                    main_draft,
                     renaming_thread,
                     rename_draft,
                     false,
@@ -1024,7 +1047,7 @@ view workspace_view(a: Assistant, ag: workspace.Agent, who: Actor) {
                     .some(t),
                     subs,
                     place,
-                    thread_draft,
+                    main_draft,
                     renaming_thread,
                     rename_draft,
                     true,
@@ -1586,6 +1609,7 @@ view sub_agent_pane(
         foot: {
             if let who = member {
                 composer_bar(
+                    a,
                     s,
                     who,
                     held,
@@ -1997,6 +2021,9 @@ view conversation(
                             on press: chat
                                 .archive_thread(t, archived: false)
                                 .then(
+                                    chat.prepare_thread_draft(chat.conversations, t),
+                                )
+                                .then(
                                     set(place, "/thread/{t.id()}"),
                                 )
                         }
@@ -2019,16 +2046,14 @@ view conversation(
                         }
                     }
                     composer_bar(
+                        a,
                         ag,
                         who,
                         held,
                         thread,
                         typed,
                         "Ask your assistant",
-                        if let t = thread {
-                            ask_in_thread(a, t, typed, reply_to: active_reply)
-                                .then(set(replying, .none))
-                        } else if let d = held {
+                        if let d = held {
                             chat
                                 .send_with_files(
                                     chat.conversations,
@@ -2146,6 +2171,7 @@ view conversation(
 /// attachment chips, rich composer, file attach, model & effort pickers, quick skill launcher,
 /// and session cost.
 view composer_bar(
+    a: Assistant,
     ag: workspace.Agent,
     who: Actor,
     held: Option<chat.Direct>,
@@ -2178,14 +2204,34 @@ view composer_bar(
             chat.draft_files(d)
         }
         stack(gap: .tight) {
-            std.composer(
-                typed,
-                placeholder,
-                send_action.then(set(pending_timed_out, "")).then(set(pending_scope, place)),
-                speakers: [who],
-                stop: stop,
-                ready: if let d = draft { not d.files.is_empty() } else { false },
-            )
+            let sent = set(pending_timed_out, "").then(set(pending_scope, place))
+            if let t = thread {
+                if let d = draft {
+                    std.composer_draft(
+                        d,
+                        placeholder,
+                        ask_in_thread(a, t, d.body, reply_to: active_reply, from_draft: true)
+                            .then(set(replying, .none))
+                            .then(sent),
+                        speakers: [who],
+                        stop: stop,
+                        ready: not d.files.is_empty(),
+                    )
+                } else {
+                    ui.Button(placeholder, icon: .pencil, fill) {
+                        on press: chat.prepare_thread_draft(chat.conversations, t)
+                    }
+                }
+            } else {
+                std.composer(
+                    typed,
+                    placeholder,
+                    send_action.then(sent),
+                    speakers: [who],
+                    stop: stop,
+                    ready: if let d = draft { not d.files.is_empty() } else { false },
+                )
+            }
             row(gap: .tight, align: .center, wrap: true) {
                 ui.Button(
                     "Attach files",
@@ -2212,15 +2258,19 @@ view composer_bar(
                                         ui.ListRow(sk.name, icon: .book_open) {
                                             on activate: {
                                                 let prefix = std.say("Use the {sk.name} skill: ")
-                                                let cur = typed.text.trim()
-                                                set(
-                                                    typed,
-                                                    RichText(
-                                                        if cur == "" {
-                                                            prefix
-                                                        } else { "{prefix}{cur}" },
-                                                    ),
-                                                )
+                                                if let t = thread {
+                                                    if let d = draft {
+                                                        chat.insert_formatting(d, prefix)
+                                                    } else {
+                                                        chat.prepare_thread_draft(
+                                                            chat.conversations,
+                                                            t,
+                                                        )
+                                                    }
+                                                } else {
+                                                    let cur = typed.markdown
+                                                    set(typed, RichText("{prefix}{cur}"))
+                                                }
                                             }
                                         }
                                     }
