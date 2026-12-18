@@ -754,6 +754,7 @@ d-77noqogh = Entwurfszeile
 d-bbuecgsi = Unterhaltung
     .w-open-contact = Kontakt öffnen
     .w-reply-to = Antwort auf { $subject }
+    .w-send = Senden
     .w-reply = Antworten
     .w-it-is-in-the-trash = Sie ist im Papierkorb
     .w-it-stays-here-until-you-delete = Sie bleibt hier, bis du sie endgültig löschst.

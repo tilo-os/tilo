@@ -1935,7 +1935,7 @@ fn open_to_change(d: Draft) -> Bool {
 /// Answers the conversation with what was typed: the message goes to whoever wrote its newest,
 /// as a reply to it, quoted.
 action answer(t: Thread, body: Text) -> Draft uses time (icon: .reply) {
-    require body.len() > 0 "Say something first"
+    require body.trim() != "" "Say something first"
     require can_answer(t) "The account for this conversation is unavailable"
     let m = root Mail
     let last = t.messages.last()
@@ -3032,7 +3032,12 @@ view conversation(t: Thread) {
         // menus offer for a chosen row, at the window's header where the reading is.
         actions: {
             if answered {
-                ui.Button("Reply", icon: .reply, role: .primary) {
+                ui.Button(
+                    "Reply",
+                    icon: .reply,
+                    icon_only: space.compact,
+                    role: if space.compact { .plain } else { .primary },
+                ) {
                     on press: reply(t)
                 }
                 ui.Button("Reply all", icon: .reply_all, icon_only: true) {
@@ -3221,15 +3226,12 @@ template view reply_bar(t: Thread, draft: State<Text>) {
     let writing = draft.trim() != ""
     row(gap: .related, align: .center) {
         ui.TextInput(bind: draft, placeholder: "Reply to {t.subject}", fill) {
-            on submit: answer(t, draft).then(set(draft, ""))
+            on submit: if writing { answer(t, draft).then(set(draft, "")) } else { set(draft, "") }
         }
-        ui.Button(
-            "Reply",
-            icon: .send,
-            icon_only: true,
-            role: if writing { .primary } else { .plain },
-        ) {
-            on press: answer(t, draft).then(set(draft, ""))
+        if writing {
+            ui.Button("Send", icon: .send, icon_only: true, role: .primary) {
+                on press: answer(t, draft).then(set(draft, ""))
+            }
         }
     }
 }
