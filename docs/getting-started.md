@@ -41,7 +41,8 @@ for the computer that will boot it. These can be different computers.
   Tilo natively on your Mac.
 - **Single-board computers**. Check the model and revision printed on the
   board. Development profiles cover Raspberry Pi 4 Model B, Pi 400,
-  Compute Module 4 Lite on the IO Board, Pi 5 and Orange Pi 3B v2.1.
+  Compute Module 4 Lite on the IO Board, Pi 5 and Orange Pi 3B v1.1 and v2.1.
+  Each Orange Pi revision needs its own disk.
   Pi 5 has a separate image for BCM2712 D0. Follow the
   [board identification guide](../os/hardware/README.md) before choosing a card.
 

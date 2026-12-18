@@ -11,10 +11,16 @@ and the next boot loses it.
 
 ## Start from a spare microSD card
 
-The architecture alone does not select a board’s firmware. For an Orange Pi
-3B marked **v2.1**, build and download the development disk with
-`t outputs os-board-sd-orangepi-3b-v2-1 --to ./pi-build`. For a Raspberry Pi,
-choose the exact model and revision in `os/hardware/README.md` first.
+Check the revision printed on the board. For an Orange Pi 3B, download
+only the matching development disk.
+
+| Board | Build and download |
+| --- | --- |
+| Orange Pi 3B v1.1 | `t outputs os-board-sd-orangepi-3b-v1-1 --to ./pi-v1-1` |
+| Orange Pi 3B v2.1 | `t outputs os-board-sd-orangepi-3b-v2-1 --to ./pi-v2-1` |
+
+For a Raspberry Pi, choose the exact model and revision in
+`os/hardware/README.md` first.
 The same guide explains how to verify both checksums before writing the
 image. Writing it erases the destination card. Keep the original for recovery.
 

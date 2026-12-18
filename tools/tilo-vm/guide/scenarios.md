@@ -333,19 +333,22 @@ same story as a scenario, against real hardware); the Orange Pi's and the
 Snapdragon laptop's device trees cannot boot QEMU's `virt` machine, which is why
 no scenario stands in for them.
 
-Register each device once (`tilo-vm vm add <name> --ssh <user>@<address>`), then
-for each:
+Follow [Register a real machine](devices.md#register-a-real-machine) once
+the device has booted and joined your identity.
 
-**Orange Pi 3B** (`os/hardware/profiles/orangepi-3b-v2-1.json`)
+**Orange Pi 3B v1.1 and v2.1**
 
-- `tilo device install` the board image, then cold-boot it: HDMI shows the
-  greeter, the serial console names the same boot, and `tilo device status`
-  answers after it starts.
-- Plug HDMI into the board's port: the output appears in Settings' displays and
+- Start with the [matching development card](devices.md#start-from-a-spare-microsd-card).
+  Connect Ethernet, HDMI and the serial console before a cold boot. Confirm
+  the revision in the Linux boot log matches the board. Expect the greeter
+  on v1.1 and an automatic session on v2.1. Check `tilo device status` after
+  sign-in and test Wi-Fi separately on v2.1.
+- Disconnect and reconnect HDMI. The output appears in Settings' displays and
   joins the person's arrangement beside the desktop's two monitors.
-- `tilo device update --check`, `tilo device update -y --reboot`, then
-  `tilo device rollback -y`; the board boots both directions and its disk still
-  unlocks.
+- Once a signed update is available for that revision, run
+  `tilo device update --check`, `tilo device update -y --reboot`, then
+  `tilo device rollback -y`. Check that both deployments boot and retain
+  the same identity and files. Record this step as untested on an unsigned disk.
 
 **Lenovo 83ED, Snapdragon X Elite** (`os/hardware/profiles/lenovo-83ed.json`)
 
