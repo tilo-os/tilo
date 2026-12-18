@@ -434,6 +434,7 @@ imports! {
     (PresentationOfFile, "presentation_of_file", "iii", "i"),
     (FileList, "file_list", "i", "i"),
     (FileStat, "file_stat", "i", "i"),
+    (FileTablePreview, "file_table_preview", "i", "i"),
     (FileReadPath, "file_read_path", "i", "i"),
     (FilePreview, "file_preview", "il", "i"),
     (FileWatch, "file_watch", "ii", "i"),

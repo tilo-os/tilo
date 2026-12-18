@@ -807,12 +807,22 @@ pub fn stat(chooser: &dyn FilePicker, path: &str) -> Result<Option<Entry>, Strin
 ///
 /// The person never chose it for the app, it is a folder, or it is gone.
 pub fn read_bytes(chooser: &dyn FilePicker, path: &str) -> Result<Vec<u8>, String> {
-    let (mut file, _) = chosen(chooser, path, false)?;
+    read_prefix(chooser, path, u64::MAX)
+}
+
+pub(crate) fn read_prefix(
+    chooser: &dyn FilePicker,
+    path: &str,
+    limit: u64,
+) -> Result<Vec<u8>, String> {
+    use std::io::Read;
+    let (file, _) = chosen(chooser, path, false)?;
     if file.metadata().is_ok_and(|meta| meta.is_dir()) {
         return Err(format!("{path} is a folder"));
     }
     let mut bytes = Vec::new();
-    std::io::Read::read_to_end(&mut file, &mut bytes)
+    file.take(limit)
+        .read_to_end(&mut bytes)
         .map_err(|error| format!("{path}: {error}"))?;
     Ok(bytes)
 }
@@ -2182,6 +2192,7 @@ mod tests {
             "the folder's entries, each by a path the chooser opens again"
         );
         assert_eq!(read_bytes(&*git, &plan).unwrap(), b"Spring planting");
+        assert_eq!(read_prefix(&*git, &plan, 6).unwrap(), b"Spring");
         assert_eq!(stat(&*git, &plan).unwrap().unwrap().size, 15);
         assert!(stat(&*git, &folder).unwrap().unwrap().folder);
         assert!(stat(&*git, &format!("{folder}/gone")).unwrap().is_none());
@@ -2210,6 +2221,7 @@ mod tests {
         // The folder is the git client's: another app is refused every bit of it.
         assert_eq!(list(&*notes, &folder).unwrap_err(), NOT_CHOSEN);
         assert_eq!(read_bytes(&*notes, &plan).unwrap_err(), NOT_CHOSEN);
+        assert_eq!(read_prefix(&*notes, &plan, 6).unwrap_err(), NOT_CHOSEN);
         assert!(stat(&*notes, &plan).is_err());
         assert!(write(&*notes, &format!("{folder}/note.md"), b"x").is_err());
         assert!(!projects.join("note.md").exists());

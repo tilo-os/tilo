@@ -4753,6 +4753,7 @@ impl Checker<'_> {
             "list"
                 | "stat"
                 | "read"
+                | "table_preview"
                 | "preview"
                 | "watch"
                 | "open"
@@ -4847,6 +4848,7 @@ impl Checker<'_> {
         let form = match method {
             "list" => "`File.list(path)`: a folder's entries, within what the app was granted",
             "stat" => "`File.stat(path)`: one entry, or none when nothing is there",
+            "table_preview" => "`File.table_preview(path)`: the first rows of a CSV or TSV file",
             "read" => "`File.read(path)`: the bytes a path holds",
             "preview" => {
                 "`File.preview(path, size)`: a preview of the file at a path, no larger than \
@@ -4963,6 +4965,7 @@ impl Checker<'_> {
                 vec![path],
                 result(Ty::Option(Box::new(entry()))),
             ),
+            "table_preview" => Ex::host(Imp::FileTablePreview, vec![path], result(Ty::Text)),
             "read" => Ex::host(Imp::FileReadPath, vec![path], result(Ty::Bytes)),
             "preview" => {
                 let size = self.expr_as(&args[1].value, &Ty::Int);

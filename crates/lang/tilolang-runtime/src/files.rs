@@ -135,6 +135,15 @@ pub trait FilesHost {
     /// Why they cannot be read (it is not a file, it is not granted, it is gone).
     fn read(&self, path: &str) -> Result<Vec<u8>, String>;
 
+    /// Read at most `limit` bytes under the same grant as `read`.
+    ///
+    /// # Errors
+    ///
+    /// The file is unavailable or this host cannot bound the read.
+    fn read_prefix(&self, _path: &str, _limit: u64) -> Result<Vec<u8>, String> {
+        Err(NO_FILES.to_owned())
+    }
+
     /// A preview of the file at `path`, no larger than `size` pixels a side, from the device's
     /// shared cache: what `File.preview` asks. `None` for a file no preview stands for (it is no
     /// picture this device previews), and for a file whose preview the cache is making still.

@@ -689,6 +689,7 @@ SignedInvocation = "tilo_actions::remote::SignedInvocation: the caller's own sig
 "IMPORTS::file_restore" = "i -> i"
 "IMPORTS::file_size" = "i -> l"
 "IMPORTS::file_stat" = "i -> i"
+"IMPORTS::file_table_preview" = "i -> i"
 "IMPORTS::file_text" = "i -> i"
 "IMPORTS::file_thumbnail" = "il -> i"
 "IMPORTS::file_tracks_changes" = "i -> i"

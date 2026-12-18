@@ -584,6 +584,7 @@ imports! {
     // the bytes a path holds, and the watch that runs an action when a folder changes.
     FileList = "file_list" ([H] -> [H]);
     FileStat = "file_stat" ([H] -> [H]);
+    FileTablePreview = "file_table_preview" ([H] -> [H]);
     FileReadPath = "file_read_path" ([H] -> [H]);
     // A preview of a file at a path, from the device's shared cache.
     FilePreview = "file_preview" ([H, I64] -> [H]);

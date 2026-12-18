@@ -22,6 +22,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 
+pub use csv::{TablePreview, table_preview};
 pub use edit::Change;
 pub use model::{Addr, CellFormat, CellValue, FormulaError, a1_to_addr, addr_to_a1};
 

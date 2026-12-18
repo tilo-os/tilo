@@ -505,6 +505,15 @@ pub trait Platform {
         Err(tilolang_runtime::files::NO_FILES.to_owned())
     }
 
+    /// Read the start of a granted file without loading it all for a preview.
+    ///
+    /// # Errors
+    ///
+    /// The grant or bounded reads are unavailable.
+    fn read_file_prefix(&self, _path: &str, _limit: u64) -> Result<Vec<u8>, String> {
+        Err(tilolang_runtime::files::NO_FILES.to_owned())
+    }
+
     /// Keep the folder `path` watched, running the package's action `run` when it changes: what
     /// `File.watch` registers, within the paths this app was granted. The action is invoked on
     /// the app's root, as the person the app runs for.
@@ -1032,6 +1041,10 @@ impl tilolang_runtime::files::FilesHost for PlatformFiles {
 
     fn read(&self, path: &str) -> Result<Vec<u8>, String> {
         self.0.read_file_bytes(path)
+    }
+
+    fn read_prefix(&self, path: &str, limit: u64) -> Result<Vec<u8>, String> {
+        self.0.read_file_prefix(path, limit)
     }
 
     fn preview(

@@ -356,6 +356,11 @@ for. `File.here()` says whether this device holds the file's bytes at all: a pic
 reached this device from another one is here before its bytes are, and an app says it is still
 arriving rather than showing nothing.
 
+`File.table_preview(path)` uses the file grant of `File.read`. An action declaring `uses files`
+receives a `Result<Text, Text>` containing JSON with `columns`, `rows` and `cells`. Each cell has
+an A1 `address` and literal `text`. The preview includes complete records in the first 32 KiB of
+a UTF-8 CSV or TSV file, up to 12 columns and 32 rows. Empty cells are omitted.
+
 `file.choose(a, accept: [...], then: c)` asks the person for files and runs `a` with what they
 chose: the one file the next parameter takes, or every file when it is a `List<File>`.
 A handler can also bind `let picked = file.choose(accept: ["image/*"])` to preview one file

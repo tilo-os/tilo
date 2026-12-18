@@ -1562,6 +1562,10 @@ impl Platform for HostPlatform {
         crate::files::read_bytes(self.chosen_files()?, path)
     }
 
+    fn read_file_prefix(&self, path: &str, limit: u64) -> Result<Vec<u8>, String> {
+        crate::files::read_prefix(self.chosen_files()?, path, limit)
+    }
+
     /// `File.watch`: a folder the person chose for the app, through their chooser, which opens it
     /// only while their grant stands. The watch is then the platform's on the folder itself.
     fn watch_folder(&self, path: &str, run: &str) -> Result<String, String> {

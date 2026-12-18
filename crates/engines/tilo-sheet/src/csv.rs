@@ -11,11 +11,15 @@ use std::collections::HashMap;
 use crate::model::Addr;
 
 /// A table's cells as typed, its fields parted by `separator` (`','` for CSV, `'\t'` for TSV).
+pub fn parse_separated(text: &str, separator: char) -> HashMap<Addr, String> {
+    parse(text, separator, false)
+}
+
 #[allow(
     clippy::arithmetic_side_effects,
     reason = "the counters walk a char vector no longer than memory"
 )]
-pub fn parse_separated(text: &str, separator: char) -> HashMap<Addr, String> {
+fn parse(text: &str, separator: char, partial: bool) -> HashMap<Addr, String> {
     let mut out = HashMap::new();
     let mut row = 0u32;
     let mut col = 0u32;
@@ -74,8 +78,71 @@ pub fn parse_separated(text: &str, separator: char) -> HashMap<Addr, String> {
         }
         i += 1;
     }
-    commit_field(&mut field, row, col, &mut out, field_started);
+    if partial {
+        out.retain(|&(_, r), _| r < row);
+    } else {
+        commit_field(&mut field, row, col, &mut out, field_started);
+    }
     out
+}
+
+/// A bounded part of a delimited file. Cell values are literal, including formulas.
+#[derive(serde::Serialize)]
+pub struct TablePreview {
+    columns: u32,
+    rows: u32,
+    cells: Vec<PreviewCell>,
+}
+
+#[derive(serde::Serialize)]
+struct PreviewCell {
+    address: String,
+    text: String,
+}
+
+/// Read complete records from a file prefix. `partial` means more bytes follow.
+///
+/// # Errors
+///
+/// The path does not name a delimited table or the contents are not UTF-8.
+pub fn table_preview(path: &str, bytes: &[u8], partial: bool) -> Result<TablePreview, String> {
+    let separator = match path
+        .rsplit_once('.')
+        .map(|(_, ext)| ext.to_ascii_lowercase())
+        .as_deref()
+    {
+        Some("csv") => ',',
+        Some("tsv" | "tab") => '\t',
+        _ => return Err("Expected a CSV or TSV file".into()),
+    };
+    let text = match std::str::from_utf8(bytes) {
+        Ok(s) => s,
+        Err(e) if partial && e.error_len().is_none() => {
+            std::str::from_utf8(bytes.get(..e.valid_up_to()).unwrap_or_default())
+                .map_err(|err| err.to_string())?
+        }
+        Err(e) => return Err(e.to_string()),
+    };
+    let mut sample = TablePreview {
+        columns: 0,
+        rows: 0,
+        cells: Vec::new(),
+    };
+    for ((col, row), text) in parse(text.trim_start_matches('\u{feff}'), separator, partial) {
+        if col >= 12 || row >= 32 {
+            continue;
+        }
+        sample.columns = sample.columns.max(col.saturating_add(1));
+        sample.rows = sample.rows.max(row.saturating_add(1));
+        sample.cells.push(PreviewCell {
+            address: crate::addr_to_a1(col, row),
+            text,
+        });
+    }
+    sample
+        .cells
+        .sort_unstable_by(|a, b| a.address.cmp(&b.address));
+    Ok(sample)
 }
 
 fn quote_field(s: &str, separator: char) -> String {
@@ -100,6 +167,27 @@ pub fn to_separated(rows: &[Vec<String>], separator: char) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn previews_keep_literal_cells_and_discard_an_incomplete_quoted_record() {
+        let data = b"Time,Name,Value\r\n12:00,\"Dock,\nwest\",=1+2\r\n13:00,\"Pier\n\xc3";
+        let preview = table_preview("North.CSV", data, true).unwrap();
+        let cell = |address| {
+            preview
+                .cells
+                .iter()
+                .find(|c| c.address == address)
+                .map(|c| c.text.as_str())
+        };
+        assert_eq!((preview.columns, preview.rows), (3, 2));
+        assert_eq!(cell("B2"), Some("Dock,\nwest"));
+        assert_eq!(cell("C2"), Some("=1+2"));
+        assert_eq!(cell("A3"), None);
+        let tsv = table_preview("tide.tsv", b"one\t\tthree", false).unwrap();
+        assert_eq!((tsv.columns, tsv.rows), (3, 1));
+        assert_eq!(tsv.cells.len(), 2);
+        assert!(table_preview("tide.zip", data, true).is_err());
+    }
 
     #[test]
     fn csv_parses_quotes_and_round_trips_escapes() {

@@ -42,8 +42,8 @@ use Imp::{
     FileExtract, FileFiles, FileHere, FileImageInfo, FileList, FileMarkdown, FileMkdir, FileMove,
     FileOfBytes, FileOfDocument, FileOfRichDocument, FileOfText, FileOpen, FileOpenPath,
     FileOverwrite, FilePart, FilePreview, FileReadPath, FileRemove, FileRename, FileResize,
-    FileRestore, FileSize, FileStat, FileText, FileThumbnail, FileTracksChanges, FileTrash,
-    FileTrashEntries, FileTurn, FileWatch, FileWrite, FileZip, FilterLit, Filters, Find,
+    FileRestore, FileSize, FileStat, FileTablePreview, FileText, FileThumbnail, FileTracksChanges,
+    FileTrash, FileTrashEntries, FileTurn, FileWatch, FileWrite, FileZip, FilterLit, Filters, Find,
     FirstUnseen, FloatAbs, FloatAcos, FloatAsin, FloatAtan, FloatCbrt, FloatCeil, FloatCeilTo,
     FloatClamp, FloatCos, FloatCosh, FloatExp, FloatFloor, FloatFloorTo, FloatFract, FloatGamma,
     FloatIsFinite, FloatIsNan, FloatLn, FloatLog2, FloatLog10, FloatMax, FloatMin, FloatPow,
@@ -967,8 +967,8 @@ impl Core {
             SheetValues | SheetEdit | SheetRanges | SheetNumbers | SheetRecords | SheetEntry => {
                 self.sheet_call(imp, a)
             }
-            FileList | FileStat | FileReadPath | FileWatch | FileOpenPath | FileOpen
-            | FileMkdir | FileWrite | FileRename | FileMove | FileCopy | FileCopyTo
+            FileList | FileStat | FileTablePreview | FileReadPath | FileWatch | FileOpenPath
+            | FileOpen | FileMkdir | FileWrite | FileRename | FileMove | FileCopy | FileCopyTo
             | FilePreview | FileRemove | FileTrash | FileTrashEntries | FileRestore
             | FileCompress | FileExtract | ToolDocumentApps | ToolOpenWith | ToolTerminal
             | ToolOpenLink | ToolContext | ToolContainerShell => self.file_device_import(imp, a),

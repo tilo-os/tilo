@@ -6,6 +6,20 @@ use crate::engine::Wasm;
 use crate::files::{DocumentApp, Entry, FileTarget, FilesHost, NO_FILES, NO_LINKS, TrashEntry};
 use crate::value::Value;
 
+fn table_preview(host: &dyn FilesHost, path: &str) -> Result<Value, String> {
+    // One extra byte distinguishes an unterminated final record from
+    // a record cut off by the preview budget.
+    const LIMIT: usize = 32 * 1024;
+    host.read_prefix(path, (LIMIT as u64).saturating_add(1))
+        .and_then(|bytes| {
+            let prefix = bytes.get(..LIMIT).unwrap_or(&bytes);
+            let table = tilo_sheet::table_preview(path, prefix, bytes.len() > LIMIT)?;
+            serde_json::to_string(&table)
+                .map(Value::text)
+                .map_err(|e| e.to_string())
+        })
+}
+
 impl Core {
     /// The disk's answer to `imp`, asked of the device once in a run that may be run again: the
     /// journal answers what the device answered, so a run that goes on after a call it waited on
@@ -36,6 +50,10 @@ impl Core {
                 let path = self.text(a.h(0)?)?;
                 host.stat(&path)
                     .map(|entry| entry.map_or_else(Value::none, |entry| Value::some(entry.value())))
+            }
+            Imp::FileTablePreview => {
+                let path = self.text(a.h(0)?)?;
+                table_preview(host, &path)
             }
             Imp::FileReadPath => {
                 let path = self.text(a.h(0)?)?;
@@ -125,6 +143,7 @@ impl Core {
         match imp {
             Imp::FileList
             | Imp::FileStat
+            | Imp::FileTablePreview
             | Imp::FileReadPath
             | Imp::FilePreview
             | Imp::FileWatch
