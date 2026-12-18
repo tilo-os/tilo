@@ -696,6 +696,20 @@ export function conversationResults(page, address) {
   if (!['assistant', 'so.tilo.assistant'].includes(address.app) || self !== top) return null;
   const narrow = matchMedia('(max-width: 899px)');
   let panel, opener, leaving, parentPath;
+  const divider = document.createElement('div');
+  divider.className = 'tilo-result-divider';
+  divider.setAttribute('role', 'separator');
+  divider.setAttribute('aria-label', 'Resize conversation');
+  divider.setAttribute('aria-orientation', 'vertical');
+  divider.setAttribute('aria-controls', page.id);
+  const split = paneDivider(divider, {
+    minimum: 400,
+    initial: width => Math.min(.44, 720 / width) * 100,
+    apply(width) {
+      page.style.setProperty('--conversation-width', width + 'px');
+      panel.style.setProperty('--conversation-width', width + 'px');
+    },
+  });
   const resource = href => {
     if (!URL.canParse(href, location.href)) return false;
     const url = new URL(href, location.href);
@@ -705,6 +719,7 @@ export function conversationResults(page, address) {
       !['assistant', 'so.tilo.assistant', 'desktop'].includes(app) && !url.search;
   };
   const fit = () => {
+    split.layout(panel && !narrow.matches ? document.documentElement.clientWidth : 0);
     page.inert = !!panel && narrow.matches;
     if (page.inert && !panel.contains(document.activeElement)) panel.querySelector('button').focus();
   };
@@ -714,6 +729,7 @@ export function conversationResults(page, address) {
     if (!panel) return;
     const restore = panel.contains(document.activeElement);
     const old = panel;
+    split.stopDrag();
     panel = null;
     old.inert = true;
     const motion = animate ? old.getAnimations() : [];
@@ -725,7 +741,8 @@ export function conversationResults(page, address) {
       });
     } else old.remove();
     delete page.dataset.beside;
-    narrow.removeEventListener('change', fit);
+    window.removeEventListener('resize', fit);
+    page.style.removeProperty('--conversation-width');
     fit();
     if (restore && opener?.isConnected) opener.focus({preventScroll:true});
   };
@@ -759,10 +776,10 @@ export function conversationResults(page, address) {
       panel.removeAttribute('aria-busy');
       frame.contentDocument?.addEventListener('keydown', escape);
     });
-    panel.append(frame);
+    panel.append(divider, frame);
     page.after(panel);
     page.dataset.beside = '';
-    narrow.addEventListener('change', fit);
+    window.addEventListener('resize', fit);
     fit();
     close.focus({preventScroll:true});
   };
@@ -778,6 +795,12 @@ export function conversationResults(page, address) {
     if (panel || history.state?.result) history.replaceState({result}, '');
     else history.pushState({result}, '');
     opener = link;
+    // Following another reference to this same document should not
+    // discard a selection or an edit still on its way to the device.
+    if (panel && panel.querySelector('iframe').src === result.href) {
+      panel.querySelector('iframe').focus();
+      return;
+    }
     show(result);
   });
   return {

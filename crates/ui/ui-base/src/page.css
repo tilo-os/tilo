@@ -390,15 +390,27 @@ textarea.tilo-field{padding:8px 12px;scrollbar-width:none;field-sizing:content;o
 
 /* A linked view shares the page with the conversation that opened it. */
 #tilo-page[data-beside] {
-  width:clamp(400px,44%,720px);
+  width:var(--conversation-width,clamp(400px,44%,720px));
   contain:paint;
 }
 .tilo-result {
-  position:fixed;inset-block:0;inset-inline:clamp(400px,44%,720px) 0;z-index:10;
+  position:fixed;inset-block:0;inset-inline:var(--conversation-width,clamp(400px,44%,720px)) 0;z-index:10;
   display:flex;flex-direction:column;min-width:0;
   background:var(--tilo-ground);color:var(--tilo-text);border-inline-start:1px solid var(--tilo-border);
   font:var(--tilo-label-size,14px)/1.4 var(--tilo-faces,"Tilo Sans",system-ui,sans-serif);
 }
+.tilo-result-divider {
+  position:absolute;inset-block:0;inset-inline-start:-7px;width:13px;z-index:1;
+  touch-action:none;cursor:col-resize;outline:none;
+}
+.tilo-result-divider::after {
+  content:"";position:absolute;inset-inline:5px;top:50%;height:36px;transform:translateY(-50%);
+  background:var(--tilo-text-dim);opacity:.5;border-radius:4px;
+}
+.tilo-result-divider:is(:hover,:focus-visible,[data-dragging])::after {
+  height:64px;opacity:1;background:var(--tilo-focus);
+}
+.tilo-result-divider[data-dragging] ~ iframe {pointer-events:none;}
 .tilo-result header {
   display:flex;align-items:center;gap:4px;padding:6px 10px 6px 18px;
   border-bottom:1px solid var(--tilo-face-edge);background:var(--tilo-raised);
@@ -414,13 +426,17 @@ textarea.tilo-field{padding:8px 12px;scrollbar-width:none;field-sizing:content;o
 .tilo-result :is(a,button):focus-visible {outline:2px solid var(--tilo-focus);}
 .tilo-result iframe {width:100%;min-height:0;flex:1;border:none;}
 @media (pointer:coarse) {
+  .tilo-result-divider {width:28px;inset-inline-start:-15px;}
+  .tilo-result-divider::after {inset-inline:12px;}
   .tilo-result :is(a,button) {width:44px;height:44px;}
 }
 @media (max-width:899px) {
   #tilo-page[data-beside] {width:100%;}
+  .tilo-result-divider {display:none;}
   .tilo-result {inset-inline:0;border:0;}
 }
 @media (prefers-reduced-motion:no-preference) {
+  .tilo-result-divider::after {transition:height var(--tilo-move,180ms) var(--tilo-settle,ease-out),opacity var(--tilo-fade,120ms);}
   .tilo-result {transition:opacity var(--tilo-fade,120ms),transform var(--tilo-move,180ms) var(--tilo-settle,ease-out);}
   .tilo-result[inert] {opacity:0;transform:translateX(18px);pointer-events:none;}
   @starting-style { .tilo-result {opacity:0;transform:translateX(18px);} }

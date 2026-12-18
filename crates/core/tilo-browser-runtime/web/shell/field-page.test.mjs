@@ -5037,7 +5037,7 @@ test('fallback touch message actions stay below the reply and fit a narrow conve
 
 async function hostedConversationFixture(t, options = {}) {
   const tab = await fixture(t, null, {}, options);
-  const script = ['./reply-motion.mjs', './reading-copy.mjs', '../../../tilo-runtime/src/device/keep/web/page/page.mjs']
+  const script = ['./reply-motion.mjs', './reading-copy.mjs', './pane-divider.mjs', '../../../tilo-runtime/src/device/keep/web/page/page.mjs']
     .map(path => readFileSync(new URL(path, import.meta.url), 'utf8')).join('\n');
   const css = readFileSync(new URL('../../../../ui/ui-base/src/page.css', import.meta.url), 'utf8');
   await tab.evaluate(`(() => {
@@ -8325,9 +8325,39 @@ test('hosted Assistant keeps a live conversation and its draft while inspecting 
     return kept() && !page.inert && page.clientWidth > 400 && frame.clientWidth > 600 &&
       Math.abs(page.getBoundingClientRect().right - frame.getBoundingClientRect().left) <= 1;
   })()`), true);
+  const grip = await tab.evaluate(`(() => {
+    window.split = document.querySelector('.tilo-result [role=separator]');
+    window.plan = document.querySelector('iframe').contentDocument.querySelector('textarea');
+    plan.setSelectionRange(2, 9);
+    const r = split.getBoundingClientRect();
+    return {x:r.x+r.width/2,y:r.y+r.height/2};
+  })()`);
+  const mouse = (type, dx) => tab.send('Input.dispatchMouseEvent', {
+    type, x:grip.x+dx, y:grip.y, button:'left', buttons:type === 'mouseReleased' ? 0 : 1, clickCount:1,
+  });
+  await mouse('mousePressed',0);
+  await mouse('mouseMoved',180);
+  await tab.waitFor("document.querySelector('#tilo-page').clientWidth > 730");
+  await tab.send('Input.dispatchKeyEvent',{type:'keyDown',key:'Escape',code:'Escape'});
+  await mouse('mouseReleased',180);
+  assert.equal(await tab.evaluate("split.getAttribute('aria-valuenow')"), '44');
+  await mouse('mousePressed',0);
+  await mouse('mouseReleased',-240);
+  assert.equal(await tab.evaluate("document.querySelector('#tilo-page').clientWidth"), 400);
+  await tab.evaluate('split.focus()');
+  await tab.send('Input.dispatchKeyEvent',{type:'keyDown',key:'Enter',code:'Enter'});
+  assert.equal(await tab.evaluate("document.querySelector('#tilo-page').clientWidth"), 640);
+  await tab.evaluate("document.querySelector('#tilo-page a').click()");
+  assert.equal(await tab.evaluate(`plan === document.querySelector('iframe').contentDocument.querySelector('textarea') &&
+    plan.selectionStart === 2 && plan.selectionEnd === 9 && kept()`), true);
   await size(390);
   await tab.waitFor("document.querySelector('#tilo-page').inert && document.querySelector('iframe').clientWidth === 390", {timeout:4000});
   assert.equal(await tab.evaluate(`document.querySelector('iframe').contentDocument.querySelector('textarea').value === 'Editing the plan' && kept()`), true);
+  assert.equal(await tab.evaluate('split.getClientRects().length'), 0);
+  await size(1280);
+  await tab.waitFor("document.querySelector('#tilo-page').clientWidth === 640 && split.offsetWidth > 0");
+  await size(390);
+  await tab.waitFor("document.querySelector('#tilo-page').inert");
   await tab.evaluate('history.back()');
   await tab.waitFor("!document.querySelector('iframe') && !document.querySelector('#tilo-page').inert", {timeout:4000});
   assert.equal(await tab.evaluate("kept() && document.activeElement.tagName === 'A'"), true);
