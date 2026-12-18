@@ -43,9 +43,8 @@
 #      updates Settings, and Settings' details show the catalogue's
 #      description and version.
 #
-# The registry runs in the guest on loopback. The command-line steps use a
-# scratch repository configuration; the App Store step edits the person's
-# own, on a throwaway VM. Exit codes: 0 every step held; 1 one failed.
+# The registry runs on loopback in a throwaway VM. The CLI and App Store
+# share its workspace's repositories. Exit codes: 0 every step held; 1 one failed.
 set -uo pipefail
 
 RUNNER="${RUNNER:-}"
@@ -102,8 +101,8 @@ restore_interfaces() {
   as_root "while umount $INTERFACES 2>/dev/null; do :; done; true"
 }
 
-# `app` with the scratch repository configuration.
-app() { on "TILO_STORE_CONFIG_DIR=$SCRATCH/config TILO_STORE_CACHE_DIR=$SCRATCH/cache app $*"; }
+# Keep downloaded files in scratch. Read registry choices from the workspace.
+app() { on "TILO_STORE_CACHE_DIR=$SCRATCH/cache app $*"; }
 
 # "<version> <from>" of the installed app.
 installed() {
@@ -165,7 +164,7 @@ expect_launch_of() {
       bound="$(on "tail -c +$((offset + 1)) \"$log\"" | tr -d '\r' |
         grep -E '^[^ ]+ +INFO tilo::launch_latency: a window was bound to the app ' |
         grep -F " app=$app_id " | sed -n 's/.* package_hash=\([0-9a-f]\{64\}\).*/\1/p' | tail -1)"
-      on "$ATSPI close-window '${opened% *}'" || die "could not close $name"
+      on "$ATSPI close-window '${opened% *}' '$app_id'" || die "could not close $name"
       if [[ -n $bound && $bound == "$package" ]]; then
         ok "$name launched from package $package"
         return
@@ -179,7 +178,7 @@ expect_launch_of() {
 on 'echo reachable' | grep -q reachable || { echo "FAIL  cannot run commands on the subject (RUNNER='$RUNNER')" >&2; exit 1; }
 on "command -v tilo-test-registry" >/dev/null || die "tilo-test-registry is not installed (a dev image ships it)"
 
-on "rm -rf $SCRATCH && mkdir -p $SCRATCH/config $SCRATCH/cache" || die "cannot create $SCRATCH"
+on "rm -rf $SCRATCH && mkdir -p $SCRATCH/cache" || die "cannot create $SCRATCH"
 on "mkdir -m 0700 $ATSPI_DIR && cat > $ATSPI_DIR/atspi_external_client.py" \
   < "$REPO/tools/atspi_external_client.py" || die "cannot copy the AT-SPI client into the guest"
 on "cat > $ATSPI_DIR/installed-atspi-apps.sh && chmod 0700 $ATSPI_DIR/*" \
@@ -239,7 +238,7 @@ expect_launch "$image_package"
 # --- 3b. a build for an interface the OS does not serve --------------------------
 on "curl -fsS -o $SCRATCH/unserved.tapp $url/$APP-$UNSERVED.tapp" || die "cannot fetch $UNSERVED from the test registry"
 publisher="$(jq -r .publisher_key <<<"$announce")"
-out="$(on "TILO_STORE_CONFIG_DIR=$SCRATCH/config app update $APP --from $SCRATCH/unserved.tapp --require-publisher $publisher --allow-self-signed" 2>&1)" \
+out="$(on "app update $APP --from $SCRATCH/unserved.tapp --require-publisher $publisher --allow-self-signed" 2>&1)" \
   && die "app installed $UNSERVED, which needs $unserved_needs: $out"
 grep -q "needs system interfaces this Tilo does not provide" <<<"$out" \
   || die "app refused $UNSERVED without naming the interface: $out"
@@ -265,7 +264,7 @@ expect_launch "$image_package"
 ok "removing the update kept the image's copy"
 
 # --- 4. tilo app update ----------------------------------------------------------
-out="$(on "TILO_STORE_CONFIG_DIR=$SCRATCH/config TILO_STORE_CACHE_DIR=$SCRATCH/cache timeout 300 tilo app update" 2>&1)" \
+out="$(on "TILO_STORE_CACHE_DIR=$SCRATCH/cache timeout 300 tilo app update" 2>&1)" \
   || die "tilo app update failed or exceeded 300 s: $out"
 for line in "Checking " "update available" "Updating $APP_NAME $image_version -> $NEWER" "updated 1"; do
   grep -qF "$line" <<<"$out" || die "tilo app update did not report '$line':
@@ -276,10 +275,7 @@ ok "tilo app update updated $APP and said so as it went"
 rollback_to_image
 
 # --- 5. the App Store ------------------------------------------------------------
-# The Store reads the person's repositories, the ones `app repo` edits,
-# through the app host; its sandbox keeps no list of its own.
-on "app repo add test '$url' --owner-key '$owner'" >/dev/null || die "app repo add test failed"
-on "app repo disable 'Tilo main'" >/dev/null || die "could not disable the main repository"
+# The Store must see the repository added once through the CLI above.
 opened="$(open_app "$STORE_NAME")" || die "the App Store did not reopen"
 store_bus="${opened% *}"
 on "$ATSPI click '$store_bus' 'Update all' --timeout 120" \
@@ -307,7 +303,7 @@ ok "the App Store shows $APP_NAME's description and version $NEWER"
 on "ls \$HOME/.local/share/tilo-workspaces/*/so.tilo.store/.config/tilo-store/registries.toml" >/dev/null 2>&1 \
   && die "the App Store keeps a repository list of its own in its sandbox"
 ok "the App Store used the repositories app repo edits, and kept no copy"
-on "$ATSPI close-window '$store_bus'" || die "could not close the App Store"
+on "$ATSPI close-window '$store_bus' so.tilo.store" || die "could not close the App Store"
 expect_launch "$(running_package)"
 
 ok "$APP updated, launched and rolled back through the registry, the CLI and the App Store"

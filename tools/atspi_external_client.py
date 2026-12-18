@@ -57,6 +57,7 @@ from __future__ import annotations
 import argparse
 import html
 import http.server
+import json
 import os
 from pathlib import Path
 import re
@@ -773,6 +774,11 @@ def close_front(shell: AtspiClient, chrome: AtspiClient, remaining: set[str]) ->
     if len(chrome.clickable(tree, "Close")) != 1:
         raise CheckError("the shell did not expose one Close control for the open app")
     chrome.click(tree, "Close")
+    wait_for_windows(shell, remaining)
+
+
+def wait_for_windows(shell: AtspiClient, remaining: set[str]) -> None:
+    """Require the requested window to disappear and the others to remain."""
     deadline = time.monotonic() + START_TIMEOUT_SECONDS
     while time.monotonic() < deadline:
         if session_windows(shell) == remaining:
@@ -827,6 +833,22 @@ def close_hosted_window(client: AtspiClient) -> None:
         raise CheckError("expected a hosted window (BUS@PATH)")
     shell, chrome = single_window_chrome(client)
     close_front(shell, chrome, {chrome.root})
+
+
+def close_package_window(client: AtspiClient, app_id: str) -> None:
+    """Close the package's one tab even when the session exports other surfaces."""
+    shell = AtspiClient(client.address, client.bus_name)
+    windows = session_windows(shell)
+    if client.root not in windows:
+        raise CheckError(f"{app_id} has no hosted window at {client.root}")
+    tabs = [w for w in json.loads(command("tilo-control", "windows", "--json"))
+            if w.get("app_id") == app_id]
+    if len(tabs) != 1:
+        raise CheckError(f"expected one tab for {app_id}, found {len(tabs)}")
+    tab = tabs[0]
+    resource = tab.get("resource") or f"desktop:tab:{tab['tab']}"
+    command("tilo", "do", f"{resource}#close-tab")
+    wait_for_windows(shell, windows - {client.root})
 
 
 def close_app(pid: int) -> None:
@@ -1635,8 +1657,9 @@ def main() -> int:
         help="open an installed app in the session; print its window (BUS@PATH) and pid",
     )
     opener.add_argument("app_name")
-    closer = sub.add_parser("close-window", help="close the only hosted app through the shell")
+    closer = sub.add_parser("close-window", help="close a hosted package and verify its window disappears")
     closer.add_argument("bus")
+    closer.add_argument("app_id")
     names = sub.add_parser("names", help="print every accessible name in an opened app's tree")
     names.add_argument("bus")
     clicker = sub.add_parser("click", help="click the node with this accessible name in an opened app")
@@ -1734,7 +1757,7 @@ def main() -> int:
             print(f"{bus_name} {pid}")
             return 0
         if args.command == "close-window":
-            close_hosted_window(AtspiClient(address, args.bus))
+            close_package_window(AtspiClient(address, args.bus), args.app_id)
             return 0
         if args.command == "page":
             url = load_page(address, args.title)
