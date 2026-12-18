@@ -25,6 +25,9 @@ function startingAddress(frame, url) {
   // The tabs and address bar can leave a much shorter pane than the viewport.
   // Bound the whole disclosure, including its summary, to half that pane.
   Object.assign(help.style, {maxBlockSize: '50%', overflowY: 'auto'});
+  // Keep the fade, but give Tab the full scroll range as soon as the
+  // disclosure opens. An expanding clip can strand focus below the pane.
+  help.style.setProperty('--tilo-move', '0s');
   const region = copy?.closest('.w-scroll');
   if (region?.ariaLabel) copy.dataset.copyFailure = region.ariaLabel;
   if (value) Object.assign(value.style, {

@@ -110,7 +110,7 @@ test('only an explicit Browser submission can start or retry a frame and offer i
 test('Browser keeps the page visible and the starting address reachable in a short pane', async t => {
   const {tab, requests, site} = await fixture(t);
   const css = readFileSync(new URL('../../../../ui/ui-base/src/web_components.css', import.meta.url), 'utf8');
-  const result = await tab.evaluate(`(async () => {
+  await tab.evaluate(`(async () => {
     const {prepareBrowserPage} = await import('/shell/browser-page.mjs');
     const {morphChildren} = await import('/shell/tilolang-view.mjs');
     document.head.appendChild(document.createElement('style')).textContent = ${JSON.stringify(css)};
@@ -129,16 +129,73 @@ test('Browser keeps the page visible and the starting address reachable in a sho
     morphChildren(root, tpl.content);
     const page = root.querySelector('iframe');
     await new Promise(done => page.addEventListener('load', done, {once:true}));
-    root.querySelector('summary').click();
-    await Promise.all(root.getAnimations({subtree:true}).map(a => a.finished));
+    const help = root.querySelector('details');
     const copy = root.querySelector('button');
-    copy.focus();
+    const actions = [];
+    copy.addEventListener('click', event => actions.push([event.isTrusted, copy.dataset.copyText]));
     const visible = el => {
       const box = el.getBoundingClientRect();
       return box.height > 0 && el.contains(document.elementFromPoint(box.x + box.width/2, box.y + box.height/2));
     };
-    return {page:visible(page), copy:document.activeElement === copy && visible(copy)};
+    window.recovery = () => ({
+      open:help.open, page:visible(page), focused:document.activeElement === copy, hit:visible(copy),
+      opacity:getComputedStyle(help, '::details-content').opacity,
+      active:document.activeElement.tagName, top:copy.getBoundingClientRect().top,
+      scroll:[help.scrollTop, help.clientHeight, help.scrollHeight], actions,
+    });
   })()`);
-  assert.deepEqual(result, {page:true, copy:true});
+  const press = async (key, windowsVirtualKeyCode) => {
+    for (const type of ['keyDown', 'keyUp']) {
+      await tab.send('Input.dispatchKeyEvent', {type, key, code:key, windowsVirtualKeyCode,
+        text:type === 'keyDown' && key === 'Enter' ? '\r' : ''});
+    }
+  };
+  const checkOpen = (state, motion) => {
+    const detail = motion + ' ' + JSON.stringify(state);
+    assert.ok(state.open, detail);
+    assert.ok(state.page, 'Page hidden: ' + detail);
+    assert.ok(state.focused, 'Copy missed focus: ' + detail);
+    assert.ok(state.hit, 'Copy clipped: ' + detail);
+  };
+  const expected = [];
+  for (const motion of ['no-preference', 'reduce']) {
+    await tab.send('Emulation.setEmulatedMedia', {features:[{name:'prefers-reduced-motion', value:motion}]});
+    await tab.evaluate('document.querySelector("summary").focus()');
+    // Tab can arrive before the first frame of the opening transition.
+    await press('Enter', 13);
+    await press('Tab', 9);
+    checkOpen(await tab.evaluate('recovery()'), motion);
+    // Chromium can omit ::details-content transitions from getAnimations().
+    // Observe the fade itself, without moving focus or scrolling again.
+    const painted = await tab.evaluate(`(async () => {
+      const deadline = performance.now() + 750;
+      while (recovery().opacity !== '1' && performance.now() < deadline) {
+        await new Promise(requestAnimationFrame);
+      }
+      return recovery();
+    })()`, {timeout:1000});
+    assert.equal(painted.opacity, '1', motion);
+    checkOpen(painted, motion);
+    assert.deepEqual(painted.actions, expected);
+    await press('Enter', 13);
+    expected.push([true, site + '/one.html']);
+    assert.deepEqual(await tab.evaluate('recovery().actions'), expected);
+
+    // Close, then interrupt another opening. A closed disclosure must not
+    // keep the copy control reachable or send a second action.
+    await tab.evaluate('document.querySelector("summary").focus()');
+    await press('Enter', 13);
+    assert.equal(await tab.evaluate('recovery().open'), false);
+    await press('Enter', 13);
+    assert.equal(await tab.evaluate('recovery().open'), true);
+    await press('Enter', 13);
+    const closed = await tab.evaluate('recovery()');
+    assert.equal(closed.open, false);
+    assert.equal(closed.active, 'SUMMARY');
+    assert.equal(closed.focused, false);
+    assert.equal(closed.hit, false);
+    assert.equal(closed.page, true);
+    assert.deepEqual(closed.actions, expected);
+  }
   assert.deepEqual(requests, ['/one.html']);
 });
