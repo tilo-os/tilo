@@ -686,7 +686,7 @@ export function followConversations(page) {
   const motion = matchMedia('(prefers-reduced-motion: no-preference)');
   const remember = pane => {
     const state = live.get(pane);
-    if (!state || !pane.clientHeight) return;
+    if (!state || state.awaitingLayout || !pane.clientHeight) return;
     const {position} = state;
     // Our scroll event can arrive after the next patch has grown the list.
     if (position.pinned && Math.abs(position.pinTop - pane.scrollTop) <= 1) return;
@@ -702,6 +702,14 @@ export function followConversations(page) {
     const same = state.width === width && state.height === height;
     state.width = width;
     state.height = height;
+    // Back can rebuild a conversation behind the mobile list. The browser
+    // ignores scrollTop until the pane participates in layout again.
+    if (state.awaitingLayout) {
+      state.awaitingLayout = false;
+      pane.scrollTop = position.pinned ? pane.scrollHeight : position.pinTop;
+      position.pinTop = pane.scrollTop;
+      return;
+    }
     const end = pane.scrollHeight - height;
     // A wheel or touch scroll can precede its event by a frame. Let it
     // interrupt even if a patch or a resize arrived in that same frame.
@@ -741,12 +749,11 @@ export function followConversations(page) {
       previous?.move.stop();
       const position = positions.get(key) ?? {pinned: true, pinTop: 0};
       const move = replyMotion(pane, motion, () => remember(pane));
-      live.set(pane, {key, list, position, move});
+      live.set(pane, {key, list, position, move, awaitingLayout: true});
       positions.delete(key);
       positions.set(key, position);
       if (positions.size > 64) positions.delete(positions.keys().next().value);
-      pane.scrollTop = position.pinned ? pane.scrollHeight : position.pinTop;
-      if (pane.clientHeight) position.pinTop = pane.scrollTop;
+      pin(pane);
       resize.observe(pane);
       resize.observe(list);
     }

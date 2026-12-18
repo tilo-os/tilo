@@ -5094,13 +5094,19 @@ test('hosted replies follow growth and remember a reader across pane replacement
     const other = atEnd();
     pane = await open(first);
     const back = pane.scrollTop;
+    pane = await open('/w/home/assistant/two');
+    page.style.display = 'none';
+    pane = await open(first);
+    page.style.display = '';
+    await paint();
+    const revealed = pane.scrollTop;
     pane.scrollTop = pane.scrollHeight;
     await paint();
     page.querySelector('footer').style.height = '96px';
     await paint();
-    return {opened, streamed, paused, replaced, other, back, resumed:atEnd()};
+    return {opened, streamed, paused, replaced, other, back, revealed, resumed:atEnd()};
   })()`);
-  assert.deepEqual(result, {opened:true, streamed:true, paused:115, replaced:115, other:true, back:115, resumed:true});
+  assert.deepEqual(result, {opened:true, streamed:true, paused:115, replaced:115, other:true, back:115, revealed:115, resumed:true});
 });
 
 test('conversation history keeps the reading position and offers unread and latest jumps', async t => {
