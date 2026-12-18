@@ -2042,6 +2042,18 @@ pub(crate) mod tests {
         );
     }
 
+    /// Every task offers a place to add a child, even before its first subtask
+    /// gives the outline a row to show.
+    fn can_add_subtask(node: &ui::headless::InspectionNode) -> bool {
+        node.semantics.as_ref().is_some_and(|access| {
+            access.role == tilo_ui_base::a11y::Role::TextInput
+                && !access.state.disabled
+                && !access.state.read_only
+                && (access.placeholder.as_deref() == Some("Add a subtask")
+                    || access.answers_to("Add a subtask"))
+        }) || node.children.iter().any(can_add_subtask)
+    }
+
     /// After a press on a row of a narrow window: the task's page stands in front of the list,
     /// carrying the shell's way back, and Back puts it away and shows the rows again.
     fn opens_in_front_and_back_returns(staged: &mut Staged, size: (u32, u32)) {
@@ -2052,7 +2064,7 @@ pub(crate) mod tests {
             "the list behind the page keeps no row open at {width}×{height}"
         );
         assert!(
-            shown_named(root, "Subtasks"),
+            page_shows(root, PRESSED) && can_add_subtask(root),
             "pressing the row opens the task in front of the list at {width}×{height}"
         );
         assert!(
@@ -2065,7 +2077,7 @@ pub(crate) mod tests {
         staged.freshen().expect("the list comes back to rest");
         let root = &staged.harness().inspection().root;
         assert!(
-            !shown_named(root, "Subtasks"),
+            !page_shows(root, PRESSED) && !can_add_subtask(root),
             "the shell's back puts the page away again at {width}×{height}"
         );
         assert!(
@@ -2079,7 +2091,7 @@ pub(crate) mod tests {
     fn back_to_the_list(staged: &mut Staged, size: (u32, u32)) {
         let (width, height) = size;
         assert!(
-            shown_named(&staged.harness().inspection().root, "Subtasks"),
+            can_add_subtask(&staged.harness().inspection().root),
             "the task's page stands in front of the list at {width}×{height}"
         );
         assert!(
@@ -2091,7 +2103,7 @@ pub(crate) mod tests {
             .expect("the shell's back presses");
         staged.freshen().expect("the list comes back to rest");
         assert!(
-            !shown_named(&staged.harness().inspection().root, "Subtasks"),
+            !can_add_subtask(&staged.harness().inspection().root),
             "the shell's back puts the page away at {width}×{height}"
         );
     }
@@ -2118,7 +2130,7 @@ pub(crate) mod tests {
             "the task before it left the content column at {width}×{height}"
         );
         assert!(
-            shown_named(root, "Subtasks"),
+            can_add_subtask(root),
             "the content column holds the task's document at {width}×{height}"
         );
         assert!(
