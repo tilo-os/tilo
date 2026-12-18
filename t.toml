@@ -5727,8 +5727,9 @@ pointers = { kernel-buildroot = "/target/publish/kernel-buildroot/pins.env" }
 
 [[check]]
 name = "image-kernel-{arch}"
-# Fetches from mirrors, registries and release hosts no fixed list names.
-egress = { to = ["0.0.0.0/0", "::/0"] }
+# Both kernel builds verify the signed buildroot by digest, v4l2loopback
+# by hash and the signer's projected lock against Cargo.lock before compiling.
+egress = { to = ["0.0.0.0/0", "::/0"], pinned = true }
 run = "bash tools/ci/publish/kernel.sh build {arch} /target/publish/kernel/{arch} /target/publish/kernel-cache/{arch}/compiler-cache.tar"
 needs = ["os-assets", "image-kernel-cache-{arch}", "kernel-signer-crate", "signing-tools"]
 image = "registry.tilo.so/tilo/buildah@sha256:07e637ad7a1df37f44afea8287935b350224ac193d63e5cc96debb50a366853c"
@@ -5744,7 +5745,7 @@ arch = ["x86_64", "aarch64"]
 # snapshot or put it in the publication matrix.
 [[check]]
 name = "kernel-apple-16k-build"
-egress = { to = ["0.0.0.0/0", "::/0"] }
+egress = { to = ["0.0.0.0/0", "::/0"], pinned = true }
 run = "bash tools/ci/publish/kernel.sh build-apple aarch64 /target/kernel-apple-16k /target/publish/kernel-cache/aarch64/compiler-cache.tar"
 needs = ["os-assets", "image-kernel-cache-aarch64", "kernel-signer-crate", "signing-tools"]
 image = "registry.tilo.so/tilo/buildah@sha256:07e637ad7a1df37f44afea8287935b350224ac193d63e5cc96debb50a366853c"
@@ -5800,8 +5801,8 @@ pointers = { kernel = "/target/publish/kernel/pins.env" }
 
 [[check]]
 name = "image-kernel-cache-{arch}"
-# Fetches from mirrors, registries and release hosts no fixed list names.
-egress = { to = ["0.0.0.0/0", "::/0"] }
+# The compile-cache stage uses the same pinned inputs as image-kernel.
+egress = { to = ["0.0.0.0/0", "::/0"], pinned = true }
 run = "bash tools/ci/publish/kernel-compile-cache.sh {arch} /target/publish/kernel-cache/{arch}"
 needs = ["os-assets", "signing-tools"]
 image = "registry.tilo.so/tilo/buildah@sha256:07e637ad7a1df37f44afea8287935b350224ac193d63e5cc96debb50a366853c"
