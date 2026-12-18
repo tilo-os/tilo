@@ -680,6 +680,7 @@ fn open_second_result(ada: &Replica, open: &mut ViewInstance) {
             results.iter().any(|row| {
                 row.props.get("title") == Some(&Value::text(label))
                     && row.props.get("resource") == Some(&Value::text(address))
+                    && row.props.get("opens_resource") == Some(&Value::Bool(true))
             }),
             "missing draggable result {label}"
         );

@@ -1106,6 +1106,11 @@
           "type": "bool"
         },
         {
+          "name": "opens_resource",
+          "doc": "Whether activation opens the carried resource. A page can offer it as a link while the row keeps its own appearance.",
+          "type": "bool"
+        },
+        {
           "name": "preview_tiles",
           "doc": "App icon names in display order for the preview in an edge guide.",
           "type": {

@@ -4581,7 +4581,7 @@ view result_row(item: host.Resource, results: List<host.Resource>, t: host.Invok
         row(gap: .tight, align: .center) {
             stack(fill: 1.0) {
                 // Keep the same address, drag handle and activation as the preview arrives.
-                ui.DragSource(item.id(), title: title) {
+                ui.DragSource(item.id(), title: title, opens_resource: true) {
                     on activate: session.open(item)
                     if opened {
                         ui.ListRow(

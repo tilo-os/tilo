@@ -30,6 +30,8 @@ pub struct DragSourceProps {
     pub files: Vec<String>,
     /// A dedicated grip. A finger drag moves the resource immediately instead of scrolling the surrounding view.
     pub handle: bool,
+    /// Whether activation opens the carried resource. A page can offer it as a link while the row keeps its own appearance.
+    pub opens_resource: bool,
     /// App icon names in display order for the preview in an edge guide.
     #[component(data)]
     pub preview_tiles: Vec<String>,
@@ -65,6 +67,7 @@ impl Described for DragSource {
             title,
             files,
             handle,
+            opens_resource,
             preview_tiles,
             content,
             activate,
@@ -82,6 +85,7 @@ impl Described for DragSource {
         )
         .with_files(files.into_iter().map(std::path::PathBuf::from).collect());
         source.handle = handle;
+        source.opens_resource = opens_resource;
         source.preview_tiles = tiles(&preview_tiles);
         source.activate = activate;
         source
@@ -93,11 +97,14 @@ impl Described for DragSource {
             title,
             files,
             handle,
+            opens_resource,
             preview_tiles,
             content,
             activate,
         } = props;
         self.handle = handle;
+        self.dirty |= self.opens_resource != opens_resource;
+        self.opens_resource = opens_resource;
         self.preview_tiles = tiles(&preview_tiles);
         self.activate = activate;
         self.set_content(

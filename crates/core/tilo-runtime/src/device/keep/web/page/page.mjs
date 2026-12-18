@@ -677,6 +677,18 @@ export function describePageProblem(kind, {refusal = null, address = null, link 
   }
 }
 
+// The resource id stays whole. It can contain slashes or colons, and the
+// app's page finds the corresponding local row by its published address.
+// Only the host supplies the workspace. Unknown addresses retain activation.
+export function resourceLinks(root, workspace) {
+  for (const link of root.querySelectorAll('a[data-resource]')) {
+    const id = link.dataset.resource;
+    const app = /^tl:so\.tilo\.([a-z0-9-]+):.+$/u.exec(id)?.[1];
+    if (!app || !/^[a-zA-Z0-9-]+$/.test(workspace)) continue;
+    link.setAttribute('href', '/w/' + workspace + '/' + app + '/' + encodeURIComponent(id));
+  }
+}
+
 // A result is a second hosted view, with its own stream and the same access
 // checks as opening the link in a tab. Keep it outside the tree patched by
 // Assistant. Back across this boundary must never reopen the conversation.
@@ -689,7 +701,7 @@ export function conversationResults(page, address) {
     const url = new URL(href, location.href);
     const [, route, workspace, app, item] = url.pathname.split('/');
     return url.origin === location.origin && !url.username && !url.password &&
-      route === 'w' && workspace === address.workspace && item && /^[a-z0-9.-]+$/i.test(app) &&
+      route === 'w' && workspace === address.workspace && item && /^[a-z0-9-]+$/i.test(app) &&
       !['assistant', 'so.tilo.assistant', 'desktop'].includes(app) && !url.search;
   };
   const fit = () => {
@@ -756,12 +768,13 @@ export function conversationResults(page, address) {
   };
   window.addEventListener('keydown', escape);
   page.addEventListener('click', event => {
-    const link = event.target.closest('a[href]');
-    if (!(link instanceof HTMLAnchorElement) || event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey ||
+    // A button in an app-provided row keeps its own action.
+    const link = event.target.closest('a[href],button,input,textarea,select,[data-a]');
+    if (!(link instanceof HTMLAnchorElement) || !link.hasAttribute('href') || event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey ||
         event.shiftKey || event.altKey || link.dataset.t || link.hasAttribute('download') ||
         (link.target && link.target !== '_self') || !resource(link.href)) return;
     event.preventDefault();
-    const result = {href:link.href, label:link.innerText.trim() || link.getAttribute('aria-label') || 'Preview'};
+    const result = {href:link.href, label:link.getAttribute('aria-label') || link.innerText.trim() || 'Preview'};
     if (panel || history.state?.result) history.replaceState({result}, '');
     else history.pushState({result}, '');
     opener = link;
@@ -1671,6 +1684,7 @@ function start() {
 
   // A document's editable blocks are edited in place, as the person's text.
   const editable = root => {
+    resourceLinks(root, config.address.workspace);
     for (const block of root.querySelectorAll('[data-a=edit]')) block.contentEditable = 'plaintext-only';
   };
 
@@ -1974,6 +1988,7 @@ function start() {
 
   // What the person does.
   page.addEventListener('click', event => {
+    if (event.defaultPrevented) return;
     // A press that sets another device up hands the tab to the site's own
     // setup screen: it needs the person's identity, which the site's page
     // holds, not this one. The screen is the entry's and shows when this

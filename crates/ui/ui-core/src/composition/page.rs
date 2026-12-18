@@ -1468,10 +1468,13 @@ impl Page {
             element.attr("type", "button");
         }
         // A link goes where its address names, as any link on the web does.
-        if element.tag == "a"
-            && let Some(address) = address(access)
-        {
-            element.attr("href", address);
+        if element.tag == "a" {
+            if let Some(address) = address(access) {
+                element.attr("href", address);
+            } else if let Some(item) = resource_link(access) {
+                // Only the serving page knows the workspace of this view.
+                element.attr("data-resource", item);
+            }
         }
     }
 }
@@ -1900,6 +1903,14 @@ fn pressable(access: &AccessNode) -> bool {
             || matches!(access.role, Role::Slider | Role::ComboBox))
 }
 
+/// Only a link declares navigation. A list item or drag handle can name
+/// the same record and perform a different action.
+fn resource_link(access: &AccessNode) -> Option<&str> {
+    access.item.as_deref().filter(|item| {
+        access.role == Role::Link && !access.state.disabled && item.starts_with("tl:")
+    })
+}
+
 /// The web address a link node goes to: its value, when it is one.
 fn address(access: &AccessNode) -> Option<&str> {
     access.value.as_deref().filter(|value| {
@@ -1973,6 +1984,7 @@ fn tag_of(access: &AccessNode, shows: Shows, leaf: bool) -> &'static str {
             | Role::RadioButton,
             Shows::Words | Shows::Paint,
         ) if leaf => "button",
+        (Role::Link, Shows::Structure) if resource_link(access).is_some() => "a",
         (Role::Link, Shows::Words) => "a",
         (Role::Document, _) => "article",
         (Role::Dialog, _) => "dialog",

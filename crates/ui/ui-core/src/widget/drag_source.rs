@@ -79,6 +79,7 @@ pub struct DragSource {
     key: String,
     rect: Rect,
     handle: bool,
+    opens_resource: bool,
     preview_tiles: Option<super::drag_bus::PreviewTiles>,
     lift: Option<Lift>,
     activate: tilo_ui_base::component::Event,
@@ -107,12 +108,17 @@ impl DragSource {
             key: key.into(),
             rect: Rect::ZERO,
             handle: false,
+            opens_resource: false,
             preview_tiles: None,
             lift: None,
             activate: tilo_ui_base::component::Event::None,
             cursor: Point::ZERO,
             dirty: true,
         }
+    }
+
+    fn links_resource(&self) -> bool {
+        self.opens_resource && !self.activate.is_none() && !self.resource.is_empty()
     }
 
     /// What the drag carries.
@@ -397,6 +403,36 @@ impl Decorator for DragSource {
             _ => {}
         }
         self.column.handle_event(event, ctx);
+    }
+
+    fn accessibility(&self) -> Option<tilo_ui_base::a11y::AccessNode> {
+        use tilo_ui_base::a11y::{AccessNode, Role};
+        if self.links_resource() {
+            Some(
+                AccessNode::new(Role::Link)
+                    .with_item(self.resource.clone())
+                    .with_name(self.title.clone()),
+            )
+        } else {
+            self.column.accessibility()
+        }
+    }
+
+    fn perform_action(
+        &mut self,
+        action: &tilo_ui_base::a11y::Action,
+        key_path: &[u64],
+        state: &mut tilo_ui_base::widget::Edits<'_>,
+        path: &tilo_ui_base::widget::ModelPath,
+    ) -> bool {
+        if self.links_resource()
+            && key_path.is_empty()
+            && matches!(action, tilo_ui_base::a11y::Action::Activate)
+        {
+            self.activate.fire(None);
+            return true;
+        }
+        self.column.perform_action(action, key_path, state, path)
     }
 
     fn cursor_shape(&self, point: Point) -> Option<winit::window::CursorIcon> {

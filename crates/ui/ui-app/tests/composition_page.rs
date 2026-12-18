@@ -400,3 +400,53 @@ fn the_page_follows_only_scroll_regions_that_request_it() {
         assert_eq!(html.contains("data-follow-end=\"true\""), follow, "{html}");
     }
 }
+
+#[test]
+fn a_draggable_result_keeps_its_app_row_inside_the_link() {
+    use tilo_ui_app::widget::{DragSource, DragSourceProps, ListRow};
+    use tilo_ui_base::component::{Described, Event, Intent};
+
+    let queue = tilo_ui_base::Intents::default();
+    let source = |opens_resource| {
+        DragSource::from_props(
+            "plan",
+            DragSourceProps {
+                resource: "tl:so.tilo.word-processor:root/plan".into(),
+                title: Some("Project plan".into()),
+                opens_resource,
+                content: Some(Box::new(ListRow::new("plan-row", "Budget and milestones"))),
+                activate: Event::View(Intent::new(&queue, "plan", "activate")),
+                ..Default::default()
+            },
+        )
+    };
+    let mut ordinary = framed(Box::new(source(false)), (400, 96));
+    assert!(
+        !Page::new()
+            .render(&shown(&mut ordinary))
+            .contains("data-resource")
+    );
+    let mut frame = framed(Box::new(source(true)), (400, 96));
+    let mut page = Page::new();
+    let html = page.render(&shown(&mut frame));
+    let link = element_with(&html, "data-resource=");
+    assert!(
+        link.starts_with("<a ")
+            && link.contains("data-resource=\"tl:so.tilo.word-processor:root/plan\""),
+        "{html}"
+    );
+    let row = link.split_once("</a>").expect("a complete link").0;
+    assert!(
+        row.contains("aria-label=\"Project plan\"") && row.contains("Budget and milestones"),
+        "{html}"
+    );
+    let id = number_of(&html, "data-resource=");
+    frame
+        .perform_semantic_named(
+            page.path(id).expect("resource row"),
+            None,
+            &tilo_ui_base::a11y::Action::Activate,
+        )
+        .expect("the same row activates in a window");
+    assert_eq!(queue.take().len(), 1);
+}

@@ -29,8 +29,9 @@ async function fixture(t, engineModule, files = {}, browserOptions = {}) {
   `);
   const {hostedResult, ...launchOptions} = browserOptions;
   if (hostedResult) {
-    mkdirSync(join(root, 'w/home/writer'), {recursive:true});
-    writeFileSync(join(root, 'w/home/writer/plan.html'), hostedResult);
+    const folder = join(root, 'w/home/word-processor/tl:so.tilo.word-processor:root');
+    mkdirSync(folder, {recursive:true});
+    writeFileSync(join(folder, 'plan.html'), hostedResult);
   }
   const server = await serve(root, {also: [fileURLToPath(new URL('../', import.meta.url))]});
   let browser;
@@ -8239,13 +8240,14 @@ test('hosted Assistant keeps a live conversation and its draft while inspecting 
   const size = width => tab.send('Emulation.setDeviceMetricsOverride', {width,height:720,deviceScaleFactor:1,mobile:false});
   await size(1280);
   const opened = await tab.evaluate(`(async () => {
-    const {conversationResults, followConversations} = await import(window.hostedURL);
+    const {conversationResults, followConversations, resourceLinks} = await import(window.hostedURL);
     history.replaceState({}, '', '/w/home/assistant/thread');
     const page = document.createElement('div');
     page.id = 'tilo-page';
     document.body.append(page);
     page.innerHTML = '<div class="tilo-view"><section data-w="Docked"><main><div data-follow-end>' +
-      '<p style="height:270px">Earlier</p><a href="/w/home/writer/plan.html">Project plan</a>' +
+      '<p style="height:270px">Earlier</p><a data-a="activate" aria-label="Project plan" ' +
+      'data-resource="tl:so.tilo.word-processor:root/plan.html"><span>Budget and milestones</span></a>' +
       '<p style="height:1300px">More</p></div></main><textarea></textarea></section></div>';
     const results = conversationResults(page,{workspace:'home',app:'assistant'});
     window.reopens = 0;
@@ -8264,7 +8266,7 @@ test('hosted Assistant keeps a live conversation and its draft while inspecting 
         intercepted = event.defaultPrevented;
         event.preventDefault();
       }, {once:true});
-      link.dispatchEvent(new MouseEvent('click', {bubbles:true,cancelable:true,...options}));
+      link.firstChild.dispatchEvent(new MouseEvent('click', {bubbles:true,cancelable:true,...options}));
       return intercepted;
     };
     const normal = ['/w/other/writer/plan.html','https://example.org/w/home/writer/plan.html',
@@ -8276,7 +8278,9 @@ test('hosted Assistant keeps a live conversation and its draft while inspecting 
       page.querySelector('[data-follow-end]').append('Still streaming');
       follow(location.pathname);
     };
-    return normal && click('/w/home/writer/plan.html');
+    resourceLinks(page, 'home');
+    return normal && link.pathname === '/w/home/word-processor/tl%3Aso.tilo.word-processor%3Aroot%2Fplan.html' &&
+      click(link.href) && document.querySelector('.tilo-result strong').textContent === 'Project plan';
   })()`);
   assert.equal(opened, true);
   const loaded = () => tab.waitFor("!!document.querySelector('.tilo-result:not([aria-busy]) iframe')");
