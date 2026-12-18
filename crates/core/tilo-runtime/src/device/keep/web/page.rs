@@ -25,6 +25,7 @@ use tilo_server_protocol::page::{
 use tilo_server_protocol::web::LINK_PAGE_PATH;
 use tilo_user_identity::DeviceCert;
 use tokio::io::{AsyncRead, AsyncWrite};
+use tokio::time::Instant;
 
 use tilo_server_protocol::WorkspaceId;
 use tilo_workspace_service::app_serving::AppPages;
@@ -33,7 +34,7 @@ use tilo_workspace_service::service::ServerProtocol;
 /// How often an open page asks what changed while its person does nothing: their edits reach it
 /// within this, and a view whose call tiles settle far sooner
 /// ([`AppPages::follow_every`](tilo_workspace_service::app_serving::AppPages::follow_every)).
-use tilo_workspace_service::app_serving::FOLLOW_EVERY;
+use tilo_workspace_service::app_serving::{FOLLOW_EVERY, LIVE_FOLLOW_EVERY};
 
 /// The page's script: the handshake, the session and what the person does.
 const SCRIPT: &str = include_str!("page/page.mjs");
@@ -86,6 +87,13 @@ pub(crate) async fn serve_web(protocol: &ServerProtocol, session: tilo_net::webt
     link.close("the page closed");
 }
 
+async fn notified(signal: Option<&tokio::sync::Notify>) {
+    match signal {
+        Some(signal) => signal.notified().await,
+        None => std::future::pending().await,
+    }
+}
+
 /// Answer what a page asks on its stream until it closes: the person of
 /// `person`, on the device whose `certificate` the link verified, opens pages
 /// and acts on the one open, and an open page hears what others changed on it.
@@ -114,17 +122,13 @@ pub(crate) async fn serve_pages<R, W, F, Fut>(
         }
     });
     let mut open: Option<(WorkspaceId, u64)> = None;
-    // The notifications the person's devices showed when the page was last told, and whether
-    // the last turn was the pass that asks for what changed: what others changed and what the
-    // record of the person's devices holds now are read together.
     let mut notices: Vec<PageNotice> = Vec::new();
-    let mut followed = false;
-    // When the record of the person's devices was last read: a page whose call tiles settle is
-    // followed far faster than its person's notifications change. It starts a pass behind, so the
-    // page is told what the record holds as soon as it opens.
-    let mut notices_read = std::time::Instant::now()
-        .checked_sub(FOLLOW_EVERY)
-        .unwrap_or_else(std::time::Instant::now);
+    // Keep a deadline across incoming frames. Typing the next question must
+    // never postpone the answer to the last one.
+    let mut checked = Instant::now();
+    let mut cadence = FOLLOW_EVERY;
+    // A fast stream of replies still reads notifications at the usual pace.
+    let mut notices_read: Option<Instant> = None;
     // What wakes this stream when the page's view asks for a call step: the browser carries
     // the call, and hears of a step the moment the view asks for it.
     let calls = pages.calls_waker();
@@ -132,27 +136,15 @@ pub(crate) async fn serve_pages<R, W, F, Fut>(
     // where they stand, without waiting for the next pass.
     let presence = pages.presence_waker();
     loop {
-        // How soon this page is asked what changed: a view whose call tiles settle is followed
-        // closely while they do, one showing nothing live every couple of seconds.
-        let follow_in = open.map_or(FOLLOW_EVERY, |(_, page)| pages.follow_every(page));
-        let asked_for_a_call = async {
-            match &calls {
-                Some(calls) => calls.notified().await,
-                None => std::future::pending::<()>().await,
-            }
-        };
-        let here_moved = async {
-            match &presence {
-                Some(presence) => presence.notified().await,
-                None => std::future::pending::<()>().await,
-            }
-        };
+        let mut followed = false;
+        let follow_in = open.map_or(cadence, |(_, page)| cadence.min(pages.follow_every(page)));
         let answer: Option<PageAnswer> = tokio::select! {
             frame = asks.recv() => {
                 let Some(ask) = frame.and_then(|frame| serde_json::from_slice::<PageAsk>(&frame).ok()) else {
                     break;
                 };
-                answer_ask(
+                let activated = matches!(ask, PageAsk::Act { action: PageAction::Activate, .. });
+                let answer = answer_ask(
                     pages,
                     (person, certificate),
                     &ready,
@@ -161,15 +153,35 @@ pub(crate) async fn serve_pages<R, W, F, Fut>(
                     &mut send,
                     ask,
                 )
-                .await
+                .await;
+                match &answer {
+                    Some(PageAnswer::Shown { .. }) => {
+                        checked = Instant::now();
+                        cadence = FOLLOW_EVERY;
+                    }
+                    Some(PageAnswer::Patched(_)) if activated => cadence = LIVE_FOLLOW_EVERY,
+                    _ => {}
+                }
+                answer
             }
-            () = tokio::time::sleep(follow_in), if open.is_some() => {
+            () = tokio::time::sleep(follow_in.saturating_sub(checked.elapsed())), if open.is_some() => {
                 followed = true;
                 followed_now(pages, open).await
             }
-            () = asked_for_a_call, if open.is_some() => None,
-            () = here_moved, if open.is_some() => followed_now(pages, open).await,
+            () = notified(calls.as_deref()), if open.is_some() => None,
+            () = notified(presence.as_deref()), if open.is_some() => followed_now(pages, open).await,
         };
+        // While the window keeps producing changes (a streamed reply or
+        // tool progress), collect them at the live rate. Empty checks back
+        // off to the idle interval. Presence wakes can also find new text.
+        if matches!(answer, Some(PageAnswer::Changed(_))) {
+            cadence = LIVE_FOLLOW_EVERY;
+        } else if followed {
+            cadence = cadence.saturating_mul(2).min(FOLLOW_EVERY);
+        }
+        if followed {
+            checked = Instant::now();
+        }
         if let Some(answer) = answer
             && write(&mut send, &answer).await.is_err()
         {
@@ -178,8 +190,9 @@ pub(crate) async fn serve_pages<R, W, F, Fut>(
         // What the person's devices show now, read from the record they all share: a page raised
         // as a browser notification while it is not in front, and taken away when the record no
         // longer shows it — the person dismissed it on a device of theirs, or its time ran out.
-        if followed && open.is_some() && notices_read.elapsed() >= FOLLOW_EVERY {
-            notices_read = std::time::Instant::now();
+        if followed && open.is_some() && notices_read.is_none_or(|at| at.elapsed() >= FOLLOW_EVERY)
+        {
+            notices_read = Some(Instant::now());
             let now_ms = i64::try_from(tilo_clock::unix_now_ms()).unwrap_or(i64::MAX);
             if let Some(shown) = pages.notices(person, now_ms).await
                 && shown != notices
@@ -190,7 +203,6 @@ pub(crate) async fn serve_pages<R, W, F, Fut>(
                 }
             }
         }
-        followed = false;
         // What the page's device asks of the browser since it was last asked: the page's own
         // answer to the press that asked for it is already on its way.
         if let Some((workspace_id, page)) = open

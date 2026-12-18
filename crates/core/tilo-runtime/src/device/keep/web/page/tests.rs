@@ -295,6 +295,8 @@ type AnsweredNotice = ([u8; 32], [u8; 32], String);
 #[derive(Default)]
 struct Echo {
     closed: Mutex<Vec<u64>>,
+    changes: Mutex<Vec<PagePatch>>,
+    checks: Mutex<usize>,
     /// The call steps its view asks for, and what the browser answered.
     calls: Mutex<Vec<(u64, tilo_ui_base::native_media::Request)>>,
     answered: Mutex<Vec<(u64, u64, tilo_server_protocol::page::CallAnswer)>>,
@@ -362,6 +364,12 @@ impl AppPages for Echo {
         _: u64,
         act: Option<tilo_workspace_service::app_serving::PageAct>,
     ) -> Pending<Result<Vec<PagePatch>, PageRefusal>> {
+        if act.is_none() {
+            let mut checks = self.checks.lock().unwrap();
+            *checks = checks.saturating_add(1);
+            drop(checks);
+            return Pending::ready(Ok(std::mem::take(&mut *self.changes.lock().unwrap())));
+        }
         Pending::ready(Ok(act
             .map(|act| PagePatch::Replace {
                 id: act.id,
@@ -470,6 +478,85 @@ async fn ask(stream: &mut tokio::io::DuplexStream, ask: &PageAsk) {
 
 async fn answer(stream: &mut tokio::io::DuplexStream) -> PageAnswer {
     serde_json::from_slice(&read_frame(stream, 1 << 20).await.unwrap()).unwrap()
+}
+
+#[tokio::test(start_paused = true)]
+async fn replies_stream_while_typing_then_the_page_goes_quiet() {
+    use std::time::Duration;
+    use tokio::time::{Instant, sleep, timeout};
+
+    let pages = Echo::default();
+    let person = Caller::authenticated([1; 32], [2; 32]);
+    let certificate = cert(1, "Browser", DeviceCapabilities::member());
+    let (mut browser, served) = tokio::io::duplex(1 << 16);
+    let (recv, send) = tokio::io::split(served);
+    let serving = serve_pages(
+        &pages,
+        (&person, &certificate),
+        |_, _| async { Ok(false) },
+        recv,
+        send,
+    );
+    let browsing = async {
+        let open = PageAsk::Open(PageAddress {
+            workspace: WORKSPACE.into(),
+            app: "notes".into(),
+            show: None,
+        });
+        ask(&mut browser, &open).await;
+        assert!(matches!(
+            answer(&mut browser).await,
+            PageAnswer::Shown { .. }
+        ));
+        let act = |action| PageAsk::Act {
+            id: 3,
+            target: None,
+            action,
+            signed: None,
+        };
+        ask(&mut browser, &act(PageAction::Activate)).await;
+        assert!(matches!(answer(&mut browser).await, PageAnswer::Patched(_)));
+
+        // A draft edit every 30 ms used to reset the follow timer on each
+        // keystroke. The first reply must arrive during those edits.
+        let started = Instant::now();
+        let reply = |text: &str| PagePatch::Replace {
+            id: 7,
+            html: text.into(),
+        };
+        pages.changes.lock().unwrap().push(reply("First"));
+        for i in 1..=8 {
+            sleep(Duration::from_millis(30)).await;
+            ask(&mut browser, &act(PageAction::Value("a".repeat(i)))).await;
+            match answer(&mut browser).await {
+                PageAnswer::Changed(patches) => {
+                    assert_eq!(patches, [reply("First")]);
+                    assert!(matches!(answer(&mut browser).await, PageAnswer::Patched(_)));
+                    break;
+                }
+                PageAnswer::Patched(_) => {}
+                other => panic!("unexpected reply {other:?}"),
+            }
+        }
+        assert!(started.elapsed() < Duration::from_millis(200));
+        for text in ["First line", "First line and second line"] {
+            pages.changes.lock().unwrap().push(reply(text));
+            let changed = timeout(Duration::from_millis(180), answer(&mut browser))
+                .await
+                .unwrap();
+            assert_eq!(changed, PageAnswer::Changed(vec![reply(text)]));
+        }
+
+        // Once the last line settles, a quiet page should cost no more
+        // than one ordinary pass every couple of seconds.
+        sleep(Duration::from_secs(6)).await;
+        let before = *pages.checks.lock().unwrap();
+        sleep(Duration::from_secs(5)).await;
+        let passes = pages.checks.lock().unwrap().saturating_sub(before);
+        assert!((2..=3).contains(&passes), "{passes} idle passes");
+        drop(browser);
+    };
+    tokio::join!(serving, browsing);
 }
 
 #[tokio::test]
