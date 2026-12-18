@@ -881,6 +881,7 @@ impl Workspaces {
                         String::new()
                     },
                     "verified": verified,
+                    "pinned": release.pinned,
                     "dev": release.dev,
                 })
             })
@@ -1351,6 +1352,7 @@ mod tests {
             version: "2.0.0".into(),
             package: "11".repeat(32),
             pending: None,
+            pinned: true,
             ..earlier.clone()
         };
         let installed = InstalledApp {
@@ -1397,6 +1399,15 @@ mod tests {
             vec![earlier],
             "the restart keeps the version history"
         );
+        let listing = workspaces.installed_listing(&workspace).await.unwrap();
+        let listed = listing["apps"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["app"] == app)
+            .expect("the Store sees the running version");
+        assert_eq!(listed["version"], "2.0.0");
+        assert_eq!(listed["pinned"], true);
         server.shutdown().await;
     }
 

@@ -1169,7 +1169,11 @@ impl Platform for HostPlatform {
         }
         crate::engines::register_all();
         self.register_content_engines();
-        let answer = tilolang_engine::answer(engine_app, op, input)?;
+        // A synchronous read belongs to this instance's workspace. It carries
+        // no delegated invocation, so the device admits it as the app itself.
+        let answer = tilo_action_line::continues(&self.workspace, None, || {
+            tilolang_engine::answer(engine_app, op, input)
+        })?;
         if engine_app == tilo_terminal::ops::APP && op == "open" {
             let opened: serde_json::Value =
                 serde_json::from_str(&answer).map_err(|error| error.to_string())?;

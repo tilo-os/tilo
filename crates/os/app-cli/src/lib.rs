@@ -634,7 +634,7 @@ fn behind_accepted_detail(registry_name: &str, behind: client::BehindAccepted) -
 
 /// What the configured registries offer: the apps they list and the bots they list, with the
 /// registries that could not be read.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
 pub struct Offered {
     /// The apps a person installs on this computer.
     pub apps: Vec<CatalogueApp>,

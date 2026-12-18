@@ -455,7 +455,13 @@ const VERBS: [Verb; 59] = [
         // A read: every member may see what could be installed.
         check: "",
         kind: ActionKind::Read,
-        params: Vec::new,
+        params: || {
+            vec![ActionParam::optional(
+                "catalogue",
+                ParamType::Boolean,
+                "Include full app and bot listings and any unavailable sources.",
+            )]
+        },
     },
     Verb {
         id: INSTALLED_APPS,
@@ -2613,7 +2619,13 @@ impl Workspaces {
             }
             FETCH_GRANT => Ok(self.fetch_grant(call)),
             UPLOAD_APP_FILE => self.upload_app_piece(call.workspace, call.args),
-            APP_OFFERS => self.apps_offers(call.workspace).await,
+            APP_OFFERS => {
+                self.apps_offers(
+                    call.workspace,
+                    call.args.boolean("catalogue")?.unwrap_or(false),
+                )
+                .await
+            }
             INSTALLED_APPS => self
                 .installed_listing(call.workspace)
                 .await
@@ -3177,7 +3189,11 @@ impl Workspaces {
         Ok(json!({ "releases": releases }))
     }
 
-    async fn apps_offers(&self, workspace: &str) -> Result<Value, ActionCallError> {
+    async fn apps_offers(
+        &self,
+        workspace: &str,
+        catalogue: bool,
+    ) -> Result<Value, ActionCallError> {
         // The workspace's own registries, read here: never the list a desktop answers.
         let registries = self
             .registries(workspace)
@@ -3187,10 +3203,14 @@ impl Workspaces {
             app_cli::config::registries_from_rows(&json!({ "registries": registries }))
                 .unwrap_or_default();
         let listing = tokio::task::spawn_blocking(move || {
-            app_cli::config::with_registries(registries, app_cli::all_offers)
+            app_cli::config::with_registries(registries, app_cli::offered)
         })
         .await
         .map_err(|error| ActionCallError::refused(format!("reading the registries: {error}")))?;
+        if catalogue {
+            return serde_json::to_value(listing)
+                .map_err(|error| ActionCallError::refused(error.to_string()));
+        }
         let offers: Vec<Value> = listing
             .apps
             .iter()

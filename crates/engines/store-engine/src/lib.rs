@@ -6,8 +6,8 @@
 //!
 //! Everything that changes what a workspace runs is the workspace's own action, carried out by
 //! this computer's daemon (`app_cli::device`): a version is named on the workspace's tree and
-//! every device follows it. What a device merely reads — its Flatpak installation, the catalogues
-//! its registries and Flathub publish — is read here.
+//! every device follows it. The workspace reads its registries and installed versions, even
+//! when the app itself cannot reach the registry or the device's package files.
 
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -176,19 +176,26 @@ struct CatalogueAnswer {
 /// The catalogue the app reads: the last read, or a fresh one. The app starts a read as a job and
 /// then asks for its answer, which is the same one the job kept.
 fn catalogue(force: bool) -> Result<String, String> {
-    if !force && let Some(kept) = cache().lock().ok().and_then(|kept| kept.clone()) {
-        return Ok(kept);
+    let workspace = tilo_action_line::continues_now().map(|call| call.workspace);
+    if !force
+        && let Ok(kept) = cache().lock()
+        && let Some((owner, text)) = kept.as_ref()
+        && owner == &workspace
+    {
+        return Ok(text.clone());
     }
     let answer = read_catalogue()?;
     let text = writes(&answer)?;
     if let Ok(mut kept) = cache().lock() {
-        *kept = Some(text.clone());
+        *kept = Some((workspace, text.clone()));
     }
     Ok(text)
 }
 
-fn cache() -> &'static Mutex<Option<String>> {
-    static CACHE: OnceLock<Mutex<Option<String>>> = OnceLock::new();
+type CachedCatalogue = (Option<String>, String);
+
+fn cache() -> &'static Mutex<Option<CachedCatalogue>> {
+    static CACHE: OnceLock<Mutex<Option<CachedCatalogue>>> = OnceLock::new();
     CACHE.get_or_init(|| Mutex::new(None))
 }
 
@@ -205,8 +212,8 @@ fn read_catalogue() -> Result<CatalogueAnswer, String> {
     // hides, is hidden everywhere in the Store.
     let blocks = registry_types::BlockList::load();
 
-    let installed = installed_rows();
-    let listing = app_cli::offered();
+    let installed = installed_rows()?;
+    let listing = offers()?;
     for unreachable in &listing.unreachable {
         answer.unanswered.push(unreachable.name.clone());
     }
@@ -286,9 +293,37 @@ struct Installed {
 /// The remote Flathub is configured as on a device: its own catalogue of apps.
 const FLATHUB_REMOTE: &str = "flathub";
 
-fn installed_rows() -> Installed {
+fn offers() -> Result<app_cli::Offered, String> {
+    if tilo_action_line::own_line().is_none() {
+        return Ok(app_cli::offered());
+    }
+    let listing = app_cli::device::Daemon::reach()?
+        .workspace("workspace/apps#offers", &json!({"catalogue": true}))?;
+    serde_json::from_value(listing).map_err(|error| format!("Reading the catalogue: {error}"))
+}
+
+fn installed_rows() -> Result<Installed, String> {
     let mut rows = Installed::default();
-    if let Ok(listed) = package_store::list_installed() {
+    if tilo_action_line::own_line().is_some() {
+        #[derive(Deserialize)]
+        struct Listing {
+            apps: Vec<Release>,
+        }
+        #[derive(Deserialize)]
+        struct Release {
+            app: String,
+            version: String,
+            pinned: bool,
+        }
+        let listing =
+            app_cli::device::Daemon::reach()?.workspace("workspace/apps#installed", &json!({}))?;
+        let listing: Listing = serde_json::from_value(listing)
+            .map_err(|error| format!("Reading installed apps: {error}"))?;
+        for release in listing.apps {
+            rows.version.insert(release.app.clone(), release.version);
+            rows.pinned.insert(release.app, release.pinned);
+        }
+    } else if let Ok(listed) = package_store::list_installed() {
         for entry in listed {
             rows.version.insert(entry.id.clone(), entry.version.clone());
             rows.pinned.insert(entry.id, entry.pinned);
@@ -301,7 +336,7 @@ fn installed_rows() -> Installed {
             rows.version.entry(app.app).or_insert(app.version);
         }
     }
-    rows
+    Ok(rows)
 }
 
 /// The row for `offer`, which its source lists `featured`-th (1 first): a source offers its apps
@@ -587,8 +622,8 @@ fn one(input: &str) -> Result<String, String> {
     if blocks.is_blocked(&ask.identity) {
         return writes(&json!({ "item": Value::Null }));
     }
-    let installed = installed_rows();
-    let listing = app_cli::offered();
+    let installed = installed_rows()?;
+    let listing = offers()?;
     if let Some(offer) = listing
         .apps
         .into_iter()
@@ -613,13 +648,13 @@ fn details(input: &str) -> Result<String, String> {
     }
     let ask: Ask = reads(input)?;
     require_app_id(&ask.identity)?;
-    let listing = app_cli::offered();
+    let listing = offers()?;
     if let Some(offer) = listing
         .apps
         .into_iter()
         .find(|offer| offer.package_id == ask.identity)
     {
-        let installed = installed_rows();
+        let installed = installed_rows()?;
         let item = tilo_item(&offer, &installed, 0);
         return writes(&json!({
             "description": item.description,
@@ -690,7 +725,7 @@ fn browse(input: &str) -> Result<String, String> {
     let ask: Ask = reads(input)?;
     let flatpak = package_actions::flatpak::Flatpak::from_env();
     let rows = flatpak.catalogue(&ask.name)?;
-    let installed = installed_rows();
+    let installed = installed_rows()?;
     let mut items = Vec::new();
     for line in rows.lines() {
         let columns: Vec<&str> = line.split('\t').collect();
@@ -782,7 +817,7 @@ fn runtime(input: &str) -> Result<String, String> {
     }
     let ask: Ask = reads(input)?;
     require_app_id(&ask.runtime)?;
-    let listing = app_cli::all_offers();
+    let listing = offers()?;
     let found: Vec<_> = listing
         .apps
         .into_iter()
@@ -799,7 +834,7 @@ fn runtime(input: &str) -> Result<String, String> {
             }));
         }
     }
-    let installed = installed_rows();
+    let installed = installed_rows()?;
     let offer = found
         .first()
         .ok_or_else(|| "No enabled repository offers this runtime.".to_owned())?;
@@ -887,7 +922,8 @@ fn review_bytes(bytes: &[u8]) -> Result<String, String> {
     }
     let root = hex::encode(tapp.meta.id.0);
     let publisher = hex::encode(tapp.meta.root.publisher_identity);
-    let listing = app_cli::all_offers();
+    let listing = offers()?;
+    let installed = installed_rows()?;
     let mut item = listing
         .apps
         .iter()
@@ -897,7 +933,7 @@ fn review_bytes(bytes: &[u8]) -> Result<String, String> {
                 && offer.publisher_pubkey_hex == publisher
         })
         .map(|offer| {
-            let mut item = tilo_item(offer, &installed_rows(), 0);
+            let mut item = tilo_item(offer, &installed, 0);
             item.versions.truncate(1);
             item
         });
@@ -1049,7 +1085,7 @@ fn change(change: &Change, update: bool, local: Option<&[u8]>) -> Result<String,
                     &change.publisher,
                 )
             } else {
-                let offer = app_cli::all_offers()
+                let offer = offers()?
                     .apps
                     .into_iter()
                     .find(|offer| {
@@ -1108,7 +1144,7 @@ fn change(change: &Change, update: bool, local: Option<&[u8]>) -> Result<String,
                 .map(|_| "App installed.".to_owned())
         }
         "install-runtime" => {
-            let offer = app_cli::all_offers()
+            let offer = offers()?
                 .apps
                 .into_iter()
                 .find(|offer| offer.package_id == change.identity)
@@ -1177,7 +1213,7 @@ fn update_all(input: &str) -> Result<String, String> {
 }
 
 fn change_app_to_newest(change: &Change) -> Result<(), String> {
-    let offer = app_cli::all_offers()
+    let offer = offers()?
         .apps
         .into_iter()
         .find(|offer| offer.package_id == change.identity)
@@ -1213,7 +1249,7 @@ fn remote_change(op: &str, input: &str) -> Result<String, String> {
 
 fn registry_of(app: &str, wanted: &str) -> Result<app_cli::RegistryConfig, String> {
     let name = if wanted.is_empty() {
-        let offered = app_cli::offered();
+        let offered = offers()?;
         offered
             .apps
             .into_iter()
@@ -1796,7 +1832,7 @@ fn reference(input: &str) -> Result<String, String> {
     let Some(found) = flatpak_ref(contents) else {
         return writes(&json!({ "trouble": "This file is not a Flatpak reference." }));
     };
-    let installed = installed_rows();
+    let installed = installed_rows()?;
     let item = Item {
         identity: found.app_id.clone(),
         name: if found.title.is_empty() {
