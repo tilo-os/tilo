@@ -675,6 +675,7 @@ fn tabs_of(bar: &dyn Widget) -> usize {
 }
 
 /// The shell's traditional desktop staged at `size` under `theme`, as each part below reads it.
+/// The launcher opens Shell settings. Desktop scenarios show the layout root itself.
 fn the_traditional_desktop(
     app: &str,
     packages: &Rc<stage::Packages>,
@@ -687,7 +688,7 @@ fn the_traditional_desktop(
         "the traditional desktop",
         size,
         theme,
-        None,
+        Some("layout"),
         &[],
     )
     .expect("the scenario stages")
@@ -816,7 +817,7 @@ fn a_layout_of_places_stands_as_windows_that_show_their_apps() {
         "a layout of places",
         (1280, 800),
         tilo_ui_base::Theme::light(),
-        None,
+        Some("layout"),
         &[],
     )
     .expect("the scenario stages");
@@ -849,7 +850,7 @@ fn the_strips_windows_fill_their_strip_and_hold_their_apps_under_one_bar(
         "a window of several places",
         (1280, 800),
         tilo_ui_base::Theme::light(),
-        None,
+        Some("layout"),
         &[],
     )
     .expect("the scenario stages");
@@ -885,7 +886,7 @@ fn a_window_alone_in_the_shell_takes_the_shell() {
         "a window alone in the shell",
         (1280, 800),
         tilo_ui_base::Theme::light(),
-        None,
+        Some("layout"),
         &[],
     )
     .expect("the scenario stages");
@@ -920,7 +921,7 @@ fn a_refused_save_says_so_in_the_bar_and_moves_nothing() {
             scenario,
             (1280, 800),
             tilo_ui_base::Theme::light(),
-            None,
+            Some("layout"),
             &[],
         )
         .expect("the scenario stages");
