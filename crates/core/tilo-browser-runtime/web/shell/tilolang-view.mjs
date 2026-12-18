@@ -429,6 +429,12 @@ function morphNode(existing, next, activeEl, preserveInputValue) {
     return;
   }
 
+  // A status update often changes one card out of an entire roster.
+  // Let the browser compare the other subtrees without walking every icon
+  // and attribute in JS. Live form values can differ from their markup.
+  if (existing.matches('.w-card,.w-nav-sidebar,.w-nav-item-wrap') &&
+      existing.isEqualNode(next) && !existing.querySelector('input,textarea,select,[contenteditable]')) return;
+
   if (next.hasAttribute('data-swap') && existing.hasAttribute('data-swap') &&
       existing.dataset.swap !== next.dataset.swap) {
     // A different preview starts at its beginning. Preserve the scroll
@@ -531,6 +537,11 @@ function morphNode(existing, next, activeEl, preserveInputValue) {
     } else {
       existing.innerHTML = next.innerHTML;
     }
+    return;
+  }
+  if (existing.classList.contains('w-scroll') && next.firstElementChild?.classList.contains('w-col') &&
+      next.querySelector(groupedCard)) {
+    updateCardGroups(existing, next, activeEl, preserveInputValue);
     return;
   }
   if (existing.hasAttribute('data-opens-item')) {
@@ -1222,6 +1233,78 @@ function openOverviewRow(button, focus) {
   if (focus) focusOverviewRow(button);
   else revealOverviewRow(button);
   if (group) delete group.dataset.revealing;
+}
+
+// A resource can move between sections, e.g. from active jobs to history.
+// Its action keys belong to the new section. Never move an old control or
+// its handler there. Follow the resource within this scrolling panel only.
+const cardMotions = new WeakMap();
+const groupedCard = ':scope > .w-col > .w-col > .w-card.interactive[data-resource]';
+function updateCardGroups(pane, next, active, preserveInputValue) {
+  const current = [...pane.querySelectorAll(groupedCard)];
+  const incoming = next.querySelectorAll(groupedCard);
+  const doc = pane.ownerDocument;
+  const focused = active?.closest?.('.w-card.interactive[data-resource]');
+  const follow = focused && current.includes(focused);
+  // Streaming progress and menu changes normally leave the order alone.
+  // Avoid layout reads for these, and bound measurements for long lists.
+  const moved = current.length !== incoming.length || current.some((card, i) =>
+    card.dataset.resource !== incoming[i].dataset.resource ||
+    card.parentElement.dataset.k !== incoming[i].parentElement.dataset.k);
+  const animate = moved && current.length <= 100 && incoming.length <= 100 &&
+    !doc.defaultView.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const before = new Map();
+  if (animate || (follow && moved)) {
+    const view = pane.getBoundingClientRect();
+    for (const card of animate ? current : [focused]) {
+      const rect = card.getBoundingClientRect();
+      if (rect.bottom > view.top && rect.top < view.bottom) {
+        before.set(card.dataset.resource, {card, top:rect.top});
+      }
+    }
+    // Sample an interrupted transition at its current position, then
+    // measure the new destination without the old translate applied.
+    for (const card of current) cardMotions.get(card)?.cancel();
+  }
+  morphChildren(pane, next, active, preserveInputValue);
+  const restore = follow && !active.isConnected && doc.activeElement === doc.body;
+  if (!restore && !before.size) return;
+  const cards = [...pane.querySelectorAll(groupedCard)];
+  if (restore || (follow && moved && doc.activeElement === active)) {
+    const matches = cards.filter(card => card.dataset.resource === focused.dataset.resource);
+    if (matches.length === 1) {
+      if (restore) matches[0].focus({preventScroll:true});
+      // A user may have scrolled away from their last keyboard target.
+      if (before.has(focused.dataset.resource)) revealOverviewRow(matches[0]);
+    }
+  }
+  if (!animate || !before.size) return;
+  const view = pane.getBoundingClientRect();
+  const scale = view.height / pane.offsetHeight;
+  if (!scale) return;
+  const moves = [];
+  for (const card of cards) {
+    const from = before.get(card.dataset.resource);
+    if (!from) continue;
+    const rect = card.getBoundingClientRect();
+    if (rect.bottom <= view.top || rect.top >= view.bottom) continue;
+    const distance = (from.top - rect.top) / scale;
+    if (Math.abs(distance) < 1) continue;
+    // A card crossing sections settles at its new heading without flying
+    // across unrelated actions. Neighbours close the gap together.
+    const cross = from.card !== card;
+    const limit = cross ? 10 : 36;
+    const dy = Math.sign(distance) * Math.min(limit, Math.abs(distance));
+    moves.push([card, dy, cross]);
+  }
+  for (const [card, dy, cross] of moves) {
+    const motion = card.animate([{translate:'0 ' + dy + 'px', opacity:cross ? .55 : 1}, {translate:'0 0', opacity:1}],
+      {id:'card-settle', duration:190, easing:'cubic-bezier(.2,.8,.2,1)'});
+    cardMotions.set(card, motion);
+    motion.onfinish = motion.oncancel = () => {
+      if (cardMotions.get(card) === motion) cardMotions.delete(card);
+    };
+  }
 }
 
 // The editor and the overview can be visible together. A move between
@@ -6824,13 +6907,11 @@ export function mountTilolangApp({
       }
     }
     if (!ev.defaultPrevented && (ev.key === 'Enter' || ev.key === ' ')) {
+      // A nested button, link or editor owns its native keyboard action.
       const target = ev.target?.closest?.('[data-ev][data-k]');
-      if (target) {
-        const tag = target.tagName;
-        if (tag !== 'BUTTON' && tag !== 'INPUT' && tag !== 'TEXTAREA' && tag !== 'A' && tag !== 'SELECT') {
-          ev.preventDefault();
-          target.click();
-        }
+      if (target && !ev.target.closest('button,input,textarea,a,select,summary,[contenteditable]')) {
+        ev.preventDefault();
+        target.click();
       }
     }
   });

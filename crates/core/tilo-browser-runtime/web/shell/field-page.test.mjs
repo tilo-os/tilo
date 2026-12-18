@@ -6252,6 +6252,79 @@ test('focused composer keeps typed draft across stale empty renders and clears o
   assert.deepEqual(result, {keptAfterStaleEmpty: 'Draft in progress', clearedAfterSubmit: ''});
 });
 
+test('a refresh reconciles live controls even when the card markup is unchanged', async t => {
+  const tab = await fixture(t);
+  const state = await tab.evaluate(`(async()=>{
+    const {morphChildren} = await import('/shell/tilolang-view.mjs');
+    const root = document.body;
+    root.innerHTML = '<section class="w-card"><input type="checkbox"><input value="Plan"></section>';
+    const [box, title] = root.querySelectorAll('input');
+    const next = root.cloneNode(true);
+    box.checked = true;
+    title.focus();
+    title.value = 'Draft';
+    morphChildren(root,next,document.activeElement,false);
+    return [box.checked,document.activeElement === title,title.value];
+  })()`);
+  assert.deepEqual(state,[false,true,'Draft']);
+});
+
+test('a job moving into history keeps keyboard access without pulling a reader back', async t => {
+  const css = readFileSync(new URL('../../../../ui/ui-base/src/web_components.css', import.meta.url), 'utf8');
+  const tab = await fixture(t, `
+    export default function init() {}
+    export function web_open_app() { return JSON.stringify({ok:true,handle:1,body:window.jobs(false)}); }
+    export function web_set_reading(h,key,body) { return JSON.stringify({ok:true,body}); }
+    export function web_act(h,raw) {
+      const cmd = JSON.parse(raw);
+      window.calls.push([cmd.kind,cmd.key]);
+      return JSON.stringify({ok:true});
+    }
+    export function web_close_app() {}
+  `);
+  await tab.evaluate(`(async()=>{
+    const {mountTilolangApp} = await import('/shell/tilolang-view.mjs');
+    document.head.appendChild(document.createElement('style')).textContent = ${JSON.stringify(css)};
+    window.calls = [];
+    const card = (id, group) => '<section class="w-card interactive" tabindex="0" data-resource="'+id+
+      '" data-k="'+group+id+'" data-ev="activate" style="height:72px;flex:none">'+id+
+      (group === 'active' ? '<button data-k="menu'+id+'" data-a="menu_toggle">Actions</button>' : '')+'</section>';
+    window.jobs = done => '<div class="w-scroll" style="height:280px;flex:none"><div class="w-col">'+
+      '<div class="w-col" data-k="active">'+(done ? '' : card('A','active'))+card('B','active')+'</div>'+
+      '<h4>History</h4><div class="w-col" data-k="history">'+(done ? card('A','history') : '')+
+      Array.from('CDEFGHIJ', id=>card(id,'history')).join('')+'</div></div></div>';
+    await new Promise(onReady=>window.app=mountTilolangApp({container:document.body,appDir:'apps/tl/assistant',
+      appId:'so.tilo.assistant',client:{onChanges(){return ()=>{};}},onReady}));
+    document.querySelector('[data-k="menuA"]').focus();
+  })()`);
+  const enter = async () => {
+    for (const type of ['keyDown','keyUp']) {
+      await tab.send('Input.dispatchKeyEvent', {type,key:'Enter',code:'Enter',windowsVirtualKeyCode:13,text:type === 'keyDown' ? '\r' : ''});
+    }
+  };
+  await enter();
+  assert.deepEqual(await tab.evaluate('calls'), [['menu_toggle','menuA']]);
+  const moved = await tab.evaluate(`(()=>{
+    app.setReading('jobs',jobs(true));
+    const job = document.activeElement;
+    return [job.dataset.k,job.getAnimations().some(a=>a.effect.getKeyframes().some(k=>k.translate))];
+  })()`);
+  assert.deepEqual(moved, ['historyA',true]);
+  await enter();
+  assert.deepEqual(await tab.evaluate('calls.at(-1)'), ['fire','historyA']);
+  await tab.send('Emulation.setEmulatedMedia', {features:[{name:'prefers-reduced-motion', value:'reduce'}]});
+  const quiet = await tab.evaluate(`(()=>{
+    const pane = document.querySelector('.w-scroll');
+    pane.scrollTop = 350;
+    app.setReading('jobs',jobs(false));
+    const job = document.activeElement;
+    const result = [job.dataset.k,job.getAnimations().length, pane.scrollTop > 250];
+    app.dispose();
+    return result;
+  })()`);
+  assert.deepEqual(quiet, ['activeA',0,true]);
+});
+
 test('right-click opens a cursor-anchored context menu, autofocuses inline rename, and dismisses cleanly', async t => {
   const css = readFileSync(new URL('../../../../ui/ui-base/src/web_components.css', import.meta.url), 'utf8');
   const tab = await fixture(t, `
