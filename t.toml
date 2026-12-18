@@ -7653,6 +7653,12 @@ default = false
 [check.matrix]
 arch = ["x86_64", "aarch64"]
 
+# Bind the in-VM layout to the converted disk before handing it to the output share.
+# Only this matrix entry changes its cache inputs. A hit retains its original provenance.
+[[check.matrix.set]]
+when = { arch = "x86_64" }
+run = "python3 -I tools/ci/lean_disk.py build /target/os/x86_64/image /target/publish/os-dev-disk/x86_64 /target/os/x86_64/compiled-dev"
+
 # On ARM the smaller transfer to the VM output share pays for compression
 # during qcow2 conversion. We saw no overall speedup on x86.
 [[check.matrix.set]]
