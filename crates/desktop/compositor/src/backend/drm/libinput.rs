@@ -157,8 +157,18 @@ impl PublishedInputs {
                 }
             })
             .collect();
-        entries.sort_by(|left, right| left.key.cmp(&right.key));
-        entries.dedup_by(|left, right| left.key == right.key);
+        // Identical keyboards share preferences, but plugging in another one
+        // must change the snapshot. Merge only interfaces of the same device.
+        entries.sort_by(|left, right| {
+            left.key
+                .cmp(&right.key)
+                .then_with(|| left.physical_device.cmp(&right.physical_device))
+        });
+        entries.dedup_by(|left, right| {
+            !left.physical_device.is_empty()
+                && left.key == right.key
+                && left.physical_device == right.physical_device
+        });
         let snapshot = settings_store::hardware::InputHardwareSnapshot {
             publisher_pid,
             publisher_start_ticks,
