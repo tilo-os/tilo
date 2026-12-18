@@ -245,8 +245,9 @@ image without tilo-vm (the installed-desktop check of t's `os-acceptance-{arch}`
 ### Cold start of every app (installed-desktop check)
 
 Every app logs one `APP-STARTUP app=<pkg> total_ms=<ms> phases=<mark>:<ms>,...` line at
-its first presented frame, and `HISTORY-OPEN listed=<n> earlier=<bool> ms=<ms>` when its
-History opens. `app_startup_check.py` reads them from the session log, prints one row per
+its first presented frame. The external client times the window’s History action until
+AT-SPI exposes a positive change count and actions on a change. `app_startup_check.py`
+reads the session log and that measurement (`--history`), prints one row per
 app (slowest first, with the phase that took longest) and fails when a launch's first
 frame takes longer than its budget: 1 s, or 600 ms for small single-view apps
 (`acceptance/app_startup.py`), and 1 s for opening History. A launch whose window

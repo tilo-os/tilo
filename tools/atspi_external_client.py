@@ -1367,7 +1367,7 @@ def check_typed(
 
 
 SESSION_LOG = Path.home() / ".local/state/tilo/session-logs/latest.log"
-HISTORY_BUTTON = "History"
+HISTORY_BUTTON = "History of this window"
 
 
 def session_log_lines() -> list[str]:
@@ -1391,8 +1391,7 @@ def wait_for_log_line(start: int, needle: str, subject: str, timeout: float) -> 
 
 def reopen_history(address: str, app_name: str, package: str, expect_text: str) -> None:
     """Open APP_NAME again on the document typed into before, require that it shows
-    EXPECT_TEXT, then open its History. Prints the reopened app's APP-STARTUP line and
-    History's HISTORY-OPEN line, which app_startup_check.py judges."""
+    EXPECT_TEXT, then time the window action until History lists changes."""
     start = len(session_log_lines())
     bus_name, pid = open_in_session(address, app_name)
     client = AtspiClient(address, bus_name)
@@ -1411,18 +1410,23 @@ def reopen_history(address: str, app_name: str, package: str, expect_text: str) 
                 texts = text_nodes(client)
             except CheckError:
                 texts = {}
-        deadline = time.monotonic() + START_TIMEOUT_SECONDS
-        while True:
-            try:
-                client.click(client.tree(TYPING_TREE_NODE_LIMIT), HISTORY_BUTTON)
+        _, chrome = single_window_chrome(client)
+        tree = shell_tree(chrome)
+        # GetItems reads all labels in one round trip. Walking the tree via
+        # gdbus takes seconds and would measure the inspector instead of History.
+        started = time.monotonic()
+        chrome.click(tree, HISTORY_BUTTON)
+        while time.monotonic() - started < START_TIMEOUT_SECONDS:
+            cache = client.call("/org/a11y/atspi/cache", "org.a11y.atspi.Cache.GetItems")
+            count = re.search(r"], '([1-9][0-9]*(?:,[0-9]{3})*) changes?',", cache)
+            if count and "], 'Actions for this change'," in cache:
+                elapsed = round((time.monotonic() - started) * 1000)
+                changes = count[1].replace(",", "")
+                print(f"AT-SPI History app={package} changes={changes} ms={elapsed}")
                 break
-            except CheckError:
-                if time.monotonic() >= deadline:
-                    raise
-                time.sleep(POLL_SECONDS * 4)
-        print(wait_for_log_line(
-            start, f"[app {package} stderr] HISTORY-OPEN ", f"{app_name} History",
-            START_TIMEOUT_SECONDS))
+            time.sleep(POLL_SECONDS)
+        else:
+            raise CheckError(f"{app_name} History did not list changes with actions")
     finally:
         close_window(client, pid)
 
@@ -1699,8 +1703,7 @@ def main() -> int:
     )
     history = sub.add_parser(
         "reopen-history",
-        help="open APP_NAME again, require the typed note, open History; print the app's "
-        "APP-STARTUP and HISTORY-OPEN lines",
+        help="open APP_NAME again, require the typed note, time opening History",
     )
     history.add_argument("app_name")
     history.add_argument("package")

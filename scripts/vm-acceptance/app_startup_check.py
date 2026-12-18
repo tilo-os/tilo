@@ -15,6 +15,7 @@ logged no startup at all. Exit 0 when every launch is within budget, 1 otherwise
 from __future__ import annotations
 
 import argparse
+import re
 import sys
 from pathlib import Path
 
@@ -32,6 +33,7 @@ def main(argv: list[str]) -> int:
                         help="multiply every budget, for slower hardware")
     parser.add_argument("--report-only", action="store_true")
     parser.add_argument("--require", action="append", default=[], metavar="APP")
+    parser.add_argument("--history", type=Path, help="require the external client's History timing")
     args = parser.parse_args(argv[1:])
     log = sys.stdin.read()
     startups = app_startup.parse_startups(log)
@@ -43,6 +45,13 @@ def main(argv: list[str]) -> int:
         print(f"{opened['app']}: History opened in {opened['ms']} ms "
               f"({opened['listed']} changes listed, earlier ones {'paged' if opened['earlier'] else 'none'})")
     problems = app_startup.over_budget(startups, args.scale)
+    if args.history:
+        timing = re.search(r"AT-SPI History app=(\S+) changes=(\d+) ms=(\d+)", args.history.read_text())
+        if not timing:
+            sys.exit(f"No History measurement in {args.history}")
+        app, changes, ms = timing.groups()
+        print(f"{app}: History opened in {ms} ms ({changes} changes)")
+        opens.append({"app": app, "listed": int(changes), "ms": int(ms)})
     problems += app_startup.history_over_budget(opens, args.scale)
     launched = {launch["app"] for launch in startups}
     problems += [f"{app} logged no APP-STARTUP line" for app in args.require if app not in launched]

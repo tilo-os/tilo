@@ -3,7 +3,7 @@
 Each Tilo app logs one line when its first frame is presented, which the session log
 keeps as `[app <pkg> stderr] APP-STARTUP app=<pkg> total_ms=<ms> phases=until-<mark>:<ms>,...`
 and, where the system says, `on_cpu=until-<mark>:<ms>,...`: the CPU each gap ran.
-`total_ms` runs from the app's process start to that first frame. Opening History logs
+`total_ms` runs from the app's process start to that first frame. Older apps logged
 `[app <pkg> stderr] HISTORY-OPEN listed=<n> earlier=<bool> ms=<ms>`: the time from the
 request to the listed history. The `tilo-gpu: window adapter` line an app logs before its
 first frame says what it rendered on: a launch on a CPU rasterizer (llvmpipe in a VM

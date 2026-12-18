@@ -74,12 +74,13 @@ desktop() {
 splash() {
   python3 os/dev/check-boot-splash.py --arch "$arch" --out "$out/boot-splash" "oci:$image/oci:tilo"
 }
-# A focused desktop run has its own evidence and no full desktop verdict.
-admin() {
-  bash os/dev/test-installed-desktop.sh "$disk" --out "$out/admin" --admin-only
-}
-notes() {
-  bash os/dev/test-installed-desktop.sh "$disk" --out "$out/notes" --notes-only
+
+run_track() {
+  case $1 in
+    devices|desktop|splash) "$1" ;;
+    # A focused desktop run has its own evidence and no full desktop verdict.
+    admin|notes|history) bash os/dev/test-installed-desktop.sh "$disk" --out "$out/$1" "--$1-only" ;;
+  esac
 }
 
 tracks=(devices desktop splash)
@@ -90,7 +91,7 @@ fi
 for track in "${tracks[@]}"; do
   case $track in
     devices|desktop|splash) ;;
-    admin|notes) (( ${#tracks[@]} == 1 )) || die "run tracks=$track alone; desktop includes it" ;;
+    admin|notes|history) (( ${#tracks[@]} == 1 )) || die "run tracks=$track alone; desktop includes it" ;;
     *) die "unknown track: $track" ;;
   esac
 done
@@ -101,7 +102,7 @@ for track in "${tracks[@]}"; do
     # With pipefail, the shared ERR trap would blame sed for every guest
     # failure. Keep the pipeline status for wait and the guest's own cause.
     trap - ERR
-    "$track" 2>&1 | tee "$out/$track.log" | sed -u "s/^/[$track] /"
+    run_track "$track" 2>&1 | tee "$out/$track.log" | sed -u "s/^/[$track] /"
   ) &
   pids+=("$!")
 done
@@ -137,7 +138,7 @@ if ((status != 0)); then
   for track in "${failed[@]}"; do
     case $track in
       devices) failure="$out/joined-device/failure.txt" ;;
-      admin|notes) failure="$out/$track/failure.txt" ;;
+      admin|notes|history) failure="$out/$track/failure.txt" ;;
       desktop) failure="$out/installed-desktop/failure.txt" ;;
       *) continue ;;
     esac

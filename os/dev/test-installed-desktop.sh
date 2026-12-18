@@ -9,9 +9,10 @@
 # test-only minting or bypass enters the image.
 #
 # Usage: os/dev/test-installed-desktop.sh DISK_QCOW2 [--out DIR] [--display gl|2d]
-#                                         [--base-digest sha256:...] [--admin-only|--notes-only]
+#                                         [--base-digest sha256:...] [--admin-only|--notes-only|--history-only]
 # --admin-only stops after first use and the device admin actions.
 # --notes-only also creates a note and checks saving, nesting and pasting an image.
+# --history-only exercises sustained typing, reopening and History.
 #
 # DISK_QCOW2 is never booted or modified. --base-digest is the OS image the dev
 # image was built on, which the device's status step must report. The live system update is
@@ -29,7 +30,7 @@ base_digest=""
 focus=
 while [ "$#" -gt 0 ]; do
   case "$1" in
-    --admin-only|--notes-only) focus=$1; shift ;;
+    --admin-only|--notes-only|--history-only) focus=$1; shift ;;
     --out) out="${2:?--out needs a directory}"; shift 2 ;;
     --display) display="${2:?--display needs gl or 2d}"; shift 2 ;;
     --base-digest) base_digest="${2:?--base-digest needs a digest}"; shift 2 ;;
@@ -356,15 +357,43 @@ edit_notes() {
   "$vm" test installed-atspi-apps.sh 'present Notes "Picture" --state /tmp/notes-image'
 }
 
+long_note_history() {
+  local long_note
+  at "reopening a long note and its history"
+  # A note typed for minutes keeps thousands of changes in its history. It still
+  # reopens and opens its History within budget. Keep the external timing
+  # separate from the app's first-frame measurements in the session log.
+  long_note=$(python3 -c 'words = "sidebar flickers when a note is renamed twice then the search field loses focus "; print((words * (2000 // len(words) + 1))[:2000])')
+  "$vm" test installed-atspi-apps.sh 'type-into Notes "New note" --field "Block text" --state /tmp/notes-history'
+  "$vm" type "$long_note"
+  "$vm" test installed-atspi-apps.sh "typed '$long_note' --state /tmp/notes-history --status Saved --min-chars 1800"
+  "$vm" test installed-atspi-apps.sh "reopen-history Notes so.tilo.notes --expect-text '${long_note:0:12}'" \
+    | tee "$out/notes-history.log"
+}
+
+check_startup() {
+  local -a startup_judgement=()
+  # Every app opened above logged its time from process start to first frame,
+  # held to its cold-start budget; an emulated CPU only reports them.
+  at "the apps' start times"
+  [ "$kvm" = 1 ] || startup_judgement=(--report-only)
+  "$vm" ssh "$(python3 "$repo/scripts/vm-acceptance/app_startup_check.py" --probe)" \
+    | python3 "$repo/scripts/vm-acceptance/app_startup_check.py" "${startup_judgement[@]}" \
+        --require so.tilo.notes --history "$out/notes-history.log"
+}
+
 if [[ -n $focus ]]; then
   # A cancelled password prompt must leave the next confirmation usable.
-  if [[ $focus == --notes-only ]]; then
+  if [[ $focus != --admin-only ]]; then
     "$vm" test native-atspi-smoke.sh auth
   fi
   admin_actions
   if [[ $focus == --notes-only ]]; then
     create_and_save_note
     edit_notes
+  elif [[ $focus == --history-only ]]; then
+    long_note_history
+    check_startup
   fi
   note "the installed desktop check passed ($focus)"
   exit 0
@@ -498,15 +527,7 @@ admin_actions
 create_and_save_note
 edit_notes
 
-at "reopening a long note and its history"
-# A note typed for minutes keeps thousands of changes in its history. It still
-# reopens and opens its History within budget: the reopened launch's
-# APP-STARTUP line and History's HISTORY-OPEN line are judged below.
-long_note=$(python3 -c 'import itertools; words = "sidebar flickers when a note is renamed twice then the search field loses focus".split(); print(" ".join(itertools.islice(itertools.cycle(words), 340))[:2000])')
-"$vm" test installed-atspi-apps.sh 'type-into Notes "New note" --field "Block text" --state /tmp/notes-history'
-"$vm" type "$long_note"
-"$vm" test installed-atspi-apps.sh "typed '$long_note' --state /tmp/notes-history --status Saved --min-chars 1800"
-"$vm" test installed-atspi-apps.sh "reopen-history Notes so.tilo.notes --expect-text '${long_note:0:12}'"
+long_note_history
 
 # Keyboards plugged in after login reach the running compositor: a USB
 # keyboard hot-added on QEMU's bus and removed again, listed in the
@@ -525,13 +546,7 @@ at "the windows' GPU adapter"
 "$vm" ssh "$(python3 "$repo/scripts/vm-acceptance/gpu_check.py" --probe)" \
   | python3 "$repo/scripts/vm-acceptance/gpu_check.py"
 
-# Every app opened above logged its time from process start to first frame,
-# held to its cold-start budget; an emulated CPU only reports them.
-at "the apps' start times"
-startup_judgement=()
-[ "$kvm" = 1 ] || startup_judgement=(--report-only)
-"$vm" ssh "$(python3 "$repo/scripts/vm-acceptance/app_startup_check.py" --probe)" \
-  | python3 "$repo/scripts/vm-acceptance/app_startup_check.py" "${startup_judgement[@]}" --require so.tilo.notes
+check_startup
 
 # A touchscreen plugged in after login brings up the on-screen keyboard: a tap
 # on the search field shows it, and taps on three of its letter keys type into

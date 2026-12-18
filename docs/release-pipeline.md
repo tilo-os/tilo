@@ -432,8 +432,11 @@ prompt, runs the admin actions, creates a note, checks the app host’s account 
 types through the VM keyboard. It reads back the sentence and checks that
 Notes reports it saved. It then opens fresh notes to check that Tab nests
 a paragraph and that pasting a PNG from another app creates an image with
-a stored content address. Run either focused track alone. The full desktop
-track includes both and also exercises the other installed apps.
+a stored content address. For sustained typing, use `--input tracks=history`.
+It types 2,000 characters, checks the save, reopens the note and times the window’s
+History action until a change has controls a screen reader can use. Run each
+focused track alone. The full desktop track includes all three and exercises
+the other installed apps.
 The same checks run on x86 with `os-acceptance-lean-x86_64`. Each run
 boots fresh overlays. The underlying disk can be reused across commits
 when its inputs are unchanged. It keeps the base image's model catalog.
