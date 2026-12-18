@@ -23,6 +23,8 @@
 //! [`Page::render`] answers the whole document body. [`Page::patch`] answers only the elements
 //! that changed since the last render, each replacing the element with its `data-p`.
 
+mod inline;
+
 use std::collections::{BTreeMap, HashMap};
 use std::fmt::Write as _;
 
@@ -958,7 +960,7 @@ impl Page {
             element.attr("style", &css);
         }
         if let Some(access) = semantics {
-            self.semantics_attrs(&mut element, access, shows);
+            self.semantics_attrs(&mut element, access, shows, false);
             if shows != Shows::Field && pressable(access) && !followed(&element, access) {
                 act(
                     &mut element,
@@ -1254,7 +1256,7 @@ impl Page {
             let mut line = Element::new("div");
             line.id = Some(self.id(key));
             line.attr("class", "tilo-block");
-            line.own = escape(node.value.as_deref().unwrap_or_default());
+            line.own = self.paragraph_words(key, node);
             return line;
         }
         let shows = shows(Some(node), None);
@@ -1263,6 +1265,7 @@ impl Page {
         } else {
             context
         };
+        let reading = context == Context::Document && reading_row(node);
         let mut element = if shows == Shows::Field {
             field(node, context)
         } else {
@@ -1270,16 +1273,17 @@ impl Page {
         };
         element.id = Some(match &node.action_target {
             // A part that acts names what it acts on: a press on its element alone presses it.
-            Some(target) if shows != Shows::Field && pressable(node) => {
+            Some(target) if !reading && shows != Shows::Field && pressable(node) => {
                 self.id_targeted(key, target)
             }
             _ => self.id(key),
         });
-        self.semantics_attrs(&mut element, node, shows);
+        self.semantics_attrs(&mut element, node, shows, reading);
         if context == Context::Document && node.role == Role::ListItem {
             document_row(&mut element, node);
         }
-        if shows != Shows::Field
+        if !reading
+            && shows != Shows::Field
             && pressable(node)
             && node.action_target.is_some()
             && !followed(&element, node)
@@ -1323,6 +1327,17 @@ impl Page {
                 caption_into(&mut element, node, false);
             }
             for (index, child) in node.children.iter().enumerate() {
+                if reading
+                    && child.role == Role::Link
+                    && matches!(
+                        node.children
+                            .first()
+                            .and_then(|line| line.block_face.as_ref()),
+                        Some(tilo_ui_base::a11y::BlockFace::Inline(_))
+                    )
+                {
+                    continue;
+                }
                 let key = format!("{key}/{}", synthetic_key(child, index));
                 element.children.push(self.synthetic(&key, child, context));
             }
@@ -1360,7 +1375,7 @@ impl Page {
                         bounds.y1 - bounds.y0
                     ),
                 );
-                self.semantics_attrs(&mut over, child, Shows::Paint);
+                self.semantics_attrs(&mut over, child, Shows::Paint, false);
                 if !child.state.disabled {
                     act(&mut over, press_of(child), Some(target));
                     pressed_call(&mut over, child);
@@ -1377,7 +1392,13 @@ impl Page {
         clippy::unused_self,
         reason = "the page's own attributes, beside the ones it numbers"
     )]
-    fn semantics_attrs(&self, element: &mut Element, access: &AccessNode, shows: Shows) {
+    fn semantics_attrs(
+        &self,
+        element: &mut Element,
+        access: &AccessNode,
+        shows: Shows,
+        reading: bool,
+    ) {
         // A menu row that is on or off is a menu checkbox, the role whose state is checked.
         let role = match access.role {
             Role::MenuItem if access.state.checked.is_some() => Some("menuitemcheckbox"),
@@ -1477,6 +1498,7 @@ impl Page {
             element.attr("aria-level", &level.to_string());
         }
         if (state.focusable || pressable(access))
+            && !reading
             && !state.disabled
             && !matches!(element.tag, "button" | "a" | "input" | "textarea")
         {
@@ -1506,6 +1528,16 @@ fn synthetic_key(node: &AccessNode, index: usize) -> String {
         .unwrap_or_else(|| index.to_string())
 }
 
+/// Text in a reply is selectable. Only its actual links and controls need
+/// a tab stop or an activation target.
+fn reading_row(node: &AccessNode) -> bool {
+    node.role == Role::ListItem
+        && node.children.first().is_some_and(|child| {
+            child.state.read_only
+                && matches!(child.role, Role::TextInput | Role::MultilineTextInput)
+        })
+}
+
 /// Presentation stays on the row so list markers never enter the editable
 /// text or the offsets the browser sends back to the document.
 fn document_row(row: &mut Element, node: &AccessNode) {
@@ -1515,13 +1547,13 @@ fn document_row(row: &mut Element, node: &AccessNode) {
     {
         row.attr("style", &format!("--tilo-depth:{depth}"));
     }
-    let Some(face) = node.block_face else { return };
+    let Some(face) = &node.block_face else { return };
     let style = match face {
         BlockFace::Heading(1) => "h1",
         BlockFace::Heading(2) => "h2",
         BlockFace::Heading(_) => "h3",
         BlockFace::Numbered { ordinal, depth } => {
-            let marker = tilo_ui_base::richtext::list_marker::ordinal_label(ordinal, depth);
+            let marker = tilo_ui_base::richtext::list_marker::ordinal_label(*ordinal, *depth);
             row.attr("data-marker", &marker);
             "numbered"
         }
@@ -1533,6 +1565,7 @@ fn document_row(row: &mut Element, node: &AccessNode) {
         BlockFace::Callout => "callout",
         BlockFace::Code => "code",
         BlockFace::Divider => "divider",
+        BlockFace::Inline(_) => return,
     };
     row.attr("data-paragraph", style);
 }

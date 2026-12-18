@@ -12,6 +12,18 @@ use uuid::Uuid;
 
 use tilo_ui_base::{richtext::BaselineShift, richtext::FontFamily};
 
+/// Schemes a link written in a document may open, on a device or in the browser.
+#[must_use]
+pub fn opens_safely(url: &str) -> bool {
+    let url = url.trim_start();
+    ["http://", "https://", "mailto:", "tel:", "xmpp:"]
+        .iter()
+        .any(|scheme| {
+            url.get(..scheme.len())
+                .is_some_and(|prefix| prefix.eq_ignore_ascii_case(scheme))
+        })
+}
+
 /// Stable identifier for a page link target. `RichTextLine` doesn't own page
 /// identity — that's the notes app's concern — so a UUID is used here; the
 /// notes app's `PageId` is itself a `uuid::Uuid`, so `Mark::Link(PageId)`

@@ -477,15 +477,47 @@ pub struct AccessNode {
 
 /// The presentation of a document row, supplied by the editor along with
 /// its text. The editor computes ordinals across the whole list.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum BlockFace {
     Heading(u8),
-    Numbered { ordinal: u32, depth: u8 },
+    Numbered {
+        ordinal: u32,
+        depth: u8,
+    },
     Bullet,
     Quote,
     Callout,
     Code,
     Divider,
+    /// A read-only text child. Each run ends at a UTF-8 boundary in its value.
+    Inline(std::sync::Arc<Vec<InlineRun>>),
+}
+
+/// One part of a paragraph with a consistent appearance.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct InlineRun {
+    pub end: usize,
+    pub styles: Vec<InlineStyle>,
+    pub link: Option<InlineLink>,
+}
+
+/// A browser address or a control the editor itself handles.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum InlineLink {
+    Web(std::sync::Arc<str>),
+    Action(std::sync::Arc<str>),
+}
+
+/// Formatting of a read-only document's words.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum InlineStyle {
+    Bold,
+    Italic,
+    Code,
+    Underline,
+    Strike,
+    Subscript,
+    Superscript,
 }
 
 /// What a row draws ([`AccessNode::drawn`]) beside its glyph, check and chevron, which its node

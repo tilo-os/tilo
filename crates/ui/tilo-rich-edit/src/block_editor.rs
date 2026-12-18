@@ -39,7 +39,7 @@ use tilo_ui_controls::widget::Button;
 use tilo_ui_controls::{widget::code_editor::SyntaxHighlighter, widget::code_editor::TokenKind};
 use ui::color_compat::ColorCompat;
 use ui::widget::link_popover::{LinkPopover, PageEntry};
-use ui::widget::marks::{Mark, MarkSpan, PageId};
+use ui::widget::marks::{Mark, MarkSpan, PageId, opens_safely};
 
 pub const MAX_LIST_INDENT: u8 = 5;
 /// The smallest and largest a view can zoom the document: 40% to 300%, as a page's zoom field
@@ -4176,6 +4176,7 @@ impl BlockEditor {
                     .with_bounds(bounds),
             );
         }
+        let mut links = Vec::new();
         for span in block.line.marks() {
             let (name, target) = match &span.mark {
                 Mark::Link(id) if !id.is_nil() => (
@@ -4204,6 +4205,14 @@ impl BlockEditor {
                 ),
                 _ => continue,
             };
+            if read_only {
+                use tilo_ui_base::a11y::InlineLink;
+                let link = match &span.mark {
+                    Mark::ExternalLink(url) => InlineLink::Web(url.as_str().into()),
+                    _ => InlineLink::Action(target.as_str().into()),
+                };
+                links.push((span.range.clone(), link));
+            }
             block_children.push(
                 AccessNode::new(Role::Link)
                     .with_name(name)
@@ -4212,6 +4221,13 @@ impl BlockEditor {
                     .with_bounds(line)
                     .with_state(AccessState::new().focusable(true)),
             );
+        }
+        if read_only
+            && !block.line.marks().is_empty()
+            && let Some(text) = block_children.first_mut()
+            && matches!(text.role, Role::TextInput | Role::MultilineTextInput)
+        {
+            text.block_face = Some(inline_face(block, &links));
         }
         if let Some(control) = labels.control {
             block_children.push((control.build)(&block.id, line));
@@ -8407,21 +8423,52 @@ fn damages_where_it_paints(kind: &BlockKind) -> bool {
     }
 }
 
+/// The same partition the editor paints. Keep one link across a change of
+/// emphasis, even when the same label occurs elsewhere in the paragraph.
+fn inline_face(
+    block: &Block,
+    links: &[(std::ops::Range<usize>, tilo_ui_base::a11y::InlineLink)],
+) -> tilo_ui_base::a11y::BlockFace {
+    use tilo_ui_base::a11y::{BlockFace, InlineRun, InlineStyle};
+    use tilo_ui_base::richtext::BaselineShift;
+    let runs = ui::widget::marks::segments_for(block.text().len(), block.line.marks())
+        .into_iter()
+        .map(|run| {
+            let styles = [
+                (run.bold, InlineStyle::Bold),
+                (run.italic, InlineStyle::Italic),
+                (run.code, InlineStyle::Code),
+                (run.underline, InlineStyle::Underline),
+                (run.strikethrough, InlineStyle::Strike),
+                (run.baseline == BaselineShift::Sub, InlineStyle::Subscript),
+                (
+                    run.baseline == BaselineShift::Super,
+                    InlineStyle::Superscript,
+                ),
+            ]
+            .into_iter()
+            .filter_map(|(on, style)| on.then_some(style))
+            .collect();
+            let link = links
+                .iter()
+                .find(|(range, _)| range.contains(&run.range.start))
+                .map(|(_, link)| link.clone());
+            InlineRun {
+                end: run.range.end,
+                styles,
+                link,
+            }
+        })
+        .collect();
+    BlockFace::Inline(std::sync::Arc::new(runs))
+}
+
 fn page_link_action_target(id: PageId) -> String {
     format!("notes.page-link:{id}")
 }
 
 fn external_link_action_target(url: &str) -> String {
     format!("notes.external-link:{url}")
-}
-
-/// Whether `url` names something the system opens: a web page, a mail draft or a phone number.
-/// A document writes its own links, so any other scheme stays unopened.
-fn opens_safely(url: &str) -> bool {
-    let lower = url.trim_start().to_ascii_lowercase();
-    ["http://", "https://", "mailto:", "tel:", "xmpp:"]
-        .iter()
-        .any(|scheme| lower.starts_with(scheme))
 }
 
 fn resource_link_action_target(href: &str) -> String {

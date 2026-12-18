@@ -488,3 +488,47 @@ fn a_document_keeps_its_hierarchy_and_markers_in_a_narrow_page() {
         assert_eq!(html.contains("data-a=\"edit\""), !read_only);
     }
 }
+
+#[test]
+fn a_read_only_reply_keeps_emphasis_and_links_on_their_words() {
+    use tilo_rich_edit::{Block, BlockEditor};
+    use tilo_ui::widget::{Mark, MarkSpan};
+
+    let words = "Résumé · plan and plan. Run <check> before sending. Unsafe";
+    let mut block = Block::paragraph(words);
+    let first = words.find("plan").unwrap();
+    let second = words.rfind("plan").unwrap();
+    let command = words.find("<check>").unwrap();
+    let route = "tilo://open#/me/so.tilo.word-processor/-/document:42";
+    block.line.set_marks(vec![
+        MarkSpan::new(
+            first..first + 4,
+            Mark::ExternalLink("https://tilo.sh/docs?a=1&b=2".into()),
+        ),
+        MarkSpan::new(first..first + 2, Mark::Bold),
+        MarkSpan::new(second..second + 4, Mark::ResourceLink(route.into())),
+        MarkSpan::new(second..second + 4, Mark::Italic),
+        MarkSpan::new(command..command + 7, Mark::Code),
+        MarkSpan::new(
+            words.len() - 6..words.len(),
+            Mark::ExternalLink("javascript:alert(1)".into()),
+        ),
+    ]);
+    let mut editor = BlockEditor::new();
+    editor.set_blocks(vec![block]);
+    let mut frame = framed(Box::new(editor.with_read_only(true)), (320, 480));
+    let mut page = Page::new();
+    let html = page.render(&shown(&mut frame));
+    assert_eq!(html.matches("data-a=\"activate\"").count(), 1);
+    assert!(html.contains(
+        "Résumé · <a href=\"https://tilo.sh/docs?a=1&amp;b=2\"><strong>pl</strong>an</a> and "
+    ));
+    assert!(html.contains(
+        "><em>plan</em></button>. Run <code>&lt;check&gt;</code> before sending. Unsafe"
+    ));
+    assert_eq!(html.matches("<a ").count(), 1);
+    assert!(!html.contains("javascript:"));
+    let target = format!("notes.resource-link:{route}");
+    let id = number_of(&html, &target);
+    assert_eq!(page.target(id), Some(target.as_str()));
+}

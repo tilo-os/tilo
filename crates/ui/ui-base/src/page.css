@@ -122,7 +122,7 @@ html,body{margin:0;height:100%;background:var(--tilo-ground);}
 @media (prefers-reduced-motion:no-preference) {
   .tilo-view a[data-resource] {transition:background-color var(--tilo-fade,120ms);}
 }
-.tilo-view a{color:var(--tilo-accent);text-decoration:underline;text-underline-offset:2px;cursor:pointer;}
+.tilo-view a{color:var(--tilo-accent-ink);text-decoration:underline;text-underline-offset:2px;cursor:pointer;}
 .tilo-view [role=list],.tilo-view [role=listbox],.tilo-view [role=menu],.tilo-view [role=tree]{display:flex;flex-direction:column;min-width:0;}
 .tilo-view [role=listitem],.tilo-view [role=option],.tilo-view [role^=menuitem],.tilo-view [role=treeitem]{display:flex;flex-direction:column;justify-content:center;min-width:0;padding:6px 10px;border-radius:var(--tilo-item-radius,4px);}
 .tilo-view [role=listitem]:has(>.tilo-glyph){flex-direction:row;align-items:center;justify-content:flex-start;gap:12px;}
@@ -210,6 +210,19 @@ textarea.tilo-field{padding:8px 12px;scrollbar-width:none;field-sizing:content;o
 .tilo-view article [role=listitem]:has(>label>input:checked)>.tilo-block{text-decoration:line-through;color:var(--tilo-text-dim);}
 .tilo-view .tilo-block{margin:0;padding:2px 0;white-space:pre-wrap;overflow-wrap:anywhere;outline:none;min-height:1.5em;font-size:var(--tilo-body-size);letter-spacing:var(--tilo-body-tracking,0);line-height:1.65;}
 .tilo-view .tilo-block:focus-visible{outline:none;}
+.tilo-view article .tilo-block code {
+  font: .92em var(--tilo-mono);padding:.08em .32em;border-radius:.35em;
+  background:color-mix(in srgb,var(--tilo-text) 7%,transparent);
+}
+.tilo-view article .tilo-block :is(button,a) {
+  display:inline;min-height:0;min-width:0;max-width:100%;height:auto;padding:0;border:none;box-shadow:none;background:none;
+  font:inherit;letter-spacing:inherit;white-space:inherit;text-align:inherit;cursor:pointer;
+  text-box-trim:none;overflow:visible;vertical-align:baseline;
+  color:var(--tilo-accent-ink);text-decoration:underline;text-underline-offset:.17em;
+  text-decoration-color:color-mix(in srgb,currentColor 50%,transparent);border-radius:3px;
+}
+.tilo-view article .tilo-block :is(button,a):hover {text-decoration-color:currentColor;}
+.tilo-view article .tilo-block :is(button,a):focus-visible {outline:2px solid var(--tilo-focus);outline-offset:1px;}
 /* Document typography follows the editor, independent of the reader's language. */
 .tilo-view article [role=listitem] {
   margin-inline-start:min(calc(var(--tilo-depth,0) * 1.4em),30%);

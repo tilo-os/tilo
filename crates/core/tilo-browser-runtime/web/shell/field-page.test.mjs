@@ -8374,3 +8374,45 @@ test('hosted document headings and hanging list markers survive narrow previews'
     copied:'Review all the files with the team before publishing the final report.'
   });
 });
+
+test('hosted reply links remain in the text and reachable with keyboard and touch', async t => {
+  const tab = await hostedConversationFixture(t);
+  await tab.send('Emulation.setDeviceMetricsOverride', {width:320,height:480,deviceScaleFactor:1,mobile:false});
+  await tab.send('Emulation.setTouchEmulationEnabled', {enabled:true});
+  const position = await tab.evaluate(`(() => {
+    const view = document.createElement('div');
+    view.className = 'tilo-view';
+    view.innerHTML = '<article data-root><div role="listitem"><div class="tilo-block">' +
+      'Open <a href="https://example.test"><strong>plan</strong></a> or ' +
+      '<button type="button" data-a="activate" data-t="notes.resource-link:tilo://open#/me/so.tilo.word-processor/-/document:42">' +
+      '<em>plan</em></button> for details.</div></div></article>';
+    document.body.append(view);
+    window.chosen = [];
+    view.addEventListener('click', event => {
+      event.preventDefault();
+      chosen.push(event.target.closest('button,a').dataset.t);
+    });
+    const link = view.querySelector('a'), action = view.querySelector('button');
+    link.focus();
+    const rect = action.getBoundingClientRect();
+    const other = link.getBoundingClientRect();
+    const y = rect.y + rect.height/2;
+    return {x:rect.x + rect.width/2, y,
+      aligned:rect.height >= 18 && Math.abs(y - (other.y + other.height/2)) < 2};
+  })()`);
+  assert.ok(position.aligned);
+  const key = async (key, code, text = '') => {
+    for (const type of ['keyDown','keyUp']) {
+      await tab.send('Input.dispatchKeyEvent',{type,key,code:key,windowsVirtualKeyCode:code,text:type === 'keyDown' ? text : ''});
+    }
+  };
+  await key('Tab',9);
+  assert.equal(await tab.evaluate('document.activeElement.tagName'), 'BUTTON');
+  await key('Enter',13,'\r');
+  const {x,y} = position;
+  await tab.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x,y}]});
+  await tab.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
+  await tab.waitFor('chosen.length >= 2');
+  const target = 'notes.resource-link:tilo://open#/me/so.tilo.word-processor/-/document:42';
+  assert.deepEqual(await tab.evaluate('chosen'), [target,target]);
+});
