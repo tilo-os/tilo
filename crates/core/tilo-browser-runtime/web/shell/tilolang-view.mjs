@@ -4342,7 +4342,8 @@ export function mountTilolangApp({
       return;
     }
     const text = field.value;
-    if (assistant) {
+    const embedded = assistant && button.dataset.sendTo?.startsWith('tl:so.tilo.chat:');
+    if (assistant && !embedded) {
       const {peer, workspace} = client;
       const question = {field, record: field.dataset.record, key: field.dataset.k,
         text, peer, person: peer.userPublicKey, workspace};
@@ -4350,24 +4351,28 @@ export function mountTilolangApp({
       return;
     }
     checkingSend.add(field);
-    const resource = toPublishedResourceAddress(resolvedAppId, button.dataset.record);
+    const provider = 'so.tilo.chat';
+    const draftRecord = field.dataset.record;
+    const resource = button.dataset.sendTo || toPublishedResourceAddress(provider, button.dataset.record);
+    const session = client.peer && {peer:client.peer, person:client.peer.userPublicKey, workspace:client.workspace};
     try {
       // A channel created just before this press must first obtain its
       // published address. Never ask to send to the provisional address.
       await forwardChain;
       if (disposed || failedProvisionals.has(resource)) return;
       const published = provisionalMap.get(resource) ?? resource;
-      const target = await client.resolveTarget(resolvedAppId, 'send', {resource: published});
+      const target = await client.resolveTarget(provider, 'send', {resource: published});
       const current = published === resource ? field : findRecordControl(published, field);
       const submit = current?.parentElement?.querySelector(':scope > button.primary[data-record]');
-      if (disposed || !current || !surface.contains(current) || !submit || current.value !== text
-          || toPublishedResourceAddress(resolvedAppId, submit.dataset.record) !== published) return;
-      if (!target) {
+      if (disposed || (session && !sameSession(session)) || !current || !surface.contains(current)
+          || !submit || current.value !== text || (published === resource && current.dataset.record !== draftRecord)
+          || (submit.dataset.sendTo || toPublishedResourceAddress(provider, submit.dataset.record)) !== published) return;
+      if (!target || target.provider !== provider || target.address?.resource !== published || target.address.action !== 'send') {
         onToast('You can’t send messages in this conversation. Your draft is still here.');
         return;
       }
       const source = control === field ? current : submit;
-      const composer = {control: current, record: current.dataset.record, text, target};
+      const composer = {control: current, record: current.dataset.record, text, target, session};
       sendWebCmd({...cmd, key: source.dataset.k}, {composer});
     } catch (error) {
       if (!disposed) onToast(formatFriendlyError('send', error?.message ?? error));
@@ -4926,6 +4931,7 @@ export function mountTilolangApp({
         // The host gets the typed action's words and files on its exact
         // receiver, never text taken from whichever editor has focus.
         const target = p._composer?.target;
+        if (p._composer?.session && !sameSession(p._composer.session)) continue;
         if (p._question && !sameSession(p._question)) {
           finishQuestion(p._question, false);
           continue;
@@ -5026,7 +5032,7 @@ export function mountTilolangApp({
         }
         if (disposed) return;
         if (p._question) finishQuestion(p._question, false);
-        restoreSubmission(p._composer ?? p._entry);
+        if (!p._composer?.session || sameSession(p._composer.session)) restoreSubmission(p._composer ?? p._entry);
         if (!p._note) console.error(`tilolang-web invoke ${targetApp} ${p.action} failed:`, err);
         if (p._note) {
           refuseNote(p._note);

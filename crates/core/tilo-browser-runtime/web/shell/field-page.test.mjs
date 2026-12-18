@@ -806,7 +806,7 @@ test('a direct question follows its signed result without consuming later input'
   await tab.evaluate('pane.dispose()');
 });
 
-test('a private composer waits for its own offer and keeps the draft when a send fails', async t => {
+for (const app of ['chat','assistant']) test(app + ' waits for its own offer and keeps the draft when a send fails', async t => {
   const tab = await fixture(t, `
     export default function init() {}
     const resource = 'tl:so.tilo.chat:root-chat/channel';
@@ -815,7 +815,7 @@ test('a private composer waits for its own offer and keeps the draft when a send
       return JSON.stringify({ok:true, handle:1, pressed,
         body:'<div><textarea class="w-rich-input" data-submit="1" data-a="edit" data-k="write"'
           + ' data-record="tl:so.tilo.chat:root-chat/private" data-field="words">' + draft + '</textarea>'
-          + '<button class="primary" data-record="root-chat/channel" data-k="post" data-ev="press">Send</button></div>'});
+          + '<button class="primary" ${app === 'assistant' ? 'data-send-to="tl:so.tilo.chat:root-chat/channel" data-record="root-assistant"' : 'data-record="root-chat/channel"'} data-k="post" data-ev="press">Send</button></div>'});
     }
     export function web_open_app() { return draw(); }
     export function web_close_app() {}
@@ -832,6 +832,7 @@ test('a private composer waits for its own offer and keeps the draft when a send
     window.sent = [];
     window.notices = [];
     const client = {
+      workspace:'studio',peer:{workspace:'studio',userPublicKey:'ada'},
       onChanges() { return () => {}; },
       async resolveTarget(provider, action, {resource}) {
         if (!window.allowed) return null;
@@ -843,7 +844,7 @@ test('a private composer waits for its own offer and keeps the draft when a send
       },
     };
     window.pane = mountTilolangApp({
-      container:document.body, appDir:'apps/tl/chat', appId:'so.tilo.chat', client,
+      container:document.body, appDir:'apps/tl/${app}', appId:'so.tilo.${app}', client,
       onToast:message => window.notices.push(message),
     });
   })()`);

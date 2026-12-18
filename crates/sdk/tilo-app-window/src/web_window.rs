@@ -3011,13 +3011,22 @@ fn write_layout_style(node: &Node, is_col: bool, out: &mut String) {
 }
 
 fn write_node_event(node: &Node, desc: Option<&Description>, event_name: &str, out: &mut String) {
-    if node.events.contains_key(event_name) {
+    if let Some(event) = node.events.get(event_name) {
         let _ = write!(
             out,
             " data-a=\"fire\" data-ev=\"{}\" data-k=\"{}\"",
             escape(event_name),
             escape(&node.key)
         );
+        // A composer embedded in another app edits a private draft. Its
+        // button belongs to the enclosing view, so the record on that
+        // button need not be the receiver of the actual send.
+        if event_name == "press"
+            && let Some(invoked) = event.invokes.as_ref()
+            && invoked.action == "send"
+        {
+            let _ = write!(out, " data-send-to=\"{}\"", escape(&invoked.resource));
+        }
     } else if event_name == "activate"
         && let Some(res_id) = presented_id(node, desc)
     {

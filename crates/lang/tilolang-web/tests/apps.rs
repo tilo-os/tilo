@@ -1079,6 +1079,8 @@ fn answer_pending_job(h: u32, page: &str) {
     let jobs = press(&direct, r#"data-nav-key="/sub-agents""#);
     let resumed = press(&jobs, ">Reply<");
     assert!(resumed.contains(">Invited guests only.</textarea>"));
+    let control = button(&resumed, r#"aria-label="Send""#);
+    assert!(control.contains(r#"data-send-to="tl:so.tilo.chat:"#));
     let sent = press(&resumed, r#"aria-label="Send""#);
     assert!(sent.contains("Reply sent"));
     let posted = press(&sent, r#"data-nav-key="/sub/a14""#);
