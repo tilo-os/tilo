@@ -183,6 +183,40 @@ view member_row(p: Member) {
         }
     }
 
+    fn workbook_part<'a>(
+        tree: &'a tilolang_runtime::UiNode,
+        name: &str,
+    ) -> &'a tilolang_runtime::UiNode {
+        of_kind(tree, "ui.NavShell")
+            .into_iter()
+            .next()
+            .expect("the workbook's window shell")
+            .children
+            .iter()
+            .find(|child| {
+                child.kind == "part" && child.props.get("name") == Some(&Value::text(name))
+            })
+            .unwrap_or_else(|| panic!("no {name} in the workbook:\n{}", dump(tree)))
+    }
+
+    fn name_box(tree: &tilolang_runtime::UiNode) -> &tilolang_runtime::UiNode {
+        of_kind(workbook_part(tree, "content"), "ui.TextInput")
+            .into_iter()
+            .find(|field| field.props.get("placeholder") == Some(&Value::text("A1")))
+            .expect("the name box above the grid")
+    }
+
+    fn assert_name_box_at_rest(tree: &tilolang_runtime::UiNode) {
+        let _ = name_box(tree);
+        assert!(
+            of_kind(workbook_part(tree, "content"), "ui.TextInput")
+                .iter()
+                .all(|field| !field.props.contains_key("autofocus")),
+            "no entry should take the keyboard:\n{}",
+            dump(tree)
+        );
+    }
+
     tilo_test_env::scenario! {
         fn e2e_sheets_1;
 
@@ -334,57 +368,26 @@ view member_row(p: Member) {
                     vec![Value::resource(&sheets.book)],
                 )
                 .unwrap();
-            let bar_of = |window: &tilolang_runtime::ViewInstance| {
-                let tree = window.tree().clone();
-                let shell = of_kind(&tree, "ui.NavShell")
-                    .into_iter()
-                    .next()
-                    .expect("the workbook's window shell");
-                shell
-                    .clone()
-                    .children
-                    .iter()
-                    .find(|child| {
-                        child.kind == "part" && child.props.get("name") == Some(&Value::text("actions"))
-                    })
-                    .unwrap_or_else(|| panic!("the window's bar:\n{}", dump(&tree)))
-                    .clone()
-            };
-            let bar = bar_of(&window);
-            assert!(
-                of_kind(&bar, "ui.TextInput")
-                    .iter()
-                    .all(|field| !field.props.contains_key("autofocus")),
-                "the bar opens with the name box standing as it is:\n{}",
-                dump(&bar)
-            );
+            let bar = workbook_part(window.tree(), "actions");
+            assert_name_box_at_rest(window.tree());
 
             // The Format menu's Go to a cell, as the window's Ctrl+G presses it.
-            let go = of_kind(&bar, "ui.MenuItem")
+            let go = of_kind(bar, "ui.MenuItem")
                 .into_iter()
                 .find(|item| item.props.get("label") == Some(&Value::text("Go to a cell…")))
-                .unwrap_or_else(|| panic!("the window offers Go to a cell:\n{}", dump(&bar)))
+                .unwrap_or_else(|| panic!("the window offers Go to a cell:\n{}", dump(bar)))
                 .key
                 .clone();
             window.fire(&go, "choose").unwrap();
             window.poll_patches().unwrap();
-            let entry = of_kind(&bar_of(&window), "ui.TextInput")
-                .into_iter()
-                .find(|field| field.props.get("autofocus") == Some(&Value::Bool(true)))
-                .unwrap_or_else(|| panic!("the entry takes the keyboard:\n{}", dump(&bar)))
-                .key
-                .clone();
+            let field = name_box(window.tree());
+            assert_eq!(field.props.get("autofocus"), Some(&Value::Bool(true)));
+            let entry = field.key.clone();
             window
                 .fire_with(&entry, "submit", Some(&Value::text("c7")))
                 .unwrap();
             window.poll_patches().unwrap();
-            assert!(
-                of_kind(&bar_of(&window), "ui.TextInput")
-                    .iter()
-                    .all(|field| !field.props.contains_key("autofocus")),
-                "the entry closes once the reference is given:\n{}",
-                dump(&bar_of(&window))
-            );
+            assert_name_box_at_rest(window.tree());
             let grid = of_kind(window.tree(), "ui.Sheet")
                 .into_iter()
                 .next()
@@ -406,7 +409,7 @@ view member_row(p: Member) {
         phase the_window_shows_the_grid_the_bar_and_the_tabs;
         {
             let sheets = Sheets::new();
-            let window = sheets
+            let mut window = sheets
                 .rt
                 .open_view(
                     &me(),
@@ -419,25 +422,24 @@ view member_row(p: Member) {
             for expected in ["Sheet1", "Add sheet"] {
                 assert!(shown.contains(expected), "no {expected} in\n{shown}");
             }
-            // The workbook's bar is the page's header: it stands in the window's bar.
-            let shell = of_kind(tree, "ui.NavShell")
+            let bar = workbook_part(tree, "actions");
+            assert!(button_key_opt(bar, "AutoSum").is_some(), "{}", dump(bar));
+            let formula = of_kind(workbook_part(tree, "content"), "ui.TextInput")
                 .into_iter()
-                .next()
-                .expect("the workbook's window shell");
-            let bar = shell
-                .children
-                .iter()
-                .find(|child| {
-                    child.kind == "part" && child.props.get("name") == Some(&Value::text("actions"))
+                .find(|field| {
+                    field.props.get("placeholder")
+                        == Some(&Value::text("Value or formula (start with =)"))
                 })
-                .unwrap_or_else(|| panic!("the window's bar holds the workbook's bar:\n{shown}"));
-            let bar_shown = crate::common::dump(bar);
-            for expected in ["AutoSum", "Value or formula"] {
-                assert!(
-                    bar_shown.contains(expected),
-                    "no {expected} in the workbook's bar:\n{bar_shown}"
-                );
-            }
+                .expect("the formula input above the grid")
+                .key
+                .clone();
+            let input = Value::text("=SUM(3,4)");
+            window.edit(&formula, &input).unwrap();
+            window.poll_patches().unwrap();
+            window.fire_with(&formula, "submit", Some(&input)).unwrap();
+            window.poll_patches().unwrap();
+            assert_eq!(sheets.cell("A1"), "=SUM(3,4)");
+            assert_eq!(sheets.read("A1"), ["7"]);
         }
     }
 }
