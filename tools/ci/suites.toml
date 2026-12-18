@@ -1175,7 +1175,7 @@ package = "tilolang-web"
 # The page's tests compile and run every app below apps/tl from its sources, as a page holds them,
 # and read every native app's surface.
 inputs = ["apps/tl/", "apps/*/surface.json"]
-readers = ["crates/lang/tilolang-web/tests/apps.rs"]
+readers = ["crates/lang/tilolang-web/tests/apps.rs", "crates/lang/tilolang-web/src/web_bridge.rs"]
 
 [[cargo]]
 package = "tilolang-window"
