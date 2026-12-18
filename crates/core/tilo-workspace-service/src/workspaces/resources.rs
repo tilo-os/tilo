@@ -3460,8 +3460,8 @@ impl Workspaces {
             &self.inner.host.surfaces,
             app,
             document,
-            std::slice::from_ref(write),
-        );
+            Proposed::Batch(std::slice::from_ref(write)),
+        )?;
         let app = routed.as_str();
         hosted.may_start(author, (app, document), now)?;
         // A staged edit is a delta. Recover its signed base from the same
@@ -5448,7 +5448,7 @@ impl Workspaces {
             &self.inner.host.surfaces,
             &app,
             &batches,
-        );
+        )?;
         let requests = self
             .admit_batches(
                 &hosted,
@@ -5804,16 +5804,30 @@ fn routed_apps(
     surfaces: &collab_types::app_surface::Surfaces,
     app: &str,
     batches: &[&[tilo_resource_store::Written]],
-) -> Vec<String> {
+) -> Result<Vec<String>, String> {
     batches
         .iter()
         .map(|batch| {
             batch.first().map_or_else(
-                || app.to_owned(),
-                |write| routed_app(hosted, peer, surfaces, app, &write.doc, batch),
+                || Ok(app.to_owned()),
+                |write| {
+                    routed_app(
+                        hosted,
+                        peer,
+                        surfaces,
+                        app,
+                        &write.doc,
+                        Proposed::Batch(batch),
+                    )
+                },
             )
         })
         .collect()
+}
+
+pub(super) enum Proposed<'a> {
+    Batch(&'a [tilo_resource_store::Written]),
+    Raw { bytes: &'a [u8], snapshot: bool },
 }
 
 /// The app a document is written under: `app` for an app's own document, and for a document of
@@ -5834,45 +5848,95 @@ pub(super) fn routed_app(
     surfaces: &collab_types::app_surface::Surfaces,
     app: &str,
     document: &str,
-    writes: &[tilo_resource_store::Written],
-) -> String {
-    if !collab_types::is_store_document(document) || peer.holds_document(app, document) {
-        return app.to_owned();
+    proposed: Proposed<'_>,
+) -> Result<String, String> {
+    if !collab_types::is_store_document(document) {
+        return Ok(app.to_owned());
     }
-    let store = hosted.resources.store_mut();
-    let Some(held) = store.document(document) else {
-        return app.to_owned();
+    let routes = peer.apps_holding(document);
+    let competing = routes.len() > 1;
+    if routes.is_empty() || (!competing && routes[0] == app) {
+        // Founding and ordinary own writes still pass the normal admission checks.
+        return Ok(app.to_owned());
+    }
+    let refusal = "the write does not identify one signed history of this resource";
+    let changes = match proposed {
+        Proposed::Batch(writes) => writes
+            .iter()
+            .map(|write| write.change.clone())
+            .collect::<Vec<_>>(),
+        Proposed::Raw { bytes, snapshot } if competing => {
+            if snapshot {
+                return Err(refusal.into());
+            }
+            tilo_automerge_isolate::parse_changes(bytes).map_err(|error| error.to_string())?
+        }
+        Proposed::Raw { .. } => Vec::new(),
     };
-    // A placement's owner can be a parent id, not a kind. Read the kinds the batch
-    // changes against its signed base, including changes that build on one another.
-    // A raw write has no store batch, so keep its document-name check.
-    let kinds = if writes.is_empty() {
+    let store = hosted.resources.store_mut();
+    let held = store.document(document);
+    if held.is_none() && collab_types::store_content_resource(document).is_none() {
+        return if competing {
+            Err(refusal.into())
+        } else {
+            Ok(app.to_owned())
+        };
+    };
+    let kinds = if changes.is_empty() {
         None
     } else {
-        let changes: Vec<_> = writes.iter().map(|write| write.change.clone()).collect();
         let (kinds, missing) =
-            collab_types::claim::store_record_kinds_placed(document, Some(held), &changes);
+            collab_types::claim::store_record_kinds_placed(document, held, &changes);
         if !missing.is_empty() || kinds.is_empty() {
-            return app.to_owned();
+            return Err("the write does not identify every record kind it changes".into());
         }
         Some(kinds.into_values().flatten().collect::<BTreeSet<_>>())
     };
     drop(store);
-    peer.records()
-        .into_iter()
-        .find(|(held_app, held)| {
-            if held != document {
-                return false;
-            }
-            if let Some(kinds) = &kinds {
-                let writable = surfaces.writes_kinds_of(held_app);
-                return kinds.iter().all(|kind| writable.contains(kind));
-            }
+    let mut eligible = routes.into_iter().filter(|route| {
+        if let Some(kinds) = &kinds {
+            let writable = surfaces.writes_kinds_of(route);
+            kinds.iter().all(|kind| writable.contains(kind))
+        } else {
             collab_types::claim::store_content_kind(document)
                 .or_else(|| collab_types::placed_owner(document))
-                .is_none_or(|kind| surfaces.kinds_of(held_app).iter().any(|k| k == kind))
-        })
-        .map_or_else(|| app.to_owned(), |(held_app, _)| held_app)
+                .is_none_or(|kind| surfaces.kinds_of(route).iter().any(|k| k == kind))
+        }
+    });
+    if !competing {
+        return Ok(eligible.next().unwrap_or_else(|| app.to_owned()));
+    }
+    unique_history(eligible, &changes, |route, parents| {
+        peer.holds_parents(route, document, parents)
+    })
+    .ok_or_else(|| refusal.to_owned())
+}
+
+/// Each dependency outside this batch must already belong to the same
+/// admitted history. Neither a shared ancestor nor a route we cannot read
+/// identifies one history unambiguously.
+fn unique_history(
+    routes: impl Iterator<Item = String>,
+    changes: &[AmChange],
+    holds: impl Fn(&str, &[ChangeHash]) -> Option<bool>,
+) -> Option<String> {
+    let made: BTreeSet<_> = changes.iter().map(AmChange::hash).collect();
+    let parents: Vec<_> = changes
+        .iter()
+        .flat_map(|change| change.deps())
+        .filter(|hash| !made.contains(*hash))
+        .copied()
+        .collect();
+    if parents.is_empty() {
+        return None;
+    }
+    let mut selected = None;
+    for route in routes {
+        if holds(&route, &parents)? && selected.replace(route).is_some() {
+            return None;
+        }
+    }
+    selected
 }
 
 /// The action `writes`, `device`'s for `app`, are when they change more than one document: one

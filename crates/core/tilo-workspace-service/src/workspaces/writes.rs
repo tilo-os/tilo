@@ -126,10 +126,13 @@ impl Workspaces {
                     &hosted,
                     &hosted.peer(),
                     &self.inner.host.surfaces,
-                    &routed,
+                    app,
                     document,
-                    &[],
-                );
+                    super::resources::Proposed::Raw {
+                        bytes: changes,
+                        snapshot,
+                    },
+                )?;
             }
             let app = routed.as_str();
             let picked = match sealed {

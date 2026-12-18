@@ -113,6 +113,35 @@ impl StatePeer {
             .collect()
     }
 
+    /// The apps with an admitted history of this record. Order conveys no preference.
+    #[must_use]
+    pub fn apps_holding(&self, record: &str) -> Vec<String> {
+        self.core.documents.apps_of(record)
+    }
+
+    /// Whether one readable history contains all the proposed parents. An unopened
+    /// sealed history cannot establish that a competing route is the only match.
+    #[must_use]
+    pub fn holds_parents(
+        &self,
+        app: &str,
+        record: &str,
+        parents: &[automerge::ChangeHash],
+    ) -> Option<bool> {
+        let entry = self.core.documents.get(&Route {
+            app: app.into(),
+            record: record.into(),
+        })?;
+        if entry.encryption_required || !ReadDoc::get_missing_deps(&*entry.doc, &[]).is_empty() {
+            return None;
+        }
+        Some(
+            parents
+                .iter()
+                .all(|parent| ReadDoc::has_change(&*entry.doc, parent)),
+        )
+    }
+
     /// Read the admitted document basis without serializing its contents.
     pub fn document_heads(&self, app: &str, record: &str) -> Option<Vec<automerge::ChangeHash>> {
         self.core

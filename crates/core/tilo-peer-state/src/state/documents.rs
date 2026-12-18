@@ -41,6 +41,7 @@ pub(super) struct Documents {
 struct Made {
     tree_of: Ordered<Route, StoredDocument>,
     tree: Option<Node>,
+    apps: Index<Ordered<String, Vec<String>>>,
     sealed: Index<Ordered<Route, ()>>,
     due: Index<Ordered<Route, ()>>,
     pressed: Index<Ordered<Route, usize>>,
@@ -208,6 +209,32 @@ impl Documents {
         made.content
             .held
             .contains_key(&(app.to_owned(), record.to_owned()))
+    }
+
+    /// The admitted routes for one document, without walking the workspace on every edit.
+    pub(super) fn apps_of(&self, record: &str) -> Vec<String> {
+        let mut made = self.made.lock();
+        made.apps.follow(&self.map, |index, route, before, after| {
+            if before.is_some() == after.is_some() {
+                return;
+            }
+            let mut apps = index.get(&route.record).cloned().unwrap_or_default();
+            if after.is_some() {
+                apps.push(route.app.clone());
+            } else {
+                apps.retain(|app| app != &route.app);
+            }
+            if apps.is_empty() {
+                index.remove(&route.record);
+            } else {
+                index.insert(route.record.clone(), apps);
+            }
+        });
+        made.apps
+            .held
+            .get(&record.to_owned())
+            .cloned()
+            .unwrap_or_default()
     }
 
     /// Each document's part of the durable encoding, as `encode` makes it:

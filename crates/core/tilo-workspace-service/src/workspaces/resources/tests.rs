@@ -720,3 +720,44 @@ fn a_held_write_names_the_surface_it_waits_for() {
     let none = super::surface_standing("chat", [None, None, None], true);
     assert!(none.contains("holds the named surface: yes"), "{none}");
 }
+
+#[test]
+fn only_one_history_may_hold_the_whole_batches_parents() {
+    use automerge::{AutoCommit, ROOT, transaction::Transactable as _};
+    let mut common = AutoCommit::new();
+    common.put(ROOT, "title", "Plan").unwrap();
+    let shared = common.get_heads();
+    let mut first = common.fork();
+    let mut second = common.fork();
+    first.put(ROOT, "title", "Same").unwrap();
+    second.put(ROOT, "title", "Same").unwrap();
+    first.commit();
+    let before = second.get_heads();
+    let mut edit = second.fork();
+    edit.put(ROOT, "title", "First edit").unwrap();
+    edit.commit();
+    edit.put(ROOT, "title", "Second edit").unwrap();
+    let batch = edit.get_changes(&before);
+    let shared_edit = second.get_changes(&shared);
+    let founding = common.get_changes(&[]);
+    let holds = |route: &str, parents: &[automerge::ChangeHash]| {
+        let doc = match route {
+            "one" => &first,
+            "two" => &second,
+            _ => return None,
+        };
+        Some(parents.iter().all(|parent| doc.has_change(parent)))
+    };
+    let choose = |routes: &[&str], changes: &[automerge::Change]| {
+        super::unique_history(routes.iter().map(|name| (*name).to_owned()), changes, holds)
+    };
+    for routes in [["one", "two"], ["two", "one"]] {
+        assert_eq!(choose(&routes, &batch).as_deref(), Some("two"));
+        assert_eq!(choose(&routes, &shared_edit), None);
+        assert_eq!(choose(&routes, &founding), None);
+    }
+    assert_eq!(choose(&["one"], &batch), None);
+    assert_eq!(choose(&["two"], &batch).as_deref(), Some("two"));
+    assert_eq!(choose(&["two", "unopened"], &batch), None);
+    assert_eq!(choose(&[], &batch), None);
+}
