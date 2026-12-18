@@ -1,5 +1,6 @@
 """Offline transfer checks with fictional CLI replies. No daemon or profile is opened."""
 
+import importlib.util
 import json
 import os
 import subprocess
@@ -12,7 +13,10 @@ from pathlib import Path
 from unittest.mock import patch
 from uuid import uuid4
 
-import transfer
+SCRIPT = Path(__file__).resolve().parents[1] / "workspace-transfer" / "transfer.py"
+spec = importlib.util.spec_from_file_location("workspace_transfer", SCRIPT)
+transfer = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(transfer)
 
 
 # The first page ends between the CR and LF, after more bytes than characters.

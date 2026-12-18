@@ -157,7 +157,7 @@ new records before deciding whether to continue. No rollback step writes to the 
 
 ## Product check
 
-Run `python3 -m unittest test_files` from this directory for the offline transfer checks.
+Run `t test policy/unit/workspace_transfer` from the repository root for the offline transfer checks.
 They use fictional CLI replies. The following product check requires separate disposable workspaces.
 
 The fictional source used the CLI, API and server from 0e60744816d on loopback. In a fresh
