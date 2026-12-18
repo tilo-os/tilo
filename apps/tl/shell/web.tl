@@ -9,18 +9,43 @@ view web(a: Layout) {
         w.app_key
     } else { active_app }
     let pinned = web_rail_apps()
+    let browsing = device.overlays.here == "apps"
+    let searching = device.overlays.here == "launcher"
     layers {
-        if device.overlays.here == "launcher" {
-            row(at: .top, align: .start, distribute: .center, padding: .section, fill) {
-                launcher()
+        if browsing or searching {
+            stack(at: .top, align: .center, gap: .related, padding: .related, fill) {
+                row(gap: .tight, align: .center) {
+                    ui.Button("All apps", icon: .layout_grid, role: .plain, toggled: browsing) {
+                        on press: device.show_surface(device.overlays, surface: "apps")
+                    }
+                    ui.Button("Search", icon: .search, role: .plain, toggled: searching) {
+                        on press: device.show_surface(device.overlays, surface: "launcher")
+                    }
+                }
+                if browsing {
+                    ui.FloatingPanel(label: "All apps") {
+                        for item in apps_matching("") {
+                            ui.ListRow(
+                                item.name,
+                                icon: item.icon,
+                                selected: item.key == focused_app,
+                            ) {
+                                on activate: session.open_app(app: item.key)
+                            }
+                        }
+                        on dismiss: close_launcher()
+                    }
+                } else {
+                    launcher()
+                }
             }
         } else if device.overlays.here == "workspaces" {
             workspaces()
         } else if space.height < 10.0 {
             // The workspace reserves its own view controls outside this rail.
-            // Fit the pins between the workspace, search and profile controls.
+            // Fit the pins between the workspace, apps, search and profile controls.
             let room = space.width * space.rem
-            let count = ((room - 154.0) / 50.0).max(0.0).min(4.0).to_int()
+            let count = ((room - 180.0) / 44.0).max(0.0).min(4.0).to_int()
             row(gap: .tight, padding: .tight, align: .center, distribute: .between, fill) {
                 web_workspace_menu(a, icon_only: true)
                 for item in pinned.take(count) {
@@ -34,13 +59,10 @@ view web(a: Layout) {
                         on press: set(active_app, item.key).then(session.open_app(app: item.key))
                     }
                 }
-                ui.Button(
-                    "Search",
-                    icon: .search,
-                    icon_only: true,
-                    role: .plain,
-                    toggled: device.overlays.here == "launcher",
-                ) {
+                ui.Button("All apps", icon: .layout_grid, icon_only: true, role: .plain) {
+                    on press: device.show_surface(device.overlays, surface: "apps")
+                }
+                ui.Button("Search", icon: .search, icon_only: true, role: .plain) {
                     on press: device.show_surface(device.overlays, surface: "launcher")
                 }
                 web_profile_menu(a, icon_only: true)
@@ -60,14 +82,8 @@ view web(a: Layout) {
                         on press: set(active_app, item.key).then(session.open_app(app: item.key))
                     }
                 }
-                ui.Button(
-                    "All apps",
-                    icon: .layout_grid,
-                    icon_only: true,
-                    role: .plain,
-                    toggled: device.overlays.here == "launcher",
-                ) {
-                    on press: device.show_surface(device.overlays, surface: "launcher")
+                ui.Button("All apps", icon: .layout_grid, icon_only: true, role: .plain) {
+                    on press: device.show_surface(device.overlays, surface: "apps")
                 }
                 spacer
                 if not device.live.rows.is_empty() {
@@ -82,13 +98,7 @@ view web(a: Layout) {
                             .then(session.open_app(app: "so.tilo.chat"))
                     }
                 }
-                ui.Button(
-                    "Search",
-                    icon: .search,
-                    icon_only: true,
-                    role: .plain,
-                    toggled: device.overlays.here == "launcher",
-                ) {
+                ui.Button("Search", icon: .search, icon_only: true, role: .plain) {
                     on press: device.show_surface(device.overlays, surface: "launcher")
                 }
                 ui.Button(

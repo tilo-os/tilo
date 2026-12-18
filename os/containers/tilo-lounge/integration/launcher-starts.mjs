@@ -1,0 +1,109 @@
+// Both entrances use the same installed catalogue and the same desktop actions.
+import assert from 'node:assert/strict';
+import {click, key, until} from './shell.mjs';
+
+export async function launcherStarts(tab, url) {
+  const size = (width, height) => tab.send('Emulation.setDeviceMetricsOverride',
+    {width, height, deviceScaleFactor: 1, mobile: false});
+  await size(1200, 800);
+  await tab.navigate(url + '/blank.html?app=assistant');
+  await tab.waitFor('location.pathname === "/blank.html" && !!document.body');
+  await tab.evaluate(`import('/v/previous/shell/host.mjs').then(({mountWebShell}) => {
+    window.pending = [];
+    mountWebShell({peer: {
+      workspace: 'studio', userPublicKey: 'a'.repeat(64),
+      actions: {listResources: () => new Promise(resolve => pending.push(resolve))},
+    }});
+    window.rail = document.querySelector('.tilo-web-rail');
+    window.field = () => rail.querySelector('.w-autocomplete input');
+    window.rows = () => [...rail.querySelectorAll('.w-panel-body .w-list-row')];
+    window.trigger = name => [...rail.querySelectorAll('button')].find(button =>
+      (button.ariaLabel || button.innerText) === name);
+  })`);
+  await until(tab, "document.documentElement.dataset.arrival === 'done' && !!trigger('All apps')", 'the desktop');
+  const press = async name => {
+    const point = await tab.evaluate(`(() => {
+      const button = trigger(${JSON.stringify(name)});
+      const r = button.getBoundingClientRect();
+      return [r.x + r.width / 2, r.y + r.height / 2];
+    })()`);
+    await click(tab, ...point);
+  };
+  await press('All apps');
+  await until(tab, 'rows().length > 12 && rows()[0] === document.activeElement', 'the full application list');
+  assert.ok(await tab.evaluate("!field() && !pending.length && trigger('All apps').ariaPressed === 'true'"));
+  assert.ok(await tab.evaluate(`rows().every(row =>
+    row.querySelector('.w-row-icon svg') && !row.innerText.includes('so.tilo.'))`));
+  await key(tab, 'ArrowUp');
+  assert.ok(await tab.evaluate('document.activeElement === rows().at(-1)'));
+  await key(tab, 'ArrowDown');
+  assert.ok(await tab.evaluate('document.activeElement === rows()[0]'));
+
+  await press('Search');
+  await until(tab, 'field() === document.activeElement && !field().value', 'a fresh query');
+  assert.ok(await tab.evaluate("!!trigger('Open') && !rail.innerText.includes('so.tilo.')"));
+  // Tab before the edit debounce expires, then let the workspace reply.
+  await tab.send('Input.insertText', {text: 'brow'});
+  for (const type of ['rawKeyDown', 'keyUp']) {
+    await tab.send('Input.dispatchKeyEvent', {type, key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9});
+  }
+  await until(tab, "pending.length && document.activeElement.matches('.w-chip')", 'Tab reaching the Apps filter');
+  await tab.evaluate(`window.chip = document.activeElement;
+    pending.shift()([{title: 'Brown', app: 'so.tilo.notes', record: 'brown'}]);`);
+  await until(tab, "rail.innerText.includes('Brown')", 'the delayed workspace row');
+  assert.ok(await tab.evaluate('chip === document.activeElement'));
+
+  await press('All apps');
+  assert.ok(await tab.evaluate("!field() && !rail.innerText.includes('Brown') && rows().length > 12"));
+  await press('All apps');
+  await until(tab, "!rows().length && !!trigger('Search')", 'the repeated press closing the launcher');
+  await size(320, 240);
+  await until(tab, "trigger('Search')?.closest('.w-row') && trigger('Search').getBoundingClientRect().y > 180",
+    'the bottom rail');
+  assert.ok(await tab.evaluate(`['All apps', 'Search'].every(name => {
+    const button = trigger(name);
+    const r = button.getBoundingClientRect();
+    return r.width >= 44 && r.height >= 44 &&
+      button.contains(document.elementFromPoint(r.x + 22, r.y + 22));
+  })`));
+  await press('Search');
+  assert.ok(await tab.evaluate("field() === document.activeElement && !field().value && !field().selectionStart"));
+  await tab.send('Input.insertText', {text: 'brow'});
+  await until(tab, 'pending.length > 0', 'a second request');
+  await press('All apps');
+  await tab.evaluate("pending.shift()([{title:'Brown', app:'so.tilo.notes', record:'brown'}])");
+  await key(tab, 'End');
+  await until(tab, `(() => {
+    const last = rows().at(-1);
+    const r = last.getBoundingClientRect();
+    return last === document.activeElement && last.contains(document.elementFromPoint(r.x + 8, r.y + r.height / 2));
+  })()`, 'the last app visible on a small screen');
+  await key(tab, 'Escape');
+  await until(tab, "document.activeElement === trigger('Search')", 'focus on the remounted compact trigger');
+  await key(tab, 'k', 2);
+  assert.ok(await tab.evaluate("field() === document.activeElement && !field().value && !rail.innerText.includes('Brown')"));
+  await tab.send('Input.insertText', {text: 'ca'});
+  await key(tab, 'ArrowDown');
+  await until(tab, "pending.length && document.activeElement.matches('.w-ac-item')", 'the first matching app');
+  assert.ok(await tab.evaluate(`(() => {
+    const item = document.activeElement;
+    const r = item.getBoundingClientRect();
+    return item.contains(document.elementFromPoint(r.x + 12, r.y + r.height / 2));
+  })()`), 'the highlighted app is visible in the short panel');
+  await tab.evaluate(`window.choice = document.activeElement;
+    pending.shift()([{title: 'Cake', app: 'so.tilo.notes', record: 'cake'}]);`);
+  await until(tab, "rail.innerText.includes('Cake')", 'a new result group');
+  assert.ok(await tab.evaluate('choice === document.activeElement'));
+  await key(tab, 'Escape');
+  await press('Workspace');
+  await until(tab, "!!rail.querySelector('[role=menu]')", 'the workspace menu');
+  await key(tab, 'k', 2);
+  await until(tab, 'field() === document.activeElement', 'the shortcut over the menu');
+  await key(tab, 'Escape');
+  await until(tab, "document.activeElement === trigger('Workspace') && !rail.querySelector('[role=menu]')",
+    'focus returning to the live workspace button');
+  await press('All apps');
+  await key(tab, 'Enter');
+  await until(tab, "!rows().length && location.search !== '?app=assistant'", 'opening the focused application');
+  assert.ok(await tab.evaluate("document.activeElement !== trigger('All apps')"));
+}

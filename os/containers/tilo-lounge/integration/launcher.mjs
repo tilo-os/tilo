@@ -6,6 +6,7 @@ import {tmpdir} from 'node:os';
 import {join, resolve} from 'node:path';
 import {launch, serve} from '../../../../tools/web/chrome.mjs';
 import {click, key, searcher, until} from './shell.mjs';
+import {launcherStarts} from './launcher-starts.mjs';
 
 const root = mkdtempSync(join(tmpdir(), 'tilo-launcher-'));
 let browser, server;
@@ -63,6 +64,7 @@ try {
   await until(tab, "!!document.querySelector('.tilo-waiting .tilo-entry-error:not([hidden])')", 'the access refusal');
   assert.equal(await tab.evaluate('window.reads'), 0);
   await railMenus(await browser.tab(), server.url);
+  await launcherStarts(await browser.tab(), server.url);
 } finally {
   await browser?.close();
   await server?.close();

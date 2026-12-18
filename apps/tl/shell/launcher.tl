@@ -94,7 +94,9 @@ view launcher() {
                             ui.Suggestion(
                                 "row:applications:{a.key}",
                                 label: a.name,
-                                subtitle: a.key,
+                                subtitle: if shown_style() == "so.tilo.shell:web" {
+                                    ""
+                                } else { a.key },
                                 icon: a.icon,
                             )
                         }
@@ -109,7 +111,9 @@ view launcher() {
                             ui.Suggestion(
                                 "win:{w.key}",
                                 label: w.title,
-                                subtitle: w.origin_app,
+                                subtitle: if shown_style() == "so.tilo.shell:web" {
+                                    ""
+                                } else { w.origin_app },
                                 icon: if w.preview == "withheld" { .eye_off } else { .app_window },
                             )
                         }

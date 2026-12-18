@@ -274,11 +274,11 @@ function formatDraft(field, command) {
   });
 }
 
-// A tab list or segmented control dispatches one action with a different
-// value per button. Preserve the individual buttons (and keyboard focus).
+// Choices share one action key. Keep each value's own button and keyboard
+// focus when another group arrives or the selection changes.
 function controlKey(node) {
   const key = node.tagName + ':' + node.dataset.k;
-  return node.dataset.val !== undefined && node.classList.contains('w-seg')
+  return node.dataset.val !== undefined && node.matches('.w-seg, .w-ac-item, .w-chip')
     ? key + ':' + node.dataset.val : key;
 }
 
@@ -7201,6 +7201,16 @@ export function mountTilolangApp({
       mode: 'edit',
     });
   });
+
+  // Deliver a pending query before the browser or the arrow handler picks
+  // a suggestion. Waiting for focusout can remove the destination mid-Tab.
+  surface.addEventListener('keydown', ev => {
+    if (ev.isComposing || ev.keyCode === 229 || ev.defaultPrevented) return;
+    if ((ev.key === 'Tab' || ev.key === 'ArrowDown' || ev.key === 'ArrowUp') &&
+        ev.target?.matches?.('.w-autocomplete > input[role=combobox][data-input-event]')) {
+      flushPendingEditPressed();
+    }
+  }, true);
 
   surface.addEventListener('focusout', ({target}) => {
     flushPendingEditPressed();

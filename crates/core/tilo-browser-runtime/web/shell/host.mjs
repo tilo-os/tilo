@@ -382,6 +382,34 @@ export function createNotificationBridge({
 }
 
 const SPLIT_STAGE_CSS = `
+.tilo-web-rail .w-layer > :is(.w-row, .w-col):has(> .w-menu-wrap) {
+  & > .w-btn.icon-only, & > .w-menu-wrap > .w-btn.icon-only { width: 44px; height: 44px; }
+  &.w-row { gap: 0 !important; padding-inline: 2px !important; }
+}
+.tilo-web-rail[data-launcher] {
+  & .w-layer > .w-col > .w-row > .w-btn { min-height: 44px; }
+  & .w-panel { margin: 0; max-height: min(560px, 100dvh - 76px); }
+  & .w-panel-body:empty { display: none; }
+  & .w-panel-body > .w-list-row { flex: none; min-height: 44px; }
+  & .w-panel-head { min-height: 0; overflow-y: auto; }
+  & .w-autocomplete { display: flex; flex-direction: column; width: 100%; max-height: 100%; gap: 8px; }
+  & .w-ac-list { overflow-y: auto; overscroll-behavior: contain; }
+  & .w-ac-heading { padding: 8px; color: var(--tilo-text-dim); }
+  & .w-ac-kinds { display: flex; gap: 6px; overflow-x: auto; flex: none; }
+  & .w-ac-kinds + .w-ac-list:not(:has(.w-ac-heading ~ .w-ac-heading)) > .w-ac-heading { display: none; }
+  & .w-ac-item {
+    display: flex; align-items: center; gap: 10px; text-align: start; width: 100%; min-height: 44px;
+    padding: 8px 10px; border: 0; border-radius: var(--tilo-item-radius); font: inherit; color: inherit; background: transparent;
+  }
+  & .w-ac-item:hover, & .w-ac-item:focus-visible, & .w-ac-item.selected { background: var(--tilo-selected); }
+  & .w-ac-item:focus-visible { outline: 2px solid var(--tilo-focus); outline-offset: -2px; }
+  & .w-ac-label { min-width: 0; overflow-wrap: anywhere; }
+  & .w-ac-sub, & .w-ac-det { color: var(--tilo-text-dim); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  @media (max-height: 360px) {
+    & .w-panel-head, & .w-panel-foot { padding: 4px 8px; }
+    & .w-autocomplete { gap: 4px; }
+  }
+}
 .w-split-stage {
   flex: 1 1 0%;
   min-width: 0;
@@ -1067,8 +1095,20 @@ export function mountWebShell({
   }
 
   function setOverlay(surface, restoreFocus = false) {
-    if (overlayHere === 'none' && surface !== 'none') returnFocus = doc.activeElement;
+    if (overlayHere === 'none' && surface !== 'none') {
+      const active = doc.activeElement;
+      const trigger = railSlot.contains(active)
+        ? active.closest('.w-menu-wrap')?.querySelector('button[aria-haspopup=menu]') ?? active
+        : active;
+      returnFocus = {trigger, client, rail: railSlot.contains(trigger)};
+    }
+    if (overlayHere === 'launcher' && surface !== 'launcher') {
+      // Retire both the visible results and any outstanding workspace read.
+      ++searchSeq;
+      clearSearch();
+    }
     overlayHere = surface;
+    railSlot.toggleAttribute('data-launcher', surface === 'apps' || surface === 'launcher');
     // The rail covers both panes. Neither may take the keyboard while the
     // launcher is visible, even if a pending edit finishes underneath it.
     appSlot.inert = surface !== 'none';
@@ -1077,10 +1117,24 @@ export function mountWebShell({
     // The browser only honours autofocus on the first insertion in a document.
     if (overlayHere === 'launcher') {
       railSlot.querySelector('.w-autocomplete input[autofocus]')?.focus({preventScroll: true});
+    } else if (overlayHere === 'apps') {
+      railSlot.querySelector('.w-panel-body .w-list-row.interactive')?.focus({preventScroll: true});
     } else if (overlayHere === 'none') {
       const previous = returnFocus;
       returnFocus = null;
-      if (restoreFocus && previous?.isConnected) previous.focus({preventScroll: true});
+      if (restoreFocus && previous?.client === client && doc.hasFocus()) {
+        let {trigger} = previous;
+        if (previous.rail && !trigger.isConnected && trigger.matches('button[data-k][aria-label]')) {
+          // Resolve the live rail before focusing it. The compact layout uses
+          // different keys and otherwise arrives one resize after dismissal.
+          shellHandle.setVisible(true);
+          const matches = [...railSlot.querySelectorAll('button[data-k][aria-label]')].filter(button =>
+            button.dataset.a === trigger.dataset.a && button.ariaLabel === trigger.ariaLabel);
+          trigger = matches.find(button => button.dataset.k === trigger.dataset.k)
+            ?? (matches.length === 1 ? matches[0] : null);
+        }
+        trigger?.focus({preventScroll: true});
+      }
     }
   }
 
@@ -1089,18 +1143,20 @@ export function mountWebShell({
   let lastSearchRows = [];
   let searchSeq = 0;
 
+  function clearSearch() {
+    lastSearchRows = [];
+    shellHandle?.setReading('session:search', {
+      open: false, query: '', searching: false, kinds: [], chosen: [], selected: '', groups: [],
+    });
+  }
+
   async function runLauncherSearch(rawQuery) {
+    if (overlayHere !== 'launcher') return;
     const q = String(rawQuery ?? '');
     const seq = ++searchSeq;
     shellHandle?.setReading('desktop:overlays', {here: overlayHere, spotlight: q});
     const needle = q.trim().toLowerCase();
-    if (!needle) {
-      lastSearchRows = [];
-      shellHandle?.setReading('session:search', {
-        open: false, query: '', searching: false, kinds: [], chosen: [], selected: '', groups: [],
-      });
-      return;
-    }
+    if (!needle) return clearSearch();
 
     const appHits = installedApps.filter(
       a => a.name.toLowerCase().includes(needle) || a.key.toLowerCase().includes(needle),
@@ -1109,9 +1165,9 @@ export function mountWebShell({
     const groups = [];
     // The device.SearchResult reading requires both strings, even for rows
     // that inherit the group icon and have no resource preview.
-    function result(hit, key, title, subtitle) {
+    function result(hit, key, title, subtitle, icon = '') {
       const index = rows.push({...hit, key}) - 1;
-      return {key, index, title, subtitle, icon: '', resource: '', facts: []};
+      return {key, index, title, subtitle, icon, resource: '', facts: []};
     }
     const commands = workspaceCommands(needle, cachedMayInvite);
     if (commands.length) {
@@ -1119,7 +1175,8 @@ export function mountWebShell({
       groups.push({kind: 'Actions', icon: 'settings-2', rows: actions});
     }
     if (appHits.length > 0) {
-      const appRows = appHits.slice(0, 8).map(a => result({kind: 'app', app: a.key}, `app:${a.key}`, a.name, a.key));
+      const appRows = appHits.slice(0, 8).map(a =>
+        result({kind: 'app', app: a.key}, `app:${a.key}`, a.name, '', a.icon));
       groups.push({kind: 'Apps', icon: 'layout-grid', rows: appRows});
     }
     lastSearchRows = rows;
@@ -1190,11 +1247,12 @@ export function mountWebShell({
   function publishWindows() {
     const slug = activeSlug;
     const windows = mountedApps.get(slug)?.readings?.();
-    const activeAppId = slug === 'files' ? 'so.tilo.file-explorer' : `so.tilo.${slug}`;
+    const active = installedApps.find(app => resolveAppDir(app.key) === resolveAppDir(slug));
+    const activeAppId = active?.key ?? (slug === 'files' ? 'so.tilo.file-explorer' : `so.tilo.${slug}`);
     shellHandle?.setReading('session:windows', {
       all: (windows?.length ? windows : [{}]).map((tab, index) => ({
         key: 'web-active',
-        title: slug,
+        title: active?.name ?? slug,
         origin_app: slug,
         app_key: activeAppId,
         icon: iconForApp(slug),
@@ -1628,14 +1686,17 @@ export function mountWebShell({
         appDirById.set(a.appId, a.dir);
         appDirById.set(a.slug, a.dir);
       }
-      const installed = (engine?.apps ?? [])
-        .filter(a => a.slug !== 'shell' && a.slug !== 'lock' && a.slug !== 'osk' && a.slug !== 'migrate-engine')
-        .map(a => ({
-          key: a.appId,
-          name: a.title,
-          icon: iconForApp(a.slug),
-          category: a.slug === 'settings' ? 'system' : 'work',
-        }));
+      const apps = (engine?.apps ?? []).filter(a =>
+        a.slug !== 'shell' && a.slug !== 'lock' && a.slug !== 'osk' && a.slug !== 'migrate-engine');
+      const names = new Map();
+      for (const {title} of apps) names.set(title, (names.get(title) ?? 0) + 1);
+      // The package directory distinguishes equal titles without implying a publisher.
+      const installed = apps.map(a => ({
+        key: a.appId,
+        name: names.get(a.title) > 1 ? `${a.title} · ${a.slug}` : a.title,
+        icon: iconForApp(a.slug),
+        category: a.slug === 'settings' ? 'system' : 'work',
+      }));
       installedApps = installed;
       workbench.apps(installed);
       const active = installed.find(a => resolveAppDir(a.key) === resolveAppDir(activeSlug));
@@ -1691,9 +1752,9 @@ export function mountWebShell({
   // Dismiss launcher on backdrop click
   railSlot.append(railSlot.querySelector('.w-view-toggle'));
   railSlot.addEventListener('click', ev => {
-    if (overlayHere === 'launcher') {
-      if (!ev.target?.closest?.('[data-surface="floating"], [data-w="FloatingPanel"], [data-w="Autocomplete"], input, button, dialog, [role="menu"], [role="listbox"]')) {
-        setOverlay('none', true);
+    if (overlayHere === 'launcher' || overlayHere === 'apps') {
+      if (!ev.target?.closest?.('.w-panel, input, button, dialog, [role="menu"], [role="listbox"]')) {
+        setOverlay('none');
       }
     }
   }, true);
@@ -1701,6 +1762,17 @@ export function mountWebShell({
   // Global Ctrl+K / Cmd+K opens real `apps/tl/shell/launcher.tl`
   const onKeyDown = ev => {
     if (commandDialog?.open || ev.isComposing) return;
+    if (overlayHere === 'apps' && !ev.altKey && !ev.metaKey && !ev.ctrlKey &&
+        ev.target?.matches?.('.w-list-row.interactive')) {
+      const apps = [...railSlot.querySelectorAll('.w-panel-body .w-list-row.interactive')];
+      const index = apps.indexOf(ev.target);
+      const next = {Home: 0, End: apps.length - 1, ArrowDown: index + 1, ArrowUp: index - 1};
+      if (index >= 0 && Object.hasOwn(next, ev.key)) {
+        ev.preventDefault();
+        apps[(next[ev.key] + apps.length) % apps.length].focus();
+        return;
+      }
+    }
     if ((ev.metaKey || ev.ctrlKey) && String(ev.key || '').toLowerCase() === 'k') {
       ev.preventDefault();
       ev.stopPropagation();
@@ -1812,23 +1884,18 @@ function iconForApp(slug) {
     case 'photos': return 'image';
     case 'maps': return 'map';
     case 'sheets': return 'table';
-    case 'slides': return 'presentation';
     case 'code': case 'ide': return 'code';
     case 'terminal': return 'terminal';
     case 'weather': return 'cloud-sun';
-    case 'calculator': return 'calculator';
     case 'clock': case 'timer': return 'clock';
-    case 'books': case 'ebook': return 'book';
     case 'video-editor': case 'video': return 'film';
     case 'canvas': case 'draw': return 'palette';
     case 'contacts': return 'users';
-    case 'passwords': case 'vault': return 'key-round';
     case 'bookmarks': return 'bookmark';
     case 'news': case 'feeds': return 'newspaper';
     case 'podcasts': return 'headphones';
     case 'whiteboard': return 'pen-tool';
     case 'database': return 'database';
-    case 'api-tester': return 'webhook';
     case 'git': return 'git-branch';
     case 'containers': return 'box';
     case 'disk-usage': return 'hard-drive';
@@ -1840,15 +1907,10 @@ function iconForApp(slug) {
     case 'browser': return 'globe';
     case 'camera': return 'camera';
     case 'voice-memos': case 'audio-editor': return 'mic';
-    case 'hex-editor': return 'binary';
-    case 'diff': return 'git-compare';
-    case 'Regex': case 'regex': return 'regex';
     case 'markdown': return 'file-code';
     case 'pdf': return 'file-text';
     case 'archive': return 'archive';
     case 'network': return 'wifi';
-    case 'logs': return 'scroll-text';
-    case 'migrate': return 'arrow-right-left';
     case 'chip-design': return 'cpu';
     default: return 'app-window';
   }
