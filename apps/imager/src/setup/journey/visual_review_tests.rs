@@ -186,6 +186,50 @@ fn current_migrate_password_and_review_raster_matrix() {
 
 #[test]
 #[cfg(unix)]
+fn an_unavailable_target_can_be_replaced_or_entered_manually() {
+    let mut report = super::target_tests::report(
+        Some("aarch64"),
+        vec![super::target_tests::supported_graphics()],
+    );
+    report.identity.manufacturer = Some("Dell".into());
+    report.identity.model = Some("Latitude 7455".into());
+    report.identity.variant = Some("Snapdragon X Elite".into());
+    report.identity.board = None;
+    let bytes = report.to_json().unwrap();
+    for (name, theme, viewport) in [
+        ("dark", Theme::dark(), (320, 568)),
+        ("light", Theme::light(), (1180, 820)),
+    ] {
+        let mut app = Walk::at(Page::Target, viewport, theme);
+        app.edit(|preview| {
+            preview.live = true;
+            preview.capabilities.prepared_installation = true;
+            preview.journey.destination = Some(Destination::Another);
+        });
+        app.settle();
+        evidence(app.harness(), &format!("target-{name}"));
+        app.click("installer.target.use-model");
+        assert!(
+            super::harness::control(
+                app.harness().root_widget_mut(),
+                "installer.target.manufacturer"
+            )
+            .is_some()
+        );
+        evidence(app.harness(), &format!("target-manual-{name}"));
+        app.edit(|preview| preview.target.import_bytes(None, &bytes).unwrap());
+        app.settle();
+        evidence(app.harness(), &format!("target-report-{name}"));
+        let root = app.harness().root_widget_mut();
+        assert!(super::harness::control(root, "installer.target.media-unavailable").is_some());
+        assert!(super::harness::control(root, "installer.next").is_none());
+        app.click("installer.target.use-model");
+        assert!(app.view(|preview| preview.target.report().is_none()));
+    }
+}
+
+#[test]
+#[cfg(unix)]
 fn hardware_report_is_available_before_choosing_a_destination() {
     for (name, theme, viewport) in [
         ("destination-dark", Theme::dark(), (320, 568)),

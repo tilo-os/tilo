@@ -60,7 +60,10 @@ fn evidence(name: &str, driver: &str) -> Evidence {
     }
 }
 
-fn report(architecture: Option<&str>, components: Vec<ComponentSupport>) -> SupportReport {
+pub(super) fn report(
+    architecture: Option<&str>,
+    components: Vec<ComponentSupport>,
+) -> SupportReport {
     SupportReport {
         schema: REPORT_SCHEMA.into(),
         identity: DestinationIdentity {
@@ -78,7 +81,7 @@ fn report(architecture: Option<&str>, components: Vec<ComponentSupport>) -> Supp
     }
 }
 
-fn supported_graphics() -> ComponentSupport {
+pub(super) fn supported_graphics() -> ComponentSupport {
     component(
         ComponentKind::Graphics,
         "Test graphics",
@@ -737,7 +740,7 @@ fn production_surface_paints_the_target_page_and_routes_its_semantic_effects() {
         "installer.target.model",
         "installer.target.variant",
         "installer.target.import",
-        "installer.target.recheck",
+        "installer.target.architecture.aarch64",
     ] {
         assert!(inspection.contains(id), "missing {id}");
     }

@@ -119,9 +119,17 @@ From a terminal you can also run
 "/Applications/Tilo Imager.app/Contents/MacOS/tilo-imager" --hardware-report hardware.json
 ```
 
-On the preparing computer, choose **Import hardware report** in guided
-setup and select the file. The report helps choose an image. The destination
-still checks its own hardware before installing. On macOS the report includes
+On the preparing computer, choose **On another computer** in guided setup.
+Choose **Import hardware report…** and select the file. If you don’t have
+a report, choose **Enter manually** and use the other computer’s system
+information. Check the processor architecture before continuing.
+
+When a model needs an installer that isn’t available, Imager explains why
+and stops before you pick a drive. Use **Choose another file…** if you
+opened the wrong report. The destination checks its own hardware before
+installing.
+
+On macOS the report includes
 the model identifier, chip and native architecture, without testing peripherals.
 On Linux, Imager can also identify M1–M4 Macs from the board and chip in the
 running device tree. It keeps the Linux device observations. An existing EFI

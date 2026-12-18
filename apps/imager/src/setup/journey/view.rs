@@ -25,14 +25,19 @@ impl InstallerPreview {
         } else {
             TextRole::LargeTitle
         };
-        let heading = if j.page == Page::Migrate && !self.sign_in.signed_in {
+        let imported = j.page == Page::Target && self.target.report().is_some();
+        let heading = if imported {
+            self.target.report_heading()
+        } else if j.page == Page::Migrate && !self.sign_in.signed_in {
             t("installer-preview-identity-heading")
         } else if j.page == Page::Devices && j.destination == Some(Destination::Another) {
             t("installer-preview-devices-another-heading")
         } else {
             t(&format!("installer-preview-{key}-heading"))
         };
-        let intro = if key == "storage"
+        let intro = if imported || (j.page == Page::Target && self.target.choosing()) {
+            String::new()
+        } else if key == "storage"
             && let Some(Ok(plan)) = &self.storage.plan
         {
             direct::partition_effect(plan)
@@ -644,6 +649,8 @@ impl InstallerPreview {
         let chooses_path =
             self.journey.page == Page::Destination && !self.journey.editing_destination();
         if !chooses_path
+            && !(self.journey.page == Page::Target
+                && (self.target.choosing() || self.target.blocking_reason().is_some()))
             && !(self.journey.page == Page::Ready
                 && self.journey.destination == Some(Destination::Another))
             && !(self.live && self.journey.page == Page::Review && !self.journey.editing_choices())

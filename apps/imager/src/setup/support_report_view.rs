@@ -171,10 +171,13 @@ pub(crate) fn sections(report: &HardwareReport, placement: Placement) -> Vec<Box
 
 fn identity_section(report: &HardwareReport, placement: Placement) -> Section {
     let mut rows: Vec<Box<dyn Widget>> = vec![Box::new(
-        ListRow::new("setup.hardware.model", identity_label(report))
-            .icon(Icon::Monitor)
-            .secondary(source_label(report.identity.source, placement))
-            .two_line_secondary(),
+        ListRow::new(
+            "setup.hardware.model",
+            model_label(report).unwrap_or_else(|| t("installer-hardware-unknown-model")),
+        )
+        .icon(Icon::Monitor)
+        .secondary(source_label(report.identity.source, placement))
+        .two_line_secondary(),
     )];
     if let Some(variant) = &report.identity.variant {
         rows.push(fact_row(
@@ -230,7 +233,7 @@ fn identity_section(report: &HardwareReport, placement: Placement) -> Section {
     )
 }
 
-fn identity_label(report: &HardwareReport) -> String {
+pub(super) fn model_label(report: &HardwareReport) -> Option<String> {
     let identity = &report.identity;
     let parts = [identity.manufacturer.as_deref(), identity.model.as_deref()]
         .into_iter()
@@ -240,7 +243,7 @@ fn identity_label(report: &HardwareReport) -> String {
         .collect::<Vec<_>>();
     let label = parts.join(" ");
     if label.is_empty() {
-        return t("installer-hardware-unknown-model");
+        return None;
     }
     if let Some(variant) = identity
         .variant
@@ -248,12 +251,12 @@ fn identity_label(report: &HardwareReport) -> String {
         .map(str::trim)
         .filter(|variant| !variant.is_empty())
     {
-        return t_args(
+        return Some(t_args(
             "installer-hardware-model-with-variant",
             &[("model", label.into()), ("variant", variant.into())],
-        );
+        ));
     }
-    label
+    Some(label)
 }
 
 fn fact_row(id: &str, label: String, value: &str) -> Box<dyn Widget> {

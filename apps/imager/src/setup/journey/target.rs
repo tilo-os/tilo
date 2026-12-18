@@ -8,7 +8,7 @@ use hardware_report::{MAX_REPORT_BYTES, ReportSource, SupportReport};
 use tilo_process_services::portal::{OpenFileChannel, OpenFileOutcome, OpenedFile, PickRequest};
 use tilo_ui_base::icons::Icon;
 use tilo_ui_base::{tokens::Rhythm, tokens::TextRole};
-use tilo_ui_base::{widget::LabelPlacement, widget::Spacer, widget::Widget};
+use tilo_ui_base::{widget::LabelPlacement, widget::Widget};
 use ui::{
     widget::Button, widget::ButtonRole, widget::Column, widget::Field, widget::ListRow,
     widget::Row, widget::Section, widget::SectionHeader, widget::Text, widget::TextInput,
@@ -18,6 +18,7 @@ use ui::{
 use super::{Commands, InstallerPreviewEffect};
 use crate::layout;
 use crate::setup::strings::{t, t_args};
+use crate::setup::support_report_view::model_label;
 
 const FIELD_IDS: [(&str, &str); 5] = [
     ("manufacturer", "installer.target.manufacturer"),
@@ -97,42 +98,6 @@ fn select_profile(
     Ok("generic")
 }
 
-/// The manufacturer and model a report names, when it names both.
-fn model_label(report: &SupportReport) -> Option<String> {
-    let manufacturer = report
-        .identity
-        .manufacturer
-        .as_deref()
-        .map(str::trim)
-        .filter(|value| !value.is_empty());
-    let model = report
-        .identity
-        .model
-        .as_deref()
-        .map(str::trim)
-        .filter(|value| !value.is_empty());
-    match (manufacturer, model) {
-        (Some(manufacturer), Some(model)) => {
-            let label = format!("{manufacturer} {model}");
-            match report
-                .identity
-                .variant
-                .as_deref()
-                .map(str::trim)
-                .filter(|value| !value.is_empty())
-            {
-                Some(variant) => Some(t_args(
-                    "installer-hardware-model-with-variant",
-                    &[("model", label.into()), ("variant", variant.into())],
-                )),
-                None => Some(label),
-            }
-        }
-        (Some(value), None) | (None, Some(value)) => Some(value.to_string()),
-        (None, None) => None,
-    }
-}
-
 pub(super) struct Target {
     manufacturer: tilo_ui_base::LocalState<String>,
     model: tilo_ui_base::LocalState<String>,
@@ -143,6 +108,7 @@ pub(super) struct Target {
     report: Option<SupportReport>,
     picker: Option<OpenFileChannel>,
     error: Option<String>,
+    manual: bool,
     submitted: bool,
 }
 
@@ -158,12 +124,17 @@ impl Default for Target {
             report: None,
             picker: None,
             error: None,
+            manual: false,
             submitted: false,
         }
     }
 }
 
 impl Target {
+    pub(super) fn choosing(&self) -> bool {
+        self.report.is_none() && !self.manual
+    }
+
     pub(super) fn ready(&self) -> bool {
         !self.architecture().is_empty()
             && self.blocking_reason().is_none()
@@ -204,6 +175,7 @@ impl Target {
             }
             return Ok(());
         }
+        self.manual = true;
         self.architecture = architecture;
         self.error = None;
         Ok(())
@@ -303,6 +275,9 @@ impl Target {
         board: &str,
         sku: &str,
     ) {
+        self.manual = [manufacturer, model, variant, board, sku]
+            .iter()
+            .any(|s| !s.is_empty());
         self.manufacturer.set(manufacturer.to_owned());
         self.model.set(model.to_owned());
         self.variant.set(variant.to_owned());
@@ -324,6 +299,7 @@ impl Target {
             "sku" => self.sku.set(value),
             _ => return Err("installer-preview-invalid-choice"),
         }
+        self.manual = true;
         self.error = None;
         Ok(())
     }
@@ -399,6 +375,7 @@ impl Target {
     }
 
     pub(super) fn clear_report(&mut self) {
+        self.manual = true;
         self.report = None;
         self.error = None;
     }
@@ -455,6 +432,7 @@ impl Target {
     }
 
     pub(super) fn mark_submitted(&mut self) {
+        self.manual = true;
         self.submitted = true;
     }
 
@@ -541,20 +519,27 @@ impl Target {
         })
     }
 
+    pub(super) fn report_heading(&self) -> String {
+        if let Some(report) = &self.report
+            && report_profile(report).is_err()
+            && let Some(name) = model_label(report)
+        {
+            return name;
+        }
+        t("installer-preview-target-report-heading")
+    }
+
     pub(super) fn page(&self, commands: &Commands) -> Column {
         let mut body = layout::stack().with_rhythm(Rhythm::Sibling);
-        if self.report.is_none() {
-            body = body.push(Box::new(self.identity_section(commands)));
+        let media = self.media_profile();
+        if let Err(reason) = media {
+            body = body.push(Box::new(
+                Text::new(&t(reason))
+                    .with_id("installer.target.media-unavailable")
+                    .with_live(tilo_ui_base::a11y::Politeness::Polite),
+            ));
         }
-        if let Some(report) = self.effective_report() {
-            for section in crate::setup::support_report_view::sections(
-                &report,
-                crate::setup::support_report_view::Placement::AnotherComputer,
-            ) {
-                body = body.push(section);
-            }
-        }
-        body = body.push(Box::new(self.actions(commands)));
+        body = body.push(self.actions(commands, media.is_err()));
         if let Some(error) = &self.error {
             body = body.push(Box::new(
                 Text::new(error)
@@ -563,12 +548,24 @@ impl Target {
                     .with_live(tilo_ui_base::a11y::Politeness::Assertive),
             ));
         }
-        if let Err(reason) = self.media_profile() {
-            return body.push(Box::new(
-                Text::new(&t(reason))
-                    .with_id("installer.target.media-unavailable")
-                    .with_live(tilo_ui_base::a11y::Politeness::Polite),
-            ));
+        if self.choosing() {
+            return body;
+        }
+        if self.report.is_none() {
+            body = body.push(Box::new(self.identity_section(commands)));
+        }
+        // Individual components can all work under the current OS even when
+        // no Tilo image can boot. Don't offer that as a second verdict.
+        if media.is_err() {
+            return body;
+        }
+        if let Some(report) = self.effective_report() {
+            for section in crate::setup::support_report_view::sections(
+                &report,
+                crate::setup::support_report_view::Placement::AnotherComputer,
+            ) {
+                body = body.push(section);
+            }
         }
         body.push(Box::new(self.destination_check_section()))
     }
@@ -637,12 +634,6 @@ impl Target {
                     .with_live(tilo_ui_base::a11y::Politeness::Polite),
             ));
         }
-        rows.push(Box::new(
-            Text::new(&t("installer-preview-target-scan-hint"))
-                .with_role(TextRole::Caption)
-                .dimmed()
-                .with_id("installer.target.scan-hint"),
-        ));
         Section::titled(t("installer-preview-target-identity-heading"), rows)
     }
 
@@ -667,49 +658,76 @@ impl Target {
         t(key)
     }
 
-    fn actions(&self, commands: &Commands) -> Row {
+    fn actions(&self, commands: &Commands, unavailable: bool) -> Box<dyn Widget> {
         let choose = commands.clone();
-        let mut row = Row::new().no_wrap().push(Box::new(
-            Button::new(
-                "installer.target.import",
-                &t("installer-preview-target-import"),
-            )
-            .with_enabled(!self.busy())
-            .on_click(move || {
-                choose
-                    .borrow_mut()
-                    .push(InstallerPreviewEffect::ChooseTargetHardwareReport);
-            }),
+        let import = move || {
+            choose
+                .borrow_mut()
+                .push(InstallerPreviewEffect::ChooseTargetHardwareReport)
+        };
+        let clear = commands.clone();
+        let manual = move || {
+            clear
+                .borrow_mut()
+                .push(InstallerPreviewEffect::ClearTargetHardwareReport)
+        };
+        let file = t(if self.report.is_some() {
+            "installer-preview-target-replace"
+        } else {
+            "installer-preview-target-import"
+        });
+        let enter = t("installer-preview-target-use-model");
+        if self.choosing() {
+            let option = |id, title: String, icon, hint| {
+                ListRow::new(id, title)
+                    .icon(icon)
+                    .two_line_title()
+                    .secondary(t(hint))
+                    .secondary_lines(4)
+                    .emphasized(true)
+                    .disclosure()
+                    .with_enabled(!self.busy())
+            };
+            return Box::new(
+                layout::stack()
+                    .push(Box::new(
+                        option(
+                            "installer.target.import",
+                            file,
+                            Icon::HardDrive,
+                            "installer-preview-target-file-hint",
+                        )
+                        .on_activate(import),
+                    ))
+                    .push(Box::new(
+                        option(
+                            "installer.target.use-model",
+                            enter,
+                            Icon::Keyboard,
+                            "installer-preview-target-manual-hint",
+                        )
+                        .on_activate(manual),
+                    )),
+            );
+        }
+        let mut row = Row::new().push(Box::new(
+            Button::new("installer.target.import", &file)
+                .role(if unavailable {
+                    ButtonRole::Primary
+                } else {
+                    ButtonRole::Secondary
+                })
+                .with_enabled(!self.busy())
+                .on_click(import),
         ));
         if self.report.is_some() {
-            let clear = commands.clone();
             row = row.push(Box::new(
-                Button::new(
-                    "installer.target.use-model",
-                    &t("installer-preview-target-use-model"),
-                )
-                .role(ButtonRole::Plain)
-                .on_click(move || {
-                    clear
-                        .borrow_mut()
-                        .push(InstallerPreviewEffect::ClearTargetHardwareReport);
-                }),
+                Button::new("installer.target.use-model", &enter)
+                    .role(ButtonRole::Plain)
+                    .on_click(manual),
             ));
         }
-        let recheck = commands.clone();
-        row = row.push(Box::new(
-            Button::new(
-                "installer.target.recheck",
-                &t("installer-preview-target-recheck"),
-            )
-            .role(ButtonRole::Plain)
-            .on_click(move || {
-                recheck
-                    .borrow_mut()
-                    .push(InstallerPreviewEffect::RecheckTargetHardware);
-            }),
-        ));
-        row.push(Box::new(Spacer::new()))
+        Box::new(row)
     }
 
     fn destination_check_section(&self) -> Section {

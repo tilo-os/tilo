@@ -1090,31 +1090,25 @@ impl InstallerPreview {
                 if page == Page::Target =>
             {
                 self.target.set_field(&field, value)?;
-                return Ok(());
             }
             InstallerPreviewEffect::SetTargetArchitecture { architecture }
                 if page == Page::Target =>
             {
                 self.target.set_architecture(architecture)?;
-                return Ok(());
             }
             InstallerPreviewEffect::ChooseTargetHardwareReport if page == Page::Target => {
                 self.target.choose_report()?;
-                return Ok(());
             }
             InstallerPreviewEffect::ImportTargetHardwareReport { source_file }
                 if page == Page::Target =>
             {
                 self.target.import_file(&source_file)?;
-                return Ok(());
             }
             InstallerPreviewEffect::ClearTargetHardwareReport if page == Page::Target => {
                 self.target.clear_report();
-                return Ok(());
             }
             InstallerPreviewEffect::RecheckTargetHardware if page == Page::Target => {
                 self.target.recheck()?;
-                return Ok(());
             }
             InstallerPreviewEffect::SetPreviewDeviceName { value }
                 if page == Page::Devices || page == Page::Machine =>
@@ -1462,25 +1456,23 @@ impl InstallerPreview {
         self.dirty
     }
 
-    fn password_input_state(root: &dyn Widget) -> Vec<(String, String)> {
+    fn input_selections(root: &dyn Widget) -> Vec<(String, String)> {
         let mut states = Vec::new();
-        if matches!(
-            root.test_id(),
-            Some("installer.password" | "installer.confirmation")
-        ) && let Some(input) = root
-            .as_any()
-            .and_then(|widget| widget.downcast_ref::<TextInput>())
+        if let Some(id) = root.test_id()
+            && let Some(input) = root
+                .as_any()
+                .and_then(|widget| widget.downcast_ref::<TextInput>())
             && let Some(state) = tilo_ui_base::widget::undo_points::UndoPoints::get_state(input)
         {
-            states.push((root.test_id().unwrap().to_string(), state));
+            states.push((id.to_owned(), state));
         }
         for child in root.children() {
-            states.extend(Self::password_input_state(child));
+            states.extend(Self::input_selections(child));
         }
         states
     }
 
-    fn restore_password_input_state(root: &mut dyn Widget, states: &[(String, String)]) {
+    fn restore_input_selections(root: &mut dyn Widget, states: &[(String, String)]) {
         if let Some((_, state)) = states
             .iter()
             .find(|(id, _)| root.test_id() == Some(id.as_str()))
@@ -1491,7 +1483,7 @@ impl InstallerPreview {
             tilo_ui_base::widget::undo_points::UndoPoints::set_state(input, state);
         }
         for child in root.children_mut() {
-            Self::restore_password_input_state(child, states);
+            Self::restore_input_selections(child, states);
         }
     }
 
@@ -1864,6 +1856,14 @@ impl InstallerPreview {
                     t("installer-guided-host-unavailable"),
                 ));
             }
+        } else if self.journey.page == Page::Target
+            && let Some(reason) = self.target.blocking_reason()
+        {
+            statuses.push(EffectStatus::unavailable(
+                InstallerPreviewEffect::CONTINUE_PREVIEW,
+                "target_unavailable",
+                t(reason),
+            ));
         }
         if !self.direct_available() {
             statuses.push(EffectStatus::unavailable(
@@ -1970,17 +1970,17 @@ impl Widget for InstallerPreview {
                     .as_ref()
                     .and_then(|root| layout::focused_id(root.as_ref()))
             });
-            let password_state = if self.journey.page == Page::Password {
+            let selections = if matches!(self.journey.page, Page::Password | Page::Target) {
                 self.composed
                     .as_ref()
-                    .map(|root| Self::password_input_state(root.as_ref()))
+                    .map(|root| Self::input_selections(root.as_ref()))
                     .unwrap_or_default()
             } else {
                 Vec::new()
             };
             self.composed = Some(self.composition(theme));
             if let Some(root) = &mut self.composed {
-                Self::restore_password_input_state(root.as_mut(), &password_state);
+                Self::restore_input_selections(root.as_mut(), &selections);
             }
             if let (Some(focus), Some(root)) = (focus, &mut self.composed) {
                 layout::refocus(root.as_mut(), &focus);

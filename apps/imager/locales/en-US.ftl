@@ -260,9 +260,10 @@ installer-migrate-ticket-required = Enter the code from your other device.
 
 installer-preview-target-heading = Which computer will run Tilo?
 
-installer-preview-target-intro = Name that computer or import the hardware report it produced. The installer on that computer checks its disks, startup and protection before anything changes.
-
-installer-preview-target-identity-heading = The other computer
+installer-preview-target-intro = Enter the manufacturer, model and a variant, board or SKU.
+installer-preview-target-identity-heading = Computer details
+installer-preview-target-file-hint = Open Imager on that computer and choose “Save hardware report”.
+installer-preview-target-manual-hint = Use the model and processor listed in system information.
 
 installer-preview-target-manufacturer-label = Manufacturer
 
@@ -290,11 +291,11 @@ installer-report-saved = Report saved. Review the details before sharing.
 installer-report-failed = Couldn’t save the report. Try a new file name in a writable folder.
 installer-preview-target-import = Import hardware report…
 
-installer-preview-target-use-model = Name a model instead
+installer-preview-target-use-model = Enter manually
 
-installer-preview-target-recheck = Check again
+installer-preview-target-replace = Choose another file…
 
-installer-preview-target-scan-hint = On the other computer, choose “Save hardware report” on Imager’s first screen. Bring the saved file here.
+installer-preview-target-report-heading = Hardware report
 
 installer-preview-target-report-invalid = That file is not a Tilo hardware report for another computer.
 
