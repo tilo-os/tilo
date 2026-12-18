@@ -2777,6 +2777,35 @@ test('a jump across the dock transfers lift directly and reverses without a flas
   await tab.evaluate('pane.dispose()');
 });
 
+test('a dock label follows motion across a raised face during a layout change', async t => {
+  const tab = await dockFixture(t);
+  for (const vertical of [false, true]) {
+    const center = await tab.evaluate(`(() => {
+      window.lane = document.querySelectorAll('.w-drag-run')[+${vertical}];
+      const r = lane.children[2].getBoundingClientRect();
+      return {x:r.x+r.width/2, y:r.y+r.height/2};
+    })()`);
+    const move = point => tab.send('Input.dispatchMouseEvent', {type:'mouseMoved', ...point});
+    await move(center);
+    await settledDock(tab, vertical);
+    await tab.waitFor("document.querySelector('.w-dock-label')?.textContent === 'App 2'");
+    await move(vertical ? {...center,x:center.x+14} : {...center,y:center.y-14});
+    // A window covers the old point only. Rechecking the hit after a
+    // layout change must leave the name over the still-hovered part of the app.
+    await tab.evaluate(`(() => {
+      window.cover = document.body.appendChild(document.createElement('div'));
+      cover.style.cssText = 'position:fixed;z-index:9999;width:10px;height:10px;left:${center.x-5}px;top:${center.y-5}px';
+      lane.style.paddingBottom = "1px";
+    })()`);
+    await settledDock(tab, vertical);
+    assert.equal(await tab.evaluate("document.querySelector('.w-dock-label')?.textContent"), 'App 2');
+    await tab.evaluate('cover.remove()');
+    await move({x:2,y:2});
+    await settledDock(tab, vertical);
+  }
+  await tab.evaluate('pane.dispose()');
+});
+
 test('crossing the gap above the shelf keeps the next raised app reachable', async t => {
   const tab = await dockFixture(t);
   for (const vertical of [false, true]) {

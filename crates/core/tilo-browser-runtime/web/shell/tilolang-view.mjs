@@ -3923,7 +3923,12 @@ function dockMotion(surface) {
       // Crossing the thickness of a stationary dock changes the hit label
       // but not the wave. Leave the settled transforms alone.
       if (event.type === 'pointermove' && pointer && !pointer.layer && !frame &&
-          geometry && !geometry.stale && (geometry.vertical ? event.clientY : event.clientX) === axis) return;
+          geometry && !geometry.stale && (geometry.vertical ? event.clientY : event.clientX) === axis) {
+        // Scroll and gutter hit tests still need the latest point.
+        pointer.x = event.clientX;
+        pointer.y = event.clientY;
+        return;
+      }
       pointer = event.type === 'focusin'
         ? {layer:event.target.closest('.w-layer')}
         : {x:event.clientX, y:event.clientY, handoff:pointer?.handoff};
