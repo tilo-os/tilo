@@ -478,6 +478,80 @@ impl tilolang_engine::Provider for Painter {
     }
 }
 
+/// Opening a window runs without a broker invocation. Its job must finish even
+/// when no view asks for progress, and later turns must not repeat the edit.
+#[test]
+fn opening_a_window_receives_its_job_result_once() {
+    let device = device();
+    tilolang_engine::register(PAINTER, Arc::new(Painter));
+    let source = r#"app so.tilo.painter "Painter" (icon: .hash, category: .utility)
+op "page.paint"
+type Page {
+    words: Text = ""
+}
+root Page
+default view painting for Page
+
+/// Read the page once when it opens.
+opened action load(p: Page) {
+    if p.words == "" {
+        match engine.start("page.paint", "second", progress: j -> moved(p, j), done: j -> finished(p, j)) {
+            .ok(_) => { p.words = "Loading" }
+            .err(why) => { p.words = why }
+        }
+    }
+}
+
+/// Report progress even if the first record already says done.
+action moved(p: Page, j: host.Job) {
+    p.words = "{p.words} {j.done}"
+}
+
+/// Each completion adds one mark.
+action finished(p: Page, j: host.Job) {
+    p.words = "{p.words} of {j.total}"
+}
+
+view painting(p: Page) {
+    ui.Text(p.words)
+}
+"#;
+    let compiled = compile(source, &tilolang::IdsLock::new(), &[])
+        .unwrap_or_else(|diagnostics| panic!("the page compiles: {diagnostics:?}"));
+    let bus = Rc::<Bus>::default();
+    bus.wake_on_answers(wake());
+    let route = RouteSpec::app(PAINTER, uuid::Uuid::new_v4());
+    let mut host = TilolangProcess::new(wake());
+    let (window, _) = opened(
+        &mut host,
+        Bundle::new(&compiled, []),
+        &route,
+        &bus,
+        tilolang_process::hosted::memory_content(),
+        true,
+    );
+    let mut window = window.expect("the page opens");
+    settle(&mut host, &mut window);
+    assert_eq!(root_text(&host, "words"), "Loading");
+    let FromProcess::EngineStart(job) = said(&device) else {
+        panic!("the device is asked to paint");
+    };
+    assert!(job.invocation.is_empty());
+    let (_, id) = tilo_actions::remote::parse_job_path(&job.job).expect("a job path");
+    bus.publish_device_record(
+        &tilo_actions::remote::device_record_space(&DEVICE),
+        tilo_actions::remote::DEVICE_JOBS,
+        &id,
+        serde_json::json!({
+            "id": id, "app": PAINTER, "op": "page.paint", "state": "done",
+            "detail": { "done": 4, "total": 4 },
+        }),
+    );
+    settle(&mut host, &mut window);
+    settle(&mut host, &mut window);
+    assert_eq!(root_text(&host, "words"), "Loading 4 of 4");
+}
+
 #[test]
 fn a_window_that_did_not_start_a_job_follows_it_from_the_devices_records() {
     let _ = tracing_subscriber::fmt().with_test_writer().try_init();

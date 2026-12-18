@@ -33,9 +33,12 @@ use tilo_actions::remote::{
 use tilo_process_services::time::{Duration, Instant};
 use tilolang_tilo::instance::Instance;
 use tilolang_tilo::invocations::{Invocation, invocation_in, invoked};
+use tilolang_tilo::runtime::host_work::JobHandlers;
+#[cfg(feature = "app-launch")]
+use tilolang_tilo::runtime::ids::MemberId;
 use tilolang_tilo::runtime::platform::call_place;
 use tilolang_tilo::runtime::value::ResourceRef;
-use tilolang_tilo::runtime::{Invoked, LineRun};
+use tilolang_tilo::runtime::{Actor, InvokeOutcome, Invoked, LineRun, Runtime};
 
 /// How often the record of an invocation that runs or waits is read again.
 const READ_AGAIN: Duration = Duration::from_millis(1000);
@@ -63,6 +66,7 @@ pub struct Invocations {
     queued: Vec<RemoteActionMessage>,
     /// Each engine job a view read, by its path.
     jobs: BTreeMap<String, FollowedJob>,
+    pub(crate) window_jobs: WindowJobs,
     /// The job reads in flight, by their correlation: the path of the job each asks for.
     job_reads: BTreeMap<u64, String>,
     link_ready: bool,
@@ -71,9 +75,64 @@ pub struct Invocations {
 /// How long a read of a job that has not ended waits for its next move.
 const JOB_WAIT: Duration = Duration::from_secs(10);
 
+/// Only the instance that started a job outside a served invocation runs
+/// its callbacks. Never take the callback or the actor from the job record.
+#[derive(Clone, Default)]
+pub(crate) struct WindowJobs(std::rc::Rc<std::cell::RefCell<Vec<WindowJob>>>);
+
+struct WindowJob {
+    path: String,
+    actor: Actor,
+    handlers: JobHandlers,
+}
+
+impl WindowJob {
+    fn deliver(&self, runtime: &Runtime, record: &Value, ended: bool) {
+        // The device queues a job before its first progress report. Its
+        // terminal record is also its final progress, even for a fast job.
+        if record.get("state").and_then(Value::as_str) == Some("queued") {
+            return;
+        }
+        if let Some(progress) = &self.handlers.progress {
+            self.call(runtime, progress, record);
+        }
+        if ended && let Some(done) = &self.handlers.done {
+            self.call(runtime, done, record);
+        }
+    }
+
+    fn call(&self, runtime: &Runtime, handler: &Value, record: &Value) {
+        let path = &self.path;
+        let call = match runtime.job_call(handler, record) {
+            Ok(call) => call,
+            Err(error) => {
+                tracing::warn!(%path, %error, "invalid job callback");
+                return;
+            }
+        };
+        match runtime.invoke_action(&self.actor, call) {
+            Ok(InvokeOutcome::Denied) => tracing::warn!(%path, "window job action denied"),
+            Ok(_) => {}
+            Err(error) => tracing::warn!(%path, %error, "window job action failed"),
+        }
+    }
+}
+
+impl WindowJobs {
+    #[cfg(feature = "app-launch")]
+    pub(crate) fn keep(&self, path: &str, person: &str, handlers: &JobHandlers) {
+        self.0.borrow_mut().push(WindowJob {
+            path: path.to_owned(),
+            actor: Actor::Member(MemberId::person(person)),
+            handlers: handlers.clone(),
+        });
+    }
+}
+
 /// One engine job a view reads.
 #[derive(Default)]
 struct FollowedJob {
+    local: Option<WindowJob>,
     /// Where its record is (`devices/<device>`, and its id there); `None` for a job this process
     /// runs with no device, read where it runs.
     address: Option<(String, String)>,
@@ -135,6 +194,7 @@ impl Invocations {
             lines_moved: BTreeSet::new(),
             queued: Vec::new(),
             jobs: BTreeMap::new(),
+            window_jobs: WindowJobs::default(),
             job_reads: BTreeMap::new(),
             link_ready: false,
         }
@@ -319,6 +379,12 @@ impl Invocations {
             self.rejoined();
         }
         self.link_ready = ready;
+        for job in self.window_jobs.0.take() {
+            self.follow_job(&job.path);
+            if let Some(followed) = self.jobs.get_mut(&job.path) {
+                followed.local = Some(job);
+            }
+        }
         self.follow_jobs();
         for read in instance.invoked_read() {
             if read.starts_with(REPLY_MODEL_PREFIX) {
@@ -469,6 +535,13 @@ impl Invocations {
                 }
                 if let Some(record) = &followed.record {
                     host.runtime().set_job(path, record);
+                    if let Some(job) = &followed.local {
+                        let ended = followed.ended();
+                        job.deliver(host.runtime(), record, ended);
+                        if ended {
+                            followed.local = None;
+                        }
+                    }
                 }
                 followed.told = true;
             }

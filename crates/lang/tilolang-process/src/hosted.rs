@@ -692,6 +692,8 @@ struct HostPlatform {
     workspace: String,
     /// The folders this instance watches, shared with the frames that run their actions.
     watches: Rc<crate::files::Watches>,
+    #[cfg(feature = "app-launch")]
+    window_jobs: crate::invocations::WindowJobs,
     /// The platform packages this bundle uses, loaded into its host before the bundle links.
     platform: Rc<RefCell<Roots>>,
     /// Why a package this instance needs did not load, once its host opened: what refuses the
@@ -1227,12 +1229,17 @@ impl Platform for HostPlatform {
             .as_ref()
             .filter(|_| !waited && crate::engines::recorded())
             .map(|served| served.invocation);
-        let mut handlers = self.published_handlers(app, handlers)?;
+        // Opening a window runs locally. There is no broker invocation to own
+        // its callbacks, so follow the same job record in this instance.
+        let local = served.is_none()
+            && crate::engines::recorded()
+            && (handlers.done.is_some() || handlers.progress.is_some());
+        let mut published = self.published_handlers(app, handlers)?;
         if waited {
-            if !handlers.is_object() {
-                handlers = serde_json::json!({});
+            if !published.is_object() {
+                published = serde_json::json!({});
             }
-            if let Some(fields) = handlers.as_object_mut() {
+            if let Some(fields) = published.as_object_mut() {
                 fields.insert(
                     runtime_portal::process_link::JOB_WAITED.to_owned(),
                     serde_json::Value::Bool(true),
@@ -1244,37 +1251,31 @@ impl Platform for HostPlatform {
             workspace: &self.workspace,
             invocation: &invocation,
             by: &by,
-            handlers: &handlers,
+            handlers: &published,
         };
-        if step {
-            let Some(recorded) = crate::engines::record_here(&caller, op) else {
-                // No device keeps this process's jobs: the runtime records the job here.
-                return Ok(format!("job-{}", uuid::Uuid::new_v4().simple()));
-            };
-            let recorded = recorded?;
-            let path = recorded.path().to_owned();
-            self.step_jobs.borrow_mut().insert(path.clone(), recorded);
+        let answer = if step {
+            match crate::engines::record_here(&caller, op) {
+                Some(recorded) => {
+                    let recorded = recorded?;
+                    let path = recorded.path().to_owned();
+                    self.step_jobs.borrow_mut().insert(path.clone(), recorded);
+                    Ok(path)
+                }
+                None => Ok(format!("job-{}", uuid::Uuid::new_v4().simple())),
+            }
+        } else if loaded {
+            crate::engines::start_loaded(&caller, op, input, |job, moved| {
+                crate::loaded_engines::start(self.store()?, app, job, op, input, moved)
+            })
+        } else {
+            crate::engines::start(&caller, op, input)
+        };
+        if let Ok(path) = &answer {
             if let Some(invocation) = answered {
                 answered_by_job(invocation);
+            } else if local {
+                self.window_jobs.keep(path, &by, handlers);
             }
-            return Ok(path);
-        }
-        if loaded {
-            let answer = crate::engines::start_loaded(&caller, op, input, |job, moved| {
-                crate::loaded_engines::start(self.store()?, app, job, op, input, moved)
-            });
-            if answer.is_ok()
-                && let Some(invocation) = answered
-            {
-                answered_by_job(invocation);
-            }
-            return answer;
-        }
-        let answer = crate::engines::start(&caller, op, input);
-        if answer.is_ok()
-            && let Some(invocation) = answered
-        {
-            answered_by_job(invocation);
         }
         answer
     }
@@ -2467,6 +2468,7 @@ struct Opened {
     /// The platform roots the instance reads the device through, shared with the host.
     roots: Rc<RefCell<Roots>>,
     watches: Rc<crate::files::Watches>,
+    invocations: Invocations,
     used: Vec<Used>,
     personal: PersonalDocument,
     /// The checks the project's host runs for the instance's served invocations.
@@ -2624,7 +2626,10 @@ fn open_instance(
     let checks_us = opening.elapsed().as_micros();
     #[cfg(feature = "app-launch")]
     let terminals = Rc::new(RefCell::new(Terminals::default()));
+    let invocations = Invocations::new(&spec.workspace);
     let platform = HostPlatform {
+        #[cfg(feature = "app-launch")]
+        window_jobs: invocations.window_jobs.clone(),
         #[cfg(feature = "app-launch")]
         terminals: Rc::clone(&terminals),
         bundle: Arc::clone(bundle),
@@ -2719,6 +2724,7 @@ fn open_instance(
         verdicts,
         roots,
         watches,
+        invocations,
         used,
         personal,
         checks,
@@ -2832,6 +2838,7 @@ impl Hosted {
             verdicts,
             roots: platform_roots,
             watches,
+            invocations,
             used,
             personal,
             checks,
@@ -2863,7 +2870,7 @@ impl Hosted {
             callees: Rc::new(callees_of(&bundle, &spec.workspace, &spec.provided)),
             presence: Presence::new(&spec.app, &spec.person),
             calls: Calls::new(&spec.person),
-            invocations: Invocations::new(&spec.workspace),
+            invocations,
             spec,
             bundle,
             instance,
