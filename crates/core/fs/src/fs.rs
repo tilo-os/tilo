@@ -2323,7 +2323,11 @@ impl QuickFS {
     pub fn account(&self) -> Option<u32> {
         match self.owner {
             Some((uid, _)) => Some(uid).filter(|&uid| uid != 0),
+            #[cfg(unix)]
             None => Some(rustix::process::geteuid().as_raw()),
+            // No implicit Unix account on platforms without effective UIDs.
+            #[cfg(not(unix))]
+            None => None,
         }
     }
 

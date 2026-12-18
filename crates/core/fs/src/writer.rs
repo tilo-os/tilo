@@ -234,6 +234,7 @@ impl WriterResolver {
 }
 
 /// Clock ticks after boot now, as a process's start time in its `stat` counts them.
+#[cfg(target_os = "linux")]
 #[must_use]
 pub fn ticks_since_boot() -> u64 {
     let mut now = libc::timespec {
@@ -250,6 +251,14 @@ pub fn ticks_since_boot() -> u64 {
     seconds
         .saturating_mul(per_second)
         .saturating_add(nanos.saturating_mul(per_second) / 1_000_000_000)
+}
+
+/// Only Linux supplies the /proc start ticks used to identify a FUSE caller.
+/// A different clock must never make a later process appear older than the request.
+#[cfg(not(target_os = "linux"))]
+#[must_use]
+pub const fn ticks_since_boot() -> u64 {
+    0
 }
 
 #[derive(Clone, Debug)]
