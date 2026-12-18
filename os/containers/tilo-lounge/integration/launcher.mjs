@@ -121,13 +121,16 @@ async function railMenus(tab, url) {
     await tab.send('Input.dispatchKeyEvent', {type: 'keyDown', ...pressed, text: name === 'Enter' ? '\r' : ''});
     await tab.send('Input.dispatchKeyEvent', {type: 'keyUp', ...pressed});
   };
-  const press = async target => {
+  const press = async (target, touch = false) => {
     const point = await tab.evaluate(`(() => {
       const button = ${target};
       const {x, y, width, height} = button.getBoundingClientRect();
       return [x + width / 2, y + height / 2];
     })()`);
-    await click(tab, ...point);
+    if (!touch) return click(tab, ...point);
+    const [x, y] = point;
+    await tab.send('Input.dispatchTouchEvent', {type: 'touchStart', touchPoints: [{x, y}]});
+    await tab.send('Input.dispatchTouchEvent', {type: 'touchEnd', touchPoints: []});
   };
   const open = async (target = 'workspaceButton()') => {
     await press(target);
@@ -147,6 +150,7 @@ async function railMenus(tab, url) {
     await until(tab, `document.querySelectorAll('.w-window-tab').length === ${i + 1} && panel()?.querySelector('input')`,
       'a new Browser tab');
   }
+  await closeWorkspacePage(tab, size, press, open);
   await tab.evaluate(`(() => {
     const input = panel().querySelector('input');
     input.focus();
@@ -226,4 +230,60 @@ async function railMenus(tab, url) {
   await key(tab, 'Escape');
   await open('profile()');
   await key(tab, 'Escape');
+}
+
+// Leave an unsent address in the selected tab. No workspace action or
+// keyboard shortcut should be necessary to get back to it.
+async function closeWorkspacePage(tab, size, press, open) {
+  await press('panel().querySelector("input")');
+  await tab.send('Input.insertText', {text: 'Unsent address'});
+  await tab.evaluate(`window.address = panel().querySelector("input");
+    window.named = name => [...rail.querySelectorAll('button')].find(button =>
+      (button.ariaLabel || button.innerText.trim()) === name)`);
+  const leave = async (touch = false) => {
+    await until(tab, '!!named("Schließen") && !!address.closest("[inert]")', 'Workspaces covering the app');
+    if (touch) {
+      await tab.evaluate(`(() => {
+        const page = rail.querySelector('.w-scroll');
+        page.scrollTop = page.scrollHeight;
+      })()`);
+      await until(tab, 'rail.querySelector(".w-scroll").scrollTop > 0', 'the scrolled workspace page');
+    }
+    assert.ok(await tab.evaluate(`(() => {
+      const button = named('Schließen');
+      const r = button.getBoundingClientRect();
+      return r.top >= 0 && r.bottom <= innerHeight && r.left >= 0 && r.right <= innerWidth &&
+        button.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2));
+    })()`), 'Close is visible and receives the press');
+    await press('named("Schließen")', touch);
+    await until(tab, '!!workspaceButton() && !address.closest("[inert]")', 'the uncovered app');
+    assert.ok(await tab.evaluate('panel().querySelector("input") === address && address.value === "Unsent address"'));
+  };
+  await open();
+  await press('named("Alle Arbeitsbereiche")');
+  await leave();
+
+  for (const compact of [false, true]) {
+    if (compact) {
+      await size(320, 240);
+      await until(tab, 'strip()?.matches(".w-row")', 'the compact rail');
+      await tab.send('Emulation.setTouchEmulationEnabled', {enabled: true, maxTouchPoints: 1});
+      await press('named("Alle Apps")', true);
+      await until(tab, '!!rail.querySelector(".w-panel-body .w-list-row")', 'the installed apps');
+    }
+    await press('named("Suchen")', compact);
+    const row = `rail.querySelector('[data-val="do:workspaces"]')`;
+    await until(tab, `!!${row}`, 'Workspaces in Search');
+    await tab.evaluate(`new Promise(resolve => {
+      ${row}.scrollIntoView({block: 'center'});
+      requestAnimationFrame(() => requestAnimationFrame(() => resolve(true)));
+    })`);
+    await press(row, compact);
+    await leave(compact);
+    const trigger = compact ? 'Alle Apps' : 'Suchen';
+    assert.ok(await tab.evaluate(`document.activeElement === named('${trigger}')`), 'the initiating launcher button');
+  }
+  await tab.send('Emulation.setTouchEmulationEnabled', {enabled: false});
+  await size(1200, 800);
+  await until(tab, 'strip()?.matches(".w-col")', 'the desktop rail');
 }

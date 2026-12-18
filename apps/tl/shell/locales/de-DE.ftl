@@ -3079,6 +3079,7 @@ d-5qnhyrqu = Arbeitsbereich
     .w-workspace = Arbeitsbereich
 
 d-vn3euurt = Web-Shell
+    .w-close = Schließen
     .w-search = Suchen
     .w-all-apps = Alle Apps
     .w-live-activity = Live-Aktivität

@@ -40,7 +40,18 @@ view web(a: Layout) {
                 }
             }
         } else if device.overlays.here == "workspaces" {
-            workspaces()
+            // The page covers the rail. Keep its way out in reach as the page scrolls.
+            stack(gap: .none, fill) {
+                row(padding: .tight, align: .center) {
+                    spacer
+                    ui.Button("Close", icon: .x, role: .plain, size: .large) {
+                        on press: device.close_surface(device.overlays, part: "workspaces")
+                    }
+                }
+                scroll(fill) {
+                    workspaces()
+                }
+            }
         } else if space.height < 10.0 {
             // The workspace reserves its own view controls outside this rail.
             // Fit the pins between the workspace, apps, search and profile controls.
