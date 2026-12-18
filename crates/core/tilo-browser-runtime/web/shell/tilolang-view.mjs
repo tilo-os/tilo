@@ -1503,28 +1503,35 @@ function runGestures(surface, send, restDock) {
   return {reset,refresh,dispose() { reset(); sizes.disconnect(); controller.abort(); }};
 }
 
-// Keep both ends in one mounted app. Only an opaque drag identifier leaves
-// the page. The bridge resolves the resource and target from the live tree.
-function resourceDrops(surface, send) {
+// Panes mounted by the same workspace client share one drag. Only an opaque
+// nonce enters DataTransfer. The bridge resolves both nodes from live pages.
+const resourceDrags = new WeakMap();
+function resourceDrops(surface, send, pane, handle) {
   const win = surface.ownerDocument.defaultView;
   const controller = new win.AbortController();
   const on = (type, listener) => surface.addEventListener(type, listener, {signal:controller.signal});
   const format = 'application/x-tilo-local-drag';
-  let drag, over, overKey;
-  function highlight(target) {
-    if (target === over && target?.dataset.k === overKey) return;
-    over?.removeAttribute('data-over');
-    over = target;
-    overKey = target?.dataset.k;
-    over?.setAttribute('data-over', '');
+  const {client, workspace, viewer} = pane ?? {};
+  const scope = client ?? surface;
+  function highlight(drag, target) {
+    if (!drag || (target === drag.over && target?.dataset.k === drag.overKey)) return;
+    drag.over?.removeAttribute('data-over');
+    drag.over = target;
+    drag.overKey = target?.dataset.k;
+    target?.setAttribute('data-over', '');
   }
   function clear() {
-    highlight(null);
-    drag = null;
+    const drag = resourceDrags.get(scope);
+    highlight(drag, null);
+    drag?.source.removeAttribute('data-dragging');
+    resourceDrags.delete(scope);
   }
-  function destination(event) {
-    if (!drag || !surface.contains(drag.source) || drag.source.dataset.k !== drag.key ||
-        drag.source.dataset.resource !== drag.id || !event.dataTransfer?.types.includes(format)) return;
+  function destination(event, drag) {
+    if (!drag || !drag.surface.contains(drag.source) || !drag.source.isConnected ||
+        drag.source.dataset.k !== drag.key || drag.source.dataset.resource !== drag.id ||
+        !event.dataTransfer?.types.includes(format)) return;
+    if (drag.surface !== surface && (!workspace || !viewer || workspace !== drag.workspace ||
+        viewer !== drag.viewer || workspace !== client.workspace || viewer !== client.peer?.userPublicKey)) return;
     const target = event.target.closest?.('.w-drop-target[data-drop-ev="drop"][data-k]:not([data-guide-for])');
     if (target && surface.contains(target) && !drag.source.contains(target)) return target;
   }
@@ -1533,34 +1540,43 @@ function resourceDrops(surface, send) {
     const source = event.target;
     if (event.defaultPrevented || !event.dataTransfer ||
         !source.matches?.('.w-drag-source[data-resource][data-k]:not([data-edge-handle])')) return;
-    const token = win.crypto.getRandomValues(new Uint32Array(4)).join("-");
+    const token = win.crypto.getRandomValues(new Uint32Array(4)).join('-');
     event.dataTransfer.setData(format, token);
     event.dataTransfer.effectAllowed = 'copy';
-    drag = {source, key:source.dataset.k, id:source.dataset.resource, token};
+    source.setAttribute('data-dragging', '');
+    resourceDrags.set(scope, {surface, handle, workspace, viewer, source,
+      key:source.dataset.k, id:source.dataset.resource, token});
   });
   on('dragover', event => {
-    const target = destination(event);
-    highlight(target);
+    const drag = resourceDrags.get(scope);
+    const target = destination(event, drag);
+    highlight(drag, target);
     if (!target) return;
     event.preventDefault();
     event.dataTransfer.dropEffect = 'copy';
   });
   on('dragleave', event => {
-    if (over && !over.contains(event.relatedTarget)) highlight(null);
+    const drag = resourceDrags.get(scope);
+    if (drag?.over && surface.contains(drag.over) && !drag.over.contains(event.relatedTarget)) highlight(drag, null);
   });
   on('drop', event => {
-    const target = destination(event);
-    const held = drag;
-    const current = target === over && target?.dataset.k === overKey;
+    const drag = resourceDrags.get(scope);
+    const target = destination(event, drag);
+    const current = target && target === drag.over && target.dataset.k === drag.overKey;
     clear();
-    if (!target || !current || event.dataTransfer.getData(format) !== held.token) return;
+    if (!current || event.dataTransfer.getData(format) !== drag.token) return;
     event.preventDefault();
     const box = target.getBoundingClientRect();
-    send({kind:'fire', event:'drop', key:target.dataset.k, source:held.key,
+    send({kind:'fire', event:'drop', key:target.dataset.k, source:drag.key,
+      ...(drag.surface === surface ? {} : {sourceHandle:drag.handle}),
       value:[Math.floor(event.clientX-box.left), Math.floor(event.clientY-box.top)]});
   });
   on('dragend', clear);
-  return () => { clear(); controller.abort(); };
+  return () => {
+    const drag = resourceDrags.get(scope);
+    if (drag?.surface === surface || (drag?.over && surface.contains(drag.over))) clear();
+    controller.abort();
+  };
 }
 
 // Edge guides are behind the workspace. Hit-test their resting rectangles
@@ -3358,7 +3374,7 @@ export function mountTilolangApp({
 
   const styleEl = doc.createElement('style');
   const surface = doc.createElement('div');
-  let dock, runs, flights, canvases, drawings, edges, disposeDrops, audio, tools;
+  let dock, runs, flights, canvases, drawings, edges, disposeDrops, dragPane, audio, tools;
   surface.style.cssText = 'flex:1;min-height:0;width:100%;height:100%;position:relative;display:flex;flex-direction:column;';
 
   // The desktop scrolls its canvas, documents and docks independently.
@@ -4399,8 +4415,8 @@ export function mountTilolangApp({
     flights?.refresh();
     if (!drawings && html.includes('w-drawing')) drawings = drawingGestures(surface, sendWebCmd);
     drawings?.refresh();
-    if (html.includes('data-drop-ev') && html.includes('w-drag-source')) {
-      disposeDrops ??= resourceDrops(surface, sendWebCmd);
+    if (html.includes('data-drop-ev') || html.includes('w-drag-source')) {
+      disposeDrops ??= resourceDrops(surface, sendWebCmd, dragPane, handle);
     } else if (disposeDrops) {
       disposeDrops();
       disposeDrops = null;
@@ -5594,6 +5610,8 @@ export function mountTilolangApp({
       }
       if (disposed) return;
       if (handle != null) {
+        disposeDrops?.();
+        disposeDrops = null;
         try { engine.mod.web_close_app(handle); } catch {}
         handle = null;
       }
@@ -5605,22 +5623,26 @@ export function mountTilolangApp({
       if (locale) opts.locale = locale;
       const viewerId = client?.peer?.userPublicKey || '';
       if (viewerId) {
+        if (!documentView && client.workspace) opts.dragWorkspace = client.workspace;
         opts.viewerId = viewerId;
         opts.viewerName = client?.member?.label || 'You';
       }
       if (wantsExtraEmbeds) {
         opts.extraPackages = [...EXTRA_EMBED_PACKAGES];
       }
-      let opened = JSON.parse(
+      const openPage = () => JSON.parse(
         engine.mod.web_open_app(engine.filesCached ? '' : engine.filesJson, appDir, JSON.stringify(opts)),
       );
-      // Graceful fallback when running against a WASM build that does not yet accept `extraPackages`.
-      if (!opened.ok && opts.extraPackages && /unknown field.*extraPackages/i.test(String(opened.message || ''))) {
-        const {extraPackages: _dropExtra, ...fallbackOpts} = opts;
-        opened = JSON.parse(
-          engine.mod.web_open_app(engine.filesCached ? '' : engine.filesJson, appDir, JSON.stringify(fallbackOpts)),
-        );
+      let opened = openPage();
+      // A cached module may predate pane transfers or extra packages. Only
+      // share drag state if the module accepted the workspace scope.
+      for (const key of ['dragWorkspace', 'extraPackages']) {
+        if (!opened.ok && opts[key] && new RegExp('unknown field .?' + key, 'i').test(opened.message)) {
+          delete opts[key];
+          opened = openPage();
+        }
       }
+      dragPane = opts.dragWorkspace ? {client,workspace:opts.dragWorkspace,viewer:viewerId} : null;
       if (disposed) {
         if (opened.ok && opened.handle != null) engine.mod.web_close_app(opened.handle);
         return;

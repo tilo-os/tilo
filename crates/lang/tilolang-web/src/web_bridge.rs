@@ -246,6 +246,7 @@ pub struct WebUiPage {
     activity: BTreeMap<String, tilolang_runtime::Invoked>,
     approvals: BTreeMap<String, tilolang_tilo::invocations::Invocation>,
     viewer_id: Option<String>,
+    pub(crate) drag_workspace: Option<String>,
     store_generation: u64,
     history_page: Option<tilolang_runtime::ResourceRef>,
     foreign_calls: Rc<RefCell<Vec<Json>>>,
@@ -324,6 +325,7 @@ impl WebUiPage {
             history_start: BTreeMap::new(),
             activity: BTreeMap::new(),
             approvals: BTreeMap::new(),
+            drag_workspace: None,
             viewer_id: staging
                 .viewer_id
                 .filter(|id| !id.is_empty())
@@ -866,11 +868,36 @@ impl WebUiPage {
             .collect()
     }
 
+    pub(crate) fn drag_to(&self, to: &Self, key: &str) -> Option<String> {
+        if self.viewer_id.is_none()
+            || self.viewer_id != to.viewer_id
+            || self.drag_workspace.is_none()
+            || self.drag_workspace != to.drag_workspace
+        {
+            return None;
+        }
+        let (_, node) = self.window.find_node(key)?;
+        match node.props.get("resource") {
+            Some(WireVal::Text(id)) if node.kind == "ui.DragSource" && !id.is_empty() => {
+                Some(id.clone())
+            }
+            _ => None,
+        }
+    }
+
+    pub fn act(&mut self, cmd: &Json) -> Result<String, String> {
+        self.act_with_drag(cmd, None)
+    }
+
     #[allow(
         clippy::too_many_lines,
         reason = "dispatches every web UI interaction command to ProtocolWindow and WebWindow"
     )]
-    pub fn act(&mut self, cmd: &Json) -> Result<String, String> {
+    pub(crate) fn act_with_drag(
+        &mut self,
+        cmd: &Json,
+        dragged: Option<&str>,
+    ) -> Result<String, String> {
         let action = cmd
             .get("a")
             .or_else(|| cmd.get("kind"))
@@ -1035,46 +1062,58 @@ impl WebUiPage {
                 } else if ev == "drop"
                     && let Some(source) = cmd.get("source").and_then(Json::as_str)
                 {
-                    // Resolve the drag payload from the live view, including after a rerender.
-                    let Some((level, node)) = self.window.find_node(source) else {
+                    let Some((level, target)) = self.window.find_node(key) else {
                         return Ok(self.render());
                     };
-                    let Some((destination, target)) = self.window.find_node(key) else {
-                        return Ok(self.render());
-                    };
-                    if destination != level || !target.events.contains_key("drop") {
-                        return Ok(self.render());
-                    }
                     let Some(Json::Array(at)) = val_json else {
                         return Ok(self.render());
                     };
-                    let id = if target.kind == "ui.DropTarget" {
-                        let Some(WireVal::Text(id)) = node.props.get("resource") else {
-                            return Ok(self.render());
-                        };
-                        if node.kind != "ui.DragSource" || id.is_empty() {
-                            return Ok(self.render());
-                        }
-                        if let Some(WireVal::List(allowed)) = target.props.get("guide_for")
-                            && !allowed.is_empty()
-                            && !allowed
-                                .iter()
-                                .any(|v| matches!(v, WireVal::Text(value) if value == id))
+                    if !target.events.contains_key("drop") {
+                        return Ok(self.render());
+                    }
+                    let id = if let Some(resource) = dragged {
+                        // Layout guides, reorder runs and map gestures are private to their pane.
+                        if target.kind != "ui.DropTarget"
+                            || matches!(target.props.get("guide_for"), Some(WireVal::List(ids)) if !ids.is_empty())
                         {
                             return Ok(self.render());
                         }
-                        id
-                    } else if let Some(WireVal::Text(id)) = node.props.get("carries") {
-                        id
+                        resource
                     } else {
-                        return Ok(self.render());
+                        let Some((origin, node)) = self.window.find_node(source) else {
+                            return Ok(self.render());
+                        };
+                        if level != origin {
+                            return Ok(self.render());
+                        }
+                        if target.kind == "ui.DropTarget" {
+                            let Some(WireVal::Text(id)) = node.props.get("resource") else {
+                                return Ok(self.render());
+                            };
+                            if node.kind != "ui.DragSource" || id.is_empty() {
+                                return Ok(self.render());
+                            }
+                            if let Some(WireVal::List(allowed)) = target.props.get("guide_for")
+                                && !allowed.is_empty()
+                                && !allowed
+                                    .iter()
+                                    .any(|v| matches!(v, WireVal::Text(value) if value == id))
+                            {
+                                return Ok(self.render());
+                            }
+                            id.as_str()
+                        } else if let Some(WireVal::Text(id)) = node.props.get("carries") {
+                            id.as_str()
+                        } else {
+                            return Ok(self.render());
+                        }
                     };
                     (
                         level,
                         key,
                         Some(WireVal::List(vec![
                             WireVal::Ref(ResourceRef {
-                                id: id.clone(),
+                                id: id.to_owned(),
                                 ty: String::new(),
                             }),
                             json_array_to_wire(at),
@@ -1339,6 +1378,131 @@ fn normalize_platform_reading(resource: &str, reading_json: &str) -> Option<Stri
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_known_song_dropped_on_a_typed_row_keeps_its_fields() {
+        let files = serde_json::json!({"apps/tl/songs/app.tl": r#"app so.tilo.songs "Songs" ()
+type Song { title: Text = "Morning" }
+root song: Song
+default view window for Song
+view window(song: Song) {
+    state last: Text = "Empty"
+    ui.DragSource("tl:so.tilo.songs:{song.id()}", title: "Song") { ui.Text("Drag") }
+    ui.DropTarget {
+        on drop(item: Song): set(last, item.title)
+        ui.Text(last)
+    }
+}"#});
+        let opened: Json = serde_json::from_str(&crate::web_open_app(
+            &files.to_string(),
+            "apps/tl/songs",
+            "{}",
+        ))
+        .unwrap();
+        assert_eq!(opened["ok"], true, "{opened}");
+        let handle = u32::try_from(opened["handle"].as_u64().unwrap()).unwrap();
+        let key = |class: &str| {
+            opened["body"]
+                .as_str()
+                .unwrap()
+                .split_once(class)
+                .unwrap()
+                .1
+                .split_once("data-k=\"")
+                .unwrap()
+                .1
+                .split('"')
+                .next()
+                .unwrap()
+        };
+        let cmd = serde_json::json!({"kind":"fire","event":"drop","source":key("w-drag-source"),
+            "key":key("w-drop-target"),"value":[10,10]});
+        let result: Json = serde_json::from_str(&crate::web_act(handle, &cmd.to_string())).unwrap();
+        assert!(
+            result["body"]
+                .as_str()
+                .is_some_and(|s| s.contains(">Morning<")),
+            "{result}"
+        );
+        crate::web_close_app(handle);
+    }
+
+    #[test]
+    fn a_split_drop_needs_a_live_source_in_the_same_signed_workspace() {
+        let files = serde_json::json!({
+            "apps/tl/songs/app.tl": r#"app so.tilo.songs "Songs" ()
+type Root {}
+root r: Root
+default view window for Root
+view window(r: Root) {
+    ui.DragSource("tl:so.tilo.songs:song1", title: "Song") { ui.Text("Song") }
+}"#,
+            "apps/tl/queue/app.tl": r#"app so.tilo.queue "Queue" ()
+type Root {}
+root r: Root
+default view window for Root
+view window(r: Root) {
+    state last: Text = "Empty"
+    ui.DropTarget {
+        on drop(item: host.Resource): set(last, item.id())
+        ui.Text(last)
+    }
+}"#
+        })
+        .to_string();
+        let open = |app: &str, viewer: &str, workspace: &str, class: &str| {
+            let options = serde_json::json!({"viewerId":viewer, "dragWorkspace":workspace});
+            let opened: Json = serde_json::from_str(&crate::web_open_app(
+                &files,
+                &format!("apps/tl/{app}"),
+                &options.to_string(),
+            ))
+            .unwrap();
+            assert_eq!(opened["ok"], true, "{opened}");
+            let handle = u32::try_from(opened["handle"].as_u64().unwrap()).unwrap();
+            let key = opened["body"]
+                .as_str()
+                .unwrap()
+                .split_once(class)
+                .unwrap()
+                .1
+                .split_once("data-k=\"")
+                .unwrap()
+                .1
+                .split('"')
+                .next()
+                .unwrap()
+                .to_owned();
+            (handle, key)
+        };
+        let (queue, key) = open("queue", "ada", "studio", "w-drop-target");
+        let transfer = |(handle, source): &(u32, String)| {
+            let cmd = serde_json::json!({"kind":"fire","event":"drop","sourceHandle":handle,
+                "source":source,"key":key,"value":[12,7]});
+            serde_json::from_str::<Json>(&crate::web_act(queue, &cmd.to_string())).unwrap()
+        };
+        for (viewer, workspace) in [
+            ("ada", "other"),
+            ("bob", "studio"),
+            ("ada", ""),
+            ("", "studio"),
+        ] {
+            let denied = open("songs", viewer, workspace, "w-drag-source");
+            assert_eq!(transfer(&denied)["ok"], false);
+            crate::web_close_app(denied.0);
+        }
+        let song = open("songs", "ada", "studio", "w-drag-source");
+        let result = transfer(&song);
+        assert!(
+            result["body"]
+                .as_str()
+                .is_some_and(|s| s.contains("tl:so.tilo.songs:song1")),
+            "{result}"
+        );
+        crate::web_close_app(song.0);
+        assert_eq!(transfer(&song)["ok"], false);
+        crate::web_close_app(queue);
+    }
 
     #[test]
     fn conversation_pages_retain_overlapping_messages_and_return_to_the_latest() {

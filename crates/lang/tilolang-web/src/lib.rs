@@ -307,6 +307,9 @@ struct Options {
     /// Optional signed-in person id and display name for `invoker.principal()`.
     #[serde(default, alias = "viewerId")]
     viewer_id: Option<String>,
+    /// Only panes of the same signed workspace exchange resource drags.
+    #[serde(rename = "dragWorkspace")]
+    drag_workspace: Option<String>,
     #[serde(default, alias = "viewerName")]
     viewer_name: Option<String>,
     /// Optional additional app packages (directories like `"apps/tl/tasks"`, slugs like `"tasks"`,
@@ -722,6 +725,7 @@ pub fn web_open_app(files_json: &str, root: &str, options_json: &str) -> String 
         Ok(p) => p,
         Err(message) => return refused(message),
     };
+    page.drag_workspace = prepared.options.drag_workspace.filter(|id| !id.is_empty());
     // Keep package audio scoped to the open app, even when other apps
     // have a file of the same name or the page embeds extra packages.
     if let Some(root) = prepared
@@ -765,12 +769,32 @@ pub fn web_act(handle: u32, cmd_json: &str) -> String {
         Ok(v) => v,
         Err(error) => return refused(format!("bad command JSON: {error}")),
     };
+    // Read the other pane before borrowing the destination mutably. Never
+    // fall back to a local node with the same key if the source went away.
+    let dragged = if let Some(raw) = cmd.get("sourceHandle") {
+        let source = raw
+            .as_u64()
+            .and_then(|id| u32::try_from(id).ok())
+            .filter(|id| *id != handle);
+        let resource = WEB_PAGES.with(|pages| {
+            let pages = pages.try_borrow().ok()?;
+            let from = pages.get(&source?)?;
+            let to = pages.get(&handle)?;
+            from.drag_to(to, cmd.get("source")?.as_str()?)
+        });
+        let Some(resource) = resource else {
+            return refused("The dragged item is no longer available.");
+        };
+        Some(resource)
+    } else {
+        None
+    };
     with_web_page(handle, |page| {
         if cmd.get("kind").and_then(Json::as_str) == Some("edit") && cmd.get("note").is_some() {
             let pressed = page.edit_note(&cmd)?;
             return Ok(json!({ "body": page.render(), "pressed": pressed }));
         }
-        let body = page.act(&cmd)?;
+        let body = page.act_with_drag(&cmd, dragged.as_deref())?;
         let pressed = page.take_pressed();
         Ok(json!({ "body": body, "pressed": pressed }))
     })

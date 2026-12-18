@@ -4665,3 +4665,52 @@ test('resource drops use the live source and the highlighted target in this app'
   assert.deepEqual(await tab.evaluate('ops.map(o => [o.event,o.source,o.key,o.value])'),
     [['drop','track','playlist',[12,7]]]);
 });
+
+test('a split drag follows the workspace and cancels when a pane closes', async t => {
+  const tab = await fixture(t, `
+    export default function init() { window.ops = []; window.opened = []; }
+    export function web_open_app(_, root, options) {
+      const handle = opened.push(JSON.parse(options).dragWorkspace);
+      const body = handle === 1
+        ? '<div class="w-drag-source" draggable="true" data-k="song" data-resource="tl:music:1">Song</div>'
+        : '<div class="w-drop-target" data-drop-ev="drop" data-k="queue">Queue</div>';
+      return JSON.stringify({ok:true,handle,body});
+    }
+    export function web_act(handle, raw) { ops.push([handle, JSON.parse(raw)]); return '{"ok":true}'; }
+    export function web_close_app() {}
+  `);
+  await tab.evaluate(`(async () => {
+    const {mountTilolangApp} = await import('/shell/tilolang-view.mjs');
+    const client = {workspace:'studio',peer:{userPublicKey:'ada'},onChanges(){return ()=>{};}};
+    async function pane(client) {
+      const container = document.body.appendChild(document.createElement('section'));
+      return new Promise(resolve => {
+        const app = mountTilolangApp({client,container,appDir:'apps/tl/music',appId:'so.tilo.music',
+          onReady(){resolve(app);}});
+      });
+    }
+    const left = await pane(client), right = await pane(client), separate = await pane({...client});
+    const song = left.surface.querySelector('.w-drag-source');
+    window.transfer = mode => {
+      const queue = (mode === 'separate' ? separate : right).surface.querySelector('.w-drop-target');
+      const dataTransfer = new DataTransfer();
+      const fire = (node, type) => node.dispatchEvent(new DragEvent(type, {bubbles:true,cancelable:true,dataTransfer}));
+      fire(song,'dragstart');
+      fire(queue,'dragover');
+      const lit = queue.hasAttribute('data-over');
+      if (mode === 'switch') client.workspace = 'home';
+      if (mode === 'cancel') fire(song,'dragend');
+      if (mode === 'close') left.dispose();
+      fire(queue,'drop');
+      fire(song,'dragend');
+      client.workspace = 'studio';
+      return [lit,queue.hasAttribute('data-over'),song.hasAttribute('data-dragging')];
+    };
+  })()`);
+  assert.deepEqual(await tab.evaluate('opened'), ['studio','studio','studio']);
+  for (const mode of ['separate','switch','cancel','valid','close']) {
+    assert.deepEqual(await tab.evaluate(`transfer('${mode}')`), [mode !== 'separate',false,false]);
+  }
+  assert.deepEqual(await tab.evaluate('ops.map(([h,c])=>[h,c.sourceHandle,c.source,c.key,c.event])'),
+    [[2,1,'song','queue','drop']]);
+});
