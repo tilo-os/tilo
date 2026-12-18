@@ -2677,11 +2677,18 @@ impl Widget for VirtualRows {
             // line the solve measured taller than the height it was kept at leaves the two further
             // apart than that, and the grid is laid out again at its rows.
             let rounded_apart = 1.0 / f64::from(tilo_ui_base::widget::layout::device_scale()) + 0.5;
-            if (self.rect.height() - at).abs() < rounded_apart
-                && (at - self.natural_end()).abs() > rounded_apart
-                && !past_most
-            {
-                self.remount = true;
+            if (self.rect.height() - at).abs() < rounded_apart && !past_most {
+                if (at - self.natural_end()).abs() > rounded_apart {
+                    self.remount = true;
+                } else if self.grid.is_some()
+                    && self.most.is_none()
+                    && (rows_height - extent).abs() < rounded_apart
+                {
+                    // The grid ends at its last row. Its lines keep fractional
+                    // heights but the box lands on device pixels. Leave the
+                    // whole wheel step to the page around it.
+                    self.viewport.set_viewport(extent);
+                }
             }
         }
         if !self.mounted_covers(&self.rows_to_hold()) {
