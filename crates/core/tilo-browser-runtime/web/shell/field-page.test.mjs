@@ -2727,6 +2727,46 @@ test('a press during a dock sweep keeps the same target until release', async t 
   }
 });
 
+test('a brief departure reverses the dock caption in place and a full exit releases it', async t => {
+  const tab = await dockFixture(t);
+  const point = await tab.evaluate(`(() => {
+    window.face = document.querySelector('.w-drag-run').children[2].querySelector('button');
+    const box = face.getBoundingClientRect();
+    return {x:box.x+box.width/2, y:box.y+box.height/2};
+  })()`);
+  const move = (x,y) => tab.send('Input.dispatchMouseEvent', {type:'mouseMoved',x,y});
+  await move(point.x,point.y);
+  await tab.waitFor("document.querySelector('.w-dock-label')?.textContent === 'App 2'");
+  await settledDock(tab, false);
+  const reversed = await tab.evaluate(`(() => {
+    const label = document.querySelector('.w-dock-label');
+    for (const motion of label.getAnimations()) motion.finish();
+    const opacity = () => Number(getComputedStyle(label).opacity);
+    const dispatch = type => face.dispatchEvent(new PointerEvent(type, {
+      bubbles:true, pointerType:'mouse', relatedTarget:document.body,
+      clientX:${point.x}, clientY:${point.y}
+    }));
+    dispatch('pointerout');
+    const fade = label.getAnimations().find(a=>a.transitionProperty === 'opacity');
+    if (!fade) return false;
+    fade.currentTime = fade.effect.getComputedTiming().duration / 2;
+    const halfway = opacity();
+    dispatch('pointerover');
+    const resumed = opacity();
+    for (const motion of label.getAnimations()) motion.finish();
+    return halfway > 0 && halfway < 1 && Math.abs(resumed-halfway)<.01 &&
+      opacity() === 1 && label.isConnected;
+  })()`);
+  assert.ok(reversed);
+  await move(2,2);
+  await tab.waitFor("!document.querySelector('.w-dock-label') && face.title === 'Launch'");
+  await tab.send('Emulation.setEmulatedMedia',{features:[{name:'prefers-reduced-motion',value:'reduce'}]});
+  await move(point.x,point.y);
+  await tab.waitFor("document.querySelector('.w-dock-label')?.textContent === 'App 2'");
+  await move(2,2);
+  assert.equal(await tab.evaluate("!!document.querySelector('.w-dock-label')"),false);
+});
+
 test('a dock face moving under the pointer carries its caption on the same frame', async t => {
   const tab = await dockFixture(t);
   for (const vertical of [false, true]) {

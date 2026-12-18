@@ -4705,9 +4705,14 @@ button.w-quote-lines:hover .w-quote-body { color: inherit; }
 }
 @media (prefers-reduced-motion: no-preference) {
   .w-dock-label {
-    animation: dock-label-in var(--tilo-fade, 130ms) ease-out;
+    transition: opacity var(--tilo-fade, 130ms) ease-out, scale var(--tilo-fade, 130ms) ease-out;
+    @starting-style { opacity: 0; scale: .94; }
+    &[data-leaving] {
+      opacity: 0; scale: .94;
+      transition-duration: min(110ms, var(--tilo-fade, 130ms));
+      transition-timing-function: ease-in;
+    }
   }
-  @keyframes dock-label-in { from { opacity: 0; scale: .94; } }
 }
 /* Close the row gap between lights so the pointer can cross the group
    without losing the symbols. Leave the adjacent menu separate. */

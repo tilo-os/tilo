@@ -2879,6 +2879,7 @@ function dockMotion(surface) {
     if (hintFrame) win.cancelAnimationFrame(hintFrame);
     hintFrame = metrics = null;
     hint.remove();
+    hint.removeAttribute('data-leaving');
   }
   function placeHint(item, offset) {
     if (!target || !surface.contains(target)) return hideHint();
@@ -2970,6 +2971,15 @@ function dockMotion(surface) {
     const focus = event.type === 'focusin';
     if (event.pointerType === 'touch' || event.buttons) return hideHint();
     if (!button || (focus && !button.matches(':focus-visible'))) return;
+    if (hint.hasAttribute('data-leaving')) {
+      // The editor can move this same tile to another edge mid-return.
+      if (hint.dataset.edge !== (button.closest('.w-chrome-body')?.dataset.edge ?? 'bottom')) hideHint();
+      else {
+        hint.removeAttribute('data-leaving');
+        win.clearTimeout(delay);
+        if (button === target) hintFrame ??= win.requestAnimationFrame(showHint);
+      }
+    }
     if (button === target && focus === keyboard) {
       if (hint.isConnected) win.clearTimeout(delay);
       return;
@@ -2991,6 +3001,7 @@ function dockMotion(surface) {
     if (!target || target.contains(event.relatedTarget)) return;
     if (event.type === 'focusout' && !keyboard) return;
     if (event.type === 'pointerout' && keyboard) return;
+    if (hint.hasAttribute('data-leaving')) return;
     const lane = laneOf(target);
     if (hint.isConnected && lane && lane.contains(event.relatedTarget)) {
       win.clearTimeout(delay);
@@ -3006,6 +3017,12 @@ function dockMotion(surface) {
         // old name but don't charge another discovery delay for the next app.
         crossing = {lane, until:win.performance.now() + discover};
       }, 90);
+    } else if (hint.isConnected && event.type === 'pointerout' && event.relatedTarget && !reduced.matches) {
+      // Keep following the receding face. A quick return reverses the
+      // same transition, without a second discovery delay or a stale copy.
+      win.clearTimeout(delay);
+      hint.setAttribute('data-leaving', '');
+      delay = win.setTimeout(hideHint, discover);
     } else hideHint();
   }
   // Transforming a tile can generate pointer boundary events even though the
