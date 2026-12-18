@@ -285,10 +285,10 @@ class AtspiClient:
 
     def clickable(self, tree: dict[str, str], expected: str) -> list[str]:
         """Paths of the nodes named EXPECTED that offer AT-SPI's click action."""
-        return [
-            path for path in self.named(tree, expected)
-            if "'click'" in self.call(path, "org.a11y.atspi.Action.GetActions", check=False)
-        ]
+        return [path for path in self.named(tree, expected) if self.offers_click(path)]
+
+    def offers_click(self, path: str) -> bool:
+        return "'click'" in self.call(path, "org.a11y.atspi.Action.GetActions", check=False)
 
     def has_bounds(self, path: str) -> bool:
         rect = extents_reply(
@@ -297,7 +297,9 @@ class AtspiClient:
         return rect is not None and rect[2] > 0 and rect[3] > 0
 
     def click(self, tree: dict[str, str], expected: str, *, rendered: bool = False) -> None:
-        paths = self.clickable(tree, expected)
+        self.activate(self.clickable(tree, expected), expected, rendered=rendered)
+
+    def activate(self, paths: list[str], expected: str, *, rendered: bool) -> None:
         if rendered:
             paths = [path for path in paths if self.has_bounds(path)]
         if not paths:
@@ -485,8 +487,10 @@ def is_app_connection(client: AtspiClient) -> bool:
     return re.search(r"'[^']+'", name) is not None
 
 
-def open_in_session(address: str, app_name: str, *, action: str | None = None) -> tuple[str, int]:
-    """Launch an app or its named action through the compositor's palette.
+def open_in_session(
+    address: str, app_name: str, *, action: str | None = None, package: str | None = None,
+) -> tuple[str, int]:
+    """Launch an app or its named action through the palette, or open a package directly.
 
     Return the window to drive and the app's pid: a ``bus@path`` window of the
     session's own AT-SPI application for a Tilo app, whose tree the session
@@ -494,6 +498,10 @@ def open_in_session(address: str, app_name: str, *, action: str | None = None) -
     shell = shell_client(address)
     before_buses = set(bus_pids(address))
     before_pids = set(all_pids())
+    if package:
+        windows = session_windows(shell)
+        command("tilo", "open", package)
+        return opened_window(address, shell, before_buses, before_pids, windows, app_name)
     query = action or app_name
     field = open_search_field(shell)
     deadline = time.monotonic() + LAUNCH_TIMEOUT_SECONDS
@@ -685,24 +693,23 @@ def check_launch(client: AtspiClient, pid: int, app_name: str, expected: tuple[s
         raise CheckError(f"the launcher opened {root_name.strip()} (pid {pid}), not {app_name}")
 
 
+def app_labels(client: AtspiClient) -> dict[str, str]:
+    """Snapshot a hosted window in one call. Standalone apps may lack a cache."""
+    if client.root == ROOT_PATH:
+        return {path: property_text(value) or "" for path, value in client.tree().items()}
+    return {path: name for path, (name, _) in window_nodes(client).items()}
+
+
 def app_names(address: str, bus: str) -> list[str]:
-    """Every accessible name in an opened app's tree, in walk order."""
     client = AtspiClient(address, bus)
     deadline = time.monotonic() + START_TIMEOUT_SECONDS
     while True:
         try:
-            tree = client.tree(APP_TREE_NODE_LIMIT)
-            break
+            return [name for name in app_labels(client).values() if name.strip()]
         except CheckError:
             if time.monotonic() >= deadline:
                 raise
             time.sleep(POLL_SECONDS)
-    names = []
-    for value in tree.values():
-        match = re.search(r"'((?:[^'\\]|\\.)*)'", value)
-        if match and match.group(1).strip():
-            names.append(match.group(1))
-    return names
 
 
 def click_in_app(address: str, bus: str, name: str, timeout: float) -> None:
@@ -712,7 +719,11 @@ def click_in_app(address: str, bus: str, name: str, timeout: float) -> None:
     last_error = CheckError(f"no node named {name!r} appeared")
     while time.monotonic() < deadline:
         try:
-            client.click(client.tree(APP_TREE_NODE_LIMIT), name)
+            candidates = [
+                path for path, label in app_labels(client).items()
+                if label == name and client.offers_click(path)
+            ]
+            client.activate(candidates, name, rendered=client.root != ROOT_PATH)
             return
         except CheckError as error:
             last_error = error
@@ -1686,6 +1697,7 @@ def main() -> int:
         help="open an installed app in the session; print its window (BUS@PATH) and pid",
     )
     opener.add_argument("app_name")
+    opener.add_argument("--package", help="launch this package id directly through tilo open")
     closer = sub.add_parser("close-window", help="close a hosted package and verify its window disappears")
     closer.add_argument("bus")
     closer.add_argument("app_id")
@@ -1782,7 +1794,7 @@ def main() -> int:
     try:
         address = atspi_address()
         if args.command == "open":
-            bus_name, pid = open_in_session(address, args.app_name)
+            bus_name, pid = open_in_session(address, args.app_name, package=args.package)
             print(f"{bus_name} {pid}")
             return 0
         if args.command == "close-window":
