@@ -518,22 +518,7 @@ fn value_of_ty(host: &HostInner, meta: &Meta, json: &Json, ty: &Ty) -> Result<Va
         (Ty::RichText, Json::String(text)) => Ok(Value::Rich(
             tilolang_runtime::rich::RichValue::from_text(text),
         )),
-        (Ty::Option(_), Json::Null) => Ok(Value::none()),
-        (Ty::Option(inner), Json::Object(encoded)) if matches!(**inner, Ty::Time) => {
-            match (encoded.get("some"), encoded.get("none")) {
-                (Some(Json::String(text)), None) if encoded.len() == 1 => {
-                    time_value(text).map(Value::some)
-                }
-                (None, Some(Json::Null)) if encoded.len() == 1 => Ok(Value::none()),
-                _ => Err("Expected an optional time.".into()),
-            }
-        }
-        (Ty::Option(_), Json::Object(encoded))
-            if encoded.contains_key("some") || encoded.contains_key("none") =>
-        {
-            from_json(json)
-        }
-        (Ty::Option(inner), _) => Ok(Value::some(value_of_ty(host, meta, json, inner)?)),
+        (Ty::Option(inner), _) => optional_value(host, meta, json, inner),
         (Ty::List(inner) | Ty::Set(inner) | Ty::Collection(inner), Json::Array(items)) => items
             .iter()
             .map(|item| value_of_ty(host, meta, item, inner))
@@ -563,6 +548,25 @@ fn value_of_ty(host: &HostInner, meta: &Meta, json: &Json, ty: &Ty) -> Result<Va
         // A union of documents: the reference's kind says which of them it is.
         (Ty::Union(keys), _) => union_value(host, meta, json, keys),
         _ => from_json(json),
+    }
+}
+
+fn optional_value(host: &HostInner, meta: &Meta, json: &Json, inner: &Ty) -> Result<Value, String> {
+    match (inner, json) {
+        (_, Json::Null) => Ok(Value::none()),
+        (Ty::Time, Json::Object(encoded)) => match (encoded.get("some"), encoded.get("none")) {
+            (Some(Json::String(text)), None) if encoded.len() == 1 => {
+                time_value(text).map(Value::some)
+            }
+            (None, Some(Json::Null)) if encoded.len() == 1 => Ok(Value::none()),
+            _ => Err("Expected an optional time.".into()),
+        },
+        (_, Json::Object(encoded))
+            if encoded.contains_key("some") || encoded.contains_key("none") =>
+        {
+            from_json(json)
+        }
+        _ => Ok(Value::some(value_of_ty(host, meta, json, inner)?)),
     }
 }
 
