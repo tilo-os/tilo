@@ -4985,6 +4985,25 @@ button.w-quote-lines:hover .w-quote-body { color: inherit; }
     & > .w-btn.tile.large { width: var(--face); height: var(--face); }
   }
 }
+/* A narrow shelf asks for no gap. Pack the running apps at the
+   same pitch as the pins. The artwork keeps its size and the indicator
+   keeps its gutter even when the touch target takes an extra pixel. */
+.w-drag-run[data-reorder][data-gapless] { gap: 0; }
+.w-chrome-body.rounded:has(.w-drag-run[data-gapless]) {
+  --compact-inset: 2px 2.5px 6px;
+  &[data-edge="top"] { --compact-inset: 6px 2.5px 2px; }
+  @media (any-pointer: coarse) {
+    --compact-inset: 1px 1.5px 5px;
+    &[data-edge="top"] { --compact-inset: 5px 1.5px 1px; }
+  }
+  & .w-magnify.tiled:not(.vertical,[data-landing]):has(> .w-btn.tile.large) {
+    --tile-inset: var(--compact-inset);
+    @media (any-pointer: coarse) {
+      & > .w-btn.tile.large { width: 44px; height: 44px; }
+      &::before { margin: 1px; }
+    }
+  }
+}
 .w-magnify.vertical { margin-inline: 0; margin-block: calc(var(--half) * var(--lift)); }
 .w-icon.file-preview { display: inline-flex; width: 48px; height: 48px; flex: none; }
 .w-icon.file-preview > :is(.tile-mark,.tilo-glyph) { width: 100%; height: 100%; }

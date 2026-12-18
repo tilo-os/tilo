@@ -1293,7 +1293,7 @@ fn taskbar_highlights_only_the_front_app() {
 
 #[test]
 fn minimize_lands_on_its_restore_tile_and_releases_the_frame() {
-    for (width, height) in [(1280, 800), (390, 844)] {
+    for (width, height) in [(1280, 800), (390, 844), (320, 640)] {
         minimize_and_restore(width, height);
     }
 }
@@ -1309,6 +1309,11 @@ fn minimize_and_restore(width: u32, height: u32) {
         &format!(r#"{{"scenario":"the macos preset","width":{width},"height":{height}}}"#),
     );
     let shell = handle(&initial);
+    let pins = body(&initial)
+        .split('<')
+        .find(|tag| tag.contains("w-drag-run") && tag.contains("data-reorder"))
+        .expect("pinned apps");
+    assert_eq!(pins.contains("data-gapless"), width == 320);
     let minimize = body(&initial)
         .split('<')
         .find(|tag| {

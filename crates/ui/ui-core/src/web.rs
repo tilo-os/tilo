@@ -1981,6 +1981,9 @@ impl WebRender for DragRun {
         if ctx.has_event("drop") {
             out.push_str(" data-reorder");
         }
+        if matches!(props.gap, Some(tilo_ui_base::tokens::Rhythm::None)) {
+            out.push_str(" data-gapless");
+        }
         if matches!(props.axis, Some(crate::widget::RunAxis::Vertical)) {
             out.push_str(" data-vertical");
         }

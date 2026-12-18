@@ -2578,6 +2578,42 @@ test('dock activation lifts only the artwork toward the workspace on each edge',
   })()`), false);
 });
 
+test('the compact shelf fits pins and a running app at both ends without losing touch targets', async t => {
+  const css = readFileSync(new URL('../../../../ui/ui-base/src/web_components.css', import.meta.url), 'utf8');
+  const tile = i => '<div class="w-layer"><div class="w-magnify tiled" style="zoom:1;--grow:.65">' +
+    '<button class="w-btn tile large icon-only" aria-label="App ' + i + '">' + i + '</button></div></div>';
+  const body = '<div class="w-chrome-body rounded" data-edge="bottom" style="margin:10px;max-width:calc(100% - 20px)">' +
+    '<div class="w-scroll strip across"><div class="w-row" style="gap:0"><div class="w-drag-run" data-reorder data-gapless>' +
+    Array.from({length:5}, (_,i) => '<div class="w-part" data-run-item>' + tile(i) + '</div>').join('') +
+    '</div>' + tile(5) + '</div></div></div>';
+  const tab = await fixture(t, `
+    export default function init() {}
+    export function web_open_app() { return JSON.stringify({ok:true, handle:1, body:${JSON.stringify(body)}}); }
+    export function web_close_app() {}
+  `);
+  await tab.send('Emulation.setDeviceMetricsOverride', {width:320,height:640,deviceScaleFactor:1,mobile:false});
+  await tab.send('Emulation.setTouchEmulationEnabled', {enabled:true});
+  await tab.evaluate(`(async () => {
+    const {mountTilolangApp} = await import('/shell/tilolang-view.mjs');
+    document.head.appendChild(document.createElement('style')).textContent = ${JSON.stringify(css)};
+    await new Promise(onReady => mountTilolangApp({container:document.body, appDir:'apps/tl/shell',
+      appId:'so.tilo.shell', client:{onChanges(){return ()=>{};}}, onReady}));
+  })()`);
+  await tab.waitFor('document.querySelector(".w-scroll").hasAttribute("data-touch-sort")');
+  for (const edge of ['bottom', 'top']) {
+    assert.equal(await tab.evaluate(`(() => {
+      const lane = document.querySelector('.w-scroll');
+      lane.parentElement.dataset.edge = '${edge}';
+      const buttons = [...lane.querySelectorAll('button')];
+      return buttons.length === 6 && lane.scrollWidth <= lane.clientWidth && buttons.every(el => {
+        const r = el.getBoundingClientRect();
+        return r.width >= 44 && r.height >= 44 &&
+          [r.left+2, r.right-2].every(x => el.contains(document.elementFromPoint(x, r.top+r.height/2)));
+      });
+    })()`), true, edge);
+  }
+});
+
 test('a busy floating dock fits the last app and recovers its preferred size on a wider display', async t => {
   const css = readFileSync(new URL('../../../../ui/ui-base/src/web_components.css', import.meta.url), 'utf8');
   const grip = '<div class="w-drawing" data-drag-start style="flex:none;width:12px;height:48px"></div>';
