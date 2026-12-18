@@ -41,12 +41,15 @@ pub struct ParsedSheet {
 impl ParsedWorkbook {
     /// Writes everything into `wb`, filing preserved parts under `format`
     /// (`xlsx`/`ods`) where that codec's export looks for them.
-    pub(crate) fn apply(self, wb: &mut Workbook, format: &str) {
+    /// Returns the newly assigned sheet IDs in input order.
+    pub(crate) fn apply(self, wb: &mut Workbook, format: &str) -> Vec<String> {
+        let mut ids = Vec::with_capacity(self.sheets.len());
         for sheet in self.sheets {
             let id = wb.add_sheet_with_visibility(&sheet.name, sheet.hidden);
             for (reference, cell) in sheet.cells {
                 wb.set_cell(&id, &reference, cell);
             }
+            ids.push(id);
         }
         for (key, value) in &self.properties {
             wb.set_prop(key, value);
@@ -54,6 +57,7 @@ impl ParsedWorkbook {
         for (name, bytes) in &self.preserved {
             wb.set_preserved(&format!("{format}/part/{name}"), bytes);
         }
+        ids
     }
 }
 

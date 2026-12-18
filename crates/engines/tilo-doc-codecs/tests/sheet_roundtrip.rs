@@ -1092,6 +1092,100 @@ fn ods_invalid_declarations_reject_either_part_before_workbook_changes() {
 }
 
 #[test]
+fn ods_calendar_formats_survive_workbook_edits_and_standard_exports() {
+    // Independent calendar package. The format's namespace is scoped to
+    // automatic-styles, and the two date columns share the same number style.
+    let common = r#"<s:style s:name="Standard" s:family="table-cell"/>
+        <s:style s:name="Local" s:family="table-cell" s:data-style-name="normal"/>
+        <n:number-style s:name="normal"><n:number n:min-integer-digits="1"/></n:number-style>
+        <s:style s:name="Holiday" s:family="table-cell" s:data-style-name="short"/>
+        <n:date-style s:name="short"><n:month/><n:text>/</n:text><n:day/></n:date-style>"#;
+    let automatic = r#"<s:style s:name="Local" s:family="table-cell" s:parent-style-name="Standard" s:data-style-name="Année"/>
+        <s:style s:name="Next" s:family="table-cell" s:data-style-name="Année"/>
+        <s:style s:name="Inherited" s:family="table-cell" s:parent-style-name="Holiday"/>
+        <n:date-style s:name="Année" n:language="fr" n:country="FR" x:country="discard-me"><n:day n:style="long"/><n:text> &amp; </n:text><n:month n:textual="true"/><n:text> </n:text><n:year n:style="long"/></n:date-style>
+        <n:date-style s:name="Unused"><n:text>unused-pattern</n:text><n:year/></n:date-style>
+        <s:style s:name="UnusedCell" s:family="table-cell" s:data-style-name="Unused"/>"#;
+    let (content, styles) = visibility_parts(&format!("{HIDE}{common}"), "", automatic, "Base");
+    let ns = r#"xmlns:n="urn:oasis:names:tc:opendocument:xmlns:datastyle:1.0""#;
+    let styles = styles.replace("office:version", &format!("{ns} office:version"));
+    let content = content
+        .replace("<office:automatic-styles>", &format!("<office:automatic-styles {ns}>"))
+        .replace("office:version", r#"xmlns:of="urn:oasis:names:tc:opendocument:xmlns:of:1.2" office:version"#)
+        .replace("<table:table-column/>", r#"<table:table-column table:number-columns-repeated="2"/>"#)
+        .replace(r#"office:value-type="string"><text:p>Apples</text:p>"#, r#"t:style-name="Local" office:value-type="float" office:value="45351"><text:p>29 &amp; févr. 2024</text:p></table:table-cell><table:table-cell table:style-name="Inherited" office:value-type="float" office:value="45351">"#)
+        .replace(r#"office:value-type="string"><text:p>Rates</text:p>"#, r#"table:style-name="Next" office:value-type="float" office:value="45352" table:formula="of:=[Inventory.A1]+1"><text:p>01 &amp; mars 2024</text:p>"#);
+    let bytes = styled_ods(content.as_bytes(), styles.as_bytes());
+    let (parsed, dates) = OdsCodec::parse_with_date_styles(&bytes).unwrap();
+    let fragment = std::str::from_utf8(&parsed.preserved["content.xml#date-styles"]).unwrap();
+    for unrelated in [
+        "Unused",
+        "table:display",
+        "office:body",
+        "45351",
+        "discard-me",
+    ] {
+        assert!(!fragment.contains(unrelated));
+    }
+    for name in ["Local", "Next", "Inherited", "Holiday"] {
+        assert!(dates.contains(name));
+    }
+    let mut wb = imp(&OdsCodec, &bytes);
+    let mut wb = Workbook::load(&wb.save()).unwrap();
+    let ids = wb.sheet_ids_in_order();
+    let mut stale = wb.fork();
+    assert!(wb.set_cell(&ids[1], "B1", CellInput::number("7")));
+    assert!(stale.set_cell(&ids[0], "C1", CellInput::text("reviewed")));
+    wb.merge(&mut stale);
+    stale.merge(&mut wb);
+    assert_eq!(wb.materialize(), stale.materialize());
+    let loaded = Workbook::load(&wb.save()).unwrap();
+    for out in [
+        OdsCodec.export(&loaded).unwrap(),
+        OdsCodec.export(&stale).unwrap(),
+        OdsCodec::export_snapshot(&loaded.materialize(), &parsed.preserved).unwrap(),
+    ] {
+        let (back, dates) = OdsCodec::parse_with_date_styles(&out).unwrap();
+        assert_eq!(back.preserved["styles.xml"], styles.as_bytes());
+        assert!(!back.sheets[0].hidden);
+        assert!(back.sheets[1].hidden);
+        assert_eq!(back.sheets[0].cells[..2], parsed.sheets[0].cells);
+        assert_eq!(back.sheets[1].cells[0], parsed.sheets[1].cells[0]);
+        assert_eq!(back.sheets[0].cells[2].1.value, "reviewed");
+        assert_eq!(back.sheets[1].cells[1].1.value, "7");
+        assert_eq!(
+            back.sheets[1].cells[0].1.formula.as_deref(),
+            Some("of:=[Inventory.A1]+1")
+        );
+        assert_eq!(
+            dates.into_iter().collect::<Vec<_>>(),
+            ["Holiday", "Inherited", "Local", "Next"]
+        );
+        let mut archive = ZipArchive::new(Cursor::new(out)).unwrap();
+        let mut xml = String::new();
+        archive
+            .by_name("content.xml")
+            .unwrap()
+            .read_to_string(&mut xml)
+            .unwrap();
+        assert_eq!(xml.matches("<office:automatic-styles").count(), 1);
+        assert_eq!(xml.matches(" &amp; ").count(), 1);
+        assert!(xml.contains(r#":textual="true""#));
+        assert!(xml.contains(r#":country="FR""#));
+        assert!(!xml.contains("Unused"));
+    }
+
+    assert!(stale.set_sheet_hidden(&ids[1], false));
+    assert!(stale.set_cell(&ids[1], "A1", CellInput::number("9")));
+    let (edited, dates) =
+        OdsCodec::parse_with_date_styles(&OdsCodec.export(&stale).unwrap()).unwrap();
+    assert!(!edited.sheets[1].hidden);
+    assert_eq!(edited.sheets[1].cells[0].1, CellInput::number("9"));
+    assert!(!dates.contains("Next"));
+    assert!(dates.contains("Local"));
+}
+
+#[test]
 fn ods_cell_cdata_keeps_literal_text_in_order() {
     let (content, styles) = visibility_parts(HIDE, "", CHILD, "Local");
     let content = content
@@ -1171,5 +1265,442 @@ fn ods_foreign_paragraphs_never_supply_cell_text() {
     for package in [bytes, OdsCodec.export(&wb).unwrap()] {
         let parsed = OdsCodec::parse(&package).unwrap();
         assert_eq!(parsed.sheets[0].cells[0].1, CellInput::text("été & 李"));
+    }
+}
+
+const CALENDAR: &str = r#"<n:date-style s:name="D"><n:year/><n:month/><n:day/></n:date-style>
+    <s:style s:name="ce1" s:family="table-cell" s:data-style-name="D"/>"#;
+const QUANTITY: &str = r#"<n:number-style s:name="N"><n:number n:min-integer-digits="1"/></n:number-style>
+    <s:style s:name="ce1" s:family="table-cell" s:data-style-name="N"/>"#;
+
+// Independent ODF packages, each with its own names and optional common styles.
+fn append_package(sheet: &str, common: &str, automatic: &str) -> Vec<u8> {
+    package_with_reference(sheet, common, automatic, "ce1")
+}
+
+fn package_with_reference(sheet: &str, common: &str, automatic: &str, reference: &str) -> Vec<u8> {
+    let ns = r#"xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0"
+        xmlns:s="urn:oasis:names:tc:opendocument:xmlns:style:1.0"
+        xmlns:n="urn:oasis:names:tc:opendocument:xmlns:datastyle:1.0"
+        xmlns:t="urn:oasis:names:tc:opendocument:xmlns:table:1.0"
+        xmlns:of="urn:oasis:names:tc:opendocument:xmlns:of:1.2" office:version="1.2""#;
+    let content = format!(
+        r#"<office:document-content {ns}><office:automatic-styles>{automatic}</office:automatic-styles>
+        <office:body><office:spreadsheet><t:table t:name="{sheet}"><t:table-column t:number-columns-repeated="3"/>
+        <t:table-row><t:table-cell t:style-name="{reference}" office:value-type="float" office:value="45351" t:number-columns-repeated="2"/>
+        <t:table-cell t:style-name="{reference}" office:value-type="float" office:value="45352" t:formula="of:=[.A1]+1"/></t:table-row>
+        </t:table></office:spreadsheet></office:body></office:document-content>"#
+    );
+    if !common.is_empty() {
+        let styles = format!(
+            "<office:document-styles {ns}><office:styles>{common}</office:styles></office:document-styles>"
+        );
+        return styled_ods(content.as_bytes(), styles.as_bytes());
+    }
+    zip_of(&[
+        ("mimetype", b"application/vnd.oasis.opendocument.spreadsheet".to_vec()),
+        ("content.xml", content.into_bytes()),
+        ("META-INF/manifest.xml", br#"<manifest:manifest xmlns:manifest="urn:oasis:names:tc:opendocument:xmlns:manifest:1.0" manifest:version="1.2"><manifest:file-entry manifest:full-path="/" manifest:media-type="application/vnd.oasis.opendocument.spreadsheet"/><manifest:file-entry manifest:full-path="content.xml" manifest:media-type="text/xml"/></manifest:manifest>"#.to_vec()),
+    ])
+}
+
+fn check_appended_formats(inputs: &[(&str, &str, &str, bool)]) {
+    let mut wb = Workbook::new();
+    for (index, &(name, common, automatic, _)) in inputs.iter().enumerate() {
+        let before = wb.materialize();
+        OdsCodec
+            .import(&append_package(name, common, automatic), &mut wb)
+            .unwrap();
+        wb = Workbook::load(&wb.save()).unwrap();
+        assert_eq!(wb.materialize().sheets[..index], before.sheets);
+        let out = OdsCodec.export(&wb).unwrap();
+        let (back, dates) = OdsCodec::parse_with_date_styles(&out).unwrap();
+        assert_eq!(back.sheets.len(), index.saturating_add(1));
+        for (sheet, &(expected, _, _, date)) in back.sheets.iter().zip(inputs) {
+            assert_eq!(sheet.name, expected);
+            assert_eq!(sheet.cells.len(), 3);
+            let style = sheet.cells[0].1.style.as_deref().unwrap();
+            assert_eq!(dates.contains(style), date, "{expected} on append {name}");
+            for (_, cell) in &sheet.cells {
+                assert_eq!(cell.cell_type, CellType::Number);
+                assert_eq!(cell.style.as_deref(), Some(style));
+                assert_eq!(
+                    cell.value,
+                    if cell.formula.is_some() {
+                        "45352"
+                    } else {
+                        "45351"
+                    }
+                );
+            }
+            assert_eq!(sheet.cells[2].1.formula.as_deref(), Some("of:=[.A1]+1"));
+        }
+    }
+}
+
+#[test]
+fn ods_append_day_then_quantity() {
+    check_appended_formats(&[("Day", "", CALENDAR, true), ("Qty", "", QUANTITY, false)]);
+}
+
+#[test]
+fn ods_append_quantity_then_day() {
+    check_appended_formats(&[("Qty", "", QUANTITY, false), ("Day", "", CALENDAR, true)]);
+}
+
+#[test]
+fn ods_append_resolves_common_parents_and_automatic_overrides_per_package() {
+    let parent = CALENDAR.replace("ce1", "Parent");
+    let child = r#"<s:style s:name="ce1" s:family="table-cell" s:parent-style-name="Parent"/>"#;
+    let numeric = QUANTITY.replace("\"N\"", "\"D\"");
+    let inherited = format!(
+        r#"{child}<n:number-style s:name="D"><n:number n:min-integer-digits="1"/></n:number-style>"#
+    );
+    let missing = r#"<s:style s:name="ce1" s:family="table-cell" s:data-style-name="D"/>"#;
+    let cases = [
+        ("Overridden", CALENDAR, numeric.as_str(), false),
+        ("Local", numeric.as_str(), CALENDAR, true),
+        ("Child", parent.as_str(), inherited.as_str(), true),
+        ("CommonQty", numeric.as_str(), "", false),
+        ("CommonDate", CALENDAR, "", true),
+        ("Missing", "", missing, false),
+        ("Again", "", CALENDAR, true),
+    ];
+    check_appended_formats(&cases);
+    let mut reversed = cases;
+    reversed.reverse();
+    check_appended_formats(&reversed);
+}
+
+#[test]
+fn ods_append_keeps_destination_bindings_and_distinct_calendar_patterns() {
+    let mut wb = imp(&OdsCodec, &append_package("First", CALENDAR, ""));
+    let common = wb.preserved_part("ods/part/styles.xml").unwrap();
+    let id = wb.sheet_ids_in_order()[0].clone();
+    assert!(wb.set_cell(&id, "D1", CellInput::number("45351").with_style("cell1")));
+    assert!(wb.set_sheet_hidden(&id, true));
+    wb.set_prop("title", "Original");
+    let mut peer = wb.fork();
+    assert!(peer.set_cell(&id, "E1", CellInput::text("peer edit")));
+    let other = CALENDAR.replace("<n:year/>", "<n:year/><n:text> / </n:text>");
+    OdsCodec
+        .import(&append_package("Other", QUANTITY, &other), &mut wb)
+        .unwrap();
+    wb.merge(&mut peer);
+    peer.merge(&mut wb);
+    assert_eq!(wb.materialize(), peer.materialize());
+    let loaded = Workbook::load(&wb.save()).unwrap();
+    assert_eq!(
+        loaded.preserved_part("ods/part/styles.xml").unwrap(),
+        common
+    );
+    assert_eq!(loaded.doc_prop("title").as_deref(), Some("Original"));
+    let out = OdsCodec.export(&loaded).unwrap();
+    let (back, dates) = OdsCodec::parse_with_date_styles(&out).unwrap();
+    assert_eq!(back.preserved["styles.xml"], common);
+    let first = &back.sheets[0];
+    assert!(first.hidden);
+    assert_eq!(first.cells[0].1.style.as_deref(), Some("ce1"));
+    assert_eq!(
+        first.cells[3].1,
+        CellInput::number("45351").with_style("cell1")
+    );
+    assert_eq!(first.cells[4].1, CellInput::text("peer edit"));
+    assert!(!dates.contains("cell1"));
+    assert!(dates.contains("ce1"));
+    let other_style = back.sheets[1].cells[0].1.style.as_deref().unwrap();
+    assert_ne!(other_style, "ce1");
+    assert!(dates.contains(other_style));
+    let mut archive = ZipArchive::new(Cursor::new(&out)).unwrap();
+    let mut xml = String::new();
+    archive
+        .by_name("content.xml")
+        .unwrap()
+        .read_to_string(&mut xml)
+        .unwrap();
+    assert_eq!(xml.matches(" / ").count(), 1);
+    assert!(!xml.contains(r#"style:data-style-name="D""#));
+    let reopened = imp(&OdsCodec, &out);
+    let again = OdsCodec.export(&reopened).unwrap();
+    assert_eq!(
+        OdsCodec::parse_with_date_styles(&again).unwrap(),
+        (back, dates)
+    );
+}
+
+#[test]
+fn ods_append_rejects_ambiguous_or_incomplete_inputs_before_changes() {
+    let mut wb = imp(&OdsCodec, &append_package("Original", "", CALENDAR));
+    let before = wb.materialize();
+    let exported = OdsCodec.export(&wb).unwrap();
+    let history = wb.versions().len();
+    for invalid in [
+        format!("{CALENDAR}{QUANTITY}"),
+        format!(r#"{CALENDAR}<n:number-style s:name="D"><n:number/></n:number-style>"#),
+        format!(r#"{CALENDAR}<s:style s:family="table-cell" s:name="ce1">"#),
+    ] {
+        assert!(
+            OdsCodec
+                .import(&append_package("Collision", "", &invalid), &mut wb)
+                .is_err()
+        );
+        assert_eq!(wb.materialize(), before);
+        assert_eq!(wb.versions().len(), history);
+        assert_eq!(OdsCodec.export(&wb).unwrap(), exported);
+    }
+}
+
+#[test]
+fn ods_append_incomplete_override_never_exposes_common_calendar() {
+    let incomplete = r#"<n:date-style s:name="D"/><s:style s:name="ce1" s:family="table-cell" s:data-style-name="D"/>"#;
+    check_appended_formats(&[
+        ("Incomplete", CALENDAR, incomplete, false),
+        ("Day", "", CALENDAR, true),
+    ]);
+}
+
+fn merged_imports(other: &str, definition: &str, reference: &str, other_is_date: bool) {
+    let mut base = Workbook::new();
+    let seed = base.add_sheet("Existing");
+    assert!(base.set_cell(&seed, "A1", CellInput::text("kept")));
+    let mut peer = base.fork();
+    assert_ne!(base.actor_hex(), peer.actor_hex());
+    OdsCodec
+        .import(&append_package("Day", "", CALENDAR), &mut base)
+        .unwrap();
+    OdsCodec
+        .import(
+            &package_with_reference(other, "", definition, reference),
+            &mut peer,
+        )
+        .unwrap();
+    let day = base.sheet_ids_in_order()[1].clone();
+    let second = peer.sheet_ids_in_order()[1].clone();
+    assert_ne!(day, second);
+    for (wb, id, style, date) in [
+        (&base, &day, "ce1", true),
+        (&peer, &second, reference, other_is_date),
+    ] {
+        assert_eq!(wb.cell(id, "A1").unwrap().style.as_deref(), Some(style));
+        let (opened, dates) =
+            OdsCodec::parse_with_date_styles(&OdsCodec.export(wb).unwrap()).unwrap();
+        assert_eq!(opened.sheets[1].cells[0].1.style.as_deref(), Some(style));
+        assert_eq!(dates.contains(style), date);
+    }
+    let left = base.save();
+    let right = peer.save();
+    let mut outputs = Vec::new();
+    for (a, b) in [(&left, &right), (&right, &left)] {
+        let mut merged = Workbook::load(a).unwrap();
+        merged.merge(&mut Workbook::load(b).unwrap());
+        let mut loaded = Workbook::load(&merged.save()).unwrap();
+        let export = OdsCodec.export(&loaded).unwrap();
+        outputs.push(export.clone());
+        assert!(loaded.set_cell(&seed, "B1", CellInput::text("after merge")));
+        let mut edited = Workbook::load(&loaded.save()).unwrap();
+        assert_eq!(edited.cell(&seed, "B1").unwrap().value, "after merge");
+        for out in [export, OdsCodec.export(&edited).unwrap()] {
+            let (back, dates) = OdsCodec::parse_with_date_styles(&out).unwrap();
+            assert_eq!(back.sheets.len(), 3);
+            assert_eq!(back.sheets[0].cells[0].1.value, "kept");
+            for (name, date) in [("Day", true), (other, other_is_date)] {
+                let sheet = back.sheets.iter().find(|s| s.name == name).unwrap();
+                assert_eq!(sheet.cells[0].1.value, "45351");
+                assert_eq!(sheet.cells[1].1.value, "45351");
+                assert_eq!(sheet.cells[2].1.formula.as_deref(), Some("of:=[.A1]+1"));
+                for (_, cell) in &sheet.cells {
+                    assert_eq!(dates.contains(cell.style.as_ref().unwrap()), date, "{name}");
+                }
+            }
+        }
+        assert!(edited.set_cell(&day, "A1", CellInput::number("9")));
+        edited.clear_cell(&day, "B1");
+        edited.clear_cell(&day, "C1");
+        let loaded = Workbook::load(&edited.save()).unwrap();
+        let out = OdsCodec.export(&loaded).unwrap();
+        let (back, dates) = OdsCodec::parse_with_date_styles(&out).unwrap();
+        let changed = back.sheets.iter().find(|s| s.name == "Day").unwrap();
+        assert_eq!(changed.cells, [("A1".into(), CellInput::number("9"))]);
+        assert_eq!(dates.len(), usize::from(other_is_date));
+        let untouched = back.sheets.iter().find(|s| s.name == other).unwrap();
+        assert_eq!(
+            dates.contains(untouched.cells[0].1.style.as_ref().unwrap()),
+            other_is_date
+        );
+        assert_eq!(loaded.cell(&second, "A1").unwrap().value, "45351");
+    }
+    assert_eq!(outputs[0], outputs[1]);
+}
+
+#[test]
+fn ods_merged_imports_keep_same_named_dates_and_quantities_separate() {
+    merged_imports("Qty", QUANTITY, "ce1", false);
+}
+
+#[test]
+fn ods_merged_imports_retain_both_distinct_calendars() {
+    let other = CALENDAR
+        .replace("ce1", "OtherStyle")
+        .replace("\"D\"", "\"Day2\"");
+    merged_imports("Other", &other, "OtherStyle", true);
+}
+
+fn edit_common_style(common: &str, automatic: &str, address: &str) {
+    let input = append_package("Budget", common, automatic);
+    let (parsed, initial) = OdsCodec::parse_with_date_styles(&input).unwrap();
+    assert!(initial.contains("Holiday"));
+    assert!(!initial.contains("ce1"));
+    let mut wb = imp(&OdsCodec, &input);
+    let id = wb.sheet_ids_in_order()[0].clone();
+    let value = CellInput::number("45351").with_style("Holiday");
+    assert!(wb.set_cell(&id, address, value.clone()));
+    let loaded = Workbook::load(&wb.save()).unwrap();
+    let bytes = OdsCodec.export(&loaded).unwrap();
+    let (back, dates) = OdsCodec::parse_with_date_styles(&bytes).unwrap();
+    assert_eq!(back.preserved["styles.xml"], parsed.preserved["styles.xml"]);
+    let cells = &back.sheets[0].cells;
+    assert_eq!(cells.iter().find(|(r, _)| r == address).unwrap().1, value);
+    assert!(
+        dates.contains("Holiday"),
+        "{address} calendar styles {dates:?}"
+    );
+    assert!(!dates.contains("ce1"));
+    assert_eq!(cells[1..3], parsed.sheets[0].cells[1..3]);
+}
+
+#[test]
+fn ods_later_common_style_on_new_cell() {
+    edit_common_style(&CALENDAR.replace("ce1", "Holiday"), QUANTITY, "D1");
+}
+
+#[test]
+fn ods_later_common_style_replaces_existing_number_format() {
+    let holiday = CALENDAR.replace("ce1", "Holiday");
+    edit_common_style(&format!("{QUANTITY}{holiday}"), "", "A1");
+}
+
+#[test]
+fn ods_later_common_style_independent_of_data_style_name() {
+    let holiday = CALENDAR
+        .replace("ce1", "Holiday")
+        .replace("\"D\"", "\"OtherDate\"");
+    edit_common_style(&holiday, QUANTITY, "A1");
+}
+
+#[test]
+fn ods_later_common_style_ignores_unused_automatic_shadows() {
+    let common = CALENDAR.replace("ce1", "Parent");
+    let common = format!(
+        r#"{common}<s:style s:name="Holiday" s:family="table-cell" s:parent-style-name="Parent"/>"#
+    );
+    let automatic = format!(
+        r#"{QUANTITY}<s:style s:name="Holiday" s:family="table-cell" s:data-style-name="N"/>{}"#,
+        CALENDAR.replace("ce1", "Discarded")
+    );
+    let mut wb = imp(&OdsCodec, &append_package("Budget", &common, &automatic));
+    let id = wb.sheet_ids_in_order()[0].clone();
+    assert!(wb.set_cell(&id, "D1", CellInput::number("45351").with_style("Holiday")));
+    assert!(wb.set_cell(
+        &id,
+        "E1",
+        CellInput::number("45351").with_style("Discarded")
+    ));
+    let loaded = Workbook::load(&wb.save()).unwrap();
+    let (back, dates) =
+        OdsCodec::parse_with_date_styles(&OdsCodec.export(&loaded).unwrap()).unwrap();
+    assert_eq!(back.sheets[0].cells[3].1.style.as_deref(), Some("Holiday"));
+    assert!(dates.contains("Holiday"));
+    assert_eq!(
+        back.sheets[0].cells[4].1.style.as_deref(),
+        Some("Discarded")
+    );
+    assert!(!dates.contains("Discarded"));
+}
+
+#[test]
+fn ods_later_common_style_keeps_each_merged_source_scope() {
+    let mut base = Workbook::new();
+    let id = base.add_sheet("Existing");
+    assert!(base.set_cell(&id, "A1", CellInput::text("kept")));
+    let mut peer = base.fork();
+    let days = CALENDAR.replace("ce1", "Holiday");
+    let counts = QUANTITY.replace("ce1", "Holiday").replace("\"N\"", "\"D\"");
+    OdsCodec
+        .import(&append_package("Days", &days, QUANTITY), &mut base)
+        .unwrap();
+    OdsCodec
+        .import(&append_package("Counts", &counts, QUANTITY), &mut peer)
+        .unwrap();
+    let day = base.sheet_ids_in_order()[1].clone();
+    let count = peer.sheet_ids_in_order()[1].clone();
+    let a = base.save();
+    let b = peer.save();
+    let mut outputs = Vec::new();
+    for (left, right) in [(&a, &b), (&b, &a)] {
+        let mut wb = Workbook::load(left).unwrap();
+        wb.merge(&mut Workbook::load(right).unwrap());
+        for sheet in [&day, &count] {
+            assert!(wb.set_cell(
+                sheet,
+                "D1",
+                CellInput::number("45351").with_style("Holiday")
+            ));
+        }
+        let loaded = Workbook::load(&wb.save()).unwrap();
+        let bytes = OdsCodec.export(&loaded).unwrap();
+        let (back, dates) = OdsCodec::parse_with_date_styles(&bytes).unwrap();
+        assert_eq!(back.sheets[0].cells[0].1.value, "kept");
+        for (name, expected) in [("Days", true), ("Counts", false)] {
+            let sheet = back.sheets.iter().find(|s| s.name == name).unwrap();
+            let cell = &sheet.cells[3].1;
+            assert_eq!(cell.value, "45351");
+            assert_eq!(cell.cell_type, CellType::Number);
+            assert_eq!(
+                dates.contains(cell.style.as_ref().unwrap()),
+                expected,
+                "{name}"
+            );
+            assert!(!dates.contains(sheet.cells[0].1.style.as_ref().unwrap()));
+        }
+        outputs.push(bytes);
+    }
+    assert_eq!(outputs[0], outputs[1]);
+}
+
+#[test]
+fn ods_initially_unstyled_import_cannot_borrow_another_sources_calendar() {
+    let days = CALENDAR.replace("ce1", "Holiday");
+    let mut wb = imp(&OdsCodec, &append_package("Days", &days, QUANTITY));
+    let (content, styles) = visibility_parts(HIDE, "", "", "Base");
+    OdsCodec
+        .import(&styled_ods(content.as_bytes(), styles.as_bytes()), &mut wb)
+        .unwrap();
+    let ids = wb.sheet_ids_in_order();
+    for sheet in &ids {
+        assert!(wb.set_cell(
+            sheet,
+            "D1",
+            CellInput::number("45351").with_style("Holiday")
+        ));
+    }
+    let loaded = Workbook::load(&wb.save()).unwrap();
+    let (back, dates) =
+        OdsCodec::parse_with_date_styles(&OdsCodec.export(&loaded).unwrap()).unwrap();
+    assert_eq!(back.sheets.len(), 3);
+    assert!(back.sheets[2].hidden);
+    for sheet in &back.sheets {
+        let cell = &sheet
+            .cells
+            .iter()
+            .find(|(address, _)| address == "D1")
+            .unwrap()
+            .1;
+        assert_eq!(cell.value, "45351");
+        assert_eq!(
+            dates.contains(cell.style.as_ref().unwrap()),
+            sheet.name == "Days",
+            "{}",
+            sheet.name
+        );
     }
 }
