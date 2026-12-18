@@ -14,6 +14,7 @@ use crate::floating_surface::{
     Recipient, RecipientKind,
 };
 use crate::window_targets::{TargetAction, WindowTarget};
+use tilo_process_services::time::{Duration, now, testing::MonotonicHold};
 use tilo_ui_base::component::Described;
 
 use super::App;
@@ -1963,7 +1964,29 @@ fn point_while_waiting(driver: &mut crate::headless::Driver, at: vello::kurbo::P
 fn click_while_waiting(driver: &mut crate::headless::Driver, at: vello::kurbo::Point) {
     point_while_waiting(driver, at);
     driver.send(&tilo_ui_base::synthetic_input::mouse_press());
+    assert!(
+        driver.app().held_input_deadline().is_some(),
+        "the press is queued at {at:?}"
+    );
     driver.send(&tilo_ui_base::synthetic_input::mouse_release());
+    assert!(
+        driver.app().layout.structure_dirty,
+        "the new frame is still owed"
+    );
+}
+
+/// A second click while the first is still animating would correctly
+/// present a due frame before the press. Let the display run at 60 Hz
+/// until it is quiet, then make the next change between frames.
+fn finish_click(driver: &mut crate::headless::Driver, clock: &mut MonotonicHold) {
+    for _ in 0..60 {
+        clock.advance(Duration::from_secs_f64(1.0 / 60.0));
+        if !driver.poll_frame().expect("display frame") {
+            break;
+        }
+    }
+    assert!(!driver.frame_schedule().needs_animation_frame);
+    assert!(driver.app().held_input_deadline().is_none());
 }
 
 /// A click at `at` made after the window took `root`, a tree no frame has laid out yet: as
@@ -1997,6 +2020,7 @@ fn goes_on_showing(
 /// on what that frame put where it stood, and on nothing once the window shows it no more.
 #[test]
 fn a_click_that_waits_lands_on_the_control_it_was_aimed_at() {
+    let mut clock = MonotonicHold::hold(now());
     let pressed = Pressed::default();
     let mut driver = shown(buttons(&pressed, &[("go", "Go")]));
     let at = middle(&driver, "go");
@@ -2013,11 +2037,13 @@ fn a_click_that_waits_lands_on_the_control_it_was_aimed_at() {
             .contains(at),
         "Ahead stands where Go was clicked"
     );
+    finish_click(&mut driver, &mut clock);
     assert_eq!(*pressed.borrow(), ["go"], "the click pressed Go, not Ahead");
 
     pressed.borrow_mut().clear();
     let moved = middle(&driver, "go");
     click_while_waiting(&mut driver, moved);
+    assert!(pressed.borrow().is_empty(), "the second click also waits");
     // The frame that goes on shows Go no more: what stands where it was is not what was aimed at.
     goes_on_showing(
         &mut driver,
@@ -2109,19 +2135,26 @@ fn a_click_on_no_control_presses_none_put_there_since() {
 /// longer be told, and the click reaches none of them rather than the wrong one.
 #[test]
 fn a_click_that_waits_among_namesakes_presses_none_once_one_moved() {
+    use super::driver_cards_tests::{resting_rect, with_card};
+    let mut clock = MonotonicHold::hold(now());
     let pressed = Pressed::default();
+    let card = Pressed::default();
+    let delivered = Rc::new(Cell::new(None));
     // Rows whose Delete is the same control, each telling which row it stands in.
     let rows =
         |pressed: &Pressed, rows: &[&'static str]| -> Box<dyn tilo_ui_base::widget::Widget> {
             let mut column = crate::widget::Column::new();
             for &row in rows {
                 let heard = Rc::clone(pressed);
+                let serial = Rc::clone(&delivered);
                 column = column.push(Box::new(
-                    crate::widget::Button::new("delete", "Delete")
-                        .on_click(move || heard.borrow_mut().push(row)),
+                    crate::widget::Button::new("delete", "Delete").on_click(move || {
+                        serial.set(tilo_ui_base::press::current());
+                        heard.borrow_mut().push(row);
+                    }),
                 ));
             }
-            Box::new(column)
+            with_card(Box::new(column), &card)
         };
     // The middle of the second Delete where the window draws it.
     let second = |driver: &crate::headless::Driver| {
@@ -2130,9 +2163,29 @@ fn a_click_that_waits_among_namesakes_presses_none_once_one_moved() {
         rects[1].center()
     };
     let mut driver = shown(rows(&pressed, &["first", "second"]));
+    driver.present_in_window_bar();
+    driver.host_window_controls();
+    assert!(driver.presents_window_bar());
+    assert!(driver.hosts_window_controls());
+    driver.note_person_input(true);
+    tilo_ui_base::press::forget();
     let at = second(&driver);
+    assert!(at.y > crate::widget::tabs::TOOLBAR_ROW_HEIGHT);
+    let overlay = resting_rect(&driver);
+    assert!(!overlay.contains(at));
     click_while_waiting(&mut driver, at);
+    let first = tilo_ui_base::press::current().expect("the driver numbered the press");
+    // A real press on the floating card supersedes the current serial
+    // while the window still owes the queued click its own serial.
+    let on_card = overlay.center();
+    driver.click_at(on_card.x, on_card.y);
+    assert_eq!(*card.borrow(), ["card:press"]);
+    assert_ne!(tilo_ui_base::press::current(), Some(first));
+    assert!(driver.app().held_input_deadline().is_some());
+    assert!(pressed.borrow().is_empty());
     goes_on_showing(&mut driver, rows(&pressed, &["first", "second"]));
+    finish_click(&mut driver, &mut clock);
+    assert_eq!(delivered.take(), Some(first), "the row received that press");
     assert_eq!(
         *pressed.borrow(),
         ["second"],
@@ -2142,7 +2195,18 @@ fn a_click_that_waits_among_namesakes_presses_none_once_one_moved() {
     pressed.borrow_mut().clear();
     let at = second(&driver);
     click_while_waiting(&mut driver, at);
+    let next = tilo_ui_base::press::current().expect("the second press has a serial");
+    assert_ne!(first, next);
+    assert!(
+        pressed.borrow().is_empty(),
+        "neither namesake ran before the frame"
+    );
     goes_on_showing(&mut driver, rows(&pressed, &["new", "first", "second"]));
+    finish_click(&mut driver, &mut clock);
+    assert_eq!(second(&driver), at, "a different row now occupies the hit");
+    assert_eq!(*card.borrow(), ["card:press"]);
+    assert_eq!(delivered.get(), None);
+    tilo_ui_base::press::forget();
     assert!(
         pressed.borrow().is_empty(),
         "a row put in above leaves which Delete was meant unknown: {:?}",

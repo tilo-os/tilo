@@ -680,9 +680,11 @@ impl Driver {
             let _grid = tilo_ui_base::widget::layout::enter_device_scale(self.surface.scale.get());
             let tree = tilo_ui_base::widget::layout::TreeId::of(&self.app.layout.taffy);
             tilo_ui_base::widget::layout::placing_again_in(tree, || {
-                self.app
-                    .root_widget
-                    .apply_layout(&self.app.layout.taffy, root, Point::ZERO);
+                self.app.root_widget.apply_layout(
+                    &self.app.layout.taffy,
+                    root,
+                    self.app.layout.content_origin,
+                );
             });
             // What stood under a still pointer may have moved: the next press replays where the
             // pointer is, as a frame that placed moved geometry does.

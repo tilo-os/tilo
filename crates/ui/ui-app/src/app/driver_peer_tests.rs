@@ -4,7 +4,7 @@
 // broker: at once for an effect, as a job's progress and outcome for an operation that runs on,
 // and with what it ended as when its caller cancels it.
 
-fn driven_counter(card: CounterCard) -> crate::headless::Driver {
+fn driven_counter(card: impl Widget + 'static) -> crate::headless::Driver {
     let mut driver = crate::headless::Driver::new(State::new(), Box::new(card), (400, 300));
     driver
         .action_registry_mut()
@@ -15,6 +15,58 @@ fn driven_counter(card: CounterCard) -> crate::headless::Driver {
 
 fn caller() -> tilo_actions::Actor {
     tilo_actions::Actor::Member(tilo_actions::MemberId::person("caller"))
+}
+
+/// A pointer press that waits for layout must still name that press on
+/// the call the window sends its peer. Nothing runs before the frame.
+#[test]
+fn a_waiting_button_press_names_its_serial_on_the_call_to_the_peer() {
+    use tilo_actions::remote::RemoteActionMessage;
+    use tilo_ui_base::synthetic_input::{cursor_moved, mouse_press, mouse_release};
+    let binding = tilo_actions::ActionBinding::unit_for(&counter_resource(false), "ping").unwrap();
+    let controls = crate::widget::Column::new()
+        .push(Box::new(
+            Button::new("ping", "Ping service").on_action(binding),
+        ))
+        .push(Box::new(CounterCard::new()));
+    let mut driver = driven_counter(controls);
+    driver.present_in_window_bar();
+    driver.note_person_input(true);
+    driver.set_coalesce_input_frames(true);
+    let button = driver.targets()["ping"];
+    assert!(button.area() > 0.0 && button.y0 >= crate::widget::tabs::TOOLBAR_ROW_HEIGHT);
+    let point = button.center();
+    let calls = |driver: &crate::headless::Driver| {
+        driver
+            .peer_requests()
+            .into_iter()
+            .filter_map(|request| match request {
+                CollabRequest::RemoteAction {
+                    message: RemoteActionMessage::Invoke(invoke),
+                    press,
+                    ..
+                } => Some((invoke.target.address, press)),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    tilo_ui_base::press::forget();
+    driver.send(&cursor_moved(point.x, point.y));
+    driver.app_mut().layout.structure_dirty = true;
+    driver.send(&mouse_press());
+    let serial = tilo_ui_base::press::current().expect("the pointer press was numbered");
+    driver.send(&mouse_release());
+    assert!(driver.app().held_input_deadline().is_some());
+    assert!(calls(&driver).is_empty());
+    driver.idle();
+    assert_eq!(
+        calls(&driver),
+        [(
+            tilo_actions::ActionAddress::new("test.counter", "ping"),
+            Some(serial)
+        )]
+    );
+    tilo_ui_base::press::forget();
 }
 
 #[test]

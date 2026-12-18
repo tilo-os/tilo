@@ -399,17 +399,24 @@ fn places_on_a_canvas_panned_away_from_one_teach_panning() {
 fn a_place_taken_by_its_band_teaches_moving_a_window() {
     // Two places on a canvas: a place is a window to the hints, and the band its handle shows in
     // is its bar.
-    let canvas = Map::new()
-        .pin(
-            "notes",
-            pin(40.0, 200.0, 600.0, 800.0, PLACE_BAND),
-            Box::new(place("notes")),
-        )
-        .pin(
-            "mail",
-            pin(800.0, 200.0, 1300.0, 800.0, PLACE_BAND),
-            Box::new(place("mail")),
-        );
+    let dropped = tilo_ui_base::Intents::<Fired>::default();
+    let canvas = Map::from_props(
+        "canvas",
+        MapProps {
+            drop: Event::View(Intent::new(&dropped, "canvas", "drop")),
+            ..MapProps::default()
+        },
+    )
+    .pin(
+        "notes",
+        pin(40.0, 200.0, 600.0, 800.0, PLACE_BAND),
+        Box::new(place("notes")),
+    )
+    .pin(
+        "mail",
+        pin(800.0, 200.0, 1300.0, 800.0, PLACE_BAND),
+        Box::new(place("mail")),
+    );
     let mut shell = Shell::with(vec![(Box::new(canvas), AREA)], ControlHintsProps::default());
     shell.frame(0);
     shell.frame(16);
@@ -434,6 +441,13 @@ fn a_place_taken_by_its_band_teaches_moving_a_window() {
     // which is the hint learned.
     shell.drag((60.0, 180.0), (300.0, 500.0));
     shell.frame(2_000);
+    let drops = dropped.take();
+    assert_eq!(drops.len(), 1, "the canvas received the move");
+    assert!(
+        matches!(&drops[0].value, Some(Value::List(parts)) if matches!(parts.as_slice(),
+            [Value::Resource(key), Value::List(_)] if key == "notes.workspace/doc"
+        ))
+    );
     assert_eq!(shell.told(), [told("learn", "move-window")]);
 }
 

@@ -11,10 +11,8 @@
 )]
 
 use std::cell::RefCell;
-use std::collections::HashMap;
 use std::rc::Rc;
 
-use taffy::{NodeId, TaffyTree};
 use winit::event::{ElementState, MouseButton, WindowEvent};
 
 use crate::app::driver::Driver;
@@ -30,6 +28,7 @@ type Seen = Rc<RefCell<Vec<&'static str>>>;
 struct Card {
     seen: Seen,
     asked: bool,
+    body: Box<dyn Widget>,
 }
 
 impl crate::floating_surface::FloatingSurfaceProvider for Card {
@@ -91,36 +90,33 @@ impl crate::floating_surface::FloatingSurfaceProvider for Card {
     }
 }
 
-impl Widget for Card {
-    tilo_ui_base::provides!(dyn crate::floating_surface::FloatingSurfaceProvider);
+impl tilo_ui_base::widget::Decorator for Card {
+    type Inner = dyn Widget;
+    tilo_ui_base::provides!(dyn crate::floating_surface::FloatingSurfaceProvider; decorated);
 
-    fn sync(&mut self, _: &tilo_ui_base::widget::AppModel, _: &tilo_ui_base::widget::ModelPath) {}
-
-    fn build_layout(
-        &mut self,
-        taffy: &mut TaffyTree<()>,
-        _: &Theme,
-        _: &mut HashMap<NodeId, *mut dyn Widget>,
-    ) -> NodeId {
-        use tilo_ui_base::widget::TaffyTreeExt as _;
-        taffy.leaf_node(taffy::Style::default())
+    fn inner(&self) -> &Self::Inner {
+        self.body.as_ref()
     }
 
-    fn name(&self) -> &'static str {
-        "Card"
+    fn inner_mut(&mut self) -> &mut Self::Inner {
+        self.body.as_mut()
     }
+}
+
+pub(super) fn with_card(body: Box<dyn Widget>, seen: &Seen) -> Box<dyn Widget> {
+    Box::new(Card {
+        seen: Rc::clone(seen),
+        asked: false,
+        body,
+    })
 }
 
 /// A frame whose root stands a card at `(100, 100)`–`(300, 300)`.
 fn frame_with_a_card() -> (Driver, Seen) {
     let seen = Seen::default();
-    let card = Card {
-        seen: Rc::clone(&seen),
-        asked: false,
-    };
     let mut frame = Driver::new_with_controlled_inputs(
         State::new(),
-        Box::new(card),
+        with_card(Box::new(crate::widget::Column::new()), &seen),
         (800, 600),
         Theme::dark(),
         tilo_ui_base::font_catalog::fixture_renderer(),
@@ -131,7 +127,7 @@ fn frame_with_a_card() -> (Driver, Seen) {
 }
 
 /// Where the frame stood the card, as its published controls read.
-fn resting_rect(frame: &Driver) -> vello::kurbo::Rect {
+pub(super) fn resting_rect(frame: &Driver) -> vello::kurbo::Rect {
     let inspection = frame.inspection();
     let card = inspection
         .root
