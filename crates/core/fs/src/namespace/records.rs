@@ -379,6 +379,30 @@ impl Namespace {
         self.doc.heads()
     }
 
+    /// Heads to publish. Opening a new tree journals its root identity locally, even
+    /// across restarts. Only the canonical founding and its optional single root
+    /// identity operation are provisional. The first edit sends both changes along with it.
+    pub(crate) fn publishable_heads(&mut self) -> BTreeMap<TreeChunk, Vec<automerge::ChangeHash>> {
+        let mut heads = self.document_heads();
+        if heads.len() == 1
+            && let Some([head]) = heads.get(&0).map(Vec::as_slice)
+            && let Ok(founding) =
+                fs_protocol::tree::founding(self.workspace(), &fs_protocol::tree::document_id())
+            && (*head == founding.hash()
+                || (self.root_document_id().is_some()
+                    && self
+                        .doc
+                        .index()
+                        .get_change_by_hash(head)
+                        .is_some_and(|change| {
+                            change.len() == 1 && change.deps() == [founding.hash()]
+                        })))
+        {
+            heads.clear();
+        }
+        heads
+    }
+
     /// The heads of record `chunk` (0 for the tree's own), if this namespace holds it: one entry
     /// of [`Self::document_heads`], committing that record's pending edits alone.
     pub fn document_heads_of(&mut self, chunk: TreeChunk) -> Option<Vec<automerge::ChangeHash>> {

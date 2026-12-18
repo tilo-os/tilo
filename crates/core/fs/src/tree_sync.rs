@@ -1893,7 +1893,7 @@ impl Sync {
         )
         .entered();
         Some((
-            namespace.document_heads(),
+            namespace.publishable_heads(),
             namespace.listed_chunks(),
             namespace.document_revision(0),
         ))
@@ -2216,7 +2216,7 @@ impl Sync {
                     workspace = self.workspace.as_str()
                 )
                 .entered();
-                namespace.document_heads()
+                namespace.publishable_heads()
             })
         };
         if records.is_none() && !gathering {
@@ -3786,6 +3786,140 @@ mod tests {
             assert!(began.elapsed() < Duration::from_secs(30), "{what}");
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
+    }
+
+    #[test]
+    fn pristine_founding_waits_even_before_the_device_knows_its_person() {
+        let mut tree = Namespace::new(MountAuthor::in_workspace(
+            "studio".to_owned(),
+            hex::encode([1; 32]),
+            None,
+        ))
+        .unwrap();
+        assert!(tree.publishable_heads().is_empty());
+        tree.act_as(tilo_actions::MemberId::person(
+            tilo_actions::PersonId::from_root([2; 32]),
+        ));
+        assert!(tree.publishable_heads().is_empty());
+        tree.make_folder("", "drafts", 1).unwrap();
+        tree.trash_entries("", &["drafts".to_owned()]).unwrap();
+        tree.purge_entries(&[], true).unwrap();
+        assert_eq!(tree.list_folder("", 0, 100).unwrap().total, 0);
+        assert_eq!(tree.list_trash(0, 100).total, 0);
+        assert!(tree.publishable_heads().contains_key(&0));
+    }
+
+    #[tokio::test]
+    async fn concurrent_first_edits_reach_a_fresh_reader() {
+        let dir = tempfile::tempdir().unwrap();
+        let shared = Arc::new(Shared::default());
+        let left = member(&shared, dir.path(), 1).await;
+        let right = member(&shared, dir.path(), 3).await;
+        let within = Duration::from_secs(10);
+        left.wait_sent(within).await.unwrap();
+        right.wait_sent(within).await.unwrap();
+        // Neither sync can run between the two edits on this single-threaded runtime.
+        left.namespace
+            .lock_recover()
+            .make_folder("", "notes", 1)
+            .unwrap();
+        right
+            .namespace
+            .lock_recover()
+            .make_folder("", "plans", 1)
+            .unwrap();
+        let (a, b) = tokio::join!(left.wait_sent(within), right.wait_sent(within));
+        a.unwrap();
+        b.unwrap();
+        let reader = member(&shared, dir.path(), 4).await;
+        let listing = reader
+            .read(|tree| tree.list_folder("", 0, 100))
+            .await
+            .unwrap();
+        assert_eq!(listing.total, 2);
+        for name in ["notes", "plans"] {
+            assert!(listing.entries.iter().any(|entry| entry.name == name));
+        }
+    }
+
+    #[tokio::test]
+    async fn pristine_listing_does_not_found_a_tree() {
+        let dir = tempfile::tempdir().unwrap();
+        let shared = Arc::new(Shared::default());
+        let within = Duration::from_secs(10);
+        for _ in 0..2 {
+            let sync = member(&shared, dir.path(), 1).await;
+            let listing = sync
+                .read(|tree| tree.list_folder("", 0, 100))
+                .await
+                .unwrap();
+            assert_eq!(listing.total, 0);
+            sync.wait_sent(within).await.unwrap();
+            sync.stop(within).await;
+            assert!(shared.records.lock_recover().is_empty());
+        }
+
+        // Another device founds the tree while the original reader is open.
+        let reader = member(&shared, dir.path(), 1).await;
+        reader.wait_sent(within).await.unwrap();
+        let writer = member(&shared, dir.path(), 3).await;
+        writer
+            .change(None, |tree| tree.make_folder("", "plans", 1))
+            .await
+            .unwrap();
+        until("the reader never received the new folder", || {
+            reader.namespace.lock_recover().entry_at("plans").is_some()
+        })
+        .await;
+        reader
+            .change(None, |tree| tree.make_folder("plans", "drafts", 2))
+            .await
+            .unwrap();
+        let reopened = member(&shared, dir.path(), 4).await;
+        let listing = reopened
+            .read(|tree| tree.list_folder("plans", 0, 100))
+            .await
+            .unwrap();
+        assert_eq!(listing.total, 1);
+        assert_eq!(listing.entries[0].name, "drafts");
+    }
+
+    #[tokio::test]
+    async fn a_first_local_edit_kept_before_restart_founds_the_tree() {
+        let dir = tempfile::tempdir().unwrap();
+        let shared = Arc::new(Shared::default());
+        let within = Duration::from_secs(10);
+        let writer = member(&shared, dir.path(), 1).await;
+        writer.wait_sent(within).await.unwrap();
+        writer.set_paused(true);
+        writer
+            .namespace
+            .lock_recover()
+            .make_folder("", "drafts", 1)
+            .unwrap();
+        writer
+            .namespace
+            .lock_recover()
+            .trash_entries("", &["drafts".to_owned()])
+            .unwrap();
+        writer.journal()(&writer.namespace, None).unwrap();
+        writer.stop(within).await;
+        assert!(shared.records.lock_recover().is_empty());
+
+        let restarted = member(&shared, dir.path(), 1).await;
+        restarted.wait_sent(within).await.unwrap();
+        let reader = member(&shared, dir.path(), 3).await;
+        let listing = reader
+            .read(|tree| tree.list_folder("", 0, 100))
+            .await
+            .unwrap();
+        assert_eq!(listing.total, 0);
+        let trash = reader
+            .read(|tree| Ok(tree.list_trash(0, 100)))
+            .await
+            .unwrap();
+        assert_eq!(trash.total, 1);
+        assert_eq!(trash.entries.first().unwrap().name, "drafts");
     }
 
     /// The root arrives before the records holding the folders it names. The first listing
