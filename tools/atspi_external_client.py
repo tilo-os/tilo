@@ -1219,11 +1219,40 @@ def text_reply(reply: str) -> str | None:
     return match.group(1).replace("\\'", "'").replace("\\\\", "\\")
 
 
+def window_nodes(client: AtspiClient) -> dict[str, tuple[str, list[str]]]:
+    """Read names and interfaces in one round trip, scoped to this window.
+
+    The session hosts multiple windows on one bus. Follow the parent links
+    from Cache.GetItems so another window can't satisfy a document check.
+    """
+    reply = command(
+        "busctl", "--json=short", f"--address={client.address}", "call", client.bus_name,
+        "/org/a11y/atspi/cache", "org.a11y.atspi.Cache", "GetItems",
+    )
+    items, = json.loads(reply)["data"]
+    children: dict[str, list[str]] = {}
+    nodes = {}
+    for obj, _, parent, _, _, interfaces, name, *_ in items:
+        path = obj[1]
+        children.setdefault(parent[1], []).append(path)
+        nodes[path] = (name, interfaces)
+    if client.root not in nodes:
+        raise CheckError(f"window {client.root} missing from the AT-SPI cache")
+    result = {}
+    pending = [client.root]
+    while pending:
+        path = pending.pop()
+        if path not in result:
+            result[path] = nodes[path]
+            pending.extend(children.get(path, ()))
+    return result
+
+
 def text_nodes(client: AtspiClient) -> dict[str, str]:
     """Every node exposing AT-SPI Text, with its whole current text."""
     texts: dict[str, str] = {}
-    for path in client.tree(TYPING_TREE_NODE_LIMIT):
-        if "org.a11y.atspi.Text" not in client.interfaces(path):
+    for path, (_, interfaces) in window_nodes(client).items():
+        if "org.a11y.atspi.Text" not in interfaces:
             continue
         reply = client.call(path, "org.a11y.atspi.Text.GetText", "--", "0", "-1", check=False)
         text = text_reply(reply)
@@ -1374,7 +1403,7 @@ def check_typed(
                 longest = max(len(text) for text in texts.values())
                 print(f"typed text reads back: {longest} of {len(expected)} characters")
                 if status is not None:
-                    check_save_status(client, status, deadline)
+                    check_save_status(client, status, time.monotonic() + SAVE_TIMEOUT_SECONDS)
                 return
             if expected in texts.values():
                 print(f"typed text reads back exactly: {expected!r}")
@@ -1386,8 +1415,8 @@ def check_typed(
                     )
                 return
             time.sleep(POLL_SECONDS * 4)
-        seen = sorted({text[:200] for text in texts.values() if text})
-        raise CheckError(f"typed {expected[:200]!r}, but the document's text nodes hold {seen!r}")
+        seen = sorted({(len(text), text[:80]) for text in texts.values() if text})
+        raise CheckError(f"typed {len(expected)} characters, but the document holds (length, prefix) {seen!r}")
     finally:
         if not keep_open:
             close_window(client, pid)
@@ -1468,11 +1497,11 @@ def check_save_status(client: AtspiClient, expected: str, deadline: float) -> No
     shown: list[str] = []
     while time.monotonic() < deadline:
         try:
-            tree = client.tree(TYPING_TREE_NODE_LIMIT)
+            names = {name for name, _ in window_nodes(client).values()}
         except CheckError:
             time.sleep(POLL_SECONDS * 4)
             continue
-        shown = [state for state in SAVE_STATES if client.named(tree, state)]
+        shown = [state for state in SAVE_STATES if state in names]
         if shown == [expected]:
             print(f"save state reads {expected!r}")
             return
