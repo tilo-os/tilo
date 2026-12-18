@@ -21,6 +21,15 @@ try {
   const tab = await browser.tab();
   await tab.navigate(server.url + '/blank.html');
   await tab.waitFor('location.pathname === "/blank.html" && !!document.body');
+  // An ordinary Shell window and the desktop use the very same package.
+  await tab.evaluate(`import('/v/previous/shell/tilolang-view.mjs').then(({mountTilolangApp}) => {
+    window.settings = mountTilolangApp({
+      container: document.body, appDir: 'apps/tl/shell', appId: 'so.tilo.shell',
+      client: {onChanges() { return () => {}; }},
+    });
+  })`);
+  await until(tab, "document.body.innerText.includes('Desktop layout')", 'the Shell settings window');
+  await tab.evaluate('settings.dispose()');
   await tab.evaluate(`import('/v/previous/shell/host.mjs').then(({mountWebShell}) => {
     window.allowed = true;
     window.reads = 0;
@@ -33,6 +42,8 @@ try {
     }});
   })`);
   await until(tab, "document.documentElement.dataset.arrival === 'done'", 'the shell opening');
+  await until(tab, `!!document.querySelector('.tilo-web-rail button[aria-haspopup=menu]') &&
+    !document.querySelector('.tilo-web-rail').innerText.includes('Desktop layout')`, 'the desktop rail');
   const {search} = searcher({
     until, failed: assert.fail,
     dump: async tab => console.error(await tab.evaluate("document.querySelector('.tilo-web-rail').innerText")),
