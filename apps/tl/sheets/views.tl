@@ -165,12 +165,16 @@ template view formula_bar(
     typed: State<Text>,
     jumping: State<Bool>,
 ) {
+    state reference_text: Text = ""
     row(gap: .tight, align: .center, padding: .tight) {
         // The name box, and the entry the window's Ctrl+G opens to type a reference into from
         // anywhere: it takes the keyboard as it stands, and closes as the reference is given.
         if jumping {
-            ui.TextInput(bind: area, placeholder: "A1", entry: true, autofocus: true) {
-                on submit(reference): set(area, reference.trim().upper()).then(set(jumping, false))
+            ui.TextInput(bind: reference_text, placeholder: "A1", entry: true, autofocus: true) {
+                on submit(reference): set(area, reference.trim().upper())
+                    .then(set(reference_text, ""))
+                    .then(set(jumping, false))
+                on cancel: set(reference_text, "").then(set(jumping, false))
             }
         } else if space.compact {
             ui.Button(area, size: .small) {

@@ -1338,6 +1338,9 @@ impl Widget for Sheet {
                     let Some(point) = self.pointer else {
                         return;
                     };
+                    if !self.rect.contains(point) {
+                        return;
+                    }
                     *ctx.focus_target = Some(ctx.node_id);
                     if let Some(grab) = self.resize_grab(point) {
                         self.drag = Some(grab);
@@ -1424,7 +1427,7 @@ impl Widget for Sheet {
                 self.wheel(delta, *ctx.modifiers);
                 *ctx.handled = true;
             }
-            WindowEvent::Ime(Ime::Commit(text)) => {
+            WindowEvent::Ime(Ime::Commit(text)) if self.focused => {
                 if let Some(editing) = self.editing.as_mut() {
                     let mut current = std::mem::take(&mut editing.text);
                     let edit = editing.core.insert(text);
@@ -1435,7 +1438,7 @@ impl Widget for Sheet {
                 }
             }
             WindowEvent::KeyboardInput { event: key, .. }
-                if key.state.is_pressed() && self.key(key, *ctx.modifiers) =>
+                if self.focused && key.state.is_pressed() && self.key(key, *ctx.modifiers) =>
             {
                 *ctx.handled = true;
             }

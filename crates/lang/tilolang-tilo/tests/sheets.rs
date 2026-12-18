@@ -442,4 +442,172 @@ view member_row(p: Member) {
             assert_eq!(sheets.read("A1"), ["7"]);
         }
     }
+
+    #[cfg(target_os = "linux")]
+    mod input {
+        use super::*;
+        use ui::headless::Driver;
+
+        fn center(window: &Driver, label: &str) -> (f64, f64) {
+            let bounds = window
+                .a11y_nodes()
+                .into_iter()
+                .find(|(_, node)| node.label() == Some(label) && !node.is_hidden())
+                .and_then(|(_, node)| node.bounds())
+                .unwrap_or_else(|| panic!("missing {label}"));
+            (bounds.x0.midpoint(bounds.x1), bounds.y0.midpoint(bounds.y1))
+        }
+
+        fn click(window: &mut Driver, label: &str) {
+            let (x, y) = center(window, label);
+            window.click_at(x, y);
+        }
+
+        fn focused(window: &Driver, label: &str) {
+            let node = window.focused_access_node().expect("keyboard focus");
+            assert_eq!(node.name.as_deref(), Some(label));
+        }
+
+        fn drag_past_edge(window: &mut Driver) {
+            let (x, y) = center(window, "A2");
+            let (end_x, end_y) = center(window, "B4");
+            let (_, above) = center(window, "Value or formula (start with =)");
+            window.press_and_hold_at(x, y);
+            window.hover_at(end_x, end_y);
+            window.hover_at(end_x, above);
+            window.release_here();
+            window.hover_at(x, y);
+            assert!(
+                drawn_names(window).contains(&("Sheet1".into(), Some("Active cell B4".into())))
+            );
+        }
+
+        fn assert_reopened(host: &tilolang_tilo::host::Host) {
+            let book = host.root_of("so.tilo.sheets").unwrap();
+            let meta = host.package("so.tilo.sheets").unwrap().meta;
+            let view = meta.views.iter().find(|v| v.name == "workbook").unwrap();
+            let reopened = host
+                .runtime()
+                .open_view(&ada(), &view.id, vec![Value::resource(&book)])
+                .unwrap();
+            let grid = of_kind(reopened.tree(), "ui.Sheet")[0];
+            let Some(Value::List(cells)) = grid.props.get("cells") else {
+                panic!("missing rendered cells")
+            };
+            for (reference, result) in [("A2", "42"), ("C7", "43")] {
+                assert!(
+                    cells.iter().any(|cell| matches!(cell, Value::Enum(item)
+                if item.fields.values().any(|v| v.as_text() == Some(reference))
+                && item.fields.values().any(|v| v.as_text() == Some(result)))),
+                    "{cells:?}"
+                );
+            }
+            let Value::List(tabs) = host.runtime().read(&book, "sheets").unwrap() else {
+                panic!("missing sheets")
+            };
+            let sheet = crate::fixtures::target(&tabs[0]);
+            let Value::List(entries) = host.runtime().read(&sheet, "cells").unwrap() else {
+                panic!("missing cells")
+            };
+            assert_eq!(entries.len(), 2);
+            for (at, input) in [("A2", "42"), ("C7", "=A2+1")] {
+                assert!(entries.iter().any(|entry| matches!(entry, Value::Tuple(pair) if pair.as_slice() == [Value::text(at), Value::text(input)])));
+            }
+        }
+
+        #[test]
+        fn go_to_and_formula_input_keep_the_grid_from_editing_the_wrong_cell() {
+            let (mut app, mut window) = opened_window(
+                "so.tilo.sheets",
+                |host| {
+                    host.load_builtin(SOURCE, include_str!("../../../../apps/tl/sheets/app.ids"))
+                        .unwrap();
+                    0
+                },
+                (1280, 800),
+            );
+            window.send(&ui::winit::event::WindowEvent::Focused(true));
+            window.present_in_window_bar();
+            window.host_window_controls();
+            let mut settle = |window: &mut Driver| exchange_driver(&mut app, window, 24);
+            settle(&mut window);
+
+            drag_past_edge(&mut window);
+            settle(&mut window);
+            click(&mut window, "A2");
+            settle(&mut window);
+            focused(&window, "Sheet1");
+            window.type_text("42");
+            window.key("Enter");
+            settle(&mut window);
+            assert!(drawn_names(&window).contains(&("A2".into(), Some("42".into()))));
+
+            window.key("Ctrl+G");
+            settle(&mut window);
+            focused(&window, "A1");
+            window.type_text("b4");
+            settle(&mut window);
+            focused(&window, "A1");
+            assert!(
+                drawn_names(&window).contains(&("Sheet1".into(), Some("Active cell A3".into())))
+            );
+            window.key("Escape");
+            settle(&mut window);
+            assert!(
+                drawn_names(&window).contains(&("Sheet1".into(), Some("Active cell A3".into())))
+            );
+
+            window.key("Ctrl+G");
+            settle(&mut window);
+            focused(&window, "A1");
+            window.key("Ctrl+A");
+            window.type_text("c7");
+            settle(&mut window);
+            window.key("Enter");
+            settle(&mut window);
+            assert!(
+                drawn_names(&window).contains(&("Sheet1".into(), Some("Active cell C7".into())))
+            );
+
+            click(&mut window, "Format");
+            settle(&mut window);
+            click(&mut window, "Go to a cell…");
+            settle(&mut window);
+            focused(&window, "A1");
+            window.type_text("b4");
+            window.key("Enter");
+            settle(&mut window);
+            assert!(
+                drawn_names(&window).contains(&("Sheet1".into(), Some("Active cell B4".into())))
+            );
+            window.key("Ctrl+G");
+            settle(&mut window);
+            window.type_text("c7");
+            window.key("Enter");
+            settle(&mut window);
+            assert!(
+                drawn_names(&window).contains(&("Sheet1".into(), Some("Active cell C7".into())))
+            );
+
+            let formula = "Value or formula (start with =)";
+            click(&mut window, formula);
+            settle(&mut window);
+            focused(&window, formula);
+            window.type_text("=A2+1");
+            settle(&mut window);
+            window.key("Enter");
+            settle(&mut window);
+            let shown = drawn_names(&window);
+            assert!(shown.contains(&("C7".into(), Some("43".into()))));
+            assert!(shown.contains(&("A2".into(), Some("42".into()))));
+            for cell in ["A1", "A3", "B4", "C8"] {
+                assert!(
+                    shown.contains(&(cell.into(), None)),
+                    "{cell} should be empty"
+                );
+            }
+
+            assert_reopened(&app.host().unwrap());
+        }
+    }
 }
