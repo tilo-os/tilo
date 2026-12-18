@@ -4876,6 +4876,48 @@ async function assistantReadingFixture(t) {
   return {css, tab};
 }
 
+test('a docked sidebar keeps history and management reachable in a short pane', async t => {
+  const {css, tab} = await assistantReadingFixture(t);
+  await tab.send('Emulation.setTouchEmulationEnabled', {enabled:true});
+  const result = await tab.evaluate(`(async()=>{
+    const {mountTilolangApp}=await import('/shell/tilolang-view.mjs');
+    document.head.appendChild(document.createElement('style')).textContent = ${JSON.stringify(css)};
+    let app;
+    await new Promise(onReady=>app=mountTilolangApp({container:document.body,appDir:'apps/tl/assistant',
+      appId:'so.tilo.assistant',client:{onChanges(){return ()=>{};}},onReady}));
+    try {
+      const row = '<button class="w-nav-item">Chat</button>';
+      const heading = '<div class="w-nav-sec-title"><details class="w-nav-disclosure" open>' +
+        '<summary>Chats</summary></details></div>';
+      app.setReading('places','<aside class="w-nav-sidebar" style="height:720px;flex:none">' +
+        '<div class="w-nav-pane-body"><div class="w-docked"><div class="w-docked-content">' +
+        '<nav class="w-nav-list"><button class="w-nav-item">New chat</button>' +
+        '<div class="w-nav-section">'+heading+'<div class="w-nav-item-wrap">'+row+
+        '<button class="w-nav-item-more">More</button></div>'+row.repeat(30)+'</div></nav></div>' +
+        '<div class="w-docked-foot"><nav class="w-nav-list">'+row.repeat(4)+'</nav></div></div></div></aside>');
+      const side = app.surface.querySelector('aside');
+      const list = side.querySelector('.w-docked-content');
+      const foot = side.querySelector('.w-docked-foot');
+      const summary = side.querySelector('summary');
+      const more = side.querySelector('.w-nav-item-more');
+      const touch = [summary,more].every(el=>el.offsetHeight>=44 && el.offsetWidth>=44);
+      const top = foot.getBoundingClientRect().top;
+      list.scrollTop = 500;
+      const pinned = list.scrollTop > 0 && foot.getBoundingClientRect().top === top;
+      side.style.height='260px';
+      const dock = side.querySelector('.w-docked');
+      const whole = list.scrollHeight === list.clientHeight && dock.scrollHeight > dock.clientHeight;
+      dock.scrollTop = dock.scrollHeight;
+      const end = foot.getBoundingClientRect().bottom <= side.getBoundingClientRect().bottom+1;
+      dock.scrollTop = 0;
+      summary.click();
+      const folded = !more.offsetHeight && list.querySelector('button').offsetHeight > 0;
+      return {touch,pinned,whole,end,folded};
+    } finally { app.dispose(); }
+  })()`);
+  assert.deepEqual(result,{touch:true,pinned:true,whole:true,end:true,folded:true});
+});
+
 test('navigation branches keep independent folds through live updates and section toggles', async t => {
   const {css, tab} = await assistantReadingFixture(t);
   await tab.send('Emulation.setTouchEmulationEnabled', {enabled:true});

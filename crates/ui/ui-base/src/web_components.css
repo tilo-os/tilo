@@ -162,6 +162,18 @@ html, body {
 .w-nav-pane-body .w-docked-content {
   padding: 8px;
 }
+/* A short window needs one scroll area. A fixed set of destinations at
+   the foot can otherwise leave less than a row for the list above it. */
+.w-nav-sidebar > .w-nav-pane-body:has(> .w-docked > .w-docked-foot > .w-nav-list) {
+  container: sidebar-places / size;
+  & > .w-docked > .w-docked-foot { padding-inline: 8px; }
+}
+@container sidebar-places (height < 28rem) {
+  .w-nav-pane-body > .w-docked {
+    overflow-y: auto;
+    & > .w-docked-content { flex: 1 0 auto; overflow: visible; }
+  }
+}
 .w-nav-content[data-kind="document"] > *,
 .w-nav-content[data-kind="reading"] > * {
   width: 100%;
@@ -880,9 +892,25 @@ html, body {
 .w-nav-section:first-child { margin-top: 0; }
 .w-nav-sec-title > :first-child { min-width: 0; flex: 1; }
 .w-nav-disclosure summary {
-  cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-  padding-block: 5px;
+  display: block; list-style: none; cursor: pointer; position: relative;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  padding-block: 5px; padding-inline-start: 24px;
+  border-radius: var(--tilo-item-radius, 7px);
 }
+.w-nav-disclosure summary::-webkit-details-marker { display: none; }
+.w-nav-disclosure summary::before {
+  content: ""; position: absolute; top: 50%; inset-inline-start: 5px;
+  width: 7px; height: 7px; border: solid currentColor; border-width: 0 1.5px 1.5px 0;
+  translate: 0 -50%; rotate: -45deg;
+}
+.w-nav-disclosure:dir(rtl) summary::before { rotate: 135deg; }
+.w-nav-disclosure[open] summary::before { rotate: 45deg; }
+@media (prefers-reduced-motion: no-preference) {
+  .w-nav-disclosure summary::before {
+    transition: rotate var(--tilo-move, 160ms) var(--tilo-settle, ease-out);
+  }
+}
+.w-nav-disclosure summary:focus-visible { outline-offset: -2px; }
 .w-nav-disclosure summary:hover { color: var(--tilo-text); }
 .w-nav-section:has(> .w-nav-sec-title > .w-nav-disclosure:not([open])) > :not(.w-nav-sec-title) { display: none; }
 .w-nav-sec-title .w-overflow-menu > summary { width: 26px; height: 26px; }
@@ -5855,6 +5883,13 @@ button.w-quote-lines:hover .w-quote-body { color: inherit; }
 }
 @media (hover: none) {
   .w-nav-item-more { opacity: 0.72; }
+}
+@media (pointer: coarse) {
+  .w-nav-disclosure summary { line-height: 34px; }
+  .w-nav-item-wrap > .w-nav-item { min-height: 44px; padding-inline-end: 46px; }
+  .w-nav-item-wrap > .w-nav-item-more {
+    width: 44px; height: 44px; inset-inline-end: 0; opacity: 0.8;
+  }
 }
 @media (prefers-reduced-motion: reduce) {
   .w-nav-item-more { transition: none; }
