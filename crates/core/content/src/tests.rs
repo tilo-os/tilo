@@ -944,6 +944,63 @@ fn a_batch_of_small_items_is_kept_together_and_survives_a_restart_and_a_torn_end
     );
 }
 
+/// The same host that accepted the draft lets it go while a reader still has it open.
+/// The space is reclaimed without another batch having to fill the pack first.
+#[test]
+fn a_host_reclaims_a_draft_from_the_pack_it_is_still_writing() {
+    let dir = tempfile::tempdir().unwrap();
+    let stores = WorkspaceStores::in_dir(dir.path(), ContentLimits::default());
+    let store = stores.get(WORKSPACE).unwrap();
+    let draft = varied(300_000);
+    let hash = hash_bytes(&draft);
+    assert_eq!(store.put_verified_many(&[(&hash, &draft)]), [Ok(())]);
+    let mut reading = store.open(&hash).unwrap();
+    let collected = stores
+        .collect(
+            WORKSPACE,
+            &BTreeSet::new(),
+            SystemTime::now() + Duration::from_secs(60),
+        )
+        .unwrap();
+    assert_eq!(collected.hashes, std::slice::from_ref(&hash));
+    assert!(!store.has(&hash));
+    let mut read = Vec::new();
+    reading.read_to_end(&mut read).unwrap();
+    assert_eq!(read, draft);
+    drop(reading);
+    let root = dir.path().join(WORKSPACE);
+    let packed: u64 = std::fs::read_dir(root.join("packs"))
+        .unwrap()
+        .map(|entry| entry.unwrap().metadata().unwrap().len())
+        .sum();
+    assert!(packed < 300_000, "{packed} bytes still in packs");
+    assert_eq!(store.put_verified_many(&[(&hash, &draft)]), [Ok(())]);
+    assert_eq!(ContentStore::in_dir(root).read(&hash), Some(draft));
+}
+
+/// A pack that has no live bytes can still hold a file the tree names.
+#[test]
+fn a_host_keeps_a_live_empty_file_when_it_collects_the_rest_of_the_pack() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = ContentStore::in_dir(dir.path());
+    let empty = hash_bytes(b"");
+    let note = hash_bytes(b"note");
+    let old = hash_bytes(b"old draft");
+    assert_eq!(
+        store.put_verified_many(&[(&old, b"old draft"), (&empty, b""), (&note, b"note")]),
+        [Ok(()), Ok(()), Ok(())]
+    );
+    let live = BTreeSet::from([empty.clone(), note.clone()]);
+    assert_eq!(store.collect_unreferenced(&live).unwrap().hashes, [old]);
+    assert_eq!(store.read(&note).unwrap(), b"note");
+    let live = BTreeSet::from([empty.clone()]);
+    assert_eq!(store.collect_unreferenced(&live).unwrap().hashes, [note]);
+    assert_eq!(
+        ContentStore::in_dir(dir.path()).read(&empty),
+        Some(Vec::new())
+    );
+}
+
 /// A backend that read the packs once learns what another backend on the root wrote since, let
 /// go of since, and compacted away since, by reading what the indexes gained.
 #[test]

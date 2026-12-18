@@ -490,7 +490,7 @@ impl Packs {
         Ok(Some(packed.len))
     }
 
-    /// Remove every pack most of which was let go of, other than the one being written: its
+    /// Remove every closed pack most of which was let go of: its
     /// items still kept are appended to the pack being written, and flushed there when
     /// `durable`, before the old pack goes.
     ///
@@ -498,6 +498,17 @@ impl Packs {
     ///
     /// A pack could not be read, written or removed.
     pub(super) fn compact(&mut self, durable: bool, now_ms: u64) -> std::io::Result<()> {
+        // Close an empty writer so collection can reclaim it without waiting for another
+        // batch to fill it. A live zero-length item still needs its index record.
+        if let Some(writer) = &self.writing
+            && self
+                .sizes
+                .get(&writer.pack)
+                .is_some_and(|&(len, live)| len > 0 && live == 0)
+            && !self.entries.values().any(|item| item.pack == writer.pack)
+        {
+            self.writing = None;
+        }
         let writing = self.writing.as_ref().map(|writing| writing.pack);
         let sparse: Vec<u64> = self
             .sizes
