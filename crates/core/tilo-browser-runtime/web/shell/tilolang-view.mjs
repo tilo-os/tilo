@@ -3484,7 +3484,7 @@ export function mountTilolangApp({
   function autogrowTextarea(ta) {
     if (!ta || ta.hidden || ta.tagName !== 'TEXTAREA') return;
     // Let the browser wrap and shrink the composer, including on a pane resize.
-    const documentBody = ta.matches('.w-block-editor[data-autogrow]');
+    const documentBody = ta.matches('.w-block-editor[data-autogrow], textarea[data-single-line]');
     if (nativeSizing && (documentBody || ta.matches('.w-docked-foot textarea.w-input')) &&
         !ta.hasAttribute('data-autogrow-max') && !ta.hasAttribute('data-autogrow-min')) return;
     ta.style.height = 'auto';
@@ -4411,6 +4411,57 @@ export function mountTilolangApp({
 
   const isBrowser = () => resolvedAppId === 'so.tilo.browser' || appDir === 'apps/tl/browser';
 
+  // Outlines arrive in display order. Keep disclosure local to this pane
+  // and keyed by resource, including folds nested inside a closed branch.
+  const folds = new WeakMap();
+  function showBranches(tree, closed) {
+    let hiddenBelow = Infinity;
+    for (const row of tree.children) {
+      if (!row.matches('.w-tree-node')) continue;
+      const depth = Number(row.dataset.depth || 0);
+      row.hidden = depth > hiddenBelow;
+      if (!row.hidden) hiddenBelow = Infinity;
+      if (!row.hasAttribute('aria-expanded')) continue;
+      const folded = closed.has(row.dataset.resource || row.dataset.k);
+      row.setAttribute('aria-expanded', String(!folded));
+      if (folded && !row.hidden) hiddenBelow = depth;
+    }
+  }
+  function toggleBranch(row) {
+    const tree = row.parentElement;
+    const closed = folds.get(tree) ?? new Set();
+    const id = row.dataset.resource || row.dataset.k;
+    if (!closed.delete(id)) closed.add(id);
+    if (closed.size) folds.set(tree, closed);
+    else folds.delete(tree);
+    showBranches(tree, closed);
+    row.focus({preventScroll:true});
+  }
+  function treeKey(ev) {
+    const row = ev.target;
+    if (!row.matches?.('.w-tree-node') || ev.altKey || ev.ctrlKey || ev.metaKey) return;
+    if (!['ArrowUp','ArrowDown','ArrowLeft','ArrowRight','Enter',' '].includes(ev.key)) return;
+    ev.preventDefault();
+    if (ev.key === 'Enter' || ev.key === ' ') {
+      const check = ev.key === ' ' && row.querySelector(':scope > .w-row-check');
+      if (!ev.repeat) (check || row).click();
+      return;
+    }
+    const expanded = row.getAttribute('aria-expanded');
+    if ((ev.key === 'ArrowLeft' && expanded === 'true') ||
+        (ev.key === 'ArrowRight' && expanded === 'false')) {
+      toggleBranch(row);
+      return;
+    }
+    const rows = [...row.parentElement.querySelectorAll(':scope > .w-tree-node:not([hidden])')];
+    const index = rows.indexOf(row);
+    if (ev.key === 'ArrowLeft') {
+      rows.slice(0, index).findLast(el => Number(el.ariaLevel) < Number(row.ariaLevel))?.focus();
+    } else if (ev.key !== 'ArrowRight' || expanded === 'true') {
+      rows[index + (ev.key === 'ArrowUp' ? -1 : 1)]?.focus();
+    }
+  }
+
   function applyWebBody(html, {preserveInputValue = false, submitted = null} = {}) {
     if (typeof html !== 'string') return;
     historyFeed?.refresh();
@@ -4465,6 +4516,12 @@ export function mountTilolangApp({
             && control.dataset.field === field && sameSession(noteDraft)) {
           if (control.value !== text) control.value = text;
         } else noteDraft = null;
+      }
+    }
+    if (html.includes('w-tree-node')) {
+      for (const tree of surface.querySelectorAll('.w-tree')) {
+        const closed = folds.get(tree);
+        if (closed) showBranches(tree, closed);
       }
     }
     if (!tools && html.includes('w-toolbar') && surface.querySelector('.w-tool-page')) tools = documentTools(surface);
@@ -4702,6 +4759,12 @@ export function mountTilolangApp({
   }, true);
 
   surface.addEventListener('click', ev => {
+    const branch = ev.target.closest?.('.w-tree-fold')?.parentElement;
+    if (branch) {
+      ev.stopPropagation();
+      toggleBranch(branch);
+      return;
+    }
     const stopEl = ev.target?.closest?.('[data-stop-prop]');
     const stopPropActive = Boolean(stopEl && stopEl.dataset.stopProp !== 'false');
     if (stopPropActive) ev.stopPropagation();
@@ -5339,9 +5402,29 @@ export function mountTilolangApp({
   });
 
   // Input & change handling for `<input>`, `<textarea>`, `<select>`, `<input type="range">`
+  // A document title wraps like a heading, but commits like a text field.
+  // Software keyboards can request a line break without a keydown.
+  function finishTitle(field) {
+    flushPendingEditPressed();
+    if (field.dataset.submit === '1') {
+      void activate(field, {kind:'fire', level:field.dataset.lvl || 'root',
+        key:field.dataset.k, event:'submit', value:field.value});
+      return;
+    }
+    const body = field.closest('.w-page')?.querySelector(
+      '.w-block-prose[contenteditable]:not([hidden]), textarea.w-block-editor:not([hidden],:disabled,[readonly])');
+    if (body && (field.compareDocumentPosition(body) & Node.DOCUMENT_POSITION_FOLLOWING)) body.focus();
+    else field.blur();
+  }
   const noteBefore = new WeakMap();
-  surface.addEventListener('beforeinput', ({target}) => {
-    target = boundEditor(target);
+  surface.addEventListener('beforeinput', event => {
+    if (!event.isComposing && event.target.matches?.('textarea[data-single-line]') &&
+        (event.inputType === 'insertLineBreak' || event.inputType === 'insertParagraph')) {
+      event.preventDefault();
+      finishTitle(event.target);
+      return;
+    }
+    const target = boundEditor(event.target);
     if (resolvedAppId === 'so.tilo.notes' && target.matches?.(noteEditor)) {
       deferredProse.delete(target);
       deferredParagraphs.delete(target);
@@ -5351,6 +5434,14 @@ export function mountTilolangApp({
   surface.addEventListener('input', ev => {
     const el = boundEditor(ev.target);
     if (el !== ev.target) el.value = proseText(ev.target);
+    // Pasting, dropping and dictation can bypass the Enter handlers.
+    // Textareas expose CRLF as a single LF. Replace it one-for-one so
+    // the caret is still at the end of the insertion, including emoji.
+    if (el?.hasAttribute?.('data-single-line') && el.value.includes('\n')) {
+      const {selectionStart, selectionEnd, selectionDirection} = el;
+      el.value = el.value.replaceAll('\n', ' ');
+      el.setSelectionRange(selectionStart, selectionEnd, selectionDirection);
+    }
     if (pendingQuestions.delete(el)) el.removeAttribute('aria-busy');
     if (el?.matches?.(recordEditor)) lastEditorKey = el.dataset.k;
     if (el?.tagName === 'TEXTAREA' && (el.hasAttribute?.('data-autogrow') || el.closest?.('.w-docked-foot'))) {
@@ -5454,6 +5545,8 @@ export function mountTilolangApp({
     // The IME owns Enter and Escape while a candidate is being chosen.
     // Some browsers finish composition before dispatching the final keydown.
     if (ev.isComposing || ev.keyCode === 229 || ev.defaultPrevented) return;
+    treeKey(ev);
+    if (ev.defaultPrevented) return;
     if (ev.target.matches?.('.w-seg-group > button.w-seg')) {
       const group = ev.target.parentElement;
       const vertical = group.matches('[role="radiogroup"]') && (ev.key === 'ArrowUp' || ev.key === 'ArrowDown');
@@ -5549,6 +5642,11 @@ export function mountTilolangApp({
       });
       return;
     }
+    if (ev.key === 'Enter' && ev.target.matches?.('textarea[data-single-line]')) {
+      ev.preventDefault();
+      if (!ev.repeat) finishTitle(ev.target);
+      return;
+    }
     const submitsOnEnter = ev.target?.dataset?.submit === '1' || ev.target?.dataset?.submit === 'true';
     if (ev.key === 'Enter' && !ev.isComposing && submitsOnEnter && (!ev.shiftKey || ev.ctrlKey || ev.metaKey)) {
       ev.preventDefault();
@@ -5597,7 +5695,7 @@ export function mountTilolangApp({
         return;
       }
     }
-    if (ev.key === 'Enter' || ev.key === ' ') {
+    if (!ev.defaultPrevented && (ev.key === 'Enter' || ev.key === ' ')) {
       const target = ev.target?.closest?.('[data-ev][data-k]');
       if (target) {
         const tag = target.tagName;

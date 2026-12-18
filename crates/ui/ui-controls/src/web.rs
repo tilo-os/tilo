@@ -353,9 +353,21 @@ impl WebRender for TextInput {
         if has_wrap {
             out.push_str("<div class=\"w-field-wrap\">");
         }
-        if multiline {
-            let rows = props.lines.unwrap_or(3).clamp(2, 24);
+        // Native as_title wraps visually but accepts one logical line.
+        // Keep password fields on the browser's protected input path.
+        let title = props.title && !props.secret && !multiline;
+        if multiline || title {
+            let rows = if title {
+                1
+            } else {
+                props.lines.unwrap_or(3).clamp(2, 24)
+            };
             let _ = write!(out, "<textarea class=\"{cls}\" rows=\"{rows}\"");
+            if title {
+                out.push_str(
+                    r#" data-single-line data-autogrow aria-multiline="false" enterkeyhint="done""#,
+                );
+            }
             ctx.write_key_attr(out);
             write_feedback(out);
             out.push_str(" data-a=\"edit\"");

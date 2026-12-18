@@ -1879,3 +1879,28 @@ view window(r: Root) {
     assert!(!send(&Json::Null).contains("Team schedule"));
     assert!(tilolang_web::web_close_app(h));
 }
+
+#[test]
+fn tasks_checks_a_subtask_in_place_and_updates_progress() {
+    let files = files_json(&app_files());
+    let first = open(
+        &files,
+        "apps/tl/tasks",
+        r#"{"scenario":"a task's subtasks","width":320,"height":660}"#,
+    );
+    let h = handle(&first);
+    let body = first["body"].as_str().expect("task");
+    let outline = body
+        .split("<input ")
+        .filter_map(|tag| tag.split_once('>'))
+        .map(|(tag, _)| tag)
+        .find(|tag| tag.contains(r#"aria-label="Outline""#))
+        .expect("the Outline checkbox");
+    assert!(outline.contains(" checked"));
+    assert!(body.contains(r#"aria-valuenow="33""#));
+    let next = fire(h, outline);
+    let updated = next["body"].as_str().expect("updated task");
+    assert!(updated.contains(r#"aria-valuenow="0""#));
+    assert!(updated.contains("Collect the quotes from the beta testers"));
+    tilolang_web::web_close_app(h);
+}

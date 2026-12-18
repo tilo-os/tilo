@@ -4819,3 +4819,51 @@ test('an opened playlist has one header with Back, search and both menus', async
   })()`);
   assert.deepEqual(state,['back',1,'Mixtapes',true,['Cover','Source']]);
 });
+
+test('wrapped headings commit a single line and outline folds survive a task update', async t => {
+  const css = readFileSync(new URL('../../../../ui/ui-base/src/web_components.css', import.meta.url), 'utf8');
+  const html = `<div class="w-page" style="width:280px">
+    <textarea class="w-input title" rows="1" data-single-line data-autogrow data-k="name" data-a="edit"></textarea>
+    <textarea class="w-block-editor"></textarea>
+    <div class="w-tree" data-k="tree">
+      <div class="w-tree-node" tabindex="0" data-k="a" aria-expanded="true" aria-level="1">
+        <span class="w-tree-fold"></span>Outline</div>
+      <div class="w-tree-node" tabindex="0" data-k="b" data-depth="1" aria-level="2">Quotes</div>
+      <div class="w-tree-node" tabindex="0" data-k="c" aria-level="1">
+        <input type="checkbox" class="w-row-check" data-a="fire" data-ev="check" data-k="c" data-stop-prop="true">Draft</div>
+    </div></div>`;
+  const tab = await fixture(t, `
+    const body = ${JSON.stringify(html)};
+    export default function init() {}
+    export function web_open_app() {
+      return JSON.stringify({ok:true, handle:1, body, css:${JSON.stringify(css)}});
+    }
+    export function web_act(h, raw) {
+      const cmd = JSON.parse(raw);
+      if (cmd.event === 'check') return JSON.stringify({ok:true, body:body.replace('Draft','Revised')});
+      return '{"ok":true}';
+    }
+    export function web_close_app() {}
+  `);
+  await tab.evaluate(`(async () => {
+    const {mountTilolangApp} = await import('/shell/tilolang-view.mjs');
+    await new Promise(onReady => window.pane = mountTilolangApp({container:document.body,
+      appDir:'apps/tl/tasks', appId:'so.tilo.tasks', onReady}));
+    window.titleField = pane.surface.querySelector('.title');
+    titleField.focus();
+  })()`);
+  const text = 'Release notes\n' + 'testing the editor '.repeat(5);
+  await tab.send('Input.insertText', {text});
+  assert.equal(await tab.evaluate('titleField.value'), text.replace('\n', ' '));
+  assert.equal(await tab.evaluate('titleField.clientHeight > 50 && titleField.scrollWidth <= titleField.clientWidth'), true);
+  await tab.send('Input.dispatchKeyEvent', {type:'rawKeyDown',key:'Enter',code:'Enter'});
+  assert.equal(await tab.evaluate("document.activeElement.matches('.w-block-editor')"), true);
+  await tab.evaluate(`pane.surface.querySelector('.w-tree-fold').click()`);
+  await tab.send('Input.dispatchKeyEvent', {type:'rawKeyDown',key:'ArrowDown'});
+  await tab.send('Input.dispatchKeyEvent', {type:'rawKeyDown',key:' ',code:'Space'});
+  await tab.waitFor("pane.surface.textContent.includes('Revised')");
+  assert.equal(await tab.evaluate("pane.surface.querySelector('[data-k=b]').getClientRects().length"), 0);
+  await tab.send('Input.dispatchKeyEvent', {type:'rawKeyDown',key:'ArrowUp'});
+  await tab.send('Input.dispatchKeyEvent', {type:'rawKeyDown',key:'ArrowRight'});
+  assert.equal(await tab.evaluate("pane.surface.querySelector('[data-k=b]').getClientRects().length"), 1);
+});

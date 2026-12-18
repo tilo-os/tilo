@@ -1337,7 +1337,25 @@ html, body {
 /* A fixed-size native date editor needs space for all three segments
    and the calendar even in a row with wrapping selects. */
 .w-row > input.w-input[type="date"] { flex: 0 1 auto; width: auto; min-width: min(100%, 11em); }
-.w-input.title:not(:focus) { text-overflow: ellipsis; }
+input.w-input.title:not(:focus) { text-overflow: ellipsis; }
+textarea.w-input.title[data-single-line] {
+  min-width: 0;
+  min-height: calc(1lh + 10px);
+  line-height: 1.22;
+  font-weight: 650;
+  letter-spacing: -.018em;
+  field-sizing: content;
+  overflow-wrap: anywhere;
+  overflow: hidden;
+  resize: none;
+  caret-color: var(--tilo-accent);
+}
+/* A checkbox and a document menu belong to the first line even when
+   the title takes more than one. */
+.w-row:has(> textarea.w-input.title[data-single-line]) {
+  & > :is(.w-menu-wrap, .w-checkbox) { align-self: flex-start; }
+  & > .w-checkbox { min-height: 36px; }
+}
 .w-nav-content:has(> .w-scroll > .w-page[data-layout-page]:only-child) { padding: 0; }
 .w-nav-content > .w-scroll:has(> .w-page[data-layout-page]:only-child) { container: document-page / inline-size; }
 @container document-page (width < 400px) {
@@ -1388,8 +1406,8 @@ textarea.w-input { resize: vertical; min-height: 64px; }
   & > [aria-level="2"] { font-size: 1.2em; }
   & > div + [role="heading"] { margin-block-start: 1.15em; }
 }
-.w-page[data-layout-page]:has(.w-block-prose:not([hidden])) .w-input.title {
-  font-size: 26px; line-height: 1.25; height: auto;
+.w-page[data-layout-page]:has(.w-block-editor) .w-input.title {
+  font-size: clamp(21px, 4.6cqi, 27px); line-height: 1.22;
 }
 .w-block-editor::placeholder {
   color: var(--tilo-text-tertiary, var(--tilo-text-dim));
@@ -1935,6 +1953,7 @@ button.w-change-mark {
 .w-list-item { position: relative; min-width: 0; }
 .w-list-item.done .w-row-title,
 .w-list-item.done > .w-text,
+.w-tree-node:has(> .w-row-check:checked) .w-tree-label,
 .w-tree-node.done .w-tree-label {
   text-decoration: line-through;
   color: var(--tilo-text-dim);
@@ -2300,6 +2319,28 @@ button.w-change-mark {
   cursor: pointer;
   user-select: none;
   transition: background var(--tilo-fade, 110ms) ease;
+}
+.w-tree-node[hidden] { display: none; }
+.w-tree-node > .w-tree-fold {
+  justify-content: center; width: 28px; height: 28px; margin: -4px -6px;
+  border-radius: var(--tilo-item-radius, 7px);
+}
+.w-tree-fold:hover { background: var(--tilo-hover); color: var(--tilo-text); }
+.w-tree-node[aria-expanded="true"] > .w-tree-fold .tilo-glyph { transform: rotate(90deg); }
+@media (prefers-reduced-motion: no-preference) {
+  .w-tree-fold .tilo-glyph { transition: transform var(--tilo-move, 180ms) var(--tilo-settle, ease-out); }
+}
+.w-tree:has(> [aria-expanded]) > .w-tree-node:not([aria-expanded])::before {
+  content: ""; flex: 0 0 16px;
+}
+.w-page .w-tree-node:has(> .w-row-check) {
+  min-height: 38px;
+  & > .w-tree-label { white-space: normal; overflow-wrap: anywhere; line-height: 1.4; }
+}
+@media (pointer: coarse) {
+  .w-tree > .w-tree-node { min-height: 44px; }
+  .w-tree-node > .w-tree-fold { height: 40px; }
+  .w-tree-node .w-tree-toolbar { opacity: 1; }
 }
 .w-tree-node:hover { background: var(--tilo-hover); }
 .w-tree-node.selected { background: var(--tilo-selected); font-weight: 500; }
@@ -2732,6 +2773,7 @@ button.w-change-mark {
 .w-hbar-track, .w-range-track, .w-progress-track { position: relative; height: 8px; border-radius: 999px; background: var(--tilo-value-track, var(--tilo-border)); overflow: hidden; }
 .w-hbar-fill, .w-progress-fill { height: 100%; border-radius: 999px; background: var(--tilo-value-fill, var(--tilo-accent)); }
 .w-progress-fill.indeterminate { width: 36%; transform: translateX(89%); }
+.w-row > .w-progress[data-fill] { flex: 1 1 0%; min-width: 0; }
 .w-progress-label { font-size: 13px; margin-block-end: 6px; overflow-wrap: anywhere; }
 .w-msg .w-progress-track { height: 4px; }
 @media (prefers-reduced-motion: no-preference) {

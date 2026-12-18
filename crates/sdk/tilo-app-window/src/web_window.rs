@@ -1541,7 +1541,7 @@ impl WebWindow {
                     .get("depth")
                     .and_then(wire_int)
                     .unwrap_or(0)
-                    .clamp(0, 8);
+                    .max(0);
                 let progress = node
                     .props
                     .get("progress")
@@ -1558,11 +1558,15 @@ impl WebWindow {
                     out,
                     "<div class=\"{cls}\" role=\"treeitem\" aria-selected=\"{selected}\""
                 );
+                let _ = write!(out, r#" aria-level="{}""#, depth.saturating_add(1));
+                if branch {
+                    out.push_str(r#" aria-expanded="true""#);
+                }
                 if depth > 0 {
                     let _ = write!(
                         out,
                         " data-depth=\"{depth}\" data-tree-depth=\"{depth}\" style=\"--tree-depth:{depth};padding-inline-start:{}px\"",
-                        depth.saturating_mul(18).saturating_add(10)
+                        depth.min(8).saturating_mul(18).saturating_add(10)
                     );
                 }
                 write_node_drag_attrs(node, catalogue().get("TreeViewNode"), Some(label), out);
@@ -1593,7 +1597,7 @@ impl WebWindow {
                     if matches!(child.kind.as_str(), "part" | "slot") {
                         match child.props.get("name").and_then(wire_text) {
                             Some("row") => {
-                                row_node = child.children.first();
+                                row_node = child.children.first().map(unwrap_single_fragment);
                             }
                             Some("toolbar") => {
                                 toolbar_nodes.extend(child.children.iter());
@@ -1608,8 +1612,14 @@ impl WebWindow {
                     if let Some(checked) = rn.props.get("checkbox").and_then(wire_bool) {
                         let _ = write!(
                             out,
-                            "<input type=\"checkbox\" class=\"w-row-check\" data-a=\"fire\" data-ev=\"check\" data-k=\"{}\" data-stop-prop=\"true\"{}>",
+                            "<input type=\"checkbox\" class=\"w-row-check\" aria-label=\"{}\" data-a=\"fire\" data-ev=\"check\" data-k=\"{}\" data-stop-prop=\"true\"{}{}>",
+                            escape(label),
                             escape(&node.key),
+                            if removed || !node.events.contains_key("check") {
+                                " disabled"
+                            } else {
+                                ""
+                            },
                             if checked { " checked" } else { "" }
                         );
                     }
