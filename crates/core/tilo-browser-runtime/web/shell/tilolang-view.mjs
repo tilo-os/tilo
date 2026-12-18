@@ -1090,7 +1090,17 @@ function groupOverview(list) {
     arrow.setAttribute('aria-hidden', 'true');
     const count = doc.createElement('span');
     count.className = 'w-group-count';
-    count.textContent = String(rows.length);
+    // The viewer's completed rows can stay until they leave this view.
+    // Use the original due date for a finished group, never a completion
+    // date inferred from it. A windowed slice is excluded above.
+    const due = heading.dataset.dueDate;
+    const done = due ? rows.reduce((n, row) => n + Number(row.classList.contains('done')), 0) : 0;
+    if (done === rows.length) {
+      heading.classList.remove('tone-danger');
+      heading.querySelector('time').textContent = due;
+      count.classList.add('complete');
+    }
+    count.textContent = done ? done + '/' + rows.length : String(rows.length);
     heading.before(group);
     summary.append(arrow, heading, count);
     group.append(summary, ...rows);

@@ -2045,6 +2045,14 @@ button.w-change-mark {
       border-radius: 12px;
       background: var(--tilo-hover);
       line-height: 18px;
+      white-space: nowrap;
+      @media (prefers-reduced-motion: no-preference) {
+        transition: color var(--tilo-fade) ease, background-color var(--tilo-fade) ease;
+      }
+      &.complete {
+        color: var(--tilo-accent-ink, var(--tilo-focus));
+        background: var(--tilo-selected);
+      }
     }
     @media (any-pointer: coarse) {
       padding-inline-start: 14px;

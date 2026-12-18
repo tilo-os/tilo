@@ -5482,6 +5482,37 @@ test('Calendar keeps busy weeks level and lets the keyboard explore dates before
   assert.deepEqual(result, {compact:true,hit:true,path:[15,14,14,20,13,12],wide:true});
 });
 
+test('a due group drops its overdue warning at the last check and restores it on undo', async t => {
+  const {tab} = await assistantReadingFixture(t);
+  const result = await tab.evaluate(`(async()=>{
+    const {mountTilolangApp}=await import('/shell/tilolang-view.mjs');
+    let app;
+    await new Promise(onReady=>app=mountTilolangApp({container:document.body,appDir:'apps/tl/tasks',
+      appId:'so.tilo.tasks',client:{onChanges(){return ()=>{};}},onReady}));
+    const show = done => {
+      const rows = ['Tea','Coffee'].map((name,i) => '<div class="w-list-item' + (done > i ? ' done' : '') +
+        '" data-resource="'+name+'" data-k="'+name+'">'+name+'</div>');
+      app.setReading('thread','<div class="w-nav-columns"><section class="w-nav-overview">' +
+        '<div class="w-vlist" data-k="plan" data-opens-item><h3 class="w-list-group-head tone-danger" data-due-date="5. Mai">' +
+        '<time datetime="2025-05-05">Überfällig seit 5. Mai</time></h3>'+rows.join('')+'</div></section></div>');
+      const summary = app.surface.querySelector('summary');
+      return [summary.querySelector('time').textContent,!!summary.querySelector('.tone-danger'),
+        summary.querySelector('.w-group-count').textContent,summary.parentElement.open];
+    };
+    const first = show(0);
+    app.surface.querySelector('details').open=false;
+    const readings=[first,show(1),show(2),show(1)];
+    app.dispose();
+    return readings;
+  })()`);
+  assert.deepEqual(result,[
+    ['Überfällig seit 5. Mai',true,'2',true],
+    ['Überfällig seit 5. Mai',true,'1/2',false],
+    ['5. Mai',false,'2/2',false],
+    ['Überfällig seit 5. Mai',true,'1/2',false],
+  ]);
+});
+
 test('checking a task by touch leaves the title and adjacent rows independent', async t => {
   const css = readFileSync(new URL('../../../../ui/ui-base/src/web_components.css', import.meta.url), 'utf8');
   const item = id => '<div class="w-list-item" data-resource="' + id + '" data-k="' + id + '">' +

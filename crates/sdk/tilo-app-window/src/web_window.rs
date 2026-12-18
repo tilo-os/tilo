@@ -3358,9 +3358,19 @@ impl<'a> ListGroup<'a> {
                     )
                 }
             };
+            let _ = write!(out, r#"<h3 class="w-list-group-head{tone}""#);
+            // A check can leave the last completed row in place. Keep the
+            // due date available without saying it is still overdue.
+            if matches!(self, Self::Due(_)) {
+                let _ = write!(
+                    out,
+                    r#" data-due-date="{}""#,
+                    escape(&format::day_heading_short(day))
+                );
+            }
             let _ = write!(
                 out,
-                r#"<h3 class="w-list-group-head{tone}"><time datetime="{day}">{}</time></h3>"#,
+                r#"><time datetime="{day}">{}</time></h3>"#,
                 escape(&label)
             );
         } else {
@@ -3495,11 +3505,14 @@ mod tests {
             .insert("group".into(), WireVal::text("2000-01-01"));
         assert!(render(&row).contains(">2000-01-01</h3>"));
         row.props.insert("group:as".into(), WireVal::text("date"));
-        assert!(render(&row).contains("tone-danger"));
+        let due = render(&row);
+        assert!(due.contains("tone-danger"));
+        let date = tilo_ui_base::format::day_heading_short(day);
+        assert!(due.contains(&format!(r#"data-due-date="{date}""#)));
         row.props.insert("group_done".into(), WireVal::Bool(true));
         let done = render(&row);
         assert!(done.contains(&tilo_ui_base::format::day_done_today(day)));
-        assert!(!done.contains("tone-danger"));
+        assert!(!done.contains("tone-danger") && !done.contains("data-due-date"));
         row.props
             .insert("group_date".into(), WireVal::text("2000-01-01"));
         let calendar = render(&row);
