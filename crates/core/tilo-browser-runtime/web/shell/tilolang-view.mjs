@@ -4338,7 +4338,7 @@ export function mountTilolangApp({
       const reply = control.matches('.w-msg [data-icon="reply"]');
       const dismiss = control.matches('.w-docked-foot .w-quote [data-ev="dismiss"]');
       const dock = (reply || dismiss) && control.closest('.w-docked');
-      const result = sendWebCmd(cmd, {submitted});
+      const result = sendWebCmd(cmd, {submitted, gesture:control});
       if (result?.ok && dock?.isConnected) {
         const foot = dock.querySelector(':scope > .w-docked-foot');
         if (foot && !!foot.querySelector('.w-quote') === reply) {
@@ -4682,6 +4682,13 @@ export function mountTilolangApp({
         } catch (err) {
           console.error(`tilolang-web answer_call ${callId} threw:`, err);
         }
+      }
+
+      if (p._copy) {
+        const result = await p._copy;
+        await answerPendingCall(p.call_id, result);
+        if (!disposed) onToast(result.ok ? 'Copied to clipboard' : result.error);
+        continue;
       }
 
       if (normAction === 'issue-invitation' && (targetApp === 'so.tilo.device' || targetApp === 'desktop' || resolvedAppId === 'so.tilo.settings')) {
@@ -6002,13 +6009,21 @@ export function mountTilolangApp({
     replyModels?.changed();
   }
 
-  function sendWebCmd(cmd, {debounceForward = false, composer = null, entry = null, question = null, note = null, submitted = null} = {}) {
+  function sendWebCmd(cmd, {debounceForward = false, composer = null, entry = null, question = null, note = null, submitted = null, gesture = null} = {}) {
     if (!engine || handle == null || disposed) return null;
     try {
       const beforeRecord = activeRecordControl()?.dataset?.record ?? '';
       const res = JSON.parse(engine.mod.web_act(handle, JSON.stringify(cmd)));
       if (res.ok) {
         const pressed = Array.isArray(res.pressed) ? res.pressed : [];
+        if (gesture && pressed.length === 1) {
+          const [call] = pressed;
+          // A cross-app copy goes to this browser, inside the click.
+          // Let the normal call queue resume the app with its result.
+          if (call.call_id && call.app === 'so.tilo.chat' && call.action === 'copy_text') {
+            call._copy = copyMessage(gesture, call.resource);
+          }
+        }
         if (cmd.note && pressed.length) {
           const [p] = pressed;
           if (!note || pressed.length !== 1 || p.resource !== note.record
@@ -6114,6 +6129,30 @@ export function mountTilolangApp({
 
   // Clipboard writes must start in the click gesture. A streamed reply may
   // replace the code while the browser is waiting for permission.
+  async function copyMessage(control, resource) {
+    const menu = control.closest('[data-menu-for]')?.dataset.menuFor;
+    const message = control.closest('.w-msg') ?? (menu &&
+      surface.querySelector('.w-msg[data-ctx-menu="' + CSS.escape(menu) + '"]'));
+    if (!message || !surface.contains(message) ||
+        toPublishedResourceAddress('so.tilo.chat', message.dataset.resource) !== resource) {
+      return {ok:false, error:'The message changed. Try copying it again.'};
+    }
+    // Copy the answer as read. Exclude quotes, attribution, activity and
+    // code-block controls, retaining the whitespace inside code.
+    const text = [...message.querySelectorAll(':scope > .w-reading')].map(article =>
+      [...article.children].filter(el => el.getClientRects().length).map(el =>
+        el.matches('.w-code-block') ? el.querySelector('code')?.textContent : el.innerText
+      ).join('\n\n')
+    ).join('\n\n');
+    if (!text) return {ok:false, error:'No message text to copy.'};
+    try {
+      await doc.defaultView.navigator.clipboard.writeText(text);
+      return {ok:true, output:null};
+    } catch {
+      return {ok:false, error:'Could not copy to clipboard'};
+    }
+  }
+
   const copies = new Map();
   async function copyReading(button) {
     const code = button.hasAttribute('data-copy-code');

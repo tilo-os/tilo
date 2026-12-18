@@ -6346,6 +6346,48 @@ test('short touch panes keep wrapped Assistant starters clear of the draft in bo
   assert.deepEqual(result, [true, true]);
 });
 
+test('copying a Chat reply from Assistant writes only the addressed text in the click', async t => {
+  const tab = await fixture(t, `
+    export default function init() {}
+    export function web_open_app() {
+      return JSON.stringify({ok:true,handle:1,body:
+        '<div class="w-msg" data-resource="root/old"><article class="w-reading"><p>Earlier</p></article></div>'+
+        '<div class="w-msg" data-resource="root/current"><blockquote>Question</blockquote>'+
+        '<article class="w-reading"><p>Try this</p><div class="w-code-block"><button>Copy code</button>'+
+        '<pre><code>  first&#10;  second</code></pre></div></article><div>Activity</div>'+
+        '<button data-k="copy" data-a="fire" data-ev="press">Copy text</button></div>'});
+    }
+    export function web_act() { return JSON.stringify({ok:true,pressed:[{
+      call_id:'copy-1',app:'so.tilo.chat',resource:'tl:so.tilo.chat:root/'+window.key,action:'copy_text'
+    }]}); }
+    export function web_answer_call(h,id,result) {
+      window.completed.push([id,JSON.parse(result).ok]);
+      return JSON.stringify({ok:true});
+    }
+    export function web_close_app() {}
+  `);
+  await tab.evaluate(`(async()=>{
+    const {mountTilolangApp}=await import('/shell/tilolang-view.mjs');
+    window.completed=[];window.writes=[];window.key='current';window.requests=[];
+    Object.defineProperty(navigator,'clipboard',{value:{writeText(value){
+      if (window.refuse) throw Error('denied');
+      writes.push(value);
+    }}});
+    await new Promise(onReady=>window.app=mountTilolangApp({container:document.body,appId:'so.tilo.assistant',
+      appDir:'apps/tl/assistant',client:{onChanges(){return ()=>{};},invoke(...args){requests.push(args);}},onReady}));
+    window.copy = () => document.querySelector('[data-k="copy"]').click();
+  })()`);
+  assert.deepEqual(await tab.evaluate('window.copy(); writes'),['Try this\n\n  first\n  second']);
+  await tab.waitFor('completed.length===1');
+  await tab.evaluate("key='old';window.copy()");
+  await tab.waitFor('completed.length===2');
+  await tab.evaluate("key='current';window.refuse=true;window.copy()");
+  await tab.waitFor('completed.length===3');
+  assert.deepEqual(await tab.evaluate('[completed,writes.length,requests.length]'),
+    [[['copy-1',true],['copy-1',false],['copy-1',false]],1,0]);
+  await tab.evaluate('app.dispose()');
+});
+
 test('a finished answer hands focus to its own draft and keeps touch actions reachable', async t => {
   const tab = await fixture(t, `
     export default function init() {}
