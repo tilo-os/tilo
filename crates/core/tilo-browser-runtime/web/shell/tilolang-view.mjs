@@ -1102,7 +1102,27 @@ function composeOverview(root) {
     if (overview.closest('.w-nav-shell') !== list.closest('.w-nav-shell')) continue;
     const columns = overview.parentElement;
     const back = columns.querySelector(':scope > .w-nav-main > .w-nav-head > .w-nav-head-lead > .w-list-back');
-    if (back && list.hasAttribute('data-open-item')) {
+    // A pushed resource has its own Back action. Keep the sidebar control
+    // with the list and let the detail own the only header over its content.
+    if (list.dataset.opensItem === 'activate') {
+      const detail = columns.querySelector(':scope > .w-nav-main > .w-nav-content > .w-nav-shell[data-record]');
+      const close = detail?.querySelector(':scope > .w-nav-columns > .w-nav-main > .w-nav-head > .w-nav-head-lead > [data-a="back"]');
+      if (close) {
+        columns.classList.add('showing-item');
+        list.dataset.openItem = detail.dataset.record;
+        close.classList.add('w-detail-back', 'icon-only');
+        const header = back?.closest('.w-nav-head');
+        const lead = back?.parentElement;
+        const title = overview.querySelector(':scope > .w-nav-pane-head > .w-nav-pane-title-wrap');
+        if (title && header?.childElementCount === 1 &&
+            !lead.querySelector(':scope > :not(.w-sidebar-toggle,.w-list-back,.w-nav-title)') &&
+            lead.querySelector('.w-nav-title')?.textContent === title.querySelector('.w-nav-pane-title')?.textContent) {
+          const toggle = lead.querySelector('.w-sidebar-toggle');
+          if (toggle && !title.querySelector('.w-sidebar-toggle')) title.prepend(toggle);
+          header.remove();
+        }
+      }
+    } else if (back && list.hasAttribute('data-open-item')) {
       columns.classList.add('showing-item');
       back.dataset.list = list.dataset.k;
       // A document already names itself in its editable title. In one column
@@ -5686,8 +5706,10 @@ export function mountTilolangApp({
         const item = row.closest('.w-list-item');
         const list = item.closest('.w-vlist');
         const columns = list.closest('.w-nav-columns');
-        sendWebCmd({kind:'fire', key:list.dataset.k, event:'opened', row:item.dataset.k});
-        const back = columns.querySelector(':scope > .w-nav-main > .w-nav-head .w-list-back');
+        const activate = list.dataset.opensItem === 'activate';
+        sendWebCmd({kind:'fire', key:list.dataset.k, event:activate ? 'activate' : 'opened', row:item.dataset.k});
+        const back = columns.querySelector(activate ? ':scope > .w-nav-main .w-detail-back'
+          : ':scope > .w-nav-main > .w-nav-head .w-list-back');
         if (back?.getClientRects().length) back.focus({preventScroll:true});
         return;
       }
@@ -5696,7 +5718,10 @@ export function mountTilolangApp({
     const backEl = ev.target?.closest?.('[data-a="back"]');
     if (backEl) {
       ev.preventDefault();
+      const current = backEl.closest('.w-nav-shell')?.parentElement.closest('.w-nav-columns.showing-item')
+        ?.querySelector(':scope > .w-nav-overview .w-open-item[aria-current]');
       sendWebCmd({kind: 'back'});
+      if (current?.isConnected) openOverviewRow(current, true);
       return;
     }
 
@@ -6401,7 +6426,7 @@ export function mountTilolangApp({
       return;
     }
     if (ev.key === 'Escape' && !ev.defaultPrevented && !ev.target.closest('input, textarea, select, [contenteditable], [role="dialog"]')) {
-      const back = ev.target.closest('.w-nav-main')?.querySelector(':scope > .w-nav-head .w-list-back');
+      const back = ev.target.closest('.w-nav-main')?.querySelector(':scope > .w-nav-head :is(.w-list-back,.w-detail-back)');
       if (back?.getClientRects().length) {
         ev.preventDefault();
         back.click();

@@ -1608,6 +1608,52 @@ fn nav_item<'a>(answer: &'a Json, title: &str) -> &'a str {
 }
 
 #[test]
+fn mail_activates_only_a_thread_in_the_live_inbox() {
+    let initial = open(
+        &files_json(&app_files()),
+        "apps/tl/mail",
+        r#"{"scenario":"a mailbox on its own","width":390,"height":800}"#,
+    );
+    let h = handle(&initial);
+    let body = initial["body"].as_str().expect("inbox");
+    let (head, rows) = body
+        .split_once(r#"data-opens-item="activate""#)
+        .expect("list");
+    let list = head
+        .rsplit_once("data-k=\"")
+        .expect("inbox key")
+        .1
+        .split('"')
+        .next()
+        .expect("inbox");
+    let row = rows
+        .split_once("class=\"w-list-item\"")
+        .expect("first conversation")
+        .1
+        .split_once("data-k=\"")
+        .expect("row key")
+        .1
+        .split('"')
+        .next()
+        .expect("row");
+    let send = |cmd: Json| {
+        let result: Json =
+            serde_json::from_str(&tilolang_web::web_act(h, &cmd.to_string())).expect("response");
+        assert_eq!(result["ok"], true, "{}", result["message"]);
+        result["body"].as_str().expect("render").to_owned()
+    };
+    let activate = |key: &str| {
+        send(serde_json::json!({"kind":"fire","key":list,"event":"activate","row":key}))
+    };
+    assert!(!activate("missing").contains("Dear Sam,"));
+    assert!(activate(row).contains("Dear Sam,"));
+    let inbox = send(serde_json::json!({"kind":"back"}));
+    assert!(!inbox.contains("Dear Sam,"));
+    assert!(inbox.contains("Mill Lane Lettings") && inbox.contains("Mia Chen"));
+    assert!(tilolang_web::app_close(h));
+}
+
+#[test]
 fn mail_opens_a_single_inbox_and_switches_to_the_accounts_archive() {
     let initial = open(
         &files_json(&app_files()),

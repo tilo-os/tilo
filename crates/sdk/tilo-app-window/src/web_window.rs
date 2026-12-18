@@ -271,9 +271,16 @@ impl WebWindow {
     /// A list opens the resource in its current row. Only accept the row key from
     /// the browser, never a resource id or the item of a list nested in that row.
     #[must_use]
-    pub fn list_item(&self, list_key: &str, row_key: &str) -> Option<(Level, WireVal)> {
+    pub fn list_item(
+        &self,
+        list_key: &str,
+        row_key: &str,
+        event: &str,
+    ) -> Option<(Level, WireVal)> {
         let (level, list) = self.find_node(list_key)?;
-        if component_name(&list.kind) != Some("VirtualList") || !list.events.contains_key("opened")
+        if !matches!(event, "opened" | "activate")
+            || component_name(&list.kind) != Some("VirtualList")
+            || !list.events.contains_key(event)
         {
             return None;
         }

@@ -5165,6 +5165,69 @@ for (const motion of ['reduce','no-preference']) test('grouped task navigation f
   assert.deepEqual(result,{skipped:true,entered:true,moved:true,top:true,end:true,revealed:true,pinned:true,anchored:true,folded:true});
 });
 
+test('a mailbox opens the row resource with one detail header and keeps its sidebar and return path', async t => {
+  const css = readFileSync(new URL('../../../../ui/ui-base/src/web_components.css', import.meta.url), 'utf8');
+  const body = open => `<div class="w-nav-shell has-sidebar has-overview${open ? '' : ' overview-only'}" style="height:560px">
+    <div class="w-nav-columns">
+    <aside class="w-nav-sidebar">Accounts</aside>
+    <section class="w-nav-overview">
+      <div class="w-nav-pane-head"><div class="w-nav-pane-title-wrap">
+      ${open ? '' : '<button class="w-sidebar-toggle" data-a="toggle_sidebar">Menu</button>'}
+      <span class="w-nav-pane-title">Inbox</span></div></div>
+      <div class="w-vlist" data-k="letters" data-opens-item="activate">
+        <div class="w-list-item" data-resource="lease" data-k="row">
+          <div class="w-list-row"><div class="w-row-main"><div class="w-row-title-line">
+            <span class="w-row-title">Sam</span></div><div class="w-row-subtitle">Lease</div></div></div>
+        </div>
+      </div>
+    </section>
+    <main class="w-nav-main" ${open ? '' : 'data-empty="1"'}>${open ? `
+      <header class="w-nav-head"><div class="w-nav-head-lead">
+      <button class="w-sidebar-toggle" data-a="toggle_sidebar">Menu</button>
+      <button class="w-list-back">Back</button><h1 class="w-nav-title">Inbox</h1></div></header>
+      <div class="w-nav-content"><div class="w-nav-shell" data-record="lease">
+      <div class="w-nav-columns"><main class="w-nav-main">
+      <header class="w-nav-head"><div class="w-nav-head-lead"><button data-a="back">Back</button>
+      <h1 class="w-nav-title">Lease</h1></div></header>
+      <div class="w-nav-content">Letter</div></main></div></div></div>` : ''}</main>
+    </div></div>`;
+  const tab = await fixture(t, `
+    export default function init(){}
+    window.actions=[];
+    export function web_open_app(){return JSON.stringify({ok:true,handle:1,body:${JSON.stringify(body(false))}})}
+    export function web_act(h,cmd){
+      const c=JSON.parse(cmd);
+      window.actions.push(c);
+      return JSON.stringify({ok:true,body:c.event==='activate' ? ${JSON.stringify(body(true))} : ${JSON.stringify(body(false))}});
+    }
+    export function web_close_app(){}
+  `);
+  await tab.send('Emulation.setDeviceMetricsOverride',{width:1200,height:720,deviceScaleFactor:1,mobile:false});
+  const result = await tab.evaluate(`(async()=>{
+    const {mountTilolangApp}=await import('/shell/tilolang-view.mjs');
+    document.head.appendChild(document.createElement('style')).textContent=${JSON.stringify(css)};
+    document.body.style.width='390px';
+    await new Promise(onReady=>window.pane=mountTilolangApp({container:document.body,appDir:'apps/tl/mail',
+      appId:'so.tilo.mail',client:{onChanges(){return ()=>{};}},onReady}));
+    const find=selector=>document.querySelector(selector);
+    find('.w-row-subtitle').click();
+    const back=find('[data-a="back"]');
+    const read=!find('section').offsetWidth && document.activeElement===back && back.offsetWidth>0;
+    document.body.style.width='1050px';
+    const split=find('section').offsetWidth>0 && document.querySelectorAll('header').length===1 &&
+      !!find('.w-open-item[aria-current]') && !!find('section .w-sidebar-toggle');
+    find('section .w-sidebar-toggle').click();
+    const collapsed=!find('aside').offsetWidth;
+    document.body.style.width='390px';
+    back.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true}));
+    const restored=document.activeElement===find('.w-open-item') && !find('main').offsetWidth;
+    pane.dispose();
+    return {read,split,collapsed,restored,actions};
+  })()`);
+  assert.deepEqual(result,{read:true,split:true,collapsed:true,restored:true,
+    actions:[{kind:'fire',key:'letters',event:'activate',row:'row'},{kind:'back'}]});
+});
+
 test('an overview opens its own row in a narrow pane and restores focus on Back', async t => {
   const css = readFileSync(new URL('../../../../ui/ui-base/src/web_components.css', import.meta.url), 'utf8');
   const body = active => `<div class="w-nav-shell has-overview${active ? '' : ' overview-only'}" style="height:500px">

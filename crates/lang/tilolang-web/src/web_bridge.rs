@@ -1036,11 +1036,13 @@ impl WebUiPage {
                 }
             }
             "fire" => {
-                let (level, key, payload) = if ev == "opened" && cmd.get("row").is_some() {
+                let (level, key, payload) = if matches!(ev, "opened" | "activate")
+                    && cmd.get("row").is_some()
+                {
                     let Some((level, item)) = cmd
                         .get("row")
                         .and_then(Json::as_str)
-                        .and_then(|row| self.window.list_item(key, row))
+                        .and_then(|row| self.window.list_item(key, row, ev))
                     else {
                         return Ok(self.render());
                     };

@@ -594,6 +594,8 @@ impl WebRender for DescribedList {
             if let Some(item) = &props.open {
                 let _ = write!(out, r#" data-open-item="{}""#, escape(&item.0));
             }
+        } else if ctx.has_event("activate") {
+            out.push_str(r#" data-opens-item="activate""#);
         }
         if ctx.has_event("select_value") {
             out.push_str(" data-select-value");

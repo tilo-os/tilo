@@ -3870,6 +3870,87 @@ button.w-quote-lines:hover .w-quote-body { color: inherit; }
 .w-window-frame { position: relative; container: app-window / inline-size; }
 /* A split pane and an embedded window can both be narrower than the page. */
 .w-nav-shell:is(.has-sidebar, .has-overview) { container: navigation / inline-size; }
+.w-detail-back > span { display: none; }
+.w-detail-back:dir(rtl) > svg { scale: -1 1; }
+@container (width < 380px) {
+  .w-nav-pane-head:has(.w-sidebar-toggle) .w-nav-pane-actions > .w-btn.primary:has(> .tilo-glyph) {
+    width: 40px;
+    padding-inline: 0;
+    & > span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  }
+}
+@media (pointer: coarse) {
+  .w-nav-pane-head:has(.w-sidebar-toggle) {
+    padding-block: 4px;
+    gap: 4px;
+    & .w-nav-pane-actions { gap: 2px; }
+    & :is(.w-btn, .w-overflow-menu > summary) { min-height: 44px; min-width: 44px; }
+  }
+  .w-nav-head .w-detail-back { width: 44px; height: 44px; }
+}
+/* Keep a readable measure and the sender's paragraph breaks. The
+   conversation list has its own scroll area above the reply field. */
+[data-tl-app="so.tilo.mail"] {
+  & .w-nav-overview .w-vlist[data-opens-item="activate"] {
+    gap: 4px;
+    & .w-list-row {
+      padding: 11px 12px;
+      padding-inline-start: 22px;
+      border-radius: var(--tilo-radius, 10px);
+    }
+    & .w-row-main { gap: 3px; }
+    & .w-row-title-line { position: relative; }
+    & .w-row-title { font-size: 14px; line-height: 20px; }
+    & .w-row-subtitle { font-size: 14px; }
+    & .w-row-sub { font-size: 13px; line-height: 1.45; }
+    & .emphasized .w-row-title-line::before {
+      content: "";
+      position: absolute;
+      inset-inline-start: -14px;
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: var(--tilo-accent);
+      @media (forced-colors: active) { background: Highlight; }
+    }
+    & .emphasized .w-row-subtitle { font-weight: 500; }
+    & .w-list-row.selected:hover { background: var(--tilo-selected); }
+  }
+  @media (pointer: coarse) {
+    & .w-docked-foot :is(.w-input, .w-btn), & .w-vlist[data-page-column] :is(.w-btn, .w-chip) {
+      min-height: 44px;
+      min-width: 44px;
+    }
+  }
+  & .w-vlist[data-page-column][data-at-measure] {
+    padding: 18px clamp(16px, 5%, 32px) 28px;
+    gap: 24px;
+    & .w-text:not(.truncate) { overflow-wrap: anywhere; }
+    & .w-text.role-body:not(.truncate) {
+      white-space: pre-wrap;
+      font-size: 15px;
+      line-height: 1.55;
+    }
+    & .w-avatar { width: 36px; height: 36px; }
+    & .w-chip { max-width: 100%; }
+    & .w-chip > span { overflow: hidden; text-overflow: ellipsis; }
+    & > .w-list-item + .w-list-item { border-top: 1px solid var(--tilo-border); padding-top: 20px; }
+  }
+  & .w-nav-head:has(.w-detail-back) {
+    padding-inline: 10px;
+    gap: 6px;
+    & .w-nav-head-lead { gap: 4px; }
+    & .w-nav-title {
+      white-space: normal;
+      overflow-wrap: anywhere;
+      text-wrap: balance;
+      display: -webkit-box;
+      -webkit-box-orient: vertical;
+      -webkit-line-clamp: 3;
+    }
+    & .w-nav-actions { gap: 2px; }
+  }
+}
 .w-btn.w-list-back { display: none; }
 @container navigation (width < 960px) {
   .w-nav-columns.showing-item {
