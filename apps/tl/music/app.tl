@@ -686,10 +686,16 @@ view mixtape(m: Mixtape) {
     state typed: Text = m.name
     state about: Text = m.description
     let lib = root Library
-    let songs = m.tracks.flat_map(item -> lib.tracks.filter(t -> t.id == item.ref))
+    let playing = now_playing(lib)
+    let seconds = m.tracks.map(item -> item.length.to_int()).sum()
+    let side = if space.compact { 72.0 } else { 112.0 }
     std.page(m) {
         header: {
-            button(play_mixtape(m)) as play_mixtape_button
+            if not m.tracks.is_empty() {
+                ui.Button("Play", icon: .play, role: .primary, icon_only: space.compact) {
+                    on press: play_mixtape(m)
+                }
+            }
             ui.Button("Cover", icon: .image) {
                 on press: file.choose(
                     pick_cover(m),
@@ -697,56 +703,115 @@ view mixtape(m: Mixtape) {
                 )
             }
         }
-        stack(gap: .related) {
-            text(m.name, role: .title)
-            let covers = mixtape_covers(lib, m)
-            if not covers.is_empty() {
-                ui.MediaGrid(size: .small) {
-                    for cover in covers {
-                        ui.MediaCard(title: "", picture: cover)
+        ui.DropTarget {
+            on drop(song: Track): mixtape_add_dropped(m, song)
+            stack(gap: .related) {
+                row(gap: .sibling, align: .center, wrap: true) {
+                    let art = mixtape_covers(m)
+                    if art.len() == 4 {
+                        stack(gap: .none) {
+                            for pair in [0, 2] {
+                                row(gap: .none) {
+                                    for tile in [pair, pair + 1] {
+                                        record_cover(
+                                            art.at(tile) ?? "",
+                                            m.name,
+                                            false,
+                                            side: side / 2.0,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    } else {
+                        record_cover(
+                            art.first() ?? "",
+                            m.name,
+                            m.tracks.any(item -> item.ref == playing),
+                            side: side,
+                        )
+                    }
+                    stack(fill, min: 8rem, gap: .tight) {
+                        text(m.name, role: .title)
+                        ui.Facts {
+                            ui.Fact(count_text(m.tracks.len()), icon: .music)
+                            if seconds > 0 {
+                                ui.Fact(clock(seconds), icon: .clock)
+                            }
+                            if m.spotify != "" {
+                                ui.Fact("On Spotify", icon: .radio)
+                            }
+                        }
                     }
                 }
-            }
-            if m.spotify != "" {
-                text("On Spotify", role: .caption, secondary: true)
-            }
-            row(gap: .tight, align: .center) {
-                ui.TextInput(bind: typed, placeholder: "Playlist name", fill) {
-                    on submit: rename_mixtape(m, typed)
+                if m.description != "" {
+                    text(m.description, secondary: true)
                 }
-                ui.Button("Rename", icon: .check) {
-                    on press: rename_mixtape(m, typed)
+                ui.DisclosureRow("Edit playlist", dense: true) {
+                    row(gap: .tight, align: .center, wrap: true) {
+                        ui.TextInput(bind: typed, placeholder: "Playlist name", fill, min: 8rem) {
+                            on submit: rename_mixtape(m, typed)
+                        }
+                        ui.Button("Rename", icon: .check, icon_only: space.compact) {
+                            on press: rename_mixtape(m, typed)
+                        }
+                    }
+                    row(gap: .tight, align: .center, wrap: true) {
+                        ui.TextInput(
+                            bind: about,
+                            placeholder: "Add playlist description",
+                            lines: 2,
+                            fill,
+                            min: 8rem,
+                        ) {
+                            on submit: describe_mixtape(m, about)
+                        }
+                        ui.Button("Save description", icon: .check, icon_only: space.compact) {
+                            on press: describe_mixtape(m, about)
+                        }
+                    }
                 }
-            }
-            row(gap: .tight, align: .center) {
-                ui.TextInput(bind: about, placeholder: "Add playlist description", lines: 2, fill) {
-                    on submit: describe_mixtape(m, about)
-                }
-                ui.Button("Save description", icon: .check) {
-                    on press: describe_mixtape(m, about)
-                }
-            }
-            if songs.is_empty() {
-                ui.EmptyState("Add songs to this playlist", icon: .music)
-            } else {
-                ui.VirtualList(selection_follows_focus: true, in_column: false) {
-                    on activate(x: Track): play_song(x)
-                    for song in songs {
-                        ui.ListItem(item: song) {
-                            row(gap: .tight, align: .center) {
-                                ui.ListRow(
-                                    title: song.title,
-                                    secondary: song.artist,
-                                    meta: clock(song.seconds),
-                                    icon: .music,
-                                )
-                                ui.Button(
-                                    "Remove from playlist",
-                                    icon: .trash,
-                                    icon_only: true,
-                                    role: .plain,
-                                ) {
-                                    on press: mixtape_remove(m, song)
+                if m.tracks.is_empty() {
+                    ui.EmptyState(
+                        "Add songs to this playlist",
+                        icon: .music,
+                        message: "Drag songs here or add them from Now playing.",
+                        inline: true,
+                    )
+                } else {
+                    // The stored queue entries already have the display fields.
+                    // Resolve a live track only when a person acts on one.
+                    ui.VirtualList(selection_follows_focus: true, in_column: false) {
+                        on activate(item: playback.Item): play_mixtape_item(m, item)
+                        for item in m.tracks {
+                            ui.ListItem(item: item) {
+                                row(gap: .tight, align: .center) {
+                                    stack(fill) {
+                                        ui.DragSource(
+                                            "tl:so.tilo.music:{item.ref}",
+                                            title: item.title,
+                                        ) {
+                                            ui.ListRow(
+                                                title: item.title,
+                                                wrap_title: true,
+                                                secondary: item.artist,
+                                                meta: if item.length > 0.0 {
+                                                    clock(item.length.to_int())
+                                                },
+                                                icon: if playing == item.ref {
+                                                    .speaker
+                                                } else { .music },
+                                            )
+                                        }
+                                    }
+                                    ui.Button(
+                                        "Remove from playlist",
+                                        icon: .trash,
+                                        icon_only: true,
+                                        role: .plain,
+                                    ) {
+                                        on press: remove_mixtape_item(m, item)
+                                    }
                                 }
                             }
                         }
@@ -1403,22 +1468,30 @@ view queue_page(lib: Library) {
 
 /// The person's playlists, made from the library.
 view mixtape_list(lib: Library) {
+    state name: Text = ""
     stack(gap: .related) {
-        if lib.mixtapes.is_empty() {
-            ui.EmptyState("No playlists of your own yet", action: "New playlist") {
-                on act: new_mixtape(lib, "New playlist")
+        row(gap: .tight, align: .center) {
+            ui.TextInput(bind: name, placeholder: "Playlist name", fill) {
+                on submit: new_mixtape(lib, name).then(set(name, ""))
             }
+            ui.Button("New playlist", icon: .plus) {
+                on press: new_mixtape(lib, name).then(set(name, ""))
+            }
+        }
+        if lib.mixtapes.is_empty() {
+            ui.EmptyState("No playlists of your own yet", icon: .list_music, inline: true)
         } else {
             ui.Section(title: "Your playlists") {
                 for m in lib.mixtapes.sort_by(.name, asc) {
-                    // A playlist takes a song dropped on it, from this window's search or
-                    // another.
                     ui.DropTarget {
                         on drop(song: Track): mixtape_add_dropped(m, song)
                         ui.ListRow(
                             title: m.name,
-                            secondary: count_text(m.tracks.len()),
+                            secondary: m.description,
                             icon: .list_music,
+                            meta: count_text(m.tracks.len()),
+                            wrap_title: true,
+                            disclosure: true,
                         ) {
                             on activate: open(m)
                         }
@@ -1758,10 +1831,31 @@ action play_album(a: Album) (icon: .play) {
 }
 
 /// Plays a mixtape's songs in the person's order.
-action play_mixtape(m: Mixtape) (icon: .play) {
+action play_mixtape(m: Mixtape) (icon: .play, label: "Play playlist") {
     let lib = root Library
     lib.player_trouble = ""
     playback.play_list(session(lib), m.tracks.map(item -> item), at: 0)
+}
+
+/// Playing a row continues through this playlist in its saved order.
+action play_mixtape_item(m: Mixtape, item: playback.Item) {
+    let lib = root Library
+    if let at = m.tracks.index_of(item) {
+        if item.source.starts_with("spotify:") {
+            if let song = lib.tracks.find(t -> t.id == item.ref) { play_song(song) }
+        } else {
+            lib.player_trouble = ""
+            playback.play_list(session(lib), m.tracks.map(i -> i), at: at)
+        }
+    }
+}
+
+/// A removed library song can still be taken out of the saved playlist.
+action remove_mixtape_item(m: Mixtape, item: playback.Item) {
+    let lib = root Library
+    if let song = lib.tracks.find(t -> t.id == item.ref) {
+        mixtape_remove(m, song)
+    } else if m.tracks.contains(item) { m.tracks.remove(item) }
 }
 
 /// The rest of `link` past `prefix`, or empty text when it does not start with it.
@@ -1947,19 +2041,21 @@ action restore_rec(lib: Library, t: Track) (icon: .eye, label: "Suggest this aga
     lib.taste.hidden.remove(t.id)
 }
 
-/// The pictures that stand for `m`: its own cover when the person chose one, else the first
-/// four different covers of its songs, in the playlist's order.
-fn mixtape_covers(lib: Library, m: Mixtape) -> List<Text> {
+/// The chosen cover or up to four distinct sleeves in playlist order.
+fn mixtape_covers(m: Mixtape) -> List<Text> {
     if m.cover != "" {
         return [m.cover]
     }
-    let out: List<Text> = []
-    for song in m.tracks.flat_map(item -> lib.tracks.filter(t -> t.id == item.ref)) {
-        if song.cover != "" and out.index_of(song.cover) == .none and out.len() < 4 {
-            out = [out, [song.cover]].flat_map(part -> part)
+    let covers: List<Text> = []
+    for item in m.tracks {
+        if item.cover != "" and not covers.contains(item.cover) {
+            covers = covers + [item.cover]
+            if covers.len() == 4 {
+                return covers
+            }
         }
     }
-    out
+    covers
 }
 
 /// The song that plays, while it plays, so a row marks it.
@@ -2137,16 +2233,20 @@ action retry_stream(lib: Library) uses time (icon: .refresh, label: "Try again")
 
 /// Makes a playlist of the person's own: at Spotify too, when it is their catalogue and their
 /// Spotify is connected, so the playlist plays there as it does here.
-action new_mixtape(lib: Library, name: Text) (icon: .plus) {
-    let made = lib.mixtapes.insert(Mixtape(name: name))
+action new_mixtape(lib: Library, name: Text) (icon: .plus, label: "New playlist") {
+    require name.trim() != "" "Enter a playlist name"
+    let made = lib.mixtapes.insert(Mixtape(name: name.trim()))
     if lib.catalogue == "spotify" and lib.spotify_state == "connected" {
-        outside("music.spotify", ["create_playlist", name, made.id])
+        outside("music.spotify", ["create_playlist", made.name, made.id])
     }
 }
 
 /// Adds a song to a mixtape, and to the Spotify playlist it is.
 action mixtape_add(m: Mixtape, t: Track) (icon: .list) {
-    if not m.tracks.any(i -> i.ref == t.id) { m.tracks.insert(item_of(t)) }
+    if m.tracks.any(i -> i.ref == t.id) {
+        return
+    }
+    m.tracks.insert(item_of(t))
     if m.spotify != "" and t.stream.starts_with("spotify:") {
         outside("music.spotify", ["playlist_add", m.spotify, t.stream])
     }
@@ -2159,7 +2259,11 @@ action mixtape_add_dropped(m: Mixtape, song: Track) {
 
 /// Takes a song out of a mixtape, and out of the Spotify playlist it is.
 action mixtape_remove(m: Mixtape, t: Track) (icon: .trash) {
-    if let item = m.tracks.find(i -> i.ref == t.id) { m.tracks.remove(item) }
+    if let item = m.tracks.find(i -> i.ref == t.id) {
+        m.tracks.remove(item)
+    } else {
+        return
+    }
     if m.spotify != "" and t.stream.starts_with("spotify:") {
         outside("music.spotify", ["playlist_remove", m.spotify, t.stream])
     }
@@ -2167,12 +2271,19 @@ action mixtape_remove(m: Mixtape, t: Track) (icon: .trash) {
 
 /// Gives a playlist of the person's another name, at Spotify too when it is a Spotify one.
 action rename_mixtape(m: Mixtape, name: Text) (icon: .pencil) {
-    m.name = name
+    require name.trim() != "" "Enter a playlist name"
+    if name.trim() == m.name {
+        return
+    }
+    m.name = name.trim()
     send_playlist(m)
 }
 
 /// Sets what a playlist says about itself, at Spotify too when it is a Spotify one.
 action describe_mixtape(m: Mixtape, description: Text) {
+    if m.description == description {
+        return
+    }
     m.description = description
     send_playlist(m)
 }

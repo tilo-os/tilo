@@ -800,6 +800,10 @@ impl WebUiPage {
     }
 
     pub fn take_pressed(&mut self) -> Vec<Json> {
+        self.pressed_for_event(false)
+    }
+
+    pub(crate) fn pressed_for_event(&mut self, dropping: bool) -> Vec<Json> {
         let foreign: Vec<Json> = self.foreign_calls.borrow_mut().drain(..).collect();
         let local = self.protocol.instance.take_pressed();
         // When an action is suspended on foreign calls (`call_id`), those foreign calls are the
@@ -811,6 +815,16 @@ impl WebUiPage {
         let host = self.protocol.instance.host();
         local
             .into_iter()
+            // A resource may have disappeared between two panes. The local
+            // type check has already refused this drop. Do not dispatch an
+            // incomplete call to the workspace without its resource argument.
+            .filter(|press| {
+                !dropping
+                    || !matches!(
+                        press.outcome,
+                        tilolang_tilo::instance::PressOutcome::Failed(_)
+                    )
+            })
             .map(|pressed| {
                 let published = host.as_ref().and_then(|host| {
                     host.published_action(&pressed.address.resource, &pressed.address.action)
@@ -1378,6 +1392,158 @@ fn normalize_platform_reading(resource: &str, reading_json: &str) -> Option<Stri
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn share_library(left: u32, right: u32) -> Json {
+        let shared = crate::WEB_PAGES.with(|pages| {
+            let pages = pages.borrow();
+            let port = &pages.get(&left).unwrap().protocol.port;
+            port.documents()
+                .into_iter()
+                .map(|id| {
+                    let bytes = port.save(&id).unwrap();
+                    (id, bytes)
+                })
+                .collect()
+        });
+        crate::WEB_PAGES.with(|pages| {
+            let mut pages = pages.borrow_mut();
+            let page = pages.get_mut(&right).unwrap();
+            page.hydrate_documents(shared).unwrap();
+            serde_json::json!({"body":page.render()})
+        })
+    }
+
+    fn music_files() -> String {
+        let repo = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
+        let mut files = BTreeMap::new();
+        for app in ["music", "playback"] {
+            for name in ["app.tl", "app.ids"] {
+                let path = format!("apps/tl/{app}/{name}");
+                files.insert(
+                    path.clone(),
+                    std::fs::read_to_string(repo.join(path)).unwrap(),
+                );
+            }
+        }
+        serde_json::to_string(&files).unwrap()
+    }
+
+    fn music_key(page: &Json, marker: &str) -> String {
+        page["body"]
+            .as_str()
+            .unwrap()
+            .split('<')
+            .find(|tag| tag.split('>').next().unwrap().contains(marker))
+            .unwrap_or_else(|| panic!("no {marker}"))
+            .split_once("data-k=\"")
+            .unwrap()
+            .1
+            .split('"')
+            .next()
+            .unwrap()
+            .to_owned()
+    }
+
+    #[test]
+    fn music_drops_a_library_song_into_a_playlist_beside_it() {
+        let files = music_files();
+        let open = |scenario: &str| {
+            let options =
+                serde_json::json!({"viewerId":"ada","dragWorkspace":"studio","scenario":scenario});
+            let opened: Json = serde_json::from_str(&crate::web_open_app(
+                &files,
+                "apps/tl/music",
+                &options.to_string(),
+            ))
+            .unwrap();
+            assert_eq!(opened["ok"], true, "{}", opened["message"]);
+            (
+                u32::try_from(opened["handle"].as_u64().unwrap()).unwrap(),
+                opened,
+            )
+        };
+        let (left, library) = open("a song playing");
+        let (right, _) = open("");
+        // The panes see the same library, including the identity of its song.
+        let initial = share_library(left, right);
+        let act = |handle, cmd: Json| {
+            let result: Json =
+                serde_json::from_str(&crate::web_act(handle, &cmd.to_string())).unwrap();
+            assert_eq!(result["ok"], true, "{}", result["message"]);
+            result
+        };
+        let select = |page: &Json, name: &str| {
+            serde_json::json!({
+                "kind":"fire","event":"select","key":music_key(page,&format!("data-nav-key=\"{name}\""))
+            })
+        };
+        let songs = act(left, select(&library, "songs"));
+        let source = music_key(&songs, "w-drag-source");
+        let create = |handle, initial: &Json| {
+            let playlists = act(handle, select(initial, "mixtapes"));
+            let field = music_key(&playlists, "placeholder=\"Playlist name\"");
+            act(
+                handle,
+                serde_json::json!({"kind":"edit","key":field,"text":"Sunday","mode":"edit"}),
+            );
+            act(
+                handle,
+                serde_json::json!({"kind":"fire","key":field,"event":"submit"}),
+            )
+        };
+        let list = create(right, &initial);
+        assert!(list["body"].as_str().unwrap().contains(">Sunday<"));
+        let drop_on = |handle, page: &Json| {
+            act(
+                handle,
+                serde_json::json!({
+                    "kind":"fire","key":music_key(page,"w-drop-target"),"event":"drop",
+                    "sourceHandle":left,"source":source,"value":[22,17]
+                }),
+            )
+        };
+        let added = drop_on(right, &list);
+        let body = added["body"].as_str().unwrap();
+        assert!(body.contains(">1 song<"));
+        assert!(
+            added["pressed"][0]["argument"]["song"].is_object(),
+            "{}",
+            added["pressed"]
+        );
+        let detail = act(
+            right,
+            serde_json::json!({"kind":"fire","event":"activate","key":music_key(&added,"w-list-row interactive")}),
+        );
+        let repeated = drop_on(right, &detail);
+        let body = repeated["body"].as_str().unwrap();
+        assert!(body.contains("data-a=\"back\""));
+        assert!(body.contains("First Light"));
+        assert!(body.contains("<ul class=\"w-facts\""));
+        assert!(body.contains(">0:02</span></li>"));
+        assert_eq!(
+            body.matches("aria-label=\"Remove from playlist\"").count(),
+            1
+        );
+        let removed = act(
+            right,
+            serde_json::json!({"kind":"fire","event":"press","key":music_key(&repeated,"aria-label=\"Remove from playlist\"")}),
+        );
+        assert!(
+            removed["body"]
+                .as_str()
+                .unwrap()
+                .contains("Add songs to this playlist")
+        );
+        let back = act(right, serde_json::json!({"kind":"back"}));
+        assert!(back["body"].as_str().unwrap().contains(">0 songs<"));
+        // An independent library has no reading of this song.
+        let (other, empty) = open("");
+        let refused = drop_on(other, &create(other, &empty));
+        assert_eq!(refused["pressed"], serde_json::json!([]));
+        assert!(crate::web_close_app(other));
+        assert!(crate::web_close_app(left));
+        assert!(crate::web_close_app(right));
+    }
 
     #[test]
     fn a_known_song_dropped_on_a_typed_row_keeps_its_fields() {

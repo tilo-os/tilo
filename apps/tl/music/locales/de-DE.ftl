@@ -393,6 +393,7 @@ d-t5g7ut27 = Erneut versuchen
 
 d-xfhbh7qm = Neue Playlist
     .doc = Macht eine eigene Playlist der Person.
+    .w-enter-a-playlist-name = Gib einen Namen für die Playlist ein
 
 d-xfhbh7qm-name = Name
 
@@ -528,8 +529,11 @@ d-uvzkg6uq = Playlist
     .w-this-playlist-has-no-songs-yet = This playlist has no songs yet
 
 d-sum4fpxx = Eigene Playlist
+    .w-play = Abspielen
     .w-cover = Cover
-    .w-add-songs-to-this-playlist = Add songs to this playlist
+    .w-add-songs-to-this-playlist = Titel zu dieser Playlist hinzufügen
+    .w-edit-playlist = Playlist bearbeiten
+    .w-drag-songs-here-or-add-them = Ziehe Titel hierher oder füge sie unter „Aktuelle Wiedergabe“ hinzu.
     .w-on-spotify = Auf Spotify
     .w-playlist-name = Name der Playlist
     .w-add-playlist-description = Playlist-Beschreibung hinzufügen
@@ -559,8 +563,9 @@ d-uuxbyy6e = Künstler
 
 d-5hj6kcvh = Playlists
     .w-your-playlists = Deine Playlists
-    .w-no-playlists-of-your-own-yet = No playlists of your own yet
-    .w-new-playlist = New playlist
+    .w-no-playlists-of-your-own-yet = Noch keine eigenen Playlists
+    .w-playlist-name = Name der Playlist
+    .w-new-playlist = Neue Playlist
 
 d-6tpcfsjw = Empfehlungen
     .w-artists-followed = Artists followed
@@ -775,6 +780,7 @@ d-tkebe3bj-filter-similar_artists = Ähnliche Künstler
 
 d-ilknh6a6 = Playlist umbenennen
     .doc = Gibt einer Playlist der Person einen anderen Namen, bei Spotify auch, wenn sie eine Spotify-Playlist ist.
+    .w-enter-a-playlist-name = Gib einen Namen für die Playlist ein
 
 d-ilknh6a6-name = Name
 
@@ -810,6 +816,10 @@ d-xa6fx7du = Spotify-Playlist aus der Bibliothek entfernen
     .w-only-a-spotify-playlist-is-taken = Nur eine Spotify-Playlist wird aus Spotify genommen
 
 d-xa6fx7du-pl = Playlist
+
+d-qmvnpyyl = Neue Playlist~present
+
+d-6b4gfihm = Playlist umbenennen~present
 
 d-lufkkccb = Playlist entfernen~present
 
@@ -954,3 +964,14 @@ d-6tj3ounq = Gefundene Wiedergabeliste
 d-ct57luvj = Songs
     .w-all-songs = Alle Titel
     .w-no-songs-here = Hier sind keine Titel
+
+
+d-z73gnjuz = Ab hier abspielen
+    .doc = Spielt die Playlist ab diesem Titel in der gespeicherten Reihenfolge.
+
+d-z73gnjuz-item = Titel
+
+d-hrts52za = Aus Playlist entfernen
+    .doc = Entfernt auch Titel, die nicht mehr in der Mediathek sind.
+
+d-hrts52za-item = Titel

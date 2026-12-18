@@ -795,7 +795,11 @@ pub fn web_act(handle: u32, cmd_json: &str) -> String {
             return Ok(json!({ "body": page.render(), "pressed": pressed }));
         }
         let body = page.act_with_drag(&cmd, dragged.as_deref())?;
-        let pressed = page.take_pressed();
+        let event = cmd
+            .get("ev")
+            .or_else(|| cmd.get("event"))
+            .and_then(Json::as_str);
+        let pressed = page.pressed_for_event(event == Some("drop"));
         Ok(json!({ "body": body, "pressed": pressed }))
     })
 }

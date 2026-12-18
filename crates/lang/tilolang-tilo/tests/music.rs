@@ -2,6 +2,21 @@
 //! and a kept album that turn into suggestions with their reason, a hidden song and a preferred
 //! artist, and the home and taste pages that show them.
 
+// The same title can also appear in the library with artist and album as its subtitle.
+#[cfg(test)]
+fn recommendations(tree: &tilolang_runtime::UiNode) -> Vec<&tilolang_runtime::UiNode> {
+    tree.of_kind("ui.Section")
+        .into_iter()
+        .find(|s| {
+            s.props
+                .get("title")
+                .and_then(tilolang_runtime::Value::as_text)
+                == Some("Made from your library")
+        })
+        .map(|section| section.of_kind("ui.ListRow"))
+        .unwrap_or_default()
+}
+
 #[cfg(test)]
 mod cases {
     use crate::common::*;
@@ -150,13 +165,7 @@ mod cases {
         fn suggestions(&self) -> Vec<String> {
             let window = self.window();
             let tree = window.tree();
-            let Some(section) = of_kind(tree, "ui.Section").into_iter().find(|s| {
-                s.props.get("title").and_then(Value::as_text) == Some("Made from your library")
-            }) else {
-                return Vec::new();
-            };
-            section
-                .of_kind("ui.ListRow")
+            super::recommendations(tree)
                 .into_iter()
                 .filter_map(|row| row.props.get("title").and_then(Value::as_text))
                 .map(str::to_owned)
@@ -167,7 +176,7 @@ mod cases {
         fn reason(&self, title: &str) -> Option<String> {
             let window = self.window();
             let tree = window.tree();
-            of_kind(tree, "ui.ListRow")
+            super::recommendations(tree)
                 .into_iter()
                 .find(|row| row.props.get("title").and_then(Value::as_text) == Some(title))
                 .and_then(|row| row.props.get("secondary").and_then(Value::as_text))
@@ -745,6 +754,9 @@ mod spotify_cases {
                 ])),
                 "a song added here is put in the Spotify playlist"
             );
+            let before = s.asked_for("music.spotify");
+            s.call("mixtape_add_dropped", vec![Value::resource(&mixtape), Value::resource(&song)]);
+            assert_eq!(s.asked_for("music.spotify"), before, "a repeated add stays local");
             s.call(
                 "rename_mixtape",
                 vec![Value::resource(&mixtape), Value::text("Roads at night")],
@@ -791,6 +803,9 @@ mod spotify_cases {
                     "spotify:track:blue-hour"
                 ]))
             );
+            let before = s.asked_for("music.spotify");
+            s.call("mixtape_remove", vec![Value::resource(&mixtape), Value::resource(&song)]);
+            assert_eq!(s.asked_for("music.spotify"), before, "a repeated remove stays local");
         }
 
 
@@ -823,7 +838,7 @@ mod spotify_cases {
             s.write_library("spotify_next_tracks", Value::Int(50));
             let shown = format!("{:?}", s.view("taste_page").tree());
             assert!(shown.contains("Blue Hour"), "what plays next there is visible");
-            let home = format!("{:?}", s.view("home_page").tree());
+            let home = format!("{:?}", s.view("library").tree());
             assert!(
                 home.contains("More liked songs"),
                 "a page Spotify said there is more of can be asked for"
@@ -877,9 +892,9 @@ mod spotify_cases {
                     ("stream", Value::text("https://music.example/night-bus.wav")),
                 ],
             );
-            let home = s.view("home_page");
+            let home = s.view("library");
             let tree = home.tree();
-            let row = of_kind(tree, "ui.ListRow")
+            let row = super::recommendations(tree)
                 .into_iter()
                 .find(|row| row.props.get("title").and_then(Value::as_text) == Some("Night Bus"))
                 .expect("the song by an artist of the same kind is suggested");
