@@ -3522,9 +3522,11 @@ test('Assistant keeps the first draft focused as it settles below the reply', as
         if (y(field) >= y(starter) || starter.getBoundingClientRect().bottom > pane.getBoundingClientRect().bottom) {
           throw Error('A short desktop split displaced the draft or clipped its starter');
         }
-        pane.style.width = '360px';
-        if (y(field) >= y(starter) || document.activeElement !== field) {
-          throw Error('Narrowing the workspace displaced the draft');
+        for (const width of [360, 349, 320]) {
+          pane.style.width = width + 'px';
+          if (y(field) >= y(starter) || document.activeElement !== field) {
+            throw Error('Narrowing the workspace displaced the draft at ' + width);
+          }
         }
         pane.style.height = '360px';
         if (y(field) <= y(starter)) throw Error('The keyboard covered the draft');
