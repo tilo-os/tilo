@@ -31,8 +31,8 @@ pub(super) struct Stepping {
 /// the store holds them, as one change of each document.
 #[derive(Clone)]
 pub(super) struct Heard {
-    /// How many runs were open when it was committed: what a run that fails takes back.
-    pub depth: usize,
+    /// The open run it is part of, told when that run ends, or not at all when it fails.
+    pub run: Option<String>,
     /// How many trial runs were open: what a trial run dropped takes back.
     pub trial: usize,
     pub touched: BTreeMap<DocId, BTreeSet<FieldKey>>,

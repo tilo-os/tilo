@@ -288,7 +288,7 @@ struct RunMark {
     value: Json,
 }
 
-/// What [`Inner::local`] and [`Inner::unsent`] held at a point, to go back to.
+/// What [`Inner::local`] and [`Inner::unsent`] held as a trial run began, to go back to.
 #[derive(Clone, Default)]
 struct Saved {
     local: HashMap<String, Option<Held>>,
@@ -328,20 +328,19 @@ struct Inner {
     removed: StdCell<bool>,
     /// A program using this window's store cannot inherit the window's private pages.
     program_reads: StdCell<bool>,
-    /// Committed and not yet sent.
-    unsent: RefCell<Vec<Command>>,
+    /// Committed and not yet sent, each with the open run it is part of: a run's writes go when
+    /// it ends, and everything else as it is committed.
+    unsent: RefCell<Vec<(Option<String>, Command)>>,
     txn: RefCell<Option<TxnState>>,
     next_txn: StdCell<u64>,
-    /// The runs open, outermost first, with what to go back to when one fails and the
-    /// invocation their writes are stamped with.
-    runs: RefCell<Vec<(String, Saved, String)>>,
+    /// The runs open, outermost first, each with what its writes replaced in [`Self::local`]: what
+    /// one that fails puts back, leaving what everyone else wrote meanwhile.
+    runs: RefCell<Vec<(String, HashMap<String, Before>)>>,
     /// Every key field value the change being made wrote, by (kind, field, value): the record it
     /// wrote under it, or `None` for a record it removed or re-keyed. It spans the invocation,
     /// not one of its actions, so an action that called another finds what that one wrote before
     /// the index has it; it drops when the invocation ends.
     keys: RefCell<HashMap<(String, String, String), Option<String>>>,
-    /// What runs that ended inside an open one wrote, by how many stayed open: kept on its failure.
-    finished: RefCell<Vec<(usize, Vec<Command>)>>,
     /// What the first commit of a run writes besides what the run does, by the run: the host's
     /// note that a trigger ran is part of the change its run made, not a change of its own.
     run_marks: RefCell<Vec<RunMark>>,
@@ -776,7 +775,6 @@ impl ResourceStore {
                 next_txn: StdCell::new(1),
                 runs: RefCell::default(),
                 keys: RefCell::default(),
-                finished: RefCell::default(),
                 run_marks: RefCell::default(),
                 migrating: RefCell::default(),
                 trials: RefCell::default(),
@@ -1122,7 +1120,7 @@ impl ResourceStore {
                     .runs
                     .borrow()
                     .first()
-                    .map(|(_, _, invocation)| invocation.clone())
+                    .map(|(invocation, _)| invocation.clone())
             })
             .filter(|own| own != invocation);
         let stamp = self.history_stamp(Stamp::UNDO_VERB, invoker);
@@ -1180,7 +1178,7 @@ impl ResourceStore {
                 .runs
                 .borrow()
                 .first()
-                .map(|(_, _, invocation)| invocation.clone())
+                .map(|(invocation, _)| invocation.clone())
         });
         let stamp = self.history_stamp(Stamp::UNDO_VERB, invoker);
         let stamp = Stamp {
@@ -1470,7 +1468,8 @@ impl ResourceStore {
         };
         let mut unsent = self.inner.unsent.borrow_mut();
         let mut stamps = Vec::new();
-        let mut commands: Vec<&mut Command> = unsent.iter_mut().collect();
+        let mut commands: Vec<&mut Command> =
+            unsent.iter_mut().map(|(_, command)| command).collect();
         while let Some(command) = commands.pop() {
             match command {
                 Command::Put { stamp, .. }
@@ -2803,14 +2802,21 @@ impl ResourceStore {
         }
     }
 
-    /// Once no run or trial run is open: sends what they wrote and tells the views what it
-    /// changed, with the steps it took in the listings it changed when what they wrote is all
+    /// Once no trial run is open: sends what no open run holds and tells the views what it
+    /// changed, with the steps it took in the listings it changed when what was written is all
     /// that was unsent.
     fn settle(&self) -> Result<(), StoreError> {
-        if !self.inner.runs.borrow().is_empty() || !self.inner.trials.borrow().is_empty() {
+        if !self.inner.trials.borrow().is_empty() {
             return Ok(());
         }
-        let heard = std::mem::take(&mut *self.inner.heard.borrow_mut());
+        let heard: Vec<steps::Heard> = {
+            let mut heard = self.inner.heard.borrow_mut();
+            let (settled, held) = std::mem::take(&mut *heard)
+                .into_iter()
+                .partition(|heard| heard.run.is_none());
+            *heard = held;
+            settled
+        };
         let stepping = self.stepping_of(&heard);
         let flushed = self.flush();
         self.tell(
@@ -2837,6 +2843,72 @@ impl ResourceStore {
         self.inner.listings.borrow_mut().clear();
     }
 
+    /// Puts back what writes replaced in [`Inner::local`], by resource.
+    fn put_back(&self, before: HashMap<String, Before>) {
+        let mut local = self.inner.local.borrow_mut();
+        for (id, before) in before {
+            match before {
+                Before::Was(held) => local.insert(id, held),
+                Before::Unwritten => local.remove(&id),
+            };
+        }
+        drop(local);
+        self.inner.listings.borrow_mut().clear();
+    }
+
+    /// The open run a commit is part of: an open rehearsal holds whatever is written while it
+    /// runs, to take it back whole; else the run the commit names. A commit naming no open run,
+    /// as a person's edit made while a run waits on a call, is part of none and is sent at once.
+    fn run_of(&self, note: &ChangeNote) -> Option<String> {
+        let runs = self.inner.runs.borrow();
+        let rehearsal = runs.iter().find(|(run, _)| run.starts_with("rehearsal:"));
+        let named = || {
+            runs.iter()
+                .find(|(run, _)| note.invocation.as_ref() == Some(run))
+        };
+        rehearsal.or_else(named).map(|(run, _)| run.clone())
+    }
+
+    /// Ends the run `run` taking back what it wrote, and only that: what other runs and people
+    /// wrote while it was open stands. Told again, when `told`, as the store holds it now.
+    fn take_back(&self, run: &str, told: bool) {
+        let before = {
+            let mut runs = self.inner.runs.borrow_mut();
+            let Some(at) = runs.iter().position(|(open, _)| open == run) else {
+                return;
+            };
+            runs.remove(at).1
+        };
+        let ended = Some(run.to_owned());
+        self.inner
+            .unsent
+            .borrow_mut()
+            .retain(|(of, _)| *of != ended);
+        let taken: Vec<steps::Heard> = {
+            let mut heard = self.inner.heard.borrow_mut();
+            let (taken, kept) = std::mem::take(&mut *heard)
+                .into_iter()
+                .partition(|heard| heard.run == ended);
+            *heard = kept;
+            taken
+        };
+        // What the store holds of what it wrote is read again: a write made beside it was sent.
+        let mut cache = self.inner.cache.borrow_mut();
+        for id in before.keys() {
+            cache.remove(id);
+        }
+        drop(cache);
+        self.put_back(before);
+        // Its keys go with it: a lookup goes on to the index, which holds what the workspace kept.
+        self.inner.keys.borrow_mut().clear();
+        if told && !taken.is_empty() {
+            self.tell(taken, Vec::new());
+        }
+        if let Err(error) = self.settle() {
+            tracing::warn!(%error, "what a run taken back left to send was not sent");
+        }
+    }
+
     fn command(&self, command: Command) -> Result<Reply, StoreError> {
         let _phase = tilo_resource::profiling::Phase::start("store.command");
         if command.writes() {
@@ -2857,12 +2929,9 @@ impl ResourceStore {
         }
     }
 
-    /// Sends what was committed, as one batch, unless a run or a trial run is open.
+    /// Sends what was committed and no open run holds, as one batch, unless a trial run is open.
     fn flush(&self) -> Result<(), StoreError> {
-        if !self.inner.runs.borrow().is_empty()
-            || !self.inner.trials.borrow().is_empty()
-            || self.inner.sample.borrow().is_some()
-        {
+        if !self.inner.trials.borrow().is_empty() || self.inner.sample.borrow().is_some() {
             return Ok(());
         }
         self.send()
@@ -2871,7 +2940,14 @@ impl ResourceStore {
     /// The steps the listings `heard` changed took, as [`Self::settle`] tells them: read before
     /// the write reaches the store, when nothing else written here is unsent.
     fn stepping_of(&self, heard: &[steps::Heard]) -> Vec<steps::Stepping> {
-        let alone = self.inner.held_all.get() && self.inner.sample.borrow().is_none();
+        let alone = self.inner.held_all.get()
+            && self.inner.sample.borrow().is_none()
+            && self
+                .inner
+                .unsent
+                .borrow()
+                .iter()
+                .all(|(run, _)| run.is_none());
         if !alone {
             return Vec::new();
         }
@@ -2893,12 +2969,25 @@ impl ResourceStore {
         self.steps_before(&collections, &order)
     }
 
-    /// Sends what was committed, as one batch, whatever runs are open: an action another app
-    /// answered ends in its own run while the run that called it waits, and what it wrote is
-    /// final then, so it reaches the store before that caller ends.
+    /// Sends what was committed, as one batch, but for what the runs open hold: an action another
+    /// app answered ends in its own run while the run that called it waits, and what it wrote is
+    /// final then, so it reaches the store before that caller ends. What an open run wrote stays
+    /// here, to be read, until the run ends.
     fn send(&self) -> Result<(), StoreError> {
-        let commands = std::mem::take(&mut *self.inner.unsent.borrow_mut());
-        let local = std::mem::take(&mut *self.inner.local.borrow_mut());
+        let (held, commands): (Vec<_>, Vec<_>) =
+            std::mem::take(&mut *self.inner.unsent.borrow_mut())
+                .into_iter()
+                .partition(|(run, _)| run.is_some());
+        *self.inner.unsent.borrow_mut() = held;
+        let commands: Vec<Command> = commands.into_iter().map(|(_, command)| command).collect();
+        let (kept, local): (HashMap<_, _>, HashMap<_, _>) =
+            std::mem::take(&mut *self.inner.local.borrow_mut())
+                .into_iter()
+                .partition(|(id, _)| {
+                    let runs = self.inner.runs.borrow();
+                    runs.iter().any(|(_, before)| before.contains_key(id))
+                });
+        *self.inner.local.borrow_mut() = kept;
         if commands.is_empty() {
             return Ok(());
         }
@@ -5123,13 +5212,6 @@ impl ResourceStore {
             .borrow()
             .clone()
             .or_else(|| note.invocation.clone())
-            .or_else(|| {
-                self.inner
-                    .runs
-                    .borrow()
-                    .first()
-                    .map(|(_, _, invocation)| invocation.clone())
-            })
             .or_else(|| burst.map(|burst| burst.to_string()))
             .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
         // A letter its window signed as a press of its own is written as that call, which every
@@ -7057,23 +7139,20 @@ impl Store for ResourceStore {
                 "This field cannot be edited directly".into(),
             ));
         }
+        let run = self.run_of(note);
         // What the host notes of the run this commit is the first of goes with it.
-        let marks: Vec<RunMark> = {
-            let runs = self.inner.runs.borrow();
-            match runs.first() {
-                Some((run, _, _)) => {
-                    let mut held = self.inner.run_marks.borrow_mut();
-                    let (mine, rest) = std::mem::take(&mut *held)
-                        .into_iter()
-                        .partition(|mark| mark.run == *run);
-                    *held = rest;
-                    mine
-                }
-                None => Vec::new(),
+        if let Some(run) = &run {
+            let marks = {
+                let mut held = self.inner.run_marks.borrow_mut();
+                let (mine, rest) = std::mem::take(&mut *held)
+                    .into_iter()
+                    .partition(|mark| mark.run == *run);
+                *held = rest;
+                mine
+            };
+            for mark in marks {
+                self.mark_in(txn, &mark.doc, TRIGGERED, &mark.key, mark.value)?;
             }
-        };
-        for mark in marks {
-            self.mark_in(txn, &mark.doc, TRIGGERED, &mark.key, mark.value)?;
         }
         let migrating = self.inner.migrating.borrow_mut().take();
         if let Some((migration, doc)) = &migrating {
@@ -7108,10 +7187,9 @@ impl Store for ResourceStore {
                     field: tilolang_runtime::store::LINKS.to_owned(),
                 });
         }
-        let depth = self.inner.runs.borrow().len();
         let trial = self.inner.trials.borrow().len();
         let heard = steps::Heard {
-            depth,
+            run: run.clone(),
             trial,
             touched: state.touched,
             collections: state.collections,
@@ -7119,7 +7197,16 @@ impl Store for ResourceStore {
             by,
         };
         // A run's writes are sent, and told, when it ends, and a trial run's once it is kept.
-        if depth > 0 || trial > 0 {
+        if run.is_some() || trial > 0 {
+            // What the run's first write of each resource replaced is what its failure puts back.
+            if let Some((_, before)) = (self.inner.runs.borrow_mut().iter_mut())
+                .find(|(open, _)| Some(open) == run.as_ref())
+            {
+                for (id, was) in state.before {
+                    before.entry(id).or_insert(was);
+                }
+            }
+            let commands = commands.into_iter().map(|command| (run.clone(), command));
             self.inner.unsent.borrow_mut().extend(commands);
             self.inner.heard.borrow_mut().push(heard);
             return Ok(());
@@ -7137,6 +7224,7 @@ impl Store for ResourceStore {
         } else {
             Vec::new()
         };
+        let commands = commands.into_iter().map(|command| (None, command));
         self.inner.unsent.borrow_mut().extend(commands);
         // The views are told once the store holds the write: where what came stands is read
         // from it, and a view reading what changed reads the store.
@@ -7163,19 +7251,7 @@ impl Store for ResourceStore {
                 }
             }
         };
-        let mut local = self.inner.local.borrow_mut();
-        for (id, before) in state.before {
-            match before {
-                Before::Was(held) => {
-                    local.insert(id, held);
-                }
-                Before::Unwritten => {
-                    local.remove(&id);
-                }
-            }
-        }
-        drop(local);
-        self.inner.listings.borrow_mut().clear();
+        self.put_back(state.before);
     }
 
     fn begin_run(&mut self, run: &str) {
@@ -7192,142 +7268,45 @@ impl Store for ResourceStore {
             return;
         }
         self.note_held_all();
-        let saved = self.saved();
         let mut runs = self.inner.runs.borrow_mut();
-        // The outermost run writes as the invocation being served, where one is.
-        let invocation = self
-            .inner
-            .serving
-            .borrow()
-            .clone()
-            .filter(|_| runs.is_empty())
-            .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
-        runs.push((run.to_owned(), saved, invocation));
+        runs.push((run.to_owned(), HashMap::new()));
     }
 
     fn end_run(&mut self, run: &str) -> Result<(), StoreError> {
-        let answered = {
+        {
             let mut runs = self.inner.runs.borrow_mut();
-            let Some(at) = runs.iter().rposition(|(open, _, _)| open == run) else {
+            let Some(at) = runs.iter().position(|(open, _)| open == run) else {
                 return Ok(());
             };
-            let mut finished = self.inner.finished.borrow_mut();
-            finished.retain(|(depth, _)| *depth <= at);
-            // A run past the outermost one started while that one waited on a call another app
-            // answered: what it wrote is final once it ends. Nothing was waiting to be sent when
-            // it began, so it is sent now, in order, though the run that called it has not ended.
-            // A rehearsal sends nothing: what a call it made wrote is the rehearsal's to take back
-            // whole, so an answered call inside it keeps its writes held until the rehearsal ends.
-            let rehearsing = runs
-                .iter()
-                .take(at)
-                .any(|(open, ..)| open.starts_with("rehearsal:"));
-            let answered = at > 0
-                && !rehearsing
-                && runs.get(at).is_some_and(|(_, saved, _)| saved.unsent == 0)
-                && self.inner.trials.borrow().is_empty()
-                && self.inner.sample.borrow().is_none();
-            if let Some((_, saved, _)) = runs.get(at).filter(|_| at > 0) {
-                let unsent = self.inner.unsent.borrow();
-                finished.push((at, unsent.get(saved.unsent..).unwrap_or_default().to_vec()));
+            runs.remove(at);
+            if runs.is_empty() {
+                self.inner.keys.borrow_mut().clear();
             }
-            runs.truncate(at);
-            answered.then_some(at)
-        };
-        if self.inner.runs.borrow().is_empty() {
-            self.inner.keys.borrow_mut().clear();
         }
-        if let Some(at) = answered {
-            let heard: Vec<steps::Heard> = {
-                let mut heard = self.inner.heard.borrow_mut();
-                let (answered, rest) = std::mem::take(&mut *heard)
-                    .into_iter()
-                    .partition(|heard| heard.depth >= at);
-                *heard = rest;
-                answered
-            };
-            let stepping = self.stepping_of(&heard);
-            let flushed = self.send();
-            self.tell(
-                heard,
-                if flushed.is_ok() {
-                    stepping
-                } else {
-                    Vec::new()
-                },
-            );
-            return flushed;
+        // What the run wrote is final once it ends: it is sent now, in order, though a run that
+        // waits on a call it made has not ended. A run inside a rehearsal wrote nothing of its
+        // own: the rehearsal holds it, to take back whole.
+        let ended = Some(run.to_owned());
+        for (of, _) in self.inner.unsent.borrow_mut().iter_mut() {
+            if *of == ended {
+                *of = None;
+            }
+        }
+        for heard in self.inner.heard.borrow_mut().iter_mut() {
+            if heard.run == ended {
+                heard.run = None;
+            }
         }
         self.settle()
     }
 
     fn abort_run(&mut self, run: &str) {
-        let (saved, taken) = {
-            let mut runs = self.inner.runs.borrow_mut();
-            let Some(at) = runs.iter().rposition(|(open, _, _)| open == run) else {
-                return;
-            };
-            let saved = runs.get(at).map(|(_, saved, _)| (saved.clone(), at));
-            runs.truncate(at);
-            // What the failed run wrote is taken back: of what it told the views while it
-            // waited, none stands.
-            let (taken, kept): (Vec<steps::Heard>, Vec<steps::Heard>) =
-                std::mem::take(&mut *self.inner.heard.borrow_mut())
-                    .into_iter()
-                    .partition(|heard| heard.depth > at);
-            *self.inner.heard.borrow_mut() = kept;
-            (saved, taken)
-        };
-        let Some((saved, at)) = saved else { return };
-        // What the failed run wrote is gone with it, its keys with it: a lookup goes on to the
-        // index, which holds only what the workspace kept.
-        self.inner.keys.borrow_mut().clear();
-        self.restore(saved);
-        // What the run told the views before it failed is told again, as the store holds those
-        // fields now that its writes are taken back.
-        if !taken.is_empty() {
-            self.tell(taken, Vec::new());
-        }
-        let mut finished = self.inner.finished.borrow_mut();
-        for (depth, commands) in finished.iter_mut().filter(|(depth, _)| *depth > at) {
-            self.inner.unsent.borrow_mut().extend_from_slice(commands);
-            self.inner.cache.borrow_mut().clear();
-            *depth = at;
-        }
-        finished.retain(|(depth, _)| *depth > 0);
-        drop(finished);
-        if let Err(error) = self.settle() {
-            tracing::warn!(%error, "what a failed run left to send was not sent");
-        }
+        self.take_back(run, true);
     }
 
     fn discard_run(&mut self, run: &str) {
-        let saved = {
-            let mut runs = self.inner.runs.borrow_mut();
-            let Some(at) = runs.iter().rposition(|(open, _, _)| open == run) else {
-                return;
-            };
-            let saved = runs.get(at).map(|(_, saved, _)| (saved.clone(), at));
-            runs.truncate(at);
-            // Nothing a rehearsal wrote is told, whoever wrote it.
-            self.inner
-                .heard
-                .borrow_mut()
-                .retain(|heard| heard.depth <= at);
-            saved
-        };
-        let Some((saved, at)) = saved else { return };
-        self.restore(saved);
-        // What a call of the rehearsal wrote after it finished is taken back too, unlike a
-        // failed caller's, which keeps what its answered call wrote.
-        self.inner
-            .finished
-            .borrow_mut()
-            .retain(|(depth, _)| *depth <= at);
-        self.inner.cache.borrow_mut().clear();
-        if let Err(error) = self.settle() {
-            tracing::warn!(%error, "what a rehearsal left to send was not sent");
-        }
+        // Nothing a rehearsal wrote is told, whoever wrote it.
+        self.take_back(run, false);
     }
 
     fn read(&self, at: &ResourceRef, field: &FieldSpec) -> Result<FieldValue, StoreError> {

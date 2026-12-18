@@ -427,9 +427,10 @@ pub struct Core {
     /// two, so every replica that makes the resource makes the same records, and a device that
     /// shows its own making before the workspace's arrives names the records the workspace holds.
     pub seeding: RefCell<Option<(crate::value::ResourceRef, u64)>>,
-    /// Whether a run is being driven: its first change opens it and its last closes it, and the
-    /// calls it makes are steps of it rather than runs of their own.
-    pub running: std::cell::Cell<bool>,
+    /// The invocation of the run being driven, when one is: its first change opens it and its
+    /// last closes it, the calls it makes are steps of it rather than runs of their own, and
+    /// what it writes is part of it.
+    pub running: RefCell<Option<String>>,
     /// The resources of apps this runtime does not run: how they print, and their readings, as
     /// the host gives them.
     pub foreign: RefCell<crate::foreign::Foreign>,
@@ -712,7 +713,7 @@ impl Core {
             writing: std::cell::Cell::new(false),
             journaled_listings: RefCell::new(Vec::new()),
             seeding: RefCell::new(None),
-            running: std::cell::Cell::new(false),
+            running: RefCell::default(),
             foreign: RefCell::new(crate::foreign::Foreign::default()),
             person_shown: std::cell::Cell::new(false),
             awaited: RefCell::default(),

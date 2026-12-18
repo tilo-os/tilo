@@ -912,7 +912,8 @@ impl Core {
         let id = id.map_or_else(|| self.store.borrow_mut().fresh_id("r"), str::to_owned);
         let txn = self.store.borrow_mut().begin()?;
         match self.make_in(&pkg, initial.as_ref(), &migrations, txn, new, &id) {
-            Ok((made, note)) => {
+            Ok((made, mut note)) => {
+                note.invocation = self.running_invocation();
                 self.store.borrow_mut().commit(txn, &note)?;
                 Ok(made)
             }
@@ -1215,6 +1216,15 @@ impl Core {
         }
     }
 
+    /// The invocation of the run being driven: a write made while it runs is part of it, and a
+    /// write made while it waits is not.
+    pub(crate) fn running_invocation(&self) -> Option<String> {
+        self.running
+            .borrow()
+            .clone()
+            .filter(|invocation| !invocation.is_empty())
+    }
+
     fn note(ctx: &ExecCtx, pkg: &Package, aref: &ActionRef) -> ChangeNote {
         ChangeNote {
             action: aref.action.clone(),
@@ -1417,6 +1427,7 @@ impl Core {
         });
         let mut note = Self::note(ctx, &pkg, first);
         note.count = u32::try_from(refs.len()).unwrap_or(u32::MAX);
+        note.invocation = self.running_invocation();
         self.frames.borrow_mut().push(
             pkg.hash.clone(),
             FrameKind::Action(ActionState {
@@ -1977,11 +1988,12 @@ impl Core {
     /// out ([`Store::abort_run`]). A run that waits for a person ends there, and goes on as a
     /// new one.
     fn drive_chain(&self, run: &RunId, journal: Journal) -> Result<RunOutcome, RuntimeError> {
-        let outermost = !self.running.replace(true);
+        let invocation = journal.invocation.clone();
+        let outermost = self.running.borrow().is_none();
         if outermost {
+            *self.running.borrow_mut() = Some(invocation.clone());
             self.scenario_stopped.set(false);
         }
-        let invocation = journal.invocation.clone();
         if outermost && !invocation.is_empty() {
             self.store.borrow_mut().begin_run(&invocation);
         }
@@ -1992,7 +2004,7 @@ impl Core {
             Err(error) => Err(error),
         };
         if outermost {
-            self.running.set(false);
+            *self.running.borrow_mut() = None;
             // A scenario stopped at a step it may not take keeps the steps before it, which were
             // changes of their own; it still answers why it stopped.
             let stopped = self.scenario_stopped.replace(false);
