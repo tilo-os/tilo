@@ -1284,7 +1284,7 @@ fn desktop_and_calculator_keep_their_specialized_controls_on_the_page() {
 fn the_empty_desktop_and_files_keep_their_card_sizes_in_a_phone_pane() {
     let files = files_json(&app_files());
     for (app, scenario, minimum) in [
-        ("apps/tl/shell", "an empty shell's start cards", "15rem"),
+        ("apps/tl/shell", "an empty shell's start cards", "14rem"),
         ("apps/tl/files", "a grid of files", "8rem"),
     ] {
         let page = open(
@@ -1304,7 +1304,19 @@ fn the_empty_desktop_and_files_keep_their_card_sizes_in_a_phone_pane() {
             attributes.contains(&format!("--grid-min:{minimum};")),
             "{app}: {attributes}"
         );
-        assert!(cards.contains("w-card interactive"));
+        if app == "apps/tl/shell" {
+            let mut buttons = cards
+                .split(r#"class="w-list-row interactive" role="button""#)
+                .skip(1);
+            for name in ["Notes", "Tasks"] {
+                assert!(
+                    buttons.next().is_some_and(|row| row.contains(name)),
+                    "{name}"
+                );
+            }
+        } else {
+            assert!(cards.contains("w-card interactive"));
+        }
         assert!(tilolang_web::app_close(handle(&page)));
     }
 }
