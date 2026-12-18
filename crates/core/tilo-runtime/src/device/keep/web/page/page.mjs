@@ -1795,9 +1795,12 @@ function start() {
     conversations(location.pathname);
   };
 
+  const copies = readingCopies(page, words => sayOnPage(words, 'error'));
+
   // Once nothing typed waits for its answer, a field shows what the server
   // holds: another person's edit, or what the app made of the typing.
   const reconcile = () => {
+    copies.reconcile();
     if (composing || unanswered > 0) return;
     for (const [field, value] of settled) {
       settled.delete(field);
@@ -1988,7 +1991,7 @@ function start() {
 
   // What the person does.
   page.addEventListener('click', event => {
-    if (event.defaultPrevented) return;
+    if (event.defaultPrevented || copies.handle(event)) return;
     // A press that sets another device up hands the tab to the site's own
     // setup screen: it needs the person's identity, which the site's page
     // holds, not this one. The screen is the entry's and shows when this

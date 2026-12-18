@@ -912,7 +912,7 @@ pub fn plain_text(rich: &tilo_ui_graph::rich::RichText) -> String {
 }
 
 /// The paragraph `block` (the `index`th of `rich`) as it reads for `reading`.
-fn read_view(
+pub(crate) fn read_view(
     rich: &tilo_ui_graph::rich::RichText,
     index: usize,
     block: &tilo_ui_graph::rich::Block,

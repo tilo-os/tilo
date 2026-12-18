@@ -11,6 +11,7 @@
 import {windowPictures} from './window-pictures.mjs';
 import {browserSiteAddress, keepsBrowserPage, prepareBrowserPage} from './browser-page.mjs';
 import {isAuthoritativeAccessRefusal, normalizeActionName} from './client.mjs';
+import {readingCopies} from './reading-copy.mjs';
 import {replyMotion} from './reply-motion.mjs';
 import {followReplyModels} from './reply-models.mjs';
 
@@ -6450,52 +6451,7 @@ export function mountTilolangApp({
     }
   }
 
-  const copies = new Map();
-  async function copyReading(button) {
-    const code = button.hasAttribute('data-copy-code');
-    const text = () => {
-      const {copyText, copyCode} = button.dataset;
-      if (copyText != null) return copyText;
-      if (copyCode && copyCode !== 'true' && copyCode !== '1') return copyCode;
-      const block = button.closest('.w-code-block, .w-reading-code, .w-code-editor, pre');
-      const source = block?.querySelector('code, textarea, pre');
-      return source?.value ?? source?.textContent;
-    };
-    const value = text();
-    const previous = copies.get(button);
-    previous?.reset();
-    const label = button.querySelector('span') ?? button;
-    const original = label.textContent;
-    let timer;
-    const attempt = {reset() {
-      clearTimeout(timer);
-      copies.delete(button);
-      if (button.hasAttribute('data-copied')) {
-        delete button.dataset.copied;
-        label.textContent = original;
-      }
-    }};
-    copies.set(button, attempt);
-    try {
-      if (value == null) throw Error('Missing copy source');
-      await doc.defaultView.navigator.clipboard.writeText(value);
-    } catch {
-      if (copies.get(button) !== attempt) return;
-      attempt.reset();
-      onToast(button.dataset.copyFailure || 'Could not copy to clipboard');
-      return;
-    }
-    if (copies.get(button) !== attempt) return;
-    if (!surface.contains(button) || text() !== value) return attempt.reset();
-    if (!code && !button.dataset.copyDone) {
-      attempt.reset();
-      onToast('Copied to clipboard');
-      return;
-    }
-    label.textContent = button.dataset.copyDone || 'Copied';
-    button.dataset.copied = 'true';
-    timer = setTimeout(attempt.reset, 1800);
-  }
+  const copies = readingCopies(surface, onToast);
 
   // Click handling for direct `WebUiPage` elements
   // Close native overflow menus even when the action handler returns early.
@@ -6592,13 +6548,7 @@ export function mountTilolangApp({
       return;
     }
 
-    const copy = ev.target?.closest?.('[data-copy-code], [data-copy-text]');
-    if (copy) {
-      ev.preventDefault();
-      ev.stopPropagation();
-      void copyReading(copy);
-      return;
-    }
+    if (copies.handle(ev)) return;
 
     const dlEl = ev.target?.closest?.('[data-download], [data-content-ref]');
     if (dlEl) {
@@ -7834,7 +7784,7 @@ export function mountTilolangApp({
     },
     dispose() {
       disposed = true;
-      for (const copy of copies.values()) copy.reset();
+      copies.dispose();
       replyModels?.dispose();
       activity?.dispose();
       historyFeed?.dispose();

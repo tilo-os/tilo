@@ -5008,7 +5008,7 @@ test('fallback touch message actions stay below the reply and fit a narrow conve
 
 async function hostedConversationFixture(t, options = {}) {
   const tab = await fixture(t, null, {}, options);
-  const script = ['./reply-motion.mjs', '../../../tilo-runtime/src/device/keep/web/page/page.mjs']
+  const script = ['./reply-motion.mjs', './reading-copy.mjs', '../../../tilo-runtime/src/device/keep/web/page/page.mjs']
     .map(path => readFileSync(new URL(path, import.meta.url), 'utf8')).join('\n');
   const css = readFileSync(new URL('../../../../ui/ui-base/src/page.css', import.meta.url), 'utf8');
   await tab.evaluate(`(() => {
@@ -8417,4 +8417,64 @@ test('hosted reply links remain in the text and reachable with keyboard and touc
   await tab.waitFor('chosen.length >= 2');
   const target = 'notes.resource-link:tilo://open#/me/so.tilo.word-processor/-/document:42';
   assert.deepEqual(await tab.evaluate('chosen'), [target,target]);
+});
+
+test('hosted code scrolls as one sample and copies only the current fence', async t => {
+  const tab = await hostedConversationFixture(t);
+  await tab.send('Emulation.setTouchEmulationEnabled', {enabled:true});
+  await tab.send('Emulation.setDeviceMetricsOverride', {width:320,height:650,deviceScaleFactor:1,mobile:false});
+  const result = await tab.evaluate(`(async () => {
+    const {readingCopies} = await import(window.hostedURL);
+    const page = document.createElement('div');
+    page.className = 'tilo-view';
+    document.body.append(page);
+    const row = text => '<div role="listitem" data-paragraph="code"><div class="tilo-block">' + text + '</div></div>';
+    const listing = lines => '<div class="w-code-block"><div class="w-code-head">' +
+      '<span class="w-code-lang">An-unusually-long-language-label</span>' +
+      '<button type="button" class="w-code-copy" data-copy-code="1" data-copy-done="Copied" data-copy-failure="Denied">' +
+      '<svg></svg><svg></svg><span role="status">Copy</span></button></div>' +
+      '<div class="tilo-code-body">' + lines.map(row).join('') + '</div></div>';
+    const long = '    ' + 'abcdefghijklmnopqrstuvwxyz'.repeat(4);
+    page.innerHTML = '<article data-root>' + listing(['if a &lt; b:',long,'','    return "☕"']) +
+      listing(['separate']) + '</article>';
+    const body = page.querySelector('.tilo-code-body');
+    const button = page.querySelector('button');
+    const rect = button.getBoundingClientRect();
+    body.scrollLeft = 68;
+    const fits = body.scrollLeft > 0 && button.getBoundingClientRect().x === rect.x &&
+      rect.right <= 320 && rect.height >= 44 && page.scrollWidth <= 320;
+    const writes = [], errors = [];
+    let finish;
+    Object.defineProperty(navigator, 'clipboard', {value:{writeText(value) {
+      writes.push(value);
+      return new Promise((resolve,reject) => { finish = ok => ok ? resolve() : reject(new Error()); });
+    }}});
+    const copies = readingCopies(page, message => errors.push(message));
+    page.addEventListener('click', event => copies.handle(event));
+    button.focus();
+    button.querySelector('svg').dispatchEvent(new MouseEvent('click',{bubbles:true}));
+    const pending = writes.length === 1 && button.textContent === 'Copy';
+    finish(true);
+    await Promise.resolve();
+    const confirmed = button.textContent === 'Copied' && button === document.activeElement;
+    body.querySelector('.tilo-block').textContent = 'if a > b:';
+    copies.reconcile();
+    const cleared = button.textContent === 'Copy';
+    const second = page.querySelectorAll('button')[1];
+    second.click();
+    second.closest('.w-code-block').querySelector('.tilo-block').textContent = 'updated';
+    finish(true);
+    await Promise.resolve();
+    const stale = second.hasAttribute('data-copied');
+    second.click();
+    finish(false);
+    await Promise.resolve();
+    copies.dispose();
+    return {fits,pending,confirmed,cleared,stale,writes,errors};
+  })()`);
+  const long = '    ' + 'abcdefghijklmnopqrstuvwxyz'.repeat(4);
+  assert.deepEqual(result, {
+    fits:true,pending:true,confirmed:true,cleared:true,stale:false,
+    writes:['if a < b:\n' + long + '\n\n    return "☕"','separate','updated'],errors:['Denied'],
+  });
 });

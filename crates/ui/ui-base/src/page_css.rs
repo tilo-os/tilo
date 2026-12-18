@@ -34,6 +34,34 @@ pub fn escape(text: &str) -> String {
     out
 }
 
+/// One language label and a browser-local copy action for a complete code
+/// listing, shared by the hosted page and the browser's reading view.
+pub fn write_code_header(out: &mut String, language: Option<&str>) {
+    use crate::i18n::widget_text;
+    use crate::icons::{Icon, glyph_svg};
+
+    let label = language
+        .map(str::trim)
+        .filter(|lang| !lang.is_empty())
+        .map_or_else(|| widget_text("block-kind-code-short"), str::to_owned);
+    let _ = write!(
+        out,
+        concat!(
+            r#"<div class="w-code-head"><span class="w-code-lang" dir="auto">{}</span>"#,
+            r#"<button type="button" class="w-btn plain small w-code-copy" data-copy-code="1" "#,
+            r#"data-copy-done="{}" data-copy-failure="{}" aria-label="{}">"#,
+            r#"{}{}<span role="status">{}</span></button></div>"#,
+        ),
+        escape(&label),
+        escape(&widget_text("block-editor-code-copied")),
+        escape(&widget_text("block-editor-copy-failed")),
+        escape(&widget_text("block-editor-copy-code-hint")),
+        glyph_svg(Icon::Copy),
+        glyph_svg(Icon::Check),
+        escape(&widget_text("widget-copy")),
+    );
+}
+
 /// Render a fact in a property list, whether delivered as a typed row or a
 /// live child of the list. Only public, explicitly copyable values get a button.
 pub fn write_property(out: &mut String, label: &str, value: &str, copyable: bool) {

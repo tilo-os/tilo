@@ -23,6 +23,7 @@
 //! [`Page::render`] answers the whole document body. [`Page::patch`] answers only the elements
 //! that changed since the last render, each replacing the element with its `data-p`.
 
+mod document;
 mod inline;
 
 use std::collections::{BTreeMap, HashMap};
@@ -1084,7 +1085,9 @@ impl Page {
                 ) {
                     caption_into(&mut element, access, node.widget == "EmptyState");
                 }
-                if matches!(access.role, Role::ListItem | Role::TreeItem)
+                if access.role == Role::Document {
+                    self.document_children(&mut element, &format!("{}#", node.path), access);
+                } else if matches!(access.role, Role::ListItem | Role::TreeItem)
                     && node_words(access).is_some()
                     && access.children.iter().any(|c| c.role == Role::Checkbox)
                 {
@@ -1326,6 +1329,10 @@ impl Page {
             if !node.children.is_empty() {
                 caption_into(&mut element, node, false);
             }
+            if node.role == Role::Document {
+                self.document_children(&mut element, &format!("{key}/"), node);
+                return element;
+            }
             for (index, child) in node.children.iter().enumerate() {
                 if reading
                     && child.role == Role::Link
@@ -1563,7 +1570,7 @@ fn document_row(row: &mut Element, node: &AccessNode) {
         }
         BlockFace::Quote => "quote",
         BlockFace::Callout => "callout",
-        BlockFace::Code => "code",
+        BlockFace::Code { .. } => "code",
         BlockFace::Divider => "divider",
         BlockFace::Inline(_) => return,
     };

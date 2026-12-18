@@ -40,6 +40,8 @@ use tilo_workspace_service::app_serving::{FOLLOW_EVERY, LIVE_FOLLOW_EVERY};
 const SCRIPT: &str = concat!(
     include_str!("../../../../../tilo-browser-runtime/web/shell/reply-motion.mjs"),
     "\n",
+    include_str!("../../../../../tilo-browser-runtime/web/shell/reading-copy.mjs"),
+    "\n",
     include_str!("page/page.mjs"),
 );
 

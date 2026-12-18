@@ -470,7 +470,7 @@ fn a_document_keeps_its_hierarchy_and_markers_in_a_narrow_page() {
                 "{marker}"
             );
         }
-        let mut snippets = html.split("data-t=\"notes.code-copy:");
+        let mut snippets = html.split("data-copy-code=\"1\"");
         assert!(
             snippets
                 .next()
@@ -531,4 +531,48 @@ fn a_read_only_reply_keeps_emphasis_and_links_on_their_words() {
     let target = format!("notes.resource-link:{route}");
     let id = number_of(&html, &target);
     assert_eq!(page.target(id), Some(target.as_str()));
+}
+
+#[test]
+fn code_rows_share_a_scroll_surface_and_copy_action_only_inside_the_same_fence() {
+    use tilo_rich_edit::{Block, BlockEditor};
+    let line = |group: &str, text: &str| {
+        let mut row = Block::code_block(Some("Rust".into()), text);
+        row.code_group = Some(group.to_owned());
+        row
+    };
+    for read_only in [false, true] {
+        let mut editor = BlockEditor::new();
+        editor.set_blocks(vec![
+            Block::heading(2,"A quick example"),
+            line("one","fn main() {"),
+            line("one","    let greeting = \"A very long line that still needs to stay on the same line when copied.\";"),
+            line("one",""),
+            line("one","    println!(\"{greeting}\");"),
+            line("one","}"),
+            Block::paragraph("Try it with your own message."),
+            line("two","let message = \"Hello!\";"),
+            line("three","let count = 42;"),
+        ]);
+        let mut frame = framed(Box::new(editor.with_read_only(read_only)), (390, 760));
+        let html = Page::new().render(&shown(&mut frame));
+        assert_eq!(html.matches("data-copy-code=\"1\"").count(), 3);
+        assert!(!html.contains("notes.code-copy:"));
+        let mut samples = html.split("class=\"tilo-code-body\"").skip(1);
+        let first = samples.next().expect("first snippet");
+        assert_eq!(first.matches("data-paragraph=\"code\"").count(), 5);
+        assert!(first.contains("    let greeting"));
+        assert!(
+            samples
+                .next()
+                .is_some_and(|text| text.contains("let message"))
+        );
+        assert!(
+            samples
+                .next()
+                .is_some_and(|text| text.contains("let count"))
+        );
+        assert!(samples.next().is_none());
+        assert_eq!(html.contains("data-a=\"edit\""), !read_only);
+    }
 }

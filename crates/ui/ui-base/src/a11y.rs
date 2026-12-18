@@ -487,7 +487,10 @@ pub enum BlockFace {
     Bullet,
     Quote,
     Callout,
-    Code,
+    Code {
+        language: Option<std::sync::Arc<str>>,
+        continued: bool,
+    },
     Divider,
     /// A read-only text child. Each run ends at a UTF-8 boundary in its value.
     Inline(std::sync::Arc<Vec<InlineRun>>),

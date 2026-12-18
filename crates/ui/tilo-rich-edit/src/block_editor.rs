@@ -3907,6 +3907,10 @@ impl BlockEditor {
             kind: std::borrow::Cow::Borrowed(&block.kind),
             text: std::borrow::Cow::Borrowed(block.text()),
             marks: std::borrow::Cow::Borrowed(block.line.marks()),
+            continues_code: index
+                .checked_sub(1)
+                .and_then(|prev| self.blocks.get(prev))
+                .is_some_and(|prev| prev.same_code_group(block)),
             line_state: block.line.accessibility_state(),
             indent: block.indent(),
             ordinal,
@@ -4284,7 +4288,10 @@ impl BlockEditor {
             BlockKind::Bullet { .. } => Some(BlockFace::Bullet),
             BlockKind::Quote => Some(BlockFace::Quote),
             BlockKind::Callout(_) => Some(BlockFace::Callout),
-            BlockKind::CodeBlock { .. } => Some(BlockFace::Code),
+            BlockKind::CodeBlock { ref lang } => Some(BlockFace::Code {
+                language: lang.as_deref().map(Into::into),
+                continued: inputs.continues_code,
+            }),
             BlockKind::Divider => Some(BlockFace::Divider),
             BlockKind::Paragraph
             | BlockKind::Checklist { .. }
@@ -5975,6 +5982,7 @@ struct AccessRow {
 /// text last.
 #[derive(Debug, PartialEq)]
 struct AccessRowInputs<'a> {
+    continues_code: bool,
     line: Rect,
     controls: Rect,
     position: usize,
@@ -6001,6 +6009,7 @@ impl AccessRowInputs<'_> {
     fn into_owned(self) -> AccessRowInputs<'static> {
         use std::borrow::Cow;
         AccessRowInputs {
+            continues_code: self.continues_code,
             id: Cow::Owned(self.id.into_owned()),
             kind: Cow::Owned(self.kind.into_owned()),
             text: Cow::Owned(self.text.into_owned()),
@@ -6038,6 +6047,7 @@ impl AccessRowInputs<'static> {
         if self.marks != inputs.marks {
             self.marks = Cow::Owned(inputs.marks.into_owned());
         }
+        self.continues_code = inputs.continues_code;
         self.line_state = inputs.line_state;
         self.indent = inputs.indent;
         self.ordinal = inputs.ordinal;

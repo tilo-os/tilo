@@ -4,8 +4,6 @@
 use std::fmt::Write as _;
 
 use tilo_ui_base::component::{WebRender, WebRenderCtx};
-use tilo_ui_base::i18n::widget_text;
-use tilo_ui_base::icons::{Icon, glyph_svg};
 use tilo_ui_base::page_css::escape;
 
 use crate::DeclaredLine;
@@ -136,6 +134,28 @@ impl WebRender for Reading {
     }
 }
 
+/// Writer stores a code line as a paragraph with the code attribute.
+/// An explicit code block can instead carry a complete multiline snippet.
+fn code_line(block: &tilo_ui_graph::rich::Block) -> bool {
+    matches!(block.kind.as_str(), "code" | "code_block")
+        || (block.kind == "paragraph"
+            && matches!(
+                block.attrs.get("code"),
+                Some(tilo_ui_graph::rich::Attr::Bool(true))
+            ))
+}
+
+fn code_language(block: &tilo_ui_graph::rich::Block) -> Option<&str> {
+    match block
+        .attrs
+        .get("lang")
+        .or_else(|| block.attrs.get("language"))
+    {
+        Some(tilo_ui_graph::rich::Attr::Text(name)) => Some(name),
+        _ => None,
+    }
+}
+
 fn render_rich_doc(doc: &tilo_ui_graph::rich::RichText, out: &mut String) {
     let mut in_ul = false;
     let mut in_ol = false;
@@ -211,38 +231,37 @@ fn render_rich_doc(doc: &tilo_ui_graph::rich::RichText, out: &mut String) {
             continue;
         }
         match kind {
-            "code" | "code_block" => {
-                let language = match block
-                    .attrs
-                    .get("language")
-                    .or_else(|| block.attrs.get("lang"))
-                {
-                    Some(tilo_ui_graph::rich::Attr::Text(s)) if !s.trim().is_empty() => {
-                        escape(s.trim())
+            _ if code_line(block) => {
+                let language = code_language(block);
+                out.push_str(r#"<div class="w-code-block">"#);
+                tilo_ui_base::page_css::write_code_header(out, language);
+                out.push_str(r#"<pre class="w-reading-code" dir="ltr"><code>"#);
+                let start = idx;
+                while let Some(line) = blocks.get(idx) {
+                    if idx != start {
+                        if !code_line(line)
+                            || line.kind != block.kind
+                            || (block.kind != "paragraph"
+                                && !block.attrs.contains_key("code_group"))
+                            || line.attrs.get("code_group") != block.attrs.get("code_group")
+                            || line.attrs.get("nesting") != block.attrs.get("nesting")
+                            || code_language(line) != language
+                        {
+                            break;
+                        }
+                        out.push('\n');
                     }
-                    _ => escape(&widget_text("block-kind-code-short")),
-                };
-                let _ = write!(
-                    out,
-                    concat!(
-                        r#"<div class="w-code-block"><div class="w-code-head">"#,
-                        r#"<span class="w-code-lang">{}</span>"#,
-                        r#"<button type="button" class="w-btn plain small w-code-copy" data-copy-code="1" "#,
-                        r#"data-copy-done="{}" data-copy-failure="{}" aria-label="{}">"#,
-                        r#"{}{}<span role="status">{}</span></button></div>"#,
-                        r#"<pre class="w-reading-code" dir="ltr"><code>"#,
-                    ),
-                    language,
-                    escape(&widget_text("block-editor-code-copied")),
-                    escape(&widget_text("block-editor-copy-failed")),
-                    escape(&widget_text("block-editor-copy-code-hint")),
-                    glyph_svg(Icon::Copy),
-                    glyph_svg(Icon::Check),
-                    escape(&widget_text("widget-copy")),
-                );
-                out.push_str(&escape(&block.text));
+                    if line.marks.is_empty() {
+                        out.push_str(&escape(&line.text));
+                    } else {
+                        let reading = crate::rich_doc::reading_here();
+                        out.push_str(&escape(
+                            &crate::rich_doc::read_view(doc, idx, line, &reading).text,
+                        ));
+                    }
+                    idx += 1;
+                }
                 out.push_str("</code></pre></div>");
-                idx += 1;
             }
             "table" => {
                 render_markdown_table_lines(&block.text.lines().collect::<Vec<_>>(), out);
@@ -496,6 +515,7 @@ fn render_rich_inline(
             );
             continue;
         }
+        let link_href = link_href.filter(|href| ui::widget::marks::opens_safely(href));
         if let Some(href) = link_href {
             let _ = write!(
                 out,
@@ -577,5 +597,40 @@ impl WebRender for DeclaredLine {
             escape(&text),
             escape(ph)
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use tilo_ui_graph::rich::{Attr, Block, RichText};
+
+    #[test]
+    fn reading_keeps_authored_code_together_without_joining_neighbouring_examples() {
+        let line = |group: &str, text: &str| Block {
+            kind: "paragraph".into(),
+            text: text.into(),
+            attrs: [
+                ("code".into(), Attr::Bool(true)),
+                ("lang".into(), Attr::Text("Rust".into())),
+                ("code_group".into(), Attr::Text(group.into())),
+            ]
+            .into(),
+            ..Block::default()
+        };
+        let reply = RichText {
+            blocks: vec![
+                line("first", "if x < y {"),
+                line("first", ""),
+                line("first", "    run();"),
+                line("first", "}"),
+                line("second", "end();"),
+            ],
+            ..RichText::default()
+        };
+        let mut html = String::new();
+        super::render_rich_doc(&reply, &mut html);
+        assert_eq!(html.matches("data-copy-code=").count(), 2);
+        assert!(html.contains("<code>if x &lt; y {\n\n    run();\n}</code>"));
+        assert!(html.contains("<code>end();</code>"));
     }
 }
