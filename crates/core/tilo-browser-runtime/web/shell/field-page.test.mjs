@@ -626,7 +626,10 @@ test('the launcher takes the first key, keeps app drafts private and returns the
   }`);
   const press = (key, modifiers = 0) => tab.send('Input.dispatchKeyEvent', {type: 'rawKeyDown', key, modifiers});
   await press('k', 2);
-  await tab.send('Input.insertText', {text: 'Tasks'});
+  // A redraw between edits must leave the caret after the first letter.
+  await tab.send('Input.insertText', {text: 'T'});
+  assert.deepEqual(await tab.evaluate('[document.activeElement.selectionStart, document.activeElement.selectionEnd]'), [1, 1]);
+  await tab.send('Input.insertText', {text: 'asks'});
   assert.equal(await tab.evaluate('document.activeElement.value'), 'Tasks');
   await tab.evaluate("document.querySelector('.w-split-primary textarea').focus()");
   await press('Enter');
@@ -636,7 +639,7 @@ test('the launcher takes the first key, keeps app drafts private and returns the
     const result = [draft.value, draft.selectionStart, draft.selectionEnd, window.events];
     window.shell.dispose();
     return result;
-  })()`), ['Harbor', 2, 4, [['search', 'change', 'Tasks'], ['search', 'accept', 'Tasks']]]);
+  })()`), ['Harbor', 2, 4, [['search', 'change', 'T'], ['search', 'change', 'Tasks'], ['search', 'accept', 'Tasks']]]);
 });
 
 test('submitting through a list entry again keeps its receiver and recovers a refused title', async t => {
