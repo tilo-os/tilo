@@ -169,6 +169,9 @@
     },
     {
       "id": "comment",
+      "requires": [
+        "open"
+      ],
       "said": "Say something about a cell, and the panel shows it",
       "ops": [
         {
@@ -183,9 +186,10 @@
           ]
         },
         {
-          "press_any": [
-            "Comments and charts"
-          ]
+          "press": "Format, comments and charts"
+        },
+        {
+          "press": "Comments"
         },
         {
           "wait_for": "Rent goes up in March"
