@@ -1114,10 +1114,13 @@ fn a_dock_sweep_keeps_targets_apart_and_repaints_locally() {
 
     let mut samples = Vec::new();
     let mut regions = Vec::new();
+    let mut dispatch = Vec::new();
     let mut missed = 0_usize;
     let mut lagged = 0_usize;
+    let mut timings = Vec::new();
     shell.harness.begin_profiling();
     for (from, to) in [(left, right), (right, left)] {
+        shell.harness.clear_profile_samples();
         for step in 0..=48 {
             let at = from.lerp(to, f64::from(step) / 48.);
             let start = now();
@@ -1125,6 +1128,7 @@ fn a_dock_sweep_keeps_targets_apart_and_repaints_locally() {
             shell
                 .harness
                 .dispatch_to_root(&tilo_ui_base::synthetic_input::cursor_moved(at.x, at.y));
+            dispatch.push(now().duration_since(start).as_micros());
             shell.harness.profile_frame();
             samples.push(now().duration_since(start).as_micros());
             let layout = shell.harness.last_relayout();
@@ -1155,10 +1159,25 @@ fn a_dock_sweep_keeps_targets_apart_and_repaints_locally() {
             let bg = tilo_process_services::background::Background::current();
             bg.park(start.checked_add(Duration::from_millis(16)).unwrap());
         }
+        timings.extend(shell.harness.take_profile_samples());
         settle(&mut shell);
         assert!(grew_in_place(&dock(&shell), to));
         let _ = shell.harness.take_painted_damage();
     }
+    assert_eq!(timings.len(), samples.len());
+    dispatch.sort_unstable();
+    let median_pass = |mut times: Vec<u64>| {
+        times.sort_unstable();
+        times[times.len() / 2]
+    };
+    eprintln!(
+        "Dock median µs, pointer {}, sync {}, build {}, place {}, draw {}",
+        dispatch[dispatch.len() / 2],
+        median_pass(timings.iter().map(|t| t.sync_us).collect()),
+        median_pass(timings.iter().map(|t| t.build_layout_us).collect()),
+        median_pass(timings.iter().map(|t| t.apply_layout_us).collect()),
+        median_pass(timings.iter().map(|t| t.draw_us).collect()),
+    );
     samples.sort_unstable();
     regions.sort_unstable();
     let median = regions[regions.len() / 2];

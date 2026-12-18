@@ -306,6 +306,24 @@ fn a_fleeting_hover_returns_from_the_last_visible_frame() {
 }
 
 #[test]
+fn moving_the_wave_requests_layout_without_a_model_sync() {
+    let mut driver = shelf_driver(Theme::dark().with_reduce_motion(false));
+    let centre = driver.targets()["t2"].center();
+    let next = driver.targets()["t3"].center();
+    driver.hover_at(centre.x, centre.y);
+    assert!(settle(&mut driver, &mut Vec::new()));
+
+    // Take a step on the settled wave and inspect what the shelf asks
+    // of its host before the host handles either request.
+    let state = tilo_ui_app::State::new();
+    tilo_ui_base::motion::note_pointer(centre.lerp(next, 0.15));
+    let _ = tilo_ui_base::widget::take_layout_moved();
+    let sync = driver.root_widget_mut().update(&state.doc, &state.root);
+    assert!(tilo_ui_base::widget::take_layout_moved());
+    assert!(!sync);
+}
+
+#[test]
 fn crossing_the_workspace_during_dock_return_does_not_swing_the_light() {
     use tilo_process_services::time::testing::with_monotonic_time;
 

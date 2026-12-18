@@ -201,6 +201,8 @@ pub struct Magnify {
     painted_compression: f64,
     /// What the child was last laid at, so a frame that moved it is laid out again.
     applied: f64,
+    // Updates run outside the layout pass. Round on the same grid.
+    device_scale: f32,
     /// Where the item rests: the pointer's distance is measured to this, not to the grown item,
     /// so its own growth never chases the pointer that caused it.
     rest: Rect,
@@ -244,6 +246,7 @@ impl Magnify {
             compression: MotionValue::new(0.0),
             painted_compression: 0.0,
             applied: 0.0,
+            device_scale: 1.0,
             rest: Rect::ZERO,
             focus: None,
             run_growth: 0.0,
@@ -427,7 +430,7 @@ impl Magnify {
             MagnifyAxis::Vertical => self.rest.height(),
         };
         let extra = if extent > 0.0 && self.spare < SUPPORT * extent * self.zoom {
-            let pixels = extent * f64::from(tilo_ui_base::widget::layout::device_scale());
+            let pixels = extent * f64::from(self.device_scale);
             (extra * pixels).round() / pixels
         } else {
             extra
@@ -444,7 +447,7 @@ impl Magnify {
     }
 
     /// Follow the pointer: set the growth's target and lay the child at what that is now.
-    fn follow(&mut self, now: tilo_clock::time::Instant) -> bool {
+    fn follow(&mut self, now: tilo_clock::time::Instant) {
         self.retarget = false;
         self.focus = RUN.get().focus;
         // Every neighbour contributes to the position of the pressed face.
@@ -452,7 +455,7 @@ impl Magnify {
         // Compression and release are paint effects and continue independently.
         if RUN.get().held && !self.motion.reduced() {
             self.extra.snap(self.applied);
-            return false;
+            return;
         }
         let target = self.target();
         let timing = ControlChange::magnify(self.motion);
@@ -477,14 +480,19 @@ impl Magnify {
         follow_hover(&mut self.extra, self.applied, target, timing, now);
         let scale = self.extra.get(now);
         if (scale - self.applied).abs() > 1e-4 || (scale == 0.0 && self.applied > 0.0) {
+            // A packed shelf rounds growth to pixels. Keep the continuous
+            // lift and light, but only move neighbours when a seam moves.
+            let size = self.child_scale(scale);
+            // Chrome also needs the transitions into and out of its
+            // resting band, even if the last fraction rounds to zero.
+            let resting_changed = (scale <= 1e-4) != (self.applied <= 1e-4);
+            if resting_changed || (size - self.child_scale(self.applied)).abs() > f64::EPSILON {
+                self.child.set_visual_scale(size);
+                tilo_ui_base::widget::note_layout_moved();
+            }
             self.applied = scale;
-            self.child.set_visual_scale(self.child_scale(scale));
             self.dirty = true;
-            // The item's own size follows the growth, so the run it stands in makes room for it.
-            tilo_ui_base::widget::note_layout_moved();
-            return true;
         }
-        false
     }
 }
 
@@ -601,11 +609,10 @@ impl Widget for Magnify {
         state: &tilo_ui_base::widget::AppModel,
         path: &tilo_ui_base::widget::ModelPath,
     ) -> bool {
-        let now = frame_now();
-        let changed = self.follow(now);
-        let moving = changed || self.extra.is_moving(now);
-        let child = self.child.update(state, path);
-        moving || child
+        // The spring schedules its own paint and layout. Reporting motion
+        // as a model change would sync the entire desktop on every tick.
+        self.follow(frame_now());
+        self.child.update(state, path)
     }
 
     fn build_layout(
@@ -615,6 +622,7 @@ impl Widget for Magnify {
         node_map: &mut HashMap<NodeId, *mut dyn Widget>,
     ) -> NodeId {
         self.motion = theme.motion();
+        self.device_scale = tilo_ui_base::widget::layout::device_scale();
         let now = frame_now();
         self.follow(now);
         self.child.set_visual_scale(self.child_scale(self.applied));
@@ -887,14 +895,15 @@ impl Widget for Magnify {
     fn needs_animation_frame(&self) -> bool {
         // The spring can expire between two frames. Keep the last layout owed
         // until the scale actually applied to the button reaches its destination.
+        let now = frame_now();
         self.retarget
             || self.selection_pending
-            || self.release.is_moving(frame_now())
-            || self.lift.is_moving(frame_now())
+            || self.release.is_moving(now)
+            || self.lift.is_moving(now)
             || (self.painted_lift - self.lift_target()).abs() > f64::EPSILON
-            || self.compression.is_moving(frame_now())
+            || self.compression.is_moving(now)
             || (self.painted_compression - self.compression.target()).abs() > f64::EPSILON
-            || self.extra.is_moving(frame_now())
+            || self.extra.is_moving(now)
             || (self.extra.target() - self.applied).abs() > 1e-4
             || (self.extra.target() == 0.0 && self.applied > 0.0)
             || self.child.needs_animation_frame()
