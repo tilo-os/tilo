@@ -7345,8 +7345,11 @@ async function browserTabs(t) {
     export function web_resize() { return JSON.stringify({ok:true, body:window.withdraw ? field : undefined}); }
     export function web_act(_, raw) {
       const cmd = JSON.parse(raw);
+      if (cmd.kind === 'edit' && window.rebind) return JSON.stringify({ok:true, body:field.replace('record="page"', 'record="other"')});
       if (cmd.event !== 'submit') return '{"ok":true}';
-      const page = '<div class="w-webview"><iframe class="w-webview-frame" sandbox src="' + cmd.value + '"></iframe></div>';
+      (window.sent ??= []).push(cmd.value);
+      if (cmd.key !== 'start') return '{"ok":true}';
+      const page = '<div class="w-webview"><iframe class="w-webview-frame" sandbox src="' + (window.destination ?? cmd.value) + '"></iframe></div>';
       return JSON.stringify({ok:true, body:field + page});
     }
   `);
@@ -7384,8 +7387,132 @@ async function browserTabs(t) {
   };
   await tab.evaluate(start);
   await tab.waitFor('views.readings().length === 1 && !!input()', {timeout:5000});
-  return {tab, key, submit};
+  const type = async text => {
+    await tab.evaluate('input().focus(); input().select()');
+    await tab.send('Input.insertText', {text});
+  };
+  return {tab, key, submit, type, start};
 }
+
+test('Browser completes a typed site on Return in its own tab and remembers just the origin', async t => {
+  const {tab, key, type, start} = await browserTabs(t);
+  const site = 'example.com/guide?q=seeds&n=2#spring';
+  const full = 'https://' + site;
+  await type('example.com');
+  await tab.evaluate('input().select()');
+  await tab.send('Input.dispatchKeyEvent', {type:'rawKeyDown', key:'Enter', autoRepeat:true});
+  await tab.send('Input.dispatchKeyEvent', {type:'keyUp', key:'Enter'});
+  assert.deepEqual(await tab.evaluate('[input().selectionStart, input().selectionEnd, !frame(), !window.sent]'), [0, 11, true, true]);
+  await key('Enter');
+  assert.deepEqual(await tab.evaluate('[input().value, frame()?.src, window.sent]'),
+    ['https://example.com', 'https://example.com/', ['https://example.com']]);
+  await tab.evaluate('window.first = frame(); window.sent = []');
+  await type('example.org');
+  await type(site);
+  await tab.evaluate('input().blur()');
+  assert.equal(await tab.evaluate('frame() === first && !sent.length'), true);
+  await tab.evaluate('input().focus()');
+  await key('Enter');
+  assert.deepEqual(await tab.evaluate('[input().value, frame()?.getAttribute("src"), window.sent]'), [full, full, [full]]);
+  await tab.evaluate('window.first = frame(); newTab().focus()');
+  await key('Enter');
+  await tab.waitFor('views.readings().length === 2 && document.activeElement === input()');
+  assert.equal(await tab.evaluate('!frame() && !input().value'), true);
+  await type('www.example.org');
+  await key('Enter');
+  assert.equal(await tab.evaluate('frame()?.src'), 'https://www.example.org/');
+  await tab.evaluate('document.querySelector("[aria-selected=true]").focus()');
+  await key('Home');
+  assert.equal(await tab.evaluate('frame() === first && input().value === first.src'), true);
+  const saved = await tab.evaluate('sessionStorage.getItem("tilo-window-group")');
+  assert.deepEqual(JSON.parse(saved).tabs.map(row => row.origin), ['https://example.com', 'https://www.example.org']);
+  assert.doesNotMatch(saved, /guide|seeds|spring/);
+  const before = await tab.evaluate('performance.timeOrigin');
+  await tab.reload();
+  await tab.waitFor(`performance.timeOrigin !== ${before} && !!document.body`);
+  await tab.evaluate(start);
+  await tab.waitFor('!!input() && !document.querySelector(".w-window-resume").disabled');
+  assert.equal(await tab.evaluate('!document.querySelector("iframe") && !window.sent'), true);
+  await tab.evaluate('document.querySelector(".w-window-resume").focus()');
+  await key('Enter');
+  assert.deepEqual(await tab.evaluate('window.sent'), ['https://example.com/']);
+});
+
+test('Browser leaves composition, app replacements and withdrawn edits unsubmitted', async t => {
+  const {tab, type, key} = await browserTabs(t);
+  await tab.evaluate(`input().focus(); input().addEventListener('keydown', e => { window.composing = e.isComposing; }, {once:true})`);
+  await tab.send('Input.imeSetComposition', {text:'example.com', selectionStart:11, selectionEnd:11});
+  await tab.send('Input.dispatchKeyEvent', {type:'rawKeyDown', key:'Enter', code:'Enter', windowsVirtualKeyCode:13});
+  await tab.send('Input.dispatchKeyEvent', {type:'keyUp', key:'Enter', code:'Enter', windowsVirtualKeyCode:13});
+  assert.equal(await tab.evaluate('composing && !window.sent && !frame()'), true);
+  await tab.send('Input.imeSetComposition', {text:'', selectionStart:0, selectionEnd:0});
+  for (const event of [false, true]) {
+    await type('example.com');
+    await tab.evaluate(`input().value = "https://other.example.org/";
+      if (${event}) input().dispatchEvent(new InputEvent("input", {bubbles:true}))`);
+    await key('Enter');
+    assert.equal(await tab.evaluate('!window.sent && !frame()'), true);
+  }
+  await type('example.com');
+  await tab.evaluate('window.phase = "admitting"; update()');
+  await key('Enter');
+  assert.equal(await tab.evaluate('!window.sent && !frame()'), true);
+  await tab.evaluate('window.phase = "ready"; update()');
+  await tab.waitFor('views.readings().length === 1');
+  await type('example.org/corrected');
+  await key('Enter');
+  assert.deepEqual(await tab.evaluate('window.sent'), ['https://example.org/corrected']);
+});
+
+test('Browser address completion leaves other fields and apps alone', async t => {
+  const {tab, key} = await browserTabs(t);
+  await tab.evaluate(`(async () => {
+    const {mountTilolangApp} = await import('/shell/tilolang-view.mjs');
+    const other = input().cloneNode();
+    other.dataset.k = 'find';
+    input().after(other);
+    const container = document.body.appendChild(document.createElement('main'));
+    mountTilolangApp({container, appDir:'apps/tl/tasks', client:{onChanges() {}}});
+  })()`);
+  await tab.waitFor('!!document.querySelector("main input")');
+  for (const selector of ['input[data-k="find"]', 'main input']) {
+    await tab.evaluate(`document.querySelector('${selector}').focus()`);
+    await tab.send('Input.insertText', {text:'example.com'});
+    await key('Enter');
+  }
+  assert.deepEqual(await tab.evaluate('window.sent'), ['example.com', 'example.com']);
+  assert.equal(await tab.evaluate('!!frame()'), false);
+});
+
+test('Browser never guesses a site from an app update, local name, search or stale submission', async t => {
+  const {tab, type, key} = await browserTabs(t);
+  for (const value of ['example.com search', 'printer', 'localhost', 'shop.local', 'host.lan', 'printer.home.arpa',
+    '127.0.0.1', '127.1', '[::1]', 'mailto:a@example.com', 'a@example.com', '//example.com', 'file:///example.com',
+    'docs/file.txt', 'docs?q=example.com', 'host#example.com', 'broken..com', '-host.com', 'site.com:bad', 'site.com\\other']) {
+    await type(value);
+    await key('Enter');
+    assert.deepEqual(await tab.evaluate('[sent.at(-1), !!frame()]'), [value, false], value);
+  }
+  await type('example.com');
+  await tab.evaluate('input().dispatchEvent(new KeyboardEvent("keydown",{key:"Enter",bubbles:true}))');
+  assert.deepEqual(await tab.evaluate('[sent.at(-1), !!frame()]'), ['example.com', false]);
+  await type('example.org');
+  await tab.evaluate('input().value = "other.com"');
+  await key('Enter');
+  assert.deepEqual(await tab.evaluate('[sent.at(-1), !!frame()]'), ['example.com', false]);
+  await type('example.com');
+  await tab.evaluate('window.destination = "https://other.com/"');
+  await key('Enter');
+  assert.deepEqual(await tab.evaluate('[sent.at(-1), !!frame()]'), ['https://example.com', false]);
+  await tab.evaluate('delete window.destination');
+  await type('example.org/corrected');
+  await key('Enter');
+  assert.equal(await tab.evaluate('frame()?.src'), 'https://example.org/corrected');
+  await type('example.com');
+  await tab.evaluate('window.rebind = true; window.sent = []');
+  await key('Enter');
+  assert.deepEqual(await tab.evaluate('[input().dataset.record, sent, !!frame()]'), ['other', [], false]);
+});
 
 test('the web desktop keeps each submitted page with its own tab and forgets withdrawn sources', async t => {
   const {tab, key, submit} = await browserTabs(t);

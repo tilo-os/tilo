@@ -8,7 +8,7 @@
  * Agent, another person, or another device writes to the workspace.
  */
 
-import {keepsBrowserPage, prepareBrowserPage} from './browser-page.mjs';
+import {browserSiteAddress, keepsBrowserPage, prepareBrowserPage} from './browser-page.mjs';
 import {isAuthoritativeAccessRefusal, normalizeActionName} from './client.mjs';
 import {followReplyModels} from './reply-models.mjs';
 
@@ -6049,6 +6049,9 @@ export function mountTilolangApp({
   const addressField = () => windowBar && isBrowser() &&
     surface.querySelector('input.w-input[data-record][data-k][data-submit="1"]:not(:disabled)');
   const frameAddress = () => surface.querySelector('.w-webview > iframe.w-webview-frame[sandbox]')?.getAttribute('src');
+  // Only a local edit of this field can supply a missing scheme. Rebinding
+  // a record or filling the control from a patch cannot grant that intent.
+  const addressEdits = new WeakMap();
 
   // Back, Forward and opening a remembered site are explicit activations
   // in the desktop bar. They go through the mounted address control and
@@ -6057,14 +6060,20 @@ export function mountTilolangApp({
     const field = addressField();
     if (!event?.isTrusted || event.type !== 'click' || disposed || !field?.getClientRects().length ||
         !client.peer?.resourceScope || (frameAddress() || '') !== (previous || '')) return;
+    editAndSubmitAddress(field, value);
+  }
+
+  function editAndSubmitAddress(field, value) {
     const {record, k, lvl, a} = field.dataset;
-    if (!record || !k || a !== 'edit') return;
+    if (!record || !k || a !== 'edit' || field.readOnly || !windowBar.selected()) return;
+    addressEdits.delete(field);
     field.focus({preventScroll:true});
     if (doc.activeElement !== field) return;
     field.value = value;
-    sendWebCmd({kind:'edit', level:lvl || 'root', key:k, text:value, mode:a});
-    if (field !== addressField() || doc.activeElement !== field || field.value !== value ||
-        field.dataset.record !== record || field.dataset.k !== k) return;
+    const edit = sendWebCmd({kind:'edit', level:lvl || 'root', key:k, text:value, mode:a});
+    if (!edit?.ok || !windowBar.selected() || field !== addressField() || doc.activeElement !== field ||
+        field.value !== value || field.dataset.record !== record || field.dataset.k !== k ||
+        field.dataset.lvl !== lvl || field.dataset.a !== a || field.readOnly) return;
     sendWebCmd({kind:'fire', level:lvl || 'root', key:k, event:'submit', value}, {submitted:value});
   }
 
@@ -7190,6 +7199,11 @@ export function mountTilolangApp({
       autogrowTextarea(el);
     }
     if (!el?.dataset?.k) return;
+    if (el === addressField()) {
+      const {record, k, lvl} = el.dataset;
+      addressEdits.set(el, ev.isTrusted && doc.activeElement === el && windowBar.selected()
+        ? {record, k, lvl, value:el.value} : null);
+    }
     const formHost = el.closest?.('form.w-modal[data-form-id], form[data-a="form_submit"][data-form-id]');
     if (formHost) {
       sendWebCmd({
@@ -7417,6 +7431,17 @@ export function mountTilolangApp({
       ev.preventDefault();
       if (ev.repeat) return;
       flushPendingEditPressed();
+      const field = ev.target;
+      if (ev.isTrusted && addressEdits.has(field)) {
+        const edit = addressEdits.get(field);
+        // A replaced draft must not fall through as a new explicit URL.
+        if (!edit || field !== doc.activeElement || field !== addressField() || !windowBar.selected() ||
+            field.value !== edit.value || field.dataset.record !== edit.record ||
+            field.dataset.k !== edit.k || field.dataset.lvl !== edit.lvl) return;
+        addressEdits.delete(field);
+        const address = browserSiteAddress(edit.value);
+        if (address) return editAndSubmitAddress(field, address);
+      }
       void activate(ev.target, {
         kind: 'fire',
         level: ev.target.dataset.lvl || 'root',

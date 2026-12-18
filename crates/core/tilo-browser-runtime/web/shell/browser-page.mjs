@@ -80,3 +80,16 @@ export function prepareBrowserPage(surface, fragment, submitted) {
 export function keepsBrowserPage(existing, next) {
   return retained.get(next) === existing && existing.isConnected;
 }
+
+// The Browser already opens a site like example.org as HTTPS. Complete only
+// an ordinary dotted name, never search text, a local address, a port or a
+// scheme. A dot in a path or query says nothing about the destination.
+export function browserSiteAddress(text) {
+  const site = text.trim();
+  if (/[\s@\\\x00-\x1f\x7f]/.test(site)) return null;
+  const [name] = site.split(/[/?#]/, 1);
+  if (name.length > 253 || !/^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/i.test(name)
+      || /\.(?:localhost|local|localdomain|internal|intranet|lan|home|corp|arpa|onion|test|invalid|example)$/i.test(name)) return null;
+  const address = 'https://' + site;
+  return URL.canParse(address) ? address : null;
+}
