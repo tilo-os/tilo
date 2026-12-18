@@ -736,10 +736,15 @@ export function mountWebShell({
     return {close: closeDom};
   }
 
-  function closeSplitPane() {
+  function clearSplitBody() {
     splitHandle?.dispose?.();
     splitHandle = null;
-    splitBody.innerHTML = '';
+    splitBody.removeAttribute('aria-busy');
+    splitBody.replaceChildren();
+  }
+
+  function closeSplitPane() {
+    clearSplitBody();
     workbench.side('');
   }
 
@@ -752,7 +757,7 @@ export function mountWebShell({
     const appDir = resolveAppDir(rawApp);
     const slug = appDir.replace(/^apps\/tl\//, '');
     if (!/^[a-z0-9-]+$/i.test(slug)) return false;
-    closeSplitPane();
+    clearSplitBody();
     const splitTarget = typeof target === 'object' && target ? {...target, slug} : {slug};
     const matched = installedApps.find(a => resolveAppDir(a.key) === appDir);
     const title = splitTarget.title
@@ -764,6 +769,9 @@ export function mountWebShell({
     const resource = splitTarget.resource;
     const record = splitTarget.record || (resource && resource !== 'tl:' + (matched?.key || rawApp) ? resource : '');
     if (record) {
+      // Measure at the final size, but never expose the package's initial
+      // screen while the requested document is still being verified.
+      splitBody.setAttribute('aria-busy', 'true');
       const controller = new AbortController();
       const {signal} = controller;
       let editor;
@@ -771,25 +779,32 @@ export function mountWebShell({
         dispose() { controller.abort(); },
         setTheme(value) { editor?.setTheme(value); },
       };
+      const unavailable = () => {
+        if (signal.aborted) return;
+        splitBody.removeAttribute('aria-busy');
+        workbench.unavailable(splitBody);
+      };
       const peer = activePeer;
       const app = matched?.key || rawApp;
       const prefix = 'tl:' + app + ':';
       const key = String(record);
-      void openNativeEditor({
+      return openNativeEditor({
         element: splitBody, peer, person: peer.userPublicKey, workspace: peer.workspace,
         actions: peer.actions, signal,
         what: {app, record: key.startsWith(prefix) ? key.slice(prefix.length) : key,
           onStatus(status) {
-            if (status.phase === 'failed' && !signal.aborted) workbench.unavailable(splitBody);
+            if (status.phase === 'failed') unavailable();
           }},
       }).then(handle => {
-        if (signal.aborted) return;
+        if (signal.aborted) return false;
         editor = handle;
         editor.setTheme(dark);
+        splitBody.removeAttribute('aria-busy');
+        return true;
       }).catch(() => {
-        if (!signal.aborted) workbench.unavailable(splitBody);
+        unavailable();
+        return false;
       });
-      return true;
     }
     splitHandle = mountTilolangApp({
       container: splitBody,

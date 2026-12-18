@@ -4243,7 +4243,11 @@ export function mountTilolangApp({
     if (!Array.isArray(pressedList) || pressedList.length === 0 || !client) {
       return forwardChain;
     }
-    const next = forwardChain.then(() => runForwardPressed(pressedList));
+    return enqueueForward(() => runForwardPressed(pressedList));
+  }
+
+  function enqueueForward(run) {
+    const next = forwardChain.then(run);
     forwardChain = next.catch(() => {});
     return next;
   }
@@ -4264,6 +4268,24 @@ export function mountTilolangApp({
       }
       if (normAction === 'open-permissions-settings') {
         if (openModelSettings('permissions')) continue;
+      }
+
+      // session.open(item) carries the published address alone. Keep the
+      // caller mounted and let the scoped editor verify the exact document.
+      const address = p.argument?.resource;
+      const documentLink = targetApp === 'so.tilo.session' && normAction === 'open' &&
+        typeof address === 'string' && /^tl:(so\.tilo\.[a-z0-9.-]+):(.+)$/.exec(address);
+      if (documentLink && onSplitOpen) {
+        const caller = handle;
+        const opened = (!p.workspace || p.workspace === client.workspace) &&
+          documentLink[2].startsWith('root-') &&
+          onSplitOpen({app:documentLink[1], record:documentLink[2]});
+        // A slow document read must not stall Stop or the next result.
+        // Only its answer and any follow-up actions need a queue slot.
+        const finish = ok => enqueueForward(() => handle === caller && answerPendingCall(p.call_id,
+          ok ? {ok:true, output:null} : {ok:false, error:'This item is unavailable.'}));
+        void Promise.resolve(opened).then(finish, () => finish(false));
+        continue;
       }
 
       // Split-stage open-beside intent from Assistant / Chat / embeds
@@ -4291,7 +4313,7 @@ export function mountTilolangApp({
         continue;
       }
 
-      const answerPendingCall = async (callId, payload) => {
+      async function answerPendingCall(callId, payload) {
         if (!callId || !engine || handle == null || disposed) return;
         if (typeof engine.mod.web_answer_call !== 'function') return;
         try {
@@ -4310,7 +4332,7 @@ export function mountTilolangApp({
         } catch (err) {
           console.error(`tilolang-web answer_call ${callId} threw:`, err);
         }
-      };
+      }
 
       if (normAction === 'issue-invitation' && (targetApp === 'so.tilo.device' || targetApp === 'desktop' || resolvedAppId === 'so.tilo.settings')) {
         lastInviteState = {link: '', ticket: ''};

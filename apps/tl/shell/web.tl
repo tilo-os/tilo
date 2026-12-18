@@ -17,9 +17,13 @@ view web(a: Layout) {
         } else if device.overlays.here == "workspaces" {
             workspaces()
         } else if space.height < 10.0 {
+            // The workspace reserves its own view controls outside this rail.
+            // Fit the pins between the workspace, search and profile controls.
+            let room = space.width * space.rem
+            let count = ((room - 154.0) / 50.0).max(0.0).min(4.0).to_int()
             row(gap: .tight, padding: .tight, align: .center, distribute: .between, fill) {
                 web_workspace_menu(a, icon_only: true)
-                for item in pinned.take(4) {
+                for item in pinned.take(count) {
                     ui.Button(
                         item.name,
                         icon: item.icon,

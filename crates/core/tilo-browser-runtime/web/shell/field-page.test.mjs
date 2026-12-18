@@ -1479,6 +1479,109 @@ test('an unavailable page leaves the app usable, supports retry, and stops in a 
   });
 });
 
+test('Assistant opens a published result in its live editor and keeps the conversation on return', async t => {
+  const tab = await fixture(t, `
+    let handle = 0, record;
+    const notes = 'so.tilo.notes';
+    export default function init() {}
+    export function web_open_app(_, path) {
+      const app = 'so.tilo.' + path.split('/').pop();
+      const body = app === notes ? '<p>Default page</p>' : app === 'so.tilo.assistant'
+        ? '<textarea></textarea><div role="log" style="overflow:auto;height:240px">' +
+          '<div style="height:420px">Earlier replies</div><button data-ev="activate" data-k="slow">Timeline</button>' +
+          '<button data-ev="activate" data-k="one">Plan</button>' +
+          '<button data-ev="activate" data-k="missing">Old plan</button><div style="height:320px">More replies</div></div>' : '';
+      return JSON.stringify({ok:true, handle:++handle, app:{app}, body});
+    }
+    export function web_hydrate() { return JSON.stringify({ok:true}); }
+    export function web_active_document() {
+      return JSON.stringify({ok:true, document:{app:notes, record}});
+    }
+    export function web_act(_, raw) {
+      const {key, open} = JSON.parse(raw);
+      if (open) {
+        record = open === 'root-book/missing' ? 'root-book/other' : open;
+        return JSON.stringify({ok:true, body:'<article>' + record + '</article>'});
+      }
+      return JSON.stringify({ok:true, pressed:[{app:'so.tilo.session', resource:'so.tilo.session',
+        action:'open', call_id:key, argument:{resource:'tl:so.tilo.notes:root-book/' + key}}]});
+    }
+    export function web_answer_call(_, id, value) {
+      window.answers[id] = JSON.parse(value).ok;
+      return JSON.stringify({ok:true});
+    }
+    export function web_close_app() {}
+  `, {'apps/tl/notes/app.tl':'app so.tilo.notes "Notes" ()',
+    'apps/tl/assistant/app.tl':'app so.tilo.assistant "Assistant" ()'});
+  for (const width of [1050, 390]) {
+    await tab.send('Emulation.setDeviceMetricsOverride', {width, height:760, deviceScaleFactor:1, mobile:false});
+    const result = await tab.evaluate(`(async () => {
+      const {mountWebShell} = await import('/shell/host.mjs');
+      window.answers = {};
+      let release, delayed = false;
+      const ready = new Promise(resolve => release = resolve);
+      const shell = mountWebShell({peer:{workspace:'ws', userPublicKey:'af'.repeat(32),
+        getSnapshot:() => ({phase:'ready'}), actions:{
+          catalogue:async () => ({rows:[]}),
+          read:async provider => {
+            if (provider === 'store:so.tilo.notes') {
+              if (!delayed && document.querySelector('.w-split-body[aria-busy] p')) {
+                delayed = true;
+                await ready;
+              }
+              return {records:[{record:'book'}]};
+            }
+            if (provider === 'so.tilo.notes') return {records:[{record:'book',document:'aabb'}]};
+            return {records:[]};
+          },
+        }}});
+      try {
+        const pane = document.querySelector('.w-split-pane');
+        const chat = document.querySelector('.w-split-primary');
+        async function until(condition) {
+          for (let i = 0; i < 120; i++) {
+            if (condition()) return;
+            await new Promise(requestAnimationFrame);
+          }
+          throw Error(condition + ' ' + document.body.innerText.slice(0,200));
+        }
+        await until(() => chat.querySelector('textarea'));
+        const draft = chat.querySelector('textarea');
+        draft.value = 'Next question';
+        const log = chat.querySelector('[role=log]');
+        log.scrollTop = 328;
+        const plan = chat.querySelector('[data-k=one]');
+        const narrow = innerWidth === 390;
+        if (narrow) release();
+        else {
+          chat.querySelector('[data-k=slow]').click();
+          await until(() => delayed && pane.querySelector('p'));
+          if (pane.querySelector('p').checkVisibility({visibilityProperty:true})) throw Error('Default page visible');
+        }
+        plan.focus();
+        plan.click();
+        await until(() => pane.querySelector('article') && answers.one);
+        release();
+        if (!narrow) await until(() => answers.slow === false);
+        const shown = pane.innerText.trim();
+        const button = document.querySelector('.w-view-return');
+        const fits = chat.hidden === narrow && !pane.hidden && (button.offsetWidth >= 44) === narrow;
+        if (narrow) {
+          const back = new Promise(resolve => addEventListener('popstate',resolve,{once:true}));
+          button.focus();
+          button.click();
+          await back;
+        }
+        const returned = !chat.hidden && document.activeElement === plan && log.scrollTop === 328 && draft.value === 'Next question';
+        chat.querySelector('[data-k=missing]').click();
+        await until(() => pane.querySelector('[role=status]') && answers.missing === false);
+        return {shown, fits, returned, refused:!pane.querySelector('article')};
+      } finally { release(); shell.dispose(); }
+    })()`);
+    assert.deepEqual(result, {shown:'root-book/one', fits:true, returned:true, refused:true});
+  }
+});
+
 test('workspace stage preserves edits through focus, resizing and refused document links', async t => {
   const tab = await fixture(t, `
     let handle = 0;

@@ -3,17 +3,26 @@ import {localeMessages, localized} from '../arrival.mjs';
 
 export const STAGE_CSS = `
 .w-workbench { flex: 1 1 0%; min-height: 0; min-width: 0; display: flex; flex-direction: column; }
-.w-view-toggle[hidden], .w-workbench-bar [hidden], .w-workbench-content > [hidden] { display: none !important; }
-.w-view-toggle {
+.w-view-return[hidden], .w-view-toggle[hidden], .w-workbench-bar [hidden], .w-workbench-content > [hidden] { display: none !important; }
+.w-view-return, .w-view-toggle {
   flex: none; display: grid; place-items: center; position: relative;
   width: 40px; height: 40px; margin: 6px; border-radius: 10px;
   background: transparent; color: var(--tilo-text); border: none; cursor: pointer;
 }
+.w-view-return {
+  width: 44px; height: 44px; margin: 4px; order: -1;
+}
+.w-view-return::before {
+  content: ""; width: 9px; height: 9px; border-inline-start: 2px solid;
+  border-block-end: 2px solid; rotate: 45deg; margin-inline-start: 4px;
+}
+.w-view-return:dir(rtl)::before { rotate: -45deg; }
+.tilo-web-rail:has(> .w-view-toggle[hidden]) > .w-view-return { display: none; }
 .w-view-toggle::before {
   content: ""; width: 16px; height: 14px; border: 1.5px solid; border-radius: 4px;
   background: linear-gradient(currentColor,currentColor) center / 1.5px 100% no-repeat;
 }
-.w-view-toggle:hover, .w-view-toggle[aria-expanded="true"] { background: var(--tilo-selected, var(--tilo-raised)); }
+.w-view-return:hover, .w-view-toggle:hover, .w-view-toggle[aria-expanded="true"] { background: var(--tilo-selected, var(--tilo-raised)); }
 .w-view-toggle[data-split="true"]::after {
   content: ""; position: absolute; right: 4px; top: 4px; width: 6px; height: 6px;
   background: var(--tilo-accent); border-radius: 50%;
@@ -80,6 +89,21 @@ export const STAGE_CSS = `
 }
 .w-workbench-content { flex: 1 1 0%; display: flex; min-width: 0; min-height: 0; }
 .w-workbench-content[data-mode="both"] .w-split-primary { flex: 0 0 var(--first); }
+.w-split-body[aria-busy] > * { visibility: hidden; }
+.w-split-body[aria-busy]::after {
+  content: ""; position: absolute; inset: 0 0 auto; height: 2px;
+  background: var(--tilo-accent, currentColor); opacity: .55;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .w-split-body[aria-busy]::after {
+    animation: tilo-opening 1.1s ease-in-out 160ms infinite backwards;
+  }
+  @keyframes tilo-opening {
+    from { opacity: 0; transform: translateX(-50%) scaleX(.08); }
+    50% { opacity: .65; transform: scaleX(.45); }
+    to { opacity: 0; transform: translateX(50%) scaleX(.08); }
+  }
+}
 .w-split-resizer:focus-visible { outline: 2px solid var(--tilo-accent); outline-offset: -2px; }
 @media (max-width: 768px) {
   .w-workbench-bar { inset: auto; inset-inline-end: 8px; inset-block-end: 64px; max-height: calc(100dvh - 72px); }
@@ -108,7 +132,8 @@ export function workspaceStage({stage, rail, primary, pane, divider, open, close
   bar.popover = 'auto';
   const toggle = element('button', 'w-view-toggle');
   toggle.popoverTargetElement = bar;
-  rail.append(toggle);
+  const back = element('button', 'w-view-return');
+  rail.append(back, toggle);
   bar.ontoggle = () => {
     const shown = bar.matches(':popover-open');
     toggle.setAttribute('aria-expanded', String(shown));
@@ -172,6 +197,7 @@ export function workspaceStage({stage, rail, primary, pane, divider, open, close
   function render(visible) {
     mode = visible;
     content.dataset.mode = mode;
+    back.hidden = !compact || mode !== 'second';
     primary.hidden = mode === 'second';
     pane.hidden = mode === 'first';
     divider.hidden = mode !== 'both';
@@ -215,7 +241,7 @@ export function workspaceStage({stage, rail, primary, pane, divider, open, close
     const side = event.state.tiloView.side;
     const active = doc.activeElement;
     show(side ? 'both' : 'first');
-    if (active === doc.body || active === toggle || (side ? primary.hidden && primary.contains(active) : pane.contains(active))) {
+    if (active === doc.body || active === back || active === toggle || (side ? primary.hidden && primary.contains(active) : pane.contains(active))) {
       restoreFocus(side ? pane : primary);
     }
   }
@@ -245,6 +271,11 @@ export function workspaceStage({stage, rail, primary, pane, divider, open, close
     toggle.focus();
     if (keyboard && next !== 'both') restoreFocus(next === 'first' ? primary : pane);
   }
+  back.onclick = () => {
+    const marker = win.history.state?.tiloView;
+    if (marker?.id === viewId && marker.side) win.history.back();
+    else focusView('first');
+  };
   first.onclick = () => focusView('first');
   second.onclick = () => focusView('second');
   both.onclick = () => focusView('both');
@@ -329,6 +360,8 @@ export function workspaceStage({stage, rail, primary, pane, divider, open, close
       bar.title = name;
       first.firstChild.textContent = first.title = title;
       primary.setAttribute('aria-label', title);
+      back.title = title;
+      back.setAttribute('aria-label', title);
       if (activate && mode === 'second') show(compact ? 'first' : 'both');
     },
     side(title) {
@@ -340,6 +373,7 @@ export function workspaceStage({stage, rail, primary, pane, divider, open, close
       show(companion ? 'both' : 'first');
     },
     dispose() {
+      back.remove();
       toggle.remove();
       observer.disconnect();
       content.removeEventListener('focusin', rememberFocus);
