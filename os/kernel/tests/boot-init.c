@@ -20,6 +20,7 @@ int main(void) {
     int valid = uname(&info) == 0;
     if (valid) printf("TILO_KERNEL_USERSPACE_OK release=%s machine=%s\n", info.release, info.machine);
     else puts("TILO_KERNEL_USERSPACE_FAILED");
+    printf("TILO_KERNEL_PAGE_SIZE=%ld\n", sysconf(_SC_PAGESIZE));
     int signatures = check_module("/unsigned.ko", EKEYREJECTED);
     signatures &= check_module("/tampered.ko", EKEYREJECTED);
     signatures &= check_module("/signed.ko", 0);

@@ -82,6 +82,9 @@ timeout 180 "$qemu" -machine "$machine" -cpu max -accel tcg -smp 2 -m 1024 \
     -nographic -no-reboot -nic none -kernel "$out/Image" -initrd "$out/initramfs.cpio.gz" \
     -append "console=$console rdinit=/init panic=1" > "$out/serial.log" 2>&1
 grep -F "TILO_KERNEL_USERSPACE_OK release=$release machine=$(uname -m)" "$out/serial.log"
+if [[ -n ${TILO_TEST_PAGE_SIZE:-} ]]; then
+    tr -d '\r' < "$out/serial.log" | grep -Fx "TILO_KERNEL_PAGE_SIZE=$TILO_TEST_PAGE_SIZE"
+fi
 grep -F 'TILO_MODULE_SIGNATURE_ENFORCEMENT_OK' "$out/serial.log"
 if grep -Eq 'TILO_.*FAILED|Kernel panic' "$out/serial.log"; then
     echo 'kernel acceptance failed; inspect serial.log' >&2

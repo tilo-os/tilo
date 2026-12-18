@@ -252,6 +252,11 @@ case "$command" in
         cp .config /work/fedora.config
         cat /work/kernel-config/tilo.config \
             "/work/kernel-config/$arch.config" > /work/tilo-effective.config
+        case "$arch:${4:-standard}" in
+            *:standard) ;;
+            aarch64:apple-16k) cat /work/kernel-config/apple-16k.config >> /work/tilo-effective.config ;;
+            *) echo "unsupported kernel variant ${4} on $arch" >&2; exit 1 ;;
+        esac
         scripts/kconfig/merge_config.sh -m .config /work/tilo-effective.config
         make olddefconfig
         python3 /work/check-config.py .config --fragment /work/tilo-effective.config

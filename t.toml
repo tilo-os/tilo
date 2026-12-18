@@ -5740,6 +5740,31 @@ default = false
 [check.matrix]
 arch = ["x86_64", "aarch64"]
 
+# A separate development payload. Never substitute it for the signed ARM64
+# snapshot or put it in the publication matrix.
+[[check]]
+name = "kernel-apple-16k-build"
+egress = { to = ["0.0.0.0/0", "::/0"] }
+run = "bash tools/ci/publish/kernel.sh build-apple aarch64 /target/kernel-apple-16k /target/publish/kernel-cache/aarch64/compiler-cache.tar"
+needs = ["os-assets", "image-kernel-cache-aarch64", "kernel-signer-crate", "signing-tools"]
+image = "registry.tilo.so/tilo/buildah@sha256:07e637ad7a1df37f44afea8287935b350224ac193d63e5cc96debb50a366853c"
+requires = ["arch=aarch64", "disk-100g"]
+isolation = "vm"
+outputs = ["/target/kernel-apple-16k/**"]
+timeout_secs = 14400
+default = false
+
+[[check]]
+name = "kernel-apple-16k-boot"
+egress = { to = ["0.0.0.0/0", "::/0"] }
+run = "bash tools/ci/publish/kernel-acceptance.sh aarch64 /target/kernel-apple-16k"
+env = { TILO_TEST_PAGE_SIZE = "16384" }
+needs = ["kernel-apple-16k-build"]
+requires = ["arch=aarch64", "disk-100g"]
+isolation = "vm"
+timeout_secs = 3600
+default = false
+
 [[check]]
 name = "provenance-kernel"
 # Fetches from mirrors, registries and release hosts no fixed list names.

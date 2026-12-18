@@ -135,25 +135,27 @@ RUN set -eu; \
     test -n "$KERN_SPEC"; \
     rpmbuild -bp --nodeps --define "_topdir /work/rpmbuild" "$KERN_SPEC"
 
-# ---- Build on the prepared tree ---------------------------------------------
-# Everything from here on is os/kernel/build-support.sh, which the dev build
-# (os/kernel/dev-build.sh) runs on its persistent copy of the same tree.
-FROM build-toolchain AS build-source
-ARG KERNEL_ARCH
-
-# One ephemeral signing identity per kernel build. Only the public
-# certificate is compiled into the kernel; the key is deleted before publish.
+# Each layer over the unpacked kernel is expensive even for a tiny file.
+# Assemble the inputs separately and add just one layer to the source tree.
+FROM scratch AS kernel-inputs
 COPY os/kernel/build-support.sh /work/kernel-build-support.sh
 COPY os/kernel/cc-wrapper.sh /work/kernel-cc-wrapper.sh
 COPY os/kernel/check-signing-identity.py /work/check-signing-identity.py
-RUN sh /work/kernel-build-support.sh signing-key "$(uname -m)" /work/module-signing
-
-# ---- Merge our config fragment on top of Fedora's --------------------------
 COPY os/kernel/config-fragments/ /work/kernel-config/
 COPY os/kernel/check-config.py /work/check-config.py
 COPY os/kernel/patches/ /work/kernel-patches/
 COPY os/kernel/patches.toml /work/kernel-patches.toml
 COPY os/kernel/check-patches.py /work/check-patches.py
+
+# ---- Build on the prepared tree ---------------------------------------------
+# The dev build (os/kernel/dev-build.sh) mounts these same inputs.
+FROM build-toolchain AS build-source
+ARG KERNEL_ARCH
+COPY --from=kernel-inputs /work/ /work/
+
+# One ephemeral signing identity per kernel build. Only the public
+# certificate is compiled into the kernel; the key is deleted before publish.
+RUN sh /work/kernel-build-support.sh signing-key "$(uname -m)" /work/module-signing
 
 # Patches, the libcrypto-free signing shim, the fragment merge and every
 # required-option check (build-support.sh prepare-source). `advisory` is the
@@ -162,14 +164,15 @@ COPY os/kernel/check-patches.py /work/check-patches.py
 # they fail must not fail it, or it would keep that failure until the buildroot
 # moves. The kernel build, keyed by them, enforces every check.
 ARG TILO_KERNEL_CHECKS=strict
+ARG TILO_KERNEL_VARIANT=standard
 RUN set -eux; \
     KSRC="$(find /work/rpmbuild/BUILD -maxdepth 4 -type d -name 'linux-*' | head -1)"; \
     test -n "$KSRC" || { echo "no prepared kernel source tree found"; exit 1; }; \
     ARCH="${KERNEL_ARCH:-$(uname -m)}"; \
     sh /work/kernel-build-support.sh validate-arch "$ARCH"; \
     case "$TILO_KERNEL_CHECKS" in \
-      strict) sh /work/kernel-build-support.sh prepare-source "$ARCH" "$KSRC" ;; \
-      advisory) sh /work/kernel-build-support.sh prepare-source "$ARCH" "$KSRC" \
+      strict) sh /work/kernel-build-support.sh prepare-source "$ARCH" "$KSRC" "$TILO_KERNEL_VARIANT" ;; \
+      advisory) sh /work/kernel-build-support.sh prepare-source "$ARCH" "$KSRC" "$TILO_KERNEL_VARIANT" \
         || echo "the kernel's checks failed (see above); the compiler cache compiles what it can" >&2 ;; \
       *) echo "TILO_KERNEL_CHECKS must be strict or advisory" >&2; exit 1 ;; \
     esac

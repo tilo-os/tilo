@@ -12,6 +12,9 @@
 #                               compiler cache CACHE (kernel-compile-cache.sh's archive) if given; record
 #                               the buildroot and the machine's architecture for provenance
 #
+#   kernel.sh build-apple aarch64 OUT [CACHE]
+#                               development-only 16 KiB kernel for Apple silicon
+#
 # kernel-acceptance.sh, beside this script, boots and checks what this builds, on the kernel's
 # architecture.
 #
@@ -98,7 +101,7 @@ case ${1:-} in
     ;;
 esac
 
-[[ ${1:-} == build ]] || die 'usage: kernel.sh build ARCH OUT [CACHE], signer-crate OUT, provenance|pins DIR'
+[[ ${1:-} == build || ${1:-} == build-apple ]] || die 'usage: kernel.sh build ARCH OUT [CACHE], signer-crate OUT, provenance|pins DIR'
 arch=${2:-}
 out=${3:-}
 [[ -n $arch && -n $out ]] || die 'usage: kernel.sh build ARCH OUT [CACHE]'
@@ -107,7 +110,11 @@ mkdir -p "$out"
 started=$SECONDS
 
 case $1 in
-  build)
+  build|build-apple)
+    if [[ $1 == build-apple ]]; then
+      [[ $arch == aarch64 ]] || die "the Apple kernel requires aarch64"
+      args+=(--build-arg TILO_KERNEL_VARIANT=apple-16k)
+    fi
     # With CACHE (kernel-compile-cache.sh's compiler-cache.tar), the compile reads and writes a copy of
     # it; without, it compiles every object.
     cache_archive=${4:-}
