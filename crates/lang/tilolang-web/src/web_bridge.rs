@@ -17,6 +17,7 @@ use tilo_render_protocol::patch::{
 use tilolang_runtime::delegate::{Invocation, Invoked, Invoker};
 use tilolang_runtime::value::Value as RtVal;
 use tilolang_tilo::call::Callees;
+use tilolang_tilo::meta::MetaExt as _;
 use tilolang_tilo::task::Answered;
 use tilolang_window::{EXCHANGES, OpenedFile, Opening, Packages, ProtocolWindow};
 
@@ -271,7 +272,19 @@ impl WebUiPage {
                 .unwrap_or("You");
             opening.me = (id, name);
         }
-        opening.root.root = staging.root.map(str::to_owned);
+        // A page opens the package's screen. The launcher may open a different
+        // view in a window (for example, the desktop's settings).
+        if let Some(root) = staging.root {
+            opening.root.root = Some(root.to_owned());
+        } else if let Some((view, root)) = packages
+            .compiled
+            .iter()
+            .find(|package| package.meta.app == app)
+            .and_then(|package| package.meta.page_opening())
+        {
+            opening.root.root = Some(root);
+            opening.root.view = Some(view);
+        }
         opening.scenario = staging.scenario;
         opening.link_home = staging.link_home;
         opening.open = staging.open;
