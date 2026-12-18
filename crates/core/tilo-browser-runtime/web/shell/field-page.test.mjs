@@ -2601,6 +2601,45 @@ test('a dock divider stays clear of the first running app when jumping from a pi
   }
 });
 
+test('a minimized window restores from its app badge on every dock edge', async t => {
+  const tab = await dockFixture(t);
+  for (const edge of ['bottom','leading','top','trailing']) {
+    const vertical = edge === 'leading' || edge === 'trailing';
+    const start = await tab.evaluate(`(() => {
+      const lane = document.querySelectorAll('.w-drag-run')[+${vertical}];
+      lane.closest('.w-chrome-body').dataset.edge = '${edge}';
+      const tile = lane.children[2].querySelector('.w-magnify');
+      tile.dataset.landing = 'notes';
+      const button = tile.querySelector('button');
+      button.setAttribute('aria-label', 'Restore Q3 plan');
+      button.innerHTML = '<svg class="tile-mark" viewBox="0 0 24 24"><rect width="24" height="24"/></svg>';
+      const box = tile.getBoundingClientRect();
+      return {x:box.x + box.width / 2, y:box.y + box.height / 2};
+    })()`);
+    await tab.send('Input.dispatchMouseEvent', {type:'mouseMoved', ...start});
+    await settledDock(tab, vertical);
+    const point = await tab.evaluate(`(() => {
+      const tile = document.querySelectorAll('.w-drag-run')[+${vertical}].querySelector('[data-landing]');
+      const outer = tile.getBoundingClientRect(), mark = tile.querySelector('svg').getBoundingClientRect();
+      const badge = getComputedStyle(tile, '::before');
+      const dx = outer.width / tile.offsetWidth, dy = outer.height / tile.offsetHeight;
+      const x = outer.x + parseFloat(badge.left) * dx;
+      const y = outer.y + parseFloat(badge.top) * dy;
+      const w = parseFloat(badge.width) * dx, h = parseFloat(badge.height) * dy;
+      if (Math.abs(x + w/2 - mark.x - mark.width/2) > .5 ||
+          Math.abs(y + h/2 - mark.y - mark.height/2) > .5) throw Error('Off-centre badge at ${edge}');
+      return {x:x + w/2, y:y + h * .91};
+    })()`);
+    for (const type of ['mousePressed','mouseReleased']) {
+      await tab.send('Input.dispatchMouseEvent', {type, ...point, button:'left', clickCount:1,
+        buttons:type === 'mousePressed' ? 1 : 0});
+    }
+    assert.deepEqual(await tab.evaluate('(window.dockClicks ?? []).splice(0)'), ['app2'], edge);
+    await tab.send('Input.dispatchMouseEvent', {type:'mouseMoved', x:2, y:2});
+    await settledDock(tab, vertical);
+  }
+});
+
 test('a press during a dock sweep keeps the same target until release', async t => {
   const tab = await dockFixture(t);
   const mouse = (type, point, buttons) => tab.send('Input.dispatchMouseEvent',
