@@ -1093,6 +1093,47 @@ pub(crate) mod cases {
         }
     }
 
+    /// The shell stories consume a catalogue reply from the Browser window. Keep their
+    /// synthetic page in step with both the compiled package and the wire serializer.
+    #[test]
+    fn the_story_reads_the_published_browser_page() {
+        use std::sync::Arc;
+        use tilo_actions::remote::{
+            CataloguePage, CatalogueProvider, CatalogueRow, RemoteActionFrame, RemoteActionMessage,
+        };
+        use tilolang_runtime::SourceWords;
+        use tilolang_tilo::publish::{ActionTypes, Planner, publish_resource};
+
+        let b = Browser::new();
+        let planner: Arc<dyn Planner> = Arc::new(NoPlanner);
+        let types = ActionTypes::new(b.app.meta(), &planner, &SourceWords);
+        let page = publish_resource(&types, "Page", "story-page", "Story page");
+        let read = tilo_actions::api::survey(&[page])
+            .into_iter()
+            .find(|a| a.address.action == "read_page")
+            .expect("the Browser publishes its page read");
+        let app = "so.tilo.browser";
+        let frame = RemoteActionFrame::new(RemoteActionMessage::CatalogueResponse {
+            correlation: 1,
+            result: Ok(CataloguePage {
+                revision: "1".into(),
+                rows: vec![CatalogueRow::for_action("12", app, read)],
+                providers: vec![CatalogueProvider {
+                    provider: "12".into(),
+                    app_id: app.into(),
+                    workspace: "10000000-0000-4000-8000-000000000001".into(),
+                    live: true,
+                    ..CatalogueProvider::default()
+                }],
+                exhausted: true,
+                ..CataloguePage::default()
+            }),
+        });
+        let expected: Json =
+            serde_json::from_str(include_str!("fixtures/browser-page.json")).unwrap();
+        assert_eq!(json!(frame), expected);
+    }
+
     #[test]
     fn inspections_return_the_live_result_without_creating_a_page_version() {
         let b = Browser::new();

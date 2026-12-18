@@ -5,14 +5,17 @@ what can drift: an op the driver stopped having, a selector that names neither
 version, a read-back that no longer finds the notes an app lists. Each is held
 here, on the walk's own helpers and on every step file in `app-walks/`.
 """
+import copy
 import datetime
 import importlib.util
 import json
 import re
+import sys
 import threading
 import time
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest import mock
 
 HERE = Path(__file__).resolve().parent
@@ -654,6 +657,190 @@ def live_action(app, resource, action, params=(), peer="12"):
     return {"app_id": app, "provider": peer, "resource": {"id": resource},
             "action": {"address": {"resource": resource, "action": action},
                        "params": [{"name": p, "ty": "text", "required": True} for p in params]}}
+
+
+class BrowserStory(unittest.TestCase):
+    """The Nextcloud stories use the real session codec with an offline transport."""
+
+    @classmethod
+    def setUpClass(cls):
+        shell = HERE.parents[1] / "os/containers/tilo-lounge/stories/shell"
+        with mock.patch.object(sys, "path", [str(shell), *sys.path]):
+            import nextcloud
+        cls.story = nextcloud
+
+    def setUp(self):
+        # Serialized by the_story_reads_the_published_browser_page in tilolang-tilo.
+        fixture = HERE.parents[1] / "crates/lang/tilolang-tilo/tests/fixtures/browser-page.json"
+        self.frame = json.loads(fixture.read_text())
+        self.page = self.frame["message"]["CatalogueResponse"]["result"]["Ok"]
+        self.row, = self.page["rows"]
+        self.window = wire_window("so.tilo.browser", title="Story page")
+        self.window["resource"] = self.row["resource"]["id"]
+        self.state = wire_state(self.window)
+        self.state["peers"] = {"own": {"publisher": "local", "agent": False, "user": "reader"}}
+        self.windows = [self.window]
+        self.value = {"ok": True, "outline": "First section", "title": "Grant access"}
+        self.calls = []
+        self.session = walk.real_apps.Session(HERE)
+        self.session.control = self.control
+        self.one = SimpleNamespace(session=self.session)
+
+    def control(self, request):
+        if request.get("op") == "windows":
+            self.assertEqual(request["app_id"], "so.tilo.browser")
+            return {"answer": {"windows": self.windows}}
+        if request.get("op") == "state_dump":
+            return {"state": self.state}
+        message = request["message"]
+        if "CatalogueRequest" in message:
+            self.assertEqual(message["CatalogueRequest"]["query"]["app_id"], "so.tilo.browser")
+            return copy.deepcopy(self.frame)
+        self.calls.append(message["Invoke"])
+        return walk.real_apps.frame({"Receipt": {
+            "invocation": self.calls[-1]["invocation"],
+            "status": {"Completed": {"output": {"value": self.value}}},
+        }})
+
+    def test_browser_story_finds_the_published_page_read(self):
+        self.assertEqual(self.story.page_action(self.one, "read-page"), self.row)
+        self.assertEqual(self.calls, [])
+        self.assertEqual(self.story.page_says(self.one), "First section")
+        call, = self.calls
+        self.assertEqual(call["target"], {"provider": "12", "address": {
+            "resource": "tl:so.tilo.browser:story-page", "action": "read_page"}})
+        self.assertEqual(call["argument"], {"Json": {}})
+        self.assertNotIn("confirmation", call)
+
+    def test_a_page_without_a_saved_address_requires_a_unique_live_target_in_either_order(self):
+        self.window["resource"] = None
+        self.assertEqual(self.story.page_says(self.one), "First section")
+        sibling = copy.deepcopy(self.row)
+        other = "tl:so.tilo.browser:other"
+        sibling["resource"]["id"] = other
+        sibling["action"]["address"]["resource"] = other
+        sibling["action"]["semantic_identity"]["key"] = other
+        for rows in ([self.row, sibling], [sibling, self.row], [self.row, self.row], []):
+            self.page["rows"] = rows
+            self.assertEqual(self.story.page_says(self.one), "")
+        self.assertEqual(len(self.calls), 1)
+
+    def test_browser_story_refuses_the_wrong_reader_window_or_workspace_before_calling(self):
+        for obj, change in (
+            (self.state, {"peers": None}), (self.state["peers"], {"own": {}}),
+            (self.state["peers"]["own"], {"agent": True}),
+            (self.state["peers"]["own"], {"user": None}),
+            (self.state["peers"]["own"], {"publisher": ""}),
+            (self.state["chrome"], {"session_locked": True}),
+            (self.state["workspace_tree"], {"active": OTHER_WORKSPACE}),
+            (self.window, {"active": False}), (self.window, {"window": 2}),
+            (self.window, {"app_id": "so.tilo.settings"}),
+            (self.window, {"resource": "tl:so.tilo.browser:another"}),
+            (self.window, {"item": "tl:so.tilo.browser:another"}),
+        ):
+            with self.subTest(field=next(iter(change))), mock.patch.dict(obj, change):
+                self.assertEqual(self.story.page_says(self.one), "")
+        self.windows.append(dict(self.window, active=False, window=2, tab=6))
+        self.assertEqual(self.story.page_says(self.one), "")
+        self.windows.clear()
+        self.assertEqual(self.story.page_says(self.one), "")
+        self.assertEqual(self.calls, [])
+
+    def test_browser_story_refuses_a_stale_or_nonreading_offer(self):
+        peer, = self.page["providers"]
+        action = self.row["action"]
+        for obj, change in (
+            (self.page, {"providers": [peer, dict(peer, provider="13")]}),
+            (self.page, {"revision": ""}), (self.page, {"unavailable": "refused"}),
+            (peer, {"workspace": OTHER_WORKSPACE}), (peer, {"live": False}),
+            (peer, {"app_id": "other"}), (self.row, {"provider": "13"}),
+            (self.row, {"app_id": "other"}), (self.row, {"action": None}),
+            (self.row["resource"], {"id": "browser.page"}),
+            (self.row["resource"], {"kind": "tl.so.tilo.browser.Browser"}),
+            (action, {"resource_kind": "other"}), (action, {"semantic_identity": None}),
+            (action, {"kind": "Effect"}), (action, {"locus": "other"}),
+            (action["address"], {"resource": "tl:so.tilo.browser:other"}),
+            (action["address"], {"action": "read_page_changes"}),
+            (action["address"], {"action": "read-page"}),
+            (action["contract"], {"kind": "undoable"}), (action["contract"], {"tags": []}),
+            (action["contract"], {"availability": {"state": "unavailable"}}),
+            (action["contract"], {"confirmation": {"mode": "confirm"}}),
+            (action, {"params": [{"name": "other", "required": True}]}),
+        ):
+            with self.subTest(field=next(iter(change))), mock.patch.dict(obj, change):
+                self.assertEqual(self.story.page_says(self.one), "")
+        self.assertEqual(self.calls, [])
+
+    def test_a_page_without_a_saved_address_rejects_an_alias_even_with_matching_metadata(self):
+        self.window["resource"] = None
+        for resource in ("", "browser.page", "tl:so.tilo.browser", "tl:so.tilo.other:story-page"):
+            self.row["resource"]["id"] = resource
+            self.row["action"]["address"]["resource"] = resource
+            self.row["action"]["semantic_identity"]["key"] = resource
+            self.assertEqual(self.story.page_says(self.one), "")
+        self.assertEqual(self.calls, [])
+
+    def test_refused_page_read_exposes_no_private_text(self):
+        def refused(request):
+            reply = self.control(request)
+            if "Invoke" in request.get("message", {}):
+                reply["message"]["Receipt"]["status"] = {
+                    "Rejected": {"error": {"Unavailable": "private marker"}}}
+            return reply
+
+        self.session.control = refused
+        self.assertEqual(self.story.page_says(self.one), "")
+        with self.assertRaises(walk.Failed) as denied:
+            self.story.on_page(self.one, "read-page")
+        self.assertNotIn("private marker", str(denied.exception))
+        self.assertEqual(len(self.calls), 2)
+
+    def test_browser_story_rechecks_the_owner_before_invoking_and_after_reading(self):
+        def moved(request):
+            reply = self.control(request)
+            if "CatalogueRequest" in request.get("message", {}):
+                self.state["peers"]["own"]["user"] = "another"
+            return reply
+
+        self.session.control = moved
+        self.assertEqual(self.story.page_says(self.one), "")
+        self.assertEqual(self.calls, [])
+
+        def replaced(request):
+            reply = self.control(request)
+            if "Invoke" in request.get("message", {}):
+                self.page["providers"][0]["provider"] = self.row["provider"] = "13"
+            return reply
+
+        self.session.control = replaced
+        self.assertEqual(self.story.page_says(self.one), "")
+        self.assertEqual(len(self.calls), 1)
+
+    def test_only_a_correlated_successful_outline_can_advance_the_story(self):
+        self.value = {"ok": False, "outline": "Grant access", "message": "private marker"}
+        self.assertEqual(self.story.page_says(self.one), "")
+        self.assertNotIn("private marker", self.story.page_shown(self.one))
+        self.value = {"ok": True, "title": "Grant access"}
+        self.assertEqual(self.story.page_says(self.one), "")
+        self.value["outline"] = "private marker"
+        self.assertNotIn("private marker", self.story.page_shown(self.one))
+
+        def stale(request):
+            reply = self.control(request)
+            if "Invoke" in request.get("message", {}):
+                reply["message"]["Receipt"]["invocation"] = "previous"
+            return reply
+
+        self.session.control = stale
+        self.assertEqual(self.story.page_says(self.one), "")
+        self.assertEqual(len(self.calls), 5)
+
+    def test_observation_never_converts_or_sends_an_incompatible_sign_in_argument(self):
+        for op in ("fill-page-secret", "fill_page_secret", "read-page", "read_page"):
+            with self.subTest(op=op), self.assertRaises(walk.Failed) as denied:
+                self.story.on_page(self.one, op, {"text": "private marker"})
+            self.assertNotIn("private marker", str(denied.exception))
+        self.assertEqual(self.calls, [])
 
 
 def client_control(session, request):

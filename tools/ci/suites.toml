@@ -103,7 +103,14 @@ suites = ["scripts/headless-examples/test_tilolang_e2e.py"]
 
 [[group]]
 name = "app-walk"
-inputs = ["scripts/headless-examples/app-walk.py", "scripts/headless-examples/app-walks/", "scripts/headless-examples/real_apps.py"]
+inputs = [
+  "scripts/headless-examples/app-walk.py",
+  "scripts/headless-examples/app-walks/",
+  "scripts/headless-examples/real_apps.py",
+  "os/containers/tilo-lounge/stories/shell/nextcloud.py",
+  "os/containers/tilo-lounge/stories/shell/story.py",
+  "crates/lang/tilolang-tilo/tests/fixtures/browser-page.json",
+]
 suites = ["scripts/headless-examples/test_app_walk.py"]
 
 [[group]]

@@ -1,0 +1,156 @@
+{
+  "version": 5,
+  "message": {
+    "CatalogueResponse": {
+      "correlation": 1,
+      "result": {
+        "Ok": {
+          "revision": "1",
+          "rows": [
+            {
+              "provider": "12",
+              "app_id": "so.tilo.browser",
+              "resource": {
+                "id": "tl:so.tilo.browser:story-page",
+                "kind": "tl.so.tilo.browser.Page",
+                "label": "Story page"
+              },
+              "action": {
+                "address": {
+                  "resource": "tl:so.tilo.browser:story-page",
+                  "action": "read_page"
+                },
+                "semantic_identity": {
+                  "kind": "tl.so.tilo.browser.Page",
+                  "key": "tl:so.tilo.browser:story-page"
+                },
+                "resource_kind": "tl.so.tilo.browser.Page",
+                "resource_label": "Story page",
+                "action_label": "Read the page",
+                "icon": "eye",
+                "description": "What the page of `p` says and does, carried to the window that holds it. Each action answers\nthe page's own report as an [`Answer`], and what was done is written into the page's record.\n\nRead the page: what it says, line by line, as an agent reads it. A long page is read in\nparts: a read that stops short names the line to read on from.",
+                "locus": "ClientLocal",
+                "kind": "Document",
+                "contract": {
+                  "availability": {
+                    "state": "available"
+                  },
+                  "kind": "read",
+                  "risk": "low",
+                  "confirmation": {
+                    "mode": "none"
+                  },
+                  "retry": "at_most_once",
+                  "execution": {
+                    "mode": "immediate"
+                  },
+                  "result": {
+                    "type": "json",
+                    "schema": {
+                      "oneOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "app": {
+                              "type": "string",
+                              "minLength": 1
+                            },
+                            "record": {
+                              "type": "string",
+                              "minLength": 1
+                            },
+                            "kind": {
+                              "type": "string",
+                              "minLength": 1
+                            },
+                            "id": {
+                              "type": "string",
+                              "minLength": 1
+                            },
+                            "label": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "app",
+                            "kind",
+                            "id",
+                            "label"
+                          ],
+                          "pick": "resource",
+                          "resource_kind": "tl.so.tilo.browser.Answer"
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "ok": {},
+                            "code": {},
+                            "message": {},
+                            "url": {},
+                            "title": {},
+                            "navigation": {},
+                            "loading": {},
+                            "outline": {},
+                            "element": {},
+                            "line": {},
+                            "role": {},
+                            "name": {},
+                            "frame": {},
+                            "image": {},
+                            "record": {},
+                            "data": {}
+                          },
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    }
+                  },
+                  "tags": [
+                    "window:page"
+                  ]
+                },
+                "input": "None",
+                "params": [
+                  {
+                    "name": "from",
+                    "ty": "integer",
+                    "description": "from: Option<Int>; when left out, `.none` as it is when invoked",
+                    "schema": {
+                      "type": "integer",
+                      "title": "From"
+                    }
+                  },
+                  {
+                    "name": "frame",
+                    "ty": "text",
+                    "description": "frame: Option<Text>; when left out, `.none` as it is when invoked",
+                    "schema": {
+                      "type": "string",
+                      "title": "Frame"
+                    }
+                  }
+                ]
+              },
+              "has_children": false
+            }
+          ],
+          "providers": [
+            {
+              "provider": "12",
+              "app_id": "so.tilo.browser",
+              "workspace": "10000000-0000-4000-8000-000000000001",
+              "browsable": false,
+              "live": true
+            }
+          ],
+          "exhausted": true,
+          "stale_cursor": false,
+          "budget_exhausted": false
+        }
+      }
+    }
+  }
+}

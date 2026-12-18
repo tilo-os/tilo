@@ -476,6 +476,45 @@ def catalogue(ask, needle: str = "", app: str | None = None) -> list:
     return listing(ask, needle, app)[0]
 
 
+def live_listing(session, app, workspace):
+    """Read an app's rows and its one live peer from the same workspace catalogue."""
+    peer = None
+
+    def page(request):
+        nonlocal peer
+        reply = session.control(request)
+        response = reply["message"]["CatalogueResponse"]
+        asked = request["message"]["CatalogueRequest"]
+        if (set(reply) != {"message", "version"} or type(reply["version"]) is not int
+                or reply["version"] != FRAME_VERSION
+                or set(reply["message"]) != {"CatalogueResponse"}
+                or set(response) != {"correlation", "result"}
+                or type(response["correlation"]) is not int
+                or response["correlation"] != asked["correlation"]
+                or set(response["result"]) not in ({"Ok"}, {"Err"})):
+            raise Failed("mismatched catalogue response")
+        listing = response["result"].get("Ok")
+        if listing is not None and not listing.get("stale_cursor"):
+            if (not isinstance(listing["revision"], str) or not listing["revision"]
+                    or ("cursor" in asked["query"] and asked["query"]["revision"] != listing["revision"])
+                    or not isinstance(listing["rows"], list) or listing.get("unavailable")):
+                raise Failed("invalid catalogue page or revision")
+            live = [p.get("provider") for p in listing.get("providers", [])
+                    if p.get("live") is True and p.get("workspace") == workspace
+                    and p.get("app_id") == app]
+            if (len(live) != 1 or not isinstance(live[0], str)
+                    or not re.fullmatch("[0-9]+", live[0]) or peer not in (None, live[0])):
+                raise Failed(f"expected one stable live provider of {app}")
+            peer = live[0]
+        return reply
+
+    try:
+        rows, _ = listing(page, app=app)
+        return peer, rows
+    except (KeyError, AttributeError, TypeError, ValueError) as error:
+        raise Failed(f"invalid live listing for {app}") from error
+
+
 def catalogue_revision(ask) -> str | None:
     """The revision the rows a session lists now belong to, asked without rows: a listing read
     before is the session's own while the revision holds, and is read again when it moved. `ask`
@@ -639,6 +678,96 @@ def receipt(answer: dict) -> dict | str:
     if isinstance(status, dict) and "Rejected" in status:
         raise Refused("invoke", refusal(status["Rejected"]["error"]))
     return Status(status) if isinstance(status, dict) else status
+
+
+def checked_output(session, request, what):
+    """Only a successful reply to this exact invocation can establish an effect."""
+    try:
+        response = session.control(request)
+        if (not isinstance(response, dict) or set(response) != {"version", "message"}
+                or type(response["version"]) is not int
+                or response["version"] != FRAME_VERSION):
+            raise Failed(f"invalid {what.partition(' of ')[0]} frame")
+        reply = response["message"]["Receipt"]
+        if reply["invocation"] != request["message"]["Invoke"]["invocation"]:
+            raise Failed(f"receipt for a different {what}")
+        status = receipt(response)
+    except (KeyError, TypeError, AttributeError, ValueError) as error:
+        raise Failed(f"invalid receipt for {what}") from error
+    done = status.get("Completed") if isinstance(status, dict) else None
+    output = done.get("output") if isinstance(done, dict) else None
+    if (set(response["message"]) != {"Receipt"} or set(reply) != {"invocation", "status"}
+            or not isinstance(output, dict) or set(status) != {"Completed"} or set(done) != {"output"}
+            or output.keys() - {"value", "resources"}
+            or not isinstance(output.get("resources", []), list)
+            or any(not isinstance(item, str) for item in output.get("resources", []))):
+        kind = list(status) if isinstance(status, dict) else status
+        raise Failed(f"{what} did not complete: {kind}")
+    return output
+
+
+def window_workspace(session, *windows, state=None):
+    """Match windows to the held layout by tab, group and Foreign surface.
+
+    window_rows renders the workspace name, which can change or be shared.
+    state_dump serializes workspace.id and omits that name. A scoped or locked
+    dump that omits the owning tab cannot establish the binding.
+    """
+    def identifier(value):
+        if type(value) is not int or not 0 < value < 2**64:
+            raise Failed("invalid window, group or tab identifier")
+        return value
+
+    def rows(parent, field):
+        items = parent[field]
+        if not isinstance(items, list):
+            raise Failed(f"invalid workspace layout {field}")
+        return items
+
+    try:
+        if state is None:
+            state = session.state_dump()
+        tree = state["workspace_tree"]
+        active = tree["active"]
+        if (state["chrome"]["session_locked"] is not False
+                or not isinstance(active, str) or not active
+                or sum(row["workspace"] == active for row in rows(state, "held_workspaces")) != 1):
+            raise Failed("the active workspace is not available")
+        workspaces = rows(tree, "workspaces")
+        if sum(ws["id"] == active for ws in workspaces) != 1:
+            raise Failed("expected one active workspace in the layout")
+        tabs = [(ws["id"], strip, group, tab)
+                for ws in workspaces for strip in rows(ws, "strips")
+                for group in rows(strip, "window_groups") for tab in rows(group, "tabs")]
+        for window in windows:
+            tab_id = identifier(window["tab"])
+            window_id = identifier(window["window"])
+            matches = [(wid, strip, group, tab) for wid, strip, group, tab in tabs
+                       if identifier(tab["id"]) == tab_id]
+            if len(matches) != 1:
+                raise Failed("expected one workspace owner of the window tab")
+            wid, strip, group, tab = matches[0]
+            tile = tab["tile"]
+            if (wid != active or identifier(group["id"]) != identifier(window["group"])
+                    or window["kind"] != "Foreign" or set(tile) != {"Foreign"}
+                    or tile["Foreign"]["app_id"] != window["app_id"]
+                    or identifier(tile["Foreign"]["surface_id"]) != window_id):
+                raise Failed("the tab no longer holds this window in the active workspace")
+            if type(window["active"]) is not bool:
+                raise Failed("the window does not report its focus")
+            if window["active"]:
+                # The windows API computes focus even for a layout that has no
+                # explicit strip/group pointer. Never infer focus from list order.
+                strips, groups = tree["active_strip"], tree["active_group"]
+                sid = identifier(strip["id"])
+                if (identifier(group["active_tab"]) != tab_id
+                        or not isinstance(strips, dict) or not isinstance(groups, dict)
+                        or (active in strips and identifier(strips[active]) != sid)
+                        or (str(sid) in groups and identifier(groups[str(sid)]) != group["id"])):
+                    raise Failed("the focused tab changed during the workspace lookup")
+        return active
+    except (KeyError, TypeError, AttributeError) as error:
+        raise Failed("missing or malformed window workspace binding") from error
 
 
 def runtime_for(state: Path) -> Path:

@@ -26,6 +26,8 @@ import urllib.request
 
 from story import Failed, until
 
+from real_apps import address, checked_output, invocation, live_listing, window_workspace
+
 # How long a page of the server may take to answer, on a server on the check's own loopback.
 PAGE_SECONDS = 30.0
 
@@ -205,7 +207,7 @@ def type_into(one, field: str, text: str, what: str) -> None:
 
 # Tilo's Browser, and the row its page's actions are offered on.
 BROWSER = "so.tilo.browser"
-PAGE = "browser.page"
+PAGE = "tl.so.tilo.browser.Page"
 # What Nextcloud's pages say, by the page: the one a sign-in opens on, its login form, the page
 # that grants this device access, and the one that says it is done.
 CONNECT_PAGE = ("Connect to your account",)
@@ -214,56 +216,108 @@ GRANT_PAGE = ("Grant access",)
 CONNECTED_PAGE = ("Account connected", "now be connected")
 
 
-def page_action(one, operation: str) -> dict | None:
-    """The page action `operation` of the Browser window in `one`'s shell, as the desktop lists
-    it: the one offered on the window's page."""
-    for action in one.session.actions(""):
-        if (action.get("application") == BROWSER and action.get("operation") == operation
-                and names_page(str(action.get("resource", "")))):
-            return action
-    return None
+def page_owner(one):
+    """The person and the one focused Browser page in their held workspace."""
+    session = one.session
+    windows = session.windows(BROWSER)
+    if len(windows) != 1 or windows[0]["app_id"] != BROWSER or windows[0]["active"] is not True:
+        raise Failed("expected one focused Browser window")
+    window, = windows
+    state = session.state_dump()
+    workspace = window_workspace(session, window, state=state)
+    own = state["peers"]["own"]
+    actor = own["publisher"], own["user"]
+    if own["agent"] is not False or not all(isinstance(part, str) and part.strip() for part in actor):
+        raise Failed("missing Browser reader")
+    return workspace, window["resource"], window["item"], actor, window["window"], window["tab"]
 
 
-def names_page(resource: str) -> bool:
-    """Whether the desktop's name `resource` is the Browser window's page: a window's own rows
-    are named after the window's ids, the row's id hex-encoded."""
-    return resource == PAGE or resource.endswith(f":{PAGE.encode().hex()}")
+def page_action(one, operation: str, owner=None) -> dict | None:
+    """Resolve the exact page in view. A package, a matching title or a sibling cannot stand in."""
+    if owner is None:
+        owner = page_owner(one)
+    workspace, shown, item = owner[:3]
+    peer, rows = live_listing(one.session, BROWSER, workspace)
+    # Only the observation uses Browser's ordinary read. Never translate a legacy
+    # sign-in command into another operation by spelling or by its display label.
+    verb = "read_page" if operation == "read-page" else operation
+    # Device-local pages leave both layout fields null. The running page host
+    # publishes this verb only on its own page, never on a sibling or a closed
+    # page. Require that unique offer even when the layout also names the page.
+    matches = [row for row in rows if row["app_id"] == BROWSER and row["provider"] == peer
+               and (at := address(row)) and at[1] == verb]
+    if not matches:
+        return None
+    if len(matches) != 1:
+        raise Failed("expected one action from the live Browser page")
+    row, = matches
+    action = row["action"]
+    resource = action["address"]["resource"]
+    contract = action["contract"]
+    if (not isinstance(resource, str)
+            or not re.fullmatch(r"tl:so\.tilo\.browser:[^/\s]+(?:/[^/\s]+)*", resource)
+            or shown not in (None, resource) or item not in (None, resource)
+            or row["resource"]["id"] != resource or row["resource"]["kind"] != PAGE
+            or action["resource_kind"] != PAGE
+            or action["semantic_identity"] != {"kind": PAGE, "key": resource}
+            or not isinstance(contract["tags"], list) or "window:page" not in contract["tags"]
+            or contract["availability"]["state"] != "available"):
+        raise Failed("the Browser action does not belong to this page")
+    if verb == "read_page" and (
+            action["kind"] != "Document" or action["locus"] != "ClientLocal"
+            or contract["kind"] != "read" or contract["confirmation"]["mode"] != "none"
+            or not isinstance(action["params"], list)
+            or any(param.get("required", False) is not False for param in action["params"])):
+        raise Failed("expected an ordinary Browser page read")
+    if page_owner(one) != owner:
+        raise Failed("the Browser page or its action changed")
+    return row
 
 
 def on_page(one, operation: str, args: dict | None = None):
-    """Do `operation` on the page Tilo's Browser shows, and answer what the Browser says of it."""
+    """Use only the current page. An observation returns its outline alone."""
+    if operation in ("fill-page-secret", "fill_page_secret"):
+        raise Failed("Browser requires a protected item reference")
+    if operation not in {"read-page", "find-page-element", "click-page", "fill-page", "press-page"}:
+        raise Failed("unknown Browser operation")
+    if operation == "read-page" and args is not None:
+        raise Failed("expected a page outline without arguments")
     try:
-        action = until(f"the Browser's {operation}", lambda: page_action(one, operation), 60, 0.5)
-    except Failed as error:
-        offered = sorted({a.get("operation") for a in one.session.actions("")
-                          if a.get("application") == BROWSER
-                          and names_page(str(a.get("resource", "")))})
-        raise Failed(f"Tilo's Browser offers no {operation} on its page; it offers "
-                     f"{offered[:60]}") from error
-    answer = one.session.invoke_row(action, args or {})
-    try:
-        return answer["Completed"]["output"]["value"]
-    except (KeyError, TypeError):
-        raise Failed(f"the Browser's {operation} on the page answered "
-                     f"{json.dumps(answer)[:1500]}") from None
+        owner = page_owner(one)
+        if operation == "read-page":
+            # The caller already polls for the page's words within its own deadline.
+            row = page_action(one, operation, owner)
+            if row is None:
+                raise Failed("no page read is offered")
+        else:
+            row = until("the Browser page control",
+                        lambda: page_action(one, operation, owner), 60, 0.5)
+        request = invocation(row["provider"], *address(row), args or {}, 10000)
+        answer = checked_output(one.session, request, "Browser page")["value"]
+        if answer["ok"] is not True:
+            raise Failed("Browser refused the page action")
+        if operation == "read-page":
+            if (page_action(one, operation, owner) != row
+                    or not isinstance(answer["outline"], str)):
+                raise Failed("the Browser page changed during the read")
+            return answer["outline"]
+        return answer
+    except (Failed, KeyError, TypeError, AttributeError, ValueError, IndexError):
+        # A refusal and the page itself can both contain private text.
+        raise Failed("no verified reply from the current Browser page") from None
 
 
 def page_says(one) -> str:
-    """What the page in Tilo's Browser says now, as the Browser reads it, or nothing while it
-    has none."""
+    """What the page actually says, without titles, addresses or error messages."""
     try:
-        return json.dumps(on_page(one, "read-page"), ensure_ascii=False)
+        return on_page(one, "read-page")
     except Failed:
         return ""
 
 
 def page_shown(one) -> str:
-    """What the page in Tilo's Browser says, or why the Browser could not read it: for a failure
-    to name."""
-    try:
-        return json.dumps(on_page(one, "read-page"), ensure_ascii=False)[:600]
-    except Failed as error:
-        return f"nothing the Browser could read ({error})"
+    """Describe the observation without recording private page content."""
+    return "no recognized sign-in step" if page_says(one) else "no verified Browser page outline"
 
 
 def says_any(said: str, words: tuple[str, ...]) -> bool:
@@ -277,12 +331,11 @@ def element(one, role: str | None, name: str) -> str:
                     {**({"role": role} if role else {}), "name": name})
     ref = isinstance(found, dict) and found.get("element")
     if not ref:
-        raise Failed(f"the page in Tilo's Browser has no {role or 'control'} named {name!r}: "
-                     f"{json.dumps(found)[:800]}")
+        raise Failed("the Browser page has no matching control")
     return ref
 
 
-def signs_in_on_the_page(story, one, server: str, user: str, password: str) -> None:
+def signs_in_on_the_page(story, one, user: str) -> None:
     """Ada signs in on Nextcloud's page in Tilo's Browser, and grants this device access.
 
     The page is read after each press, and what it says decides what she does next: the page a
@@ -298,14 +351,12 @@ def signs_in_on_the_page(story, one, server: str, user: str, password: str) -> N
     try:
         said = until("Nextcloud's sign-in page in Tilo's Browser", nextclouds_page, 60, 1.0)
     except Failed as error:
-        raise Failed(f"Settings began a sign-in at {server}, but Tilo's Browser never showed "
-                     f"the server's sign-in page; the page it shows says "
-                     f"{page_shown(one)}") from error
-    story.note("nextcloud-login-page", said[:2000])
+        raise Failed(f"Could not verify the Nextcloud sign-in page ({page_shown(one)})") from error
+    story.note("nextcloud-login-page", "recognized sign-in step")
     pressed: list[str] = []
     for _ in range(6):
         if says_any(said, CONNECTED_PAGE):
-            story.note("nextcloud-approved", {"server": server, "pressed": pressed})
+            story.note("nextcloud-approved", {"pressed": pressed})
             return
         if says_any(said, GRANT_PAGE):
             on_page(one, "click-page", {"element": element(one, "button", GRANT_PAGE[0])})
@@ -314,15 +365,16 @@ def signs_in_on_the_page(story, one, server: str, user: str, password: str) -> N
             name = next(word for word in LOGIN_FORM if word.lower() in said.lower())
             on_page(one, "fill-page", {"element": element(one, "textbox", name), "text": user})
             secret = element(one, None, "Password")
-            on_page(one, "fill-page-secret", {"element": secret, "text": password})
+            # The legacy account flow has no protected item reference. Never
+            # pass its text into a page command, even when that command refuses.
+            on_page(one, "fill-page-secret", {"element": secret})
             on_page(one, "press-page", {"key": "Enter", "element": secret})
             pressed.append("Log in")
         elif says_any(said, CONNECT_PAGE):
             on_page(one, "click-page", {"element": element(one, "button", "Log in")})
             pressed.append("Connect")
         else:
-            raise Failed(f"Nextcloud's page in Tilo's Browser asked nothing Ada knows how to "
-                         f"answer: {said[:800]!r}")
+            raise Failed("unrecognized Nextcloud sign-in step")
         before = said
 
         def moved_on():
@@ -334,8 +386,7 @@ def signs_in_on_the_page(story, one, server: str, user: str, password: str) -> N
             return now if now != before and says_any(now, known) else None
 
         said = until("Nextcloud's next page in Tilo's Browser", moved_on, PAGE_SECONDS, 0.5)
-    raise Failed(f"Nextcloud's pages never said the account is connected, after {pressed}: "
-                 f"{said[:800]!r}")
+    raise Failed(f"Nextcloud never confirmed the connection after {pressed}")
 
 
 def kept_accounts(one) -> list[dict]:
@@ -357,7 +408,7 @@ def sign_in_page_closes(one) -> None:
               lambda: not one.window_rect(BROWSER), 30, 0.25)
     except Failed as error:
         raise Failed(f"Settings keeps the account, but the sign-in's page in Tilo's Browser "
-                     f"stayed open; it says {page_shown(one)}") from error
+                     f"stayed open ({page_shown(one)})") from error
     undo = [name for name in one.names() if name.endswith(" closed")]
     if undo:
         raise Failed(f"the sign-in's page closed, and the shell says {undo}, as if Ada had "
@@ -378,7 +429,7 @@ def connect_account(story, one, server: str, user: str, password: str,
     type_into(one, SERVER_FIELD, server, "the server's address")
     story.note("settings-controls", one.targets())
     press_settled(one, CONTINUE, "the sign-in form's Continue")
-    signs_in_on_the_page(story, one, server, user, password)
+    signs_in_on_the_page(story, one, user)
 
     # Nextcloud's flow answers the app's poll with the app password; Settings
     # keeps the account and lists it. A person sees the account on the page.
