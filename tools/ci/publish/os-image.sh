@@ -86,18 +86,13 @@ save_image() {
 }
 
 # os/Containerfile.board on the dev image BASE, sealed, as podman's localhost/tilo-board:ci. The
-# UKI seals the composefs digest `bootc install` computes from the image's layers, which a build
-# can't compute from its own merged tree (os/Containerfile.board): the first build seals a
-# placeholder; the digest is computed from its layers, written out as they will be pushed; the
-# second build changes only the UKI, its rootfs layers are the first's from the layer cache.
+# UKI seals the digest bootc computes from the first build's committed layers.
+# The second build replaces only the UKI. Disk installation verifies the seal.
 build_board() {
-  local board=$1 base=$2 image=$3 work=$scratch/board-$1 tool_base helper cfs context
+  local board=$1 base=$2 image=$3 tool_base id cfs context
   tool_base=$(. os/base-snapshot.env && printf '%s' "${BASE_REF:-}")
   [[ $tool_base =~ ^registry\.tilo\.so/tilo/fedora-bootc@sha256:[0-9a-f]{64}$ ]] \
     || die 'os/base-snapshot.env must pin the Fedora tooling base by digest'
-  helper=$(bootc_helper)
-  rm -rf "$work"
-  mkdir -p "$work/cfs-source" "$work/cfs"
   # The files its Containerfile copies, not the checkout (os/dev/build-context.py).
   context=$(python3 -I os/dev/build-context.py os/Containerfile.board \
     --epoch "${SOURCE_DATE_EPOCH:-0}") \
@@ -109,26 +104,18 @@ build_board() {
     --label "org.opencontainers.image.version=${image##*:}")
   podman build "${common[@]}" --build-arg "TILO_CFS_DIGEST=$(printf '0%.0s' $(seq 128))" \
     -t localhost/tilo-board:unsealed "$context"
-  phase board-cfs-source
-  podman push --compression-format zstd --compression-level 3 localhost/tilo-board:unsealed \
-    "oci-archive:$work/cfs-source/image.oci.tar"
   phase board-cfs-digest
-  podman build "${common[@]}" --target cfs-digest-out --build-arg "BOOTC_HELPER_IMAGE=$helper" \
-    --build-context "cfs-source=$work/cfs-source" \
-    --build-arg TILO_CFS_SOURCE=oci-archive:/run/tilo-cfs-source/image.oci.tar \
-    --output "type=local,dest=$work/cfs" "$context"
-  cfs=$(tr -d '[:space:]' < "$work/cfs/digest")
-  [[ $cfs =~ ^[0-9a-f]{128}$ ]] || die "$board: no composefs digest computed"
+  id=$(podman image inspect --format '{{.Id}}' localhost/tilo-board:unsealed)
+  cfs=$(bash os/dev/local-composefs-digest.sh "$id")
   printf '%s: composefs digest %s\n' "$board" "$cfs"
   phase board-sealed
   podman build "${common[@]}" --build-arg "TILO_CFS_DIGEST=$cfs" -t localhost/tilo-board:ci "$context"
   # Only the UKI may differ: the digest was computed from the first build's rootfs layers.
   local unsealed sealed
-  unsealed=$(podman image inspect --format '{{json .RootFS.Layers}}' localhost/tilo-board:unsealed)
+  unsealed=$(podman image inspect --format '{{json .RootFS.Layers}}' "$id")
   sealed=$(podman image inspect --format '{{json .RootFS.Layers}}' localhost/tilo-board:ci)
   [[ ${sealed%,*} == "${unsealed%,*}" ]] || die "$board: the sealed build rebuilt rootfs layers the digest was computed from"
   board_cfs_digest=$cfs
-  rm -rf "$work"
 }
 
 # The frozen RPM snapshot the build installs from, as RPMS_REF: the one rpm-snapshot-ARCH named

@@ -8116,8 +8116,7 @@ name = "os-board-{board}"
 egress = { to = ["0.0.0.0/0", "::/0"] }
 run = "bash tools/ci/publish/os-image.sh board {board} /target/publish/os-board-base/aarch64 /target/publish/os-board/{board}"
 # Every board seals its own filesystem with the same ARM64 bootc.
-needs = ["image-rpms-aarch64", "rpm-snapshot-aarch64", "os-board-base-aarch64", "os-assets-boards", "signing-tools", "bootc-reseal-aarch64"]
-env = { TILO_BOOTC_RESEAL = "/target/bootc-reseal/aarch64/bootc" }
+needs = ["image-rpms-aarch64", "rpm-snapshot-aarch64", "os-board-base-aarch64", "os-assets-boards", "signing-tools"]
 image = { check = "os-assembler-aarch64", path = "/target/os/aarch64/assembler/oci" }
 requires = ["arch=arm64", "disk-100g"]
 isolation = "vm"

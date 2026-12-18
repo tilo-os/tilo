@@ -244,7 +244,7 @@ composefs_sealed_digest() {
 # layer, which leaves that digest as it was. An image already sealed with it is kept, and
 # an unsealed one (a lean dev image carries no UKI) has nothing to seal.
 seal_image_for_install() {
-  local image="$1" expected="${2:-}" id store scratch want had cmdlines
+  local image="$1" expected="${2:-}" id want had cmdlines
   id="$(podman image inspect --format '{{.Id}}' "$image")" || die "$image is not in local container storage"
   cmdlines="$(podman run --rm --pull=never --network=none --entrypoint /bin/sh "$id" -c \
       'for uki in /boot/EFI/Linux/*.efi; do
@@ -264,19 +264,8 @@ seal_image_for_install() {
     msg "$image carries no UKI, so there is no composefs digest to seal"
     return 0
   fi
-  store="$(podman info --format '{{.Store.GraphRoot}}')" || die "podman names no container storage"
-  # The digest's scratch composefs repository needs a filesystem that takes O_TMPFILE,
-  # which neither a container's overlay root nor a shared build directory (virtiofs, which
-  # a job's TMPDIR can be) does. It goes beside the container storage it reads, which is
-  # always on a local filesystem.
-  scratch="$(mktemp -d "$(dirname -- "$store")/tilo-composefs-digest.XXXXXX")" \
-    || die "could not make the composefs digest's scratch beside $store"
-  want="$(podman run --rm --privileged --network=none --security-opt label=disable \
-      -v "$store:/var/lib/containers/storage" -v "$scratch:/var/tmp" \
-      --entrypoint /usr/bin/bootc "$id" container compute-composefs-digest-from-storage "$id")" \
-    || { rm -rf "$scratch"; die "could not compute the composefs digest bootc install takes for $image"; }
-  rm -rf "$scratch"
-  [[ "$want" =~ ^[0-9a-f]{128}$ ]] || die "bootc computed no composefs digest for $image: $want"
+  want="$(bash "$TILO_OS_DIR/dev/local-composefs-digest.sh" "$id")" \
+    || die "could not compute the composefs digest bootc install takes for $image"
   if [ "$had" = "$want" ]; then
     msg "the UKI of $image already seals the composefs digest install computes"
     return 0
