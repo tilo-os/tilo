@@ -4830,13 +4830,14 @@ test('short touch panes keep wrapped Assistant starters clear of the draft in bo
   await tab.send('Emulation.setEmulatedMedia', {features:[{name:'prefers-reduced-motion', value:'reduce'}]});
   const result = await tab.evaluate(`(() => {
     document.head.appendChild(document.createElement('style')).textContent = ${JSON.stringify(css)};
-    const prompts = ['Plan my day', 'Write a note with my ideas for this week',
+    const prompts = ['Review ' + 'the release plan and installation notes '.repeat(6), 'Write a note with my ideas for this week',
       'What changed in the workspace lately?', 'Summarize my unread mail and messages'];
-    document.body.innerHTML = '<main class="w-nav-main" style="flex:none"><div class="w-docked">' +
+    document.body.innerHTML = '<main data-tl-app="so.tilo.assistant" class="w-nav-main" style="flex:none"><div class="w-docked">' +
       '<div class="w-docked-content"><div class="w-col"><div class="w-col" style="flex:1;gap:16px;padding:16px">' +
       '<div class="w-empty inline"><div class="w-empty-title">What can I do for you?</div></div>' +
-      '<div class="w-col" style="gap:10px">' + prompts.map(label =>
-        '<button class="w-btn secondary" data-fill><svg class="tilo-glyph"></svg>' + label + '</button>'
+      '<div class="w-col" style="gap:10px">' + prompts.map((label, i) =>
+        '<button class="w-btn ' + (i ? 'secondary' : 'plain') + '" data-fill>' +
+          '<svg class="tilo-glyph"></svg><span>' + label + '</span></button>'
       ).join('') + '</div></div></div></div>' +
       '<div class="w-docked-foot" style="height:134px"><textarea class="w-input w-rich-input"></textarea></div></div></main>';
     const main = document.querySelector('main'), field = main.querySelector('textarea');

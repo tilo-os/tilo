@@ -2113,6 +2113,7 @@ view conversation(
             if said.is_empty() {
                 welcome(
                     a,
+                    who,
                     thread,
                     subs,
                     place,
@@ -2986,10 +2987,10 @@ view working_hint(
     }
 }
 
-/// Before the first message: what the assistant is for, and a few things to ask it, each sent as
-/// the person's first message when pressed.
+/// Review requests open the work directly. Only the conversation starters send a message.
 view welcome(
     a: Assistant,
+    who: Actor,
     thread: Option<chat.Thread>,
     subs: List<workspace.Agent>,
     place: State<Text>,
@@ -3005,16 +3006,34 @@ view welcome(
             inline: true,
         )
         stack(gap: .related, align: .stretch, max: 28rem) {
-            for s in subs.filter(s -> s.sub?.stands == .some(.needs_person)).take(2) {
+            let decisions = subs.filter(s -> s.sub?.stands == .some(.needs_person)).take(2)
+            for s in decisions {
                 if let sub = s.sub {
                     let task = sub.job
-                    ui.Button("Review {task}", icon: .hand, size: .large, fill) {
+                    ui.Button("Review {task}", icon: .hand, size: .large, role: .plain, fill) {
                         on press: set(place, "/sub/{s.id}")
                     }
                 }
             }
+            // Open the original task. Its title is workspace data, never a prompt.
+            let reviews = tasks.tasks.items
+                .filter(
+                    t -> t.status == .in_review
+                        and t.assignee == .some(who)
+                        and (tasks.assignment_requester(t) ?? t.assigned_by)
+                            == .some(invoker.principal())
+                        and t.title.trim() != "",
+                )
+                .sort_by(t -> t.assigned_at, desc)
+                .take(2 - decisions.count())
+            for t in reviews {
+                let task = if reviews.count() > 1 { "#{t.number} · {t.title}" } else { t.title }
+                ui.Button("Review {task}", icon: .eye, size: .large, role: .plain, fill) {
+                    on press: open(t, view: tasks.task_page)
+                }
+            }
             if can_send {
-                ideas(a, thread, sent)
+                ideas(a, thread, sent, decisions.count() + reviews.count())
             }
         }
         spacer()
@@ -3045,7 +3064,7 @@ view suggestion(
 
 /// Keep four starts even when a workspace offers both a brief and a skill.
 /// The specific catch-up replaces the general one. Reviews stay above them.
-view ideas(a: Assistant, thread: Option<chat.Thread>, sent: Action) {
+view ideas(a: Assistant, thread: Option<chat.Thread>, sent: Action, reviews: Int) {
     let brief = if let summary = history.history.summary {
         summary.briefs.find(b -> b.title.trim() != "")
     } else { .none }
@@ -3056,14 +3075,18 @@ view ideas(a: Assistant, thread: Option<chat.Thread>, sent: Action) {
     if let s = skill {
         suggestion(a, thread, std.say("Use the {s.name} skill"), .skill, sent)
     }
-    suggestion(a, thread, std.say("What's on my plate today?"), .tasks, sent)
-    if skill == .none {
+    if reviews < 2 or skill == .none {
+        suggestion(a, thread, std.say("What's on my plate today?"), .tasks, sent)
+    }
+    if skill == .none and reviews == 0 {
         suggestion(a, thread, std.say("Write a note with my ideas for this week"), .note, sent)
     }
     if brief == .none {
         suggestion(a, thread, std.say("What changed in the workspace lately?"), .recent, sent)
     }
-    suggestion(a, thread, std.say("Summarize my unread mail and messages"), .mail, sent)
+    if reviews == 0 or reviews == 1 and skill == .none {
+        suggestion(a, thread, std.say("Summarize my unread mail and messages"), .mail, sent)
+    }
 }
 
 /// Formats a model's subtitle cleanly: context window + real capabilities, without echoing
