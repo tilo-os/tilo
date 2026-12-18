@@ -137,7 +137,7 @@ fn serve_trees(socket: PathBuf, hello: mpsc::Sender<String>) {
                 let Some(asked) = asked else { break };
                 let told = match asked {
                     Ask::Shown => Some(Told::Shown(Some(SESSION_WORKSPACE.to_owned()))),
-                    Ask::Hello { workspace } => {
+                    Ask::Hello { workspace } | Ask::HelloAt { workspace, .. } => {
                         let _ = hello.send(workspace);
                         None
                     }
