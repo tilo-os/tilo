@@ -525,7 +525,7 @@ view question_body(key: Text, here: Bool, a: invocations.Asked, headline: Text) 
                 // Keep that label intact instead of conjugating a command.
                 row {
                     ui.Button(
-                        if a.name == a.verb and a.plural == a.on {
+                        if a.name == a.verb {
                             "Always allow “{a.name}” for {asker_name(a)}"
                         } else {
                             "Always let {asker_name(a)} {a.verb} {a.plural ?? ""}"
