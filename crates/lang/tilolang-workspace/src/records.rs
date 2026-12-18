@@ -602,9 +602,15 @@ impl Opened {
         let Shown {
             planner,
             publications,
-        } = shown.get_or_insert_with(|| Shown {
-            planner: self.planner(None),
-            publications: Publications::new(&self.host),
+        } = shown.get_or_insert_with(|| {
+            // Imported packages participate in actions, but their documents
+            // belong in their own app's catalogue.
+            let mut publications = Publications::new(&self.host);
+            publications.own_app(&self.app);
+            Shown {
+                planner: self.planner(None),
+                publications,
+            }
         });
         read(planner, publications)
     }
@@ -639,7 +645,7 @@ impl Opened {
             // Only the documents that moved since the last read are read again.
             publications.update(&self.host, planner);
             let mut out: Vec<ResourceSpec> = publications
-                .everything(&self.host, planner)
+                .own(&self.host, planner, &self.app)
                 .into_iter()
                 .map(std::rc::Rc::unwrap_or_clone)
                 .collect();

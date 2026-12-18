@@ -2391,7 +2391,7 @@ impl Publications {
         parent: Option<&str>,
     ) -> Level {
         let Some(parent) = parent else {
-            let runs = Self::documents(host, None)
+            let runs = Self::documents(host, self.own_app.as_deref())
                 .into_iter()
                 .filter_map(|doc| {
                     let types = self.types_of_doc(host, planner, &doc)?;
