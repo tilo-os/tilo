@@ -3037,6 +3037,26 @@ test('canvas gestures keep camera changes local and send logical coordinates thr
   await touch('touchEnd');
   assert.deepEqual(await tab.evaluate('commands.slice(8).map(c => c.event)'), ['seen','press']);
   assert.deepEqual(await tab.evaluate('commands.at(-1).value'), [325,205]);
+  const key = key => tab.send('Input.dispatchKeyEvent',{type:'keyDown',key});
+  const camera = 'new DOMMatrix(getComputedStyle(document.querySelector(".w-map-pins")).transform)';
+  await key('Home');
+  await tab.waitFor(camera+'.e === 0 && '+camera+'.a === 1');
+  await drag(88,48,118,68,'middle');
+  await drag(118,108,148,128,'middle');
+  await tab.waitFor(camera+'.e === 60 && '+camera+'.f === 40');
+  await key('f');
+  await tab.waitFor(camera+'.e === 205 && '+camera+'.f === 115');
+  await key('+');
+  await key('+');
+  await tab.waitFor(camera+'.a === 1.5625');
+  await touch('touchStart',270,370);
+  await touch('touchMove',250,390);
+  await touch('touchEnd');
+  await tab.waitFor(camera+'.a > 2');
+  assert.equal(await tab.evaluate('commands.length'),10);
+  await tab.evaluate("document.querySelector('input').focus()");
+  await key('Home');
+  assert.ok(await tab.evaluate(camera+'.a > 2'));
   await tab.evaluate('pane.dispose()');
 });
 

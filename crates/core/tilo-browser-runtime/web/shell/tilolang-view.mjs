@@ -1959,15 +1959,49 @@ function canvasMotion(surface, send) {
     const accepts = event => map.hasAttribute('data-' + event);
     const points = new Map();
     let x = 0, y = 0, scale = fixed ? 1 : Number(map.dataset.zoom) || 1;
-    let gesture, raf, outline;
-    // A composed view starts at its logical position. Leave room above the
-    // first one for the handle, including when the view starts at (0, 0).
-    const first = map.querySelector(':scope > .w-map-pins > .canvas-pin');
-    if (!fixed && first && band(first)) {
-      x = Math.max(0, 24 - first.offsetLeft * scale);
-      y = Math.max(0, 12 - first.offsetTop * scale);
+    let gesture, raf, outline, flight, pendingTouch;
+    const reduced = win.matchMedia('(prefers-reduced-motion: reduce)');
+    const pins = ':scope > .w-map-pins > .canvas-pin';
+    // Keep the leading place reachable on small screens without changing
+    // the size or position shared with other devices.
+    const first = map.querySelector(pins);
+    if (!fixed && first && band(first) && map.clientWidth && map.clientHeight) {
+      scale = Math.max(.2, Math.min(scale, (map.clientWidth-24)/first.offsetWidth,
+        (map.clientHeight-24)/first.offsetHeight));
+      const inset = (room, size, start) =>
+        Math.max(12, Math.min(start * scale, room - 12 - size * scale)) - start * scale;
+      x = inset(map.clientWidth, first.offsetWidth, first.offsetLeft);
+      y = inset(map.clientHeight, first.offsetHeight, first.offsetTop);
     }
     const home = [x,y,scale];
+    function stopFlight() {
+      if (flight) win.cancelAnimationFrame(flight.frame);
+      flight = null;
+    }
+    function glide(target) {
+      stopFlight();
+      const start = [x,y,scale], began = win.performance.now();
+      function tick(now) {
+        const t = reduced.matches ? 1 : Math.max(0, Math.min(1, (now-began)/200));
+        [x,y,scale] = target.map((end,i) => end + (start[i]-end) * (1-t)**3);
+        paint();
+        flight = t < 1 ? {target, frame:win.requestAnimationFrame(tick)} : null;
+      }
+      tick(began);
+    }
+    function overview() {
+      let left = Infinity, top = Infinity, right = -Infinity, bottom = -Infinity;
+      for (const pin of map.querySelectorAll(pins)) {
+        left = Math.min(left, pin.offsetLeft);
+        top = Math.min(top, pin.offsetTop);
+        right = Math.max(right, pin.offsetLeft + pin.offsetWidth);
+        bottom = Math.max(bottom, pin.offsetTop + pin.offsetHeight);
+      }
+      if (!Number.isFinite(left)) return home;
+      const fit = Math.max(.2, Math.min(1, (map.clientWidth-48)/(right-left),
+        (map.clientHeight-48)/(bottom-top)));
+      return [(map.clientWidth-(left+right)*fit)/2, (map.clientHeight-(top+bottom)*fit)/2, fit];
+    }
     const position = e => {
       const rect = map.getBoundingClientRect();
       return [e.clientX - rect.x, e.clientY - rect.y];
@@ -2019,7 +2053,7 @@ function canvasMotion(surface, send) {
     }
     function cancel() {
       if (gesture?.pin && gesture.moved) gesture.pin.style.cssText = gesture.style;
-      gesture = null;
+      gesture = pendingTouch = null;
       outline?.remove();
       points.clear();
     }
@@ -2029,6 +2063,7 @@ function canvasMotion(surface, send) {
       if (!magnify && e.target.closest('.w-map-pin')) return;
       e.preventDefault();
       if (gesture) return;
+      stopFlight();
       const unit = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? map.clientHeight : 1;
       const at = position(e);
       if (magnify) zoom(at, at, Math.exp(-e.deltaY * unit * .003));
@@ -2036,17 +2071,18 @@ function canvasMotion(surface, send) {
     });
     listen('keydown', e => {
       if (e.key === 'Escape' && gesture) { e.preventDefault(); cancel(); return; }
-      if (fixed || e.target !== map) return;
-      if (e.key === 'Home') {
-        e.preventDefault();
-        [x,y,scale] = home;
-        schedule();
-        return;
-      }
+      if (fixed || gesture || e.target !== map || e.ctrlKey || e.metaKey || e.altKey) return;
+      const [u,v,z] = flight?.target || [x,y,scale];
       const step = {ArrowLeft:[80,0], ArrowRight:[-80,0], ArrowUp:[0,80], ArrowDown:[0,-80]}[e.key];
-      if (!step) return;
+      if (step) glide([u+step[0], v+step[1], z]);
+      else if (e.key === 'Home') glide(home);
+      else if (e.key === 'f' || e.key === 'F' || e.key === '!') glide(overview());
+      else if (['+','=','-','0'].includes(e.key)) {
+        const next = e.key === '0' ? 1 : Math.min(3, Math.max(.2, z * (e.key === '-' ? .8 : 1.25)));
+        const cx = map.clientWidth/2, cy = map.clientHeight/2;
+        glide([cx+(u-cx)*next/z, cy+(v-cy)*next/z, next]);
+      } else return;
       e.preventDefault();
-      x += step[0]; y += step[1]; schedule();
     });
     listen('contextmenu', e => {
       if (!accepts('context') || e.target.closest('.w-map') !== map || e.target.closest('input,textarea,[contenteditable]')) return;
@@ -2056,15 +2092,31 @@ function canvasMotion(surface, send) {
     });
     listen('pointerdown', e => {
       if (e.button > 1 || e.target.closest('.w-map') !== map) return;
+      stopFlight();
       const start = position(e);
+      // A single touch inside an app belongs to the app. Only take
+      // capture when a second finger turns that touch into a pinch.
+      if (pendingTouch && !gesture && e.pointerType === 'touch') {
+        const {id, at} = pendingTouch;
+        pendingTouch = null;
+        if (map.contains(e.target) && !e.isPrimary) {
+          map.setPointerCapture(id);
+          points.set(id, at);
+          gesture = {mode:'pan', start:at};
+        }
+      }
       if (gesture) {
         if (fixed || gesture.mode !== 'pan' || e.pointerType !== 'touch' || points.size !== 1) return;
         gesture.moved = true;
       } else {
-        const pin = e.target.closest('.w-map-pin');
-        const handle = e.target.closest('[data-carries]');
-        const resize = e.target.closest('.w-pin-grip');
-        if (pin && ((!handle && !resize) || e.target.closest('button,input,a,textarea,[contenteditable]'))) return;
+        const pan = !fixed && e.button === 1;
+        const pin = pan ? null : e.target.closest('.w-map-pin');
+        const handle = pan ? null : e.target.closest('[data-carries]');
+        const resize = pan ? null : e.target.closest('.w-pin-grip');
+        if (pin && ((!handle && !resize) || e.target.closest('button,input,a,textarea,[contenteditable]'))) {
+          if (!fixed && e.pointerType === 'touch' && e.isPrimary) pendingTouch = {id:e.pointerId, at:start};
+          return;
+        }
         const mode = resize ? 'resize' : handle ? 'drop' :
           e.button === 1 || e.pointerType === 'touch' || !accepts('frame') ? 'pan' : 'frame';
         if ((pin && !accepts(mode)) || (fixed && !pin && !accepts('press'))) return;
@@ -2077,6 +2129,7 @@ function canvasMotion(surface, send) {
       map.setPointerCapture(e.pointerId);
     });
     function move(e) {
+      if (pendingTouch?.id === e.pointerId) pendingTouch.at = position(e);
       const prev = points.get(e.pointerId);
       if (!prev) return;
       const at = position(e);
@@ -2104,6 +2157,7 @@ function canvasMotion(surface, send) {
     }
     listen('pointermove', move);
     listen('pointerup', e => {
+      if (pendingTouch?.id === e.pointerId) pendingTouch = null;
       if (!points.has(e.pointerId)) return;
       move(e);
       points.delete(e.pointerId);
@@ -2120,9 +2174,10 @@ function canvasMotion(surface, send) {
     });
     function band(pin) { return pin.querySelector(':scope > .w-canvas-place > .w-place-controls')?.offsetHeight || 0; }
     for (const type of ['pointercancel','lostpointercapture']) listen(type, e => {
-      if (points.has(e.pointerId)) cancel();
+      if (pendingTouch?.id === e.pointerId) pendingTouch = null;
+      if (points.has(e.pointerId) && (e.type === 'pointercancel' || e.target === map)) cancel();
     });
-    return {paint, dispose() { cancel(); controller.abort(); win.cancelAnimationFrame(raf); }};
+    return {paint, dispose() { stopFlight(); cancel(); controller.abort(); win.cancelAnimationFrame(raf); }};
   }
   return {
     refresh() {

@@ -1277,6 +1277,10 @@ html, body {
 /* ── Typography ── */
 .w-text { color: var(--tilo-text); margin: 0; }
 .w-row > .w-text.fill { flex: var(--text-fill) 1 0%; min-width: 0; overflow-wrap: anywhere; }
+/* A document in a scroll region keeps its paragraphs and indentation. */
+.w-scroll > .w-text:only-child:not(.truncate,.multiline) {
+  white-space: pre-wrap; overflow-wrap: anywhere;
+}
 .w-text.secondary { color: var(--tilo-text-dim); }
 .w-text.numeric { font-variant-numeric: tabular-nums; }
 .w-path-lines {
@@ -3409,7 +3413,8 @@ button.w-quote-lines:hover .w-quote-body { color: inherit; }
 /* A strip's drop target and swap slot pass its available height down to
    the app. Only the document scrolls, even when the header wraps. */
 .w-drop-target:has(> .w-window-frame[data-fill]),
-.w-window-body > .w-swapped[data-fill] {
+.w-window-body > .w-swapped[data-fill],
+.w-col > .w-swapped[data-fill] {
   flex: 1 1 0%;
   display: flex;
   flex-direction: column;
