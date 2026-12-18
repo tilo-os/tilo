@@ -38,7 +38,11 @@ fn identity(root: &Value) -> RawIdentity {
     // The same product family can ship on different processors. Keep the
     // board product separately when the processor distinguishes a Snapdragon.
     let variant = text(root, "processor")
-        .filter(|name| super::bounded(name) && name.to_ascii_lowercase().contains("snapdragon"))
+        .filter(|name| {
+            super::bounded(name)
+                && (name.to_ascii_lowercase().contains("snapdragon")
+                    || super::names_snapdragon_x(name))
+        })
         .or_else(|| board.clone())
         .or_else(|| text(root, "boardVersion"))
         .or_else(|| text(root, "sku"));

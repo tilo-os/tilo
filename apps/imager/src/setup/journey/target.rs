@@ -35,6 +35,7 @@ pub(super) fn report_profile(report: &SupportReport) -> Result<&'static str, &'s
         report.identity.manufacturer.as_deref().unwrap_or_default(),
         report.identity.model.as_deref().unwrap_or_default(),
         report.identity.variant.as_deref().unwrap_or_default(),
+        report.identity.board.as_deref().unwrap_or_default(),
     )
 }
 
@@ -43,10 +44,32 @@ fn select_profile(
     vendor: &str,
     model: &str,
     variant: &str,
+    board: &str,
 ) -> Result<&'static str, &'static str> {
     let vendor = vendor.trim();
     let model = model.trim();
     let lenovo = vendor.eq_ignore_ascii_case("Lenovo");
+    // The architecture can still default to the host that writes the drive.
+    // A known board must not fall through to that host's generic image.
+    let board_id = board.trim().to_ascii_lowercase();
+    if [
+        "Raspberry Pi",
+        "Raspberry Pi Foundation",
+        "Raspberry Pi Ltd",
+        "Raspberry Pi Trading Ltd",
+        "Orange Pi",
+        "Xunlong",
+    ]
+    .iter()
+    .any(|s| vendor.eq_ignore_ascii_case(s))
+        || board_id.starts_with("raspberrypi,")
+        || board_id.starts_with("xunlong,orangepi-")
+    {
+        return Err("installer-preview-target-sd-board");
+    }
+    if hardware_report::is_apple_silicon(architecture, vendor, model, variant) {
+        return Err("installer-preview-target-apple-silicon");
+    }
     if lenovo && model.eq_ignore_ascii_case("83ED") {
         return if architecture == "aarch64" {
             Ok("lenovo-83ed")
@@ -55,38 +78,18 @@ fn select_profile(
         };
     }
 
-    // The architecture can still default to the host that writes the drive.
-    // A known board must not fall through to that host's generic image.
-    if [
-        "Raspberry Pi",
-        "Raspberry Pi Foundation",
-        "Raspberry Pi Ltd",
-        "Orange Pi",
-        "Xunlong",
-    ]
-    .iter()
-    .any(|s| vendor.eq_ignore_ascii_case(s))
-    {
-        return Err("installer-preview-target-sd-board");
-    }
-    if hardware_report::is_apple_silicon(architecture, vendor, model, variant) {
-        return Err("installer-preview-target-apple-silicon");
-    }
-
     // A board-only report may have no processor name. The product can
     // rule out generic media without identifying a panel or authorizing a write.
     let dell = vendor.eq_ignore_ascii_case("Dell") || vendor.eq_ignore_ascii_case("Dell Inc.");
-    if (dell && model.eq_ignore_ascii_case("XPS 13 9345"))
+    if (dell
+        && ["XPS 13 9345", "Latitude 7455", "Inspiron 14 Plus 7441"]
+            .iter()
+            .any(|name| model.eq_ignore_ascii_case(name)))
         || (lenovo
             && (model.eq_ignore_ascii_case("21N1") || model.eq_ignore_ascii_case("Yoga Slim 7x")))
-        || [model, variant].iter().any(|s| {
-            let name = s.to_ascii_lowercase();
-            if architecture == "aarch64" {
-                name.contains("snapdragon")
-            } else {
-                // An Intel laptop can also name a Snapdragon modem.
-                name.contains("snapdragon x ") || name.contains("snapdragon(r) x ")
-            }
+        || [model, variant, board].iter().any(|s| {
+            hardware_report::names_snapdragon_x(s)
+                || (architecture == "aarch64" && s.to_ascii_lowercase().contains("snapdragon"))
         })
     {
         return Err("installer-preview-target-snapdragon");
@@ -214,6 +217,7 @@ impl Target {
                 &self.manufacturer(),
                 &self.model(),
                 &self.variant(),
+                &self.board(),
             ),
         }
     }

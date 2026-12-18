@@ -576,6 +576,12 @@ tilo_test_env::scenario! {
             ("Apple", "Mac mini", "Apple M4 Pro", "installer-preview-target-apple-silicon"),
             ("Raspberry Pi", "5 Model B", "D0", "installer-preview-target-sd-board"),
             ("Dell", "XPS 13 9345", "OLED", "installer-preview-target-snapdragon"),
+            ("Dell Inc.", "Latitude 7455", "", "installer-preview-target-snapdragon"),
+            ("Dell", "Inspiron 14 Plus 7441", "", "installer-preview-target-snapdragon"),
+            ("Microsoft", "Surface Laptop", "Snapdragon® X Elite", "installer-preview-target-snapdragon"),
+            ("ASUS", "Vivobook", "Snapdragon X", "installer-preview-target-snapdragon"),
+            ("HP", "OmniBook", "X1E-78-100", "installer-preview-target-snapdragon"),
+            ("Microsoft", "Surface Pro", "X1P64100", "installer-preview-target-snapdragon"),
             ("Lenovo", "21N1", "LCD", "installer-preview-target-snapdragon"),
             ("Lenovo", "83ED", "Yoga Slim 7x", "installer-preview-target-yoga-architecture"),
         ] {
@@ -585,6 +591,8 @@ tilo_test_env::scenario! {
         }
         setup.target.set_fields("Dell", "XPS 13 9340", "Intel", "", "");
         assert!(setup.target.ready());
+        setup.target.set_fields("Lenovo", "ThinkPad X1", "Snapdragon X65 modem", "", "");
+        assert!(setup.target.ready());
     }
 
     phase a_board_or_snapdragon_cannot_open_the_generic_writer;
@@ -593,6 +601,14 @@ tilo_test_env::scenario! {
         setup.apply(InstallerPreviewEffect::ContinuePreview).unwrap();
         let media = tilo_ui_base::LocalState::new(None);
         setup.media = Some(media.clone());
+        for board in ["raspberrypi,3-model-b-plus", "xunlong,orangepi-3b-v2.1"] {
+            let mut scan = report(Some("aarch64"), vec![supported_graphics()]);
+            scan.identity.board = Some(board.into());
+            setup.target.import_bytes(None, &scan.to_json().unwrap()).unwrap();
+            assert_eq!(setup.open_media_writer(), Err("installer-preview-target-sd-board"));
+            assert!(media.get().is_none());
+            setup.apply(InstallerPreviewEffect::ClearTargetHardwareReport).unwrap();
+        }
         for (vendor, model, variant, reason) in [
             ("Raspberry Pi", "5 Model B", "D0", "installer-preview-target-sd-board"),
             ("Orange Pi", "3B", "v2.1", "installer-preview-target-sd-board"),

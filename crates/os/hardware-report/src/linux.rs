@@ -140,14 +140,12 @@ fn identify_platform(identity: &mut RawIdentity, compatible: &[u8]) {
         return;
     }
     let snapdragon = entries.any(|entry| matches!(entry, b"qcom,x1e80100" | b"qcom,x1e78100"));
-    if snapdragon {
+    let (vendor, model) = if snapdragon {
         // Keep the SMBIOS product (in particular Lenovo 83ED) and board name.
         identity.variant = Some("Snapdragon X".into());
-    }
-    if identity.manufacturer.is_some() && identity.model.is_some() {
-        return;
-    }
-    let (vendor, model) = if snapdragon {
+        if identity.manufacturer.is_some() && identity.model.is_some() {
+            return;
+        }
         match board {
             "lenovo,thinkpad-t14s-lcd" => ("Lenovo", "ThinkPad T14s Gen 6 LCD"),
             "lenovo,thinkpad-t14s-oled" => ("Lenovo", "ThinkPad T14s Gen 6 OLED"),
@@ -166,7 +164,12 @@ fn identify_platform(identity: &mut RawIdentity, compatible: &[u8]) {
             _ => return,
         }
     } else {
+        // Board-specific SD media takes precedence over generic UEFI product fields.
         match board {
+            "raspberrypi,model-zero-2-w" => ("Raspberry Pi", "Zero 2 W"),
+            "raspberrypi,3-model-a-plus" => ("Raspberry Pi", "3 Model A+"),
+            "raspberrypi,3-model-b" => ("Raspberry Pi", "3 Model B"),
+            "raspberrypi,3-model-b-plus" => ("Raspberry Pi", "3 Model B+"),
             "raspberrypi,4-model-b" => ("Raspberry Pi", "4 Model B"),
             "raspberrypi,400" => ("Raspberry Pi", "400"),
             "raspberrypi,4-compute-module" => ("Raspberry Pi", "Compute Module 4"),

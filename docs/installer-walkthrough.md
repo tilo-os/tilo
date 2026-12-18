@@ -129,15 +129,20 @@ boot menu on that Mac does not establish that a new image can start there.
 An Apple silicon Mac can prepare media for another computer, but the current
 generic ARM64 image cannot boot that Mac.
 
-On a Snapdragon laptop, check the model and processor together. Only a
-Lenovo firmware product ID of **83ED** selects the Yoga Slim 7x image. A
-device tree that names the Yoga does not establish that ID. If the model
-needs a dedicated image, the guided installer stops before drive selection.
+On a Snapdragon laptop, check the model and processor together. If you’re
+preparing the drive on another computer, copy the processor name from
+Windows System Information into the variant field. A part number such as
+`X1E-80-100` is enough to rule out generic USB media. Only a Lenovo
+firmware product ID of **83ED** selects the Yoga Slim 7x image. A device
+tree that names the Yoga does not establish that ID.
 
 For Raspberry Pi and Orange Pi, use the [board guide](../os/hardware/README.md)
 to identify the exact model and revision. A report can name the board even
 when its firmware supplies no PC model fields. It cannot establish which
 carrier board, processor stepping or boot firmware is physically present.
+Imager also recognizes Raspberry Pi 3 Model A+, B and B+ and Zero 2 W
+device trees. There’s no Tilo image for those boards. Selecting ARM64
+on its own won’t make a generic installer boot on them.
 
 In **Tilo releases**, choose the image for the computer that will boot the
 USB drive. For example, use the ARM64 build of Imager on an Apple silicon

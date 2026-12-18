@@ -1,5 +1,34 @@
 //! Native host architecture for selecting bootable installation media.
 
+/// A Snapdragon laptop processor, including firmware that gives only the
+/// part number. A PC can also have a Snapdragon X65 modem or an X1 model name.
+#[must_use]
+pub fn names_snapdragon_x(text: &str) -> bool {
+    let name = text.to_ascii_lowercase().replace("(r)", "");
+    let mut words = name
+        .split(|c: char| !c.is_ascii_alphanumeric() && c != '-')
+        .filter(|word| !word.is_empty())
+        .peekable();
+    while let Some(word) = words.next() {
+        if word == "snapdragon" && matches!(words.peek(), Some(&"x" | &"x2")) {
+            return true;
+        }
+        if let Some(part) = word
+            .strip_prefix("x1e")
+            .or_else(|| word.strip_prefix("x1p"))
+        {
+            // X1E80100 and X1E-80-100 are the same part.
+            let digits = part.as_bytes();
+            if matches!(digits, [_, _, _, _, _] | [b'-', _, _, b'-', _, _, _])
+                && digits.iter().filter(|b| b.is_ascii_digit()).count() == 5
+            {
+                return true;
+            }
+        }
+    }
+    false
+}
+
 /// Recognize a Mac that needs Apple's boot chain. A manual selection can
 /// still carry the preparing computer's architecture, so also check the
 /// chip in a model name such as "Mac mini (M4, 2024)".

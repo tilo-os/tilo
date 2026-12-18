@@ -289,6 +289,20 @@ tilo_test_env::scenario! {
             write(root.path(), path, invalid);
             assert!(!linux::probe_root(root.path()).identity.is_specific());
         }
+
+        write(root.path(), "sys/class/dmi/id/sys_vendor", "Firmware vendor");
+        write(root.path(), "sys/class/dmi/id/product_name", "ARM64 platform");
+        for (board, model) in [
+            ("model-zero-2-w", "Zero 2 W"),
+            ("3-model-a-plus", "3 Model A+"),
+            ("3-model-b", "3 Model B"),
+            ("3-model-b-plus", "3 Model B+"),
+        ] {
+            write(root.path(), path, &format!("raspberrypi,{board}\0brcm,bcm2837\0"));
+            let identity = linux::probe_root(root.path()).identity;
+            assert_eq!(identity.manufacturer.as_deref(), Some("Raspberry Pi"));
+            assert_eq!(identity.model.as_deref(), Some(model));
+        }
     }
 
     phase a_snapdragon_tree_names_the_panel_but_cannot_supply_a_firmware_product_id;
@@ -532,6 +546,11 @@ tilo_test_env::scenario! {
         let imported = SupportReport::import_json(&report.to_json().unwrap()).unwrap();
         assert_eq!(imported.identity.variant.as_deref(), Some("Snapdragon(R) X Elite - X1E80100"));
         assert_eq!(imported.identity.board.as_deref(), Some("BOARD"));
+
+        let raw = windows_json::parse(r#"{"processor":"Qualcomm X1E-80-100","boardProduct":"BOARD"}"#).unwrap();
+        let identity = raw.into_report().identity;
+        assert_eq!(identity.variant.as_deref(), Some("Qualcomm X1E-80-100"));
+        assert_eq!(identity.board.as_deref(), Some("BOARD"));
     }
 
     phase windows_observation_parses_actual_model_drivers_and_optional_devices;
