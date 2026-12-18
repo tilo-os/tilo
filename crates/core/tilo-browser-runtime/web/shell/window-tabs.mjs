@@ -151,6 +151,26 @@ export function mountWindowGroup({container, client, app, locale, saved, mount, 
   const at = (tab, by = 0) => tab.visits[tab.index + by];
   const origin = tab => tab.resume || site(at(tab));
 
+  // Keep a visible tab in reach when the strip narrows. Scrolling away to
+  // look at other tabs is deliberate. Follow again on return or selection.
+  let stripWidth = 0, followSelection = true;
+  function alignStrip(selecting = false) {
+    const previous = stripWidth;
+    stripWidth = list.clientWidth;
+    if (selecting) followSelection = true;
+    if (!current || !stripWidth) return;
+    const box = list.getBoundingClientRect();
+    const tab = current.item.getBoundingClientRect();
+    const left = Math.min(0, tab.left - box.left) || Math.max(0, tab.right - box.right);
+    if (Math.abs(left) < 1) followSelection = true;
+    else if (selecting || (followSelection && previous !== stripWidth)) {
+      list.scrollBy({left, behavior:'instant'});
+    } else followSelection = false;
+  }
+  const stripSize = new win.ResizeObserver(() => alignStrip());
+  stripSize.observe(list);
+  list.onscroll = () => alignStrip();
+
   function forget() {
     try { win.sessionStorage.removeItem(MEMORY); } catch { /* Storage is optional. */ }
   }
@@ -289,7 +309,7 @@ export function mountWindowGroup({container, client, app, locale, saved, mount, 
     }
     render();
     remember();
-    tab.item.scrollIntoView({block:'nearest', inline:'nearest'});
+    alignStrip(true);
     if (moveFocus && !address) tab.button.focus({preventScroll:true});
   }
 
@@ -412,6 +432,8 @@ export function mountWindowGroup({container, client, app, locale, saved, mount, 
     setTheme(dark) { for (const tab of tabs) tab.view?.setTheme(dark); },
     dispose() {
       disposed = true;
+      stripSize.disconnect();
+      list.onscroll = null;
       off?.();
       stop?.();
       stopDurable?.();

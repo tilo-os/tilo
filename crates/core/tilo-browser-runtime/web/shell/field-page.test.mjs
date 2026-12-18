@@ -6977,7 +6977,7 @@ test('Browser keeps the trusted focused address through submit dispatch', async 
   assert.deepEqual(await tab.evaluate('[submissions, document.querySelector("iframe").src === location.origin + "/index.html"]'), [2, true]);
 });
 
-test('the web desktop keeps each submitted page with its own tab and forgets withdrawn sources', async t => {
+async function browserTabs(t) {
   const tab = await fixture(t, `
     let id = 0;
     const field = '<input class="w-input" data-record="page" data-k="start" data-submit="1" data-a="edit">';
@@ -7026,6 +7026,11 @@ test('the web desktop keeps each submitted page with its own tab and forgets wit
   };
   await tab.evaluate(start);
   await tab.waitFor('views.readings().length === 1 && !!input()', {timeout:5000});
+  return {tab, key, submit};
+}
+
+test('the web desktop keeps each submitted page with its own tab and forgets withdrawn sources', async t => {
+  const {tab, key, submit} = await browserTabs(t);
   await submit('first');
   await submit('second');
   await tab.evaluate('window.original = frame(); newTab().click(); newTab().focus()');
@@ -7052,6 +7057,43 @@ test('the web desktop keeps each submitted page with its own tab and forgets wit
   assert.equal(await tab.evaluate('!frame() && document.querySelector(".w-window-step button").disabled'), true);
   await tab.evaluate('access([{app:"workspace/access",reason:"refused"}])');
   assert.deepEqual(await tab.evaluate('[views.readings().length, document.querySelectorAll("iframe").length, sessionStorage.length]'), [0,0,0]);
+});
+
+test('Browser tabs stay in reach across a resize without taking focus or undoing a scroll', async t => {
+  const {tab, key, submit} = await browserTabs(t);
+  const settle = () => tab.evaluate('new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => done(true))))');
+  const resize = async width => {
+    await tab.send('Emulation.setDeviceMetricsOverride', {width, height:640, deviceScaleFactor:1, mobile:false});
+    await settle();
+  };
+  await resize(1500);
+  await tab.evaluate(`(() => {
+    window.strip = document.querySelector('.w-window-tabs');
+    window.selected = () => strip.querySelector('[aria-selected=true]');
+    window.inReach = () => [...selected().parentElement.children].every(button => {
+      const box = button.getBoundingClientRect();
+      return button.contains(document.elementFromPoint(box.x + box.width/2, box.y + box.height/2));
+    });
+  })()`);
+  for (let count = 2; count <= 5; count++) {
+    await tab.evaluate('newTab().focus()');
+    await key('Enter');
+    await tab.waitFor('views.readings().length === ' + count + ' && document.activeElement === input()', {timeout:5000});
+  }
+  await submit('fifth');
+  await tab.evaluate('window.page = frame(); input().focus(); input().setSelectionRange(2, 5)');
+  await resize(390);
+  assert.deepEqual(await tab.evaluate('[inReach(), document.activeElement === input(), input().selectionStart, input().selectionEnd, page === frame()]'),
+    [true, true, 2, 5, true]);
+  await tab.evaluate('strip.scrollLeft = 0');
+  await settle();
+  await resize(360);
+  assert.deepEqual(await tab.evaluate('[strip.scrollLeft, inReach()]'), [0, false]);
+  await tab.evaluate('selected().focus({preventScroll:true})');
+  await key('Delete');
+  await settle();
+  assert.deepEqual(await tab.evaluate('[views.readings().length, document.activeElement === selected(), inReach(), page.isConnected]'),
+    [4, true, true, false]);
 });
 
 test('a reloaded tab group requires the same device, person, host, workspace and live permission', async t => {
