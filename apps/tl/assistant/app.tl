@@ -2196,101 +2196,107 @@ view composer_bar(
     let cost = recent.map(t -> t.cost).sum()
     let tokens = recent.map(t -> turn_tokens(t)).sum()
     let skills = chat.conversations.skills.filter(s -> s.name.trim() != "")
-    stack(gap: .tight) {
-        if let r = active_reply {
-            std.reply_banner(r, cancel: set(replying, .none))
-        }
-        if let d = draft {
-            chat.draft_files(d)
-        }
-        stack(gap: .tight) {
-            let sent = set(pending_timed_out, "").then(set(pending_scope, place))
-            if let t = thread {
-                if let d = draft {
-                    std.composer_draft(
-                        d,
+    // Keep the draft in the transcript's reading column even before the
+    // first message mounts a list. Sending must not move the controls.
+    stack(align: .center) {
+        stack(gap: .tight, align: .stretch, max: 40rem) {
+            if let r = active_reply {
+                std.reply_banner(r, cancel: set(replying, .none))
+            }
+            if let d = draft {
+                chat.draft_files(d)
+            }
+            stack(gap: .tight) {
+                let sent = set(pending_timed_out, "").then(set(pending_scope, place))
+                if let t = thread {
+                    if let d = draft {
+                        std.composer_draft(
+                            d,
+                            placeholder,
+                            ask_in_thread(a, t, d.body, reply_to: active_reply, from_draft: true)
+                                .then(set(replying, .none))
+                                .then(sent),
+                            speakers: [who],
+                            stop: stop,
+                            ready: not d.files.is_empty(),
+                        )
+                    } else {
+                        ui.Button(placeholder, icon: .pencil, fill) {
+                            on press: chat.prepare_thread_draft(chat.conversations, t)
+                        }
+                    }
+                } else {
+                    std.composer(
+                        typed,
                         placeholder,
-                        ask_in_thread(a, t, d.body, reply_to: active_reply, from_draft: true)
-                            .then(set(replying, .none))
-                            .then(sent),
+                        send_action.then(sent),
                         speakers: [who],
                         stop: stop,
-                        ready: not d.files.is_empty(),
+                        ready: if let d = draft { not d.files.is_empty() } else { false },
                     )
-                } else {
-                    ui.Button(placeholder, icon: .pencil, fill) {
-                        on press: chat.prepare_thread_draft(chat.conversations, t)
-                    }
                 }
-            } else {
-                std.composer(
-                    typed,
-                    placeholder,
-                    send_action.then(sent),
-                    speakers: [who],
-                    stop: stop,
-                    ready: if let d = draft { not d.files.is_empty() } else { false },
-                )
-            }
-            row(gap: .tight, align: .center, wrap: true) {
-                ui.Button(
-                    "Attach files",
-                    icon: .paperclip,
-                    icon_only: true,
-                    role: .plain,
-                    size: .small,
-                ) {
-                    on press: if let t = thread {
-                        file.choose(chat.attach_to(chat.conversations, t))
-                    } else if let d = held {
-                        file.choose(chat.attach_to(chat.conversations, d))
-                    } else {
-                        file.choose(chat.attach_to_person(chat.conversations, who))
+                row(gap: .tight, align: .center, wrap: true) {
+                    ui.Button(
+                        "Attach files",
+                        icon: .paperclip,
+                        icon_only: true,
+                        role: .plain,
+                        size: .small,
+                    ) {
+                        on press: if let t = thread {
+                            file.choose(chat.attach_to(chat.conversations, t))
+                        } else if let d = held {
+                            file.choose(chat.attach_to(chat.conversations, d))
+                        } else {
+                            file.choose(chat.attach_to_person(chat.conversations, who))
+                        }
                     }
-                }
-                model_controls(ag, place)
-                if not skills.is_empty() {
-                    ui.PopoverButton("Skills", icon: .book_open, side: .above) {
-                        stack(gap: .tight) {
-                            ui.Scroll(max: 16rem) {
-                                stack(gap: .tight) {
-                                    for sk in skills {
-                                        ui.ListRow(sk.name, icon: .book_open) {
-                                            on activate: {
-                                                let prefix = std.say("Use the {sk.name} skill: ")
-                                                if let t = thread {
-                                                    if let d = draft {
-                                                        chat.insert_formatting(d, prefix)
+                    model_controls(ag, place)
+                    if not skills.is_empty() {
+                        ui.PopoverButton("Skills", icon: .book_open, side: .above) {
+                            stack(gap: .tight) {
+                                ui.Scroll(max: 16rem) {
+                                    stack(gap: .tight) {
+                                        for sk in skills {
+                                            ui.ListRow(sk.name, icon: .book_open) {
+                                                on activate: {
+                                                    let prefix = std.say(
+                                                        "Use the {sk.name} skill: ",
+                                                    )
+                                                    if let t = thread {
+                                                        if let d = draft {
+                                                            chat.insert_formatting(d, prefix)
+                                                        } else {
+                                                            chat.prepare_thread_draft(
+                                                                chat.conversations,
+                                                                t,
+                                                            )
+                                                        }
                                                     } else {
-                                                        chat.prepare_thread_draft(
-                                                            chat.conversations,
-                                                            t,
-                                                        )
+                                                        let cur = typed.markdown
+                                                        set(typed, RichText("{prefix}{cur}"))
                                                     }
-                                                } else {
-                                                    let cur = typed.markdown
-                                                    set(typed, RichText("{prefix}{cur}"))
                                                 }
                                             }
                                         }
                                     }
                                 }
-                            }
-                            ui.Rule()
-                            ui.Button(
-                                "Manage skills",
-                                icon: .book_open,
-                                role: .plain,
-                                size: .small,
-                            ) {
-                                on press: set(place, "/skills")
+                                ui.Rule()
+                                ui.Button(
+                                    "Manage skills",
+                                    icon: .book_open,
+                                    role: .plain,
+                                    size: .small,
+                                ) {
+                                    on press: set(place, "/skills")
+                                }
                             }
                         }
                     }
-                }
-                spacer()
-                if tokens > 0 or cost > 0.0 {
-                    usage_facts(tokens, 0, 0, cost)
+                    spacer()
+                    if tokens > 0 or cost > 0.0 {
+                        usage_facts(tokens, 0, 0, cost)
+                    }
                 }
             }
         }
