@@ -326,8 +326,13 @@ view start_cards() {
     page {
         stack(gap: .section) {
             row(gap: .sibling, align: .center, wrap: true) {
-                stack(gap: .tight, fill, min: 12rem) {
-                    ui.Text("Start something", role: .large_title)
+                // A side dock can leave less than twelve ems on a phone.
+                // Let the launcher wrap below the heading in that space.
+                stack(gap: .tight, fill, min: if space.compact { 8rem } else { 12rem }) {
+                    ui.Text(
+                        "Start something",
+                        role: if space.compact { .title } else { .large_title },
+                    )
                     if not short {
                         ui.Text(
                             "Open an app or invite someone to this workspace.",
