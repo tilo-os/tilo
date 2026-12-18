@@ -87,7 +87,11 @@ view editor_handle(s: Shell, element: Text, address: Text, title: Text) {
         on activate: edit_desktop(s, element)
         if space.compact {
             row(min: 44dp, padding: .sibling, align: .center, distribute: .center) {
-                ui.Icon(.grip_vertical, accent: true)
+                ui.Icon(
+                    .grip_vertical,
+                    accent: s.editing == element,
+                    secondary: s.editing != element,
+                )
             }
         } else {
             row(gap: .tight, align: .center, padding: .related) {

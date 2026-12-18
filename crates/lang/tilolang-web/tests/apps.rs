@@ -1150,10 +1150,26 @@ fn desktop_editor_moves_a_dock_but_rejects_a_bar_on_a_side_edge() {
         assert_eq!(result["ok"], true, "{}", result["message"]);
         result["body"].as_str().unwrap().to_owned()
     };
+    let check_selection = |html: &str, edge: &str| {
+        let mut selected = html
+            .split('<')
+            .filter(|tag| tag.contains("w-chrome-body") && tag.contains(" data-selected"));
+        let surface = selected.next().expect("a selected surface");
+        assert!(
+            surface.contains(&format!("data-edge=\"{edge}\"")),
+            "{surface}"
+        );
+        assert!(
+            selected.next().is_none(),
+            "only the edited surface is marked"
+        );
+    };
+    check_selection(body, "bottom");
     let refused = drop_on_side("Top bar");
     assert!(refused.contains(r#"data-edge="bottom""#));
     assert!(!refused.contains(r#"data-edge="trailing""#));
     let moved = drop_on_side("Dock");
+    check_selection(&moved, "trailing");
     assert!(moved.contains(r#"data-edge="trailing""#));
     assert!(!moved.contains(r#"data-edge="bottom""#));
     assert!(moved.contains(r#"data-edge="leading""#));

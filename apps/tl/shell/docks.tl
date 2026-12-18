@@ -717,6 +717,7 @@ view extra_dock(s: Shell, d: ExtraDock, compact: Bool) {
         row(fill: 0, align: .center, padding: .related) {
             ui.Chrome(
                 name: "Dock",
+                selected: s.editing == d.id(),
                 shape: .rounded,
                 edge: if d.edge == .left { .leading } else { .trailing },
                 material: if d.finish == .translucent { .glass } else { .calm },
@@ -731,6 +732,7 @@ view extra_dock(s: Shell, d: ExtraDock, compact: Bool) {
         row(distribute: .center, align: .center, padding: .related) {
             ui.Chrome(
                 name: "Dock",
+                selected: s.editing == d.id(),
                 shape: .rounded,
                 edge: if d.edge == .top { .top } else { .bottom },
                 material: if d.finish == .translucent { .glass } else { .calm },

@@ -56,6 +56,9 @@ impl WebRender for ChromeBody {
             out,
             "<div class=\"w-chrome-body{shape}\" data-edge=\"{edge}\""
         );
+        if props.selected {
+            out.push_str(" data-selected");
+        }
         if props.reserve {
             out.push_str(" data-reserve");
         }

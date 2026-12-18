@@ -6,6 +6,7 @@ use vello::kurbo::{Affine, Point, Rect, RoundedRect, Stroke};
 
 use tilo_ui_base::{component::Component, component::Described, component::PartViews};
 
+use tilo_ui_base::motion::{ControlChange, MotionValue, frame_now, unit_opacity};
 use tilo_ui_base::text_render::TextRenderer;
 use tilo_ui_base::theme::Theme;
 use tilo_ui_base::widget::DrawChild;
@@ -76,6 +77,8 @@ pub struct ChromeProps {
     /// the pointer stands above the band's edge rather than pushing the band, and the windows
     /// under it, up.
     pub reserve: bool,
+    /// Mark this surface as the one being edited, without changing its size.
+    pub selected: bool,
     /// What the body holds.
     #[component(part(default))]
     pub body: Option<Element>,
@@ -106,6 +109,9 @@ pub struct ChromeBody {
     /// The body's own paint changed since the frame that last drew it: its material, the edge it
     /// stands on or the ground it covers, none of which anything it holds marks as damage.
     dirty: bool,
+    selected: bool,
+    selection: MotionValue<f64>,
+    selection_pending: bool,
 }
 
 impl Described for ChromeBody {
@@ -119,6 +125,7 @@ impl Described for ChromeBody {
             material,
             over,
             reserve,
+            selected,
             body,
         } = props;
         let shape = shape.unwrap_or_default();
@@ -150,6 +157,9 @@ impl Described for ChromeBody {
             // A body just built has painted no band yet: whatever stands under it draws its
             // ground again.
             dirty: true,
+            selected,
+            selection: MotionValue::new(f64::from(selected)),
+            selection_pending: false,
         };
         if let Some(content) = body {
             built.container.set_child(content);
@@ -174,6 +184,10 @@ impl Described for ChromeBody {
         // The body's ground is its own paint, and nothing it holds marks it: a body made of
         // another material, standing on another edge or over another ground repaints its band.
         if edge != self.edge || material != self.material || over != self.over {
+            self.dirty = true;
+        }
+        if self.selected != props.selected {
+            self.selected = props.selected;
             self.dirty = true;
         }
         if self.edge != edge {
@@ -333,7 +347,7 @@ impl ChromeBody {
         );
     }
 
-    fn paint_body(&self, scene: &mut Scene, transform: Affine, theme: &Theme) {
+    fn paint_body(&mut self, scene: &mut Scene, transform: Affine, theme: &Theme) {
         let rect = self.inner().get_rect();
         if rect.width() <= 0.0 || rect.height() <= 0.0 {
             return;
@@ -353,6 +367,34 @@ impl ChromeBody {
                 radius.min(side * 0.5)
             }
         };
+        self.paint_ground(scene, transform, theme, rect, radius);
+        let now = frame_now();
+        self.selection.set(
+            f64::from(self.selected),
+            ControlChange::grow(theme.motion()),
+            now,
+        );
+        self.selection_pending = self.selection.is_moving(now);
+        let opacity = unit_opacity(self.selection.get(now));
+        if opacity > 0.0 && rect.width().min(rect.height()) > 2.0 {
+            scene.stroke(
+                &Stroke::new(2.0),
+                transform,
+                theme.tokens.colors.intent.accent_ink.with_alpha(opacity),
+                None,
+                &RoundedRect::from_rect(rect.inset(-1.0), (radius - 1.0).max(0.0)),
+            );
+        }
+    }
+
+    fn paint_ground(
+        &self,
+        scene: &mut Scene,
+        transform: Affine,
+        theme: &Theme,
+        rect: Rect,
+        radius: f64,
+    ) {
         let body = RoundedRect::from_rect(rect, radius);
         if radius > 0.0 {
             // A rounded body floats over what it covers: its shadow falls outside it only,
@@ -636,15 +678,19 @@ impl Decorator for ChromeBody {
     }
 
     /// The body paints where its content or its own ground changed: a bar at rest draws nothing.
+    fn needs_animation_frame(&self) -> bool {
+        self.selection_pending || self.container.needs_animation_frame()
+    }
+
     fn needs_redraw(&self) -> bool {
-        self.dirty || self.container.needs_redraw() || self.container.needs_animation_frame()
+        self.dirty || self.container.needs_redraw() || Decorator::needs_animation_frame(self)
     }
 
     fn collect_damage(&self, regions: &mut Vec<Rect>) {
         self.container.collect_damage(regions);
         // The band is the body's own ground, which no content of it marks: a body made of
         // another material repaints all of it.
-        if self.dirty {
+        if self.dirty || self.selection_pending {
             regions.push(Decorator::get_rect(self));
         }
     }

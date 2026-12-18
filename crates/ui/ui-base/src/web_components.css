@@ -4397,6 +4397,19 @@ button.w-quote-lines:hover .w-quote-body { color: inherit; }
 .w-chrome-body.rounded:has(.w-magnify) {
   position: relative; isolation: isolate; padding: 7px;
 }
+/* The edit outline follows the stretching material, leaving hit targets alone. */
+.w-chrome-body[data-selected] { --chrome-selection: var(--tilo-accent); }
+.w-chrome-body:not(.rounded:has(.w-magnify)),
+.w-chrome-body.rounded:has(.w-magnify)::before {
+  outline: 2px solid var(--chrome-selection, transparent); outline-offset: -2px;
+}
+@media (forced-colors: active) {
+  .w-chrome-body:not([data-selected]),
+  .w-chrome-body:not([data-selected]).rounded:has(.w-magnify)::before { outline: none; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .w-chrome-body { --chrome-fade: var(--tilo-fade, 130ms); transition: outline-color var(--chrome-fade); }
+}
 .w-chrome-body.rounded:has(.w-magnify)::before {
   --dock-stretch: inherit; --dock-offset: inherit;
   content: ""; position: absolute; inset: 0; pointer-events: none; z-index: -1;
@@ -4404,7 +4417,7 @@ button.w-quote-lines:hover .w-quote-body { color: inherit; }
   /* Keep the corners circular even when a short shelf grows by half its width. */
   border-radius: calc(20px / var(--dock-stretch, 1)) / 20px;
   transform: translateX(var(--dock-offset, 0px)) scaleX(var(--dock-stretch, 1));
-  transition: transform var(--dock-follow) var(--tilo-settle, ease-out);
+  transition: transform var(--dock-follow) var(--tilo-settle, ease-out), outline-color var(--chrome-fade, 0ms);
   box-shadow: inset 0 1px rgb(255 255 255 / 18%), var(--tilo-floating-lift, 0 4px 16px rgb(0 0 0 / 14%));
 }
 .w-chrome-body[data-reserve]:not(.rounded) {

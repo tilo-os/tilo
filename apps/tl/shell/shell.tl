@@ -528,6 +528,7 @@ view dock_ground(s: Shell, edge: Edge, compact_width: Float, span: Float, naviga
     if edge == .top or edge == .bottom {
         ui.Chrome(
             name: "Dock",
+            selected: s.editing == "dock",
             shape: if s.dock_fit == .full { .square } else { .rounded },
             edge: if edge == .top { .top } else { .bottom },
             material: if s.dock_finish == .translucent { .glass } else { .calm },
@@ -546,6 +547,7 @@ view dock_ground(s: Shell, edge: Edge, compact_width: Float, span: Float, naviga
     } else {
         ui.Chrome(
             name: "Dock",
+            selected: s.editing == "dock",
             shape: if s.dock_fit == .full { .square } else { .rounded },
             edge: if edge == .left { .leading } else { .trailing },
             material: if s.dock_finish == .translucent { .glass } else { .calm },
@@ -570,6 +572,7 @@ view bar_on_edge(s: Shell, traditional: Bool, shared: Option<LayoutStrip>) {
             row(at: .top, fill, align: .center) {
                 ui.Chrome(
                     name: "Top bar",
+                    selected: s.editing == "bar",
                     shape: .square,
                     edge: .top,
                     material: if s.bar_finish == .translucent { .glass } else { .calm },
@@ -582,6 +585,7 @@ view bar_on_edge(s: Shell, traditional: Bool, shared: Option<LayoutStrip>) {
             row(at: .bottom, fill, align: .center) {
                 ui.Chrome(
                     name: "Top bar",
+                    selected: s.editing == "bar",
                     shape: .square,
                     edge: .bottom,
                     material: if s.bar_finish == .translucent { .glass } else { .calm },
@@ -594,6 +598,7 @@ view bar_on_edge(s: Shell, traditional: Bool, shared: Option<LayoutStrip>) {
             row(at: .top, align: .center, padding: .related) {
                 ui.Chrome(
                     name: "Top bar",
+                    selected: s.editing == "bar",
                     shape: .rounded,
                     edge: .top,
                     material: if s.bar_finish == .translucent { .glass } else { .calm },
@@ -605,6 +610,7 @@ view bar_on_edge(s: Shell, traditional: Bool, shared: Option<LayoutStrip>) {
             row(at: .bottom, align: .center, padding: .related) {
                 ui.Chrome(
                     name: "Top bar",
+                    selected: s.editing == "bar",
                     shape: .rounded,
                     edge: .bottom,
                     material: if s.bar_finish == .translucent { .glass } else { .calm },

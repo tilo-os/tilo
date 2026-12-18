@@ -2474,6 +2474,32 @@ test('the glass side dock stays within its band under a menu bar', async t => {
   assert.match(shelf.mask,/^inset/);
 });
 
+test('editing marks just the moving shelf and leaves its controls in place', async t => {
+  const tab = await dockFixture(t);
+  const positions = await tab.evaluate(`(() => {
+    window.shelves = [...document.querySelectorAll('.w-chrome-body')];
+    window.buttons = () => shelves.flatMap(shelf => [...shelf.querySelectorAll('button')]
+      .map(button => button.getBoundingClientRect().toJSON()));
+    window.rims = () => shelves.map(shelf => getComputedStyle(shelf, '::before').outlineColor);
+    const before = buttons();
+    for (const shelf of shelves) shelf.style.setProperty('--tilo-accent', 'rgb(40, 90, 240)');
+    shelves[0].setAttribute('data-selected', '');
+    return before;
+  })()`);
+  const accent = 'rgb(40, 90, 240)';
+  const clear = 'rgba(0, 0, 0, 0)';
+  const settledRims = () => tab.evaluate(`(async () => {
+    await Promise.all(document.getAnimations()
+      .filter(animation => animation.transitionProperty === 'outline-color')
+      .map(animation => animation.finished));
+    return rims();
+  })()`);
+  assert.deepEqual(await settledRims(), [accent, clear]);
+  await tab.evaluate("shelves[0].removeAttribute('data-selected'); shelves[1].setAttribute('data-selected', '')");
+  assert.deepEqual(await settledRims(), [clear, accent]);
+  assert.deepEqual(await tab.evaluate('buttons()'), positions);
+});
+
 test('a dock handle keeps its hit area and label while hover updates the shell', async t => {
   const tab = await dockFixture(t, '<div class="w-drawing" data-k="resize" data-drag-start data-hover ' +
     'aria-label="Resize dock" style="flex:none;width:16px;height:16px">' +

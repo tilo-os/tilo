@@ -1350,6 +1350,17 @@ fn dragging_the_dock_to_the_screen_boundary_moves_its_live_tiles() {
         tilo_ui_base::Theme::light(),
     );
     settle(&mut shell);
+    // The top bar spans the screen. Only its selected rim should carry the
+    // accent across the empty space between its menus and status controls.
+    let bar_marked = |pixels: &[u8]| {
+        (0..60).any(|y| {
+            (480..800).all(|x| {
+                let i = (y * 1280 + x) * 4;
+                pixels[i + 2].saturating_sub(pixels[i]) > 70
+            })
+        })
+    };
+    assert!(!bar_marked(&shell.harness.render_rgba()));
     // A drop must also move the inspector to what was dragged, even
     // if another element was selected when the gesture started.
     let bar = editor_grip(shell.harness.root_widget(), false).expect("bar handle");
@@ -1357,6 +1368,7 @@ fn dragging_the_dock_to_the_screen_boundary_moves_its_live_tiles() {
     shell.exchange();
     settle(&mut shell);
     assert!(shell.shows("Bar edge"));
+    assert!(bar_marked(&shell.harness.render_rgba()));
     let grip = editor_grip(shell.harness.root_widget(), true).expect("dock drag handle");
     shell.harness.press_and_hold_at(grip.x, grip.y);
     shell.harness.hover_at(640., 400.);
@@ -1370,6 +1382,8 @@ fn dragging_the_dock_to_the_screen_boundary_moves_its_live_tiles() {
     settle(&mut shell);
     shell.exchange();
     assert!(shell.shows("Dock edge"), "{:?}", shell.said());
+    assert!(!bar_marked(&shell.harness.render_rgba()));
+    shell.harness.render_png(&out.join("editor-right.png"));
     let files = shell
         .accessible()
         .into_iter()

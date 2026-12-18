@@ -156,6 +156,7 @@ fn shelf_driver(theme: Theme) -> Driver {
             material: None,
             over: None,
             reserve: true,
+            selected: false,
             body: Some(Box::new(scaled_dock(0.65, 5, Some(1.2)))),
         },
     );
@@ -609,6 +610,7 @@ fn a_dock_body_keeps_its_band_while_an_item_grows_over_it() {
             material: None,
             over: None,
             reserve: true,
+            selected: false,
             body: Some(Box::new(magnify)),
         },
     );
@@ -777,6 +779,7 @@ fn crowded_shelf_with(theme: Theme) -> Driver {
             material: None,
             over: None,
             reserve: true,
+            selected: false,
             body: Some(Box::new(lane)),
         },
     );
@@ -918,6 +921,7 @@ fn crowded_side_shelf() -> Driver {
             material: None,
             over: None,
             reserve: true,
+            selected: false,
             body: Some(Box::new(lane)),
         },
     );
