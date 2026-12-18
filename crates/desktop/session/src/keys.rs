@@ -452,6 +452,10 @@ impl SessionKeys {
     /// typed for a caller, or one from another device, is replayed as what it was.
     fn hold_for_search(&self, press: &Press) -> bool {
         if press.pressed {
+            // Lock must take effect now, even if the launcher never acquires focus.
+            if self.configured_action(press) == Some(ShortcutAction::Lock) {
+                return false;
+            }
             let person = tilo_session_core::surface::handled_press().is_some();
             self.waiting_held.borrow_mut().insert(press.code, person);
             self.search
@@ -1490,6 +1494,28 @@ mod tests {
                 KeyClaim::TakeRepeating
             );
         }
+    }
+
+    #[test]
+    fn lock_does_not_wait_for_the_search_field() {
+        use tilo_desktop_model::Layout;
+        use tilo_session_core::desktop::state::DesktopHandle;
+
+        let mut keys = keys();
+        let desktop = DesktopHandle::new(Layout::default(), 7);
+        desktop.expect_search();
+        keys.keys.search.desktop = Some(desktop);
+        let letter = key(keysyms::a, Some('a'), KeyModifiers::default());
+        assert_eq!(keys.claim_key(&letter, false, false), KeyClaim::Take);
+        keys.key(&letter);
+        let lock = key(keysyms::l, Some('l'), held("l"));
+        assert_eq!(keys.claim_key(&lock, false, false), KeyClaim::Take);
+        keys.key(&lock);
+        assert_eq!(
+            keys.keys.invocations.borrow().as_slice(),
+            [Invocation::shortcut(ShortcutAction::Lock)]
+        );
+        assert_eq!(keys.keys.search.waiting.borrow().len(), 1);
     }
 
     #[test]
