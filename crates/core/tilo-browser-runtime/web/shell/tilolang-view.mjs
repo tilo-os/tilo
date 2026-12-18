@@ -4469,6 +4469,65 @@ export function mountTilolangApp({
   const deferredProse = new WeakMap();
   const boundEditor = node => node?.matches?.('.w-block-prose') ? node.parentElement.firstElementChild : node;
 
+  // Menu focus takes the browser selection away. Keep offsets in the
+  // displayed line so they survive a switch between textarea and prose.
+  let paragraphSelection = null;
+  function rememberParagraph(target) {
+    const control = boundEditor(target);
+    if (resolvedAppId !== 'so.tilo.notes' || !client?.peer || !control?.matches?.(noteEditor)) return;
+    paragraphSelection = null;
+    const lines = control.value.split('\n');
+    let place, start, end;
+    if (target === control) {
+      const head = control.value.slice(0, control.selectionStart);
+      place = head.split('\n').length - 1;
+      start = head.length - head.lastIndexOf('\n') - 1;
+      end = start + control.selectionEnd - control.selectionStart;
+      if (end > lines[place].length) return;
+    } else {
+      const selection = doc.getSelection();
+      if (!selection?.rangeCount) return;
+      const range = selection.getRangeAt(0);
+      place = [...target.children].findIndex(block => block.contains(range.commonAncestorContainer));
+      if (place < 0 || target.children[place].textContent !== lines[place]) return;
+      const prefix = range.cloneRange();
+      prefix.setStart(target.children[place], 0);
+      end = prefix.toString().length;
+      start = end - range.toString().length;
+    }
+    const {peer, workspace} = client;
+    const {k:key, record, field} = control.dataset;
+    paragraphSelection = {control, peer, workspace, person:peer.userPublicKey, start, end,
+      origin:{key, record, field, place, before:lines[place]}};
+  }
+
+  function restoreParagraph({origin, start, end}, note) {
+    const control = [...surface.querySelectorAll(noteEditor)].find(el => el.dataset.k === origin.key
+      && el.dataset.record === origin.record && el.dataset.field === origin.field);
+    if (!control || control.value.split('\n')[origin.place] !== origin.before) return;
+    note.control = control;
+    note.text = control.value;
+    noteDraft = note;
+    if (!control.hidden) {
+      const offset = control.value.split('\n').slice(0, origin.place).join('\n').length + Number(origin.place > 0);
+      control.focus({preventScroll:true});
+      control.setSelectionRange(offset + start, offset + end);
+      return;
+    }
+    const prose = control.parentElement.querySelector('.w-block-prose');
+    const block = prose?.children[origin.place];
+    if (!block || block.textContent !== origin.before) return;
+    prose.focus({preventScroll:true});
+    const point = offset => {
+      const walker = doc.createTreeWalker(block, NodeFilter.SHOW_TEXT);
+      for (let node; (node = walker.nextNode()); offset -= node.length) {
+        if (offset <= node.length) return [node, offset];
+      }
+      return [block, block.childNodes.length];
+    };
+    doc.getSelection().setBaseAndExtent(...point(start), ...point(end));
+  }
+
   // Reading innerText here would force layout on every keystroke and save
   // Chromium's caret placeholder (<br> or a second terminal newline).
   function proseText(prose) {
@@ -4605,6 +4664,15 @@ export function mountTilolangApp({
       const reply = control.matches('.w-msg [data-icon="reply"]');
       const dismiss = control.matches('.w-docked-foot .w-quote [data-ev="dismiss"]');
       const dock = (reply || dismiss) && control.closest('.w-docked');
+      if (cmd.event === 'choose' && control.closest('.w-toolbar .w-menu-popup') && paragraphSelection) {
+        const {control:editor, origin} = paragraphSelection;
+        if (sameSession(paragraphSelection) && surface.contains(editor) && editor.dataset.k === origin.key
+            && editor.dataset.record === origin.record && editor.dataset.field === origin.field
+            && editor.value.split('\n')[origin.place] === origin.before) {
+          if (noteDraft?.sequence.refused) return refuseNote(noteDraft);
+          cmd.paragraph = origin;
+        }
+      }
       const result = sendWebCmd(cmd, {submitted, gesture:control});
       if (result?.ok && dock?.isConnected) {
         const foot = dock.querySelector(':scope > .w-docked-foot');
@@ -6361,7 +6429,13 @@ export function mountTilolangApp({
             call._copy = copyMessage(gesture, call.resource);
           }
         }
-        if (cmd.note && pressed.length) {
+        const selection = res.formatted && cmd.paragraph && paragraphSelection;
+        if (selection && pressed.length) {
+          const {control, peer, person, workspace, origin:{record, field}} = selection;
+          note = {control, peer, person, workspace, record, field, text:control.value,
+            sequence:noteDraft?.control === control ? noteDraft.sequence : {refused:false}};
+        }
+        if ((cmd.note || res.formatted) && pressed.length) {
           const [p] = pressed;
           if (!note || pressed.length !== 1 || p.resource !== note.record
               || !['edit-block', 'delete-block'].includes(p.action)
@@ -6393,7 +6467,12 @@ export function mountTilolangApp({
           documentReady = false;
           documentView.changed(null);
         }
+        if (selection && note) {
+          if (noteDraft?.control === note.control) noteDraft = null;
+          paragraphSelection = null;
+        }
         if (typeof res.body === 'string') applyWebBody(res.body, {submitted});
+        if (selection && note) restoreParagraph(selection, note);
         const createsAndOpens = pressed.some(p => p && !p.call_id && p.opens);
         const afterRecord = activeRecordControl()?.dataset?.record ?? '';
         if (
@@ -6864,6 +6943,13 @@ export function mountTilolangApp({
   surface.addEventListener('pointerdown', ev => {
     if (ev.button !== 0) return;
 
+    // Capture the selection on blur before the pointer can move it.
+    // Some browsers leave the editor focused on toolbar presses.
+    if (resolvedAppId === 'so.tilo.notes' && ev.target.closest?.('.w-toolbar')
+        && surface.contains(doc.activeElement) && boundEditor(doc.activeElement)?.matches?.(noteEditor)) {
+      doc.activeElement.blur();
+    }
+
     // 1. CurveEditor control point drag
     const curvePt = ev.target?.closest?.('.w-curve-pt');
     if (curvePt) {
@@ -7303,6 +7389,7 @@ export function mountTilolangApp({
   }, true);
 
   surface.addEventListener('focusout', ({target}) => {
+    rememberParagraph(target);
     flushPendingEditPressed();
     target = boundEditor(target);
     const next = deferredProse.get(target);
@@ -7318,6 +7405,7 @@ export function mountTilolangApp({
   // Tab can land below a pinned heading. The browser still considers
   // the whole control visible, so account for the heading ourselves.
   surface.addEventListener('focusin', ({target}) => {
+    if (paragraphSelection && !target.closest?.('.w-toolbar')) paragraphSelection = null;
     if (target.matches?.('.w-list-group :is(.w-open-item, .w-row-check):focus-visible')) revealOverviewRow(target);
   });
   surface.addEventListener('keydown', ev => {

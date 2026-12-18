@@ -8669,3 +8669,51 @@ test('a table preview stays read-only beside an editable sheet', async t => {
   })()`);
   assert.deepEqual(result, ['Pier (static)', 'Pier']);
 });
+
+test('a style choice follows the selected note line between plain and styled editing', async t => {
+  const tab = await fixture(t, `
+    export default function init() {}
+    const resource = 'tl:so.tilo.notes:root-book/one';
+    function body(level) {
+      return '<div class="w-toolbar"><div class="w-menu-popup"><button data-k="style" data-ev="choose" data-a="fire">Style</button></div></div>'
+        + '<div class="w-prose-field"><textarea class="w-block-editor" data-k="words" data-field="body" data-record="' + resource + '">Oak\\nGreen lake</textarea>'
+        + (level ? '<div class="w-block-prose" hidden><div>Oak</div><div role="heading"><strong>Green</strong> lake</div></div>' : '') + '</div>';
+    }
+    export function web_open_app() { return JSON.stringify({ok:true,handle:1,body:body(0)}); }
+    export function web_act(_, raw) {
+      const {paragraph} = JSON.parse(raw);
+      if (!paragraph) return '{"ok":true}';
+      const heading = window.calls.length ? 0 : 1;
+      return JSON.stringify({ok:true, formatted:true, body:body(heading),
+        pressed:[{action:'edit-block', resource, argument:{block:paragraph.field+'.'+paragraph.place,
+          before:paragraph.before,text:paragraph.before,heading}}]});
+    }
+    export function web_close_app() {}
+  `);
+  await tab.evaluate(`(async () => {
+    const {mountTilolangApp} = await import('/shell/tilolang-view.mjs');
+    window.calls = [];
+    const client = {workspace:'garden',peer:{workspace:'garden',resourceScope:{workspace:'garden'},userPublicKey:'editor'},
+      onChanges(){return ()=>{};},resolveTarget(provider,action,{resource}){return {provider,address:{resource,action}}},
+      invoke(target, args){calls.push(args);return {};}};
+    await new Promise(onReady => window.pane = mountTilolangApp({client, container:document.body,
+      appDir:'apps/tl/notes', appId:'so.tilo.notes', onReady}));
+    window.chooseStyle = () => {
+      const tool = pane.surface.querySelector('button');
+      tool.focus();
+      tool.click();
+    };
+    const field = pane.surface.querySelector('textarea');
+    field.focus();
+    field.setSelectionRange(6,12);
+    chooseStyle();
+  })()`);
+  await tab.waitFor('calls.length === 1', {timeout:3000});
+  assert.equal(await tab.evaluate('document.getSelection().toString()'), 'een la');
+  await tab.evaluate('chooseStyle()');
+  await tab.waitFor('calls.length === 2', {timeout:3000});
+  assert.deepEqual(await tab.evaluate('calls'), [1,0].map(heading => ({
+    block:'tl:so.tilo.notes:root-book/one#body.1',before:'Green lake',text:'Green lake',heading,
+  })));
+  assert.deepEqual(await tab.evaluate('[document.activeElement.selectionStart,document.activeElement.selectionEnd]'), [6,12]);
+});

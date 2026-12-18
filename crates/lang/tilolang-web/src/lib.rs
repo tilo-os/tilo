@@ -791,15 +791,35 @@ pub fn web_act(handle: u32, cmd_json: &str) -> String {
     };
     with_web_page(handle, |page| {
         if cmd.get("kind").and_then(Json::as_str) == Some("edit") && cmd.get("note").is_some() {
-            let pressed = page.edit_note(&cmd)?;
+            let pressed = page.edit_note(&cmd, None)?;
             return Ok(json!({ "body": page.render(), "pressed": pressed }));
         }
+        let paragraph = cmd
+            .get("paragraph")
+            .filter(|_| cmd["kind"] == "fire" && cmd["event"] == "choose");
+        let previous = paragraph.and_then(|origin| page.note_format(origin));
         let body = page.act_with_drag(&cmd, dragged.as_deref())?;
         let event = cmd
             .get("ev")
             .or_else(|| cmd.get("event"))
             .and_then(Json::as_str);
         let pressed = page.pressed_for_event(event == Some("drop"));
+        // Only a new command emitted by the bound editor can style a selection.
+        if pressed.is_empty()
+            && let Some(origin) = paragraph
+            && let Some(command) = page.note_format(origin)
+            && previous.as_ref() != Some(&command)
+            && let Some((level, _)) = command
+                .strip_prefix("heading:")
+                .and_then(|rest| rest.split_once(':'))
+        {
+            let edit = json!({"key":origin["key"], "note":origin, "text":origin["before"]});
+            let pressed = page.edit_note(
+                &edit,
+                Some(level.parse().map_err(|_| "Invalid heading level.")?),
+            )?;
+            return Ok(json!({"body":page.render(),"pressed":pressed,"formatted":true}));
+        }
         Ok(json!({ "body": body, "pressed": pressed }))
     })
 }

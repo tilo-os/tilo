@@ -9,9 +9,26 @@ const CHANGED: &str = "The note changed. Copy your edit before reopening it.";
 const UNSAVED: &str = "This layout can’t be edited here. Copy your changes before leaving.";
 
 impl WebUiPage {
+    pub(crate) fn note_format(&self, origin: &Json) -> Option<String> {
+        let (_, node) = self.window.find_node(origin["key"].as_str()?)?;
+        let mut value = node.props.get("format")?;
+        while let WireVal::Opt(Some(inner)) = value {
+            value = inner;
+        }
+        if let WireVal::Text(command) = value {
+            Some(command.clone())
+        } else {
+            None
+        }
+    }
+
     /// The DOM identifies the control the event came from. Resolve its actual
     /// receiver from the running view, never from the current sidebar selection.
-    pub(crate) fn edit_note(&mut self, cmd: &Json) -> Result<Vec<Json>, String> {
+    pub(crate) fn edit_note(
+        &mut self,
+        cmd: &Json,
+        heading: Option<i64>,
+    ) -> Result<Vec<Json>, String> {
         let key = cmd["key"].as_str().ok_or(CHANGED)?;
         let origin = &cmd["note"];
         let (level, node) = self.window.find_node(key).ok_or(CHANGED)?;
@@ -54,7 +71,7 @@ impl WebUiPage {
         }
         let before = origin["before"].as_str().ok_or(CHANGED)?;
         let text = cmd["text"].as_str().ok_or(CHANGED)?;
-        if before == text {
+        if before == text && heading.is_none() {
             return Ok(Vec::new());
         }
         let Some(WireVal::Rich(base)) = self.window.bound_value(level, key) else {
@@ -68,10 +85,21 @@ impl WebUiPage {
         {
             return Err(CHANGED.to_owned());
         }
-        let (edits, place, old, new) = paragraph_edit(base.clone(), before, text)?;
+        let (edits, place, old, new) = if let Some(level) = heading {
+            let place = origin["place"]
+                .as_u64()
+                .and_then(|p| usize::try_from(p).ok())
+                .ok_or(CHANGED)?;
+            heading_edit(base, place, before, level)?
+        } else {
+            paragraph_edit(base.clone(), before, text)?
+        };
         let action = EDIT_BLOCK_ACTION;
-        let argument =
+        let mut argument =
             serde_json::json!({"block":format!("{field}.{place}"), "before":old, "text":new});
+        if let Some(level) = heading {
+            argument["heading"] = level.into();
+        }
         // The normal local edit enforces the view's write boundary. Only an
         // applied gesture may enter the browser's signed action queue.
         let wanted = edits.now.clone();
@@ -87,7 +115,8 @@ impl WebUiPage {
         let shown = view.borrow();
         if shown.bound_field_binding(key) != Some((at, field))
             || !matches!(shown.bound_value(key), Some(RtVal::Rich(now))
-                if now.blocks.get(place).map(|b| &b.text) == wanted.blocks.get(place).map(|b| &b.text))
+                if now.blocks.get(place).map(|b| &b.text) == wanted.blocks.get(place).map(|b| &b.text)
+                    && (heading.is_none() || tilolang_runtime::rich::wire_of(&now).blocks.get(place) == wanted.blocks.get(place)))
             || !self.take_pressed().is_empty()
         {
             return Err(CHANGED.to_owned());
@@ -101,6 +130,30 @@ impl WebUiPage {
             "resource": resource, "action": action, "argument": argument
         })])
     }
+}
+
+fn heading_edit(
+    base: &RichText,
+    place: usize,
+    before: &str,
+    level: i64,
+) -> Result<(RichEdits, usize, String, String), &'static str> {
+    let mut now = base.clone();
+    tilolang_tilo::paragraph::set_heading(
+        now.blocks.get_mut(place).ok_or(CHANGED)?,
+        before,
+        level,
+    )?;
+    Ok((
+        RichEdits {
+            base: base.clone(),
+            now,
+            ..Default::default()
+        },
+        place,
+        before.into(),
+        before.into(),
+    ))
 }
 
 // Compare the gesture with what the person actually saw. An unrelated

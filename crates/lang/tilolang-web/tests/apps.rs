@@ -821,6 +821,92 @@ fn a_page_opened_with_a_file_shows_what_the_app_made_of_it() {
 }
 
 #[test]
+fn note_style_choices_keep_marks_and_offer_the_selected_paragraph() {
+    use base64::Engine as _;
+    let bytes = base64::engine::general_purpose::STANDARD.encode("# Plan\n\n**First**\n\nSecond");
+    let options = serde_json::json!({"scenario":"", "open":{"name":"plan.md", "bytes":bytes}});
+    let answer = open(
+        &files_json(&app_files()),
+        "apps/tl/notes",
+        &options.to_string(),
+    );
+    let page = handle(&answer);
+    let body = answer["body"].as_str().expect("a note");
+    assert!(body.contains("<strong>First</strong>"));
+    let editor = body
+        .split_once(r#"<textarea class="w-block-editor""#)
+        .expect("body editor")
+        .1
+        .split_once('>')
+        .expect("open tag")
+        .0;
+    let attr = |name: &str| {
+        editor
+            .split_once(&format!("{name}=\""))
+            .expect("attribute")
+            .1
+            .split_once('"')
+            .expect("value")
+            .0
+    };
+    let field = attr("data-field");
+    let record = attr("data-record");
+    let choose = |body: &str, choice: &str, before: &str| {
+        let key = body
+            .split('<')
+            .find(|tag| {
+                tag.contains(r#"aria-label="Text style""#) && tag.contains("data-menu-toggle")
+            })
+            .unwrap()
+            .split_once(r#"data-menu-toggle=""#)
+            .unwrap()
+            .1
+            .split('"')
+            .next()
+            .unwrap();
+        let act = |cmd: Json| {
+            serde_json::from_str::<Json>(&tilolang_web::web_act(page, &cmd.to_string())).unwrap()
+        };
+        let opened = act(serde_json::json!({"kind":"menu_toggle","key":key}));
+        let item = opened["body"]
+            .as_str()
+            .unwrap()
+            .split("<button ")
+            .filter_map(|s| s.split_once("</button>"))
+            .find(|(tag, _)| tag.contains(&format!(">{choice}<")))
+            .unwrap()
+            .0;
+        let item_key = item
+            .split_once(r#"data-k=""#)
+            .unwrap()
+            .1
+            .split('"')
+            .next()
+            .unwrap();
+        act(
+            serde_json::json!({"kind":"fire","key":item_key,"event":"choose",
+            "paragraph":{"key":attr("data-k"),"record":record,"field":field,"before":before,"place":0}}),
+        )
+    };
+    let result = choose(body, "Heading 1", "First");
+    assert_eq!(
+        result["pressed"],
+        serde_json::json!([{"resource":record,"action":"edit-block",
+        "argument":{"block":format!("{field}.0"),"before":"First","text":"First","heading":1}}]),
+        "{}",
+        result["message"]
+    );
+    let styled = result["body"].as_str().unwrap();
+    assert!(styled.contains(r#"aria-level="1""#) && styled.contains("<strong>First</strong>"));
+    let reset = choose(styled, "Body text", "First");
+    assert_eq!(reset["pressed"][0]["argument"]["heading"], 0);
+    let original = reset["body"].as_str().unwrap();
+    assert!(original.contains("<strong>First</strong>"));
+    assert_eq!(choose(original, "Heading 2", "Old")["ok"], false);
+    tilolang_web::app_close(page);
+}
+
+#[test]
 fn typing_in_a_note_offers_only_the_edited_paragraph_of_its_bound_body() {
     use base64::Engine as _;
     let bytes = base64::engine::general_purpose::STANDARD.encode("# Plan\n\n**First**\n\nSecond");
