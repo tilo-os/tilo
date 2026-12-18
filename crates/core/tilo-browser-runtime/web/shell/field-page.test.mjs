@@ -2343,6 +2343,42 @@ test('a busy floating dock fits the last app and recovers its preferred size on 
   await tab.waitFor('face() > 37 && lane.scrollWidth <= lane.clientWidth');
 });
 
+test('the glass side dock stays within its band under a menu bar', async t => {
+  const tab = await dockFixture(t);
+  const point = await tab.evaluate(`(() => {
+    const dock = document.querySelector('.w-chrome-body[data-edge=leading]');
+    dock.setAttribute('data-glass','');
+    dock.style.margin = '0';
+    const layer = document.createElement('div');
+    layer.className = 'w-layer';
+    layer.style.cssText = 'position:absolute;top:60px;left:0;width:100px;height:290px;overflow:visible';
+    const band = document.createElement('div');
+    band.className = 'w-col';
+    band.dataset.at = 'center';
+    dock.before(layer);
+    layer.append(band);
+    band.append(dock);
+    const rect = dock.getBoundingClientRect();
+    const first = dock.querySelector('button').getBoundingClientRect();
+    return {centre:rect.top+rect.height/2, x:first.x+first.width/2,y:first.y+first.height/2};
+  })()`);
+  assert.ok(Math.abs(point.centre - 205) < 1, JSON.stringify(point));
+  await tab.send('Input.dispatchMouseEvent',{type:'mouseMoved', x:point.x,y:point.y});
+  const sizes = await settledDock(tab,true);
+  assert.ok(sizes[0] > sizes.at(-1));
+  const shelf = await tab.evaluate(`(() => {
+    const dock = document.querySelector('.w-chrome-body[data-edge=leading]');
+    const rim = getComputedStyle(dock,'::before');
+    const glass = getComputedStyle(dock,'::after');
+    const m = new DOMMatrix(rim.transform);
+    const r = dock.getBoundingClientRect();
+    return {top:r.top + m.f - (m.d - 1)*r.height/2,
+      bottom:r.bottom + m.f + (m.d - 1)*r.height/2, mask:glass.clipPath};
+  })()`);
+  assert.ok(shelf.top >= 60 && shelf.bottom <= 350,JSON.stringify(shelf));
+  assert.match(shelf.mask,/^inset/);
+});
+
 test('a dock handle keeps its hit area and label while hover updates the shell', async t => {
   const tab = await dockFixture(t, '<div class="w-drawing" data-k="resize" data-drag-start data-hover ' +
     'aria-label="Resize dock" style="flex:none;width:16px;height:16px">' +
@@ -2359,6 +2395,12 @@ test('a dock handle keeps its hit area and label while hover updates the shell',
   await move(x,y);
   const lifted = await settledDock(tab,false);
   const [gx,gy] = await tab.evaluate("centre(document.querySelector('[data-drag-start]'))");
+  // Passing the divider on the way to another icon does not repaint the shell.
+  await tab.evaluate(`(() => {
+    const shape = document.querySelector('[data-hover] rect');
+    shape.dispatchEvent(new PointerEvent('pointermove', {bubbles:true, pointerType:'mouse'}));
+    shape.dispatchEvent(new PointerEvent('pointerout', {bubbles:true, relatedTarget:document.body}));
+  })()`);
   await move(gx,gy);
   await move(gx+2,gy);
   await tab.waitFor("document.querySelector('.w-dock-label')?.textContent === 'Resize dock'");

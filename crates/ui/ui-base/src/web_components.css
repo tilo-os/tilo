@@ -4330,7 +4330,26 @@ button.w-quote-lines:hover .w-quote-body { color: inherit; }
 .w-chrome-body[data-glass].rounded:has(.w-magnify)::before,
 .w-chrome-body[data-glass]:not(.rounded):has(.w-magnify) {
   background: var(--tilo-material, var(--tilo-raised));
+}
+/* Keep the backdrop at its original scale. Clipping the glass to the
+   moving rim avoids stretching the wallpaper and resampling the blur. */
+.w-chrome-body[data-glass]:not(.rounded):has(.w-magnify),
+.w-chrome-body[data-glass].rounded:has(.w-magnify)::after {
   backdrop-filter: blur(var(--tilo-material-blur, 24px)) saturate(145%);
+}
+.w-chrome-body[data-glass].rounded:has(.w-magnify)::after {
+  content: ""; position: absolute; pointer-events: none; z-index: -2;
+  --dock-stretch: inherit; --dock-offset: inherit;
+  --bleed: var(--dock-bleed, 0px);
+  --extra: calc((50% - var(--bleed)) * (var(--dock-stretch) - 1));
+  --start: calc(var(--bleed) - var(--extra) + var(--dock-offset));
+  --end: calc(var(--bleed) - var(--extra) - var(--dock-offset));
+  inset: 0 calc(-1 * var(--bleed));
+  clip-path: inset(0 var(--end) 0 var(--start) round 20px);
+}
+.w-chrome-body[data-glass].rounded:has(.w-magnify.vertical)::after {
+  inset: calc(-1 * var(--bleed)) 0;
+  clip-path: inset(var(--start) 0 var(--end) round 20px);
 }
 .w-layer:has(> .w-magnify) { flex: none; height: auto; overflow: visible; }
 .w-layer > .w-magnify:first-child { flex: none; width: auto; height: auto; align-self: center; }
@@ -4567,6 +4586,11 @@ button.w-quote-lines:hover .w-quote-body { color: inherit; }
   max-height: 100%;
   display: flex;
   flex-direction: column;
+}
+/* A centred side dock occupies the first layer. Align it within the
+   workspace band so the wave cannot cover controls in the menu bar. */
+.w-layer > .w-col[data-at="center"]:has(> .w-chrome-body.rounded .w-magnify.vertical) {
+  justify-content: center;
 }
 .w-row > .w-layer:has(> .w-col > .w-chrome-body .w-magnify.vertical) {
   overflow: visible; flex: none;

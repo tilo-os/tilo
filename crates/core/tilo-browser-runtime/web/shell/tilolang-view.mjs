@@ -1928,6 +1928,11 @@ function edgeGestures(surface, send) {
   };
 }
 
+// Crossing the divider on the way to another app should neither flash
+// the resize label nor redraw the shell. A press still acts immediately.
+const dockGrip = '.w-chrome-body:has(.w-magnify) .w-drawing[data-drag-start][data-hover][aria-label]';
+const gripDwell = 110;
+
 // Drawings use fractions of the drawing, including coordinates outside
 // the box. Keep the original box for a grip that moves during its drag.
 function drawingGestures(surface, send) {
@@ -1942,6 +1947,7 @@ function drawingGestures(surface, send) {
   function clearHover() {
     const prior = hovered;
     hovered = null;
+    if (prior?.timer) return win.clearTimeout(prior.timer);
     if (prior && surface.contains(prior.el) && prior.el.dataset.k === prior.key) {
       send({kind:'fire', key:prior.key, event:'hover', value:null});
     }
@@ -1954,9 +1960,15 @@ function drawingGestures(surface, send) {
     const el = shape.parentElement.parentElement;
     const key = el.dataset.k, value = Number(shape.dataset.idx);
     if (hovered?.el === el && hovered.key === key && hovered.value === value) return;
-    if (hovered?.el !== el) clearHover();
-    hovered = {el, key, value};
-    send({kind:'fire', key, event:'hover', value});
+    if (hovered?.el !== el || hovered?.timer) clearHover();
+    const entry = {el, key, value};
+    hovered = entry;
+    const enter = () => {
+      entry.timer = null;
+      send({kind:'fire', key, event:'hover', value});
+    };
+    if (el.matches(dockGrip)) entry.timer = win.setTimeout(enter, gripDwell);
+    else enter();
   });
   listen(surface, 'pointerout', event => {
     if (hovered?.el.contains(event.target) && !hovered.el.contains(event.relatedTarget)) clearHover();
@@ -1994,6 +2006,7 @@ function drawingGestures(surface, send) {
     if (!el) return;
     const box = el.getBoundingClientRect();
     if (!box.width || !box.height) return;
+    if (hovered?.timer) clearHover();
     held = {el, box, id:e.pointerId, key:el.dataset.k};
     e.preventDefault();
     el.setPointerCapture(e.pointerId);
@@ -2024,9 +2037,12 @@ function drawingGestures(surface, send) {
     refresh() {
       if (held && !valid()) reset();
       if (hovered && (!surface.contains(hovered.el) || hovered.el.dataset.k !== hovered.key ||
-          !hovered.el.hasAttribute('data-hover'))) hovered = null;
+          !hovered.el.hasAttribute('data-hover'))) {
+        win.clearTimeout(hovered.timer);
+        hovered = null;
+      }
     },
-    dispose() { reset(); controller.abort(); },
+    dispose() { win.clearTimeout(hovered?.timer); reset(); controller.abort(); },
   };
 }
 
@@ -2531,7 +2547,6 @@ function dockMotion(surface) {
   });
   bounds.observe(surface);
   const shortcut = '.w-magnify > button.icon-only[aria-label]';
-  const resize = '.w-chrome-body:has(.w-magnify) .w-drawing[data-drag-start][data-hover][aria-label]';
   const laneOf = node => node?.closest?.('.w-chrome-body .w-scroll:has(.w-magnify)')
     ?? node?.closest?.('.w-drag-run') ?? null;
   let target, delay, restoreTitle, hintFrame, metrics, keyboard;
@@ -2579,7 +2594,7 @@ function dockMotion(surface) {
       tip = box[face];
       // A paused divider can be shorter than the lifted faces on either
       // side. Keep its label beyond both while pointing at the divider.
-      if (target.matches(resize)) {
+      if (target.matches(dockGrip)) {
         const pick = near ? Math.max : Math.min;
         // The previous sibling can be the entire pinned group.
         const gap = geometry?.grips.find(entry => entry.grip === target)?.gap;
@@ -2611,7 +2626,7 @@ function dockMotion(surface) {
     // Reserve the full lift once. Rewrapping as the icon rises would
     // change the caption's height and force layout on every frame.
     if (edge === 'leading' || edge === 'trailing') {
-      const tile = target.matches(resize) ? target : target.parentElement;
+      const tile = target.matches(dockGrip) ? target : target.parentElement;
       const slot = (tile === target ? tile : tile.parentElement).getBoundingClientRect();
       const bounds = surface.parentElement.getBoundingClientRect();
       const grow = reduced.matches || tile.hasAttribute('data-fixed') ? 0 : Number(tile.style.getPropertyValue('--grow'));
@@ -2628,7 +2643,7 @@ function dockMotion(surface) {
     // A jump can land on a tile's padding just before its face grows
     // under the pointer. Transfer an existing label on that first frame.
     const button = event.target.closest?.(shortcut) ??
-      event.target.closest?.(resize) ??
+      event.target.closest?.(dockGrip) ??
       (hint.isConnected && event.target.matches?.('.w-magnify')
         ? event.target.querySelector(shortcut) : null);
     const focus = event.type === 'focusin';
@@ -2645,7 +2660,8 @@ function dockMotion(surface) {
     target = button;
     restoreTitle = button.title;
     if (restoreTitle) button.removeAttribute('title');
-    if (warm || focus) hintFrame ??= win.requestAnimationFrame(showHint);
+    if (warm && button.matches(dockGrip)) delay = win.setTimeout(showHint, gripDwell);
+    else if (warm || focus) hintFrame ??= win.requestAnimationFrame(showHint);
     else delay = win.setTimeout(showHint, 190);
   }
   function exitHint(event) {
@@ -2769,6 +2785,7 @@ function dockMotion(surface) {
     observer.disconnect();
     const body = run?.closest('.w-chrome-body');
     if (run && !fixed) {
+      body?.style.removeProperty('--dock-bleed');
       body?.style.removeProperty('--dock-stretch');
       body?.style.removeProperty('--dock-offset');
       for (const grip of run.querySelectorAll('.w-drawing[data-drag-start]')) grip.style.removeProperty('--grip-shift');
@@ -2834,13 +2851,19 @@ function dockMotion(surface) {
     const body = run.closest('.w-chrome-body');
     const bounds = body?.getBoundingClientRect();
     const hasHandle = !!body?.querySelector('[data-edge-handle]');
-    const host = surface.getBoundingClientRect();
+    const band = vertical && body?.parentElement.matches('.w-layer > .w-col[data-at="center"]')
+      ? body.parentElement : surface;
+    const host = band.getBoundingClientRect();
     const start = bounds ? (vertical ? bounds.top - host.top : bounds.left - host.left) : 0;
     const end = bounds ? (vertical ? host.bottom - bounds.bottom : host.right - bounds.right) : 0;
     const stretch = body?.classList.contains('rounded') && run.firstElementChild?.[span] <= run[span];
     const fade = win.getComputedStyle(run).getPropertyValue('--tilo-fade').trim() || '130ms';
     const duration = parseFloat(fade) * (fade.endsWith('ms') ? 1 : 1000);
     const slack = items.reduce((sum, item) => sum + item.inset, 0);
+    // Allow for the peak and both shoulders once per layout. The glass
+    // underneath can then stay at a constant resolution throughout a sweep.
+    const bleed = stretch && body.hasAttribute('data-glass')
+      ? Math.ceil(items.reduce((peak,item) => Math.max(peak,item.extent * item.grow), 0) * 2.5) : 0;
     const split = grips.find(g => g.gap > 0 && g.gap < items.length)?.gap;
     // For a divided shelf spend the gaps before expanding by more than
     // one button. Otherwise every distant app travels a full slot as
@@ -2849,7 +2872,7 @@ function dockMotion(surface) {
       items[split].extent - items[split].inset) : Infinity;
     return {vertical, items, grips, split, body, hasHandle, balance:geometry?.vertical === vertical ? geometry.balance : undefined,
       start: Math.max(0, start - 4), end: Math.max(0, end - 4),
-      stretch, slack, divider, size: body?.[span], duration};
+      stretch, slack, divider, bleed, size: body?.[span], duration};
   }
   // A shell patch replaces inline styles. Reapply a held wave without
   // advancing it or remeasuring the handle under the pointer.
@@ -2860,6 +2883,7 @@ function dockMotion(surface) {
         const advance = items[gap]?.start ?? extraSpace;
         grip.style.setProperty('--grip-shift', (offset + advance) + 'px');
       }
+      if (geometry.bleed) body.style.setProperty('--dock-bleed', geometry.bleed + 'px');
       if (geometry.hasHandle) body.style.setProperty('--handle-shift', (room ? offset : 0) + 'px');
       body.style.setProperty('--dock-offset', (room ? extraSpace * .5 + offset : 0) + 'px');
       body.style.setProperty('--dock-stretch', room ? 1 + extraSpace / size : 1);
