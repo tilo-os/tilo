@@ -89,7 +89,7 @@ pub fn install_package(bytes: &[u8], name: &str, pinned: bool) -> Result<Value, 
     }
     // A workspace install records the version before this device fetches it.
     // Reject an incompatible local file before publishing it to other devices.
-    package_store::installer::fits_os(&tapp.meta.manifest).map_err(|error| error.to_string())?;
+    package_store::interfaces::fits_os(&tapp.meta.manifest).map_err(|error| error.to_string())?;
     let surface = app_registry::publisher::entry::surface_hex(bytes)
         .map_err(|error| format!("{name}: {error:#}"))?;
     let manifest = &tapp.meta.manifest.package;

@@ -155,7 +155,7 @@ pub(super) fn install(
     let existing = layers.running();
     let already_installed =
         existing.is_some_and(|row| row.package_id_hex == checked.meta.id.to_hex());
-    super::fits_os(&checked.manifest)?;
+    crate::interfaces::fits_os(&checked.manifest)?;
     let root = dest
         .parent()
         .ok_or_else(|| Error::RuntimeBundle(format!("{} has no parent", dest.display())))?;

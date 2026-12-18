@@ -242,16 +242,8 @@ pub enum Error {
          --ignore-missing-runtime"
     )]
     RequiredRuntimeMissing { package: String, runtime: String },
-    #[error(
-        "{package} {version} needs system interfaces this Tilo does not provide: {unmet}.\n  \
-         It was built for another version of Tilo. Update the system first, or keep the \
-         version you have."
-    )]
-    InterfacesUnmet {
-        package: String,
-        version: String,
-        unmet: String,
-    },
+    #[error(transparent)]
+    InterfacesUnmet(#[from] crate::interfaces::InterfacesUnmet),
     #[error("manifest declares runtime `{0}`, which is not in `<name>/<version>` form")]
     RuntimeReferenceMalformed(String),
     #[error("refusing to install {package}: {reason}")]
@@ -780,24 +772,6 @@ fn missing_required_runtimes(checked: &Checked) -> Result<Vec<String>, Error> {
     Ok(missing)
 }
 
-/// Refuse a package that requires a system interface version this OS does not serve: installed, it
-/// could not work, and it would sit in front of the image's copy that does.
-///
-/// # Errors
-/// Returns [`Error::InterfacesUnmet`] if this system declares incompatible interfaces.
-pub fn fits_os(manifest: &tilo_app_package::Manifest) -> Result<(), Error> {
-    let provided = crate::interfaces::system_interfaces();
-    let unmet = crate::interfaces::unmet(provided.as_ref(), manifest);
-    if unmet.is_empty() {
-        return Ok(());
-    }
-    Err(Error::InterfacesUnmet {
-        package: manifest.package.id.clone(),
-        version: manifest.package.version.clone(),
-        unmet: registry_types::interfaces::describe_unmet(&unmet),
-    })
-}
-
 /// Refuse a package whose tilolang runtime was not built against the Tilo runtime it names: on
 /// Linux that runtime's binary links the Tilo runtime's libraries, which have no stable ABI, so
 /// the pair would fail as the app starts. Elsewhere the tilolang runtime carries what it loads.
@@ -1031,7 +1005,7 @@ pub fn install(
 
     // Dependencies, before anything is stored: a half-succeeded install that then refuses is worse
     // than one that refuses upfront.
-    fits_os(&checked.manifest)?;
+    crate::interfaces::fits_os(&checked.manifest)?;
     satisfy_runtime(&checked, request.ignore_missing_runtime, &mut report)?;
 
     // Into the content store, materialised once; the registry row is the commit point.
@@ -1307,7 +1281,7 @@ pub fn update(
         return Ok(report);
     }
 
-    fits_os(&checked.manifest)?;
+    crate::interfaces::fits_os(&checked.manifest)?;
     satisfy_runtime(&checked, request.ignore_missing_runtime, &mut report)?;
 
     let held = held_below_image(&layers(catalog, &entry.id)?, checked.version());

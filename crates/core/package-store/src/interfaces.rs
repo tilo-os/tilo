@@ -143,6 +143,36 @@ pub fn unmet(provided: Option<&ProvidedInterfaces>, manifest: &Manifest) -> Vec<
     })
 }
 
+#[derive(Debug, thiserror::Error)]
+#[error(
+    "{package} {version} needs system interfaces this Tilo does not provide: {unmet}.\n  \
+     It was built for another version of Tilo. Update the system first, or keep the \
+     version you have."
+)]
+pub struct InterfacesUnmet {
+    package: String,
+    version: String,
+    unmet: String,
+}
+
+/// Refuse a package that requires a system interface version this OS does not serve: installed, it
+/// could not work, and it would sit in front of the image's copy that does.
+///
+/// # Errors
+/// Returns [`InterfacesUnmet`] if this system declares incompatible interfaces.
+pub fn fits_os(manifest: &Manifest) -> Result<(), InterfacesUnmet> {
+    let provided = system_interfaces();
+    let unmet = unmet(provided.as_ref(), manifest);
+    if unmet.is_empty() {
+        return Ok(());
+    }
+    Err(InterfacesUnmet {
+        package: manifest.package.id.clone(),
+        version: manifest.package.version.clone(),
+        unmet: registry_types::interfaces::describe_unmet(&unmet),
+    })
+}
+
 pub fn unmet_at(provided: Option<&ProvidedInterfaces>, manifest_path: &Path) -> Vec<Unmet> {
     let Some(provided) = provided else {
         return Vec::new();
