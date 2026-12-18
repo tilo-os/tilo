@@ -3254,6 +3254,57 @@ test('covered window controls stay behind the front document until their window 
   assert.deepEqual(await tab.evaluate('hits'), ['note','close']);
 });
 
+test('fixed desktop drags stop at the work area and commit the visible geometry', async t => {
+  const css = readFileSync(new URL('../../../../ui/ui-base/src/web_components.css', import.meta.url), 'utf8');
+  const tab = await fixture(t, `
+    export default function init() {}
+    const body = '<div class="w-layer" style="width:460px;height:300px;flex:none">' +
+      '<div class="w-map canvas" data-fixed data-k="desk" tabindex="0" data-drop data-resize>' +
+      '<div class="w-map-pins"><div class="w-map-pin canvas-pin" data-item="note" style="left:40px;top:30px;width:150px;height:110px">' +
+      '<section class="w-window-frame focused"><header class="w-window-bar" data-carries="frame">Note</header>' +
+      '<div class="w-window-body"></div></section><div class="w-pin-grip"></div></div></div></div></div>';
+    export function web_open_app() {
+      window.commands = [];
+      return JSON.stringify({ok:true, handle:1, body});
+    }
+    export function web_act(handle, raw) {
+      window.commands.push(JSON.parse(raw));
+      return JSON.stringify({ok:true, body});
+    }
+    export function web_close_app() {}
+  `);
+  const origin = await tab.evaluate(`(async () => {
+    const {mountTilolangApp} = await import('/shell/tilolang-view.mjs');
+    document.head.appendChild(document.createElement('style')).textContent = ${JSON.stringify(css)};
+    await new Promise(onReady => {
+      window.pane = mountTilolangApp({container:document.body, appDir:'apps/tl/shell',
+        appId:'so.tilo.shell', client:{onChanges(){return ()=>{};}}, onReady});
+    });
+    const {x,y} = document.querySelector('.w-map').getBoundingClientRect();
+    window.frameRect = async () => {
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      const r = document.querySelector('.canvas-pin').getBoundingClientRect();
+      return [r.left-x, r.top-y, r.right-x, r.bottom-y];
+    };
+    return {x,y};
+  })()`);
+  const mouse = (type,x,y) => tab.send('Input.dispatchMouseEvent', {
+    type, x:origin.x+x, y:origin.y+y, button:'left', buttons:type==='mouseReleased'?0:1, clickCount:1,
+  });
+  await mouse('mousePressed', 88, 48);
+  await mouse('mouseMoved', 500, 350);
+  assert.deepEqual(await tab.evaluate('frameRect()'), [310,190,460,300]);
+  await mouse('mouseMoved', 1, 1);
+  assert.deepEqual(await tab.evaluate('frameRect()'), [0,0,150,110]);
+  await mouse('mouseReleased', 1, 1);
+  assert.deepEqual(await tab.evaluate('commands.at(-1).value'), [0,0]);
+  await mouse('mousePressed', 188, 138);
+  await mouse('mouseMoved', 500, 350);
+  assert.deepEqual(await tab.evaluate('frameRect()'), [40,30,460,300]);
+  await mouse('mouseReleased', 500, 350);
+  assert.deepEqual(await tab.evaluate('commands.at(-1).value'), ['note',[420,270]]);
+});
+
 test('canvas gestures keep camera changes local and send logical coordinates through the shell', async t => {
   const css = readFileSync(new URL('../../../../ui/ui-base/src/web_components.css', import.meta.url), 'utf8');
   const tab = await fixture(t, `

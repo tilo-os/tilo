@@ -3627,6 +3627,13 @@ button.w-quote-lines:hover .w-quote-body { color: inherit; }
   position: absolute; box-sizing: border-box; pointer-events: none; border-radius: var(--tilo-radius, 12px);
   border: 1.5px solid var(--tilo-accent); background: var(--tilo-selection-tint);
 }
+/* A fixed desktop confines the frames themselves. Let the 42px blur
+   and its 16px drop fade across the gap above a floating dock. */
+.w-layer:has(> .w-map[data-fixed]),
+.w-map.canvas[data-fixed] {
+  overflow: clip;
+  overflow-clip-margin: 80px;
+}
 /* Let the moving frame cross the band between the desktop and its dock. */
 .w-layer:has(.w-window-frame:is([data-flight-to],[data-restoring])),
 .w-map.canvas:has(.w-window-frame:is([data-flight-to],[data-restoring])) { overflow: visible; }
@@ -3945,6 +3952,7 @@ button.w-quote-lines:hover .w-quote-body { color: inherit; }
   flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; overflow: auto; overscroll-behavior: contain;
 }
 .w-pin-grip { position: absolute; bottom: -4px; right: -4px; width: 22px; height: 22px; cursor: nwse-resize; }
+.w-map[data-fixed] > .w-map-pins > .canvas-pin > .w-pin-grip { bottom: 0; right: 0; }
 .canvas-pin:is(:hover,:focus-within) > .w-pin-grip::after {
   content: ""; position: absolute; inset: 4px; border: solid var(--tilo-accent); border-width: 0 2px 2px 0;
   border-bottom-right-radius: 12px;

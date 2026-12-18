@@ -2997,7 +2997,11 @@ impl Map {
     /// map no longer holds leaves before it is forgotten. Every pin not drawn this frame is
     /// forgotten once its departure ends, so a map of many places only carries motion for the
     /// ones it shows.
-    fn draw_pins(&mut self, ctx: &mut tilo_ui_base::draw::DrawCtx<'_>) {
+    fn draw_pins(
+        &mut self,
+        ctx: &mut tilo_ui_base::draw::DrawCtx<'_>,
+        reach: vello::kurbo::Insets,
+    ) {
         #[allow(
             unused_variables,
             unused_mut,
@@ -3008,23 +3012,19 @@ impl Map {
         let source = tilo_ui_base::motion::input_source();
         let motion = theme.motion();
         // What the region laid out this frame, by key: each pin where its motion has come to.
-        let laid = self.laid.borrow().clone();
-        let keys: Vec<String> = self
-            .pins
-            .iter()
-            .map(|(key, _, _)| key.clone())
-            .filter(|key| laid.contains_key(key))
-            .collect();
         let drawn: Vec<(usize, Rect, tilo_ui_base::motion::Pose)> = {
+            // Layout already indexed the visible places by key. Borrow that
+            // index until painting needs mutable access to the region.
+            let laid = self.laid.borrow();
             let mut placed_pins = self.placed.borrow_mut();
             // A pin that left the map leaves from where it last stood, then is forgotten.
             for (key, placed) in placed_pins.iter_mut() {
-                if !keys.contains(key) && placed.is_visible(now) {
+                if !laid.contains_key(key) && placed.is_visible(now) {
                     let rect = placed.rect(now);
                     placed.follow(rect, false, motion, source, now);
                 }
             }
-            placed_pins.retain(|key, placed| keys.contains(key) || placed.is_visible(now));
+            placed_pins.retain(|key, placed| laid.contains_key(key) || placed.is_visible(now));
             // Where the person last pointed, on screen: an answer arriving grows out of it.
             let corner = self.rect.origin().to_vec2();
             let camera = self.shown.get();
@@ -3034,15 +3034,13 @@ impl Map {
             // Each pin the region holds is drawn where it is laid out, arriving as it does. The
             // region lays the pins out in the map's own coordinates and the pins draw where the
             // map stands, so a pose is taken about the pin as it is drawn.
-            keys.iter()
-                .filter_map(|key| {
+            self.pins
+                .iter()
+                .enumerate()
+                .filter_map(|(index, (key, place, _))| {
                     let placed = placed_pins.get(key)?;
                     let rect = laid.get(key).copied()?;
-                    let index = self.pins.iter().position(|(held, _, _)| held == key)?;
-                    let grows = self
-                        .pins
-                        .get(index)
-                        .is_some_and(|(_, place, _)| place.grows);
+                    let grows = place.grows;
                     placed.is_visible(now).then(|| {
                         let drawn = rect + corner;
                         let progress = placed.progress(now);
@@ -3060,7 +3058,7 @@ impl Map {
                 .collect()
         };
         for (index, rect, pose) in drawn {
-            let bounds = rect.union(pose.drawn_rect(rect));
+            let bounds = rect.union(pose.drawn_rect(rect)).inset(reach);
             let Some(child) = self.region_mut().and_then(|region| region.child_mut(index)) else {
                 continue;
             };
@@ -3674,14 +3672,31 @@ impl Widget for Map {
         self.draw_markers(scene, transform, text, theme, &env);
         self.draw_hint(scene, transform, text, theme);
         self.draw_frame_outline(scene, transform, text, theme);
+        // A fixed desktop bounds its windows at layout. Let their shadows
+        // fall over the wallpaper behind the dock, keeping the camera and
+        // pointer bounds unchanged. During a resize a moving frame can be
+        // outside the new viewport for a few frames and still needs clipping.
+        let reach = if clips && self.contain_pins && !self.world {
+            let reach = tilo_ui_chrome::widget::window_frame::window_reach(theme);
+            let room = viewport - viewport.origin().to_vec2();
+            if self
+                .laid
+                .borrow()
+                .values()
+                .all(|rect| room.contains_rect(*rect))
+            {
+                scene.pop_layer();
+                scene.push_clip_layer(Fill::NonZero, transform, &viewport.inset(reach));
+            }
+            reach
+        } else {
+            vello::kurbo::Insets::ZERO
+        };
         let windows = tilo_ui::control_hints::anchors::windows_drawn();
-        self.draw_pins(&mut tilo_ui_base::draw::DrawCtx::new(
-            scene,
-            transform,
-            text,
-            theme,
-            env.clone(),
-        ));
+        self.draw_pins(
+            &mut tilo_ui_base::draw::DrawCtx::new(scene, transform, text, theme, env.clone()),
+            reach,
+        );
         if clips {
             scene.pop_layer();
         }

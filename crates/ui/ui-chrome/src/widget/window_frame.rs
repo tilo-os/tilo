@@ -1808,7 +1808,7 @@ pub fn corner_radii(
 
 /// The blur kernels and edge extend past the layout box. Keep the same
 /// envelope throughout a focus change, including the last fading sample.
-fn window_reach(theme: &Theme) -> vello::kurbo::Insets {
+pub fn window_reach(theme: &Theme) -> vello::kurbo::Insets {
     let unit = Rect::new(0.0, 0.0, 1.0, 1.0);
     let mut bounds = unit.inflate(2.0, 2.0);
     for layer in std::iter::once(theme.tokens.elevation.window)

@@ -163,6 +163,20 @@ fn a_dock_on_the_foot_magnifies_under_the_pointer() {
     shell
         .harness
         .render_png(&out.join("dock-bottom-magnified-light.png"));
+    // The front window meets the lower edge of the work area. Beside
+    // the floating dock its shadow should fade into the wallpaper, with
+    // no hard horizontal cut where the desktop stops accepting input.
+    let pixels = shell.harness.render_rgba();
+    let lightness = |x: usize, y: usize| {
+        (x..x + 40)
+            .map(|col| u32::from(pixels[(y * 1280 + col) * 4]))
+            .sum::<u32>()
+            / 40
+    };
+    let near = lightness(900, 720);
+    let far = lightness(900, 782);
+    assert!(near + 6 < far, "window shadow: {near} to {far}");
+    assert!(far.abs_diff(lightness(1060, 782)) < 4);
     for theme in ["dark", "light"] {
         let path = out.join(format!("dock-bottom-magnified-{theme}.png"));
         assert!(

@@ -2273,6 +2273,12 @@ function canvasMotion(surface, send) {
         if ((pin && !accepts(mode)) || (fixed && !pin && !accepts('press'))) return;
         gesture = {mode, pin, handle, start, style:pin?.style.cssText,
           width:pin?.offsetWidth, height:pin?.offsetHeight, tap:e.button === 0};
+        if (fixed && pin) {
+          // Cache the available travel before translating the window. This
+          // avoids measuring each pin during motion or snapping back on drop.
+          const left = pin.offsetLeft, top = pin.offsetTop;
+          gesture.room = {left, top, width:map.clientWidth - left, height:map.clientHeight - top};
+        }
         map.focus({preventScroll:true});
       }
       e.preventDefault();
@@ -2300,10 +2306,18 @@ function canvasMotion(surface, send) {
         return;
       }
       g.delta = [Math.round(dx/scale), Math.round(dy/scale)];
+      if (g.room && g.mode === 'drop') {
+        g.delta[0] = Math.max(-g.room.left, Math.min(g.room.width - g.width, g.delta[0]));
+        g.delta[1] = Math.max(-g.room.top, Math.min(g.room.height - g.height, g.delta[1]));
+      }
       const [u,v] = logical(g.start), [a,b] = logical(at);
       g.rect = g.mode === 'resize'
         ? [0,0,Math.max(120,g.width+g.delta[0]),Math.max(88,g.height+g.delta[1])]
         : [Math.min(u,a),Math.min(v,b),Math.abs(a-u),Math.abs(b-v)];
+      if (g.room && g.mode === 'resize') {
+        g.rect[2] = Math.min(g.room.width, g.rect[2]);
+        g.rect[3] = Math.min(g.room.height, g.rect[3]);
+      }
       schedule();
     }
     listen('pointermove', move);
