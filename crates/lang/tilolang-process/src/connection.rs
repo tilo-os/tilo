@@ -472,6 +472,10 @@ fn asked(command: &[u8]) -> &'static str {
 }
 
 impl Port for CallPort {
+    fn observe_rich(&self) -> bool {
+        true
+    }
+
     fn command(&self, command: Command) -> Result<Reply, String> {
         if self.unwoken.get() {
             return Err(UNWOKEN.to_owned());
@@ -601,6 +605,7 @@ mod cost_tests {
     /// says it is answering: while it is not, a command is taken and never answered, as a store
     /// that hangs on one does.
     struct DeafStore {
+        device: Option<Rc<tilo_resource_store::LocalPort>>,
         route: RouteSpec,
         answering: Rc<Cell<bool>>,
         asked: bool,
@@ -621,8 +626,12 @@ mod cost_tests {
                 } if self.answering.get() => {
                     let result = serde_json::from_slice::<Command>(&command)
                         .map_err(|error| error.to_string())
-                        .and_then(|_command| {
-                            serde_json::to_vec(&Reply::Count(0)).map_err(|error| error.to_string())
+                        .and_then(|command| match &self.device {
+                            Some(port) => port.command(command),
+                            None => Ok(Reply::Count(0)),
+                        })
+                        .and_then(|reply| {
+                            serde_json::to_vec(&reply).map_err(|error| error.to_string())
                         });
                     self.inbox
                         .borrow_mut()
@@ -854,11 +863,124 @@ mod cost_tests {
         );
     }
 
+    fn note_connection(device: Rc<tilo_resource_store::LocalPort>) -> Connection {
+        let route = RouteSpec::app("so.tilo.notes", uuid::Uuid::new_v4());
+        let mut manager = CollaborationManager::with_peer_transport(DeafStore {
+            route: route.clone(),
+            answering: Rc::new(Cell::new(true)),
+            asked: false,
+            inbox: Rc::default(),
+            device: Some(device),
+        });
+        assert!(manager.send(CollabRequest::Hello {
+            app_id: route.app_id.clone(),
+            cluster_id: route.cluster_id,
+            record: None,
+            resource_type: None,
+            handle: None,
+        }));
+        manager.poll();
+        Connection::new(manager).unwrap()
+    }
+
+    #[test]
+    fn native_rich_call_port_keeps_a_peer_paragraph_after_a_stale_edit() {
+        use collab_types::store::{Resource, wire::Edit};
+        use serde_json::json;
+        use tilo_resource_store::{LocalPort, Stamp};
+        let device = Rc::new(LocalPort::in_memory());
+        device.declare(tilo_resource_store::Schema {
+            types: vec![tilo_resource_store::Type {
+                name: "Note".into(),
+                fields: Vec::new(),
+                nested: Vec::new(),
+                live: None,
+                founding: Vec::new(),
+                origin: None,
+                version: 1,
+            }],
+            ..tilo_resource_store::Schema::default()
+        });
+        let connection = note_connection(device.clone());
+        let port = connection.port(None);
+        assert!(port.observe_rich());
+        let stamp = |inv: &str| Stamp {
+            invoker: "ada".into(),
+            invocation: inv.into(),
+            verb: "edit".into(),
+            membership: vec!["member".into()],
+            ..Stamp::default()
+        };
+        device
+            .command(Command::Put {
+                kind: "Note".into(),
+                id: "n".into(),
+                resource: Resource {
+                    readers: "*".into(),
+                    parent: None,
+                    order: None,
+                    fields: std::collections::BTreeMap::default(),
+                    read: None,
+                },
+                stamp: stamp("create"),
+            })
+            .unwrap();
+        let change = |inv: &str, heads, blocks: serde_json::Value| Command::Edit {
+            kind: "Note".into(),
+            id: "n".into(),
+            stamp: stamp(inv),
+            edits: vec![Edit::ObservedRich {
+                gesture: true,
+                heads,
+                field: "body".into(),
+                value: json!({"blocks":blocks}),
+            }],
+        };
+        let block = |text: &str| json!({"kind":"paragraph","text":text});
+        let observe = || {
+            port.command(Command::ObserveRich {
+                kind: "Note".into(),
+                id: "n".into(),
+            })
+            .unwrap()
+        };
+        device
+            .command(change("start", vec![], json!([block("Lake")])))
+            .unwrap();
+        let Reply::ObservedRich { heads, .. } = observe() else {
+            panic!("missing heads")
+        };
+        device
+            .command(change(
+                "other",
+                heads.clone(),
+                json!([block("Lake"), block("Pier")]),
+            ))
+            .unwrap();
+        assert!(matches!(
+            port.command(change("mine", heads.clone(), json!([block("Lake!")]))),
+            Ok(Reply::Written)
+        ));
+        assert!(port.command(change("stale", heads, json!([]))).is_err());
+        let Reply::ObservedRich {
+            content: Some(body),
+            ..
+        } = observe()
+        else {
+            panic!("missing note")
+        };
+        assert_eq!(
+            body.get("body"),
+            Some(&json!({"blocks":[block("Lake!"),block("Pier")]}))
+        );
+    }
+
     #[test]
     fn a_command_the_store_never_answers_fails_alone_and_the_next_is_answered() {
         let route = RouteSpec::app("so.tilo.deaf", uuid::Uuid::new_v4());
         let answering = Rc::new(Cell::new(false));
         let mut manager = CollaborationManager::with_peer_transport(DeafStore {
+            device: None,
             route: route.clone(),
             answering: Rc::clone(&answering),
             asked: false,

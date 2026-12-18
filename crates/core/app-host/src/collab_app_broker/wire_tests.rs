@@ -453,6 +453,23 @@ async fn a_change_crosses_the_wire_to_the_other_windows_on_the_record() {
             let subscription = watcher.follow_context().await;
             author.follow_context().await;
 
+            // A newer observation request is refused on its own call.
+            // The same channel can still write and the peer still follows it.
+            let record = author.channel.clone();
+            let unsupported = author
+                .call(Operation::Command {
+                    record,
+                    service: Service::Resources,
+                    body: br#"{"ObserveRich/999":{"kind":"Note","id":"a"}}"#.to_vec(),
+                    on_behalf_of: Vec::new(),
+                })
+                .await;
+            assert!(
+                unsupported
+                    .unwrap_err()
+                    .contains("unknown variant `ObserveRich/999`")
+            );
+
             let mut note = automerge::AutoCommit::new();
             let change = titled(&mut note, "Standup");
             assert!(matches!(

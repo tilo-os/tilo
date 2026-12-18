@@ -15,6 +15,11 @@ use crate::{Schema, Store};
 
 /// The device's store, as an app asks it. Each command is answered before the next is sent.
 pub trait Port {
+    /// Bound rich edits cross a serialization boundary on this port.
+    fn observe_rich(&self) -> bool {
+        false
+    }
+
     /// Carries out `command`: a write, or a read as the person the app acts for may read.
     ///
     /// # Errors

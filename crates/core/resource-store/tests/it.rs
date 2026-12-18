@@ -2861,6 +2861,164 @@ mod store {
         }
     }
 
+    fn observed_heads(here: &Store) -> Vec<String> {
+        use collab_types::store::wire::{Command, Reply};
+        use tilo_resource_store::wire::read;
+        let observe = Command::ObserveRich {
+            kind: ISSUE.into(),
+            id: "a".into(),
+        };
+        assert!(read(here, &observe, &|_| false).is_none());
+
+        let bytes = serde_json::to_vec(&observe).unwrap();
+        let reply = read(here, &serde_json::from_slice(&bytes).unwrap(), &|_| true).unwrap();
+        let Reply::ObservedRich { heads, .. } =
+            serde_json::from_slice(&serde_json::to_vec(&reply).unwrap()).unwrap()
+        else {
+            panic!("missing observation")
+        };
+        heads
+    }
+
+    #[test]
+    fn observed_rich_refuses_a_suffix_on_a_reused_unnamed_map() {
+        use automerge::ReadDoc as _;
+        use collab_types::store::wire::Edit;
+        use serde_json::json;
+        use tilo_resource_store::wire::write;
+
+        let mut here = draft_issue_store();
+        let send = |store: &mut Store, heads, text: &str, call| {
+            let edit = Edit::ObservedRich {
+                gesture: true,
+                field: "body".into(),
+                value: json!({"blocks":[{"kind":"paragraph","text":text}]}),
+                heads,
+            };
+            let bytes = serde_json::to_vec(&draft_edit(edit, call)).unwrap();
+            write(store, serde_json::from_slice(&bytes).unwrap())
+        };
+        let paragraph = |store: &mut Store| {
+            let doc = store.content_document(ISSUE, "a").unwrap().unwrap();
+            let (_, body) = doc.get(automerge::ROOT, "body").unwrap().unwrap();
+            let (_, blocks) = doc.get(&body, "blocks").unwrap().unwrap();
+            doc.get(&blocks, 0).unwrap().unwrap().1
+        };
+        send(&mut here, vec![], "Lake", "lake").unwrap();
+        let old = observed_heads(&here);
+        let anchor = paragraph(&mut here);
+        send(&mut here, old.clone(), "Pier", "pond").unwrap();
+        assert_eq!(paragraph(&mut here), anchor);
+        let current = observed_heads(&here);
+        let stale = send(&mut here, old, "Lake!", "stale");
+        assert_eq!(
+            content_of(&here).unwrap()["body"]["blocks"][0]["text"],
+            "Pier"
+        );
+        assert!(stale.is_err());
+        assert_eq!(observed_heads(&here), current);
+        send(&mut here, current, "Pier!", "fresh").unwrap();
+        assert_eq!(
+            content_of(&here).unwrap()["body"]["blocks"][0]["text"],
+            "Pier!"
+        );
+    }
+
+    #[test]
+    fn observed_rich_survives_serialization_and_checks_the_original_object() {
+        use collab_types::store::wire::{Command, Edit};
+        use serde_json::json;
+        use tilo_resource_store::wire::write;
+        let mut here = draft_issue_store();
+        let block = |text: &str| json!({"kind":"paragraph","text":text});
+        let send = |here: &mut Store, heads: Vec<String>, blocks: serde_json::Value, inv: &str| {
+            let command = draft_edit(
+                Edit::ObservedRich {
+                    gesture: true,
+                    field: "body".into(),
+                    value: json!({"blocks":blocks}),
+                    heads,
+                },
+                inv,
+            );
+            let bytes = serde_json::to_vec(&command).unwrap();
+            assert!(String::from_utf8_lossy(&bytes).contains("EditRich/1"));
+            write(here, serde_json::from_slice(&bytes).unwrap())
+        };
+        let heads = observed_heads;
+        send(&mut here, vec![], json!([block("Lake")]), "i2").unwrap();
+        let seen = heads(&here);
+        send(
+            &mut here,
+            seen.clone(),
+            json!([block("Lake"), block("Pier")]),
+            "i3",
+        )
+        .unwrap();
+        send(&mut here, seen.clone(), json!([block("Lake!")]), "i4").unwrap();
+        let body = |s: &Store| content_of(s).unwrap()["body"]["blocks"].clone();
+        assert_eq!(body(&here), json!([block("Lake!"), block("Pier")]));
+        assert!(send(&mut here, seen, json!([]), "i5").is_err());
+        assert_eq!(body(&here), json!([block("Lake!"), block("Pier")]));
+        let invalid = vec!["ab".repeat(32)];
+        assert!(send(&mut here, invalid, json!([block("Lost")]), "bad").is_err());
+        write(
+            &mut here,
+            Command::Undo {
+                invocation: "i4".into(),
+                stamp: stamp("edit", "undo"),
+            },
+        )
+        .unwrap();
+        assert_eq!(body(&here), json!([block("Lake"), block("Pier")]));
+        let prior = heads(&here);
+        send(
+            &mut here,
+            prior.clone(),
+            json!([block("Lake!"), block("Pier")]),
+            "type",
+        )
+        .unwrap();
+        send(
+            &mut here,
+            prior,
+            json!([block("Lake"), block("New"), block("Pier")]),
+            "insert",
+        )
+        .unwrap();
+        assert_eq!(
+            body(&here),
+            json!([block("Lake!"), block("New"), block("Pier")])
+        );
+        let now = heads(&here);
+        send(&mut here, now, json!([block("Same"), block("Same")]), "i6").unwrap();
+        let old = heads(&here);
+        send(&mut here, old.clone(), json!([block("Same")]), "i7").unwrap();
+        let one = heads(&here);
+        send(&mut here, one, json!([block("Same"), block("Same")]), "i8").unwrap();
+        assert!(send(&mut here, old, json!([block("Same"), block("Lost")]), "i9").is_err());
+        assert_eq!(body(&here), json!([block("Same"), block("Same")]));
+        let both = heads(&here);
+        send(
+            &mut here,
+            both.clone(),
+            json!([block("Same"), block("Same!")]),
+            "i10",
+        )
+        .unwrap();
+        send(
+            &mut here,
+            both,
+            json!([block("Same"), block("?Same")]),
+            "i11",
+        )
+        .unwrap();
+        assert_eq!(body(&here), json!([block("Same"), block("?Same!")]));
+        let now = heads(&here);
+        send(&mut here, now, json!([]), "i12").unwrap();
+        assert_eq!(body(&here), json!([]));
+    }
+
     #[test]
     fn concurrent_rich_writes_keep_appends_and_refuse_stale_replacements() {
         use collab_types::store::wire::Edit;

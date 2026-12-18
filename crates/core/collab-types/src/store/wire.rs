@@ -1,6 +1,19 @@
 //! What an app asks of the store, and what it answers: the commands a process sends the device's
 //! workspace service over its port, and their replies. The store carries them out
 //! (`tilo_resource_store::wire`).
+//!
+//! Native bound rich edits negotiate within one resource call. An
+//! `ObserveRich/1` read answered with `ObservedRich/1` pairs the content
+//! with the heads of its document. Only that answer enables `EditRich/1`.
+//! An earlier service rejects the unknown request on that call. The app
+//! can display an ordinary read and keeps its draft, without sending a
+//! fallback Merge. A service change between read and write also fails
+//! closed because the edit has its own versioned discriminator.
+//!
+//! These are transient JSON requests within the existing resource
+//! envelope. Earlier clients retain their original Content and Merge
+//! semantics. Update services first, then editors to enable guarded saves.
+//! A head names an observation and confers no read or write access.
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value as Json;
@@ -238,6 +251,10 @@ pub enum Command {
     /// Whether the workspace keeps every record it holds sealed under its readers' keys: what a
     /// route asks before it opens its record's keys. Answered as [`Reply::Sealed`].
     RecordSealed,
+    /// Negotiate guarded edits. Only an ObservedRich/1 answer authorizes
+    /// use of these heads as an observation, never as a permission.
+    #[serde(rename = "ObserveRich/1")]
+    ObserveRich { kind: String, id: String },
 }
 
 /// One edit of a resource's content.
@@ -309,6 +326,15 @@ pub enum Edit {
         before: Option<Json>,
         #[serde(skip)]
         append_from: Option<usize>,
+    },
+    /// A native editor's value against the content heads it read. An
+    /// earlier decoder must reject the variant, never ignore the guard.
+    #[serde(rename = "EditRich/1")]
+    ObservedRich {
+        gesture: bool,
+        field: String,
+        value: Json,
+        heads: Vec<String>,
     },
 }
 
@@ -415,6 +441,12 @@ pub enum Reply {
     Steps {
         undo: Vec<String>,
         redo: Vec<String>,
+    },
+    /// Read under the same access decision and snapshot as Content.
+    #[serde(rename = "ObservedRich/1")]
+    ObservedRich {
+        content: Option<Json>,
+        heads: Vec<String>,
     },
 }
 
@@ -729,6 +761,50 @@ mod record_wire_tests {
     enum Earlier {
         RecordChanges { after: Vec<String>, from: u64 },
         RecordChange { changes: Bytes, more: bool },
+    }
+
+    #[test]
+    fn observed_rich_requires_an_explicit_reader_and_sends_one_body() {
+        use super::{Edit, MAX_WIRE_BYTES};
+        #[derive(Debug, serde::Deserialize)]
+        enum OldEdit {
+            Merge {},
+            SpliceBlocks {},
+        }
+        #[derive(Debug, serde::Deserialize)]
+        enum OldRead {
+            Content {},
+        }
+        let read = Command::ObserveRich {
+            kind: "Note".into(),
+            id: "a".into(),
+        };
+        let request = serde_json::to_vec(&read).unwrap();
+        assert!(
+            serde_json::from_slice::<OldRead>(&request)
+                .unwrap_err()
+                .to_string()
+                .contains("unknown variant `ObserveRich/1`")
+        );
+        let edit = Edit::ObservedRich {
+            gesture: true,
+            field: "body".into(),
+            heads: vec!["a".repeat(64)],
+            value: serde_json::json!({"blocks":[{"text":"x".repeat(2_100_000)}]}),
+        };
+        let bytes = serde_json::to_vec(&edit).unwrap();
+        assert!(bytes.len() < MAX_WIRE_BYTES && bytes.len() < 2_100_256);
+        assert!(
+            serde_json::from_slice::<OldEdit>(&bytes)
+                .unwrap_err()
+                .to_string()
+                .contains("unknown variant `EditRich/1`")
+        );
+        let legacy = br#"{"Merge":{"field":"body","texts":["text"],"value":{"blocks":[]}}}"#;
+        assert!(matches!(
+            serde_json::from_slice::<Edit>(legacy),
+            Ok(Edit::Merge { .. })
+        ));
     }
 
     /// A command naming its record reaches an earlier service as one it refuses, never as a read

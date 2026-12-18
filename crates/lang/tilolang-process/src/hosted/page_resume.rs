@@ -414,6 +414,10 @@ struct WaitingPort {
 }
 
 impl tilo_resource_store::Port for WaitingPort {
+    fn observe_rich(&self) -> bool {
+        true
+    }
+
     fn command(&self, command: Command) -> Result<Reply, String> {
         if !self.listing.released.get()
             && tilolang_runtime::store::in_render()

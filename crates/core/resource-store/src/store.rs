@@ -401,6 +401,7 @@ fn edit_field(edit: &collab_types::store::wire::Edit) -> &str {
         | Edit::MapPut { field, .. }
         | Edit::MapDelete { field, .. }
         | Edit::Remove { field }
+        | Edit::ObservedRich { field, .. }
         | Edit::Rich { field, .. }
         | Edit::SpliceBlocks { field, .. }
         | Edit::Merge { field, .. } => field,
@@ -2849,7 +2850,7 @@ impl Store {
     }
 
     /// The document holding the content of `id` of `kind`, and the heads it stands at.
-    fn content_heads(&self, kind: &str, id: &str) -> Option<(String, Vec<ChangeHash>)> {
+    pub(crate) fn content_heads(&self, kind: &str, id: &str) -> Option<(String, Vec<ChangeHash>)> {
         let (doc_id, _) = self.content_of(kind, id).ok()?;
         let heads = self.docs.get(&doc_id)?.get_heads();
         Some((doc_id, heads))

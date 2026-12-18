@@ -155,6 +155,7 @@ const RUNTIME_EDIT: &str = "$edit";
 struct Held {
     /// Content revision preceding a paragraph read.
     passage_revision: Option<String>,
+    rich_heads: Option<Vec<String>>,
     kind: String,
     parent: Option<String>,
     order: Option<String>,
@@ -167,6 +168,7 @@ impl Held {
     fn of(kind: &str, indexed: Indexed) -> Self {
         Self {
             passage_revision: None,
+            rich_heads: None,
             kind: kind.to_owned(),
             parent: indexed.parent,
             order: indexed.order,
@@ -234,7 +236,7 @@ enum Before {
     /// Nothing: the resource read from the store.
     Unwritten,
     /// What was written of it, `None` for its removal.
-    Was(Option<Held>),
+    Was(Option<Box<Held>>),
 }
 
 /// The index field holding what a rich text field mentions, its name after this.
@@ -2848,7 +2850,7 @@ impl ResourceStore {
         let mut local = self.inner.local.borrow_mut();
         for (id, before) in before {
             match before {
-                Before::Was(held) => local.insert(id, held),
+                Before::Was(held) => local.insert(id, held.map(|value| *value)),
                 Before::Unwritten => local.remove(&id),
             };
         }
@@ -2969,6 +2971,55 @@ impl ResourceStore {
         self.steps_before(&collections, &order)
     }
 
+    fn check_direct_edit(&mut self, txn: Txn, note: &ChangeNote) -> Result<(), StoreError> {
+        if (note.action == RUNTIME_EDIT || crate::publish::is_direct_edit(&note.action))
+            && self.edits_protected_field()
+        {
+            self.rollback(txn);
+            return Err(StoreError::Invalid(
+                "This field cannot be edited directly".into(),
+            ));
+        }
+        Ok(())
+    }
+
+    /// Attach only the heads read alongside the bound field. An old
+    /// host may display the document but cannot acknowledge this edit.
+    fn guard_native_edit(&self, commands: &mut [Command], action: &str) -> Result<(), StoreError> {
+        if !self.inner.port.observe_rich()
+            || !(action == RUNTIME_EDIT || crate::publish::is_direct_edit(action))
+        {
+            return Ok(());
+        }
+        let local = self.inner.local.borrow();
+        for command in commands {
+            let Command::Edit { id, edits, .. } = command else {
+                continue;
+            };
+            for edit in edits {
+                let Edit::Rich { field, value, .. } = edit else {
+                    continue;
+                };
+                let Some(heads) = local
+                    .get(id)
+                    .and_then(Option::as_ref)
+                    .and_then(|h| h.rich_heads.clone())
+                else {
+                    let why = "This workspace cannot safely save this edit. Keep your draft open and update the workspace.";
+                    *self.inner.refused.borrow_mut() = Some(format!("refused: {why}"));
+                    return Err(StoreError::Invalid(why.into()));
+                };
+                *edit = Edit::ObservedRich {
+                    gesture: action == RUNTIME_EDIT,
+                    field: std::mem::take(field),
+                    value: value.take(),
+                    heads,
+                };
+            }
+        }
+        Ok(())
+    }
+
     /// Sends what was committed, as one batch, but for what the runs open hold: an action another
     /// app answered ends in its own run while the run that called it waits, and what it wrote is
     /// final then, so it reaches the store before that caller ends. What an open run wrote stays
@@ -3026,11 +3077,12 @@ impl ResourceStore {
                 let mut cache = self.inner.cache.borrow_mut();
                 let mut gone = self.inner.gone.borrow_mut();
                 for (id, mut held) in local {
-                    if written.rebased.contains(&id)
-                        && let Some(row) = &mut held
+                    if let Some(row) = &mut held
+                        && (written.rebased.contains(&id) || self.observes_rich(&row.kind))
                     {
                         row.content = None;
                         row.passage_revision = None;
+                        row.rich_heads = None;
                     }
                     if held.is_none() {
                         gone.insert(id.clone());
@@ -3190,15 +3242,55 @@ impl ResourceStore {
         Err(not_found(id_of(at)))
     }
 
+    fn observes_rich(&self, kind: &str) -> bool {
+        self.inner.port.observe_rich()
+            && self
+                .inner
+                .kinds
+                .borrow()
+                .of_kind(kind)
+                .is_some_and(|ty| ty.fields.values().any(|f| f.kind == FieldKind::RichText))
+    }
+
     /// The content of `id` of `kind`, read once.
     fn content(&self, held: &mut Held, id: &str) -> Result<(), StoreError> {
         if held.content.is_some() {
             return Ok(());
         }
-        let reply = self.command(Command::Content {
-            kind: held.kind.clone(),
-            id: id.to_owned(),
-        })?;
+        let ordinary = || {
+            self.command(Command::Content {
+                kind: held.kind.clone(),
+                id: id.to_owned(),
+            })
+        };
+        let observe = self.observes_rich(&held.kind);
+        held.rich_heads = None;
+        let reply = if observe {
+            match self.command(Command::ObserveRich {
+                kind: held.kind.clone(),
+                id: id.to_owned(),
+            }) {
+                Ok(Reply::ObservedRich { content, heads }) => {
+                    held.rich_heads = Some(heads);
+                    Reply::Content(content)
+                }
+                // A legacy workspace can still display its ordinary authorized
+                // read. Never promote that reply to a writable observation.
+                Err(StoreError::Backend(why))
+                    if why.contains("unknown variant `ObserveRich/1`") =>
+                {
+                    ordinary()?
+                }
+                Err(error) => return Err(error),
+                Ok(_) => {
+                    return Err(backend(
+                        "The workspace did not confirm the document version.",
+                    ));
+                }
+            }
+        } else {
+            ordinary()?
+        };
         let content = match reply {
             Reply::Content(Some(Json::Object(map))) => map,
             Reply::Content(_) => serde_json::Map::new(),
@@ -3282,11 +3374,13 @@ impl ResourceStore {
             }
             let mut local = self.inner.local.borrow_mut();
             if let Some(Some(written)) = local.get_mut(&id) {
+                written.rich_heads.clone_from(&held.rich_heads);
                 written.passage_revision.clone_from(&held.passage_revision);
                 written.content.clone_from(&held.content);
             } else {
                 drop(local);
                 if let Some(Some(cached)) = self.inner.cache.borrow_mut().get_mut(&id) {
+                    cached.rich_heads.clone_from(&held.rich_heads);
                     cached.passage_revision.clone_from(&held.passage_revision);
                     cached.content.clone_from(&held.content);
                 }
@@ -3468,7 +3562,7 @@ impl ResourceStore {
             .borrow()
             .get(id)
             .cloned()
-            .map_or(Before::Unwritten, Before::Was);
+            .map_or(Before::Unwritten, |was| Before::Was(was.map(Box::new)));
         let held_before = matches!(before, Before::Was(Some(_)))
             || self
                 .inner
@@ -3477,7 +3571,7 @@ impl ResourceStore {
                 .get(id)
                 .is_some_and(Option::is_some);
         let before_held = match &before {
-            Before::Was(was) => was.clone(),
+            Before::Was(was) => was.as_deref().cloned(),
             Before::Unwritten => None,
         }
         .or_else(|| self.inner.cache.borrow().get(id).cloned().flatten());
@@ -3516,7 +3610,7 @@ impl ResourceStore {
             }
             Some(kind) => {
                 let was = self.txn_mut(txn, |state| match state.before.get(id) {
-                    Some(Before::Was(was)) => Some(was.clone()),
+                    Some(Before::Was(was)) => Some(was.as_deref().cloned()),
                     _ => None,
                 })?;
                 let was = was.or_else(|| self.inner.cache.borrow().get(id).cloned());
@@ -3805,6 +3899,7 @@ impl ResourceStore {
         }
         Ok(Held {
             passage_revision: None,
+            rich_heads: None,
             kind,
             parent,
             order,
@@ -4361,6 +4456,7 @@ impl ResourceStore {
         fields.insert(OUT_SETTLED.to_owned(), Cell::One(Value::Bool(false)));
         let held = Held {
             passage_revision: None,
+            rich_heads: None,
             kind: EFFECT.to_owned(),
             parent: Some(at.doc.clone()),
             order: None,
@@ -6455,6 +6551,7 @@ fn apply_edit(content: &mut serde_json::Map<String, Json>, edit: &Edit) -> Resul
             ));
         }
         Edit::Set { field, value }
+        | Edit::ObservedRich { field, value, .. }
         | Edit::Rich { field, value, .. }
         | Edit::Merge { field, value, .. } => {
             content.insert(field.clone(), value.clone());
@@ -7131,14 +7228,7 @@ impl Store for ResourceStore {
     }
 
     fn commit(&mut self, txn: Txn, note: &ChangeNote) -> Result<(), StoreError> {
-        if (note.action == RUNTIME_EDIT || crate::publish::is_direct_edit(&note.action))
-            && self.edits_protected_field()
-        {
-            self.rollback(txn);
-            return Err(StoreError::Invalid(
-                "This field cannot be edited directly".into(),
-            ));
-        }
+        self.check_direct_edit(txn, note)?;
         let run = self.run_of(note);
         // What the host notes of the run this commit is the first of goes with it.
         if let Some(run) = &run {
@@ -7174,6 +7264,11 @@ impl Store for ResourceStore {
         let stamp = self.stamp(&state, note, migrating.is_some());
         let mut commands = self.commands(&state, &stamp);
         preserve_replacement_intent(&mut commands, &note.action);
+        if let Err(error) = self.guard_native_edit(&mut commands, &note.action) {
+            *self.inner.txn.borrow_mut() = Some(state);
+            self.rollback(txn);
+            return Err(error);
+        }
         let by = note.invoker.clone();
         let mut state = state;
         // What was made from a resource links to it: whoever reads its links reads them again.
@@ -8415,7 +8510,8 @@ fn ids_written(command: &Command, written: &mut Written) -> bool {
                     Edit::Rich {
                         append_from: Some(_),
                         ..
-                    } | Edit::SpliceBlocks { .. }
+                    } | Edit::ObservedRich { .. }
+                        | Edit::SpliceBlocks { .. }
                 )
             }) {
                 written.rebased.insert(id.clone());

@@ -2352,6 +2352,143 @@ mod ported {
         }
     }
 
+    mod rich_transport {
+        use std::rc::Rc;
+
+        use collab_types::store::wire::{Command, Reply};
+        use tilo_resource_store::{LocalPort, Port};
+
+        pub(super) struct Serialized {
+            pub(super) port: Rc<LocalPort>,
+            pub(super) legacy: bool,
+            pub(super) writes: std::cell::Cell<usize>,
+        }
+
+        impl Serialized {
+            fn record_write(&self, bytes: &[u8]) {
+                self.writes.set(self.writes.get().checked_add(1).unwrap());
+                assert!(String::from_utf8_lossy(bytes).contains("EditRich/1"));
+            }
+        }
+
+        impl Port for Serialized {
+            fn observe_rich(&self) -> bool {
+                true
+            }
+            fn command(&self, command: Command) -> Result<Reply, String> {
+                let bytes = serde_json::to_vec(&command).unwrap();
+                if self.legacy && matches!(command, Command::ObserveRich { .. }) {
+                    return Err("no resource command: unknown variant `ObserveRich/1`".into());
+                }
+                if command.writes() {
+                    self.record_write(&bytes);
+                }
+                let reply = self.port.command(serde_json::from_slice(&bytes).unwrap())?;
+                Ok(serde_json::from_slice(&serde_json::to_vec(&reply).unwrap()).unwrap())
+            }
+        }
+    }
+
+    #[test]
+    fn native_rich_edits_negotiate_before_crossing_the_port() {
+        use rich_transport::Serialized;
+        use tilolang_tilo::publish::edit_action;
+
+        let discussion = App::compile(DISCUSSION, &[]);
+        let app = App::compile(SOURCE, &[discussion.meta().clone()]);
+        let ws = crate::fixtures::Workspace::new();
+        let open = |store| {
+            let rt = Runtime::new(store, TestAuthority::new()).unwrap();
+            discussion.load(&rt);
+            app.load(&rt);
+            rt
+        };
+        let writer = ws.store();
+        let rt = open(writer.clone());
+        let nb = rt.create("Notebook").unwrap();
+        let note = returned_ref(
+            rt.invoke_action(
+                &me(),
+                (app.action("new_note").as_str(), vec![Value::resource(&nb)]),
+            )
+            .unwrap(),
+        );
+        let edit = |store: &ResourceStore, text: &str| {
+            edit_action(
+                store,
+                app.meta(),
+                "Note",
+                &note.id_string(),
+                "body",
+                &serde_json::json!(text),
+                None,
+            )
+        };
+        let read = |rt: &Runtime| {
+            let Value::Rich(body) = rt.read(&note, "body").unwrap() else {
+                panic!("missing body")
+            };
+            body.markdown()
+                .lines()
+                .filter(|line| !line.is_empty())
+                .collect::<Vec<_>>()
+                .join("/")
+        };
+        edit(&writer, "Lake").unwrap();
+        let port = Rc::new(Serialized {
+            port: ws.port(),
+            legacy: false,
+            writes: std::cell::Cell::new(0),
+        });
+        let reader = open(ResourceStore::new(port.clone()));
+        let view = reader
+            .open_view(
+                &me(),
+                &app.view("note_editor"),
+                vec![Value::resource(&note)],
+            )
+            .unwrap();
+        let inputs = of_kind(view.tree(), "ui.BlockEditor");
+        let [input] = inputs.as_slice() else {
+            panic!("expected one body editor")
+        };
+        let Value::Rich(base) = reader.read(&note, "body").unwrap() else {
+            panic!("missing body")
+        };
+        let gesture = tilo_ui_graph::rich::RichEdits {
+            base: tilolang_runtime::rich::wire_of(&base),
+            now: tilolang_runtime::rich::wire_of(&RichValue::from_text("Lake!")),
+            record: false,
+            accepted: false,
+        };
+        edit(&writer, "Pier").unwrap();
+        let stale = view.edit_rich(&input.key, &gesture);
+        assert_eq!(port.writes.get(), 1);
+        assert_eq!(read(&open(ws.store())), "Pier");
+        assert!(stale.is_err());
+        edit(&writer, "Lake").unwrap();
+        for legacy in [true, false] {
+            let port = Rc::new(Serialized {
+                port: ws.port(),
+                legacy,
+                writes: std::cell::Cell::new(0),
+            });
+            let store = ResourceStore::new(port.clone());
+            let reader = open(store.clone());
+            assert_eq!(read(&reader), "Lake");
+            if legacy {
+                assert!(edit(&store, "Lost").is_err());
+                assert_eq!(port.writes.get(), 0);
+                assert_eq!(read(&open(ws.store())), "Lake");
+            } else {
+                edit(&writer, "Lake\nPier").unwrap();
+                edit(&store, "Lake!").unwrap();
+                assert_eq!(port.writes.get(), 1);
+                assert_eq!(read(&open(ws.store())), "Lake!/Pier");
+            }
+        }
+    }
+
     #[test]
     fn unsigned_passage_observes_the_revision_before_reading_equal_paragraphs() {
         use collab_types::store::wire::{Command, Reply};

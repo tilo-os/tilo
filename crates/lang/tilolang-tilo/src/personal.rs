@@ -476,6 +476,7 @@ fn apply(content: &mut Map<String, Json>, edit: &Edit) {
         | Edit::Splice { .. }
         | Edit::Add { .. }
         | Edit::Remove { .. }
+        | Edit::ObservedRich { .. }
         | Edit::Rich { .. }
         | Edit::SpliceBlocks { .. }
         | Edit::Merge { .. } => {}

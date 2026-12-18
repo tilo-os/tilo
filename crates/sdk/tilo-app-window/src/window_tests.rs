@@ -568,6 +568,53 @@ fn typing_is_sent_as_splices_and_what_the_app_sent_before_it_saw_them_is_not_sho
 /// the person typed after it does not become the base their next words are placed against, or
 /// the app would hold the tail of the burst twice.
 #[test]
+fn a_refused_native_rich_edit_keeps_the_visible_draft_without_resending() {
+    let mut draft = wire::rich::RichText::default();
+    draft.blocks.push(wire::rich::Block {
+        kind: "paragraph".into(),
+        text: "Lake!".into(),
+        ..Default::default()
+    });
+    let empty = wire::rich::RichText::default();
+    let (mut app, mut window) = window();
+    send(
+        &mut app,
+        &bound_page("ui.RichInput", &[], Value::Rich(empty.clone())),
+    );
+    window.receive();
+    window.act(UiEvent::EditRich(
+        "field".into(),
+        wire::rich::RichEdits {
+            base: empty.clone(),
+            now: draft.clone(),
+            record: false,
+            accepted: false,
+        },
+        None,
+    ));
+    window.flush();
+    assert_eq!(sent(&mut app).len(), 1);
+    send(
+        &mut app,
+        &[
+            ToUi::Bound {
+                level: Level::Root,
+                key: "field".into(),
+                value: Value::Rich(empty),
+                acked: 0,
+            },
+            ToUi::Save(wire::SaveStatus::Failed(
+                "This workspace cannot safely save this edit.".into(),
+            )),
+        ],
+    );
+    window.receive();
+    window.flush();
+    assert_eq!(window.bound_value("field"), Some(Value::Rich(draft)));
+    assert!(sent(&mut app).is_empty());
+}
+
+#[test]
 fn a_value_the_app_sent_before_it_took_a_rich_edit_is_not_the_base_of_the_next() {
     let words = |text: &str| wire::rich::RichText {
         blocks: vec![wire::rich::Block {

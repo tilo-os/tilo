@@ -1940,6 +1940,10 @@ impl WorkspacePort {
 }
 
 impl tilolang_tilo::resources::Port for WorkspacePort {
+    fn observe_rich(&self) -> bool {
+        true
+    }
+
     fn command(
         &self,
         command: collab_types::store::wire::Command,

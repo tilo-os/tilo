@@ -261,7 +261,7 @@ fn write_into(
                     .try_for_each(|(edit, before)| apply(tx, root, edit, before.as_ref()))
             }).map_err(|error| match error {
                 StoreError::Document(automerge::AutomergeError::Fail)
-                    if edits.iter().any(|e| matches!(e, Edit::Rich { .. } | Edit::SpliceBlocks { .. })) =>
+                    if edits.iter().any(|e| matches!(e, Edit::ObservedRich { .. } | Edit::Rich { .. } | Edit::SpliceBlocks { .. })) =>
                     StoreError::History("The document could not be updated. Read it again before retrying the edit.".into()),
                 other => other,
             })?;
@@ -345,6 +345,17 @@ pub fn read(store: &Store, command: &Command, may_read: &dyn Fn(&str) -> bool) -
         return Some(reply);
     }
     Some(match command {
+        Command::ObserveRich { kind, id } => {
+            store.get(kind, id, may_read)?;
+            let heads = store
+                .content_heads(kind, id)
+                .map(|(_, heads)| heads.into_iter().map(|h| h.to_string()).collect())
+                .unwrap_or_default();
+            Reply::ObservedRich {
+                content: store.content_json(kind, id),
+                heads,
+            }
+        }
         Command::Content { kind, id } => Reply::Content(
             contents(store, kind, std::slice::from_ref(id), may_read)
                 .pop()
@@ -508,6 +519,12 @@ fn apply(
     before: Option<&Json>,
 ) -> Result<(), automerge::AutomergeError> {
     match edit {
+        Edit::ObservedRich {
+            field,
+            value,
+            heads,
+            gesture,
+        } => observed_rich(tx, root, field, value, heads, *gesture),
         Edit::Rich {
             field,
             before,
@@ -590,6 +607,177 @@ fn apply(
             before,
         ),
     }
+}
+
+// The editor writes an empty marks array to clear marks. The store
+// reads unmarked text without that key. Keep the explicit removal on
+// the actual write, but ignore this spelling difference for alignment.
+fn same_block(a: &Json, b: &Json) -> bool {
+    if a == b {
+        return true;
+    }
+    if a.get(MARKS).is_none()
+        && b.get(MARKS)
+            .and_then(Json::as_array)
+            .is_some_and(Vec::is_empty)
+    {
+        let mut plain = b.clone();
+        if let Some(map) = plain.as_object_mut() {
+            map.remove(MARKS);
+        }
+        return a == &plain;
+    }
+    false
+}
+
+/// Only one unambiguous insertion gap can be placed without deleting or
+/// reinterpreting another writer's change. Follow the old right neighbour.
+fn insert_blocks(
+    tx: &mut Transaction<'_>,
+    list: &ObjId,
+    heads: &[automerge::ChangeHash],
+    before: &[Json],
+    after: &[Json],
+) -> Result<(), automerge::AutomergeError> {
+    use automerge::AutomergeError::Fail;
+    let prefix = before
+        .iter()
+        .zip(after)
+        .take_while(|(a, b)| same_block(a, b))
+        .count();
+    let suffix = before
+        .iter()
+        .rev()
+        .zip(after.iter().rev())
+        .take_while(|(a, b)| same_block(a, b))
+        .count();
+    if prefix.checked_add(suffix) != Some(before.len()) {
+        return Err(Fail);
+    }
+    let end = after.len().checked_sub(suffix).ok_or(Fail)?;
+    let added = after.get(prefix..end).ok_or(Fail)?;
+    let mut at = if prefix == before.len() {
+        tx.length(list)
+    } else {
+        let (_, right) = tx.get_at(list, prefix, heads)?.ok_or(Fail)?;
+        live_index(tx, list, &right).ok_or(Fail)?
+    };
+    let merge = Merge {
+        texts: &["text".to_owned()],
+    };
+    for block in added {
+        if !block.is_object() || block_id(block).is_some() {
+            return Err(Fail);
+        }
+        tx.insert_object(list, at, ObjType::Map)?;
+        merge.at(tx, list, at, block, false, None)?;
+        at = at.checked_add(1).ok_or(Fail)?;
+    }
+    Ok(())
+}
+
+fn live_index(tx: &Transaction<'_>, list: &ObjId, anchor: &ObjId) -> Option<usize> {
+    (0..tx.length(list)).find(|i| {
+        tx.get(list, *i)
+            .ok()
+            .flatten()
+            .is_some_and(|(_, obj)| &obj == anchor)
+    })
+}
+
+/// A current observation permits intentional deletion and formatting. A
+/// stale one permits only a uniquely anchored edit or insertion.
+fn observed_rich(
+    tx: &mut Transaction<'_>,
+    root: &ObjId,
+    field: &str,
+    value: &Json,
+    heads: &[String],
+    gesture: bool,
+) -> Result<(), automerge::AutomergeError> {
+    use automerge::AutomergeError::Fail;
+    let heads = heads
+        .iter()
+        .map(|h| h.parse().map_err(|_| Fail))
+        .collect::<Result<Vec<automerge::ChangeHash>, _>>()?;
+    let merge = Merge {
+        texts: &["text".to_owned()],
+    };
+    if tx.base_heads() == heads {
+        return merge.at(tx, root, field, value, false, None);
+    }
+    if heads.is_empty() || heads.iter().any(|h| tx.get_change_by_hash(h).is_none()) {
+        return Err(Fail);
+    }
+    let old = Look {
+        doc: &*tx,
+        heads: Some(&heads),
+    };
+    let (_, map) = old.get(root, field).ok_or(Fail)?;
+    if tx.get(root, field)?.ok_or(Fail)?.1 != map {
+        return Err(Fail);
+    }
+    let (_, list) = old.get(&map, "blocks").ok_or(Fail)?;
+    if tx.get(&map, "blocks")?.ok_or(Fail)?.1 != list {
+        return Err(Fail);
+    }
+    let mut base = old.json(&map);
+    let mut wanted = value.clone();
+    let before = base
+        .as_object_mut()
+        .and_then(|v| v.remove("blocks"))
+        .ok_or(Fail)?;
+    let after = wanted
+        .as_object_mut()
+        .and_then(|v| v.remove("blocks"))
+        .ok_or(Fail)?;
+    let (before, after) = (
+        before.as_array().ok_or(Fail)?,
+        after.as_array().ok_or(Fail)?,
+    );
+    if base != wanted {
+        return Err(Fail);
+    }
+    if gesture && after.len() > before.len() {
+        return insert_blocks(tx, &list, &heads, before, after);
+    }
+    if before.len() != after.len() {
+        return Err(Fail);
+    }
+    let mut changed = before
+        .iter()
+        .zip(after)
+        .enumerate()
+        .filter(|(_, (a, b))| !same_block(a, b));
+    let (at, (was, next)) = changed.next().ok_or(Fail)?;
+    if changed.next().is_some() || was.get("id") != next.get("id") {
+        return Err(Fail);
+    }
+    let (_, anchor) = old.get(&list, at).ok_or(Fail)?;
+    let index = live_index(tx, &list, &anchor).ok_or(Fail)?;
+    let live = Look {
+        doc: &*tx,
+        heads: None,
+    }
+    .json(&anchor);
+    let text = was.get("text").and_then(Json::as_str).ok_or(Fail)?;
+    let proposed = if live == *was {
+        next.clone()
+    } else {
+        let mut check = was.clone();
+        check
+            .as_object_mut()
+            .ok_or(Fail)?
+            .insert("text".into(), next.get("text").cloned().ok_or(Fail)?);
+        if !same_block(&check, next)
+            || live.get("id") != was.get("id")
+            || live.get("kind") != was.get("kind")
+        {
+            return Err(Fail);
+        }
+        rebase_words(&live, text, next).ok_or(Fail)?
+    };
+    merge.at(tx, &list, index, &proposed, false, Some(&live))
 }
 
 /// Compare inside the same transaction that performs the change.
@@ -759,16 +947,6 @@ fn splice_blocks(
             let ([one], [_]) = (replacement.as_mut_slice(), range) else {
                 return Err(Fail);
             };
-            // Without a durable id, a complete replacement leaves no
-            // anchor for an insertion at the old paragraph's boundary.
-            if id.is_none() && !was.is_empty() {
-                let now = block.get("text").and_then(Json::as_str).ok_or(Fail)?;
-                if tilo_actions::splice_between(was, now)
-                    .is_some_and(|change| change.delete == was.chars().count())
-                {
-                    return Err(Fail);
-                }
-            }
             *one = rebase_words(block, was, one).ok_or(Fail)?;
         }
     }
@@ -787,6 +965,11 @@ fn rebase_words(live: &Json, was: &str, after: &Json) -> Option<Json> {
     let written = after.get("text")?.as_str()?;
     let ours = tilo_actions::splice_between(was, written)?;
     let theirs = tilo_actions::splice_between(was, now)?;
+    // A map can survive replacement of every word. Without a durable
+    // paragraph id the old boundary no longer anchors a stale insertion.
+    if block_id(live).is_none() && !was.is_empty() && theirs.delete == was.chars().count() {
+        return None;
+    }
     if ours.at < theirs.at.checked_add(theirs.delete)?
         && theirs.at < ours.at.checked_add(ours.delete)?
     {
