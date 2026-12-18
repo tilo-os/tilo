@@ -54,26 +54,52 @@ fn cancelling_a_held_invocation_cancels_its_jobs_and_answers_cancelled() {
     );
 }
 
+fn report(parent: InvocationId, id: &str, state: &str) -> super::Job {
+    super::Job::of(
+        &json!({
+            "id": id, "invocation": parent.to_string(), "workspace": "w",
+            "app": "so.tilo.video", "state": state,
+        }),
+        state == "done",
+    )
+    .expect("job report")
+}
+
 #[test]
-fn a_handlers_invocation_is_derived_from_its_parent_and_address() {
+fn progress_moves_are_distinct_and_replaying_the_end_is_one_call_per_job_and_handler() {
     let parent = InvocationId::new();
-    let one = handler_invocation(parent, "w", "so.tilo.video", "so.tilo.video", "rendered");
-    let again = handler_invocation(parent, "w", "so.tilo.video", "so.tilo.video", "rendered");
-    let other = handler_invocation(parent, "w", "so.tilo.video", "so.tilo.video", "progressed");
-    assert_eq!(one, again, "a handler dispatched twice is one call");
-    assert_ne!(one, other, "two handlers are two calls");
-    assert_ne!(one, parent);
+    let call = |job: &super::Job, kind| handler_invocation(job, kind, "so.tilo.video", "rendered");
+    let moving = report(parent, "a", "running");
+    let ended = report(parent, "a", "done");
+    let first = call(&moving, "progress");
+    assert_ne!(first, call(&moving, "progress"));
+    assert_ne!(first, call(&ended, "progress"));
+    let done = call(&ended, "done");
+    assert_eq!(done, call(&report(parent, "a", "done"), "done"));
+    assert_ne!(done, call(&ended, "progress"));
+    assert_ne!(done, call(&report(parent, "b", "done"), "done"));
     assert_ne!(
-        one,
-        handler_invocation(
-            InvocationId::new(),
-            "w",
-            "so.tilo.video",
-            "so.tilo.video",
-            "rendered"
-        ),
-        "two jobs' handlers are two calls"
+        done,
+        call(&report(InvocationId::new(), "a", "done"), "done")
     );
+    assert_ne!(
+        done,
+        handler_invocation(&ended, "done", "so.tilo.video", "saved")
+    );
+}
+
+#[test]
+fn a_busy_jobs_last_report_runs_next_without_blocking_another_job() {
+    let mut reports = super::Reports::default();
+    let parent = InvocationId::new();
+    assert!(reports.submit(report(parent, "a", "starting")).is_some());
+    assert!(reports.submit(report(parent, "a", "running")).is_none());
+    assert!(reports.submit(report(parent, "b", "running")).is_some());
+    assert!(reports.submit(report(parent, "a", "done")).is_none());
+    assert!(reports.next("b").is_none());
+    assert!(reports.next("a").is_some_and(|job| job.ended));
+    assert!(reports.next("a").is_none());
+    assert!(reports.0.is_empty());
 }
 
 #[test]

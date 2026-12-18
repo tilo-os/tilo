@@ -28,6 +28,7 @@ use tilo_actions::remote::{
     ReceiptStatus, RemoteActionTarget,
 };
 use tilo_actions::{ActionAddress, ActionFailure, ActionOutput, InvocationId, InvocationUpdate};
+use tilo_lock::MutexRecover as _;
 
 use super::AppBrokerState;
 
@@ -196,26 +197,20 @@ impl AppBrokerState {
         true
     }
 
-    /// Run the handler `handler`, `{"resource", "action", "arguments"}`, as a child of the
-    /// invocation `parent`, handed the job as `record` says it stands in each argument the app left
-    /// for it (`{"$job": null}`): the app `app` publishes it in `workspace`, and it is admitted as
-    /// that invocation's own caller. `None` when no such invocation runs here, or when `handler` names
-    /// no action.
-    ///
-    /// The app is started with no window when it publishes nothing there yet: a handler the app
-    /// asked for runs whether or not a window of it is open.
-    pub fn invoke_job_handler(
+    /// A job's handler is a child call admitted as its parent's caller.
+    fn invoke_job_handler(
         self: &Arc<Self>,
-        parent: InvocationId,
-        workspace: &str,
-        app: &str,
+        job: &Job,
+        kind: &str,
         handler: &Value,
-        record: &Value,
     ) -> Option<Pending<Result<InvocationReceipt, ActionCallError>>> {
+        let parent = job.invocation;
+        let workspace = job.workspace.as_str();
+        let app = job.app.as_str();
         let peer = self.running_peer(&parent)?;
         let (caller, _reach) = self.running_for(peer, parent)?;
         let (resource, action) = handler_address(handler)?;
-        let arguments = handler_arguments(handler, record);
+        let arguments = handler_arguments(handler, &job.record);
         // A handler runs whether or not a window of its app is open: an app that publishes
         // nothing here yet is started with no window first.
         if !self.publishes_in(workspace, app)
@@ -226,7 +221,7 @@ impl AppBrokerState {
         }
         let request = InvokeRequest {
             asks: false,
-            invocation: handler_invocation(parent, workspace, app, &resource, &action),
+            invocation: handler_invocation(job, kind, &resource, &action),
             target: RemoteActionTarget {
                 provider: tilo_actions::remote::workspace_provider(workspace),
                 address: ActionAddress::new(resource, action),
@@ -279,19 +274,16 @@ fn handler_address(handler: &Value) -> Option<(String, String)> {
     Some((resource, action))
 }
 
-/// A handler's invocation id: derived from its parent and what it runs, so a handler dispatched
-/// twice for one job's end is one call, never two.
-fn handler_invocation(
-    parent: InvocationId,
-    workspace: &str,
-    app: &str,
-    resource: &str,
-    action: &str,
-) -> InvocationId {
+/// Every live progress report is a new call, even when the job returns to a
+/// previous state. Replaying the end must run each final handler just once.
+fn handler_invocation(job: &Job, kind: &str, resource: &str, action: &str) -> InvocationId {
+    if !job.ended {
+        return InvocationId::new();
+    }
     let mut hash = blake3::Hasher::new();
-    hash.update(b"tilo.engine-job.handler.v1\0");
-    hash.update(parent.0.as_bytes());
-    for part in [workspace, app, resource, action] {
+    hash.update(b"tilo.engine-job.handler.v2\0");
+    hash.update(job.invocation.0.as_bytes());
+    for part in [&job.workspace, &job.app, &job.id, kind, resource, action] {
         hash.update(&(part.len() as u64).to_le_bytes());
         hash.update(part.as_bytes());
     }
@@ -305,6 +297,7 @@ fn handler_invocation(
 /// A job's first words, as the handlers and the end read them.
 #[derive(Clone)]
 struct Job {
+    ended: bool,
     id: String,
     invocation: InvocationId,
     workspace: String,
@@ -313,8 +306,9 @@ struct Job {
 }
 
 impl Job {
-    fn of(record: &Value) -> Option<Self> {
+    fn of(record: &Value, ended: bool) -> Option<Self> {
         Some(Self {
+            ended,
             id: record.get("id").and_then(Value::as_str)?.to_owned(),
             invocation: record
                 .get("invocation")
@@ -328,11 +322,8 @@ impl Job {
     }
 
     /// The handler `kind` the app asked for, when it asked for one.
-    fn handler(&self, kind: &str) -> Option<Value> {
-        self.record
-            .get(kind)
-            .filter(|handler| !handler.is_null())
-            .cloned()
+    fn handler(&self, kind: &str) -> Option<&Value> {
+        self.record.get(kind).filter(|handler| !handler.is_null())
     }
 }
 
@@ -344,15 +335,38 @@ pub struct JobHandlers {
 /// The broker a job's handlers run on, and each job's coalesced `progress` call.
 struct Inner {
     broker: Arc<AppBrokerState>,
-    /// Each job's `progress` handler: whether one is in flight, whether another is owed, and
-    /// the newest record the owed one runs for.
-    progress: Mutex<HashMap<String, Coalesced>>,
+    reports: Mutex<Reports>,
 }
 
+/// A slot exists while one worker owns a job. Only the newest pending
+/// report matters. The final one supersedes any pending progress.
 #[derive(Default)]
-struct Coalesced {
-    in_flight: bool,
-    owed: Option<Value>,
+struct Reports(HashMap<String, Option<Job>>);
+
+impl Reports {
+    fn submit(&mut self, job: Job) -> Option<Job> {
+        use std::collections::hash_map::Entry;
+        match self.0.entry(job.id.clone()) {
+            Entry::Vacant(slot) => {
+                slot.insert(None);
+                Some(job)
+            }
+            Entry::Occupied(mut slot) => {
+                if slot.get().as_ref().is_none_or(|pending| !pending.ended) {
+                    slot.insert(Some(job));
+                }
+                None
+            }
+        }
+    }
+
+    fn next(&mut self, id: &str) -> Option<Job> {
+        let next = self.0.get_mut(id)?.take();
+        if next.is_none() {
+            self.0.remove(id);
+        }
+        next
+    }
 }
 
 impl JobHandlers {
@@ -362,7 +376,7 @@ impl JobHandlers {
         Arc::new(Self {
             inner: Arc::new(Inner {
                 broker: Arc::clone(broker),
-                progress: Mutex::default(),
+                reports: Mutex::default(),
             }),
         })
     }
@@ -373,13 +387,7 @@ impl Inner {
     /// such handler or the invocation no longer runs.
     fn call(&self, job: &Job, kind: &str) -> Option<InvocationReceipt> {
         let handler = job.handler(kind)?;
-        let Some(asked) = self.broker.invoke_job_handler(
-            job.invocation,
-            &job.workspace,
-            &job.app,
-            &handler,
-            &job.record,
-        ) else {
+        let Some(asked) = self.broker.invoke_job_handler(job, kind, handler) else {
             tracing::warn!(job = %job.id, kind, invocation = %job.invocation, "a job's handler has no running call to run under");
             return None;
         };
@@ -426,88 +434,53 @@ impl Inner {
         }
     }
 
-    /// Run the job's `progress` handler now, or owe one after the call in flight.
-    fn progress(self: &Arc<Self>, job: &Job) {
-        if job.handler("progress").is_none() {
+    /// Queue on the reporting thread so a fast end cannot overtake progress.
+    /// Only the worker waits for the app, never the reporter.
+    fn submit(self: &Arc<Self>, record: &Value, ended: bool) {
+        let Some(job) = Job::of(record, ended) else {
+            return;
+        };
+        if !ended && job.handler("progress").is_none() {
             return;
         }
-        {
-            let Ok(mut progress) = self.progress.lock() else {
-                return;
-            };
-            let entry = progress.entry(job.id.clone()).or_default();
-            if entry.in_flight {
-                entry.owed = Some(job.record.clone());
-                return;
-            }
-            entry.in_flight = true;
-        }
-        self.run_progress(job.clone());
-    }
-
-    /// Run one progress call, then the newest owed one, on a thread of its own.
-    fn run_progress(self: &Arc<Self>, job: Job) {
-        let state = Arc::clone(self);
-        let id = job.id.clone();
+        let Some(mut job) = self.reports.lock_recover().submit(job) else {
+            return;
+        };
+        let inner = Arc::clone(self);
         std::thread::spawn(move || {
-            warn_handler_failure(&job, "progress", state.call(&job, "progress"));
-            state.finished(&id);
+            loop {
+                warn_handler_failure(&job, "progress", inner.call(&job, "progress"));
+                if job.ended {
+                    inner.finish(&job);
+                }
+                let Some(next) = inner.reports.lock_recover().next(&job.id) else {
+                    return;
+                };
+                job = next;
+            }
         });
     }
 
-    /// A progress call finished: run the one owed, or let the next move start a new one.
-    fn finished(self: &Arc<Self>, job: &str) {
-        let owed = {
-            let Ok(mut progress) = self.progress.lock() else {
-                return;
-            };
-            let Some(entry) = progress.get_mut(job) else {
-                return;
-            };
-            if let Some(record) = entry.owed.take() {
-                Some(record)
-            } else {
-                progress.remove(job);
-                None
-            }
-        };
-        if let Some(job) = owed.and_then(|record| Job::of(&record)) {
-            self.run_progress(job);
+    fn finish(&self, job: &Job) {
+        if job.record.get(runtime_portal::process_link::JOB_WAITED) == Some(&Value::Bool(true)) {
+            warn_handler_failure(job, "done", self.call(job, "done"));
+            return;
         }
+        let outcome = match self.call(job, "done") {
+            Some(receipt) => update_of(job.invocation, receipt),
+            None => job_outcome(job.invocation, &job.record),
+        };
+        self.broker.settle_held_invocation(job.invocation, outcome);
     }
 }
 
 impl JobEffects for JobHandlers {
     fn progress(&self, record: &Value) {
-        let Some(job) = Job::of(record) else {
-            return;
-        };
-        // Coalesced, on a thread of its own: the reporter never waits on the app.
-        let inner = Arc::clone(&self.inner);
-        std::thread::spawn(move || inner.progress(&job));
+        self.inner.submit(record, false);
     }
 
     fn ended(&self, record: &Value) {
-        let Some(job) = Job::of(record) else {
-            return;
-        };
-        let inner = Arc::clone(&self.inner);
-        // A final progress runs before done, then the invocation ends with done's outcome,
-        // unless the run that started the job waits on it and answers the invocation itself.
-        std::thread::spawn(move || {
-            warn_handler_failure(&job, "progress", inner.call(&job, "progress"));
-            let waited = job.record.get(runtime_portal::process_link::JOB_WAITED)
-                == Some(&Value::Bool(true));
-            if waited {
-                warn_handler_failure(&job, "done", inner.call(&job, "done"));
-                return;
-            }
-            let outcome = match inner.call(&job, "done") {
-                Some(receipt) => update_of(job.invocation, receipt),
-                None => job_outcome(job.invocation, &job.record),
-            };
-            inner.broker.settle_held_invocation(job.invocation, outcome);
-        });
+        self.inner.submit(record, true);
     }
 
     fn hold(&self, invocation: &str, waited: bool) {
