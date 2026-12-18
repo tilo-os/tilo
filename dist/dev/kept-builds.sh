@@ -66,7 +66,13 @@ check_inputs() {
     local rc=0
     case $1 in
         session-cli | session-tilolang | app-open-tilolang)
-            printf '%s\n' crates/lang crates/desktop/device-surfaces/device-surface.json \
+            printf '%s\n' crates/lang apps/tl/session/surface.json apps/tl/migrate-engine/surface.json \
+                crates/desktop/device-surfaces/device-surface.json crates/desktop/device-surfaces/views/device_view.tl \
+                crates/desktop/settings-sections/published.json crates/desktop/session-core/activity-surface.json \
+                'crates/desktop/session/*-surface.json' 'crates/core/workspace-records/*-package.json' \
+                'crates/core/tilo-workspace-service/*-surface.json' crates/core/tilo-contact-directory/surface.json \
+                crates/core/environment/surface.json crates/core/actions/src/remote/invocations-surface.json \
+                crates/services/crash-reports/crash-reports-surface.json crates/services/vision/surface.json \
                 crates/ui/ui-graph/components.json Cargo.toml Cargo.lock .cargo vendor \
                 ':(exclude)crates/lang/*/tests/**' \
                 ':(exclude)crates/lang/*/benches/**' \

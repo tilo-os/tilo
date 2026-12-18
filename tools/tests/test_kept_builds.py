@@ -146,6 +146,14 @@ class KeptBuildsTests(unittest.TestCase):
         self.assertEqual(kept.stdout.strip(), f"{self.kept} rkept")
         self.assertEqual(self.run_helper("kept", "session-tilolang").returncode, 0)
 
+    def test_a_staged_session_interface_invalidates_the_compiler(self):
+        self.git("checkout", "-q", self.kept)
+        surface = self.tree / "apps/tl/session/surface.json"
+        surface.parent.mkdir(parents=True, exist_ok=True)
+        surface.write_text("{}\n")
+        self.git("add", "apps/tl/session/surface.json")
+        self.assertEqual(self.run_helper("kept", "--index", "session-tilolang").returncode, 1)
+
     def test_a_tree_that_changes_the_pieces_inputs_gets_its_own_build(self):
         self.git("checkout", "-q", self.changed)
         self.assertEqual(self.run_helper("kept", "session-tilolang").returncode, 1)

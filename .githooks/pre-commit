@@ -623,15 +623,13 @@ try:
     print(json.load(sys.stdin)["target_directory"])
 except ValueError:
     pass' 2>/dev/null | tail -n 1) || tl_target=""
-      # Fingerprint every Rust/Cargo input that can change the tilolang binary
-      # (crates/, Cargo.toml, Cargo.lock, .cargo/). When only apps/tl/ files are
-      # edited and a previously built binary matches this fingerprint, reuse it
-      # directly instead of deleting it and round-tripping through cargo/t.
+      # The compiler embeds platform interfaces from outside the Rust tree.
+      tl_inputs=(crates Cargo.toml Cargo.lock .cargo apps/tl/session/surface.json apps/tl/migrate-engine/surface.json)
       tl_stamp=""
       if [ -n "$tl_target" ]; then
-        tl_dirty=$(GIT_INDEX_FILE="$full_index" git -C "$root" status --porcelain -- crates Cargo.toml Cargo.lock .cargo 2>/dev/null || true)
+        tl_dirty=$(GIT_INDEX_FILE="$full_index" git -C "$root" status --porcelain -- "${tl_inputs[@]}" 2>/dev/null || true)
         if [ -z "$tl_dirty" ]; then
-          tl_stamp=$(git -C "$root" rev-parse HEAD:crates HEAD:Cargo.toml HEAD:Cargo.lock HEAD:.cargo 2>/dev/null | tr '\n' ':') || tl_stamp=""
+          tl_stamp=$(git -C "$root" rev-parse "${tl_inputs[@]/#/HEAD:}" 2>/dev/null | tr '\n' ':') || tl_stamp=""
         fi
       fi
       tl_stamp_file="${tl_target:+$tl_target/debug/tilolang.tree-stamp}"
