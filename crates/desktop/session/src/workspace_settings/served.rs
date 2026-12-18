@@ -123,6 +123,16 @@ impl WorkspaceSettingsState {
         self.shown.borrow_mut().notice = Some(notice);
     }
 
+    /// Say what became of a change the workspace took, in its own words: the note the settings
+    /// show over the tab the person asked on.
+    pub(crate) fn say(&self, said: String, done: bool) {
+        self.shown.borrow_mut().notice = Some(Refusal {
+            title: said,
+            detail: None,
+            done,
+        });
+    }
+
     /// Put the note away: what is refused after it says so again.
     pub(crate) fn dismiss_notice(&self) {
         self.shown.borrow_mut().notice = None;

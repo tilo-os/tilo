@@ -45,7 +45,11 @@ view workspace_settings_sheet() {
                         on change(i): ws_show_tab(i, name)
                     }
                     if let notice = s.notice {
-                        ui.Banner(notice.title, message: notice.detail, kind: .error) {
+                        ui.Banner(
+                            notice.title,
+                            message: notice.detail,
+                            kind: if notice.done { .success } else { .error },
+                        ) {
                             on dismiss: device.dismiss_notice(s)
                         }
                     }
@@ -223,28 +227,55 @@ view ws_general(
         }
         if let servers = g.servers {
             ui.Section(servers.group.title) {
-                ui.Text(servers.group.description, role: .caption, secondary: true)
+                ui.Text(
+                    servers.refused ?? servers.group.description,
+                    role: .caption,
+                    secondary: true,
+                )
                 for server in servers.rows {
-                    ui.ListRow(server.label) {
+                    ui.ListRow(server.label, secondary: server.note ?? "") {
                         trailing: {
-                            if server.here {
-                                if let note = server.note {
-                                    ui.Text(note, role: .caption, secondary: true)
+                            if server.removing {
+                                stack(gap: .tight, align: .end) {
+                                    ui.Button(
+                                        servers.remove_now_label,
+                                        role: .destructive,
+                                        size: .small,
+                                    ) {
+                                        on press: device.remove_server(
+                                            s,
+                                            server: server.key,
+                                            now: .some(true),
+                                        )
+                                    }
+                                    ui.Text(
+                                        servers.remove_now_note,
+                                        role: .caption,
+                                        secondary: true,
+                                    )
                                 }
-                            } else {
-                                ui.Button(servers.remove_label, role: .destructive) {
-                                    on press: device.remove_server(s, server: server.key)
+                            } else if not server.here {
+                                ui.Button(servers.remove_label, role: .destructive, size: .small) {
+                                    on press: device.remove_server(
+                                        s,
+                                        server: server.key,
+                                        now: .none,
+                                    )
                                 }
                             }
                         }
                     }
                 }
-                row(gap: .related, align: .start) {
-                    ui.TextInput(bind: host, placeholder: servers.host_label) {
-                        on submit: ws_add_server(host).then(set(host, ""))
-                    }
-                    ui.Button(servers.add_label) {
-                        on press: ws_add_server(host).then(set(host, ""))
+                // A workspace this device may not choose the servers of says why, and offers no
+                // field that could only be refused.
+                if servers.refused == .none {
+                    row(gap: .related, align: .start) {
+                        ui.TextInput(bind: host, placeholder: servers.host_label) {
+                            on submit: ws_add_server(host).then(set(host, ""))
+                        }
+                        ui.Button(servers.add_label) {
+                            on press: ws_add_server(host).then(set(host, ""))
+                        }
                     }
                 }
             }

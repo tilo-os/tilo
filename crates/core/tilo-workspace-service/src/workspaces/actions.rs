@@ -128,13 +128,13 @@ pub(crate) const UNLIST: &str = "wait-list.remove";
 pub(crate) const MAIL_INVITATION: &str = "wait-list.mail";
 /// The servers keeping the workspace: the one asked first, then each other
 /// server its owners had keep it as well.
-pub(crate) const SERVERS: &str = "server.list";
+pub const SERVERS: &str = "server.list";
 /// Having another server, named by its site (`https://tilo.sh`), keep the
 /// workspace as well: both keep it, a change on either reaches the other, and
 /// its members reach it at either. The server takes it as its own rules say.
-pub(crate) const ADD_SERVER: &str = "server.add";
+pub const ADD_SERVER: &str = "server.add";
 /// Having a server keep the workspace no more.
-pub(crate) const REMOVE_SERVER: &str = "server.remove";
+pub const REMOVE_SERVER: &str = "server.remove";
 /// Moving the workspace from one server to another: the new one keeps it
 /// as well, then the old one keeps it no more.
 pub(crate) const MOVE_SERVER: &str = "server.move";

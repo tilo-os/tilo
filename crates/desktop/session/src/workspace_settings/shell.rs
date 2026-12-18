@@ -23,22 +23,24 @@ use crate::search::SessionSearch;
 use crate::workspace_view::{Holder, WorkspaceView};
 use crate::workspaces::{DeviceChoice, Personal};
 
-use super::{Directory, agents, emoji};
+use super::{Directory, agents, emoji, servers};
 
 pub(crate) use agents::Agents as AgentsTab;
 pub(crate) use emoji::Emoji as EmojiTab;
 
 /// The workspace's own resources the sheet reads: its agents and its emoji,
-/// both kept by Chat for every app of the workspace.
+/// both kept by Chat for every app of the workspace, and the servers keeping it.
 pub(crate) struct WorkspaceTabs {
     pub(crate) agents: AgentsTab,
     pub(crate) emoji: EmojiTab,
+    /// What the workspace last answered of its servers, and what the person changed of them.
+    pub(crate) servers: servers::Servers,
 }
 
 impl WorkspaceTabs {
-    /// The two resources, followed through the device's daemon, waking the session's loop
-    /// through `wake` when a change lands; `service_root` is where this device's service keeps
-    /// what the agents tab reads of the models it runs.
+    /// The workspace's resources, followed through the device's daemon, waking the session's
+    /// loop through `wake` when a change lands; `service_root` is where this device's service
+    /// keeps what the agents tab reads of the models it runs.
     pub(crate) fn new(
         daemon: &tilo_session_client::daemon_documents::DaemonShell,
         service_root: Option<std::path::PathBuf>,
@@ -47,6 +49,7 @@ impl WorkspaceTabs {
         Self {
             agents: AgentsTab::new(daemon.clone(), service_root, wake.clone()),
             emoji: EmojiTab::new(daemon.clone(), wake),
+            servers: servers::Servers::default(),
         }
     }
 }
@@ -169,7 +172,7 @@ fn fed_revision(fed: &Feeding<'_>) -> (u64, u64) {
 }
 
 /// Show the sheet's panes as the shell stands for the person, on `tab` .
-fn show(
+pub(crate) fn show(
     state: &crate::workspace_settings::WorkspaceSettingsState,
     fed: &Feeding<'_>,
     tab: sheet::Tab,
@@ -258,6 +261,9 @@ pub(crate) fn follow(
     for effect in state.take_asked() {
         ask(state, fed, intents, effect);
     }
+    // What the workspace answered of the servers since the last pass, and what it still has to
+    // say of them: the tab shows it, or asks the workspace again where it moved.
+    servers::refresh(state, fed);
 }
 
 /// Carry out the one ask `effect` names. Every ask the sheet can make is answered here, so an
@@ -276,10 +282,28 @@ fn ask(
         }
         sheet::WorkspaceSettingsEffect::DismissNotice => dismiss_notice(state, fed),
         sheet::WorkspaceSettingsEffect::Close => state.close(),
-        // The servers keeping a workspace are chosen over the workspace's own server API, from a
-        // page; a desktop's settings offer none.
-        sheet::WorkspaceSettingsEffect::AddServer { .. }
-        | sheet::WorkspaceSettingsEffect::RemoveServer { .. } => {}
+        // The servers keeping a workspace are the workspace's own: a change reaches the device
+        // keeping it through the daemon, which answers with the servers as they then stand.
+        sheet::WorkspaceSettingsEffect::AddServer { host } => {
+            servers::change(
+                state,
+                fed,
+                tilo_workspace_service::workspaces::ADD_SERVER,
+                serde_json::Map::from_iter([("host".to_owned(), host.into())]),
+            );
+        }
+        sheet::WorkspaceSettingsEffect::RemoveServer { server, now } => {
+            let mut arguments = serde_json::Map::from_iter([("server".to_owned(), server.into())]);
+            if let Some(now) = now {
+                arguments.insert("now".to_owned(), now.into());
+            }
+            servers::change(
+                state,
+                fed,
+                tilo_workspace_service::workspaces::REMOVE_SERVER,
+                arguments,
+            );
+        }
         sheet::WorkspaceSettingsEffect::AddAgent { .. }
         | sheet::WorkspaceSettingsEffect::RemoveAgent { .. }
         | sheet::WorkspaceSettingsEffect::SetAgentModel { .. }
@@ -907,6 +931,12 @@ fn settings(
     let (agents, emoji) = (&records.agents, &records.emoji);
     let workspace = tree.active_workspace();
     let names = PeopleNames::of(tree, person, own_name().as_deref());
+    // The servers keeping the workspace, as the workspace last answered of them: shown only where
+    // a daemon reads the workspace at all, asked by the pass that shows this tab.
+    let servers = view.and_then(|_| {
+        let id = workspace.map(|workspace| workspace.id().to_string());
+        records.servers.rows(id.as_deref()).map(servers::pane)
+    });
     sheet::WorkspaceSettings {
         open: false,
         title: t("workspace-settings-title"),
@@ -918,7 +948,7 @@ fn settings(
         close: t("workspace-settings-close"),
         tabs: tabs(),
         tab,
-        general: general(tree, person, personal, view),
+        general: general(tree, person, personal, view, servers),
         people: workspace.map_or_else(sheet::PeoplePane::default, |ws| {
             let workspace = ws.id().to_string();
             people(
@@ -967,6 +997,7 @@ fn general(
     person: &str,
     personal: Option<&RefCell<Personal>>,
     view: Option<&WorkspaceView>,
+    servers: Option<sheet::Servers>,
 ) -> sheet::General {
     let workspace = tree.active_workspace();
     let manage = workspace.is_some_and(|workspace| workspace.may_administer(person));
@@ -1040,9 +1071,7 @@ fn general(
             description: t("workspace-settings-devices-local"),
         },
         device_rows: devices.iter().map(device_row).collect(),
-        // Which servers keep a workspace is chosen over the workspace's own
-        // server API; a desktop's sheet shows none.
-        servers: None,
+        servers,
         move_earlier: t("workspace-settings-move-earlier"),
         move_later: t("workspace-settings-move-later"),
         can_move_earlier: at.is_some_and(|at| at > 0),

@@ -10,6 +10,8 @@ mod emoji;
 #[cfg(target_os = "linux")]
 mod served;
 #[cfg(target_os = "linux")]
+mod servers;
+#[cfg(target_os = "linux")]
 mod shell;
 
 #[cfg(target_os = "linux")]

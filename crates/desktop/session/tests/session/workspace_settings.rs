@@ -1037,6 +1037,51 @@ fn workspace_settings_sets_what_an_agent_may_spend_a_day() {
         "Chat's record keeps the day's limit: {held:?}"
     );
 }
+/// The General tab reads the servers keeping the workspace from the workspace's own action, and
+/// a removal asked there reaches it: the sheet says what the workspace answered of it, in the
+/// workspace's own words.
+#[test]
+fn workspace_settings_takes_a_server_out_through_the_workspace() {
+    let _settled = tilo_ui_base::motion::testing::settled();
+    let mut session = session_on_its_daemon();
+    session.step(Duration::from_millis(1)).unwrap();
+    own_workspace(&session, &[]);
+    open_on(&mut session, "general");
+    crate::common::until(&mut session, "the servers the workspace keeps", |session| {
+        shown(session).general.servers.is_some()
+    });
+    let servers = shown(&session)
+        .general
+        .servers
+        .expect("the servers the workspace keeps");
+    assert!(
+        servers.refused.is_some() || !servers.rows.is_empty(),
+        "the group shows the servers or why this device cannot read them"
+    );
+    ask(
+        &mut session,
+        &WorkspaceSettingsEffect::RemoveServer {
+            server: "nobody.example".to_owned(),
+            now: Some(true),
+        },
+    );
+    crate::common::until(&mut session, "the workspace's answer", |session| {
+        shown(session).notice.is_some()
+    });
+    let notice = shown(&session).notice.expect("the workspace answered");
+    assert!(
+        !notice.done,
+        "no server goes by that name, so nothing was taken out"
+    );
+    let said = notice.detail.unwrap_or(notice.title);
+    let unavailable = tilo_session_core::desktop::i18n::t("workspace-settings-servers-unavailable");
+    assert_ne!(said, unavailable, "the workspace itself answered");
+    assert!(
+        said.to_lowercase().contains("server"),
+        "the workspace's words are about the server asked of it: {said}"
+    );
+}
+
 /// The app `scope` 's row in the review the Agents tab shows now.
 fn listed_app(session: &Session, scope: &str) -> settings::AccessApp {
     shown_review(session)

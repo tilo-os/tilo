@@ -1086,7 +1086,7 @@ async fn a_site_signed_in_on_again_as_it_lets_go_never_drops_the_word() {
 }
 
 /// A server taken out of the workspace that has not handed what it keeps on yet stays named
-/// while the removal waits for it, however long that takes: the person reads so. Remove now
+/// while the removal waits for it, however long that takes: the person reads so. Delete now
 /// takes it out without waiting, and the removal that waited ends with it.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_server_not_handing_on_is_waited_for_until_it_is_removed_now() {
@@ -1130,7 +1130,7 @@ async fn a_server_not_handing_on_is_waited_for_until_it_is_removed_now() {
 
 /// A removal waiting for its server to hand on outlives a restart of the device running it: the
 /// person's own workspace records it, so the server is listed as being taken out before and
-/// after, and the device takes the removal up again as it starts, which "Remove now" then ends.
+/// after, and the device takes the removal up again as it starts, which "Delete now" then ends.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_waiting_removal_goes_on_after_its_device_restarts() {
     let kept = SiteOnWord::start().await;

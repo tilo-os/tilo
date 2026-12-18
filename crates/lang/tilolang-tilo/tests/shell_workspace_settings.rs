@@ -207,7 +207,7 @@ tilo_test_env::scenario! {
         assert_eq!(field.props.get("read_only"), Some(&Value::Bool(true)));
     }
 
-    phase servers_are_removed_by_key_and_added_by_what_was_typed;
+    phase servers_are_removed_by_key_added_by_what_was_typed_and_taken_out_now;
     {
         let (_host, called, mut sheet) = settings("workspace settings, servers");
         let servers = sheet
@@ -223,7 +223,17 @@ tilo_test_env::scenario! {
                 .filter(|button| button.props.get("label") == Some(&Value::text("Delete")))
                 .count(),
             1,
-            "the server here is the one the workspace is kept on: only the other is removed"
+            "the server here is the one the workspace is kept on, and the waiting one offers \
+             Delete now: only the other is removed"
+        );
+        assert!(
+            servers.of_kind("ui.ListRow").into_iter().any(|row| {
+                row.props.get("secondary")
+                    == Some(&Value::text(
+                        "Waiting for parting.example to hand on what it keeps",
+                    ))
+            }),
+            "the server handing what it keeps on says so"
         );
         let remove = servers
             .of_kind("ui.Button")
@@ -234,12 +244,32 @@ tilo_test_env::scenario! {
             .clone();
         sheet.press(&remove).expect("the server's Delete runs");
         assert_eq!(argument(&called, "server"), Value::text("relay.example"));
+        let take_out = sheet
+            .tree()
+            .of_kind("ui.Button")
+            .into_iter()
+            .find(|button| button.props.get("label") == Some(&Value::text("Delete now")))
+            .expect("the waiting server's Delete now")
+            .key
+            .clone();
+        sheet
+            .press(&take_out)
+            .expect("the waiting server's Delete now runs");
+        assert_eq!(argument(&called, "server"), Value::text("parting.example"));
+        assert_eq!(
+            argument(&called, "now"),
+            Value::Opt(Some(Box::new(Value::Int(1)))),
+            "Delete now takes it out without waiting"
+        );
         let host = node(sheet.tree(), "ui.TextInput", "placeholder", "Server address")
             .key
             .clone();
         sheet.edit(&host, &Value::text("  keep.example ")).unwrap();
         press(&mut sheet, "Add");
-        assert_eq!(asked_names(&called), ["remove_server", "add_server"]);
+        assert_eq!(
+            asked_names(&called),
+            ["remove_server", "remove_server", "add_server"]
+        );
         assert_eq!(argument(&called, "host"), Value::text("keep.example"));
         assert_eq!(sheet.bound_value(&host), Some(Value::text("")), "the field empties");
     }

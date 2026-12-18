@@ -472,5 +472,6 @@ fn notice(notice: &emoji_pane::EmojiNotice) -> sheet::Refusal {
     sheet::Refusal {
         title: notice.title.clone(),
         detail: notice.detail.clone(),
+        done: false,
     }
 }

@@ -20,6 +20,8 @@
 pub mod actions;
 #[cfg(feature = "apps")]
 pub use actions::agents::FollowedAgents;
+/// The servers keeping a workspace, as its owners read and choose them.
+pub use actions::{ADD_SERVER, REMOVE_SERVER, SERVERS};
 /// The invitation actions a member asks a workspace for, beside its `invite`.
 pub use actions::{CANCEL_INVITATION, IF_ABSENT, INVITATIONS, signed_changes};
 /// The route a workspace's record is addressed at, as this service's record reads take it: a

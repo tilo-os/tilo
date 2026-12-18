@@ -60,6 +60,9 @@ pub enum WorkspaceSettingsEffect {
     RemoveServer {
         #[param("The server, by its device key in the list")]
         server: String,
+        /// Take it out without waiting for it to hand on what it keeps, when the removal waits.
+        #[param("Take it out now, without waiting for what it keeps")]
+        now: Option<bool>,
     },
     /// Take this workspace off your device's desktop, leaving it to the
     /// people in it
@@ -324,14 +327,17 @@ pub struct Empty {
     pub detail: String,
 }
 
-/// Why the workspace refused a change the person asked for, in its own words, until the person
-/// puts it away.
+/// What the workspace said of a change the person asked for, in its own words, until the person
+/// puts it away: why it refused one, or what became of the one it took.
 #[derive(
     Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, tilo_resource::JsonSchema,
 )]
 pub struct Refusal {
     pub title: String,
     pub detail: Option<String>,
+    /// Whether the change went through: what it says is done, rather than why it is not.
+    #[serde(default)]
+    pub done: bool,
 }
 
 /// A question the sheet asks before it changes something that cannot be taken back with a press:
@@ -429,6 +435,13 @@ pub struct Servers {
     pub host_label: String,
     pub add_label: String,
     pub remove_label: String,
+    /// The button that takes a server out without waiting for it to hand what it keeps on.
+    pub remove_now_label: String,
+    /// What that costs, said beside the button.
+    pub remove_now_note: String,
+    /// Why the servers cannot be chosen here, when they cannot: the workspace's own reason, shown
+    /// in place of the rows rather than hiding the group.
+    pub refused: Option<String>,
     pub rows: Vec<WorkspaceServer>,
 }
 
@@ -443,8 +456,10 @@ pub struct WorkspaceServer {
     /// Whether this is the server the page is connected to, which is let go from another one, so
     /// its row offers no Remove.
     pub here: bool,
-    /// What the row says of itself on its right, where its label alone does not tell.
+    /// What state the row is in, in the person's words: this server, connected, or waiting.
     pub note: Option<String>,
+    /// Whether a removal of it waits for it to hand on what it keeps, so the row offers Delete now.
+    pub removing: bool,
 }
 
 /// Everything the General tab shows, in the person's words.

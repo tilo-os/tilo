@@ -188,6 +188,7 @@ pub fn refusal(reason: &str) -> sheet::Refusal {
     sheet::Refusal {
         title: t("workspace-settings-refused"),
         detail: Some(reason.to_owned()),
+        done: false,
     }
 }
 
