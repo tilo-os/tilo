@@ -188,10 +188,12 @@ if $shared; then
   # The site's /releases: the command the flows run, packed as a release packs
   # it, so the stack serves a release without this check waiting on the
   # release's own statically linked build (cli-x86_64's).
-  release=$work/release
-  mkdir -p "$release"
-  bash "$repo/tools/ci/publish/cli-release.sh" pack "$tilo_bin" "$release/tilo-linux-x86_64.tar.gz"
-  export TILO_SH_CLI_DIR=$release TILO_SH_TILO_BIN=$tilo_bin
+  if [[ -z ${TILO_SH_CLI_DIR:-} ]]; then
+    export TILO_SH_CLI_DIR=$work/release
+    mkdir -p "$TILO_SH_CLI_DIR"
+    bash "$repo/tools/ci/publish/cli-release.sh" pack "$tilo_bin" "$TILO_SH_CLI_DIR/tilo-linux-x86_64.tar.gz"
+  fi
+  export TILO_SH_TILO_BIN=$tilo_bin
   finish_shared_stack() {
     bash "$tilo_sh/stack.sh" down || true
     if [[ -n $scratch_state ]]; then

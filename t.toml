@@ -10081,6 +10081,19 @@ heavy = true
 outputs = ["/target/publish/lounge-check/cli/**"]
 default = false
 
+# Compress the command and daemon once for all the stacks that serve them.
+# Page changes reuse the archive. Local runs still pack the binaries they name.
+[[check]]
+name = "lounge-check-cli-archive"
+run = """
+mkdir -p /target/publish/lounge-check/release
+bash tools/ci/publish/cli-release.sh pack /target/publish/lounge-check/cli/tilo /target/publish/lounge-check/release/tilo-linux-x86_64.tar.gz
+"""
+needs = ["lounge-check-cli"]
+requires = ["arch=x86_64"]
+outputs = ["/target/publish/lounge-check/release/tilo-linux-x86_64.tar.gz"]
+default = false
+
 # A person's first Tilo on stock Linux: `tilo login --new-identity` installs this computer's daemon
 # as their systemd user unit and systemd starts it, a second login reinstalls nothing, and a fresh
 # manager starts the enabled unit again, as after a reboot. A job's sandbox has no writable
@@ -10150,14 +10163,14 @@ egress = { to = ["169.254.1.1:53", "239.255.255.250:1900"] }
 # throttled for most of its time and two flows reached their limits, a verdict no one could tell
 # from the code's.
 run = "E2E_FLOWS={flow} bash os/containers/tilo-lounge/test-e2e.sh /target/publish/web-entry-dev/bundle /target/e2e"
-needs = ["lounge-check-binaries", "lounge-fonts", "lounge-check-cli", "lounge-check-tools", "web-entry-dev-bundle", "tilo-sh-binaries", "tilo-sh-caddy", "image-web-entry-dev-context"]
+needs = ["lounge-check-binaries", "lounge-fonts", "lounge-check-cli", "lounge-check-cli-archive", "lounge-check-tools", "web-entry-dev-bundle", "tilo-sh-binaries", "tilo-sh-caddy", "image-web-entry-dev-context"]
 # Its setup is not pinned: dnf installs the newest build Fedora's updates repository holds, which
 # changes as updates land, from mirrors no fixed list names.
 setup = { run = "dnf install -y --setopt=install_weak_deps=False python3-httpx python3-pip openssl && dnf clean all && python3 -m pip install --no-cache-dir blake3", egress = { to = ["0.0.0.0/0", "::/0"] } }
 # Its browsers are bounded by the job, as onboarding's (below), never the supervisor's two-browser
 # share of a developer's machine, which held every flow but two waiting for a browser against its
 # own time limit.
-env = { TILO_SERVER_BIN = "/target/publish/lounge-check/binaries/tilo-runtime", TILO_FONTS_DIR = "/target/publish/lounge/fonts", TILO_CRYPTO_BIN = "/target/publish/lounge/check-tools/tilo-crypto", TILO_CLI_BIN = "/target/publish/lounge-check/cli/tilo", TILO_SH_PROGRAMS = "/target/publish/tilo-sh/bin", TILO_SH_LOUNGE = "/target/publish/tilo-sh/lounge", TILO_SH_SITE = "/target/publish/web-entry-dev/context", TILO_SH_CADDY = "/target/publish/tilo-sh-caddy/caddy", TILO_SH_FRESH = "1", TILO_SH_VM_HOST = "0", TILO_OWNED_BROWSER_MAX_CONCURRENT = "0", TILO_OWNED_BROWSER_MAX_LIFETIME_SECS = "0" }
+env = { TILO_SERVER_BIN = "/target/publish/lounge-check/binaries/tilo-runtime", TILO_FONTS_DIR = "/target/publish/lounge/fonts", TILO_CRYPTO_BIN = "/target/publish/lounge/check-tools/tilo-crypto", TILO_CLI_BIN = "/target/publish/lounge-check/cli/tilo", TILO_SH_CLI_DIR = "/target/publish/lounge-check/release", TILO_SH_PROGRAMS = "/target/publish/tilo-sh/bin", TILO_SH_LOUNGE = "/target/publish/tilo-sh/lounge", TILO_SH_SITE = "/target/publish/web-entry-dev/context", TILO_SH_CADDY = "/target/publish/tilo-sh-caddy/caddy", TILO_SH_FRESH = "1", TILO_SH_VM_HOST = "0", TILO_OWNED_BROWSER_MAX_CONCURRENT = "0", TILO_OWNED_BROWSER_MAX_LIFETIME_SECS = "0" }
 requires = ["arch=x86_64"]
 isolation = "nested"
 # The flow owns its report. Only open-entry flows start the shared stack.
@@ -10194,11 +10207,11 @@ isolation = "vm"
 name = "onboarding"
 # No egress: the entry, the stack and the people's browsers meet on loopback alone.
 run = "bash os/containers/tilo-lounge/test-onboarding.sh /target/publish/web-entry-dev/bundle /target/onboarding"
-needs = ["lounge-check-cli", "web-entry-dev-bundle", "tilo-sh-binaries", "tilo-sh-caddy", "image-web-entry-dev-context"]
+needs = ["lounge-check-cli", "lounge-check-cli-archive", "web-entry-dev-bundle", "tilo-sh-binaries", "tilo-sh-caddy", "image-web-entry-dev-context"]
 # Its setup is not pinned: dnf installs the newest build Fedora's updates repository holds, which
 # changes as updates land, from mirrors no fixed list names.
 setup = { run = "dnf install -y --setopt=install_weak_deps=False python3-httpx openssl && dnf clean all", egress = { to = ["0.0.0.0/0", "::/0"] } }
-env = { TILO_CLI_BIN = "/target/publish/lounge-check/cli/tilo", TILO_SH_PROGRAMS = "/target/publish/tilo-sh/bin", TILO_SH_LOUNGE = "/target/publish/tilo-sh/lounge", TILO_SH_SITE = "/target/publish/web-entry-dev/context", TILO_SH_CADDY = "/target/publish/tilo-sh-caddy/caddy", TILO_SH_STATE = "/target/onboarding/state", TILO_SH_FRESH = "1", TILO_SH_VM_HOST = "0", TILO_OWNED_BROWSER_MAX_CONCURRENT = "0", TILO_OWNED_BROWSER_MAX_LIFETIME_SECS = "0" }
+env = { TILO_CLI_BIN = "/target/publish/lounge-check/cli/tilo", TILO_SH_CLI_DIR = "/target/publish/lounge-check/release", TILO_SH_PROGRAMS = "/target/publish/tilo-sh/bin", TILO_SH_LOUNGE = "/target/publish/tilo-sh/lounge", TILO_SH_SITE = "/target/publish/web-entry-dev/context", TILO_SH_CADDY = "/target/publish/tilo-sh-caddy/caddy", TILO_SH_STATE = "/target/onboarding/state", TILO_SH_FRESH = "1", TILO_SH_VM_HOST = "0", TILO_OWNED_BROWSER_MAX_CONCURRENT = "0", TILO_OWNED_BROWSER_MAX_LIFETIME_SECS = "0" }
 requires = ["arch=x86_64"]
 isolation = "vm"
 outputs = ["/target/onboarding/**"]
@@ -10222,11 +10235,11 @@ name = "tilo-sh-admits-a-page"
 on = ["idle:120m", "stable"]
 # No egress: as e2e, the page and the stack meet on loopback alone.
 run = "bash os/containers/tilo-lounge/test-e2e.sh /target/publish/web-entry-dev/bundle /target/entry entry"
-needs = ["lounge-check-cli", "web-entry-dev-bundle", "tilo-sh-binaries", "tilo-sh-caddy", "image-web-entry-dev-context"]
+needs = ["lounge-check-cli", "lounge-check-cli-archive", "web-entry-dev-bundle", "tilo-sh-binaries", "tilo-sh-caddy", "image-web-entry-dev-context"]
 # Its setup is not pinned: dnf installs the newest build Fedora's updates repository holds, which
 # changes as updates land, from mirrors no fixed list names.
 setup = { run = "dnf install -y --setopt=install_weak_deps=False python3-httpx openssl && dnf clean all", egress = { to = ["0.0.0.0/0", "::/0"] } }
-env = { TILO_CLI_BIN = "/target/publish/lounge-check/cli/tilo", TILO_SH_PROGRAMS = "/target/publish/tilo-sh/bin", TILO_SH_LOUNGE = "/target/publish/tilo-sh/lounge", TILO_SH_SITE = "/target/publish/web-entry-dev/context", TILO_SH_CADDY = "/target/publish/tilo-sh-caddy/caddy", TILO_SH_STATE = "/target/entry/state", TILO_SH_FRESH = "1", TILO_SH_VM_HOST = "0", TILO_SH_ENTRY_VISITS = "1", TILO_OWNED_BROWSER_MAX_CONCURRENT = "0", TILO_OWNED_BROWSER_MAX_LIFETIME_SECS = "0" }
+env = { TILO_CLI_BIN = "/target/publish/lounge-check/cli/tilo", TILO_SH_CLI_DIR = "/target/publish/lounge-check/release", TILO_SH_PROGRAMS = "/target/publish/tilo-sh/bin", TILO_SH_LOUNGE = "/target/publish/tilo-sh/lounge", TILO_SH_SITE = "/target/publish/web-entry-dev/context", TILO_SH_CADDY = "/target/publish/tilo-sh-caddy/caddy", TILO_SH_STATE = "/target/entry/state", TILO_SH_FRESH = "1", TILO_SH_VM_HOST = "0", TILO_SH_ENTRY_VISITS = "1", TILO_OWNED_BROWSER_MAX_CONCURRENT = "0", TILO_OWNED_BROWSER_MAX_LIFETIME_SECS = "0" }
 requires = ["arch=x86_64"]
 isolation = "nested"
 # What it found, not what it ran: the visitor's page and console, and the stack's own logs.
