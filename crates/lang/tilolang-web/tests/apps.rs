@@ -980,8 +980,19 @@ fn assistant_surfaces_questions_before_busy_jobs_and_pages_older_results() {
     job("Compare layouts", "stopped", "Stopped by Ada");
     job("Share the plan", "needs_person", "Include guests?");
     job("Read the notes", "working", "Checking screenshots");
+    // The busy job belongs to a finished parent. Keep that path while
+    // the other finished jobs live in the paged history.
+    let child = agents.last_mut().unwrap();
+    child["sub"]["started_by"] = json!("a2");
+    child["sub"]["depth"] = json!(2);
     supply("workspace:tilo.workspace.agent", json!({"agents":agents}));
     let home = assistant_models(h, true);
+    assert!(home.contains("Sam · Include guests?"));
+    assert!(!home.contains("Review chapter 1<"));
+    let question = home.find("Share the plan").expect("pending job");
+    let parent = home.find("Review chapter 0").expect("branch parent");
+    let busy = home.find("Read the notes").expect("child job");
+    assert!(question < parent && parent < busy);
     let nav = home
         .split_once(r#"data-nav-key="/sub-agents""#)
         .expect("sub-agents")

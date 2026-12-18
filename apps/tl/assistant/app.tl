@@ -274,47 +274,47 @@ fn descends_from(agents: List<workspace.Agent>, root_id: Text, candidate: worksp
     descends_from_depth(agents, root_id, candidate, 8)
 }
 
-/// Depth of `candidate` under `root_id` (1 for direct sub-agents, 2 for sub-agents of sub-agents,
-/// etc.), bounded to 8 hops so parents always precede children in [`all_subs_of`].
-fn sub_depth_from(
-    agents: List<workspace.Agent>,
-    root_id: Text,
-    candidate: workspace.Agent,
+/// History and the active sidebar share the same authorized subtree.
+fn all_subs_of(roster: workspace.WorkspaceAgent, root: workspace.Agent) -> List<workspace.Agent> {
+    roster.agents.filter(a -> descends_from(roster.agents, root.id, a))
+}
+
+/// Only walk parents for the few jobs shown beside the conversation. A
+/// finished parent still anchors its running children and links back to them.
+fn sub_branch(
+    subs: List<workspace.Agent>,
+    child: workspace.Agent,
     remaining: Int,
-) -> Int {
-    if remaining <= 0 {
-        return 8
-    }
-    let parent_id = match candidate.sub {
-        .none => "",
-        .some(s) => s.started_by,
-    }
-    if parent_id == "" or parent_id == root_id {
-        return 1
-    }
-    if let parent = agents.find(x -> x.id == parent_id) {
-        1 + sub_depth_from(agents, root_id, parent, remaining - 1)
-    } else {
-        match candidate.sub {
-            .some(s) => if s.depth > 0 { s.depth } else { 1 },
-            .none => 1,
+) -> List<workspace.Agent> {
+    if remaining > 1 {
+        if let parent = subs.find(p -> child.sub?.started_by == .some(p.id)) {
+            return sub_branch(subs, parent, remaining - 1) + [child]
         }
     }
+    [child]
 }
 
-/// Every sub-agent started by `root` or by any of its sub-agents, ordered by hierarchy depth and
-/// creation time so `NavItem(parent: ...)` builds the full multi-level tree cleanly.
-fn all_subs_of(roster: workspace.WorkspaceAgent, root: workspace.Agent) -> List<workspace.Agent> {
-    roster.agents
-        .filter(a -> descends_from(roster.agents, root.id, a))
-        .sort_by(
-            a -> sub_depth_from(roster.agents, root.id, a, 8) * 1000000000000 + a.created_at,
-        )
+/// Leave the full history in Sub-agents. Keep the open thread reachable
+/// even if it finishes while someone is reading it.
+fn chat_jobs(
+    subs: List<workspace.Agent>,
+    live: List<workspace.Agent>,
+    opened: Option<workspace.Agent>,
+) -> List<workspace.Agent> {
+    let shown: List<workspace.Agent> = []
+    let picked = if let current = opened { [current] } else { [] }
+    for job in live.take(4) + picked {
+        for entry in sub_branch(subs, job, 8) {
+            if not shown.any(row -> row.id == entry.id) {
+                shown = shown + [entry]
+            }
+        }
+    }
+    shown
 }
 
-/// Surface pending decisions before running work and history. Only the
-/// navigation tree needs hierarchy order. Keep recent updates first within
-/// each group, including failures among the other finished jobs.
+/// Surface pending decisions before running work and history. Keep
+/// recent updates first within each group.
 fn work_order(subs: List<workspace.Agent>) -> List<workspace.Agent> {
     subs
         .sort_by(s -> s.sub?.since ?? s.created_at, desc)
@@ -500,7 +500,7 @@ view workspace_view(a: Assistant, ag: workspace.Agent, who: Actor) {
         .then(set(renaming_thread, .none))
         .then(set(place, "/thread/{t.id()}"))
     let subs = all_subs_of(workspace.agents, ag)
-    let active_subs = subs.filter(s -> is_sub_active(s)).count()
+    let live_jobs = work_order(subs.filter(s -> is_sub_active(s)))
     let skill_count = chat.conversations.skills.count()
     let open_tasks = tasks.tasks.items
         .filter(t -> t.assignee == .some(who) and not tasks.closed(t.status))
@@ -742,7 +742,7 @@ view workspace_view(a: Assistant, ag: workspace.Agent, who: Actor) {
                             }
                         }
                     }
-                    for s in subs {
+                    for s in chat_jobs(subs, live_jobs, active_sub) {
                         if let sub = s.sub {
                             let key = "/sub/{s.id}"
                             let parent_key = if sub.started_by == ag.id {
@@ -987,7 +987,7 @@ view workspace_view(a: Assistant, ag: workspace.Agent, who: Actor) {
                         "/sub-agents",
                         std.say("Sub-agents"),
                         icon: .users,
-                        count: active_subs,
+                        count: live_jobs.len(),
                     ) {
                         on select: set(renaming_thread, .none).then(set(place, "/sub-agents"))
                     }
@@ -1031,7 +1031,7 @@ view workspace_view(a: Assistant, ag: workspace.Agent, who: Actor) {
                         who,
                         direct,
                         .none,
-                        subs,
+                        live_jobs,
                         place,
                         main_draft,
                         renaming_thread,
@@ -1046,7 +1046,7 @@ view workspace_view(a: Assistant, ag: workspace.Agent, who: Actor) {
                     who,
                     direct,
                     .some(t),
-                    subs,
+                    live_jobs,
                     place,
                     main_draft,
                     renaming_thread,
@@ -1060,7 +1060,7 @@ view workspace_view(a: Assistant, ag: workspace.Agent, who: Actor) {
                     who,
                     direct,
                     .some(t),
-                    subs,
+                    live_jobs,
                     place,
                     main_draft,
                     renaming_thread,
@@ -1074,7 +1074,7 @@ view workspace_view(a: Assistant, ag: workspace.Agent, who: Actor) {
                     who,
                     direct,
                     .none,
-                    subs,
+                    live_jobs,
                     place,
                     main_draft,
                     renaming_thread,
@@ -2021,7 +2021,7 @@ view conversation(
     who: Actor,
     held: Option<chat.Direct>,
     thread: Option<chat.Thread>,
-    subs: List<workspace.Agent>,
+    live_jobs: List<workspace.Agent>,
     place: State<Text>,
     typed: State<RichText>,
     renaming_thread: State<Option<chat.Thread>>,
@@ -2159,7 +2159,7 @@ view conversation(
                     a,
                     who,
                     thread,
-                    subs,
+                    live_jobs,
                     place,
                     not archived_view and ag.state != .paused,
                     set(pending_timed_out, "").then(set(pending_scope, scope)),
@@ -3036,7 +3036,7 @@ view welcome(
     a: Assistant,
     who: Actor,
     thread: Option<chat.Thread>,
-    subs: List<workspace.Agent>,
+    live_jobs: List<workspace.Agent>,
     place: State<Text>,
     can_send: Bool,
     sent: Action,
@@ -3050,11 +3050,17 @@ view welcome(
             inline: true,
         )
         stack(gap: .related, align: .stretch, max: 28rem) {
-            let decisions = subs.filter(s -> s.sub?.stands == .some(.needs_person)).take(2)
+            let decisions = live_jobs.filter(s -> s.sub?.stands == .some(.needs_person)).take(2)
             for s in decisions {
                 if let sub = s.sub {
-                    let task = sub.job
-                    ui.Button("Review {task}", icon: .hand, size: .large, role: .plain, fill) {
+                    let question = if sub.line.trim() != "" { sub.line.trim() } else { sub.job }
+                    ui.Button(
+                        "{s.name} · {question}",
+                        icon: .hand,
+                        size: .large,
+                        role: .plain,
+                        fill,
+                    ) {
                         on press: set(place, "/sub/{s.id}")
                     }
                 }
@@ -3072,7 +3078,7 @@ view welcome(
                 .take(2 - decisions.count())
             for t in reviews {
                 let task = if reviews.count() > 1 { "#{t.number} · {t.title}" } else { t.title }
-                ui.Button("Review {task}", icon: .eye, size: .large, role: .plain, fill) {
+                ui.Button("Review “{task}”", icon: .eye, size: .large, role: .plain, fill) {
                     on press: open(t, view: tasks.task_page)
                 }
             }
