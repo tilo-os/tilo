@@ -1322,7 +1322,7 @@ d-ye5kpa4r = Vorlagentitel
     .w-minimal = Minimal
 
 d-3rrz5qxq = Beschreibung
-    .w-top-bar-and-a-compact-dock = Obere Leiste und kompaktes Dock mit schlichten Symbolen.
+    .w-top-bar-and-a-floating-dock = Obere Leiste und schwebendes Dock mit App-Kacheln.
     .w-app-menus-above-and-a-magnifying = App-Menüs oben und ein Dock mit Vergrößerung unten.
     .w-centered-apps-and-status-in-one = Taskleiste mit zentrierten Apps und Statusanzeige.
     .w-top-bar-with-the-overview-on = Obere Leiste mit Übersicht auf Abruf.
@@ -1414,7 +1414,6 @@ d-fcxy4mu5 = Shell-Ansicht
     .w-style = Stil
     .w-items = Einträge
     .w-preview = Vorschau
-    .w-dock-style = Dock-Stil
     .w-desktop = Desktop
     .w-add-dock = Dock hinzufügen
     .w-done = Fertig
@@ -3370,3 +3369,11 @@ d-xnvwwwfz = Fenster bearbeiten
 d-t6ijtyf3 = Fenstervorschau
     .w-desktop = Desktop
 d-mu4wmj52 = Ausgewählte Verknüpfung
+
+d-ronccz6j = Dock-Stile
+    .w-dock-style = Dock-Stil
+
+d-4frhv5qh = Dock-Vorschau
+
+d-tuuyyhf4 = Name der Vorlage
+    .w-tilo = Tilo

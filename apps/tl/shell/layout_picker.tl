@@ -116,11 +116,12 @@ fn workspace_scene(key: Text, chosen: Bool) -> List<ui.Shape> {
             ]
     }
     let mac = key == "macos"
+    let tilo = key == "tilo"
     let x = if mac { 0.12 } else { 0.34 }
     let y = if mac { 0.22 - lift } else { 0.26 - lift }
     let windows = preview_sheet(
         if mac { 0.47 } else { 0.08 },
-        if mac { 0.32 } else { 0.09 },
+        if mac { 0.32 } else if tilo { 0.15 } else { 0.09 },
         0.44,
         0.45,
         false,
@@ -134,6 +135,14 @@ fn workspace_scene(key: Text, chosen: Bool) -> List<ui.Shape> {
             miniature(x + 0.035, y + 0.045, 0.026, 0.05, .danger),
             miniature(x + 0.075, y + 0.045, 0.026, 0.05, .warning),
             miniature(x + 0.115, y + 0.045, 0.026, 0.05, .success),
+            miniature(0.29, 0.82, 0.42, 0.15, .surface),
+        ]
+    } else if tilo {
+        [
+            miniature(0.0, 0.0, 1.0, 0.12, .surface),
+            miniature(0.06, 0.04, 0.06, 0.04, .accent),
+            miniature(0.82, 0.04, 0.11, 0.04, .muted),
+            miniature(x + 0.38, y + 0.045, 0.11, 0.04, .muted),
             miniature(0.29, 0.82, 0.42, 0.15, .surface),
         ]
     } else {
@@ -150,7 +159,7 @@ fn workspace_scene(key: Text, chosen: Bool) -> List<ui.Shape> {
             .map(
                 i -> miniature(
                     0.325 + i * 0.075,
-                    if mac { 0.85 } else { 0.865 },
+                    if mac or tilo { 0.85 } else { 0.865 },
                     0.05,
                     0.09,
                     if i == 1.0 { .accent } else { .muted },
@@ -245,7 +254,7 @@ view layout_card(s: Shell, preset: ChromePreset) {
 /// What a preset is, in a sentence.
 fn describe(preset: ChromePreset) -> Text {
     if preset == .tilo {
-        "Top bar and a compact dock with plain icons."
+        "Top bar and a floating dock with app tiles."
     } else if preset == .macos {
         "App menus above and a magnifying dock below."
     } else if preset == .windows {
@@ -338,22 +347,17 @@ view preview_bar(preset: ChromePreset) {
 
 /// The same app marks as the dock, without live buttons inside a selectable card.
 view preview_dock(preset: ChromePreset) {
-    let tiled = preset != .tilo
     row(
         gap: .tight,
         align: .center,
         distribute: .center,
         fill: if preset == .windows { 1 } else { 0 },
     ) {
-        ui.Icon(.layout_grid, size: if preset == .macos { .large } else { .regular }, tile: tiled)
-        ui.Icon(.notebook, size: if preset == .macos { .large } else { .regular }, tile: tiled)
-        ui.Icon(.mail, size: if preset == .macos { .large } else { .regular }, tile: tiled)
-        ui.Icon(
-            .message_square,
-            size: if preset == .macos { .large } else { .regular },
-            tile: tiled,
-        )
-        ui.Icon(.folder, size: if preset == .macos { .large } else { .regular }, tile: tiled)
+        ui.Icon(.layout_grid, size: if preset == .macos { .large } else { .regular }, tile: true)
+        ui.Icon(.notebook, size: if preset == .macos { .large } else { .regular }, tile: true)
+        ui.Icon(.mail, size: if preset == .macos { .large } else { .regular }, tile: true)
+        ui.Icon(.message_square, size: if preset == .macos { .large } else { .regular }, tile: true)
+        ui.Icon(.folder, size: if preset == .macos { .large } else { .regular }, tile: true)
     }
 }
 

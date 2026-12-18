@@ -158,11 +158,103 @@ action dock_look(s: Shell, element: Text, look: DockLook) (label: "Dock style") 
     s.tuned = true
 }
 
-view edit_windows(s: Shell) {
-    ui.ToggleGroup(caption: "Desktop style", fill: true) {
-        for preset in [ChromePreset.macos, ChromePreset.windows, ChromePreset.tilo] {
-            ui.Segment(preset.label(), chosen: s.preset == preset) {
-                on press: apply(s, preset)
+// Compare the same shortcuts in each style, without launching them.
+view dock_styles(s: Shell, extra: Option<ExtraDock>, width: Float) {
+    let current = extra?.look ?? s.dock_look
+    if width < 320.0 or space.rem > 16.0 {
+        ui.ToggleGroup(caption: "Dock style", fill: true) {
+            for look in cases(DockLook) {
+                ui.Segment(look.label(), chosen: current == look) {
+                    on press: dock_look(s, s.editing, look)
+                }
+            }
+        }
+    } else {
+        let items = saved_shortcuts(s, extra).take(if width >= 340.0 { 3 } else { 2 })
+        stack(gap: .tight) {
+            ui.Text("Dock style", role: .caption, secondary: true)
+            grid(columns: 3, gap: .tight) {
+                for look in cases(DockLook) {
+                    ui.Card(accessible_name: look.label(), selected: current == look) {
+                        on activate: dock_look(s, s.editing, look)
+                        body: {
+                            stack(gap: .tight, align: .center) {
+                                dock_sample(items, look)
+                                ui.Text(look.label(), role: .label, lines: 1, truncate)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+view dock_sample(items: List<DockItem>, look: DockLook) {
+    row(height: 28dp, align: .center, distribute: .center, gap: .tight) {
+        if items.is_empty() {
+            ui.Icon(
+                .app_window,
+                size: if look == .compact { .small } else { .regular },
+                tile: look == .tiles,
+            )
+        }
+        for item in items {
+            ui.Icon(
+                if item.icon == "" { .app_window } else { item.icon },
+                size: if look == .compact { .small } else { .regular },
+                tile: look == .tiles,
+            )
+        }
+    }
+}
+
+// ChromePreset labels describe the entire layout. Use the same short
+// names as the workspace picker in both sizes of the inspector.
+fn editor_preset_name(preset: ChromePreset) -> Text {
+    if preset == .tilo {
+        std.say("Tilo")
+    } else {
+        workspace_view_name(if preset == .macos { "macos" } else { "windows" })
+    }
+}
+
+view edit_windows(s: Shell, width: Float) {
+    let presets = [ChromePreset.macos, ChromePreset.windows, ChromePreset.tilo]
+    if width < 320.0 or space.rem > 16.0 {
+        ui.ToggleGroup(caption: "Desktop style", fill: true) {
+            for preset in presets {
+                ui.Segment(editor_preset_name(preset), chosen: s.preset == preset) {
+                    on press: apply(s, preset)
+                }
+            }
+        }
+    } else {
+        stack(gap: .tight) {
+            ui.Text("Desktop style", role: .caption, secondary: true)
+            grid(columns: 3, gap: .tight) {
+                for preset in presets {
+                    let key = if preset == .macos {
+                        "macos"
+                    } else if preset == .windows { "windows" } else { "tilo" }
+                    let chosen = s.preset == preset
+                    let name = editor_preset_name(preset)
+                    ui.Card(accessible_name: name, selected: chosen) {
+                        on activate: apply(s, preset)
+                        body: {
+                            stack(gap: .related, align: .center) {
+                                ui.Drawing(
+                                    workspace_scene(key, chosen),
+                                    meaning: .decoration,
+                                    motion: .brisk,
+                                    width: .some(68.0),
+                                    height: .some(42.0),
+                                )
+                                ui.Text(name, role: .label, lines: 1, truncate)
+                            }
+                        }
+                    }
+                }
             }
         }
     }
@@ -581,14 +673,18 @@ view edit_panel(
     } else { available }
     // Size the extra dock inspector for the longest of its three pages.
     // Keep the tabs still when switching, and scroll long shortcut lists.
-    let page_height = if picked != .none {
+    let page_height = if s.editing == "windows" {
+        // Two selectors and two switches. Leave the rest of the workspace visible.
+        let height = if compact { 264.0 } else { 284.0 }
+        room.min(height * (space.rem / 14.0).max(1.0))
+    } else if picked != .none {
         let height = if compact {
             if width < 244.0 { 256.0 } else { 232.0 }
         } else { 160.0 }
         room.min(height * (space.rem / 14.0).max(1.0))
     } else if let d = selected {
         let row = if compact { 72.0 } else { 58.0 }
-        let tools = if compact { 288.0 } else { 212.0 }
+        let tools = if compact { 288.0 } else { 268.0 }
         let items = row * (2.0 + saved_shortcuts(s, .some(d)).len().to_float())
         room.min(tools.max(items) * (space.rem / 14.0).max(1.0))
     } else { room }
@@ -730,7 +826,7 @@ view edit_panel(
                                             let keys = saved_shortcuts(s, selected).map(i -> i.key)
                                             shortcut_tools(s, item, selected, keys)
                                         } else if s.editing == "windows" {
-                                            edit_windows(s)
+                                            edit_windows(s, width)
                                         } else if s.editing == "bar" {
                                             edit_bar(s)
                                         } else {
@@ -759,17 +855,7 @@ view edit_panel(
                                                         }
                                                     }
                                                 }
-                                                ui.ToggleGroup(caption: "Dock style", fill: true) {
-                                                    for look in cases(DockLook) {
-                                                        ui.Segment(
-                                                            look.label(),
-                                                            chosen: (selected?.look ?? s.dock_look)
-                                                                == look,
-                                                        ) {
-                                                            on press: dock_look(s, s.editing, look)
-                                                        }
-                                                    }
-                                                }
+                                                dock_styles(s, selected, width)
                                             }
                                             if let d = selected {
                                                 extra_options(s, d, dock_page)
