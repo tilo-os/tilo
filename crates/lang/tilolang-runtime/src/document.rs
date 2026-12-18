@@ -8,7 +8,7 @@
 //! `uses`, as one reading a file as text does.
 
 use crate::abi::Imp;
-use crate::core::{Args, Core, HResult, trap};
+use crate::core::{Args, Core, HResult, ret_i32, trap};
 use crate::engine::Wasm;
 use crate::value::Value;
 
@@ -90,10 +90,9 @@ impl Core {
             Imp::FileTracksChanges => {
                 let file = self.file_arg(a.h(0)?)?;
                 let ext = extension(&file.name);
-                let answer = self
-                    .file_bytes(&file)
-                    .map(|bytes| tilo_doc_codecs::rich::tracks_changes(&ext, &bytes));
-                self.result(answer.map(Value::Bool))
+                let bytes = self.file_bytes(&file)?;
+                let tracks = tilo_doc_codecs::rich::tracks_changes(&ext, &bytes);
+                ret_i32(i32::from(tracks))
             }
             // `File.overwrite(path, file)`: the bytes of `file` written over the file the person
             // chose at `path`, as saving a document back where it was opened. A file that was not
