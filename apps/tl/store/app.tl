@@ -1800,8 +1800,8 @@ action get_flatpaks(s: Store, ids: List<Text>) -> List<Text> uses web (
 
 /// Updates every app the workspace runs and its sources offer a newer version of.
 action update_all(s: Store) (label: "Update all apps", icon: .arrow_down) {
-    require not browsable(s).filter(a -> newer(a.available, a.installed)).is_empty() "Every app is up to date"
-    let updates = browsable(s).filter(a -> newer(a.available, a.installed))
+    require not listed(s, App.updates).is_empty() "Every app is up to date"
+    let updates = listed(s, App.updates)
     begin_reading(
         s,
         .update_all,

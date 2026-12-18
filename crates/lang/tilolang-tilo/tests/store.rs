@@ -1136,6 +1136,10 @@ action open_app(app_name: Text) {
         {
             let m = Market::new();
             m.read();
+            m.call_root("refresh_remotes");
+            let remote = m.remotes()[0].clone();
+            m.call("browse", vec![Value::resource(&m.root), Value::resource(&remote)]);
+            assert_eq!(m.text(&m.app("org.example.Editor"), "installed"), "");
             m.call_root("update_all");
             let asked: serde_json::Value =
                 serde_json::from_str(&m.engine.input_of("update-all")).unwrap();
