@@ -6,6 +6,20 @@ use super::{
 };
 
 impl ContextMenu {
+    pub(super) fn can_hover_submenu(&self, menu: &mut Self) -> bool {
+        self.viewport.is_none_or(|window| {
+            let theme = self.list.theme();
+            let viewport = window.inset(-PADDING);
+            if !fits_beside(self.rect, super::minimum_width(theme), viewport) {
+                return false;
+            }
+            tilo_ui_base::text_render::with_layout_renderer(theme, |text| {
+                menu.layout_within(text, theme);
+            });
+            fits_beside(self.rect, menu.measured_width, viewport)
+        })
+    }
+
     /// Stand the rows in the panel as it is now: a box that no longer holds
     /// them scrolls them back inside it.
     pub(super) fn place_scroll(&mut self) {
@@ -68,10 +82,8 @@ impl ContextMenu {
             viewport.y1 - margin_y,
         );
         let width = self.measured_width.min(viewport.width().max(0.0));
-        // A pointer position opens the menu right at it; a control or a row
-        // opens it `s1` off its edge.
-        let gap = if is_point(anchor) { 0.0 } else { ANCHOR_GAP };
-        if matches!(self.side, PopoverSide::Left | PopoverSide::Right) {
+        let nested = matches!(self.side, PopoverSide::Left | PopoverSide::Right);
+        if nested && fits_beside(anchor, width, viewport) {
             // A nested menu opens beside its row, its first row level
             // with it: the panel starts one inset above the row.
             let height = full.min(viewport.height().max(0.0));
@@ -90,12 +102,19 @@ impl ContextMenu {
             self.place_scroll();
             return;
         }
+        // Without room on either side, open above or below the parent row.
+        // Touch its edge so the pointer can enter without crossing another row.
+        let gap = if nested || is_point(anchor) {
+            0.0
+        } else {
+            ANCHOR_GAP
+        };
         let below = floating_surface::anchored_extent(anchor, PopoverSide::Below, gap, viewport);
         let above = floating_surface::anchored_extent(anchor, PopoverSide::Above, gap, viewport);
         // A menu opened from a control or a row stands beside it, on the side with room for it.
-        // Taller than either side but not than the window, it stands whole in the window over
-        // what opened it: every row stays where a press reaches it. Only a menu taller than the
-        // window takes the taller side and scrolls its rows. A menu opened at the pointer has
+        // A submenu keeps the parent row clear and scrolls if needed. A top-level menu taller
+        // than either side stands whole over what opened it when it fits the window, otherwise
+        // it takes the taller side and scrolls its rows. A menu opened at the pointer has
         // no control to keep clear: it opens from the point, covers it where the window's edge
         // leaves no width, and never jumps to the point's other side.
         let spare = if below >= full {
@@ -105,8 +124,8 @@ impl ContextMenu {
         };
         let one_row = (self.row_height + PADDING * 2.0).min(full);
         let fits_window = full <= viewport.height() + 0.5;
-        let beside = gap > 0.0 && spare >= one_row && (spare >= full || !fits_window);
-        let rect = if beside {
+        let beside = spare >= one_row && (nested || (gap > 0.0 && (spare >= full || !fits_window)));
+        let (rect, side) = if beside {
             let height = full.min(spare).min(viewport.height().max(0.0));
             floating_surface::place_aligned(
                 anchor,
@@ -116,7 +135,6 @@ impl ContextMenu {
                 gap,
                 viewport,
             )
-            .0
         } else {
             let height = full.min(viewport.height().max(0.0));
             let x = anchor
@@ -125,12 +143,12 @@ impl ContextMenu {
             let y = anchor
                 .y0
                 .clamp(viewport.y0, (viewport.y1 - height).max(viewport.y0));
-            Rect::new(x, y, x + width, y + height)
+            (Rect::new(x, y, x + width, y + height), PopoverSide::Below)
         };
         // Rows the panel cannot show at once scroll within it, and the panel
         // ends with the last row it shows whole: a row cut down to a sliver
         // at its edge is a target a person can see but cannot aim at.
-        let rect = self.whole_last_row(rect);
+        let rect = self.whole_last_row(rect, nested && side == PopoverSide::Above);
         // Narrowed by a query, it keeps the top edge it opened with and
         // gives up height at the bottom: the field stays put.
         let rect = match self.pinned_top {
@@ -145,7 +163,7 @@ impl ContextMenu {
 
     /// `rect` with the panel's body cut back to the last row it holds whole, when it holds more
     /// rows than fit: what it cannot show scrolls in instead of being half-shown.
-    fn whole_last_row(&self, rect: Rect) -> Rect {
+    fn whole_last_row(&self, rect: Rect, keep_bottom: bool) -> Rect {
         let spare = self.body_height(rect.height());
         if self.content_height() <= spare + 0.5 {
             return rect;
@@ -162,7 +180,13 @@ impl ContextMenu {
             return rect;
         }
         let height = whole + PADDING * 2.0 + self.query_height();
-        Rect::new(rect.x0, rect.y0, rect.x1, rect.y0 + height)
+        // When opening upward, trim the far edge. A gap at the opener
+        // exposes another parent row and crossing it closes the submenu.
+        if keep_bottom {
+            Rect::new(rect.x0, rect.y1 - height, rect.x1, rect.y1)
+        } else {
+            Rect::new(rect.x0, rect.y0, rect.x1, rect.y0 + height)
+        }
     }
 
     /// The height a panel of `height` gives its rows: what is left of it under the query field
@@ -170,6 +194,10 @@ impl ContextMenu {
     fn body_height(&self, height: f64) -> f64 {
         (height - PADDING * 2.0 - self.query_height()).max(0.0)
     }
+}
+
+fn fits_beside(anchor: Rect, width: f64, viewport: Rect) -> bool {
+    anchor.x0 - viewport.x0 >= width || viewport.x1 - anchor.x1 >= width
 }
 
 /// A box with no area: the point a pointer opened a menu at.

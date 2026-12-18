@@ -77,6 +77,115 @@ tilo_test_env::scenario! {
         assert_eq!(menu.scroll_offset(), 0.0);
     }
 
+    phase a_submenu_fits_the_window_and_takes_the_press_on_its_own_row;
+    {
+        let _settled = tilo_ui_base::motion::testing::settled();
+        let theme = Theme::light();
+        let mut text = TextRenderer::new();
+        for (width, top, right, beside) in [
+            (270.0, 48.0, true, false),
+            (320.0, 680.0, true, false),
+            (900.0, 48.0, true, true),
+            (900.0, 48.0, false, true),
+        ] {
+            let window = Rect::new(0.0, 0.0, width, 800.0);
+            let mut menu = ContextMenu::with_items(vec![
+                MenuItem::submenu("View options", vec![
+                    MenuItem::selection("Grid"),
+                    MenuItem::selection("Paste"),
+                ]),
+                MenuItem::selection("Search"),
+            ]);
+            let x = if right { width - 48.0 } else { 16.0 };
+            menu.open_anchored(Rect::new(x, top, x + 32.0, top + 32.0), window);
+            menu.layout_within(&mut text, &theme);
+            let row = menu.item_rect(0).unwrap();
+            dispatch(&mut menu, &cursor_at(row.center()));
+            let opened_on_hover = menu.is_submenu_open();
+            dispatch(&mut menu, &mouse_press());
+            dispatch(&mut menu, &mouse_release());
+            let (_, child) = menu.submenu.as_mut().unwrap();
+            child.layout_within(&mut text, &theme);
+            let panel = child.get_rect();
+            assert!(window.contains_rect(panel), "the whole submenu is visible: {panel:?}");
+            if !beside {
+                assert!(panel.y0 >= row.y1 || panel.y1 <= row.y0, "the opener stays clear");
+                assert!(!opened_on_hover, "passing over the row must not cover Search");
+            } else if right {
+                assert!(opened_on_hover && panel.x1 <= row.x0, "opens on the left");
+            } else {
+                assert!(opened_on_hover && panel.x0 >= row.x1, "opens on the right");
+            }
+            let paste = child.item_rect(1).unwrap().center();
+            dispatch(&mut menu, &cursor_at(Point::new(row.center().x, row.y1 - 1.0)));
+            assert!(menu.is_submenu_open(), "crossing the opener keeps the menu open");
+            dispatch(&mut menu, &cursor_at(paste));
+            dispatch(&mut menu, &mouse_press());
+            dispatch(&mut menu, &mouse_release());
+            assert_eq!(menu.take_submenu_selection(), Some((0, 1)));
+            assert_eq!(menu.take_selection(), None);
+            assert!(!menu.is_open());
+        }
+    }
+
+    phase a_wide_submenu_does_not_intercept_a_press_on_the_next_command;
+    {
+        let _settled = tilo_ui_base::motion::testing::settled();
+        let mut menu = ContextMenu::with_items(vec![
+            MenuItem::submenu("View", vec![
+                MenuItem::selection("Grid"),
+                MenuItem::selection("Paste into this workspace as plain text with formatting"),
+            ]),
+            MenuItem::selection("Search"),
+        ]);
+        menu.open_anchored(
+            Rect::new(8.0, 16.0, 40.0, 48.0),
+            Rect::new(0.0, 0.0, 420.0, 490.0),
+        );
+        menu.layout_within(&mut TextRenderer::new(), &Theme::dark());
+        let view = menu.item_rect(0).unwrap().center();
+        let search = menu.item_rect(1).unwrap().center();
+        dispatch(&mut menu, &cursor_at(view));
+        assert!(!menu.is_submenu_open());
+        dispatch(&mut menu, &cursor_at(search));
+        dispatch(&mut menu, &mouse_press());
+        dispatch(&mut menu, &mouse_release());
+        assert_eq!(menu.take_selection(), Some(1));
+        assert_eq!(menu.take_submenu_selection(), None);
+    }
+
+    phase a_scrolling_submenu_above_the_opener_leaves_no_gap_to_cross;
+    {
+        let _settled = tilo_ui_base::motion::testing::settled();
+        let theme = Theme::dark();
+        let mut text = TextRenderer::new();
+        let choices = (0..10).map(|i| MenuItem::selection(format!("Option {i}"))).collect();
+        let mut menu = ContextMenu::with_items(vec![
+            MenuItem::selection("Search"),
+            MenuItem::submenu("View", choices),
+        ]);
+        menu.open_anchored(
+            Rect::new(8.0, 280.0, 40.0, 312.0),
+            Rect::new(0.0, 0.0, 270.0, 330.0),
+        );
+        menu.layout_within(&mut text, &theme);
+        let row = menu.item_rect(1).unwrap();
+        dispatch(&mut menu, &cursor_at(row.center()));
+        dispatch(&mut menu, &mouse_press());
+        dispatch(&mut menu, &mouse_release());
+        let (_, child) = menu.submenu.as_mut().unwrap();
+        child.layout_within(&mut text, &theme);
+        assert!(child.item_rect(9).is_none());
+        assert_eq!(child.get_rect().y1, row.y0);
+        let target = child.item_rect(1).unwrap().center();
+        dispatch(&mut menu, &cursor_at(Point::new(row.center().x, row.y0 - 1.0)));
+        dispatch(&mut menu, &cursor_at(target));
+        dispatch(&mut menu, &mouse_press());
+        dispatch(&mut menu, &mouse_release());
+        assert_eq!(menu.take_submenu_selection(), Some((1, 1)));
+        assert_eq!(menu.take_selection(), None);
+    }
+
     phase wheel_scrolls_rows_inside_a_bounded_menu;
     {
         // Motion reads at its end: this test checks the resting frame.

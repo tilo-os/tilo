@@ -650,6 +650,13 @@ pub fn opens_from_keyboard(
     )
 }
 
+#[derive(Clone, Copy)]
+enum SubmenuTrigger {
+    Hover,
+    Press,
+    Keyboard,
+}
+
 #[tilo_ui_base::component::not_a_component(
     part,
     "opened by the `ui.ContextMenu` attachment and a row's menu"
@@ -1124,10 +1131,7 @@ impl ContextMenu {
         // grown with `s2` of air round the line at large text.
         // However short its labels, a menu stays a menu's width.
         self.measured_width =
-            (width + self.trailing_width + 2.0 * label_inset(theme)).max(f64::from(
-                theme.tokens.metrics.menu_min_width
-                    * tilo_ui_base::tokens::Metrics::text_growth(theme.text_scale),
-            ));
+            (width + self.trailing_width + 2.0 * label_inset(theme)).max(minimum_width(theme));
         self.row_height = (height + f64::from(theme.tokens.spacing.s2))
             .max(f64::from(theme.tokens.metrics.menu_row_height))
             .max(self.row_floor());
@@ -1435,9 +1439,19 @@ impl ContextMenu {
         }
     }
 
-    /// Open the nested menu of row `idx` beside it. `keyboard` puts focus
+    /// Open the nested menu of row `idx`. `keyboard` puts focus
     /// on its first row.
     pub fn open_submenu(&mut self, idx: usize, keyboard: bool) {
+        let trigger = if keyboard {
+            SubmenuTrigger::Keyboard
+        } else {
+            SubmenuTrigger::Press
+        };
+        self.open_nested(idx, trigger);
+    }
+
+    fn open_nested(&mut self, idx: usize, trigger: SubmenuTrigger) {
+        let keyboard = matches!(trigger, SubmenuTrigger::Keyboard);
         if self.submenu.as_ref().is_some_and(|(row, _)| *row == idx) {
             if keyboard && let Some((_, menu)) = self.submenu.as_mut() {
                 menu.focus_first_action();
@@ -1469,6 +1483,12 @@ impl ContextMenu {
             Rect::new(self.rect.x0, row.y0, self.rect.x1, row.y1),
             viewport,
         );
+        // A long label or shortcut can make the submenu too wide to fit
+        // beside its row. Only a deliberate press may cover other commands.
+        if matches!(trigger, SubmenuTrigger::Hover) && !self.can_hover_submenu(&mut menu) {
+            self.close_submenu();
+            return;
+        }
         // A nested menu follows the pointer across rows, which is too
         // frequent to animate (hover over menus is instant): it is there.
         menu.appear = tilo_ui_base::motion::Appearing::opened();
@@ -1675,6 +1695,13 @@ const STILL_POINTER: f64 = 0.5;
 /// (`floating_surface::menu_inset`), so the armed row runs concentric with
 /// the panel at the top and bottom too.
 const PADDING: f64 = tilo_ui_base::tokens::Spacing::BASE.s2 as f64;
+
+fn minimum_width(theme: &Theme) -> f64 {
+    f64::from(
+        theme.tokens.metrics.menu_min_width
+            * tilo_ui_base::tokens::Metrics::text_growth(theme.text_scale),
+    )
+}
 
 /// Distance from the panel's edge to a row's content, on both sides.
 pub fn label_inset(theme: &Theme) -> f64 {
@@ -1983,22 +2010,13 @@ impl Widget for ContextMenu {
                 if self.hovered != hovered {
                     self.set_hover(hovered);
                     self.dirty = true;
-                }
-                self.follow_emoji_cell();
-                // Hovering a row with a nested menu opens it; hovering
-                // another row closes it.
-                if let Some(row) = self.hovered {
-                    if self
-                        .items
-                        .get(row)
-                        .and_then(MenuItem::submenu_items)
-                        .is_some()
-                    {
-                        self.open_submenu(row, false);
-                    } else if self.submenu.is_some() {
-                        self.close_submenu();
+                    // Measure only on entering a row. Crossing the opener or
+                    // its inset on the way into its menu keeps it open.
+                    if let Some(row) = hovered {
+                        self.open_nested(row, SubmenuTrigger::Hover);
                     }
                 }
+                self.follow_emoji_cell();
                 // Not marked handled (so cursor presence still flows) —
                 // only presses are.
             }
