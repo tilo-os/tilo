@@ -4464,6 +4464,39 @@ test('Assistant jumps between questions without following a streaming reply or l
     latest:'Plan 7',touch:true,collapsed:true,visible:true,short:true});
 });
 
+test('Assistant jumps directly across long threads and marks only the chosen question', async t => {
+  const {css, tab} = await assistantReadingFixture(t);
+  await tab.send('Emulation.setDeviceMetricsOverride',{width:1080,height:800,deviceScaleFactor:1,mobile:false});
+  await tab.send('Emulation.setEmulatedMedia',{features:[{name:'prefers-reduced-motion',value:'no-preference'}]});
+  const result = await tab.evaluate(`(async()=>{
+    const {mountTilolangApp}=await import('/shell/tilolang-view.mjs');
+    document.head.appendChild(document.createElement('style')).textContent = ${JSON.stringify(css)};
+    let app;
+    await new Promise(onReady=>app=mountTilolangApp({container:document.body,appDir:'apps/tl/assistant',
+      appId:'so.tilo.assistant',client:{onChanges(){return ()=>{};}},onReady}));
+    try {
+      app.setReading('thread','<main class="w-nav-main"><div class="w-docked" style="width:960px;height:680px;flex:none">' +
+        '<div class="w-docked-content"><div class="w-vlist" data-page-column data-follow-end="true">' +
+        Array.from({length:20},(_,i)=>'<div class="w-msg" data-mine="1"><article class="w-reading">Question '+i+'</article></div>' +
+          '<div class="w-msg" data-agent="1" style="min-height:400px">Reply</div>').join('') +
+        '</div><div class="w-history-jump"><button data-jump="latest">Latest</button></div></div>' +
+        '<div class="w-docked-foot"><textarea class="w-rich-input">Draft</textarea></div></div></main>');
+      await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+      const pane = app.surface.querySelector('.w-docked-content');
+      const prompts = app.surface.querySelectorAll('.w-prompts button');
+      const at = i => Math.round(pane.querySelectorAll('[data-mine]')[i].getBoundingClientRect().top -
+        pane.getBoundingClientRect().top);
+      const marked = () => [...pane.querySelectorAll('.w-reading')].filter(e=>e.getAnimations().length).map(e=>e.textContent);
+      const before = pane.scrollTop;
+      prompts[1].click();
+      const first = [at(1), marked()];
+      prompts[16].click();
+      return [before > 3000, first, at(16), marked()];
+    } finally { app.dispose(); }
+  })()`);
+  assert.deepEqual(result,[true,[12,['Question 1']],12,['Question 16']]);
+});
+
 test('Assistant shows the current step on the way back to the live reply', async t => {
   const {css, tab} = await assistantReadingFixture(t);
   await tab.send('Emulation.setDeviceMetricsOverride', {width:320, height:568, deviceScaleFactor:1, mobile:false});

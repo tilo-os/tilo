@@ -4887,7 +4887,7 @@ export function mountTilolangApp({
         const jump = history.querySelector(':scope > .w-history-jump');
         let opening, request, followEnd = false;
         const rail = history.querySelector(':scope > .w-prompts');
-        let prompts, current;
+        let prompts, current, arrival;
         // Split views can hide the index while the reader moves through a
         // long thread. Bring its marker back when the margin returns, but
         // leave the list alone while someone is choosing a question.
@@ -4951,8 +4951,19 @@ export function mountTilolangApp({
           state.pinned = false;
           showJump();
           const distance = message.getBoundingClientRect().top - pane.getBoundingClientRect().top - 12;
-          pane.scrollBy({top:distance, behavior:motion.matches ? 'smooth' : 'instant'});
-          if (!motion.matches || Math.abs(distance) < 1) track();
+          // Don't fly through pages of unrelated replies. Keep nearby
+          // questions in context and mark the exact bubble on arrival,
+          // even when the end of the thread prevents top alignment.
+          const travel = Math.min(pane.scrollHeight - pane.clientHeight - pane.scrollTop,
+            Math.max(-pane.scrollTop, distance));
+          const glide = motion.matches && Math.abs(travel) >= 1 && Math.abs(travel) <= pane.clientHeight * 1.5;
+          pane.scrollBy({top:distance, behavior:glide ? 'smooth' : 'instant'});
+          arrival?.cancel();
+          const mark = 'inset 0 0 0 2px color-mix(in srgb, var(--tilo-focus, Highlight) 55%, transparent)';
+          arrival = message.querySelector(':scope > .w-reading').animate(
+            [{boxShadow:mark}, {boxShadow:mark, offset:0.4}, {boxShadow:'none'}],
+            {duration:glide ? 1300 : 900, easing:motion.matches ? 'ease-in' : 'steps(1, end)'});
+          if (!glide) track();
         };
         const refresh = () => {
           prompts = rail && updatePrompts(list, rail);
@@ -5171,6 +5182,7 @@ export function mountTilolangApp({
         const resize = new ResizeObserver(pin);
         state = {list, last, pinned: true, refresh, dispose() {
           resize.disconnect();
+          arrival?.cancel();
           stopGlide();
           if (frame) doc.defaultView.cancelAnimationFrame(frame);
           jump?.removeEventListener('click', go);

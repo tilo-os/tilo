@@ -199,16 +199,19 @@ html, body {
 
 /* The draft and its attached tools form one focusable surface. */
 .w-docked-foot .w-col:has(> .w-row > textarea.w-rich-input):has(> .w-row + .w-row) {
-  background: var(--tilo-ground);
+  background: color-mix(in srgb, var(--tilo-raised) 32%, var(--tilo-ground));
   border: 1px solid var(--tilo-field-edge, var(--tilo-border));
   border-radius: 20px;
   padding: 8px;
-  box-shadow: 0 3px 12px rgb(0 0 0 / 7%);
-  transition: border-color var(--tilo-fade) ease, box-shadow var(--tilo-fade) ease;
+  --draft-shadow: 0 1px 3px #00000008, 0 5px 18px #0000000d;
+  box-shadow: var(--draft-shadow);
+  @media (prefers-reduced-motion: no-preference) {
+    transition: border-color var(--tilo-fade) ease, box-shadow var(--tilo-fade) ease;
+  }
 }
 .w-docked-foot .w-col:has(> .w-row > textarea.w-rich-input):has(> .w-row + .w-row):focus-within {
   border-color: var(--tilo-focus);
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--tilo-focus) 13%, transparent);
+  box-shadow: var(--draft-shadow), 0 0 0 3px color-mix(in srgb, var(--tilo-focus) 13%, transparent);
 }
 .w-docked-foot .w-col > .w-row:has(> textarea.w-rich-input):has(+ .w-row) {
   background: transparent;
