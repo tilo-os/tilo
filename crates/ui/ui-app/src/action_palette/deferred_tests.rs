@@ -98,4 +98,23 @@ tilo_test_env::scenario! {
         assert!(palette.take_operation().is_none());
         assert_eq!(calls.load(Ordering::SeqCst), 0);
     }
+
+    phase an_immediate_action_replaced_by_a_creator_cannot_mint_on_revalidation;
+    {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let calls = Arc::new(AtomicUsize::new(0));
+        let mut palette = ActionPalette::with_inputs(tilo_ui_base::font_catalog::fixture_renderer(), || {
+            SearchField::with_language("en_US")
+        });
+        let mut original = thing_resource();
+        original.actions[0].type_mut().id = "create".into();
+        palette.load_open_resources(std::slice::from_ref(&original));
+        palette.open();
+        assert!(palette.activate_address("test.thing:1", "create"));
+        palette.load_open_resources(&[deferred_palette_resource(calls.clone())]);
+        assert!(palette.take_operation().is_none());
+        assert_eq!(calls.load(Ordering::SeqCst), 0);
+        palette.load_open_resources(&[original]);
+        assert!(palette.take_operation().is_none(), "a refused activation is spent");
+    }
 }

@@ -164,6 +164,22 @@ impl App {
         resources
     }
 
+    /// A lookup by id is for a row outside the published tree. Asking the
+    /// widget again for a declared id would bring back actions that validation
+    /// withdrew (including both declarations of a duplicate id).
+    #[cfg(feature = "model")]
+    fn lazy_action_resource(&self, id: &str) -> Option<tilo_actions::ResourceSpec> {
+        if crate::invocation_scope::current_presence().is_none() {
+            let key = self.ensure_declared_resource_cache();
+            let cache = self.actions.resource_cache.borrow();
+            let declared = &cache.as_ref().filter(|cache| cache.key == key)?.declared;
+            if find_action_resource(declared, id).is_some() {
+                return None;
+            }
+        }
+        resolve_unbound_resource(self.root_widget.as_ref(), &self.state.doc, id)
+    }
+
     #[cfg(feature = "model")]
     fn declared_resources_cached(&self) -> Vec<tilo_actions::ResourceSpec> {
         let key = self.ensure_resource_cache();
@@ -822,11 +838,7 @@ impl App {
             .and_then(|cache| cache.complete.clone())
             .unwrap_or_default();
         if tilo_actions::api::resolve(&resources, address).is_none() {
-            resources.extend(resolve_unbound_resource(
-                self.root_widget.as_ref(),
-                &self.state.doc,
-                &address.resource,
-            ));
+            resources.extend(self.lazy_action_resource(&address.resource));
         }
         tilo_actions::api::resolve(&resources, address)
             .map_or(tilo_actions::ActionKind::Read, |spec| {
@@ -1318,14 +1330,7 @@ impl App {
                 .unwrap_or_default()
         };
         if tilo_actions::api::resolve(&resources, address).is_none() {
-            let fallback = resolve_unbound_resource(
-                self.root_widget.as_ref(),
-                &self.state.doc,
-                &address.resource,
-            );
-            if let Some(resource) = fallback {
-                resources.push(resource);
-            }
+            resources.extend(self.lazy_action_resource(&address.resource));
         }
         if tilo_ui_base::widget::undo_access::local_undo_status(self.root_widget.as_ref()).is_some()
         {
@@ -2251,9 +2256,7 @@ impl App {
             .map(crate::action_palette::ActionPalette::referenced_action_resource_ids)
             .unwrap_or_default();
         for id in lazy_resource_ids {
-            if let Some(resource) =
-                resolve_unbound_resource(self.root_widget.as_ref(), &self.state.doc, &id)
-            {
+            if let Some(resource) = self.lazy_action_resource(&id) {
                 resources.push(resource);
             }
         }

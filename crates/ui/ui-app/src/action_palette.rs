@@ -173,6 +173,7 @@ enum RowResolution {
 #[derive(Clone)]
 enum ActionKind {
     NoArgument {
+        input: PendingInput,
         encoded: Option<EncodedAction>,
         context: ActionContext,
         kind: OperationKind,
@@ -195,9 +196,33 @@ struct ArgState {
     address: tilo_actions::ActionAddress,
 }
 
+/// A deferred activation has no bytes to compare until its owner executes it.
+/// Keep only the inert declaration and the owner's comparison evidence.
+#[derive(Clone, PartialEq, Eq)]
+struct DeferredDeclaration {
+    descriptor: tilo_actions::api::ActionDescriptor,
+    type_id: String,
+    identity: Option<tilo_actions::ContinuationEvidence>,
+}
+
+impl DeferredDeclaration {
+    fn read(resources: &[ResourceSpec], address: &tilo_actions::ActionAddress) -> Option<Self> {
+        let spec = tilo_actions::api::resolve(resources, address)?;
+        let ActionInput::Deferred { type_id } = spec.input() else {
+            return None;
+        };
+        Some(Self {
+            descriptor: tilo_actions::api::described(resources, address)?,
+            type_id: type_id.to_owned(),
+            identity: spec.continuation_identity(tilo_actions::ContinuationQuery::Draft),
+        })
+    }
+}
+
 #[derive(Clone)]
 enum PendingInput {
     Immediate,
+    Deferred(Box<DeferredDeclaration>),
     Text(String),
     Json(String),
     Invalid,
@@ -245,7 +270,7 @@ impl PendingOperation {
     /// Reconstruct the API argument collected by the palette.
     pub fn wire_argument(&self) -> Option<String> {
         match &self.input {
-            PendingInput::Immediate | PendingInput::Invalid => None,
+            PendingInput::Immediate | PendingInput::Deferred(_) | PendingInput::Invalid => None,
             PendingInput::Text(value) => Some(value.clone()),
             PendingInput::Json(value) => {
                 Some(format!("{}{}", tilo_actions::ARGUMENTS_JSON_PREFIX, value))
@@ -261,7 +286,9 @@ impl PendingOperation {
         Option<serde_json::Map<String, serde_json::Value>>,
     ) {
         match &self.input {
-            PendingInput::Immediate | PendingInput::Invalid => (None, None),
+            PendingInput::Immediate | PendingInput::Deferred(_) | PendingInput::Invalid => {
+                (None, None)
+            }
             PendingInput::Text(value) => (Some(value.clone()), None),
             PendingInput::Json(value) => {
                 let wire = format!("{}{}", tilo_actions::ARGUMENTS_JSON_PREFIX, value);
@@ -1393,21 +1420,24 @@ impl ActionPalette {
 
     /// Drain the resolved operation without assuming it is a document edit.
     pub fn take_operation(&mut self) -> Option<PendingOperation> {
-        let pending = self.pending_dispatch.as_ref()?.clone();
+        let pending = self.pending_dispatch.take()?;
         let authority = self.authority_for(&pending.address)?;
         let spec = tilo_actions::api::resolve(&authority, &pending.address)?;
         if !spec.contract.availability.is_available() || spec.kind != pending.kind {
             return None;
         }
-        let Some(encoded) = pending.encoded() else {
-            if !matches!(spec.input(), ActionInput::Deferred { .. }) {
-                self.pending_dispatch = None;
-                return None;
-            }
-            self.pending_dispatch = None;
-            return Some(pending);
-        };
+        // An immediate action replaced by a deferred one must not mint a
+        // value while comparing the old activation with the new declaration.
+        if matches!(spec.input(), ActionInput::Deferred { .. })
+            != matches!(pending.input, PendingInput::Deferred(_))
+        {
+            return None;
+        }
         let current = match &pending.input {
+            PendingInput::Deferred(original) => {
+                let current = DeferredDeclaration::read(&authority, &pending.address)?;
+                return (current == **original).then_some(pending);
+            }
             PendingInput::Immediate => {
                 tilo_actions::api::encode(&authority, &pending.address, None).ok()?
             }
@@ -1420,14 +1450,9 @@ impl ActionPalette {
                         .ok()?;
                 tilo_actions::api::encode_json(&authority, &pending.address, &arguments).ok()?
             }
-            PendingInput::Invalid => encoded.clone(),
+            PendingInput::Invalid => return None,
         };
-        if current != *encoded {
-            self.pending_dispatch = None;
-            return None;
-        }
-        self.pending_dispatch = None;
-        Some(pending)
+        (Some(&current) == pending.encoded()).then_some(pending)
     }
 
     fn authority_for(&self, address: &tilo_actions::ActionAddress) -> Option<Vec<ResourceSpec>> {
@@ -1489,6 +1514,7 @@ impl ActionPalette {
                 };
                 match kind {
                     ActionKind::NoArgument {
+                        input,
                         encoded,
                         context,
                         kind,
@@ -1498,7 +1524,7 @@ impl ActionPalette {
                             encoded,
                             context,
                             kind,
-                            input: PendingInput::Immediate,
+                            input,
                             press: None,
                         });
                     }
@@ -1543,11 +1569,15 @@ impl ActionPalette {
                 .is_some_and(|parameter| parameter.ty != tilo_actions::ParamType::Text);
         Some(match fa.action.input() {
             ActionInput::Immediate(_) => ActionKind::NoArgument {
+                input: PendingInput::Immediate,
                 encoded: Some(Arc::unwrap_or_clone(fa.action.encode_immediate()?)),
                 context,
                 kind: fa.action.kind,
             },
             ActionInput::Deferred { .. } => ActionKind::NoArgument {
+                input: PendingInput::Deferred(Box::new(DeferredDeclaration::read(
+                    &resources, address,
+                )?)),
                 encoded: None,
                 context,
                 kind: fa.action.kind,

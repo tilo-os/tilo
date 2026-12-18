@@ -1290,7 +1290,8 @@ impl CollaborationManager {
     pub fn invocation_owner_current(&mut self, id: u64) -> bool {
         match &mut self.backend {
             Backend::Transport(transport) => transport.invocation_owner_current(id),
-            Backend::Disabled(_) => true,
+            // Without a transport there can be no admitted delivery.
+            Backend::Disabled(_) => false,
         }
     }
 
