@@ -363,6 +363,21 @@ fn a_task_ticked_on_the_page_is_done_in_the_next_render() {
 }
 
 #[test]
+fn files_offers_the_selected_items_location_for_copying() {
+    let answer = open(
+        &files_json(&app_files()),
+        "apps/tl/files",
+        r#"{"scenario":"a folder with a selection","width":1280,"height":800}"#,
+    );
+    let body = answer["body"].as_str().expect("files");
+    let inspector = body.split_once("<dt>Location</dt>").expect("location").1;
+    let location = inspector.split_once("</dd>").expect("location value").0;
+    assert!(location.contains(r#"data-copy-text="~/Field guide""#));
+    assert_eq!(body.matches("data-copy-text=").count(), 1);
+    tilolang_web::app_close(handle(&answer));
+}
+
+#[test]
 fn the_notebook_can_switch_from_a_document_to_its_pinned_collection() {
     let files = files_json(&app_files());
     let answer = open(&files, "apps/tl/notes", r#"{"scenario":"a week of notes"}"#);

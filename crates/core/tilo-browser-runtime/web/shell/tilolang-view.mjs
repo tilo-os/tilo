@@ -409,7 +409,7 @@ function morphNode(existing, next, activeEl, preserveInputValue) {
 
   if (next.heldEditor === existing) return;
   // Keep brief feedback while unrelated parts of an answer stream in.
-  if (existing.hasAttribute('data-copied') && next.hasAttribute('data-copy-code') &&
+  if (existing.hasAttribute('data-copied') && next.matches('[data-copy-code],[data-copy-text]') &&
       existing.dataset.copyDone === next.dataset.copyDone &&
       existing.dataset.copyText === next.dataset.copyText &&
       existing.closest('.w-code-block')?.querySelector('code')?.textContent ===
@@ -946,7 +946,7 @@ function navigateStrip(event, lane, shortcut, vertical = false, select = false) 
 // Measure against the space without the arrows so widening a window always restores it.
 function documentTools(surface) {
   const win = surface.ownerDocument.defaultView;
-  const selector = '.w-nav-head.document-tools > .w-toolbar';
+  const selector = '.document-tools > .w-toolbar';
   const slots = win.CSS.supports('width: calc(100% / attr(data-slots type(<number>)))');
   function update(strip, layout = false) {
     const head = strip.parentElement;
@@ -1044,9 +1044,14 @@ function composePageHeaders(root) {
       if (bar.dataset.carries && title) title.dataset.carries = bar.dataset.carries;
     }
   }
-  for (const header of root.querySelectorAll('.w-nav-head')) {
+  // A selection toolbar shares the header's paging and keyboard controls.
+  // Keep its count and Clear button outside the scrollable strip.
+  for (const header of root.querySelectorAll('.w-nav-head, .w-row:has(> .w-toolbar[data-fill] > .w-toolbar-spacer:first-child)')) {
     const commands = header.querySelector(':scope > .w-toolbar');
-    if (commands && !commands.querySelector(':scope > :not(button,.w-toolbar-sep)')) {
+    const selection = header.classList.contains('w-row');
+    if (commands && !commands.querySelector(selection
+        ? ':scope > :not(button,.w-toolbar-spacer:first-child,.w-toolbar-sep)'
+        : ':scope > :not(button,.w-toolbar-sep)')) {
       header.classList.add('document-tools');
       for (const [step, label] of [[-1, 'Previous tools'], [1, 'Next tools']]) {
         const page = header.ownerDocument.createElement('button');
@@ -1058,6 +1063,7 @@ function composePageHeaders(root) {
         else commands.after(page);
       }
     }
+    if (selection) continue;
     // Prefer the toolbar shortcut (which can also navigate to the new
     // resource) over its generated command in this same header.
     const toolbar = header.querySelector(':scope > .w-nav-actions');
@@ -4680,7 +4686,7 @@ export function mountTilolangApp({
       surface.innerHTML = html;
       if (html.includes('w-block-editor')) prepareProse(surface);
       if (reorder) prepareRuns(surface);
-      if (html.includes('w-nav-head') || html.includes('w-view-tabs')) composePageHeaders(surface);
+      if (html.includes('w-nav-head') || html.includes('w-view-tabs') || html.includes('w-toolbar-spacer')) composePageHeaders(surface);
       if (html.includes('w-seg-group')) prepareSegments(surface);
       if (html.includes('data-opens-item')) composeOverview(surface);
       if (html.includes('w-history-jump')) composeHistory(surface);
@@ -4690,7 +4696,7 @@ export function mountTilolangApp({
       if (html.includes('w-block-editor')) prepareProse(tpl.content);
       if (isBrowser()) prepareBrowserPage(surface, tpl.content, submitted);
       if (reorder) prepareRuns(tpl.content);
-      if (html.includes('w-nav-head') || html.includes('w-view-tabs')) composePageHeaders(tpl.content);
+      if (html.includes('w-nav-head') || html.includes('w-view-tabs') || html.includes('w-toolbar-spacer')) composePageHeaders(tpl.content);
       if (html.includes('w-seg-group')) prepareSegments(tpl.content);
       if (html.includes('data-opens-item')) composeOverview(tpl.content);
       if (html.includes('w-history-jump')) composeHistory(tpl.content);
@@ -4923,7 +4929,7 @@ export function mountTilolangApp({
     }
     if (copies.get(button) !== attempt) return;
     if (!surface.contains(button) || text() !== value) return attempt.reset();
-    if (!code) {
+    if (!code && !button.dataset.copyDone) {
       attempt.reset();
       onToast('Copied to clipboard');
       return;
@@ -5440,7 +5446,7 @@ export function mountTilolangApp({
   // horizontal gestures, zoom, and scrolling the surrounding page at a stop.
   surface.addEventListener('wheel', ev => {
     if (ev.defaultPrevented || ev.ctrlKey || ev.metaKey || ev.shiftKey) return;
-    const strip = ev.target.closest?.('.w-scroll, .w-nav-head.document-tools > .w-toolbar');
+    const strip = ev.target.closest?.('.w-scroll, .document-tools > .w-toolbar');
     if (dock && strip?.matches('.w-chrome-body .strip:has(.w-magnify)')) return dock.wheel(ev, strip);
     if (ev.deltaX || !ev.deltaY) return;
     if (!strip?.matches('.strip.across, .w-toolbar') || strip.scrollWidth <= strip.clientWidth) return;

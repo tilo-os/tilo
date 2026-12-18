@@ -1451,12 +1451,9 @@ impl WebWindow {
                     }
                     let _ = write!(out, "<span>{}</span></li>", escape(&value));
                 } else {
-                    let _ = write!(
-                        out,
-                        "<div class=\"w-prop-row\"><dt>{}</dt><dd>{}</dd></div>",
-                        escape(label),
-                        escape(&value)
-                    );
+                    let copyable = node.props.get("copyable").and_then(wire_bool) == Some(true)
+                        && node.props.get("secret").and_then(wire_bool) != Some(true);
+                    tilo_ui_base::page_css::write_property(out, label, &value, copyable);
                 }
             }
             "BoardList" => {

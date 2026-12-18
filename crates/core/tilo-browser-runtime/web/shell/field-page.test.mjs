@@ -3861,6 +3861,75 @@ test('conversation history keeps the reading position and offers unread and late
   assert.deepEqual(result, {first:true, clear:true, separate:true, paired:true, pinned:true, focus:"latest", reached:true, held:true, earliest:true, clickable:true, returned:true, direct:true, back:true, pages:5, still:true});
 });
 
+test('a selection keeps its controls in reach through scrolling, paging and changing folders', async t => {
+  const css = readFileSync(new URL('../../../../ui/ui-base/src/web_components.css', import.meta.url), 'utf8');
+  const tab = await fixture(t, `
+    export default function init() {}
+    export function web_open_app() { return JSON.stringify({ok:true, handle:1, body:'<div></div>'}); }
+    export function web_set_reading(handle, key, body) { return JSON.stringify({ok:true, body}); }
+    export function web_act(handle, cmd) { window.lastAction = JSON.parse(cmd).key; return '{"ok":true}'; }
+    export function web_close_app() {}
+  `);
+  await tab.send('Emulation.setTouchEmulationEnabled', {enabled:true});
+  await tab.send('Emulation.setDeviceMetricsOverride', {width:320,height:568,deviceScaleFactor:1,mobile:false});
+  await tab.send('Emulation.setEmulatedMedia', {features:[{name:'prefers-reduced-motion',value:'reduce'}]});
+  const result = await tab.evaluate(`(async () => {
+    const {mountTilolangApp} = await import('/shell/tilolang-view.mjs');
+    document.head.appendChild(document.createElement('style')).textContent = ${JSON.stringify(css)};
+    const writes = [], errors = [];
+    let app, finish;
+    Object.defineProperty(navigator, 'clipboard', {value:{writeText(value) {
+      writes.push(value);
+      return new Promise((resolve,reject) => { finish = ok => ok ? resolve() : reject(Error('Denied')); });
+    }}});
+    await new Promise(onReady => { app = mountTilolangApp({container:document.body,appDir:'apps/tl/files',
+      appId:'so.tilo.file-explorer',onToast:message=>errors.push(message),onReady}); });
+    const tick = () => new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));
+    const show = (path, count) => app.setReading('files',
+      '<div class="w-nav-content" style="height:540px;flex:none"><div class="w-col" style="flex:1">' +
+      '<div class="w-vlist" data-select-many>' + '<div style="height:44px">A file</div>'.repeat(count) + '</div>' +
+      '<div class="w-col"><hr class="w-rule"><div class="w-row" style="gap:10px;padding:10px">' +
+      '<div class="w-col" style="width:100%;max-width:10rem;margin-inline:auto">1 selected</div>' +
+      '<div class="w-toolbar" data-fill="1"><span class="w-toolbar-spacer"></span>' +
+      ['Copy','Cut','Compress','Rename','Trash'].map(name =>
+        '<button class="w-btn small icon-only" data-ev="press" data-a="fire" data-k="' + name + '">' + name[0] + '</button>').join('') +
+      '</div><button class="w-btn icon-only">X</button></div></div></div></div>' +
+      '<button class="w-prop-copy" data-copy-text="' + path + '" data-copy-done="Copied" data-copy-failure="Denied"><span></span></button>');
+    show('Home', 2);
+    await tick();
+    const tools = app.surface.querySelector('.w-toolbar');
+    const top = () => tools.getBoundingClientRect().top;
+    const y = top();
+    show('Home', 100);
+    await tick();
+    const list = app.surface.querySelector('.w-vlist');
+    list.scrollTop = list.scrollHeight;
+    const next = app.surface.querySelector('[data-step="1"]');
+    if (next.offsetWidth < 44) throw Error('No touch paging');
+    for (let i = 0; i < 4 && !next.disabled; i++) { next.click(); await tick(); }
+    const trash = tools.querySelector('[data-k="Trash"]').getBoundingClientRect();
+    document.elementFromPoint(trash.x+trash.width/2, trash.y+trash.height/2).click();
+    const fixed = list.scrollTop > 0 && y === top() && trash.width >= 44 && trash.height >= 44;
+    const copy = app.surface.querySelector('.w-prop-copy');
+    copy.click();
+    show('Work', 2);
+    finish(true);
+    await tick();
+    const stale = copy.hasAttribute('data-copied');
+    copy.click();
+    finish(false);
+    await tick();
+    copy.click();
+    finish(true);
+    await tick();
+    const confirmed = copy.textContent;
+    app.dispose();
+    return {fixed, action:window.lastAction, writes, errors, stale, confirmed};
+  })()`);
+  assert.deepEqual(result, {fixed:true, action:'Trash', writes:['Home','Work','Work'], errors:['Denied'],
+    stale:false, confirmed:'Copied'});
+});
+
 async function assistantReadingFixture(t) {
   const css = readFileSync(new URL('../../../../ui/ui-base/src/web_components.css', import.meta.url), 'utf8');
   const tab = await fixture(t, `

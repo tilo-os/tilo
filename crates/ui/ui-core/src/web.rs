@@ -1254,11 +1254,11 @@ impl WebRender for PropertyList {
             ctx.render_part("properties", out);
         } else {
             for p in &props.properties {
-                let _ = write!(
+                tilo_ui_base::page_css::write_property(
                     out,
-                    "<div class=\"w-prop-row\"><dt>{}</dt><dd>{}</dd></div>",
-                    escape(&p.label),
-                    escape(&p.value)
+                    &p.label,
+                    &p.value,
+                    p.copyable && !p.secret,
                 );
             }
         }

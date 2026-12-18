@@ -34,6 +34,40 @@ pub fn escape(text: &str) -> String {
     out
 }
 
+/// Render a fact in a property list, whether delivered as a typed row or a
+/// live child of the list. Only public, explicitly copyable values get a button.
+pub fn write_property(out: &mut String, label: &str, value: &str, copyable: bool) {
+    use crate::i18n::widget_text;
+    use crate::icons::{Icon, glyph_svg};
+
+    let label = escape(label);
+    let value = escape(value);
+    let _ = write!(
+        out,
+        r#"<div class="w-prop-row"><dt>{label}</dt><dd>{value}"#
+    );
+    if copyable && !value.is_empty() {
+        let copy = escape(&widget_text("widget-copy"));
+        let _ = write!(
+            out,
+            concat!(
+                r#"<button type="button" class="w-btn plain icon-only w-prop-copy" "#,
+                r#"data-copy-text="{}" data-copy-done="{}" data-copy-failure="{}" "#,
+                r#"aria-label="{} {}" title="{}">{}{}<span role="status"></span></button>"#,
+            ),
+            value,
+            escape(&widget_text("block-editor-code-copied")),
+            escape(&widget_text("block-editor-copy-failed")),
+            copy,
+            label,
+            copy,
+            glyph_svg(Icon::Copy),
+            glyph_svg(Icon::Check),
+        );
+    }
+    out.push_str("</dd></div>");
+}
+
 /// Let the browser elide the stem of a single-line path while keeping
 /// the extension visible. Both pieces remain in reading and copy order.
 #[must_use]
