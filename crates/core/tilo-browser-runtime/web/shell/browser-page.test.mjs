@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {mkdtempSync, rmSync, writeFileSync} from 'node:fs';
+import {mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
 import {createServer} from 'node:http';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
@@ -7,7 +7,7 @@ import test from 'node:test';
 import {fileURLToPath} from 'node:url';
 import {launch, serve} from '../../../../../tools/web/chrome.mjs';
 
-test('only an explicit Browser submission can start or retry a frame and offer its address', async t => {
+async function fixture(t) {
   const root = mkdtempSync(join(tmpdir(), 'tilo-page-'));
   writeFileSync(join(root, 'index.html'), '<!doctype html><main data-tl-dir="apps/tl/browser"></main>');
   const server = await serve(root, {also: [fileURLToPath(new URL('../', import.meta.url))]});
@@ -31,11 +31,16 @@ test('only an explicit Browser submission can start or retry a frame and offer i
   const tab = await browser.tab();
   await tab.navigate(server.url + '/index.html');
   await tab.waitFor('!!document.querySelector("main")');
+  return {tab, requests, site: 'http://127.0.0.1:' + site.address().port};
+}
+
+test('only an explicit Browser submission can start or retry a frame and offer its address', async t => {
+  const {tab, requests, site} = await fixture(t);
   const result = await tab.evaluate(`(async () => {
     const {prepareBrowserPage} = await import('/shell/browser-page.mjs');
     const {morphChildren} = await import('/shell/tilolang-view.mjs');
     const root = document.querySelector('main');
-    const site = 'http://127.0.0.1:${site.address().port}';
+    const site = ${JSON.stringify(site)};
     const a = site + '/one.html', b = site + '/two.html';
     // Older property lists show the value without a copy button. Check inert
     // markup so neither the native link nor the frame can contact a site.
@@ -100,4 +105,40 @@ test('only an explicit Browser submission can start or retry a frame and offer i
   })()`, {timeout: 10000});
   assert.equal(result, 'passed');
   assert.deepEqual(requests, ['/one.html', '/one.html', '/two.html', '/one.html', '/one.html', '/two.html']);
+});
+
+test('Browser keeps the page visible and the starting address reachable in a short pane', async t => {
+  const {tab, requests, site} = await fixture(t);
+  const css = readFileSync(new URL('../../../../ui/ui-base/src/web_components.css', import.meta.url), 'utf8');
+  const result = await tab.evaluate(`(async () => {
+    const {prepareBrowserPage} = await import('/shell/browser-page.mjs');
+    const {morphChildren} = await import('/shell/tilolang-view.mjs');
+    document.head.appendChild(document.createElement('style')).textContent = ${JSON.stringify(css)};
+    const root = document.querySelector('main');
+    root.style.cssText = 'display:flex;flex-direction:column;overflow:hidden;width:350px;height:108px';
+    const url = ${JSON.stringify(site)} + '/one.html';
+    const tpl = document.createElement('template');
+    tpl.innerHTML = '<details class="w-disclosure dense"><summary class="w-disclosure-header">Page blank?</summary>' +
+      '<div class="w-disclosure-body"><div class="w-scroll"><p>Some sites won’t open inside another page. ' +
+      'Copy the starting address to open it elsewhere. Use your browser’s Back and Forward buttons to revisit links.</p>' +
+      '<button data-copy-text>Copy starting address</button></div></div></details>' +
+      '<div class="w-webview" data-k="page"><iframe class="w-webview-frame" sandbox></iframe></div>';
+    tpl.content.querySelector('button').dataset.copyText = url;
+    tpl.content.querySelector('iframe').src = url;
+    prepareBrowserPage(root, tpl.content, url);
+    morphChildren(root, tpl.content);
+    const page = root.querySelector('iframe');
+    await new Promise(done => page.addEventListener('load', done, {once:true}));
+    root.querySelector('summary').click();
+    await Promise.all(root.getAnimations({subtree:true}).map(a => a.finished));
+    const copy = root.querySelector('button');
+    copy.focus();
+    const visible = el => {
+      const box = el.getBoundingClientRect();
+      return box.height > 0 && el.contains(document.elementFromPoint(box.x + box.width/2, box.y + box.height/2));
+    };
+    return {page:visible(page), copy:document.activeElement === copy && visible(copy)};
+  })()`);
+  assert.deepEqual(result, {page:true, copy:true});
+  assert.deepEqual(requests, ['/one.html']);
 });

@@ -22,12 +22,11 @@ function startingAddress(frame, url) {
     help.remove();
     return;
   }
-  const region = (copy ?? value)?.closest('.w-scroll');
-  if (region) {
-    region.style.maxBlockSize = '45dvh';
-    // The app supplies localized manual-copy guidance for this address.
-    if (copy && region.ariaLabel) copy.dataset.copyFailure = region.ariaLabel;
-  }
+  // The tabs and address bar can leave a much shorter pane than the viewport.
+  // Bound the whole disclosure, including its summary, to half that pane.
+  Object.assign(help.style, {maxBlockSize: '50%', overflowY: 'auto'});
+  const region = copy?.closest('.w-scroll');
+  if (region?.ariaLabel) copy.dataset.copyFailure = region.ariaLabel;
   if (value) Object.assign(value.style, {
     maxBlockSize: '4lh', overflowY: 'auto', textAlign: 'start', userSelect: 'all',
   });
