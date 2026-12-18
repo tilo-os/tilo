@@ -4418,13 +4418,22 @@ test('Assistant jumps between questions without following a streaming reply or l
       const touch = preview && rail.offsetWidth === narrow && current() === 'Plan 2';
       find('.w-docked').style.width = '500px';
       const collapsed = !rail.offsetWidth;
+      show('',32);
+      find('.w-docked').style.width = '500px';
+      find('[data-jump=latest]').click();
+      await frame();
+      find('.w-docked').style.width = '960px';
+      await frame();
+      const marker = rail.querySelector('[aria-current]').getBoundingClientRect();
+      const bounds = rail.getBoundingClientRect();
+      const visible = current() === 'Plan 31' && marker.top >= bounds.top && marker.bottom <= bounds.bottom;
       show('',2);
       await frame();
-      return {last,narrow,open,jumped,steady,latest,touch,collapsed,short:!rail.offsetWidth};
+      return {last,narrow,open,jumped,steady,latest,touch,collapsed,visible,short:!rail.offsetWidth};
     } finally { app.dispose(); }
   })()`);
   assert.deepEqual(result, {last:'Plan 7',narrow:32,open:true,jumped:['Plan 1',12,true],steady:true,
-    latest:'Plan 7',touch:true,collapsed:true,short:true});
+    latest:'Plan 7',touch:true,collapsed:true,visible:true,short:true});
 });
 
 test('Assistant shows the current step on the way back to the live reply', async t => {

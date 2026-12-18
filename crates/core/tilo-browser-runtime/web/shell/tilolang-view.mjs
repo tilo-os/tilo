@@ -4876,6 +4876,16 @@ export function mountTilolangApp({
         let opening, request, followEnd = false;
         const rail = history.querySelector(':scope > .w-prompts');
         let prompts, current;
+        // Split views can hide the index while the reader moves through a
+        // long thread. Bring its marker back when the margin returns, but
+        // leave the list alone while someone is choosing a question.
+        const centerPrompt = () => {
+          if (!current || rail.children.length < 3 || rail.matches(':hover,:focus-within')) return;
+          const room = rail.clientHeight;
+          if (room && rail.scrollHeight > room) {
+            rail.scrollTop = current.offsetTop - (room - current.offsetHeight) / 2;
+          }
+        };
         const locatePrompt = () => {
           if (!rail || prompts.length < 3) return;
           const buttons = rail.children;
@@ -4900,13 +4910,12 @@ export function mountTilolangApp({
           current = button;
           current.setAttribute('aria-current', 'location');
           current.tabIndex = 0;
-          if (!rail.matches(':hover,:focus-within') && buttons.length > 3) {
-            rail.scrollTop = button.offsetTop - (rail.clientHeight - button.offsetHeight) / 2;
-          }
+          centerPrompt();
         };
         const resetPrompt = event => {
           if (rail.contains(event.relatedTarget)) return;
           rail.removeAttribute(event.type === 'focusout' ? 'data-touch' : 'data-dismissed');
+          centerPrompt();
         };
         const readPrompt = event => {
           if (event.target.parentElement !== rail) return;
@@ -5117,6 +5126,7 @@ export function mountTilolangApp({
         const pin = () => {
           const reply = list.lastElementChild;
           const w = pane.clientWidth, h = pane.clientHeight;
+          if (width !== w || height !== h) centerPrompt();
           // Passing the unread marker can reveal its navigation row in
           // the middle of a line advance. Include that space in the glide.
           const rail = height > h && jump?.dataset.show === 'unread' && height - h === jump.offsetHeight;
