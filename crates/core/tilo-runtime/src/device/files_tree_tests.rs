@@ -937,6 +937,8 @@ async fn a_folder_waits_for_the_files_service_until_a_mount_links_or_says_goodby
 #[cfg(target_os = "linux")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_session_without_a_capability_file_enforces_the_guests_access() {
+    use std::os::unix::fs::MetadataExt as _;
+
     use tilo_fs::fs::layout::{Layout, SERVED_INO};
     use tilo_fs::tree_sync::remote;
     use tilo_workspace_service::workspaces::{AddMemberRequest, MemberPlace};
@@ -948,7 +950,6 @@ async fn a_session_without_a_capability_file_enforces_the_guests_access() {
     let workspace = &site.workspace;
     let plan = PathBuf::from(tree_of(workspace)).join("plan.md");
     let bytes = b"Launch on Friday.\n";
-    use std::os::unix::fs::MetadataExt as _;
     let account = state.path().metadata().unwrap();
     let caller = || tilo_fs::fs::Asker::new(std::process::id(), account.uid(), account.gid());
     let mut guests = Vec::new();
