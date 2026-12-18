@@ -250,6 +250,61 @@ fn sweeping_toward_the_next_tile_moves_it_on_the_input_frame() {
 }
 
 #[test]
+fn a_fleeting_hover_returns_from_the_last_visible_frame() {
+    use tilo_process_services::time::testing::with_monotonic_time;
+
+    // Read the scale used by the shelf. Rounding each moving edge to
+    // pixels can change the measured height of a resting neighbour by one.
+    fn scales(widget: &dyn Widget, values: &mut Vec<f64>) {
+        if widget.as_any().is_some_and(|item| item.is::<Magnify>()) {
+            values.push(widget.magnification());
+        } else {
+            widget.for_each_child(&mut |child| scales(child, values));
+        }
+    }
+
+    for (theme, tile) in [(Theme::light(), "t0"), (Theme::dark(), "t4")] {
+        let mut driver = shelf_driver(theme.with_reduce_motion(false));
+        driver.hover_at(590., 139.);
+        assert!(settle(&mut driver, &mut Vec::new()));
+        let rest = driver.targets()[tile];
+        let at = rest.center();
+        let start = Instant::now();
+        with_monotonic_time(start, || driver.hover_at(at.x, at.y));
+        with_monotonic_time(start + Duration::from_millis(24), || {
+            driver.hover_at(at.x + 0.1, at.y);
+        });
+        let mut last = Vec::new();
+        scales(driver.root_widget(), &mut last);
+        assert_eq!(last.len(), 5);
+        assert!(driver.targets()[tile].height() > rest.height());
+        // Deliver the exit before the next frame. hover_at serves a due
+        // frame first, which would still have the pointer over the icon.
+        with_monotonic_time(start + Duration::from_millis(32), || {
+            tilo_ui_base::motion::note_pointer(Point::new(590., 139.));
+            driver.dispatch_to_root(&cursor_moved(590., 139.));
+        });
+        // Check the entire wave, including neighbours still starting up.
+        for ms in [32, 40, 48, 64, 96, 144, 240, 500] {
+            with_monotonic_time(start + Duration::from_millis(ms), || {
+                driver.poll_frame().unwrap();
+                let mut now = Vec::new();
+                scales(driver.root_widget(), &mut now);
+                assert_eq!(now.len(), last.len());
+                assert!(
+                    now.iter()
+                        .zip(&last)
+                        .all(|(height, before)| height <= before),
+                    "rise after exit at {ms} ms: {last:?} to {now:?}"
+                );
+                last = now;
+            });
+        }
+        assert_eq!(driver.targets()[tile], rest);
+    }
+}
+
+#[test]
 fn crossing_the_workspace_during_dock_return_does_not_swing_the_light() {
     use tilo_process_services::time::testing::with_monotonic_time;
 
