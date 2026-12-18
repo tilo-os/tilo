@@ -96,19 +96,21 @@ view canvas(a: Layout, name: Text, framed: Bool, lists: Bool) {
             }
         }
         if pointed.len() > 0 {
-            ui.MapPin(
-                name: "Caret",
-                x: (pointed.at(0) ?? 0) + caret_inset(pointed) - composer_padding(),
-                y: (pointed.at(1) ?? 0) + caret_inset(pointed) - composer_padding(),
-                width: caret_room(
-                    pointed.at(2) ?? 0,
-                    (seen.at(0) ?? 0) + (seen.at(2) ?? 0) - (pointed.at(0) ?? 0),
-                ),
-                height: composer_height(),
-            ) {
-                // The card stands its padding up and to the left, so the caret in its field is
-                // where the person pointed.
-                composer(typed, pointed, seen)
+            // Keep the prompt inside the viewport without moving the point
+            // or rectangle passed to place_found.
+            let width = caret_room(pointed.at(2) ?? 0, seen.at(2) ?? 0)
+            let inset = caret_inset(pointed) - composer_padding()
+            let x = caret_start(
+                (pointed.at(0) ?? 0) + inset,
+                seen.at(0) ?? 0,
+                seen.at(2) ?? 0,
+                width,
+            )
+            let top = seen.at(1) ?? 0
+            let room = seen.at(3) ?? 0
+            let y = caret_start((pointed.at(1) ?? 0) + inset, top, room, composer_height())
+            ui.MapPin(name: "Caret", x: x, y: prompt_y(a, x, y, width, top, room), width: width) {
+                composer(typed, pointed, seen, width < 380 or space.width_class == .compact)
             }
         }
     }
@@ -117,7 +119,12 @@ view canvas(a: Layout, name: Text, framed: Bool, lists: Bool) {
 /// The composer a click or a rectangle opens where the person pointed: one quiet card holding the
 /// line they type what they want on, the caret already in it, and a send that does what Enter
 /// does. Escape takes it away; once sent it goes, and the turn stands where it was.
-view composer(typed: State<Text>, pointed: State<List<Int>>, seen: State<List<Int>>) {
+view composer(
+    typed: State<Text>,
+    pointed: State<List<Int>>,
+    seen: State<List<Int>>,
+    compact: Bool,
+) {
     ui.Card {
         row {
             ui.TextInput(
@@ -146,7 +153,7 @@ view composer(typed: State<Text>, pointed: State<List<Int>>, seen: State<List<In
                     .then(asked_on_canvas(shell))
                 on cancel: set(typed, "").then(set(pointed, []))
             }
-            model_choice()
+            model_choice(compact)
             ui.Button(
                 "Send",
                 icon: .send,
@@ -181,10 +188,10 @@ view composer(typed: State<Text>, pointed: State<List<Int>>, seen: State<List<In
 /// The model the agent answers with, beside the line the person types on: its name, and every
 /// model of the providers the person lets agents use, to answer with another. It is the one
 /// choice Settings keeps (`settings.agent_models`): what is picked here is the model there.
-view model_choice() {
+view model_choice(compact: Bool) {
     let m = settings.agent_models
     if m.in_use.model_label != "" {
-        ui.MenuButton(m.in_use.model_label, icon: .sparkles, role: .plain) {
+        ui.MenuButton(m.in_use.model_label, icon: .sparkles, icon_only: compact, role: .plain) {
             for p in m.providers {
                 if p.enabled {
                     for each in p.models {
@@ -205,7 +212,7 @@ view model_choice() {
 /// How tall the composer stands, in canvas pixels: its one line, at the target a finger presses
 /// where the window is held in the hand, and the card's padding.
 fn composer_height() -> Int {
-    64
+    80
 }
 
 /// How far the composer's field stands inside its card, in canvas pixels: the card's padding.
@@ -227,14 +234,45 @@ action asked_on_canvas(s: Shell) (label: "Asked on the canvas") {
     s.canvas_asked = true
 }
 
-/// How wide the caret's line stands, in canvas pixels: the rectangle's width when the person
-/// dragged one narrower than a line, and a line's measure otherwise, no wider than the room `room`
-/// from the point to the edge of what the person sees, so a click near the edge puts the whole
-/// field in view. The caret never moves the camera: it stands where the person pointed.
+/// A narrow rectangle still needs room for the input and both controls.
 fn caret_room(width: Int, room: Int) -> Int {
-    let most = if width > 0 and width < 444 { width - 2 * caret_step() } else { 420 }
-    let fits = room - caret_step()
-    if fits >= 120 and fits < most { fits } else { most }
+    let desired = if width > 0 {
+        (width - 2 * caret_step()).clamp(240, 420)
+    } else { 420 }
+    if room > 0 {
+        desired.min((room - 2 * caret_step()).max(192))
+    } else { desired }
+}
+
+/// Slide the prompt away from an edge only as far as needed.
+fn caret_start(at: Int, start: Int, room: Int, size: Int) -> Int {
+    if room <= 0 {
+        return at
+    }
+    let low = start + caret_step()
+    at.clamp(low, (start + room - size - caret_step()).max(low))
+}
+
+/// If the prompt would cover a place, use the nearer free edge of that
+/// place when the prompt fits there. The requested point stays put.
+fn prompt_y(a: Layout, x: Int, y: Int, width: Int, top: Int, room: Int) -> Int {
+    let height = composer_height()
+    let above = y
+    let below = y
+    for s in strips_here(a) {
+        if s.placed and not s.leaving and s.canvas_x < x + width and s.canvas_x + pin_width(s) > x {
+            let end = s.canvas_y + pin_height(s)
+            if s.canvas_y < above + height and end > above {
+                above = s.canvas_y - height
+            }
+            if s.canvas_y < below + height and end > below {
+                below = end + caret_step()
+            }
+        }
+    }
+    if above >= top and (below + height > top + room or y - above <= below - y) {
+        above
+    } else if below + height <= top + room { below } else { y }
 }
 
 /// How tall the caret's line stands, in canvas pixels: one line of text and its field's room. The
