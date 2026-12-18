@@ -87,7 +87,7 @@ pub use slash_menu::{SlashCommand, SlashHostCommand, SlashMenu};
 mod mention_picker;
 mod rich_input;
 mod table_model;
-pub use rich_input::{RichInput, RichInputProps};
+pub use rich_input::{ComposerRow, RichInput, RichInputProps};
 mod block_editor_table;
 pub use block_editor::references::{BlockEditorProps, OPEN_REFERENCE};
 pub use block_editor::{

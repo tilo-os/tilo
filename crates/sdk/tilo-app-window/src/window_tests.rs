@@ -4385,6 +4385,14 @@ fn a_rich_composer_repeats_sends_with_enter_and_ctrl_enter_and_keeps_draft_on_fa
         rich(""),
     );
     if let Some(ToUi::Open { tree, .. }) = page.first_mut() {
+        tree.kind = "row".to_owned();
+        tree.children[0]
+            .props
+            .insert("fill".to_owned(), Value::Bool(true));
+        let mut send = UiNode::empty("ui.Button", "send");
+        send.props.insert("label".to_owned(), Value::text("Send"));
+        send.events.insert("press".to_owned(), Event::default());
+        tree.children.push(send);
         tree.children[0]
             .events
             .insert("submit".to_owned(), Event::default());

@@ -819,11 +819,30 @@ fn offset(parent: &UiNode, node: &UiNode) -> Option<(f32, f32)> {
     Some((x, y))
 }
 
+/// Both standard composers place a submitting draft alongside its actions.
+/// A conditional action can be inside a transparent fragment.
+fn composer_row(node: &UiNode) -> bool {
+    fn parts(node: &UiNode, draft: &mut bool, action: &mut bool) -> bool {
+        node.children.iter().all(|child| {
+            match child.kind.as_str() {
+                "fragment" => return parts(child, draft, action),
+                "ui.RichInput" if !*draft && child.events.contains_key("submit") => *draft = true,
+                "ui.Button" => *action = true,
+                _ => return false,
+            }
+            true
+        })
+    }
+    let (mut draft, mut action) = (false, false);
+    node.kind == "row" && parts(node, &mut draft, &mut action) && draft && action
+}
+
 /// The shell of a node: everything of it but its children. Two nodes with equal shells keep their
 /// container widget; only the children are reconciled.
 fn same_shell(a: &UiNode, b: &UiNode) -> bool {
     a.kind == b.kind
         && a.key == b.key
+        && composer_row(a) == composer_row(b)
         && a.props == b.props
         && a.binding == b.binding
         && a.events.keys().eq(b.events.keys())
@@ -928,6 +947,11 @@ fn with_part_container<R>(
     use ui::widget::arrange::Arranged;
     use ui::widget::arrange::{FlexLayout, GridLayout, LayersLayout, PageLayout, SplitLayout};
     let any = element.as_any_mut()?;
+    if any.is::<tilo_rich_edit::ComposerRow>() {
+        return any
+            .downcast_mut::<tilo_rich_edit::ComposerRow>()
+            .map(|composer| run(composer.row_mut()));
+    }
     if any.is::<Arranged<FlexLayout>>() {
         return any
             .downcast_mut::<Arranged<FlexLayout>>()
@@ -1865,6 +1889,9 @@ impl Reconciler {
         }
         for part in self.parts(node) {
             row = row.push_part(part);
+        }
+        if composer_row(node) {
+            return Box::new(tilo_rich_edit::ComposerRow::new(row));
         }
         Box::new(row)
     }

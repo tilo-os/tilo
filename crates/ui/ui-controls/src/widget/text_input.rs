@@ -399,6 +399,7 @@ pub struct TextInput {
     /// intrudes into the viewport at accessibility sizes.
     gutter_text_scale: f64,
     plain: bool,
+    grouped_chrome: bool,
     bound_text: Option<ObjId>,
     /// Finds the text object to show in the document each sync reads: a record's text field,
     /// wherever the record keeps it now ([`Self::bound_at`]).
@@ -791,6 +792,7 @@ impl TextInput {
             own_text_scale: 1.0,
             gutter_text_scale: 1.0,
             plain: false,
+            grouped_chrome: false,
             bound_text: None,
             locate_text: None,
             edits: None,
@@ -1020,6 +1022,13 @@ impl TextInput {
             self.layout_dirty |= self.multiline || self.single_attributes.is_some();
             self.font_size_override = Some(size);
         }
+    }
+
+    /// Let a surrounding control paint the field and its focus ring. Keep the
+    /// text inset, wrapping and minimum touch target of a standalone field.
+    pub fn set_grouped_chrome(&mut self, grouped: bool) {
+        self.repaint |= self.grouped_chrome != grouped;
+        self.grouped_chrome = grouped;
     }
 
     pub fn set_plain_chrome(&mut self, plain: bool) {
@@ -5515,7 +5524,7 @@ impl Widget for TextInput {
             tilo_ui_base::secret_paint::note_secret_painted();
         }
         let shape = RoundedRect::from_rect(self.rect, f64::from(theme.tokens.radii.control));
-        if !self.plain {
+        if !self.plain && !self.grouped_chrome {
             self.draw_field_chrome(scene, transform, theme, &shape);
         }
         self.draw_accessory(scene, transform, theme);

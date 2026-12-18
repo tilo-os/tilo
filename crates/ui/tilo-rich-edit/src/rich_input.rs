@@ -1,6 +1,9 @@
 //! [`RichInput`] — a field to type rich text into, bound to a `RichText` value: a chat's
 //! composer (`rich_input(bind: draft)`).
 
+mod composer;
+pub use composer::ComposerRow;
+
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
