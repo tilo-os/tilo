@@ -27,6 +27,11 @@ async function fixture(t, engineModule, files = {}, browserOptions = {}) {
     }
     export function web_close_app() {}
   `);
+  const {hostedResult, ...launchOptions} = browserOptions;
+  if (hostedResult) {
+    mkdirSync(join(root, 'w/home/writer'), {recursive:true});
+    writeFileSync(join(root, 'w/home/writer/plan.html'), hostedResult);
+  }
   const server = await serve(root, {also: [fileURLToPath(new URL('../', import.meta.url))]});
   let browser;
   t.after(async () => {
@@ -34,7 +39,7 @@ async function fixture(t, engineModule, files = {}, browserOptions = {}) {
     await server.close();
     rmSync(root, {recursive: true, force: true});
   });
-  browser = await launch(browserOptions);
+  browser = await launch(launchOptions);
   const tab = await browser.tab();
   await tab.navigate(server.url + '/index.html');
   // Navigation can commit before the parser creates the fixture's head and body.
@@ -4998,8 +5003,8 @@ test('fallback touch message actions stay below the reply and fit a narrow conve
   assert.deepEqual(result, {visible:true, reachable:true, fits:true});
 });
 
-async function hostedConversationFixture(t) {
-  const tab = await fixture(t);
+async function hostedConversationFixture(t, options = {}) {
+  const tab = await fixture(t, null, {}, options);
   const script = ['./reply-motion.mjs', '../../../tilo-runtime/src/device/keep/web/page/page.mjs']
     .map(path => readFileSync(new URL(path, import.meta.url), 'utf8')).join('\n');
   const css = readFileSync(new URL('../../../../ui/ui-base/src/page.css', import.meta.url), 'utf8');
@@ -8227,4 +8232,91 @@ test('a captured dock grip shows the shell scale in the editor until release or 
     assert.deepEqual(await tab.evaluate('window.gripEvents.splice(0)'),['drag_start','drag',cancel?'drag_cancel':'drag_end']);
     assert.equal(await tab.evaluate("!!document.querySelector('.w-dock-label[data-sizing]')"),false);
   }
+});
+
+test('hosted Assistant keeps a live conversation and its draft while inspecting a workspace result', async t => {
+  const tab = await hostedConversationFixture(t, {hostedResult:'<!doctype html><textarea>Project plan</textarea>'});
+  const size = width => tab.send('Emulation.setDeviceMetricsOverride', {width,height:720,deviceScaleFactor:1,mobile:false});
+  await size(1280);
+  const opened = await tab.evaluate(`(async () => {
+    const {conversationResults, followConversations} = await import(window.hostedURL);
+    history.replaceState({}, '', '/w/home/assistant/thread');
+    const page = document.createElement('div');
+    page.id = 'tilo-page';
+    document.body.append(page);
+    page.innerHTML = '<div class="tilo-view"><section data-w="Docked"><main><div data-follow-end>' +
+      '<p style="height:270px">Earlier</p><a href="/w/home/writer/plan.html">Project plan</a>' +
+      '<p style="height:1300px">More</p></div></main><textarea></textarea></section></div>';
+    const results = conversationResults(page,{workspace:'home',app:'assistant'});
+    window.reopens = 0;
+    addEventListener('popstate', () => { if (!results.restore()) reopens++; });
+    const follow = followConversations(page);
+    follow(location.pathname);
+    const link = page.querySelector('a'), draft = page.querySelector('textarea'), pane = page.querySelector('main');
+    draft.value = 'Unsent follow-up';
+    draft.setSelectionRange(2, 7);
+    pane.scrollTop = 171;
+    pane.dispatchEvent(new Event('scroll'));
+    const click = (href, options = {}) => {
+      link.href = href;
+      let intercepted;
+      document.addEventListener('click', event => {
+        intercepted = event.defaultPrevented;
+        event.preventDefault();
+      }, {once:true});
+      link.dispatchEvent(new MouseEvent('click', {bubbles:true,cancelable:true,...options}));
+      return intercepted;
+    };
+    const normal = ['/w/other/writer/plan.html','https://example.org/w/home/writer/plan.html',
+      '/w/home/assistant/other','/w/home/writer','/w/home/writer/plan.html?pair=secret']
+      .every(url => !click(url)) && !click('/w/home/writer/plan.html',{ctrlKey:true});
+    window.kept = () => draft.isConnected && draft.value === 'Unsent follow-up' && draft.selectionStart === 2 &&
+      draft.selectionEnd === 7 && pane.scrollTop === 171 && !reopens;
+    window.reply = () => {
+      page.querySelector('[data-follow-end]').append('Still streaming');
+      follow(location.pathname);
+    };
+    return normal && click('/w/home/writer/plan.html');
+  })()`);
+  assert.equal(opened, true);
+  const loaded = () => tab.waitFor("!!document.querySelector('.tilo-result:not([aria-busy]) iframe')");
+  await loaded();
+  assert.equal(await tab.evaluate("document.querySelector('iframe').contentDocument.querySelector('textarea').value"), 'Project plan');
+  await tab.evaluate("Promise.all(document.querySelector('.tilo-result').getAnimations().map(a => a.finished)).then(() => true)");
+  assert.equal(await tab.evaluate(`(() => {
+    const page = document.querySelector('#tilo-page'), frame = document.querySelector('iframe');
+    reply();
+    frame.contentDocument.querySelector('textarea').value = 'Editing the plan';
+    return kept() && !page.inert && page.clientWidth > 400 && frame.clientWidth > 600 &&
+      Math.abs(page.getBoundingClientRect().right - frame.getBoundingClientRect().left) <= 1;
+  })()`), true);
+  await size(390);
+  await tab.waitFor("document.querySelector('#tilo-page').inert && document.querySelector('iframe').clientWidth === 390", {timeout:4000});
+  assert.equal(await tab.evaluate(`document.querySelector('iframe').contentDocument.querySelector('textarea').value === 'Editing the plan' && kept()`), true);
+  await tab.evaluate('history.back()');
+  await tab.waitFor("!document.querySelector('iframe') && !document.querySelector('#tilo-page').inert", {timeout:4000});
+  assert.equal(await tab.evaluate("kept() && document.activeElement.tagName === 'A'"), true);
+  await tab.evaluate('history.forward()');
+  await loaded();
+  await tab.evaluate(`document.querySelector('iframe').contentDocument.body.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape', bubbles:true}))`);
+  // Reopen in the same frame Back started the exit animation.
+  await tab.waitFor("!document.querySelector('#tilo-page').inert", {timeout:4000});
+  await tab.evaluate("document.querySelector('#tilo-page a').click()");
+  await loaded();
+  assert.equal(await tab.evaluate("document.querySelectorAll('iframe').length"), 1);
+  await tab.evaluate("document.querySelector('.tilo-result button').click()");
+  await tab.waitFor("!document.querySelector('iframe')", {timeout:4000});
+  await tab.send('Emulation.setEmulatedMedia', {
+    features:[{name:'prefers-reduced-motion',value:'reduce'}],
+  });
+  await tab.evaluate("document.querySelector('#tilo-page a').click()");
+  await loaded();
+  assert.equal(await tab.evaluate(`(() => {
+    const aside = document.querySelector('.tilo-result');
+    const still = !aside.getAnimations().length && document.querySelectorAll('iframe').length === 1;
+    aside.querySelector('button').click();
+    return still;
+  })()`), true);
+  await tab.waitFor("!document.querySelector('iframe')", {timeout:4000});
+  assert.equal(await tab.evaluate('kept()'), true);
 });

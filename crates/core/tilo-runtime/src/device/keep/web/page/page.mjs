@@ -677,6 +677,109 @@ export function describePageProblem(kind, {refusal = null, address = null, link 
   }
 }
 
+// A result is a second hosted view, with its own stream and the same access
+// checks as opening the link in a tab. Keep it outside the tree patched by
+// Assistant. Back across this boundary must never reopen the conversation.
+export function conversationResults(page, address) {
+  if (!['assistant', 'so.tilo.assistant'].includes(address.app) || self !== top) return null;
+  const narrow = matchMedia('(max-width: 899px)');
+  let panel, opener, leaving, parentPath;
+  const resource = href => {
+    if (!URL.canParse(href, location.href)) return false;
+    const url = new URL(href, location.href);
+    const [, route, workspace, app, item] = url.pathname.split('/');
+    return url.origin === location.origin && !url.username && !url.password &&
+      route === 'w' && workspace === address.workspace && item && /^[a-z0-9.-]+$/i.test(app) &&
+      !['assistant', 'so.tilo.assistant', 'desktop'].includes(app) && !url.search;
+  };
+  const fit = () => {
+    page.inert = !!panel && narrow.matches;
+    if (page.inert && !panel.contains(document.activeElement)) panel.querySelector('button').focus();
+  };
+  const hide = (animate = true) => {
+    leaving?.remove();
+    leaving = null;
+    if (!panel) return;
+    const restore = panel.contains(document.activeElement);
+    const old = panel;
+    panel = null;
+    old.inert = true;
+    const motion = animate ? old.getAnimations() : [];
+    if (motion.length) {
+      leaving = old;
+      Promise.allSettled(motion.map(m => m.finished)).then(() => {
+        old.remove();
+        if (leaving === old) leaving = null;
+      });
+    } else old.remove();
+    delete page.dataset.beside;
+    narrow.removeEventListener('change', fit);
+    fit();
+    if (restore && opener?.isConnected) opener.focus({preventScroll:true});
+  };
+  const escape = event => {
+    if (!panel || event.defaultPrevented || event.isComposing || event.key !== 'Escape' ||
+        event.target.closest?.('input,textarea,[contenteditable],[role=dialog],[role=menu]')) return;
+    event.preventDefault();
+    history.back();
+  };
+  const show = ({href, label}) => {
+    hide(false);
+    parentPath = location.pathname;
+    panel = document.createElement('aside');
+    panel.className = 'tilo-result';
+    panel.setAttribute('aria-label', label);
+    panel.innerHTML = '<header><strong></strong>' +
+      '<a target="_blank" rel="noopener" aria-label="Open in new tab" title="Open in new tab">' +
+      '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 4h6v6m0-6L10 14m0-9H6a2 2 0 0 0-2 2v11a2 2 0 0 0 2 2h11a2 2 0 0 0 2-2v-4"/></svg></a>' +
+      '<button type="button" aria-label="Close preview" title="Close preview (Esc)">' +
+      '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg></button></header>';
+    panel.querySelector('strong').textContent = label;
+    panel.querySelector('a').href = href;
+    const close = panel.querySelector('button');
+    close.addEventListener('click', () => history.back());
+    const frame = document.createElement('iframe');
+    frame.title = label;
+    frame.src = href;
+    panel.setAttribute('aria-busy', 'true');
+    frame.addEventListener('load', () => {
+      if (!frame.isConnected || frame.parentElement !== panel) return;
+      panel.removeAttribute('aria-busy');
+      frame.contentDocument?.addEventListener('keydown', escape);
+    });
+    panel.append(frame);
+    page.after(panel);
+    page.dataset.beside = '';
+    narrow.addEventListener('change', fit);
+    fit();
+    close.focus({preventScroll:true});
+  };
+  window.addEventListener('keydown', escape);
+  page.addEventListener('click', event => {
+    const link = event.target.closest('a[href]');
+    if (!(link instanceof HTMLAnchorElement) || event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey ||
+        event.shiftKey || event.altKey || link.dataset.t || link.hasAttribute('download') ||
+        (link.target && link.target !== '_self') || !resource(link.href)) return;
+    event.preventDefault();
+    const result = {href:link.href, label:link.innerText.trim() || link.getAttribute('aria-label') || 'Preview'};
+    if (panel || history.state?.result) history.replaceState({result}, '');
+    else history.pushState({result}, '');
+    opener = link;
+    show(result);
+  });
+  return {
+    restore() {
+      const result = history.state?.result;
+      const same = location.pathname === parentPath;
+      if (result && resource(result.href)) show(result);
+      else if (panel) hide();
+      else return false;
+      return same;
+    },
+    hide,
+  };
+}
+
 // A hosted page may replace an entire conversation in one answer. Keep
 // reading positions outside those nodes, local to this tab and address.
 export function followConversations(page) {
@@ -805,6 +908,7 @@ function start() {
   const config = JSON.parse(document.getElementById('tilo-page-config').textContent);
   const page = document.getElementById('tilo-page');
   const conversations = followConversations(page);
+  const results = conversationResults(page, config.address);
   const style = document.getElementById('tilo-page-css');
   const base = `/w/${config.address.workspace}` + (config.address.app ? `/${config.address.app}` : '');
   // Where this host's own routes are reached over HTTP: its public origin, which the page asks
@@ -1651,7 +1755,7 @@ function start() {
     const focused = page.querySelector('[autofocus]') ?? (focus && page.querySelector(`[data-p="${focus}"]`));
     if (!focused || !editing(focused) || document.activeElement === focused) return;
     const active = document.activeElement;
-    if (active && page.contains(active) && editing(active)) return;
+    if (active?.closest('.tilo-result') || (active && page.contains(active) && editing(active))) return;
     focused.focus({preventScroll: true});
   };
 
@@ -1668,8 +1772,10 @@ function start() {
     if (title !== document.title) document.title = title;
     const url = target ? `${base}/${encodeURIComponent(target)}` : location.pathname;
     if (url !== location.pathname) {
-      if (restoring) history.replaceState(history.state, '', url);
-      else history.pushState({tilo: true}, '', url);
+      results?.hide();
+      if (restoring || history.state?.result || window.frameElement?.closest('.tilo-result')) {
+        history.replaceState(history.state?.result ? {tilo:true} : history.state, '', url);
+      } else history.pushState({tilo: true}, '', url);
     }
     restoring = false;
     conversations(location.pathname);
@@ -1766,6 +1872,7 @@ function start() {
     paneSize.disconnect();
     pane = page.querySelector(':scope > .tilo-home-canvas > main');
     if (pane) paneSize.observe(pane);
+    else if (results) paneSize.observe(page);
     resized();
     paintCallTiles();
     // Shown again under a field being typed in: its text is sent from here,
@@ -2029,6 +2136,7 @@ function start() {
   });
 
   addEventListener('popstate', () => {
+    if (results?.restore()) return;
     restoring = true;
     ask({open: addressOf()});
   });
