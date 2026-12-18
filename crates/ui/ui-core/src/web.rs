@@ -2511,8 +2511,11 @@ impl WebRender for StrokePreview {
 
 impl WebRender for SectionDivider {
     fn render_web(props: SectionDividerProps, ctx: &mut WebRenderCtx<'_>, out: &mut String) {
-        let label = props.label.unwrap_or_default();
+        let label = props.label.unwrap_or_else(|| props.tone.said_by_default());
         out.push_str("<div class=\"w-section-divider\" role=\"separator\"");
+        if props.tone == crate::widget::section_divider::DividerTone::Accent {
+            out.push_str(" data-tone=\"accent\"");
+        }
         ctx.write_key_attr(out);
         let _ = write!(out, "><span>{}</span></div>", escape(&label));
     }

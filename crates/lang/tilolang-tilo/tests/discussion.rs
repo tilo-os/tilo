@@ -277,6 +277,33 @@ fn a_comment_is_made_from_the_task_it_is_about_and_changes_it() {
 }
 
 #[test]
+fn the_first_incoming_comment_keeps_the_open_composer() {
+    let ada = workspace();
+    let task = task_titled(&ada, "Pay rent");
+    ada.commit();
+    let bo = ada.fork("bo", TASKS_SET);
+    let mut page = ada.host.open_resource(&task, None).unwrap();
+    let composer = |tree: &UiNode| {
+        tree.of_kind("ui.RichInput")
+            .into_iter()
+            .find(|node| node.props.get("placeholder") == Some(&Value::text("Add a comment")))
+            .expect("comment field")
+            .key
+            .clone()
+    };
+    let original = composer(page.tree());
+    comment(&bo, "bo", &task, "Has the lease arrived?");
+    bo.commit();
+    ada.sync_with(&bo);
+    page.poll_patches().unwrap();
+    assert_eq!(
+        thread_drawn(page.tree()).props.get("title"),
+        Some(&Value::text("Discussion"))
+    );
+    assert_eq!(composer(page.tree()), original);
+}
+
+#[test]
 fn a_thread_draws_what_was_said_and_is_read_with_what_it_is_about() {
     let (ada, bo, task, said, asked_text) = ada_and_bo_after_a_comment();
 

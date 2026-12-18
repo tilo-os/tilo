@@ -3769,11 +3769,45 @@ export function mountTilolangApp({
   }
 
   const nativeSizing = doc.defaultView?.CSS?.supports('field-sizing', 'content');
+  const composerField = '.w-row > textarea.w-rich-input[data-submit]:has(+ .w-btn.icon-only)';
+  // When a comment wraps at the bottom of a page the caret can be visible
+  // while Send falls below it. Follow only the focused composer, only on
+  // resize, and never scroll an enclosing desktop or a docked chat.
+  let commentBounds;
+  surface.addEventListener('focusin', event => {
+    const field = event.target;
+    if (!field.matches?.(composerField) || field.closest('.w-docked-foot')) return;
+    const pane = field.closest('.w-scroll');
+    if (!pane) return;
+    const row = field.parentElement;
+    commentBounds?.disconnect();
+    let width;
+    commentBounds = new doc.defaultView.ResizeObserver(() => {
+      if (doc.activeElement !== field || !row.contains(field)) return;
+      if (!nativeSizing && width !== field.clientWidth) {
+        width = field.clientWidth;
+        autogrowTextarea(field);
+      }
+      const box = row.getBoundingClientRect(), view = pane.getBoundingClientRect();
+      const scale = view.height / pane.offsetHeight;
+      if (!scale || box.height > view.height || box.bottom <= view.top || box.top >= view.bottom) return;
+      const margin = Math.min(8 * scale, (view.height - box.height) / 2);
+      const delta = Math.min(0, box.top - view.top - margin) + Math.max(0, box.bottom - view.bottom + margin);
+      if (Math.abs(delta) >= scale) pane.scrollBy({top:delta / scale, behavior:'instant'});
+    });
+    commentBounds.observe(row);
+    commentBounds.observe(pane);
+  });
+  surface.addEventListener('focusout', () => {
+    commentBounds?.disconnect();
+    commentBounds = null;
+  });
+
   function autogrowTextarea(ta) {
     if (!ta || ta.hidden || ta.tagName !== 'TEXTAREA') return;
     // Let the browser wrap and shrink the composer, including on a pane resize.
     const documentBody = ta.matches('.w-block-editor[data-autogrow], textarea[data-single-line]');
-    if (nativeSizing && (documentBody || ta.matches('.w-docked-foot textarea.w-input')) &&
+    if (nativeSizing && (documentBody || ta.matches('.w-docked-foot textarea.w-input, ' + composerField)) &&
         !ta.hasAttribute('data-autogrow-max') && !ta.hasAttribute('data-autogrow-min')) return;
     ta.style.height = 'auto';
     const max = Number(ta.dataset?.autogrowMax) || (documentBody ? Infinity : 180);
@@ -6388,6 +6422,7 @@ export function mountTilolangApp({
       doc.removeEventListener('visibilitychange', tickLiveWidgets);
       doc.removeEventListener('click', onDocClick);
       doc.removeEventListener('keydown', onDocKeydown);
+      commentBounds?.disconnect();
       resizeObserver?.disconnect();
       unsubChanges?.();
       unsubDurable?.();

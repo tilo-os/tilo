@@ -230,6 +230,62 @@ test('styled paragraphs follow peer edits and send the text surrounding a real k
   assert.equal(await tab.evaluate('sent.text'), '\nGreen🌿 lake\n');
 });
 
+for (const fallback of [false, true]) {
+  test('an inline comment keeps Send in view when wrapping' + (fallback ? ' without field-sizing' : ''), async t => {
+    const css = readFileSync(new URL('../../../../ui/ui-base/src/web_components.css', import.meta.url), 'utf8');
+    const html = '<div class="w-scroll" style="height:230px;width:400px;overflow:auto;flex:none">' +
+      '<div style="min-height:320px">Earlier comments</div><div class="w-row" style="align-items:center">' +
+      '<textarea class="w-input w-rich-input" rows="1" data-submit data-autogrow data-fill></textarea>' +
+      '<button class="w-btn plain icon-only" data-icon="send">Send</button></div><div style="min-height:50px"></div></div>';
+    const tab = await fixture(t, `
+      export default function init() {}
+      export function web_open_app() {
+        return JSON.stringify({ok:true, handle:1, body:${JSON.stringify(html)}, css:${JSON.stringify(css)}});
+      }
+      export function web_close_app() {}
+    `);
+    await tab.send('Emulation.setDeviceMetricsOverride', {width:480,height:740,deviceScaleFactor:1,mobile:false});
+    if (fallback) await tab.evaluate(`(() => {
+      const supports = CSS.supports.bind(CSS);
+      CSS.supports = (...args) => args[0] !== 'field-sizing' && supports(...args);
+      document.head.appendChild(document.createElement('style')).textContent = 'textarea {field-sizing:fixed!important}';
+    })()`);
+    await tab.send('Emulation.setTouchEmulationEnabled', {enabled:true});
+    await tab.send('Emulation.setEmulatedMedia', {features:[{name:'prefers-reduced-motion',value:'reduce'}]});
+    const result = await tab.evaluate(`(async () => {
+      const {mountTilolangApp} = await import('/shell/tilolang-view.mjs');
+      await new Promise(onReady => window.app = mountTilolangApp({container:document.body,
+        appDir:'apps/tl/notes', appId:'so.tilo.notes', onReady}));
+      const pane = app.surface.querySelector('.w-scroll'), draft = pane.querySelector('textarea');
+      const send = pane.querySelector('button');
+      const frame = () => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)));
+      const visible = () => {
+        const r = send.getBoundingClientRect();
+        return r.height >= 44 && r.bottom <= pane.getBoundingClientRect().bottom &&
+          document.elementFromPoint(r.left + r.width / 2, r.bottom - 3) === send;
+      };
+      draft.scrollIntoView({block:'end'});
+      draft.focus({preventScroll:true});
+      await frame();
+      const idle = draft.clientHeight;
+      const compact = idle < 50 && visible();
+      draft.value = 'Could we place the order before the summer holidays? We need six chairs.';
+      draft.dispatchEvent(new Event('input', {bubbles:true}));
+      await frame();
+      const wide = draft.clientHeight;
+      const grew = wide > idle && visible();
+      pane.style.width = '255px';
+      await frame();
+      const wrapped = draft.clientHeight > wide && visible() && document.activeElement === draft;
+      draft.value = '';
+      draft.dispatchEvent(new Event('input', {bubbles:true}));
+      await frame();
+      return {compact, grew, wrapped, shrank:draft.clientHeight === idle};
+    })()`);
+    assert.deepEqual(result, {compact:true, grew:true, wrapped:true, shrank:true});
+  });
+}
+
 test('standalone touch document pages tools without clipping the document or covering actions', async t => {
   const css = readFileSync(new URL('../../../../ui/ui-base/src/web_components.css', import.meta.url), 'utf8');
   const buttons = Array.from({length:14}, (_,i) =>

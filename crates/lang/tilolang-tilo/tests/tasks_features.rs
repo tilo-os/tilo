@@ -1852,8 +1852,16 @@ fn a_waits_place_pieces_and_the_task_page_are_kept() {
         "the page says where its work is: {shown}"
     );
     assert!(
-        shown.contains("Discussion"),
-        "the page carries the task's thread: {shown}"
+        view.tree()
+            .of_kind("ui.RichInput")
+            .iter()
+            .any(|node| { node.props.get("placeholder") == Some(&Value::text("Add a comment")) })
+            && !view
+                .tree()
+                .of_kind("ui.Section")
+                .iter()
+                .any(|node| { node.props.get("title") == Some(&Value::text("Discussion")) }),
+        "an empty thread offers the first comment without a heading: {shown}"
     );
 }
 

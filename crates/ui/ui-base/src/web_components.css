@@ -356,25 +356,31 @@ html, body {
 }
 
 /* ── Composer ── */
-.w-docked-foot .w-row:has(> textarea.w-input),
-.w-docked-foot .w-col:has(> textarea.w-input) {
+/* Inline threads share the draft and trailing actions with chat.
+   Keep standalone rich editors and their separate Save controls independent. */
+.w-docked-foot :is(.w-row, .w-col):has(> textarea.w-input),
+.w-row:has(> textarea.w-rich-input[data-submit] + :where(.w-btn.icon-only)) {
   background: var(--tilo-field-bg, var(--tilo-raised));
   border: 1px solid var(--tilo-field-edge, var(--tilo-border));
   border-radius: 16px;
   padding: 8px 10px 8px 14px;
   box-shadow: 0 2px 10px color-mix(in srgb, #000000 10%, transparent);
   transition: border-color var(--tilo-fade, 120ms) var(--tilo-settle, ease), box-shadow var(--tilo-fade, 120ms) var(--tilo-settle, ease);
+  &:focus-within {
+    border-color: var(--tilo-focus, var(--tilo-accent));
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--tilo-focus, var(--tilo-accent)) 16%, transparent);
+  }
+  @media (prefers-reduced-motion: reduce) { transition: none; }
 }
-.w-docked-foot .w-row:has(> textarea.w-input) {
-  align-items: flex-end;
-  gap: 8px;
+/* A comment sits in the page flow, without a floating footer shadow. */
+.w-row:has(> textarea.w-rich-input[data-submit] + :where(.w-btn.icon-only)):where(:not(.w-docked-foot *)) {
+  padding: 4px 5px;
+  padding-inline-start: 14px;
+  & > :is(textarea, button) { scroll-margin-block: 16px; }
+  &:not(:focus-within) { box-shadow: none; }
 }
-.w-docked-foot .w-row:has(> textarea.w-input):focus-within,
-.w-docked-foot .w-col:has(> textarea.w-input):focus-within {
-  border-color: var(--tilo-focus, var(--tilo-accent));
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--tilo-focus, var(--tilo-accent)) 16%, transparent);
-}
-.w-docked-foot textarea.w-input {
+.w-docked-foot textarea.w-input,
+.w-row > textarea.w-rich-input:where([data-submit]:has(+ .w-btn.icon-only)) {
   resize: none;
   min-height: 36px;
   max-height: min(180px, 32dvh);
@@ -387,38 +393,71 @@ html, body {
   padding: 6px 0;
   line-height: 1.45;
   font-size: 15px;
+  @media (pointer: coarse) { font-size: 16px; }
+  &:focus { border-color: transparent; box-shadow: none; }
+  &::placeholder { color: var(--tilo-text-dim); opacity: 1; }
 }
-@media (pointer: coarse) {
-  .w-docked-foot textarea.w-input { font-size: 16px; }
-}
-.w-docked-foot textarea.w-input:focus {
-  border-color: transparent;
-  box-shadow: none;
-}
-.w-docked-foot .w-row:has(> textarea.w-input) > .w-btn.icon-only {
-  flex: none;
-  align-self: flex-end;
-  width: 36px;
-  height: 36px;
-  min-width: 36px;
-  padding: 0;
-  border-radius: 50%;
-}
-/* Keep the trailing actions distinct from attachment tools before the field. */
-.w-docked-foot textarea.w-rich-input ~ .w-btn.icon-only {
-  &.plain:not(:hover, :active) {
-    color: var(--tilo-text-dim);
-    background: var(--tilo-raised);
+.w-docked-foot .w-row:has(> textarea.w-input),
+.w-row:has(> textarea.w-rich-input[data-submit] + :where(.w-btn.icon-only)) {
+  align-items: flex-end;
+  gap: 8px;
+  & > .w-btn.icon-only {
+    flex: none;
+    align-self: flex-end;
+    width: 36px;
+    height: 36px;
+    min-width: 36px;
+    padding: 0;
+    border-radius: 50%;
   }
-  & > .tilo-glyph {
-    width: 18px;
-    height: 18px;
-    flex-basis: 18px;
-    stroke-width: 1.8;
+  /* Keep the trailing actions distinct from attachment tools before the field. */
+  & > textarea.w-rich-input ~ .w-btn.icon-only {
+    &.plain:not(:hover, :active) {
+      color: var(--tilo-text-dim);
+      background: var(--tilo-raised);
+    }
+    & > .tilo-glyph {
+      width: 18px;
+      height: 18px;
+      flex-basis: 18px;
+      stroke-width: 1.8;
+    }
+    &[data-icon="square"] > .tilo-glyph {
+      fill: currentColor;
+      scale: .8;
+    }
   }
-  &[data-icon="square"] > .tilo-glyph {
-    fill: currentColor;
-    scale: .8;
+  & > .w-btn:is(.primary, .destructive) {
+    background: var(--tilo-text);
+    color: var(--tilo-ground);
+    border-color: transparent;
+  }
+  & > .w-btn.primary:hover:not(:disabled) {
+    opacity: 0.88;
+  }
+  @media (pointer: coarse) {
+    & > .w-btn.icon-only {
+      width: 44px;
+      height: 44px;
+    }
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    & > .w-btn.icon-only {
+      transition: background-color var(--tilo-fade, 120ms) ease, color var(--tilo-fade, 120ms) ease;
+    }
+    /* Animate the glyph while keeping the full button under the pointer. */
+    & > .w-btn.icon-only > .tilo-glyph {
+      transition: transform var(--tilo-move, 160ms) var(--tilo-settle, ease);
+    }
+    & > .w-btn.icon-only:active:enabled > .tilo-glyph {
+      transform: scale(.82);
+      transition-duration: 60ms;
+    }
+    @starting-style {
+      & > textarea.w-rich-input ~ .w-btn.icon-only > .tilo-glyph {
+        transform: translateY(2px) scale(.72);
+      }
+    }
   }
 }
 /* Give slow workspace sends a visible acknowledgement without moving the
@@ -445,42 +484,6 @@ html, body {
 }
 @keyframes send-glyph { from, to { visibility: visible; } }
 @keyframes send-wait { from, to { visibility: hidden; } }
-.w-docked-foot textarea.w-rich-input::placeholder {
-  color: var(--tilo-text-dim);
-  opacity: 1;
-}
-.w-docked-foot .w-row:has(> textarea.w-input) > .w-btn:is(.primary, .destructive) {
-  background: var(--tilo-text);
-  color: var(--tilo-ground);
-  border-color: transparent;
-}
-.w-docked-foot .w-row:has(> textarea.w-input) > .w-btn.primary:hover:not(:disabled) {
-  opacity: 0.88;
-}
-@media (pointer: coarse) {
-  .w-docked-foot .w-row:has(> textarea.w-input) > .w-btn.icon-only {
-    width: 44px;
-    height: 44px;
-  }
-}
-@media (prefers-reduced-motion: no-preference) {
-  .w-docked-foot .w-row:has(> textarea.w-input) > .w-btn.icon-only {
-    transition: background-color var(--tilo-fade, 120ms) ease, color var(--tilo-fade, 120ms) ease;
-  }
-  /* Animate the glyph while keeping the full button under the pointer. */
-  .w-docked-foot .w-row:has(> textarea.w-input) > .w-btn.icon-only > .tilo-glyph {
-    transition: transform var(--tilo-move, 160ms) var(--tilo-settle, ease);
-  }
-  .w-docked-foot .w-row:has(> textarea.w-input) > .w-btn.icon-only:active:enabled > .tilo-glyph {
-    transform: scale(.82);
-    transition-duration: 60ms;
-  }
-  @starting-style {
-    .w-docked-foot textarea.w-rich-input ~ .w-btn.icon-only > .tilo-glyph {
-      transform: translateY(2px) scale(.72);
-    }
-  }
-}
 
 .w-nav-content:has(> .w-docked),
 .w-nav-content:has(> .w-nav-shell) {
@@ -3301,6 +3304,11 @@ button.w-change-mark {
 .w-skeleton { display: flex; flex-direction: column; gap: 8px; width: 100%; }
 .w-skeleton-line { height: 12px; border-radius: 6px; background: var(--tilo-raised); }
 .w-section-divider { display: flex; align-items: center; gap: 10px; color: var(--tilo-text-dim); font-size: 12px; margin: 10px 0; }
+.w-section-divider:has(> span:empty) { gap: 0; }
+.w-section-divider[data-tone="accent"] {
+  color: var(--tilo-accent);
+  &::before, &::after { background: color-mix(in srgb, currentColor 34%, transparent); }
+}
 .w-section-divider::before, .w-section-divider::after { content: ""; flex: 1; height: 1px; background: var(--tilo-border); }
 .w-color-picker { display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 .w-swatch {

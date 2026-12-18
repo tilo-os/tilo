@@ -1915,55 +1915,51 @@ template view note_page(
         for f in refused_pictures(n) {
             ui.StatusLine(f, status: .warning)
         }
-        if not sub_notes.is_empty() or not backlinks.is_empty() {
-            std.after_body {
-                if not sub_notes.is_empty() {
-                    ui.DisclosureRow(
-                        "Sub-notes ({sub_notes.len()})",
-                        dense: true,
-                        expanded: children_open,
-                    ) {
-                        on toggle(open: Bool): set(children_open, open)
-                        trailing: {
-                            add_child(n)
-                        }
-                        for child in sub_notes {
-                            ui.ListRow(
-                                title: meta(child).title,
-                                item: child,
-                                secondary: child.body.excerpt,
-                                wrap_title: true,
-                                icon: if child.pinned { .pin } else { .file_text },
-                            ) {
-                                on activate: open(child)
-                            }
-                        }
+        std.after_body {
+            if not sub_notes.is_empty() {
+                ui.DisclosureRow(
+                    "Sub-notes ({sub_notes.len()})",
+                    dense: true,
+                    expanded: children_open,
+                ) {
+                    on toggle(open: Bool): set(children_open, open)
+                    trailing: {
+                        add_child(n)
                     }
-                }
-                if not backlinks.is_empty() {
-                    ui.DisclosureRow(
-                        "Backlinks ({backlinks.len()})",
-                        dense: true,
-                        expanded: backlinks_open,
-                    ) {
-                        on toggle(open: Bool): set(backlinks_open, open)
-                        for b in backlinks {
-                            ui.ListRow(
-                                title: meta(b).title,
-                                item: b,
-                                secondary: b.body.excerpt,
-                                wrap_title: true,
-                                icon: .link,
-                            ) {
-                                on activate: open(b)
-                            }
+                    for child in sub_notes {
+                        ui.ListRow(
+                            title: meta(child).title,
+                            item: child,
+                            secondary: child.body.excerpt,
+                            wrap_title: true,
+                            icon: if child.pinned { .pin } else { .file_text },
+                        ) {
+                            on activate: open(child)
                         }
                     }
                 }
             }
-        }
-        std.linked(n, compact: true, without: discussion.said_about(n))
-        std.after_body {
+            if not backlinks.is_empty() {
+                ui.DisclosureRow(
+                    "Backlinks ({backlinks.len()})",
+                    dense: true,
+                    expanded: backlinks_open,
+                ) {
+                    on toggle(open: Bool): set(backlinks_open, open)
+                    for b in backlinks {
+                        ui.ListRow(
+                            title: meta(b).title,
+                            item: b,
+                            secondary: b.body.excerpt,
+                            wrap_title: true,
+                            icon: .link,
+                        ) {
+                            on activate: open(b)
+                        }
+                    }
+                }
+            }
+            std.linked(n, compact: true, without: discussion.said_about(n))
             discussion.thread(n)
         }
     }

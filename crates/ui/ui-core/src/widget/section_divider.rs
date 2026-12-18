@@ -55,7 +55,7 @@ impl DividerTone {
 }
 
 impl DividerTone {
-    fn said_by_default(self) -> String {
+    pub(crate) fn said_by_default(self) -> String {
         match self {
             Self::Quiet => String::new(),
             Self::Accent => unread_label(),

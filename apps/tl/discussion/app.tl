@@ -164,17 +164,26 @@ view thread_where(about: host.Resource, draft: State<RichText>, send: Action, op
     let said = all.filter(c -> created(c)?.from == about and c.reply_to == .none)
     let unread = said.find(c -> not unseen(c).is_empty())
     let spoke = speakers(said)
-    section("Discussion") {
-        for c in said {
-            if let u = unread {
-                if u == c {
-                    ui.SectionDivider(tone: .accent)
+    // The field invites the first comment. Keep it mounted when a
+    // collaborator starts the conversation while someone is typing.
+    stack(gap: .related) {
+        if not said.is_empty() {
+            section("Discussion") {
+                for c in said {
+                    if unread == .some(c) {
+                        ui.SectionDivider(tone: .accent)
+                    } else if open != "" and c.id() == open {
+                        ui.SectionDivider("", tone: .accent)
+                    }
+                    comment_thread(
+                        c,
+                        all.filter(r -> r.reply_to == .some(c)),
+                        spoke,
+                        editing,
+                        revised,
+                    )
                 }
             }
-            if open != "" and c.id() == open {
-                ui.SectionDivider(tone: .accent)
-            }
-            comment_thread(c, all.filter(r -> r.reply_to == .some(c)), spoke, editing, revised)
         }
         std.composer(draft, "Add a comment", send, speakers: spoke)
     }

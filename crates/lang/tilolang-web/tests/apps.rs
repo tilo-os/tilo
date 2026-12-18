@@ -2068,6 +2068,26 @@ view window(r: Root) {
 }
 
 #[test]
+fn a_task_marks_the_first_unread_comment_on_the_page() {
+    let files = files_json(&app_files());
+    let page = open(
+        &files,
+        "apps/tl/tasks",
+        r#"{"scenario":"a discussion on a task","width":390,"height":740}"#,
+    );
+    let body = page["body"].as_str().expect("task");
+    let label = tilo_ui_base::i18n::widget_format("conversation-new-messages", &[]);
+    let (before, comments) = body
+        .split_once("The supplier quotes")
+        .expect("first comment");
+    assert!(before.contains(r#"role="separator" data-tone="accent""#));
+    assert!(!label.is_empty() && before.contains(&format!("<span>{label}</span>")));
+    assert!(!comments.contains(&format!("<span>{label}</span>")));
+    assert!(comments.contains("Add a comment"));
+    tilolang_web::web_close_app(handle(&page));
+}
+
+#[test]
 fn tasks_checks_a_subtask_in_place_and_updates_progress() {
     let files = files_json(&app_files());
     let first = open(
