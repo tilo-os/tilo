@@ -1941,6 +1941,29 @@ test('an overview shares its title row with window controls and leaves every act
     return failed;
   })()`);
   assert.deepEqual(failures,[]);
+  await tab.send('Emulation.setTouchEmulationEnabled',{enabled:false});
+  const desktop = await tab.evaluate(`(() => {
+    const frame = pane.surface.querySelector('section');
+    const header = frame.querySelector('.w-nav-overview .w-nav-pane-head');
+    const tabs = header.querySelector('.w-view-tabs');
+    const bar = frame.querySelector('header');
+    const lights = [...bar.querySelectorAll('button')].slice(0,3);
+    return [[true,528],[false,580],[true,900],[false,900]].map(([leading,width])=>{
+      frame.classList.toggle('controls-leading',leading);
+      lights.forEach((el,i)=>{
+        el.classList.toggle('window-light',leading);
+        el.classList.toggle(['close','minimize','zoom'][i],leading);
+      });
+      frame.style.width = width+'px';
+      const visible = [...frame.querySelectorAll('button,summary')].every(el=>{
+        const r = el.getBoundingClientRect();
+        return r.width && el.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2));
+      });
+      return [header.offsetHeight===bar.offsetHeight, tabs.clientWidth===tabs.scrollWidth,
+        visible, header.scrollWidth===header.clientWidth];
+    });
+  })()`);
+  assert.deepEqual(desktop,Array(4).fill([true,true,true,true]));
 });
 
 test('view tabs keep focus and reverse the moving highlight without shifting the buttons', async t => {

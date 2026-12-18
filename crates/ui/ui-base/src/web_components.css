@@ -4086,7 +4086,10 @@ button.w-quote-lines:hover .w-quote-body { color: inherit; }
     & > .w-toolbar {
       gap: 0; scroll-snap-type: inline mandatory; border-radius: 0;
       & > .w-btn.icon-only {
-        position: relative; flex: 0 0 calc(100% / var(--tool-slots)); scroll-snap-align: start;
+        /* Keep whole slots while paging. When everything fits, share
+           spare space up to a comfortable desktop button width. */
+        position: relative; flex: 0 1 38px;
+        min-width: calc(100% / var(--tool-slots)); scroll-snap-align: start;
       }
       & > .w-toolbar-sep { display: none; }
       & > .w-toolbar-sep + .w-btn::before {
@@ -4207,6 +4210,42 @@ button.w-quote-lines:hover .w-quote-body { color: inherit; }
     & .w-overflow-menu { order: 3; }
     & .w-view-tabs { flex-basis: calc(100% - 148px); }
     & .w-view-tabs .w-seg { padding-inline: 2px; }
+  }
+}
+/* On a desktop, fit the list, view switcher and commands beside the
+   window controls. Measure the overview itself: a sidebar takes space
+   even in a wide window. Touch keeps the two rows of larger targets. */
+@media not (pointer: coarse) {
+  .w-window-frame.controls-leading:has(> .w-window-bar > .w-row > .window-light.zoom:nth-child(3):nth-last-child(2)) {
+    --window-controls: 152px;
+  }
+  @container (width >= 572px) or ((width >= 528px) and style(--window-controls: 152px)) {
+    .w-nav-pane-head.shares-window:has(.w-view-tabs) {
+      padding: 6px; gap: 2px; flex-wrap: nowrap;
+      & > .w-nav-pane-title-wrap { min-height: 0; gap: 4px; flex: 1 0 110px; }
+      & > .w-nav-pane-actions > .w-view-tabs {
+        order: 0; flex: 0 1 auto;
+        & .w-seg { flex: 1 0 auto; padding-inline: 4px; min-height: 28px; }
+      }
+      & > .w-nav-pane-actions > button:is(.icon-only,.primary:has(> .tilo-glyph)),
+      & :is(.w-sidebar-toggle, .w-overflow-menu > summary) {
+        order: 0; width: 32px; height: 32px; flex: none; padding: 0;
+      }
+      & > .w-nav-pane-actions > button.primary:has(> .tilo-glyph) {
+        order: 1;
+        & > span { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden; }
+      }
+    }
+    .w-window-frame:not(.controls-leading) .w-nav-pane-head.shares-window::after { order: 2; }
+  }
+  @container (width >= 620px) {
+    .w-nav-pane-head.shares-window:has(.w-view-tabs) {
+      gap: 6px; padding-inline: 10px;
+      & > .w-nav-pane-actions > .w-view-tabs .w-seg { padding-inline: 8px; }
+    }
+  }
+  @container (528px <= width < 700px) {
+    .w-nav-pane-head.shares-window .w-view-tabs .w-seg:has(> span) > .tilo-glyph { display: none; }
   }
 }
 .w-place-controls { transition: opacity var(--tilo-fade, 120ms) ease; }
