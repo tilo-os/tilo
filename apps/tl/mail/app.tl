@@ -432,7 +432,7 @@ fn signature_of(m: Mail, key: Text) -> Text {
 /// has no signature.
 fn signed(m: Mail, key: Text, body: Text) -> Text {
     let signature = signature_of(m, key)
-    if signature == "" { body } else { "{signature}{body}" }
+    if signature == "" { body } else { "\n\n{signature}{body}" }
 }
 
 /// The account an answer to mail that came to the account `key`, or mail passed on from it,
@@ -3779,7 +3779,12 @@ view compose_form(d: Draft) {
     if not space.compact {
         formatting_tools(d, formats, format_ask, link_open, link_target)
     }
-    ui.BlockEditor(bind: d.body, placeholder: "Write your message", format: format_ask)
+    ui.BlockEditor(
+        bind: d.body,
+        placeholder: "Write your message",
+        format: format_ask,
+        focus: d.to != "" and d.body.starts_with("\n\n") and open_to_change(d),
+    )
     if space.compact {
         formatting_tools(d, formats, format_ask, link_open, link_target)
     }
