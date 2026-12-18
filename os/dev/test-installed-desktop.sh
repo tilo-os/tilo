@@ -438,10 +438,10 @@ check_input() {
 }
 
 check_updates() {
-  # The image's apps are installed packages: Settings updates from a registry,
+  # The image's apps are installed packages: Notes updates from a registry,
   # launches as the new version, and rolls back.
   at "the image's app update"
-  RUNNER="$vm ssh" "$repo/os/tests/booted_app_update.sh"
+  VM_KEYS="$vm" RUNNER="$vm ssh" "$repo/os/tests/booted_app_update.sh"
 }
 
 if [[ -n $focus ]]; then

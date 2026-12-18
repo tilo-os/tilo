@@ -3,18 +3,14 @@
 # registry, like any other app, on a booted and logged-in Tilo: from `app`,
 # from `tilo app update`, and from the App Store.
 #
-#   RUNNER='./os/dev/vm.sh ssh' ./os/tests/booted_app_update.sh   # a booted dev VM
+#   VM_KEYS=./os/dev/vm.sh RUNNER='./os/dev/vm.sh ssh' ./os/tests/booted_app_update.sh   # a booted dev VM
 #
-# On a tilo-vm slot, RUNNER runs a command in the slot (`tilo-vm slot exec
-# --slot S -- sh -c`), and ROOT_RUNNER runs one as root in every mount
-# namespace of its session (the compositor's and its user manager's, through
-# `tilo-vm vm ssh` and nsenter), since a slot's session sees its own layered
-# /usr. The session must be unlocked and accessibility on
+# The session must be unlocked and accessibility on
 # (org.a11y.Status IsEnabled), as on a signed-in seat.
 #
 # A dev image is the production image plus dev tooling; this needs one piece
 # of that tooling, tilo-test-registry, which serves newer versions of the
-# installed Settings repacked from its own payload, signed by keys made for
+# installed Notes repacked from its own payload, signed by keys made for
 # the run. Everything the check drives is the production path: `app repo
 # add` pins the registry's owner key, `app update` / `app rollback` resolve
 # offers and hand the signed packages to app, the App Store updates
@@ -23,24 +19,20 @@
 #
 #   0. Terminal and Files are tapps: the palette opens each from its
 #      package's payload.
-#   1. `app list --installed` shows Settings as installed, from the image.
-#   2. `app update so.tilo.settings` installs the registry's newest version
+#   1. `app list --installed` shows Notes as installed, from the image.
+#   2. `app update so.tilo.notes` installs the registry's newest version
 #      this OS can run: the registry also offers a newer build that requires
 #      a system interface version the image does not serve, and it is passed
 #      over. The palette opens the update: the launched app's payload is the
 #      updated package, not the image's.
-#   3. `app rollback` goes back to the registry's previous version, and a
-#      second rollback to the image's version.
-#   3b. The build for the unserved interface: `app` refuses it. With
-#      the image's declaration replaced (a bind mount) by one serving that
-#      version, as a newer OS would, `app update` installs it; with the
-#      image's own declaration back, as after an OS rollback, the image's
-#      copy runs and launches again, and `app remove` keeps it.
+#   3. `app rollback` restores a version the workspace used before.
+#      Removing the workspace update exposes the image's version again.
+#   3b. Installing an incompatible file is refused and the image copy still launches.
 #   4. `tilo app update` updates every app with an update, saying what it
 #      does as it goes, within a bound.
 #   5. The App Store reads the repositories `app repo` edits (the test
-#      registry added there), keeps no list of its own, its Update all
-#      updates Settings, and Settings' details show the catalogue's
+#      registry added there), keeps no list of its own, its Update all apps
+#      updates Notes, and Notes' details show the catalogue's
 #      description and version.
 #
 # The registry runs on loopback in a throwaway VM. The CLI and App Store
@@ -48,8 +40,9 @@
 set -uo pipefail
 
 RUNNER="${RUNNER:-}"
-APP="${APP:-so.tilo.settings}"
-APP_NAME="${APP_NAME:-Settings}"
+: "${VM_KEYS:?set VM_KEYS to the dev VM controller for this guest}"
+APP="${APP:-so.tilo.notes}"
+APP_NAME="${APP_NAME:-Notes}"
 STORE_NAME="App Store"
 NEWER="9999.0.0"
 PREVIOUS="9998.0.0"
@@ -69,39 +62,17 @@ on() {
 ok()  { printf 'ok    %s\n' "$*"; }
 die() {
   printf 'FAIL  %s\n' "$*" >&2
+  if [ -n "${store_bus:-}" ]; then
+    "$VM_KEYS" shot store-failure >/dev/null || true
+    on "timeout 15 $ATSPI names '$store_bus'" 2>&1 | tail -80 >&2 || true
+  fi
   on "tail -20 $SCRATCH/registry.log 2>/dev/null" >&2 || true
-  cleanup
   exit 1
 }
 cleanup() {
-  on "[ ! -s $SCRATCH/registry.pid ] || kill \$(cat $SCRATCH/registry.pid) 2>/dev/null; true" >/dev/null 2>&1 || true
-  restore_interfaces >/dev/null 2>&1 || true
+  on "kill \$(cat $SCRATCH/registry.pid) 2>/dev/null; rm -f $SCRATCH/registry.pid" >/dev/null 2>&1 || true
 }
 
-# Run as root in the guest, where the subject's commands run: through
-# ROOT_RUNNER when set (a dev VM slot's own mount namespace), else sudo, the
-# password coming from TILO_PASS when it asks.
-as_root() {
-  if [ -n "${ROOT_RUNNER:-}" ]; then
-    $ROOT_RUNNER "$*"
-  else
-    on "printf '%s\\n' '${TILO_PASS:-}' | sudo -S -p '' sh -c '$*'"
-  fi
-}
-
-# Stand in for an OS that serves `version` of the system interface.
-serve_system() {
-  on "mkdir -p $SCRATCH && sed 's/^system *=.*/system = $1/' $INTERFACES > $SCRATCH/interfaces.toml" \
-    || die "cannot write a replacement interface declaration"
-  as_root "mountpoint -q $INTERFACES || true; umount $INTERFACES 2>/dev/null; mount --bind $SCRATCH/interfaces.toml $INTERFACES" \
-    || die "cannot bind a replacement interface declaration over $INTERFACES"
-}
-
-restore_interfaces() {
-  as_root "while umount $INTERFACES 2>/dev/null; do :; done; true"
-}
-
-# Keep downloaded files in scratch. Read registry choices from the workspace.
 app() { on "TILO_STORE_CACHE_DIR=$SCRATCH/cache app $*"; }
 
 # "<version> <from>" of the installed app.
@@ -110,9 +81,21 @@ installed() {
 }
 
 expect_installed() {
-  local want="$1" got
-  got="$(installed)"
-  [ "$got" = "$want" ] || die "expected $APP to be installed as '$want', app list --installed says '$got'"
+  # Workspace actions record the release. The device fetches and verifies
+  # it separately. Only wait for changes the caller requested.
+  local want="$1" got deadline=$((SECONDS + ${2:-0}))
+  while :; do
+    got="$(installed)" || die "cannot list installed apps"
+    [ "$got" = "$want" ] && break
+    if [ "$SECONDS" -ge "$deadline" ]; then
+      on "timeout 10 tilo --json do workspace/apps#installed" |
+        jq -c --arg app "$APP" '[.result.apps[] | select(.app == $app) | {app, version, pinned, key, verified}]' >&2
+      on "timeout 10 tilo --json do workspace/apps#earlier app=$APP" |
+        jq -c '[.result.releases[] | {version, package, surface}]' >&2
+      die "expected $APP to be installed as '$want', app list --installed says '$got'"
+    fi
+    sleep 1
+  done
   ok "$APP is installed as $want"
 }
 
@@ -121,29 +104,35 @@ running_package() {
   on "app inspect $APP" | tr -d '\r' | sed -n 's/^package-id *: tapp://p'
 }
 
+rollback_update() {
+  local out
+  out="$(app rollback "$APP" --to "$PREVIOUS" 2>&1)" || die "app rollback $APP failed: $out"
+  printf '%s\n' "$out"
+  expect_installed "$PREVIOUS user" 60
+}
+
 rollback_to_image() {
   local out
-  out="$(app rollback "$APP" 2>&1)" || die "app rollback $APP failed: $out"
-  expect_installed "$PREVIOUS user"
-  out="$(app rollback "$APP" 2>&1)" || die "the second app rollback $APP failed: $out"
-  expect_installed "$image_version image"
+  rollback_update
+  out="$(app remove "$APP" 2>&1)" || die "app remove $APP failed: $out"
+  expect_installed "$image_version image" 60
   [ "$(running_package)" = "$image_package" ] || die "rolling back did not return to the image's package"
 }
 
-# Open an app through the palette; prints "<bus> <pid>".
+# Open an app by name through the palette or directly by package id. Prints "<bus> <pid>".
 # A launch of a copy the store no longer holds never presents a window, and
 # the client would wait for one indefinitely: bound each try, so the caller
 # retries once the desktop has reread the store.
 open_app() {
   local opened
-  opened="$(on "timeout 60 $ATSPI open '$1'" | tr -d '\r' | tail -1)" || return 1
+  opened="$(on "timeout 60 $ATSPI open '$1' ${2:+--package $2}" | tr -d '\r' | tail -1)" || return 1
   # Only a hosted window can be closed through the shell. A spare process
   # may have no identifiable PID, but its window still needs closing.
   [[ $opened =~ ^:[0-9]+[.][0-9]+@/[a-zA-Z0-9_/]+[[:space:]][0-9]+$ ]] || return 1
   printf '%s\n' "$opened"
 }
 
-# Open Settings through the palette and require that the launched process
+# Open Notes through the palette and require that the launched process
 # runs `package`'s payload. The desktop rereads the store on change (and at
 # most 30 s later), so a launch of the previous copy is retried.
 expect_launch() {
@@ -224,8 +213,12 @@ app repo add test "$url" --owner-key "$owner" >/dev/null || die "app repo add te
 app repo disable "'Tilo main'" >/dev/null || die "could not disable the main repository for this check"
 
 # --- 2. update and launch -------------------------------------------------------
+# Rollback follows workspace history. A registry listing alone makes no history.
+out="$(app install "$APP" --version "$PREVIOUS" 2>&1)" || die "installing $PREVIOUS failed: $out"
+expect_installed "$PREVIOUS user" 60
 out="$(app update "$APP" 2>&1)" || die "app update $APP failed: $out"
-expect_installed "$NEWER user"
+printf '%s\n' "$out"
+expect_installed "$NEWER user" 60
 updated_package="$(running_package)"
 [ -n "$updated_package" ] && [ "$updated_package" != "$image_package" ] \
   || die "the update did not change the package that runs ($updated_package)"
@@ -245,23 +238,10 @@ grep -q "needs system interfaces this Tilo does not provide" <<<"$out" \
 ok "app refuses $UNSERVED: $(grep -o 'system@[0-9]* ([^)]*)' <<<"$out" | head -1)"
 expect_installed "$image_version image"
 
-unserved_system="${unserved_needs##*system@}"
-unserved_system="${unserved_system%%,*}"
-serve_system "$unserved_system"
-out="$(app update "$APP" 2>&1)" || die "app update $APP on an OS serving system@$unserved_system failed: $out"
-expect_installed "$UNSERVED user"
-unserved_package="$(running_package)"
-ok "on an OS serving system@$unserved_system, app update installs $UNSERVED"
-
-restore_interfaces || die "cannot restore the image's interface declaration"
-expect_installed "$image_version image"
-[ "$(running_package)" = "$image_package" ] || die "after the OS went back, $UNSERVED still runs"
+# This OS serves the interface declaration compiled into its binaries.
+# The image_apps installer scenario exercises changing OS versions and
+# falling back after rollback with two different declarations.
 expect_launch "$image_package"
-ok "after the OS went back to system@1, the image's copy runs again over $UNSERVED ($unserved_package)"
-out="$(app remove "$APP" 2>&1)" || die "app remove $APP failed: $out"
-expect_installed "$image_version image"
-expect_launch "$image_package"
-ok "removing the update kept the image's copy"
 
 # --- 4. tilo app update ----------------------------------------------------------
 out="$(on "TILO_STORE_CACHE_DIR=$SCRATCH/cache timeout 300 tilo app update" 2>&1)" \
@@ -270,25 +250,56 @@ for line in "Checking " "update available" "Updating $APP_NAME $image_version ->
   grep -qF "$line" <<<"$out" || die "tilo app update did not report '$line':
 $out"
 done
-expect_installed "$NEWER user"
+expect_installed "$NEWER user" 60
 ok "tilo app update updated $APP and said so as it went"
-rollback_to_image
+# Leave the workspace on its previous version. Removing the workspace
+# record makes the built-in copy available only on the device.
+rollback_update
 
 # --- 5. the App Store ------------------------------------------------------------
 # The Store must see the repository added once through the CLI above.
-opened="$(open_app "$STORE_NAME")" || die "the App Store did not reopen"
+opened="$(open_app "$STORE_NAME" so.tilo.store)" || die "the App Store did not open"
 store_bus="${opened% *}"
-on "$ATSPI click '$store_bus' 'Update all' --timeout 120" \
-  || die "the App Store offered no Update all: $(on "$ATSPI names '$store_bus'" 2>&1 | head -60)"
-deadline=$((SECONDS + 180))
-until [ "$(installed)" = "$NEWER user" ]; do
-  [ "$SECONDS" -lt "$deadline" ] || die "Update all did not update $APP: $(on "$ATSPI names '$store_bus'" 2>&1 | head -60)"
-  sleep 3
+on "$ATSPI click '$store_bus' 'Updates' --timeout 30" || die "could not browse updates"
+# A new Store window has no authority to read a member's app list on
+# its own. Wait for the initial read to settle before pressing Refresh.
+deadline=$((SECONDS + 60))
+while :; do
+  state="$(on "timeout 10 tilo --json do store#read" | jq -r '
+    .result.fields | if .reading != "" then "reading"
+    elif .trouble == "" then "ready" else "refresh" end')" || die "cannot read Store state"
+  case "$state" in
+    ready) break ;;
+    refresh) "$VM_KEYS" keys ctrl-r || die "could not refresh apps"; break ;;
+  esac
+  [ "$SECONDS" -lt "$deadline" ] || die "the Store did not finish reading"
+  sleep 1
 done
-ok "the App Store's Update all updated $APP to $NEWER"
+deadline=$((SECONDS + 60))
+until on "$ATSPI names '$store_bus'" | tr -d '\r' | grep -Fx "$APP_NAME" >/dev/null; do
+  [ "$SECONDS" -lt "$deadline" ] || die "the App Store did not offer an update for $APP_NAME"
+  sleep 1
+done
+ok "$APP_NAME appears under Updates"
+# Use the keyboard on the actual button. Invoking an application command
+# over AT-SPI alone does not carry a press from the logged-in person.
+press_store_control() {
+  on "$ATSPI click '$store_bus' '$1' --focus-only --timeout 30" || die "could not focus $1"
+  "$VM_KEYS" keys ret || die "could not press $1"
+}
+press_store_control 'Update all apps'
+expect_installed "$NEWER user" 180
+ok "the App Store updated $APP to $NEWER"
 
-on "$ATSPI type '$store_bus' '$APP_NAME'" || die "could not search the App Store"
-on "$ATSPI click '$store_bus' 'Details' --timeout 60" || die "the App Store showed no Details for $APP_NAME"
+on "$ATSPI click '$store_bus' 'On this device' --timeout 60" || die "could not browse installed apps"
+# The Updates list also had a Notes row. Wait until the installed list
+# has painted its own summary before focusing a row with the same name.
+deadline=$((SECONDS + 60))
+until on "$ATSPI names '$store_bus'" | tr -d '\r' | grep -E '^[0-9]+ installed(,|$)' >/dev/null; do
+  [ "$SECONDS" -lt "$deadline" ] || die "the installed list never appeared"
+  sleep 1
+done
+press_store_control "$APP_NAME"
 details=""
 deadline=$((SECONDS + 60))
 until grep -q "offered by a test registry" <<<"$details" && grep -q "$NEWER" <<<"$details"; do
@@ -299,7 +310,7 @@ $details"
 done
 grep -q "Catalogue details are unavailable" <<<"$details" \
   && die "the App Store still says its catalogue details are unavailable"
-ok "the App Store shows $APP_NAME's description and version $NEWER"
+ok "the App Store shows the description and version $NEWER for $APP_NAME"
 on "ls \$HOME/.local/share/tilo-workspaces/*/so.tilo.store/.config/tilo-store/registries.toml" >/dev/null 2>&1 \
   && die "the App Store keeps a repository list of its own in its sandbox"
 ok "the App Store used the repositories app repo edits, and kept no copy"

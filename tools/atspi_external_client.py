@@ -290,6 +290,11 @@ class AtspiClient:
     def offers_click(self, path: str) -> bool:
         return "'click'" in self.call(path, "org.a11y.atspi.Action.GetActions", check=False)
 
+    def focused(self, path: str) -> bool:
+        reply = self.call(path, "org.a11y.atspi.Accessible.GetState", check=False)
+        word = re.search(r"uint32\s+(\d+)", reply)
+        return bool(word and int(word.group(1)) & FOCUSED_STATE_BIT)
+
     def has_bounds(self, path: str) -> bool:
         rect = extents_reply(
             self.call(path, "org.a11y.atspi.Component.GetExtents", SCREEN_COORDS, check=False)
@@ -712,8 +717,10 @@ def app_names(address: str, bus: str) -> list[str]:
             time.sleep(POLL_SECONDS)
 
 
-def click_in_app(address: str, bus: str, name: str, timeout: float) -> None:
-    """Click the node named NAME in an opened app once it is exposed."""
+def click_in_app(
+    address: str, bus: str, name: str, timeout: float, *, focus_only: bool = False
+) -> None:
+    """Click NAME, or focus its visible control for a real keyboard press."""
     client = AtspiClient(address, bus)
     deadline = time.monotonic() + timeout
     last_error = CheckError(f"no node named {name!r} appeared")
@@ -723,7 +730,17 @@ def click_in_app(address: str, bus: str, name: str, timeout: float) -> None:
                 path for path, label in app_labels(client).items()
                 if label == name and client.offers_click(path)
             ]
-            client.activate(candidates, name, rendered=client.root != ROOT_PATH)
+            if focus_only:
+                visible = [path for path in candidates if client.has_bounds(path)]
+                if len(visible) != 1:
+                    raise CheckError(f"expected one visible control named {name!r}")
+                target = visible[0]
+                if not client.focused(target):
+                    client.call(target, "org.a11y.atspi.Component.GrabFocus")
+                if not client.focused(target):
+                    raise CheckError(f"{name!r} did not take keyboard focus")
+            else:
+                client.activate(candidates, name, rendered=client.root != ROOT_PATH)
             return
         except CheckError as error:
             last_error = error
@@ -994,11 +1011,8 @@ def wait_for_keyboard_focus(client: AtspiClient, field: str, timeout: float) -> 
             )
             if target is not None:
                 client.call(target, "org.a11y.atspi.Component.GrabFocus", check=False)
-        if target is not None:
-            reply = client.call(target, "org.a11y.atspi.Accessible.GetState", check=False)
-            word = re.search(r"uint32\s+(\d+)", reply)
-            if word and int(word.group(1)) & FOCUSED_STATE_BIT:
-                return
+        if target is not None and client.focused(target):
+            return
         if time.monotonic() >= deadline:
             what = "never appeared" if target is None else "never took keyboard focus"
             raise CheckError(f"Browser's editable {field!r} {what}; "
@@ -1341,9 +1355,7 @@ def prepare_typing(
     client.call(document, "org.a11y.atspi.Component.GrabFocus")
     deadline = time.monotonic() + START_TIMEOUT_SECONDS
     while True:
-        reply = client.call(document, "org.a11y.atspi.Accessible.GetState", check=False)
-        word = re.search(r"uint32\s+(\d+)", reply)
-        if word and int(word.group(1)) & FOCUSED_STATE_BIT:
+        if client.focused(document):
             break
         if time.monotonic() >= deadline:
             close_window(client, pid)
@@ -1706,6 +1718,7 @@ def main() -> int:
     clicker = sub.add_parser("click", help="click the node with this accessible name in an opened app")
     clicker.add_argument("bus")
     clicker.add_argument("name")
+    clicker.add_argument("--focus-only", action="store_true", help="focus without activating")
     clicker.add_argument("--timeout", type=float, default=LAUNCH_TIMEOUT_SECONDS)
     typer = sub.add_parser("type", help="set the first editable text field of an opened app")
     typer.add_argument("bus")
@@ -1808,7 +1821,7 @@ def main() -> int:
             print("\n".join(app_names(address, args.bus)))
             return 0
         if args.command == "click":
-            click_in_app(address, args.bus, args.name, args.timeout)
+            click_in_app(address, args.bus, args.name, args.timeout, focus_only=args.focus_only)
             return 0
         if args.command == "type":
             type_in_app(address, args.bus, args.text)
