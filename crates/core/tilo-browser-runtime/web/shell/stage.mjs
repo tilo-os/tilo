@@ -287,12 +287,16 @@ export function workspaceStage({stage, rail, primary, pane, divider, open, close
     toggle.focus();
     if (keyboard && next !== 'both') restoreFocus(next === 'first' ? primary : pane);
   }
-  back.onclick = () => {
+  // Leaving the document through the switcher consumes the same phone
+  // history entry as the return button. Forward can then reopen the draft.
+  back.onclick = first.onclick = () => {
     const marker = win.history.state?.tiloView;
-    if (marker?.id === viewId && marker.side) win.history.back();
-    else focusView('first');
+    if (compact && mode === 'second' && marker?.id === viewId && marker.side) {
+      bar.hidePopover();
+      toggle.focus();
+      win.history.back();
+    } else focusView('first');
   };
-  first.onclick = () => focusView('first');
   second.onclick = () => focusView('second');
   both.onclick = () => focusView('both');
   end.onclick = () => {

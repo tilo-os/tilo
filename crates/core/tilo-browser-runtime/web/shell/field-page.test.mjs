@@ -1779,20 +1779,27 @@ test('a phone gives each workspace view the full width and preserves the other d
       bar.hidePopover();
       draft.focus();
       draft.setSelectionRange(1, 5);
-      const travel = async direction => {
+      const travel = async navigate => {
         const changed = new Promise(resolve => window.addEventListener('popstate', resolve, {once:true}));
-        history[direction]();
+        navigate();
         await changed;
       };
-      await travel('back');
+      await travel(() => history.back());
       if (!pane.hidden || primary.hidden) throw Error('Back lost the thread');
-      await travel('forward');
+      await travel(() => history.forward());
       if (pane.hidden || !primary.hidden || !draft.isConnected) throw Error('Forward lost the draft');
       if (document.activeElement !== draft || draft.selectionStart !== 1 || draft.selectionEnd !== 5) {
         throw Error('Forward lost the selection in the live editor');
       }
-      first.click();
-      const switched = pane.hidden && !primary.hidden && primary.offsetWidth === content.offsetWidth;
+      trigger.click();
+      await travel(() => first.click());
+      const switched = pane.hidden && !primary.hidden && !bar.matches(':popover-open')
+        && primary.offsetWidth === content.offsetWidth;
+      await travel(() => history.forward());
+      if (document.activeElement !== draft || draft.selectionStart !== 1 || draft.selectionEnd !== 5) {
+        throw Error('Switching to the thread discarded the document selection');
+      }
+      await travel(() => history.back());
       second.click();
       return {opened, switched, kept: !pane.hidden && draft.isConnected && draft.value === 'Keep this'};
     } finally { shell.dispose(); }
