@@ -10,6 +10,7 @@
 
 import {browserSiteAddress, keepsBrowserPage, prepareBrowserPage} from './browser-page.mjs';
 import {isAuthoritativeAccessRefusal, normalizeActionName} from './client.mjs';
+import {replyMotion} from './reply-motion.mjs';
 import {followReplyModels} from './reply-models.mjs';
 
 export const EXTRA_EMBED_PACKAGES = Object.freeze([
@@ -5813,38 +5814,8 @@ export function mountTilolangApp({
         // each token. A new message, reflow or keyboard resize pins at once.
         const win = doc.defaultView;
         const motion = win.matchMedia('(prefers-reduced-motion: no-preference)');
-        let glide, previousReply, width, height;
-        function stopGlide() {
-          if (glide) win.cancelAnimationFrame(glide.frame);
-          glide = null;
-        }
-        function advance(now) {
-          if (!state.pinned || Math.abs(pane.scrollTop - state.pinTop) > 1) {
-            stopGlide();
-            track();
-            return;
-          }
-          // Solve a critically damped spring at the display cadence. Keep
-          // fractional position and velocity (pixels per 24 ms) across
-          // chunks, even when the browser rounds scrollTop to a pixel.
-          const {position, velocity, to, time} = glide;
-          const dt = Math.max(0, now - time) / 24;
-          const decay = Math.exp(-dt);
-          const distance = to - position;
-          const change = (distance - velocity) * dt;
-          const remaining = (distance + change) * decay;
-          if (!motion.matches || remaining <= 0.5) {
-            pane.scrollTop = to;
-            glide = null;
-          } else {
-            glide.position = to - remaining;
-            glide.velocity = (velocity + change) * decay;
-            glide.time = now;
-            pane.scrollTop = glide.position;
-            glide.frame = win.requestAnimationFrame(advance);
-          }
-          state.pinTop = pane.scrollTop;
-        }
+        const {follow, stop:stopGlide} = replyMotion(pane, motion, track);
+        let previousReply, width, height;
         const pin = () => {
           const reply = list.lastElementChild;
           const w = pane.clientWidth, h = pane.clientHeight;
@@ -5875,24 +5846,7 @@ export function mountTilolangApp({
           // before this resize. Respect that movement even with motion off.
           // A shorter reply clamping the offset to its new end stays pinned.
           if (same && from < state.pinTop - 1 && to > from + 1) return track();
-          // Judge the incoming chunk by how much the target moved.
-          // Counting unfinished travel as new text makes a fast stream
-          // repeatedly cross the jump threshold and snap to the end.
-          const growth = to - (glide?.to ?? from);
-          if (same && motion.matches && reply?.matches('.w-msg[data-agent]') &&
-              growth >= 0 && growth <= Math.min(240, h * 0.6) &&
-              to - from > 1 && to - from <= h && Math.abs(from - state.pinTop) <= 1) {
-            if (glide) {
-              glide.to = to;
-            } else {
-              glide = {position:from, velocity:0, to, time:win.performance.now(),
-                frame:win.requestAnimationFrame(advance)};
-            }
-            return;
-          }
-          stopGlide();
-          if (to !== from) pane.scrollTop = to;
-          state.pinTop = pane.scrollTop;
+          follow(state, to, same && reply?.matches('.w-msg[data-agent]'));
         };
         const resize = new ResizeObserver(pin);
         state = {list, last, pinned: true, refresh, dispose() {

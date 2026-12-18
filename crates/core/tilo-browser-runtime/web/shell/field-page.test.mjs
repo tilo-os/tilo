@@ -4958,15 +4958,79 @@ test('fallback touch message actions stay below the reply and fit a narrow conve
   assert.deepEqual(result, {visible:true, reachable:true, fits:true});
 });
 
-test('hosted replies follow growth and remember a reader across pane replacements and Back', async t => {
+async function hostedConversationFixture(t) {
   const tab = await fixture(t);
-  const hosted = readFileSync(new URL('../../../tilo-runtime/src/device/keep/web/page/page.mjs', import.meta.url), 'utf8');
+  const script = ['./reply-motion.mjs', '../../../tilo-runtime/src/device/keep/web/page/page.mjs']
+    .map(path => readFileSync(new URL(path, import.meta.url), 'utf8')).join('\n');
   const css = readFileSync(new URL('../../../../ui/ui-base/src/page.css', import.meta.url), 'utf8');
-  const result = await tab.evaluate(`(async () => {
-    const url = URL.createObjectURL(new Blob([${JSON.stringify(hosted)}], {type:'text/javascript'}));
-    const {followConversations} = await import(url);
-    URL.revokeObjectURL(url);
+  await tab.evaluate(`(() => {
+    window.hostedURL = URL.createObjectURL(new Blob([${JSON.stringify(script)}], {type:'text/javascript'}));
     document.head.appendChild(document.createElement('style')).textContent = ${JSON.stringify(css)};
+  })()`);
+  return tab;
+}
+
+test('hosted lines settle across replacements and yield to a same-frame scroll', async t => {
+  const tab = await hostedConversationFixture(t);
+  await tab.send('Emulation.setTouchEmulationEnabled', {enabled:true});
+  for (const reduced of [false, true]) {
+    await tab.send('Emulation.setEmulatedMedia', {
+      features:[{name:'prefers-reduced-motion',value:reduced ? 'reduce' : 'no-preference'}],
+    });
+    const result = await tab.evaluate(`(async () => {
+      const page = document.createElement('div');
+      document.body.append(page);
+      const {followConversations} = await import(window.hostedURL);
+      const update = followConversations(page);
+      const tick = () => new Promise(requestAnimationFrame);
+      page.innerHTML = '<div class="tilo-view" style="height:360px"><section data-w="Docked">' +
+        '<main></main><footer style="height:48px"></footer></section></div>';
+      const pane = page.querySelector('main');
+      const write = lines => {
+        pane.innerHTML = '<div data-follow-end="true" style="line-height:24px">' +
+          'Line<br>'.repeat(lines) + 'Writing</div>';
+        update('one');
+      };
+      write(30);
+      await tick(); await tick();
+      const offsets = [pane.scrollTop];
+      write(31);
+      for (let i = 0; i < 40; i++) {
+        await tick();
+        offsets.push(pane.scrollTop);
+        if (pane.scrollTop > offsets[0]) break;
+      }
+      const intermediate = pane.scrollTop > offsets[0] && pane.scrollTop < offsets[0] + 24;
+      write(33);
+      for (let i = 0; i < 40; i++) {
+        await tick();
+        offsets.push(pane.scrollTop);
+        if (pane.scrollTop === pane.scrollHeight - pane.clientHeight) break;
+      }
+      const landed = pane.scrollTop === offsets[0] + 72 && offsets.every((v,i) => !i || v >= offsets[i-1]);
+      // Grow between scroll dispatch and ResizeObserver. A queued pin
+      // must not take the viewport back from the reader.
+      await tick();
+      pane.firstChild.append(' More', document.createElement('br'), 'Next line');
+      pane.scrollTop = 107;
+      update('one');
+      await tick(); await tick();
+      write(36);
+      await tick(); await tick();
+      const held = pane.scrollTop === 107;
+      page.replaceChildren();
+      update('one');
+      page.remove();
+      return {landed, intermediate, held};
+    })()`);
+    assert.deepEqual(result, {landed:true, intermediate:!reduced, held:true});
+  }
+});
+
+test('hosted replies follow growth and remember a reader across pane replacements and Back', async t => {
+  const tab = await hostedConversationFixture(t);
+  const result = await tab.evaluate(`(async () => {
+    const {followConversations} = await import(window.hostedURL);
     const page = document.body;
     const update = followConversations(page);
     const paint = () => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => done())));

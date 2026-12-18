@@ -37,7 +37,11 @@ use tilo_workspace_service::service::ServerProtocol;
 use tilo_workspace_service::app_serving::{FOLLOW_EVERY, LIVE_FOLLOW_EVERY};
 
 /// The page's script: the handshake, the session and what the person does.
-const SCRIPT: &str = include_str!("page/page.mjs");
+const SCRIPT: &str = concat!(
+    include_str!("../../../../../tilo-browser-runtime/web/shell/reply-motion.mjs"),
+    "\n",
+    include_str!("page/page.mjs"),
+);
 
 /// Whether the workspace's documents are readable here now: `Ok(true)` once
 /// the keys on their way have arrived, `Ok(false)` when they are readable.

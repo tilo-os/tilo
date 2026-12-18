@@ -683,21 +683,37 @@ export function followConversations(page) {
   const positions = new Map();
   const live = new Map();
   const paneFor = list => list.closest('[data-w="Docked"] > :first-child') ?? list;
-  const pin = pane => {
-    if (live.get(pane)?.position.pinned && pane.clientHeight) {
-      pane.scrollTop = pane.scrollHeight;
-    }
-  };
-  const resize = new ResizeObserver(entries => {
-    for (const {target} of entries) pin(paneFor(target));
-  });
+  const motion = matchMedia('(prefers-reduced-motion: no-preference)');
   const remember = pane => {
     const state = live.get(pane);
     if (!state || !pane.clientHeight) return;
     const {position} = state;
-    position.top = pane.scrollTop;
-    position.pinned = pane.scrollHeight - pane.clientHeight - position.top <= 2;
+    // Our scroll event can arrive after the next patch has grown the list.
+    if (position.pinned && Math.abs(position.pinTop - pane.scrollTop) <= 1) return;
+    state.move.stop();
+    position.pinTop = pane.scrollTop;
+    position.pinned = pane.scrollHeight - pane.clientHeight - position.pinTop <= 2;
   };
+  const pin = pane => {
+    const state = live.get(pane);
+    if (!state || !pane.clientHeight) return;
+    const {position} = state;
+    const width = pane.clientWidth, height = pane.clientHeight;
+    const same = state.width === width && state.height === height;
+    state.width = width;
+    state.height = height;
+    const end = pane.scrollHeight - height;
+    // A wheel or touch scroll can precede its event by a frame. Let it
+    // interrupt even if a patch or a resize arrived in that same frame.
+    if (!position.pinned || (pane.scrollTop < position.pinTop - 1 && end > pane.scrollTop + 2)) {
+      remember(pane);
+      return;
+    }
+    state.move.follow(position, end, same);
+  };
+  const resize = new ResizeObserver(entries => {
+    for (const {target} of entries) pin(paneFor(target));
+  });
   page.addEventListener('scroll', event => remember(event.target), true);
   return address => {
     const lists = page.querySelectorAll('[data-follow-end]');
@@ -716,17 +732,27 @@ export function followConversations(page) {
         continue;
       }
       if (previous) resize.unobserve(previous.list);
-      const position = positions.get(key) ?? {pinned: true, top: 0};
-      live.set(pane, {key, list, position});
+      if (previous?.key === key) {
+        previous.list = list;
+        resize.observe(list);
+        pin(pane);
+        continue;
+      }
+      previous?.move.stop();
+      const position = positions.get(key) ?? {pinned: true, pinTop: 0};
+      const move = replyMotion(pane, motion, () => remember(pane));
+      live.set(pane, {key, list, position, move});
       positions.delete(key);
       positions.set(key, position);
       if (positions.size > 64) positions.delete(positions.keys().next().value);
-      pane.scrollTop = position.pinned ? pane.scrollHeight : position.top;
+      pane.scrollTop = position.pinned ? pane.scrollHeight : position.pinTop;
+      if (pane.clientHeight) position.pinTop = pane.scrollTop;
       resize.observe(pane);
       resize.observe(list);
     }
     for (const [pane, state] of live) {
       if (current.has(pane)) continue;
+      state.move.stop();
       resize.unobserve(state.list);
       resize.unobserve(pane);
       live.delete(pane);
