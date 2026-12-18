@@ -639,10 +639,9 @@ impl Opened {
                 if resource.actions.iter().any(|action| action.id == "undo") {
                     return resource;
                 }
-                let mut undo = verbs::specs()
-                    .into_iter()
-                    .find(|spec| spec.id == "undo")
-                    .expect("history offers undo");
+                let Some(mut undo) = verbs::specs().into_iter().find(|s| s.id == "undo") else {
+                    return resource;
+                };
                 undo.narrow_param("invocation", |param| {
                     param.required = true;
                     param.nullable = false;
