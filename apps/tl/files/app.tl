@@ -3277,12 +3277,16 @@ view files(f: Files) {
             every 1s: sync_tree(f, s.here)
         }
         every 2s: sync_nearby(f)
+        let wide = space.width_class == .wide
         ui.NavShell(
+            content_key: s.here,
             content_kind: if s.grid { .grid } else { .list },
             sidebar_collapse: .drawer,
             title: name_of(s.here),
             sidebar_title: "Locations",
-            count: if s.here == "recent" {
+            count: if wide {
+                0
+            } else if s.here == "recent" {
                 f.recent.len()
             } else if s.here == "applications" {
                 device.apps.installed.len()
@@ -3324,12 +3328,17 @@ view files(f: Files) {
                     places(f, s)
                 }
             }
+            leading: {
+                if wide {
+                    path_bar(f, s, typing, typed)
+                }
+            }
             actions: {
                 ui.Button(
                     "New folder",
                     icon: .folder_plus,
-                    icon_only: space.compact,
-                    role: if space.compact { .plain } else { .primary },
+                    icon_only: space.compact or wide,
+                    role: if space.compact or wide { .plain } else { .primary },
                 ) {
                     on press: set(naming, "new").then(set(name, ""))
                 }
@@ -3368,7 +3377,9 @@ view files(f: Files) {
             }
             content: {
                 stack(fill, gap: .tight) {
-                    path_bar(f, s, typing, typed)
+                    if not wide {
+                        path_bar(f, s, typing, typed)
+                    }
                     if s.notice != "" {
                         ui.Banner(
                             s.notice,
@@ -4785,7 +4796,7 @@ view selection_bar(
         divider()
         row(gap: .related, align: .center, padding: .related) {
             if not selected_entries.is_empty() {
-                stack(gap: .tight, max: 10rem) {
+                stack(gap: .tight, max: if roomy { 10rem } else { 6rem }) {
                     ui.Text(
                         if selected_entries.len() == 1 {
                             "1 selected"

@@ -783,8 +783,14 @@ impl Toolbar {
         }
     }
 
+    // Spend the air between controls before folding a command. Measurement,
+    // the host's minimum reservation and the overflow menu use the same floor.
+    fn minimum_gap(&self) -> f64 {
+        f64::from(self.theme.tokens.spacing.s1.min(self.gap))
+    }
+
     fn used(&self, hidden: &[bool]) -> f64 {
-        let gap = f64::from(self.gap);
+        let gap = self.minimum_gap();
         let visible = self.items.len();
         let shown_control = |index: usize, item: &ToolbarItem| match item {
             ToolbarItem::Button(_) => !hidden.get(index).copied().unwrap_or(false),
@@ -868,7 +874,7 @@ impl Toolbar {
 
     /// The room the overflow chip takes beside the commands before it.
     fn chip_room(&self) -> f64 {
-        self.axis(self.chip_extent) + f64::from(self.gap)
+        self.axis(self.chip_extent) + self.minimum_gap()
     }
 
     fn joined_group(&self, index: usize) -> Vec<usize> {
@@ -903,7 +909,6 @@ impl Toolbar {
             Orientation::Vertical => self.rect.height(),
         }
         .max(0.0);
-        let gap = f64::from(self.gap);
         self.hidden = self.fit(axis_total);
         self.visible_count = self
             .items
@@ -932,25 +937,29 @@ impl Toolbar {
             })
             .collect();
         let count = present.iter().filter(|p| **p).count();
-        let used: f64 = self
+        let controls: f64 = self
             .extents
             .iter()
             .zip(&present)
             .filter(|(_, p)| **p)
             .map(|(size, _)| self.axis(*size))
-            .sum::<f64>()
-            + gap * f64_of_usize(count.saturating_sub(1));
+            .sum();
+        // Restore the preferred rhythm as the strip widens. Button hit
+        // boxes keep their measured sizes, including on touch.
+        let gaps = (count + usize::from(overflow)).saturating_sub(1);
+        let gap = ((axis_total - controls - chip) / f64_of_usize(gaps.max(1)))
+            .clamp(0.0, f64::from(self.gap));
+        let used = controls + gap * f64_of_usize(gaps);
         let spacers = self
             .items
             .iter()
             .zip(&present)
             .filter(|(item, p)| **p && matches!(item, ToolbarItem::Spacer))
             .count();
-        let chip_gap = if overflow { gap } else { 0.0 };
         let spacer = if spacers == 0 {
             0.0
         } else {
-            (axis_total - used - chip - chip_gap).max(0.0) / f64_of_usize(spacers)
+            (axis_total - used - chip).max(0.0) / f64_of_usize(spacers)
         };
         self.item_rects = vec![Rect::ZERO; self.items.len()];
         let mut cursor = match self.orientation {
