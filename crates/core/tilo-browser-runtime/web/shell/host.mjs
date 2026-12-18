@@ -406,6 +406,7 @@ const SPLIT_STAGE_CSS = `
 .w-split-resizer {
   flex: none;
   cursor: col-resize;
+  user-select: none;
   position: relative;
   touch-action: none;
   z-index: 15;
@@ -413,27 +414,25 @@ const SPLIT_STAGE_CSS = `
 .w-split-resizer::before, .w-split-resizer::after {
   content: "";
   position: absolute;
-  inset: 0 -5px;
+  inset: 0;
   background: linear-gradient(var(--tilo-border),var(--tilo-border)) center / 1px 100% no-repeat;
 }
+/* Widen only the grip. Along the rest of the seam both apps must
+   retain the full width of their scrollbar and text selection area. */
 .w-split-resizer::after {
-  inset: 0;
+  --grip-pad: 5px;
+  inset: 0 -24px;
   margin: auto;
   width: 4px;
   height: 32px;
-  border-radius: 4px;
-  background: var(--tilo-text-dim);
+  box-sizing: content-box;
+  border: var(--grip-pad) solid transparent;
+  border-radius: calc(4px + var(--grip-pad));
+  background: var(--tilo-text-dim) padding-box;
   opacity: .45;
 }
-/* Extend the touch target around the grip, clear of adjacent scrollbars. */
 @media (pointer: coarse) {
-  .w-split-resizer::after {
-    border: 16px solid transparent;
-    background-clip: padding-box;
-    box-sizing: content-box;
-    border-radius: 20px;
-    inset-inline: -20px;
-  }
+  .w-split-resizer::after { --grip-pad: 20px; }
 }
 .w-split-resizer:is(:hover,:focus-visible,[data-dragging])::after {
   background-color: var(--tilo-accent);
@@ -441,7 +440,18 @@ const SPLIT_STAGE_CSS = `
   scale: 1.25 1.5;
 }
 @media (prefers-reduced-motion: no-preference) {
-  .w-split-resizer::after { transition: scale 160ms ease-out, opacity 120ms ease; }
+  .w-split-resizer::after {
+    transition: scale var(--tilo-move, 160ms) var(--tilo-settle, ease-out),
+      opacity var(--tilo-fade, 120ms), background-color var(--tilo-fade, 120ms);
+  }
+}
+.w-split-resizer[data-dragging]::before {
+  background-image: linear-gradient(var(--tilo-accent),var(--tilo-accent));
+  opacity: .55;
+}
+@media (forced-colors: active) {
+  .w-split-resizer::after { forced-color-adjust: none; background-color: ButtonText; opacity: 1; }
+  .w-split-resizer:is(:hover,:focus-visible,[data-dragging])::after { background-color: Highlight; }
 }
 .w-split-pane {
   flex: 1 1 0%;

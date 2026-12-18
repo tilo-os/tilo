@@ -211,6 +211,7 @@ export function workspaceStage({stage, rail, primary, pane, divider, open, close
     render(requested === 'both' && compact ? 'second' : requested);
   }
   function render(visible) {
+    if (visible !== 'both') stopDrag();
     mode = visible;
     content.dataset.mode = mode;
     back.hidden = !compact || mode !== 'second';
@@ -264,6 +265,7 @@ export function workspaceStage({stage, rail, primary, pane, divider, open, close
   win.addEventListener('popstate', navigate);
   function layoutChanged(width) {
     if (!width || width === available + gutter) return;
+    stopDrag();
     const wasCompact = compact;
     available = width - gutter;
     compact = available < minimum * 2;
@@ -327,6 +329,7 @@ export function workspaceStage({stage, rail, primary, pane, divider, open, close
     preferred = ratio;
   }
   divider.onkeydown = event => {
+    if (drag) return;
     const step = win.getComputedStyle(content).direction === 'rtl' ? -5 : 5;
     const next = {ArrowLeft: ratio - step, ArrowRight: ratio + step, Home: 30, End: 70, Enter: 50};
     if (!Object.hasOwn(next, event.key)) return;
@@ -334,26 +337,62 @@ export function workspaceStage({stage, rail, primary, pane, divider, open, close
     resize(next[event.key]);
   };
   divider.ondblclick = () => resize(50);
-  divider.onpointerdown = e => {
-    if (e.button !== 0 || drag !== null || compact) return;
-    divider.setPointerCapture(e.pointerId);
-    const rect = content.getBoundingClientRect();
-    const rtl = win.getComputedStyle(content).direction === 'rtl';
-    const center = divider.getBoundingClientRect().left + divider.offsetWidth / 2;
-    drag = {id:e.pointerId, rtl, rect, offset:e.clientX - center};
-    divider.dataset.dragging = 'true';
-  };
-  divider.onpointermove = e => {
-    if (e.pointerId !== drag?.id || compact) return;
-    const {rect, rtl, offset} = drag;
-    const x = e.clientX - offset;
-    resize(((rtl ? rect.right - x : x - rect.left) - gutter / 2) * 100 / available);
-  };
-  divider.onlostpointercapture = divider.onpointercancel = divider.onpointerup = e => {
-    if (drag?.id === e.pointerId) {
-      drag = null;
-      delete divider.dataset.dragging;
+  function escapeDrag(event) {
+    if (event.key !== 'Escape') return;
+    event.preventDefault();
+    event.stopPropagation();
+    stopDrag();
+  }
+  function stopDrag(commit = false) {
+    if (!drag) return;
+    const {id, frame, before} = drag;
+    drag = null;
+    if (frame) win.cancelAnimationFrame(frame);
+    win.removeEventListener('keydown', escapeDrag, true);
+    win.removeEventListener('blur', cancelDrag);
+    delete divider.dataset.dragging;
+    if (divider.hasPointerCapture(id)) divider.releasePointerCapture(id);
+    if (!commit && preferred !== before) {
+      // Preserve the preferred width even when the viewport has clamped it.
+      preferred = before;
+      sizePanes();
     }
+  }
+  function cancelDrag() { stopDrag(); }
+  divider.onpointerdown = e => {
+    if (e.button !== 0 || drag || mode !== 'both') return;
+    divider.setPointerCapture(e.pointerId);
+    const sign = win.getComputedStyle(content).direction === 'rtl' ? -1 : 1;
+    drag = {id:e.pointerId, sign, start:e.clientX, initial:ratio, before:preferred, frame:0};
+    divider.dataset.dragging = 'true';
+    win.addEventListener('keydown', escapeDrag, true);
+    win.addEventListener('blur', cancelDrag);
+  };
+  // Both live apps can reflow on a resize. Consume just the newest sample
+  // per frame, including a final release before that frame has arrived.
+  function applyDrag(x) {
+    const change = (x - drag.start) * drag.sign * 100 / available;
+    if (change) resize(drag.initial + change);
+    else if (preferred !== drag.before) {
+      preferred = drag.before;
+      sizePanes();
+    }
+  }
+  divider.onpointermove = e => {
+    if (e.pointerId !== drag?.id) return;
+    drag.x = e.clientX;
+    if (!drag.frame) drag.frame = win.requestAnimationFrame(() => {
+      drag.frame = 0;
+      applyDrag(drag.x);
+    });
+  };
+  divider.onpointerup = e => {
+    if (e.pointerId !== drag?.id) return;
+    applyDrag(e.clientX);
+    stopDrag(true);
+  };
+  divider.onlostpointercapture = divider.onpointercancel = e => {
+    if (e.pointerId === drag?.id) stopDrag();
   };
   setLocale(locale);
   show('first');
@@ -393,6 +432,7 @@ export function workspaceStage({stage, rail, primary, pane, divider, open, close
       show(companion ? 'both' : 'first');
     },
     dispose() {
+      stopDrag();
       back.remove();
       toggle.remove();
       observer.disconnect();

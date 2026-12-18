@@ -1741,6 +1741,79 @@ test('workspace stage preserves edits through focus, resizing and refused docume
   assert.deepEqual(result, {resized:true, hidden:true, focused:true, kept:true, refused:true, closed:true});
 });
 
+test('a live split commits the release and rolls back Escape, touch cancellation and rotation', async t => {
+  const tab = await fixture(t, `
+    let handle = 0;
+    export default function init() {}
+    export function web_open_app() {
+      return JSON.stringify({ok:true, handle:++handle, body:'<textarea></textarea>'});
+    }
+    export function web_close_app() {}
+  `, {'apps/tl/notes/app.tl': 'app so.tilo.notes "Notes" ()'});
+  await tab.send('Emulation.setDeviceMetricsOverride', {
+    width:1280, height:800, deviceScaleFactor:1, mobile:false,
+  });
+  await tab.send('Emulation.setTouchEmulationEnabled', {enabled:true});
+  await tab.evaluate(`(async () => {
+    const {mountWebShell} = await import('/shell/host.mjs');
+    window.shell = mountWebShell({peer:{workspace:'test'}});
+    shell.openSplitPane('so.tilo.notes');
+    window.divider = document.querySelector('.w-split-resizer');
+    window.primary = document.querySelector('.w-split-primary');
+    window.content = divider.parentElement;
+    window.settle = () => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true))));
+    await settle();
+    window.draft = document.querySelector('.w-split-pane textarea');
+    draft.value = 'Still editing';
+  })()`);
+  const width = () => tab.evaluate('primary.offsetWidth');
+  const center = () => tab.evaluate(`(() => {
+    const box = divider.getBoundingClientRect();
+    return {x:box.x + box.width/2, y:box.y + box.height/2};
+  })()`);
+  const mouse = (type, point) => tab.send('Input.dispatchMouseEvent', {
+    type, ...point, button:'left', buttons:type === 'mouseReleased' ? 0 : 1, clickCount:1,
+  });
+  const start = await width();
+  const point = await center();
+  const left = {...point, x:point.x - 70};
+  assert.equal(await tab.evaluate(`(() => {
+    const box = divider.getBoundingClientRect();
+    return document.elementFromPoint(box.left - 3, box.top + 80) !== divider &&
+      document.elementFromPoint(box.left - 12, box.top + box.height / 2) === divider;
+  })()`), true, 'only the touch grip extends into adjacent panes');
+  await mouse('mousePressed', point);
+  await mouse('mouseMoved', left);
+  await tab.evaluate('settle()');
+  assert.equal(await width(), start - 70);
+  await tab.send('Input.dispatchKeyEvent', {type:'keyDown', key:'Escape', code:'Escape'});
+  await mouse('mouseReleased', left);
+  assert.equal(await width(), start);
+
+  const touch = (type, ...touchPoints) => tab.send('Input.dispatchTouchEvent', {type,touchPoints});
+  await touch('touchStart', point);
+  await touch('touchMove', left);
+  await tab.evaluate('settle()');
+  assert.equal(await width(), start - 70);
+  await touch('touchCancel');
+  assert.equal(await width(), start);
+
+  await mouse('mousePressed', point);
+  await mouse('mouseMoved', left);
+  await tab.evaluate("content.style.width='390px'; settle()");
+  await mouse('mouseReleased', left);
+  await tab.evaluate("content.style.width=''; content.dir='rtl'; settle()");
+  assert.equal(await width(), start);
+  const rtl = await center();
+  await mouse('mousePressed', rtl);
+  await mouse('mouseMoved', {...rtl,x:rtl.x - 30});
+  await mouse('mouseReleased', {...rtl,x:rtl.x - 60});
+  await tab.evaluate('settle()');
+  assert.equal(await width(), start + 60);
+  assert.equal(await tab.evaluate("draft.isConnected && draft.value === 'Still editing' && !divider.dataset.dragging"), true);
+  await tab.evaluate('shell.dispose()');
+});
+
 test('a phone gives each workspace view the full width and preserves the other draft', async t => {
   const tab = await fixture(t, `
     let handle = 0;
