@@ -3924,6 +3924,7 @@ export function mountTilolangApp({
   onAppId = () => {},
   onReady = null,
   onSessionAction = null,
+  windowBar = null,
   onOpenAnotherApp = null,
   onSplitOpen = null,
   onNoticesChanged = null,
@@ -4434,6 +4435,13 @@ export function mountTilolangApp({
       if (!p?.action) continue;
       const targetApp = parseTargetApp(p, resolvedAppId || appId);
       const normAction = normalizeActionName(p.action);
+
+      // The shell's beside argument names a specific tab. Resolve it on
+      // this desktop before the general split-pane path for app requests.
+      if (resolvedAppId === 'so.tilo.shell' && targetApp === 'so.tilo.session' &&
+          (['focus', 'close-tab', 'bar-back', 'bar-forward'].includes(normAction) ||
+           (normAction === 'open-app' && typeof p.argument?.beside === 'string' && p.argument.beside)) &&
+          ((p.workspace && p.workspace !== client.workspace) || onSessionAction?.(p))) continue;
 
       // Intercept model/permissions settings shortcuts so "More choices in Settings" opens Settings immediately
       if (normAction === 'open-model-settings') {
@@ -5598,6 +5606,27 @@ export function mountTilolangApp({
   }
 
   const isBrowser = () => resolvedAppId === 'so.tilo.browser' || appDir === 'apps/tl/browser';
+  const addressField = () => windowBar && isBrowser() &&
+    surface.querySelector('input.w-input[data-record][data-k][data-submit="1"]:not(:disabled)');
+  const frameAddress = () => surface.querySelector('.w-webview > iframe.w-webview-frame[sandbox]')?.getAttribute('src');
+
+  // Back, Forward and opening a remembered site are explicit activations
+  // in the desktop bar. They go through the mounted address control and
+  // the same synchronous frame check as Enter. Never replay a patch.
+  function submitAddress(event, value, previous) {
+    const field = addressField();
+    if (!event?.isTrusted || event.type !== 'click' || disposed || !field?.getClientRects().length ||
+        !client.peer?.resourceScope || (frameAddress() || '') !== (previous || '')) return;
+    const {record, k, lvl, a} = field.dataset;
+    if (!record || !k || a !== 'edit') return;
+    field.focus({preventScroll:true});
+    if (doc.activeElement !== field) return;
+    field.value = value;
+    sendWebCmd({kind:'edit', level:lvl || 'root', key:k, text:value, mode:a});
+    if (field !== addressField() || doc.activeElement !== field || field.value !== value ||
+        field.dataset.record !== record || field.dataset.k !== k) return;
+    sendWebCmd({kind:'fire', level:lvl || 'root', key:k, event:'submit', value}, {submitted:value});
+  }
 
   // Outlines arrive in display order. Keep disclosure local to this pane
   // and keyed by resource, including folds nested inside a closed branch.
@@ -5700,6 +5729,7 @@ export function mountTilolangApp({
       }
       flights?.before(tpl.content);
       morphChildren(surface, tpl.content, active, preserveInputValue);
+      if (windowBar && isBrowser()) windowBar.onAddress(frameAddress(), submitted);
       if (noteDraft) {
         const {control, record, field, text} = noteDraft;
         if (surface.contains(control) && control.dataset.record === record
@@ -6972,6 +7002,16 @@ export function mountTilolangApp({
 
   async function open() {
     try {
+      // Reuse only the renderer's empty, pre-hydration layout from this
+      // window group. Focus the actual field inside the opening gesture.
+      // The new handle binds to that same node, without replaying input.
+      const openingFocus = doc.activeElement;
+      if (windowBar?.blank && isBrowser() && windowBar.selected()) {
+        styleEl.textContent = windowBar.blank.css;
+        host.append(styleEl, surface);
+        applyWebBody(windowBar.blank.body);
+        addressField()?.focus({preventScroll:true});
+      }
       engine = await loadTilolangEngine();
       if (disposed) return;
       const slug = appDir.replace(/^apps\/tl\//, '').replace(/\/.*$/, '');
@@ -7047,13 +7087,21 @@ export function mountTilolangApp({
       onAppId(resolvedAppId);
 
       styleEl.textContent = opened.css || '';
-      host.innerHTML = '';
-      host.append(styleEl, surface);
+      if (surface.parentNode !== host) host.replaceChildren(styleEl, surface);
       if (resolvedAppId === 'so.tilo.assistant' && !documentView && client) {
         replyModels = followReplyModels(client, engine.mod, handle, applyWebBody);
         replyModels?.setVisible(host.style.display !== 'none');
       }
       applyWebBody(opened.body || '');
+      if (windowBar && isBrowser()) {
+        const field = addressField();
+        if (windowBar.focusAddress && windowBar.selected() && doc.activeElement === openingFocus) {
+          field?.focus({preventScroll:true});
+        }
+        const empty = field?.value === '' && !surface.querySelector('iframe, [src], textarea') &&
+          !opened.body.includes('<iframe');
+        windowBar.onAddressReady(empty ? {body:opened.body, css:opened.css || ''} : null);
+      }
 
       // Hydrate immediately with live workspace CRDT documents (app + all `use`d deps)
       await hydrateFromWorkspace();
@@ -7157,6 +7205,8 @@ export function mountTilolangApp({
     host,
     surface,
     setReading,
+    addressReady: () => Boolean(addressField()),
+    submitAddress,
     selectSection(section) {
       pendingSection = String(section || '').trim();
       return selectSectionNow(pendingSection);

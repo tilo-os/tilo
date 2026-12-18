@@ -1,0 +1,423 @@
+/** A window group in the local web desktop. A tab owns one mounted view.
+ * The session bar visits addresses the person submitted in that view.
+ * A frame's own links and redirects belong to the outer browser. */
+import {localeMessages, localized} from '../arrival.mjs';
+
+const MEMORY = 'tilo-window-group';
+
+// A copied sessionStorage (a duplicated outer tab) isn't a new admission.
+// The host, person, workspace and device must all still be admitted.
+function admitted(peer) {
+  const scope = peer.resourceScope;
+  const state = peer.getSnapshot?.();
+  if (!scope?.hostDevice || !scope.origin || !scope.workspace || scope.workspace !== peer.workspace ||
+      !peer.actions || peer.actions.retired?.aborted ||
+      !peer.userPublicKey || !state?.deviceId || state.phase !== 'ready' ||
+      state.health?.transport?.authenticated !== true || state.health.transport.phase !== 'connected') return null;
+  return JSON.stringify([scope.origin, scope.hostDevice, peer.userPublicKey, scope.workspace, state.deviceId]);
+}
+
+async function fingerprint(scope) {
+  const bytes = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(scope));
+  return Array.from(new Uint8Array(bytes), n => n.toString(16).padStart(2, '0')).join('');
+}
+
+// Only the site the person started from. Never keep a path, query, fragment,
+// user info, page title, form, draft or the in-memory back/forward list.
+function site(address) {
+  if (!address || !/^https?:\/\//.test(address)) return '';
+  try {
+    const url = new URL(address);
+    return url.username || url.password ? '' : url.origin;
+  } catch { return ''; }
+}
+
+export function takeWindowGroup(win) {
+  try {
+    const text = win.sessionStorage.getItem(MEMORY);
+    win.sessionStorage.removeItem(MEMORY);
+    if (text && win.performance.getEntriesByType('navigation')[0]?.type === 'reload') return JSON.parse(text);
+  } catch { /* A private browser can disable storage. Live views still work. */ }
+  return null;
+}
+
+function restored(saved, app, scope) {
+  if (!scope || saved?.scope !== scope || saved.app !== app || !Array.isArray(saved.tabs)) return false;
+  const ids = new Set();
+  for (const row of saved.tabs) {
+    if (!row) return false;
+    const {number, origin} = row;
+    if (!Number.isSafeInteger(number) || number < 1 || ids.has(number) ||
+        typeof origin !== 'string' || origin !== site(origin)) return false;
+    ids.add(number);
+  }
+  return ids.has(saved.active);
+}
+
+export const WINDOW_TABS_CSS = `
+.w-window-group, .w-window-panel {
+  flex: 1 1 0%; min-width: 0; min-height: 0; display: flex; flex-direction: column;
+}
+.w-window-group[hidden], .w-window-group [hidden].w-window-panel,
+.w-window-group > .w-window-bar[hidden], .w-window-group > .w-window-bar [hidden] { display: none !important; }
+.w-window-group > .w-window-bar {
+  display: flex; align-items: center; height: auto; flex-wrap: wrap; flex: none; gap: 4px; padding: 2px 8px;
+  color: var(--tilo-text); background: var(--tilo-sidebar, var(--tilo-ground));
+  border-block-end: 1px solid var(--tilo-border); container-type: inline-size;
+}
+.w-window-tabs.w-tab-strip {
+  display: flex; min-width: 0; flex: 1; gap: 4px; overflow-x: auto;
+  overscroll-behavior-inline: contain; scrollbar-width: thin; padding: 2px; background: transparent; border: 0;
+}
+.w-window-tab {
+  display: flex; min-width: 0; align-items: center; flex: 0 0 clamp(132px, 22cqi, 230px);
+  border-radius: 9px; background: transparent; box-shadow: inset 0 0 0 1px var(--tilo-border);
+}
+.w-window-tab:has([aria-selected=true]) {
+  background: var(--tilo-ground); box-shadow: inset 0 -2px var(--tilo-accent), inset 0 0 0 1px var(--tilo-border);
+}
+.w-window-group > .w-window-bar button {
+  min-width: 34px; min-height: 34px; flex: none; font: inherit; border-radius: 8px;
+  border: none; background: transparent; color: inherit; cursor: pointer; padding: 0 7px;
+}
+.w-window-group > .w-window-bar button:disabled { cursor: default; opacity: .4; }
+.w-window-group > .w-window-bar button:enabled:hover { background: var(--tilo-selected, var(--tilo-raised)); }
+.w-window-group > .w-window-bar button:focus-visible { outline: 2px solid var(--tilo-accent); outline-offset: -2px; }
+.w-window-group > .w-window-bar .w-window-icon { display: grid; place-items: center; font-size: 20px; line-height: 1; }
+.w-window-tabs .w-window-tab .w-window-title {
+  font-size: 13px; font-weight: 500; text-align: start; justify-content: start;
+  flex: 1 1 auto; padding-inline-start: 12px;
+}
+.w-window-title.w-tab > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.w-window-tabs .w-window-tab .w-window-title[aria-selected=true] { font-weight: 600; }
+.w-window-group .w-window-bar .w-window-resume {
+  font-size: 13px; max-width: 38%; overflow-wrap: anywhere;
+  background: color-mix(in srgb, var(--tilo-accent) 12%, transparent);
+}
+.w-window-step { display: flex; }
+.w-window-step:dir(rtl) { scale: -1 1; }
+@container (max-width: 520px) {
+  .w-window-group > .w-window-bar button { min-height: 42px; min-width: 40px; }
+  .w-window-step:not(:has(button:enabled)) { display: none; }
+  .w-window-tab { flex-basis: min(100%, clamp(130px, 50% - 2px, 205px)); }
+  .w-window-group .w-window-bar .w-window-resume { order: 1; max-width: 100%; flex-basis: 100%; }
+}
+`;
+
+/** The same desktop.window and desktop:chrome actions the shell emits.
+ * Only mounted local windows in this group are valid action receivers. */
+export function mountWindowGroup({container, client, app, locale, saved, mount, changed, dispatch, mayOpen}) {
+  const doc = container.ownerDocument, win = doc.defaultView, peer = client.peer;
+  const group = 'web-' + win.crypto.randomUUID();
+  const tabs = [];
+  let current, language, blank, number = 0, disposed = false, visible = true;
+  let scope, owner, allowed = false, revision = 0;
+  const say = (key, fallback, args) => localized(language, 'window-' + key, fallback, args);
+  function add(parent, tag, name) {
+    const el = doc.createElement(tag);
+    el.className = 'w-window-' + name;
+    if (tag === 'button') el.type = 'button';
+    parent.append(el);
+    return el;
+  }
+  function label(el, text) {
+    el.title = text;
+    el.setAttribute('aria-label', text);
+  }
+  function action(parent, icon, run) {
+    const el = add(parent, 'button', 'icon');
+    el.textContent = icon;
+    el.onclick = event => { if (event.isTrusted) run(event); };
+    return el;
+  }
+  const root = add(container, 'div', 'group');
+  const bar = add(root, 'div', 'bar');
+  bar.hidden = true;
+  const step = add(bar, 'div', 'step');
+  const press = (action, event, argument, resource = 'desktop:chrome') =>
+    dispatch({app:'so.tilo.session', resource, action, argument}, event);
+  const back = action(step, '‹', event => press('bar-back', event, {tab:current.key}));
+  const forward = action(step, '›', event => press('bar-forward', event, {tab:current.key}));
+  const list = add(bar, 'div', 'tabs');
+  list.classList.add('w-tab-strip', 'w-seg-group');
+  list.setAttribute('role', 'tablist');
+  const resume = add(bar, 'button', 'resume');
+  resume.onclick = event => visit(event, 0);
+  const create = event => press('open-app', event, {app, beside:current.key});
+  const plus = action(bar, '+', create);
+  const focus = (tab, event) => press('focus', event, {}, 'desktop:tab:' + tab.key);
+  const close = (tab, event) => press('close-tab', event, {}, 'desktop:tab:' + tab.key);
+  const usable = () => !disposed && visible && allowed && owner && owner === admitted(peer);
+  const at = (tab, by = 0) => tab.visits[tab.index + by];
+  const origin = tab => tab.resume || site(at(tab));
+
+  function forget() {
+    try { win.sessionStorage.removeItem(MEMORY); } catch { /* Storage is optional. */ }
+  }
+  function remember() {
+    if (!allowed || !scope || owner !== admitted(peer)) return;
+    if (!tabs.some(origin)) return forget();
+    try {
+      win.sessionStorage.setItem(MEMORY, JSON.stringify({scope, app, active:current.number,
+        tabs:tabs.map(tab => ({number:tab.number, origin:origin(tab)}))}));
+    } catch { forget(); }
+  }
+  function caption(tab) {
+    const url = origin(tab);
+    const name = url ? say('from', 'From { $site }', {site:new URL(url).host}) : say('new', 'New tab');
+    return tab.number + ' · ' + name;
+  }
+  function readings() {
+    if (!usable()) return [];
+    let behind = 0;
+    return tabs.map(tab => ({
+      key:tab.key, group_key:group, title:caption(tab), opens_tabs:true,
+      tab_index:tab === current ? 0 : ++behind, focused:tab === current,
+    }));
+  }
+  function render() {
+    if (!current || disposed) return;
+    const enabled = usable();
+    bar.hidden = !allowed && !owner;
+    label(list, say('tabs', 'Tabs'));
+    label(plus, say('new', 'New tab'));
+    label(back, say('back', 'Previous starting address'));
+    label(forward, say('forward', 'Next starting address'));
+    plus.disabled = !enabled;
+    back.disabled = !enabled || !at(current, -1);
+    forward.disabled = !enabled || !at(current, 1);
+    resume.hidden = !current.resume;
+    resume.disabled = !enabled || !current.view?.addressReady();
+    resume.textContent = current.resume ? say('resume', 'Open { $site }/', {site:current.resume}) : '';
+    label(resume, resume.textContent);
+    for (const tab of tabs) {
+      const selected = tab === current;
+      tab.button.disabled = tab.close.disabled = !enabled;
+      tab.button.tabIndex = selected ? 0 : -1;
+      tab.button.setAttribute('aria-selected', String(selected));
+      tab.button.classList.toggle('active', selected);
+      const name = caption(tab);
+      tab.title.textContent = name;
+      label(tab.button, name);
+      label(tab.close, say('close', 'Close tab { $name }', {name}));
+      tab.close.tabIndex = selected ? 0 : -1;
+    }
+    changed();
+  }
+  function moved(tab, source, submitted) {
+    if (disposed || !tabs.includes(tab)) return;
+    if (submitted && submitted === source && site(source) && usable() && tab === current) {
+      tab.resume = '';
+      if (tab.stepping && source === at(tab, tab.stepping)) tab.index += tab.stepping;
+      else if (source !== at(tab)) {
+        tab.visits.splice(++tab.index, Infinity, source);
+      }
+    } else if (at(tab) && at(tab) !== source) {
+      // A removed or rebound page releases its whole navigation context.
+      tab.visits.length = 0;
+      tab.index = -1;
+    } else return;
+    remember();
+    render();
+  }
+  function visit(event, by) {
+    const tab = current;
+    const target = by ? at(tab, by) : tab.resume && tab.resume + '/';
+    if (!target || !event?.isTrusted || !usable() || !tab.view || tab.stepping) return;
+    tab.stepping = by;
+    try { tab.view.submitAddress(event, target, at(tab)); }
+    finally { tab.stepping = 0; }
+  }
+
+  function make(row) {
+    const id = row?.number ?? number + 1;
+    number = Math.max(number, id);
+    const key = group + '-' + id;
+    const item = add(list, 'div', 'tab');
+    item.setAttribute('role', 'presentation');
+    const button = add(item, 'button', 'title');
+    button.classList.add('w-tab', 'w-seg');
+    button.dataset.val = key;
+    const title = add(button, 'span', 'caption');
+    button.id = key;
+    button.setAttribute('role', 'tab');
+    const panel = add(root, 'div', 'panel');
+    panel.hidden = true;
+    panel.id = key + '-panel';
+    panel.setAttribute('role', 'tabpanel');
+    panel.setAttribute('aria-labelledby', key);
+    button.setAttribute('aria-controls', panel.id);
+    const tab = {number:id, key, item, button, title, panel, resume:row?.origin || '', visits:[], index:-1};
+    tab.close = action(item, '×', event => close(tab, event));
+    button.onclick = event => { if (event.isTrusted) focus(tab, event); };
+    button.onkeydown = event => {
+      if (!event.isTrusted || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey || event.isComposing) return;
+      const index = tabs.indexOf(tab);
+      const direction = list.matches(':dir(rtl)') ? -1 : 1;
+      const keys = {ArrowLeft:index - direction, ArrowRight:index + direction, Home:0, End:tabs.length - 1};
+      if (Object.hasOwn(keys, event.key)) focus(tabs[(keys[event.key] + tabs.length) % tabs.length], event);
+      else if (event.key === 'Delete' && !event.repeat) close(tab, event);
+      else if (event.key === 'Insert' && !event.repeat) create(event);
+      else return;
+      event.preventDefault();
+    };
+    tabs.push(tab);
+    return tab;
+  }
+
+  function select(tab, address = false, moveFocus = true) {
+    if (current !== tab) {
+      if (current) {
+        current.panel.hidden = true;
+        current.view?.setVisible(false);
+      }
+      current = tab;
+      tab.panel.hidden = false;
+      if (!tab.view) {
+        tab.view = mount(tab.panel, {
+          focusAddress:address,
+          blank:address && blank,
+          selected:() => current === tab && usable(),
+          onAddress:(source, submitted) => moved(tab, source, submitted),
+          onAddressReady(layout) {
+            if (disposed || !tabs.includes(tab)) return;
+            blank = layout;
+            if (current === tab && tab.resume) render();
+          },
+        });
+      } else tab.view.setVisible(visible);
+    }
+    render();
+    remember();
+    tab.item.scrollIntoView({block:'nearest', inline:'nearest'});
+    if (moveFocus && !address) tab.button.focus({preventScroll:true});
+  }
+
+  function session(pressed, event) {
+    if (!current || !usable()) return false;
+    const {action} = pressed;
+    const argument = pressed.argument || {};
+    const resource = String(pressed.resource ?? '').replace(/^tl:so\.tilo\.session:/, '');
+    if (action === 'open-app' && resource === 'desktop:chrome' &&
+        argument.app === app && argument.beside === current.key && !argument.float) {
+      const tab = make();
+      if (!argument.background) select(tab, true);
+      else { render(); remember(); }
+      return true;
+    }
+    const tab = action === 'focus' || action === 'close-tab'
+      ? tabs.find(item => resource === 'desktop:tab:' + item.key)
+      : resource === 'desktop:chrome' && tabs.find(item => item.key === argument.tab);
+    if (!tab) return false;
+    if (action === 'focus') select(tab);
+    else if (action === 'close-tab') {
+      const i = tabs.indexOf(tab);
+      tabs.splice(i, 1);
+      tab.view?.dispose();
+      tab.panel.remove();
+      tab.item.remove();
+      if (current === tab) {
+        current = null;
+        const neighbor = tabs[i] || tabs[i - 1];
+        select(neighbor || make(), !neighbor);
+      } else select(current);
+    } else if (action === 'bar-back' || action === 'bar-forward') {
+      if (tab === current) visit(event, action === 'bar-back' ? -1 : 1);
+    } else return false;
+    return true;
+  }
+
+  function begin() {
+    if (disposed || current) return;
+    if (allowed && restored(saved, app, scope)) {
+      for (const row of saved.tabs) make(row);
+      select(tabs.find(tab => tab.number === saved.active), false, false);
+    } else select(make(), false, false);
+    saved = null;
+  }
+  function withdraw() {
+    ++revision;
+    forget();
+    saved = owner = scope = blank = null;
+    allowed = false;
+    for (const tab of tabs.splice(0)) {
+      tab.view?.dispose();
+      tab.panel.remove();
+      tab.item.remove();
+    }
+    current = null;
+    bar.hidden = true;
+    resume.textContent = '';
+    label(resume, '');
+    if (!disposed) changed();
+  }
+  async function verify() {
+    const turn = ++revision, initial = admitted(peer);
+    allowed = false;
+    render();
+    if (!initial) return;
+    const granted = await mayOpen().catch(() => false);
+    const bound = granted && await fingerprint(initial).catch(() => null);
+    if (disposed || turn !== revision || initial !== admitted(peer)) return;
+    if (granted) {
+      owner = initial;
+      scope = bound;
+      allowed = true;
+    } else if (owner) withdraw();
+    if (!current) begin();
+    else { render(); remember(); }
+  }
+  // A transport can briefly return to admission even during reload. Freeze
+  // the controls until the live membership is checked again. A refusal,
+  // a peer change or the end of the session instead destroys every view.
+  let connected = admitted(peer);
+  const off = peer.subscribe?.(() => {
+    if (disposed) return;
+    const next = admitted(peer);
+    if (peer.getSnapshot()?.phase === 'failed' || (owner && next && next !== owner)) {
+      connected = null;
+      withdraw();
+    } else if (next !== connected) {
+      connected = next;
+      void verify();
+    }
+  });
+  const changedAccess = changes => {
+    if (disposed) return;
+    if (changes.some(c => c?.app === 'workspace/access' && c.reason === 'refused')) withdraw();
+    else if (changes.some(c => ['tilo.workspace','workspace/access','workspace/members'].includes(c?.app))) void verify();
+  };
+  const stop = client.onChanges?.(changedAccess);
+  const stopDurable = client.onDurable?.(ev => changedAccess([ev?.record]));
+  const retired = peer.actions?.retired;
+  retired?.addEventListener('abort', withdraw);
+  if (saved?.app !== app) begin();
+  void verify();
+  function setLocale(next) {
+    locale = next;
+    localeMessages(win, next).then(bundle => {
+      if (next === locale) { language = bundle; render(); }
+    });
+  }
+  setLocale(locale);
+
+  return {
+    session, readings, setLocale,
+    setVisible(next) {
+      visible = next;
+      root.hidden = !next;
+      current?.view?.setVisible(next);
+      if (next) render();
+    },
+    setTheme(dark) { for (const tab of tabs) tab.view?.setTheme(dark); },
+    dispose() {
+      disposed = true;
+      off?.();
+      stop?.();
+      stopDurable?.();
+      retired?.removeEventListener('abort', withdraw);
+      withdraw();
+      root.remove();
+    },
+  };
+}

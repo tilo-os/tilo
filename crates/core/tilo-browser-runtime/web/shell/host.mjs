@@ -10,6 +10,7 @@ import {createWorkspaceClient, normalizeAppId} from './client.mjs';
 import {openWorkspaceCommand, workspaceCommands} from './workspace-commands.mjs';
 import {openNativeEditor} from './native-editor.mjs';
 import {workspaceStage, STAGE_CSS} from './stage.mjs';
+import {mountWindowGroup, takeWindowGroup, WINDOW_TABS_CSS} from './window-tabs.mjs';
 import {sharedPages, SHARED_PAGES_CSS} from './shared-pages.mjs';
 import {
   applyAccentToken,
@@ -533,6 +534,7 @@ export function mountWebShell({
     || 'assistant';
   const MAX_MOUNTED_APPS = 8;
   const mountedApps = new Map(); // slug -> handle (insertion order = LRU)
+  let savedGroup = takeWindowGroup(doc.defaultView);
   let shellHandle = null;
   let railReady = false;
   const readyApps = new WeakSet();
@@ -579,7 +581,7 @@ export function mountWebShell({
   doc.body.innerHTML = '';
 
   const splitStyle = doc.createElement('style');
-  splitStyle.textContent = SPLIT_STAGE_CSS + STAGE_CSS + SHARED_PAGES_CSS;
+  splitStyle.textContent = SPLIT_STAGE_CSS + STAGE_CSS + SHARED_PAGES_CSS + WINDOW_TABS_CSS;
   doc.head?.appendChild?.(splitStyle);
 
   const railSlot = doc.createElement('div');
@@ -1175,16 +1177,12 @@ export function mountWebShell({
     return `apps/tl/${slug}`;
   }
 
-  function openApp(appKeyOrSlug, {section = '', page = ''} = {}) {
-    pageViewer?.leave();
-    const appDir = resolveAppDir(appKeyOrSlug);
-    const slug = appDir.replace(/^apps\/tl\//, '');
-    if (!slug) return;
-    const requestedSection = String(section || page || '').trim();
-    if (overlayHere !== 'none') setOverlay('none');
+  function publishWindows() {
+    const slug = activeSlug;
+    const windows = mountedApps.get(slug)?.readings?.();
     const activeAppId = slug === 'files' ? 'so.tilo.file-explorer' : `so.tilo.${slug}`;
     shellHandle?.setReading('session:windows', {
-      all: [{
+      all: (windows?.length ? windows : [{}]).map((tab, index) => ({
         key: 'web-active',
         title: slug,
         origin_app: slug,
@@ -1200,7 +1198,7 @@ export function mountWebShell({
         elsewhere: false,
         device: '',
         device_name: '',
-        place: 1,
+        place: index + 1,
         recency: 0,
         focused: true,
         preview: 'live',
@@ -1225,9 +1223,25 @@ export function mountWebShell({
         bar: null,
         author: null,
         ended: null,
-      }],
+        ...tab,
+      })),
     });
+    const front = windows?.find(tab => tab.focused);
+    if (windows) {
+      const app = installedApps.find(a => resolveAppDir(a.key) === resolveAppDir(slug));
+      const name = app?.name || slug;
+      workbench.current(client.workspaceName || 'Tilo', front ? name + ' · ' + front.title : name, false);
+    }
     updateRailWidth();
+  }
+
+  function openApp(appKeyOrSlug, {section = '', page = ''} = {}) {
+    pageViewer?.leave();
+    const appDir = resolveAppDir(appKeyOrSlug);
+    const slug = appDir.replace(/^apps\/tl\//, '');
+    if (!slug) return;
+    const requestedSection = String(section || page || '').trim();
+    if (overlayHere !== 'none') setOverlay('none');
     activeSlug = slug;
     const matchedApp = installedApps.find(a => resolveAppDir(a.key) === appDir);
     const niceTitle = matchedApp?.name || slug.replace(/-/g, ' ').replace(/\b\w/g, c => c.toUpperCase());
@@ -1258,8 +1272,9 @@ export function mountWebShell({
       if (requestedSection) existing?.selectSection?.(requestedSection);
       presentWorkspace();
     } else {
-      const h = mountTilolangApp({
-        container: splitPrimary,
+      const mount = (container, windowBar) => mountTilolangApp({
+        container,
+        windowBar,
         client,
         appDir,
         appId: '',
@@ -1346,15 +1361,32 @@ export function mountWebShell({
           });
         },
       });
+      // Only the local page view binds a system address bar. A shared
+      // presentation or a side pane never becomes a local tab.
+      const tabbed = appDir === 'apps/tl/browser';
+      const h = tabbed ? mountWindowGroup({
+        container:splitPrimary, client, app:'so.tilo.browser', locale, saved:savedGroup,
+        mount, dispatch:desktopAction,
+        async mayOpen() {
+          const record = await client.read('tilo.workspace', 'workspace/members', {throwOnError:true});
+          const matches = extractReadingRecord(record)?.people?.filter(row =>
+            row?.actor?.member?.person === client.peer.userPublicKey);
+          return matches?.length === 1 && matches[0].removed === false &&
+            ['owner', 'moderator', 'editor'].includes(matches[0].role);
+        },
+        changed() { if (activeSlug === slug && mountedApps.has(slug)) publishWindows(); },
+      }) : mount(splitPrimary);
+      if (tabbed) savedGroup = null;
       mountedApps.set(slug, h);
       while (mountedApps.size > MAX_MOUNTED_APPS) {
-        const oldestKey = mountedApps.keys().next().value;
+        const oldestKey = [...mountedApps.keys()].find(key => !mountedApps.get(key).readings);
         if (!oldestKey || oldestKey === slug) break;
         const oldest = mountedApps.get(oldestKey);
         mountedApps.delete(oldestKey);
         oldest?.dispose?.();
       }
     }
+    publishWindows();
     notificationBridge.onActiveViewChanged();
   }
 
@@ -1387,6 +1419,7 @@ export function mountWebShell({
       : (typeof entry?.switchWorkspace === 'function' ? entry.switchWorkspace : null);
 
     // Tear down all workspace-scoped views & caches before re-binding.
+    savedGroup = null;
     pageViewer?.dispose();
     pageViewer = null;
     closeSplitPane();
@@ -1449,6 +1482,16 @@ export function mountWebShell({
 
   function openRecoveryWords() {
     return runRecoveryWordsRequest(onShowRecoveryWords, showToast);
+  }
+
+  // Window actions are local to the desktop that displayed the receiver.
+  // An app's request to put something beside it still opens the side pane.
+  function desktopAction(pressed, event) {
+    const action = String(pressed?.action || '').replace(/_/g, '-');
+    if (mountedApps.get(activeSlug)?.session?.({...pressed, action}, event)) return true;
+    if (['focus', 'close-tab', 'bar-back', 'bar-forward'].includes(action) ||
+        (action === 'open-app' && typeof pressed.argument?.beside === 'string' && pressed.argument.beside)) return true;
+    return handleSessionAction(pressed);
   }
 
   function handleSessionAction(pressed) {
@@ -1566,7 +1609,7 @@ export function mountWebShell({
     dark,
     locale,
     onToast: showToast,
-    onSessionAction: handleSessionAction,
+    onSessionAction: desktopAction,
     onSplitOpen: openSplitPane,
     onNoticesChanged: positionToastHost,
     voiceController,
@@ -1588,6 +1631,7 @@ export function mountWebShell({
       const active = installed.find(a => resolveAppDir(a.key) === resolveAppDir(activeSlug));
       if (active) workbench.current(client.workspaceName || entry?.workspaceName || 'Tilo', active.name, false);
       setReading('session:apps', {installed});
+      publishWindows();
       setOverlay(overlayHere);
       const wsKey = client.workspace || 'current';
       const wsName = client.workspaceName || 'Workspace';
@@ -1704,8 +1748,10 @@ export function mountWebShell({
         engine.mod.set_locale(clean);
       }
       const cur = activeSlug;
-      for (const h of mountedApps.values()) h.dispose();
-      mountedApps.clear();
+      for (const [slug, h] of mountedApps) {
+        if (h.setLocale) h.setLocale(clean);
+        else { h.dispose(); mountedApps.delete(slug); }
+      }
       openApp(cur);
     },
     dispose() {

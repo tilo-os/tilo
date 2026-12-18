@@ -6533,6 +6533,153 @@ test('Browser keeps the trusted focused address through submit dispatch', async 
   assert.deepEqual(await tab.evaluate('[submissions, document.querySelector("iframe").src === location.origin + "/index.html"]'), [2, true]);
 });
 
+test('the web desktop keeps each submitted page with its own tab and forgets withdrawn sources', async t => {
+  const tab = await fixture(t, `
+    let id = 0;
+    const field = '<input class="w-input" data-record="page" data-k="start" data-submit="1" data-a="edit">';
+    export default function init() {}
+    export function web_open_app() { return JSON.stringify({ok:true, handle:++id, body:field}); }
+    export function web_close_app() {}
+    export function web_resize() { return JSON.stringify({ok:true, body:window.withdraw ? field : undefined}); }
+    export function web_act(_, raw) {
+      const cmd = JSON.parse(raw);
+      if (cmd.event !== 'submit') return '{"ok":true}';
+      const page = '<div class="w-webview"><iframe class="w-webview-frame" sandbox src="' + cmd.value + '"></iframe></div>';
+      return JSON.stringify({ok:true, body:field + page});
+    }
+  `);
+  const start = `(async () => {
+    const {mountTilolangApp} = await import('/shell/tilolang-view.mjs');
+    const {mountWindowGroup, takeWindowGroup, WINDOW_TABS_CSS} = await import('/shell/window-tabs.mjs');
+    document.head.appendChild(document.createElement('style')).textContent = WINDOW_TABS_CSS;
+    document.body.style.height = '680px';
+    const scope = {workspace:'meadow', origin:location.origin, hostDevice:'keeping'};
+    const peer = {actions:{}, workspace:scope.workspace, userPublicKey:'reader', resourceScope:scope,
+      getSnapshot:() => ({deviceId:'here', phase:window.phase || 'ready',
+        health:{transport:{authenticated:true, phase:'connected'}}}),
+      subscribe(fn) { window.update = fn; }};
+    const client = {peer, onChanges(fn) { window.access = fn; }};
+    window.views = mountWindowGroup({
+      container:document.body, client, app:'so.tilo.browser', locale:'en-US', saved:takeWindowGroup(window),
+      mount:(container,windowBar) => mountTilolangApp({container, windowBar, appDir:'apps/tl/browser',
+        client:{peer, onChanges() {}}}),
+      dispatch:(press, event) => views.session(press,event), mayOpen:async () => true, changed() {},
+    });
+    window.input = () => document.querySelector('[role="tabpanel"]:not([hidden]) input');
+    window.frame = () => document.querySelector('[role="tabpanel"]:not([hidden]) iframe');
+    window.newTab = () => document.querySelector('.w-window-bar > button.w-window-icon');
+  })()`;
+  const key = async key => {
+    const down = key === 'Enter' ? {type:'keyDown', key, code:key, windowsVirtualKeyCode:13, text:'\r'}
+      : {type:'rawKeyDown', key, code:key};
+    await tab.send('Input.dispatchKeyEvent', down);
+    await tab.send('Input.dispatchKeyEvent', {type:'keyUp', key, code:key});
+  };
+  const submit = async suffix => {
+    await tab.evaluate(`input().focus(); input().value = location.origin + '/index.html?' + '${suffix}'`);
+    await key('Enter');
+    await tab.waitFor(`frame()?.src.endsWith('?${suffix}')`, {timeout:5000});
+  };
+  await tab.evaluate(start);
+  await tab.waitFor('views.readings().length === 1 && !!input()', {timeout:5000});
+  await submit('first');
+  await submit('second');
+  await tab.evaluate('window.original = frame(); newTab().click(); newTab().focus()');
+  assert.equal(await tab.evaluate('views.readings().length'), 1);
+  await key('Enter');
+  await tab.waitFor('views.readings().length === 2 && document.activeElement === input()', {timeout:5000});
+  assert.equal(await tab.evaluate('input().value'), '');
+  await submit('third');
+  await tab.evaluate('document.querySelector("[aria-selected=true]").focus()');
+  await key('Home');
+  assert.equal(await tab.evaluate('original === frame() && frame().src.endsWith("?second")'), true);
+  await tab.evaluate('document.querySelector(".w-window-step button").focus()');
+  await key('Enter');
+  await tab.waitFor('frame()?.src.endsWith("?first")', {timeout:5000});
+  const names = await tab.evaluate('views.readings().map(tab => tab.title)');
+  assert.equal(new Set(names).size, 2);
+  assert.doesNotMatch(names.join(' '), /first|second|third/);
+  assert.equal(await tab.evaluate('Object.values(sessionStorage).some(value => /index.html|first|second|third/.test(value))'), false);
+  await tab.evaluate('window.phase = "admitting"; update()');
+  assert.equal(await tab.evaluate('newTab().disabled && !views.readings().length'), true);
+  await tab.evaluate('window.phase = "ready"; update()');
+  await tab.waitFor('views.readings().length === 2', {timeout:5000});
+  await tab.evaluate('window.withdraw = true; views.setVisible(false); views.setVisible(true)');
+  assert.equal(await tab.evaluate('!frame() && document.querySelector(".w-window-step button").disabled'), true);
+  await tab.evaluate('access([{app:"workspace/access",reason:"refused"}])');
+  assert.deepEqual(await tab.evaluate('[views.readings().length, document.querySelectorAll("iframe").length, sessionStorage.length]'), [0,0,0]);
+});
+
+test('a reloaded tab group requires the same device, person, host, workspace and live permission', async t => {
+  const tab = await fixture(t, `
+    export default function init() {}
+    const field = '<input class="w-input" data-record="page" data-k="start" data-submit="1" data-a="edit">';
+    export function web_open_app(_, dir) {
+      return JSON.stringify({ok:true, handle:1, body:dir === 'apps/tl/browser' ? field : ''});
+    }
+    export function web_close_app() {}
+    export function web_act(_, raw) {
+      const cmd = JSON.parse(raw);
+      if (cmd.event !== 'submit') return '{"ok":true}';
+      const page = '<div class="w-webview"><iframe class="w-webview-frame" sandbox src="' + cmd.value + '"></iframe></div>';
+      return JSON.stringify({ok:true, body:field + page});
+    }
+  `);
+  const mount = variant => tab.evaluate(`(async () => {
+    const {mountWebShell} = await import('/shell/host.mjs');
+    const change = ${JSON.stringify(variant)};
+    const workspace = change === 'workspace' ? 'other' : 'garden';
+    const person = change === 'person' ? 'other' : 'member';
+    const retired = new AbortController();
+    window.signOut = () => retired.abort();
+    const peer = {
+      userPublicKey:person, workspace, resourceScope:{workspace, origin:location.origin,
+        hostDevice:change === 'host' ? 'other' : 'host'},
+      getSnapshot:() => ({phase:'ready',deviceId:change === 'device' ? 'other' : 'device',
+        health:{transport:{authenticated:true,phase:'connected'}}}),
+      actions:{retired:retired.signal, async read(app, record) {
+        if (app !== 'tilo.workspace' || record !== 'workspace/members') return null;
+        if (change === 'denied') throw new Error('refused');
+        return {records:[{value:{people:[
+          {actor:{member:{person:'someone'}},role:'owner',removed:false},
+          {actor:{member:{person}},role:change === 'viewer' ? 'viewer' : 'editor',removed:change === 'removed'},
+        ]}}]};
+      }},
+    };
+    sessionStorage.setItem('tilo-active-app','browser');
+    mountWebShell({peer});
+  })()`);
+  const bar = 'document.querySelector(".w-window-bar")';
+  const resume = 'document.querySelector(".w-window-resume")';
+  await mount('');
+  await tab.waitFor('!!document.querySelector(".w-window-panel input") && !' + bar + '.hidden', {timeout:5000});
+  await tab.evaluate(`(() => {
+    const field = document.querySelector('.w-window-panel input');
+    field.focus();
+    field.value = location.origin + '/index.html?marker#section';
+  })()`);
+  await tab.send('Input.dispatchKeyEvent', {type:'rawKeyDown', key:'Enter'});
+  await tab.send('Input.dispatchKeyEvent', {type:'keyUp', key:'Enter'});
+  await tab.waitFor('!!document.querySelector("iframe[src]")', {timeout:5000});
+  const kept = await tab.evaluate('sessionStorage.getItem("tilo-window-group")');
+  assert(kept && !kept.includes('marker') && !kept.includes('section'));
+  for (const change of ['', 'person', 'host', 'device', 'workspace', 'denied', 'viewer', 'removed']) {
+    const before = await tab.evaluate(`sessionStorage.setItem('tilo-window-group', ${JSON.stringify(kept)}); performance.timeOrigin`);
+    await tab.send('Page.reload', {ignoreCache:true});
+    await tab.waitFor(`performance.timeOrigin !== ${before} && !!document.body`, {timeout:5000});
+    await mount(change);
+    await tab.waitFor('!!document.querySelector(".w-window-panel input")', {timeout:5000});
+    const result = await tab.evaluate(`[!${bar}.hidden, !${resume}.hidden, !!document.querySelector("iframe[src]")]`);
+    assert.deepEqual(result, [!['denied','viewer','removed'].includes(change), !change, false], change);
+    if (!change) {
+      await tab.evaluate(`${resume}.click()`);
+      assert.equal(await tab.evaluate('!!document.querySelector("iframe[src]")'), false);
+      await tab.evaluate('signOut()');
+      assert.equal(await tab.evaluate('sessionStorage.getItem("tilo-window-group")'), null);
+    }
+  }
+});
+
 test('hour grid tracks local midnight and keeps the reader at the same hour during zoom', async t => {
   const tab = await fixture(t);
   const css = readFileSync(new URL('../../../../ui/ui-base/src/web_components.css', import.meta.url), 'utf8');
