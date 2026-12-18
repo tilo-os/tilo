@@ -3627,6 +3627,7 @@ test('a streaming reply copies its visible code once and only confirms successfu
 
 test('Assistant keeps the first draft focused as it settles below the reply', async t => {
   const {css, tab} = await assistantReadingFixture(t);
+  await tab.send('Emulation.setDeviceMetricsOverride', {width:800, height:760, deviceScaleFactor:1, mobile:false});
   for (const reduced of [false, true]) {
     await tab.send('Emulation.setEmulatedMedia', {
       features: [{name:'prefers-reduced-motion', value:reduced ? 'reduce' : 'no-preference'}],
@@ -3678,12 +3679,33 @@ test('Assistant keeps the first draft focused as it settles below the reply', as
         pane.style.height = '360px';
         if (y(field) <= y(starter)) throw Error('The keyboard covered the draft');
         pane.style.height = '680px';
-        const transcript = '<div class="w-vlist" data-follow-end="true"><div class="w-msg">Hello</div></div>';
+        const transcript = '<div class="w-vlist" data-follow-end="true"><div class="w-msg">Hello</div></div>' +
+          '<div class="w-history-jump"></div>';
+        const origin = y(foot);
         show(transcript);
+        const history = app.surface.querySelector('.w-conversation');
         const move = foot.getAnimations()[0];
+        const reveal = history.getAnimations()[0];
+        if (!${reduced}) {
+          for (const motion of [move, reveal]) {
+            motion.pause();
+            motion.currentTime = 0;
+          }
+          if (Math.abs(y(foot) - origin) > 1) throw Error('Composer jumped on send');
+          // Hit testing follows the visible transcript edge, even while a
+          // long first message would extend behind the moving composer.
+          for (const time of [24, 65, 110]) {
+            move.currentTime = reveal.currentTime = time;
+            const x = history.getBoundingClientRect().left + 10;
+            const inside = dy => document.elementsFromPoint(x, y(foot) + dy).includes(history);
+            if (!inside(-2) || inside(2)) throw Error('Transcript crossed the composer at ' + time);
+          }
+        }
         show(transcript.replace('Hello', 'Hello again'));
-        const once = ${reduced} ? !move : !!move && foot.getAnimations()[0] === move;
+        const once = ${reduced} ? !move && !reveal : foot.getAnimations()[0] === move &&
+          history.getAnimations()[0] === reveal;
         move?.finish();
+        reveal?.finish();
         return {centered, besideRail, once, focused:document.activeElement === field && field.selectionStart === 1 &&
           field.selectionEnd === 3, pinned:y(foot) > y(foot.parentElement) + 500};
       } finally {
@@ -3717,7 +3739,9 @@ test('Assistant follows replies and a growing draft until the reader scrolls up'
       const render = (count, draft = 'Working draft', tail = '') => app.setReading('thread',
         '<div class="w-docked" style="width:340px;height:360px;flex:none">' +
         '<div class="w-docked-content"><div class="w-vlist" data-page-column data-follow-end="true">' +
-        Array.from({length: count}, (_, i) => '<div class="w-list-item w-msg" data-k="m' + i + '">' +
+        Array.from({length: count}, (_, i) =>
+          (i === 24 ? '<div class="w-day-sep">Today</div><div class="w-day-sep" data-unread>New messages</div>' : '') +
+          '<div class="w-list-item w-msg" data-k="m' + i + '">' +
           'Message ' + i + (i === count - 1 ? tail : '') + '</div>').join('') +
         '</div><div class="w-history-jump"><button class="w-btn" data-jump="latest">Jump to latest</button>' +
         '</div></div><div class="w-docked-foot"><div class="w-row">' +

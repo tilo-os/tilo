@@ -839,6 +839,32 @@ export function refreshTimeWidgets(surface, locale, nowMs = Date.now()) {
   return cadence ? cadence - nowMs % cadence : null;
 }
 
+// A day boundary and the unread marker can both precede one new reply.
+// Ignore only those separators, never a second message or a page spacer.
+function appendedReply(list, previous, last) {
+  if (!previous || previous === last || !last?.matches('.w-msg')) return false;
+  let i = list.childElementCount - 2;
+  while (i >= 0 && list.children[i].classList.contains('w-day-sep')) i--;
+  return list.children[i] === previous;
+}
+
+function settleDraft(foot, start) {
+  const transcript = foot.parentElement?.querySelector(':scope > :is(.w-conversation, .w-docked-content):has([data-follow-end])');
+  if (!transcript) return;
+  const dy = start - foot.getBoundingClientRect().top;
+  if (Math.abs(dy) <= 1) return;
+  const timing = {duration:240, easing:'cubic-bezier(.2,.8,.2,1)'};
+  foot.animate([{translate:'0 ' + dy + 'px'}, {translate:'0 0'}], timing);
+  if (dy >= 0) return;
+  // Reveal only the space above the moving composer. Clipping the viewport
+  // leaves scroll anchoring, selection and the size of the reply untouched.
+  transcript.animate([
+    {clipPath:'inset(0 0 ' + -dy + 'px)', opacity:0},
+    {opacity:1, offset:.85},
+    {clipPath:'inset(0)', opacity:1},
+  ], timing);
+}
+
 // Give the transcript and its navigation separate hit areas. Compose the
 // detached tree before reconciliation so the live scroller, draft and
 // focused controls stay mounted while a reply streams.
@@ -4062,8 +4088,8 @@ export function mountTilolangApp({
       } else {
         // Only animate a single appended message. A history load, a token in
         // the current reply or a reader browsing earlier turns stays still.
-        if (state.pinned && state.last && list.children[list.childElementCount - 2] === state.last &&
-            last.matches('.w-msg') && doc.defaultView.matchMedia('(prefers-reduced-motion: no-preference)').matches) {
+        if (state.pinned && appendedReply(list, state.last, last) &&
+            doc.defaultView.matchMedia('(prefers-reduced-motion: no-preference)').matches) {
           last.animate([{opacity: 0.45, transform: 'translateY(5px)'}, {opacity: 1, transform: 'none'}],
             {duration: 170, easing: 'cubic-bezier(.2,.8,.2,1)'});
         }
@@ -4213,11 +4239,7 @@ export function mountTilolangApp({
       else drawer.trigger.setAttribute('aria-expanded', 'true');
     }
     followReplies();
-    if (start !== null && firstDraft.isConnected && firstDraft.parentElement.querySelector('[data-follow-end]')) {
-      const dy = start - firstDraft.getBoundingClientRect().top;
-      if (Math.abs(dy) > 1) firstDraft.animate([{translate:'0 ' + dy + 'px'}, {translate:'0 0'}],
-        {duration:240, easing:'cubic-bezier(.2,.8,.2,1)'});
-    }
+    if (start !== null && firstDraft.isConnected) settleDraft(firstDraft, start);
     if (pendingSection && resolvedAppId === 'so.tilo.settings') {
       selectSectionNow(pendingSection);
     }
