@@ -153,6 +153,8 @@ const RUNTIME_EDIT: &str = "$edit";
 /// A resource as this store reads it: what the store indexes of it, and its content once read.
 #[derive(Clone, Debug)]
 struct Held {
+    /// Content revision preceding a paragraph read.
+    passage_revision: Option<String>,
     kind: String,
     parent: Option<String>,
     order: Option<String>,
@@ -164,6 +166,7 @@ struct Held {
 impl Held {
     fn of(kind: &str, indexed: Indexed) -> Self {
         Self {
+            passage_revision: None,
             kind: kind.to_owned(),
             parent: indexed.parent,
             order: indexed.order,
@@ -2929,10 +2932,17 @@ impl ResourceStore {
                 if let Some(last) = invocations.last() {
                     *self.inner.last_write.borrow_mut() = Some(last.clone());
                 }
-                // What was sent is what the store holds now, so it is read from here.
+                // A rebased rich edit can include another writer's changes.
+                // Fetch that content on its next read instead of caching the plan.
                 let mut cache = self.inner.cache.borrow_mut();
                 let mut gone = self.inner.gone.borrow_mut();
-                for (id, held) in local {
+                for (id, mut held) in local {
+                    if written.rebased.contains(&id)
+                        && let Some(row) = &mut held
+                    {
+                        row.content = None;
+                        row.passage_revision = None;
+                    }
                     if held.is_none() {
                         gone.insert(id.clone());
                         self.inner.removed.set(true);
@@ -3109,18 +3119,86 @@ impl ResourceStore {
         Ok(())
     }
 
+    fn signed_passage(&self) -> bool {
+        self.inner
+            .serving_signed
+            .borrow()
+            .as_ref()
+            .is_some_and(|call| {
+                call.signed.statement().target.address.action == crate::action::EDIT_BLOCK_ACTION
+            })
+    }
+
+    fn passage_revision(&self, kind: &str, id: &str) -> Result<Option<String>, StoreError> {
+        let kind = kind.to_owned();
+        let id = id.to_owned();
+        let Reply::Versions(latest) = self.command(Command::VersionEnd {
+            kind: kind.clone(),
+            id: id.clone(),
+            last: true,
+        })?
+        else {
+            return Err(StoreError::Invalid(
+                "The passage could not be checked.".into(),
+            ));
+        };
+        if let Some(version) = latest.into_iter().find(|v| v.content) {
+            return Ok(Some(version.change));
+        }
+        let Reply::Versions(history) = self.command(Command::Versions { kind, id })? else {
+            return Err(StoreError::Invalid(
+                "The passage could not be checked.".into(),
+            ));
+        };
+        Ok(history
+            .into_iter()
+            .rev()
+            .find(|v| v.content)
+            .map(|version| version.change))
+    }
+
     /// The content of `at`, as it reads now.
     fn content_of(&self, at: &ResourceRef) -> Result<serde_json::Map<String, Json>, StoreError> {
+        self.content_for(at, false)
+    }
+
+    /// An unsigned gesture has no signed call scope. Start with a fresh
+    /// observation even when a previous action populated the reader cache.
+    pub(crate) fn prepare_passage(&self, at: &ResourceRef) -> Result<(), StoreError> {
+        if !self.signed_passage() {
+            self.check_program_read(at)?;
+            self.content_for(at, true)?;
+        }
+        Ok(())
+    }
+
+    fn content_for(
+        &self,
+        at: &ResourceRef,
+        fresh: bool,
+    ) -> Result<serde_json::Map<String, Json>, StoreError> {
         let id = id_of(at);
         let mut held = self.held_at(at)?;
-        if held.content.is_none() {
+        let anchor = fresh || (self.signed_passage() && held.passage_revision.is_none());
+        if held.content.is_none() || anchor {
+            if anchor {
+                held.passage_revision = self.passage_revision(&held.kind, &id)?;
+                held.content = None;
+            }
             self.content(&mut held, &id)?;
+            if fresh && held.passage_revision != self.passage_revision(&held.kind, &id)? {
+                return Err(StoreError::Invalid(
+                    "The passage changed while reading it. Read it again before editing.".into(),
+                ));
+            }
             let mut local = self.inner.local.borrow_mut();
             if let Some(Some(written)) = local.get_mut(&id) {
+                written.passage_revision.clone_from(&held.passage_revision);
                 written.content.clone_from(&held.content);
             } else {
                 drop(local);
                 if let Some(Some(cached)) = self.inner.cache.borrow_mut().get_mut(&id) {
+                    cached.passage_revision.clone_from(&held.passage_revision);
                     cached.content.clone_from(&held.content);
                 }
             }
@@ -3231,21 +3309,56 @@ impl ResourceStore {
             let [edit] = dirty.edits.as_mut_slice() else {
                 return Err(moved());
             };
-            let Edit::Merge { field, value, .. } = edit else {
+            let Edit::Rich {
+                field,
+                before,
+                value,
+                ..
+            } = edit
+            else {
                 return Err(moved());
             };
             let start = passage.start;
+            let original = before
+                .as_ref()
+                .and_then(|body| body.get("blocks"))
+                .and_then(Json::as_array)
+                .map_or(&[][..], Vec::as_slice);
+            let end = start.checked_add(passage.before.len()).ok_or_else(moved)?;
+            let resolved = original.get(start..end).ok_or_else(moved)?;
+            if original.len() != passage.total
+                || resolved.iter().zip(&passage.before).any(|(block, words)| {
+                    block.get("text").and_then(Json::as_str) != Some(words.as_str())
+                })
+            {
+                return Err(moved());
+            }
             let after = value
                 .get("blocks")
                 .and_then(Json::as_array)
                 .and_then(|blocks| blocks.get(start..start.saturating_add(passage.inserted)))
                 .ok_or_else(moved)?
                 .to_vec();
+            let revision = if resolved.iter().any(|block| {
+                block
+                    .get("id")
+                    .and_then(Json::as_str)
+                    .is_none_or(str::is_empty)
+            }) {
+                let held = self.held_at(at)?;
+                Some(held.passage_revision.ok_or_else(moved)?)
+            } else {
+                None
+            };
             *edit = Edit::SpliceBlocks {
                 field: field.clone(),
                 total: passage.total,
                 start,
                 before: passage.before,
+                resolved: Some(collab_types::store::wire::ResolvedPassage {
+                    blocks: resolved.to_vec(),
+                    revision,
+                }),
                 after,
             };
             Ok(())
@@ -3602,6 +3715,7 @@ impl ResourceStore {
             fields.entry(name).or_insert(Cell::One(initial));
         }
         Ok(Held {
+            passage_revision: None,
             kind,
             parent,
             order,
@@ -4157,6 +4271,7 @@ impl ResourceStore {
         fields.insert(OUT_OWNER.to_owned(), text(&self.inner.device.borrow()));
         fields.insert(OUT_SETTLED.to_owned(), Cell::One(Value::Bool(false)));
         let held = Held {
+            passage_revision: None,
             kind: EFFECT.to_owned(),
             parent: Some(at.doc.clone()),
             order: None,
@@ -4563,11 +4678,16 @@ impl ResourceStore {
             // A rich text changes where it was edited, each paragraph's words spliced and its
             // marks kept on the words they cover: two people typing and marking in one note at
             // once both keep what they did.
-            Mutation::SetRich { value, .. } => edits.push(Edit::Merge {
-                field: name.clone(),
-                value: rich_to_store(value)?,
-                texts: vec![PARAGRAPH_WORDS.to_owned()],
-            }),
+            Mutation::SetRich { value, .. } => {
+                let before = held.content.as_ref().and_then(|map| map.get(&name));
+                edits.push(Edit::Rich {
+                    texts: vec!["text".to_owned()],
+                    field: name.clone(),
+                    before: rich_base(before)?,
+                    value: rich_to_store(value)?,
+                    append_from: appended_suffix(before, value)?,
+                });
+            }
             Mutation::SetBytes { data, .. } => edits.push(Edit::Set {
                 field: name.clone(),
                 value: data.to_json(),
@@ -6085,10 +6205,6 @@ fn settle_fields(fields: &mut BTreeMap<String, Cell>, outcome: &Settled) {
     );
 }
 
-/// The key a rich text's paragraph keeps its words under, in the JSON the store holds it as:
-/// the one place in it whose concurrent edits merge character by character.
-const PARAGRAPH_WORDS: &str = "text";
-
 /// The key beside a paragraph's words that holds their marks: the store keeps them as marks on
 /// the words themselves ([`Edit::Merge`]), each value a plain JSON scalar.
 const PARAGRAPH_MARKS: &str = "marks";
@@ -6118,6 +6234,62 @@ fn rich_to_store(value: &tilolang_runtime::rich::RichValue) -> Result<Json, Stor
     })
     .map_err(backend)?;
     Ok(json)
+}
+
+/// The store omits empty mark lists. A second write within one action
+/// can still see the first write's explicit empty list in the local value.
+fn rich_base(before: Option<&Json>) -> Result<Option<Json>, StoreError> {
+    let mut base = before.cloned();
+    if let Some(value) = &mut base {
+        for_each_block(value, &mut |block| {
+            if block
+                .get(PARAGRAPH_MARKS)
+                .and_then(Json::as_array)
+                .is_some_and(Vec::is_empty)
+            {
+                block.remove(PARAGRAPH_MARKS);
+            }
+            Ok(())
+        })
+        .map_err(StoreError::Invalid)?;
+    }
+    Ok(base)
+}
+
+/// Recognize exactly the runtime's append, including a trailing open
+/// paragraph. A change to the reference index requires an exact base.
+fn appended_suffix(
+    before: Option<&Json>,
+    value: &tilolang_runtime::rich::RichValue,
+) -> Result<Option<usize>, StoreError> {
+    use tilolang_runtime::rich::RichValue;
+    let old = before
+        .map(rich_from_store)
+        .transpose()
+        .map_err(StoreError::Invalid)?
+        .unwrap_or_default();
+    if old.styles != value.styles || !old.references().is_empty() || !value.references().is_empty()
+    {
+        return Ok(None);
+    }
+    let common = old
+        .blocks
+        .iter()
+        .zip(&value.blocks)
+        .take_while(|(a, b)| a == b)
+        .count();
+    let Some(extra) = value
+        .blocks
+        .get(common..)
+        .filter(|blocks| !blocks.is_empty())
+    else {
+        return Ok(None);
+    };
+    let suffix = RichValue {
+        blocks: extra.to_vec(),
+        styles: None,
+    };
+    Ok((old.appended(&suffix) == *value).then_some(common))
 }
 
 /// The rich text the store holds as `json`: a paragraph whose words carry no mark reads with
@@ -6184,7 +6356,9 @@ fn apply_edit(content: &mut serde_json::Map<String, Json>, edit: &Edit) -> Resul
                 "A paragraph splice requires the original text.".into(),
             ));
         }
-        Edit::Set { field, value } | Edit::Merge { field, value, .. } => {
+        Edit::Set { field, value }
+        | Edit::Rich { field, value, .. }
+        | Edit::Merge { field, value, .. } => {
             content.insert(field.clone(), value.clone());
         }
         Edit::Splice {
@@ -6903,7 +7077,20 @@ impl Store for ResourceStore {
             }
         };
         let stamp = self.stamp(&state, note, migrating.is_some());
-        let commands = self.commands(&state, &stamp);
+        let mut commands = self.commands(&state, &stamp);
+        // An editor submits its entire value, even when the change happens
+        // to look like an append. Never reinterpret a stale replacement.
+        if note.action == RUNTIME_EDIT || crate::publish::is_direct_edit(&note.action) {
+            for command in &mut commands {
+                if let Command::Edit { edits, .. } = command {
+                    for edit in edits {
+                        if let Edit::Rich { append_from, .. } = edit {
+                            *append_from = None;
+                        }
+                    }
+                }
+            }
+        }
         let by = note.invoker.clone();
         let mut state = state;
         // What was made from a resource links to it: whoever reads its links reads them again.
@@ -8209,6 +8396,7 @@ fn listing_of(key: &str, kind: &str) -> bool {
 /// the index can change, and those it only edits the content of, whose place cannot.
 #[derive(Default)]
 struct Written {
+    rebased: BTreeSet<String>,
     reshaped: BTreeMap<String, BTreeSet<String>>,
     edited: BTreeMap<String, BTreeSet<String>>,
 }
@@ -8235,7 +8423,20 @@ impl Written {
 /// it does not name (an undo).
 fn ids_written(command: &Command, written: &mut Written) -> bool {
     match command {
-        Command::Edit { kind, id, .. } => {
+        Command::Edit {
+            kind, id, edits, ..
+        } => {
+            if edits.iter().any(|edit| {
+                matches!(
+                    edit,
+                    Edit::Rich {
+                        append_from: Some(_),
+                        ..
+                    } | Edit::SpliceBlocks { .. }
+                )
+            }) {
+                written.rebased.insert(id.clone());
+            }
             written
                 .edited
                 .entry(kind.clone())

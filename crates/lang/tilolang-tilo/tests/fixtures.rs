@@ -529,9 +529,14 @@ fn write_compiled(file: &Path, compiled: &[tilolang::Compiled]) {
             bytes.extend_from_slice(part);
         }
     }
-    let staging = file.with_extension(format!("{}.tmp", std::process::id()));
-    std::fs::write(&staging, &bytes).expect("the compiled packages write");
-    std::fs::rename(&staging, file).expect("the compiled packages are kept");
+    // Parallel tests in one process can compile the same missing entry.
+    // Publish only a complete file, with a private staging path per writer.
+    let staging = tempfile::NamedTempFile::new_in(file.parent().expect("a cache directory"))
+        .expect("a private package file");
+    std::io::Write::write_all(&mut staging.as_file(), &bytes).expect("the compiled packages write");
+    staging
+        .persist(file)
+        .expect("the compiled packages are kept");
 }
 
 /// [`write_compiled`] read back, for `count` packages: `None` where the file is absent, short, or

@@ -259,6 +259,11 @@ fn write_into(
                     .iter()
                     .zip(&before)
                     .try_for_each(|(edit, before)| apply(tx, root, edit, before.as_ref()))
+            }).map_err(|error| match error {
+                StoreError::Document(automerge::AutomergeError::Fail)
+                    if edits.iter().any(|e| matches!(e, Edit::Rich { .. } | Edit::SpliceBlocks { .. })) =>
+                    StoreError::History("The document could not be updated. Read it again before retrying the edit.".into()),
+                other => other,
             })?;
             written.extend(change);
             store.keep_merged(&kind, &id, edits);
@@ -503,13 +508,30 @@ fn apply(
     before: Option<&Json>,
 ) -> Result<(), automerge::AutomergeError> {
     match edit {
+        Edit::Rich {
+            field,
+            before,
+            value,
+            append_from,
+            ..
+        } => merge_rich(tx, root, field, before.as_ref(), value, *append_from),
         Edit::SpliceBlocks {
             field,
             total,
             start,
             before,
             after,
-        } => splice_blocks(tx, root, field, *total, *start, before, after),
+            resolved,
+        } => splice_blocks(
+            tx,
+            root,
+            field,
+            *total,
+            *start,
+            before,
+            after,
+            resolved.as_ref(),
+        ),
         Edit::Set { field, value } => put_json(tx, root, field, value),
         Edit::Splice {
             field,
@@ -570,8 +592,60 @@ fn apply(
     }
 }
 
+/// Compare inside the same transaction that performs the change.
+fn merge_rich(
+    tx: &mut Transaction<'_>,
+    root: &ObjId,
+    field: &str,
+    before: Option<&Json>,
+    value: &Json,
+    append_from: Option<usize>,
+) -> Result<(), automerge::AutomergeError> {
+    use automerge::AutomergeError::Fail;
+    let live = match tx.get(root, field)? {
+        Some((automerge::Value::Object(ObjType::Map), map)) => Some(
+            Look {
+                doc: &*tx,
+                heads: None,
+            }
+            .json(&map),
+        ),
+        None => None,
+        _ => return Err(Fail),
+    };
+    let merge = Merge {
+        texts: &["text".to_owned()],
+    };
+    if live.as_ref() == before {
+        return merge.at(tx, root, field, value, false, live.as_ref());
+    }
+    // The caller only contributed these new blocks. Keep every
+    // existing object and mark in place, even on an equal last line.
+    if let Some(start) = append_from
+        && let Some(extra) = value
+            .get("blocks")
+            .and_then(Json::as_array)
+            .and_then(|blocks| blocks.get(start..))
+            .filter(|blocks| !blocks.is_empty())
+        && let Some((automerge::Value::Object(ObjType::Map), map)) = tx.get(root, field)?
+        && let Some((automerge::Value::Object(ObjType::List), list)) = tx.get(&map, "blocks")?
+    {
+        for block in extra {
+            let at = tx.length(&list);
+            tx.insert_object(&list, at, ObjType::Map)?;
+            merge.at(tx, &list, at, block, false, None)?;
+        }
+        return Ok(());
+    }
+    Err(Fail)
+}
+
 /// Resolve a gesture only after entering the document's write transaction.
 /// The app may have planned another edit against exactly the same old text.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the wire gesture and its local read evidence"
+)]
 fn splice_blocks(
     tx: &mut Transaction<'_>,
     root: &ObjId,
@@ -580,6 +654,7 @@ fn splice_blocks(
     start: usize,
     before: &[String],
     after: &[Json],
+    resolved: Option<&collab_types::store::wire::ResolvedPassage>,
 ) -> Result<(), automerge::AutomergeError> {
     use automerge::AutomergeError::Fail;
     let map = match tx.get(root, field)? {
@@ -592,7 +667,10 @@ fn splice_blocks(
         None if total == 0 => tx.put_object(&map, "blocks", ObjType::List)?,
         _ => return Err(Fail),
     };
-    if tx.length(&list) != total || after.is_empty() {
+    if tx.length(&list) < total
+        || after.is_empty()
+        || (tx.length(&list) != total && before.is_empty())
+    {
         return Err(Fail);
     }
     let end = start.checked_add(before.len()).ok_or(Fail)?;
@@ -604,13 +682,84 @@ fn splice_blocks(
         return Err(Fail);
     };
     let range = live.get(start..end).ok_or(Fail)?;
+    let named = |block: &Json| {
+        block
+            .get("id")
+            .and_then(Json::as_str)
+            .filter(|id| !id.is_empty())
+            .map(str::to_owned)
+    };
+    if after.first().and_then(named) != range.first().and_then(named)
+        || after.iter().skip(1).any(|b| named(b).is_some())
+    {
+        return Err(Fail);
+    }
     let mut replacement = after.to_vec();
-    for (block, was) in range.iter().zip(before) {
-        if block.get("text").and_then(Json::as_str) != Some(was) {
+    for (offset, (block, was)) in range.iter().zip(before).enumerate() {
+        let original = resolved
+            .map(|r| r.blocks.get(offset).ok_or(Fail))
+            .transpose()?;
+        let id = named(block);
+        if let Some(original) = original {
+            if named(original) != id
+                || original.get("text").and_then(Json::as_str) != Some(was.as_str())
+            {
+                return Err(Fail);
+            }
+            if id.is_none() {
+                let hash = resolved
+                    .and_then(|r| r.revision.as_ref())
+                    .ok_or(Fail)?
+                    .parse()
+                    .map_err(|_| Fail)?;
+                let at = start.checked_add(offset).ok_or(Fail)?;
+                let (_, then) = tx.get_at(&list, at, &[hash])?.ok_or(Fail)?;
+                let (_, current) = tx.get(&list, at)?.ok_or(Fail)?;
+                if then != current {
+                    return Err(Fail);
+                }
+            }
+        }
+        if let Some(id) = &id {
+            if live
+                .iter()
+                .filter(|b| b.get("id").and_then(Json::as_str) == Some(id.as_str()))
+                .take(2)
+                .count()
+                != 1
+            {
+                return Err(Fail);
+            }
+        } else if original.is_none() && live.len() != total {
+            return Err(Fail);
+        }
+        if let Some(original) = original
+            && (block.get("id") != original.get("id")
+                || block.get("kind") != original.get("kind")
+                || block.get("attrs") != original.get("attrs")
+                || block.get("children") != original.get("children"))
+        {
+            return Err(Fail);
+        }
+        if block.get("text").and_then(Json::as_str) == Some(was.as_str()) {
+            if original.is_some_and(|original| block != original) {
+                return Err(Fail);
+            }
+        } else {
             // A concurrent structural change has no unique alignment.
             let ([one], [_]) = (replacement.as_mut_slice(), range) else {
                 return Err(Fail);
             };
+            // Without a durable id, a complete replacement leaves no
+            // anchor for an insertion at the old paragraph's boundary.
+            if id.is_none() && !was.is_empty() {
+                let now = block.get("text").and_then(Json::as_str).ok_or(Fail)?;
+                if tilo_actions::splice_between(was, now)
+                    .is_some_and(|change| change.delete == was.chars().count())
+                {
+                    return Err(Fail);
+                }
+            }
             *one = rebase_words(block, was, one).ok_or(Fail)?;
         }
     }

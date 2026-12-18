@@ -293,7 +293,30 @@ pub enum Edit {
         start: usize,
         before: Vec<String>,
         after: Vec<Json>,
+        /// Local planning evidence only. The broker carries the original
+        /// text gesture, never a second copy of the rich passage.
+        #[serde(skip)]
+        resolved: Option<ResolvedPassage>,
     },
+    /// A merge planned against this process's store. The broker command
+    /// remains a Merge and never contains the planner's copy of the field.
+    #[serde(rename(serialize = "Merge"), skip_deserializing)]
+    Rich {
+        field: String,
+        value: Json,
+        texts: Vec<String>,
+        #[serde(skip)]
+        before: Option<Json>,
+        #[serde(skip)]
+        append_from: Option<usize>,
+    },
+}
+
+/// The precise range a local action resolved and the content version it read.
+#[derive(Clone, Debug)]
+pub struct ResolvedPassage {
+    pub blocks: Vec<Json>,
+    pub revision: Option<String>,
 }
 
 /// What the store answered.

@@ -2352,6 +2352,157 @@ mod ported {
         }
     }
 
+    #[test]
+    fn unsigned_passage_observes_the_revision_before_reading_equal_paragraphs() {
+        use collab_types::store::wire::{Command, Reply};
+        use tilo_resource_store::{LocalPort, Port};
+        use tilolang_tilo::action::BLOCK_EDITS;
+        use tilolang_tilo::publish::{edit_action, edit_block_action};
+
+        struct Between {
+            port: Rc<LocalPort>,
+            after_read: RefCell<Option<Box<dyn FnOnce()>>>,
+        }
+        impl Port for Between {
+            fn command(&self, command: Command) -> Result<Reply, String> {
+                let reply = self.port.command(command)?;
+                if matches!(reply, Reply::Content(Some(_)))
+                    && let Some(write) = self.after_read.take()
+                {
+                    write();
+                }
+                Ok(reply)
+            }
+        }
+
+        let discussion = App::compile(DISCUSSION, &[]);
+        let app = App::compile(SOURCE, &[discussion.meta().clone()]);
+        let ws = crate::fixtures::Workspace::new();
+        let writer = ws.store();
+        let rt = Runtime::new(writer.clone(), TestAuthority::new()).unwrap();
+        discussion.load(&rt);
+        app.load(&rt);
+        let nb = rt.create("Notebook").unwrap();
+        let note = returned_ref(
+            rt.invoke_action(
+                &me(),
+                (app.action("new_note").as_str(), vec![Value::resource(&nb)]),
+            )
+            .unwrap(),
+        );
+        let id = note.id_string();
+        let meta = app.meta().clone();
+        let target = id.clone();
+        let replace = move |text: &str| {
+            edit_action(
+                &writer,
+                &meta,
+                "Note",
+                &target,
+                "body",
+                &serde_json::json!(text),
+                None,
+            )
+            .unwrap();
+        };
+        replace("Same\nSame");
+
+        let between = Rc::new(Between {
+            port: ws.port(),
+            after_read: RefCell::new(None),
+        });
+        let reader = ResourceStore::new(between.clone());
+        let second = Runtime::new(reader.clone(), TestAuthority::new()).unwrap();
+        discussion.load(&second);
+        app.load(&second);
+        between.after_read.replace(Some(Box::new(move || {
+            replace("Same");
+            replace("Same\nSame");
+        })));
+        let args = serde_json::json!({"block":"body.1","before":"Same","text":"Changed"});
+        let edit = || {
+            edit_block_action(
+                &reader,
+                app.meta(),
+                "Note",
+                &id,
+                args.as_object().unwrap(),
+                BLOCK_EDITS.into_iter().next().unwrap(),
+                None,
+            )
+        };
+        let error = edit().err().expect("the old second paragraph was removed");
+        assert!(error.contains("changed while reading"), "{error}");
+        assert!(between.after_read.borrow().is_none());
+        edit().expect("a fresh read can edit the new second paragraph");
+        let fresh = Runtime::new(ws.store(), TestAuthority::new()).unwrap();
+        discussion.load(&fresh);
+        app.load(&fresh);
+        let Value::Rich(body) = fresh.read(&note, "body").unwrap() else {
+            panic!("missing body")
+        };
+        assert_eq!(
+            body.markdown()
+                .lines()
+                .filter(|s| !s.is_empty())
+                .collect::<Vec<_>>(),
+            ["Same", "Changed"]
+        );
+    }
+
+    #[test]
+    fn two_writers_append_from_the_same_read_of_one_note() {
+        let discussion = App::compile(DISCUSSION, &[]);
+        let app = App::compile(SOURCE, &[discussion.meta().clone()]);
+        let ws = crate::fixtures::Workspace::new();
+        let open = || {
+            let rt = Runtime::new(ws.store(), TestAuthority::new()).unwrap();
+            discussion.load(&rt);
+            app.load(&rt);
+            rt
+        };
+        let first = open();
+        let nb = first.create("Notebook").unwrap();
+        let call = |rt: &Runtime, action: &str, args| {
+            rt.invoke_action(&me(), (app.action(action).as_str(), args))
+                .unwrap()
+        };
+        let note = returned_ref(call(&first, "new_note", vec![Value::resource(&nb)]));
+        call(
+            &first,
+            "retitle",
+            vec![Value::resource(&note), Value::text("Returns")],
+        );
+        let append = |rt: &Runtime, text: &str| {
+            call(
+                rt,
+                "append_to_note",
+                vec![
+                    Value::resource(&nb),
+                    Value::text("Returns"),
+                    Value::text(text),
+                ],
+            );
+        };
+        let body = |rt: &Runtime| {
+            let Value::Rich(body) = rt.read(&note, "body").unwrap() else {
+                panic!("missing body")
+            };
+            body.markdown()
+        };
+        append(&first, "**Friday**");
+        let second = open();
+        assert_eq!(body(&second), "**Friday**");
+        append(&first, "Ramps");
+        append(&second, "Receipt");
+        let saved = body(&open());
+        assert_eq!(body(&second), saved);
+        assert_eq!(
+            saved.lines().filter(|s| !s.is_empty()).collect::<Vec<_>>(),
+            ["**Friday**", "Ramps", "Receipt"]
+        );
+    }
+
     /// One note on two people's devices, each with its editor open on it: what each writes in the
     /// body reaches the other only when they [`sync`].
     struct TwoEditors {

@@ -3337,6 +3337,11 @@ pub fn edit_block_action(
     }
     let at = ResourceRef::parse_id(id, declared.id.clone())
         .ok_or_else(|| format!("`{id}` is not a resource id"))?;
+    if args.get("before").and_then(Json::as_str).is_some() {
+        store
+            .prepare_passage(&at)
+            .map_err(|error| error.to_string())?;
+    }
     let held = store
         .read(
             &at,

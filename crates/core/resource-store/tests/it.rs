@@ -2811,6 +2811,222 @@ mod store {
     }
 
     #[test]
+    fn concurrent_rich_writes_keep_appends_and_refuse_stale_replacements() {
+        use collab_types::store::wire::{Command, Edit};
+        use serde_json::json;
+        use tilo_resource_store::wire::write;
+
+        let paragraph = |words: &str| {
+            json!({"kind":"paragraph", "text":words, "id":"anchor",
+            "marks":[{"name":"bold","value":true,"start":0,"end":4}]})
+        };
+        let base = json!({"blocks":[paragraph("Lake")]});
+        let plan = |edit, invocation: &str| Command::Edit {
+            kind: ISSUE.to_owned(),
+            id: "a".to_owned(),
+            stamp: stamp("edit", invocation),
+            edits: vec![edit],
+        };
+        let append = |words: &str| Edit::Rich {
+            texts: vec!["text".into()],
+            field: "body".into(),
+            before: Some(base.clone()),
+            append_from: Some(1),
+            value: json!({"blocks":[paragraph("Lake"),{"kind":"paragraph","text":words}]}),
+        };
+        for reverse in [false, true] {
+            let mut here = issues();
+            write(
+                &mut here,
+                Command::Put {
+                    kind: ISSUE.to_owned(),
+                    id: "a".to_owned(),
+                    resource: resource("board", "a0", "Draft", "open"),
+                    stamp: stamp("make", "i1"),
+                },
+            )
+            .unwrap();
+            write(
+                &mut here,
+                plan(
+                    Edit::Rich {
+                        texts: vec!["text".into()],
+                        field: "body".into(),
+                        before: None,
+                        value: base.clone(),
+                        append_from: None,
+                    },
+                    "i2",
+                ),
+            )
+            .unwrap();
+            let typing = plan(
+                Edit::SpliceBlocks {
+                    field: "body".into(),
+                    total: 1,
+                    start: 0,
+                    before: vec!["Lake".to_owned()],
+                    resolved: Some(collab_types::store::wire::ResolvedPassage {
+                        blocks: vec![paragraph("Lake")],
+                        revision: None,
+                    }),
+                    after: vec![paragraph("Lake 🌊")],
+                },
+                "i3",
+            );
+            if !reverse {
+                write(&mut here, typing.clone()).unwrap();
+            }
+            let mut additions = [plan(append("Pier"), "i4"), plan(append("Ramps"), "i5")];
+            if reverse {
+                additions.reverse();
+            }
+            for change in additions {
+                write(&mut here, change).unwrap();
+            }
+            if reverse {
+                write(&mut here, typing).unwrap();
+            }
+            let paragraphs = content_of(&here).unwrap()["body"]["blocks"].clone();
+            let (first, second) = if reverse {
+                ("Ramps", "Pier")
+            } else {
+                ("Pier", "Ramps")
+            };
+            assert_eq!(
+                paragraphs,
+                json!([paragraph("Lake 🌊"),
+                {"kind":"paragraph","text":first},{"kind":"paragraph","text":second}])
+            );
+            let replace = Edit::Rich {
+                texts: vec!["text".into()],
+                field: "body".into(),
+                before: Some(base.clone()),
+                append_from: None,
+                value: json!({"blocks":[paragraph("Pond")]}),
+            };
+            let error = write(&mut here, plan(replace, "i6")).unwrap_err();
+            assert!(error.to_string().contains("Read it again"));
+            assert_eq!(content_of(&here).unwrap()["body"]["blocks"], paragraphs);
+
+            // Same position and words, but the original paragraph is gone.
+            let mut other = paragraph("Lake 🌊");
+            other["id"] = json!("previous-paragraph");
+            let stale = Edit::SpliceBlocks {
+                field: "body".into(),
+                total: 3,
+                start: 0,
+                before: vec!["Lake 🌊".to_owned()],
+                resolved: Some(collab_types::store::wire::ResolvedPassage {
+                    blocks: vec![other],
+                    revision: None,
+                }),
+                after: vec![paragraph("Lake overwritten")],
+            };
+            assert!(write(&mut here, plan(stale, "i7")).is_err());
+            assert_eq!(content_of(&here).unwrap()["body"]["blocks"], paragraphs);
+        }
+    }
+
+    #[test]
+    fn a_passage_cannot_take_another_id_or_follow_an_identical_new_paragraph() {
+        use collab_types::store::wire::{Command, Edit, ResolvedPassage};
+        use serde_json::json;
+        use tilo_resource_store::wire::write;
+        let mut here = issues();
+        write(
+            &mut here,
+            Command::Put {
+                kind: ISSUE.into(),
+                id: "a".into(),
+                resource: resource("board", "a0", "Draft", "open"),
+                stamp: stamp("make", "i1"),
+            },
+        )
+        .unwrap();
+        let plan = |edit, call: &str| Command::Edit {
+            kind: ISSUE.into(),
+            id: "a".into(),
+            stamp: stamp("edit", call),
+            edits: vec![edit],
+        };
+        let line = json!({"kind":"paragraph","text":"Same","id":""});
+        let put = |blocks| Edit::Merge {
+            field: "body".into(),
+            texts: vec!["text".into()],
+            value: json!({"blocks":blocks}),
+        };
+        let pair = json!([line, line]);
+        let first = write(&mut here, plan(put(pair.clone()), "i2")).unwrap();
+        let gesture = |revision: String, id: &str| Edit::SpliceBlocks {
+            field: "body".into(),
+            start: 1,
+            total: 2,
+            before: vec!["Same".into()],
+            after: vec![json!({"kind":"paragraph","text":"Changed","id":id})],
+            resolved: Some(ResolvedPassage {
+                blocks: vec![line.clone()],
+                revision: Some(revision),
+            }),
+        };
+        let old = first.last().unwrap().change.hash().to_string();
+        assert!(write(&mut here, plan(gesture(old.clone(), "foreign"), "i3")).is_err());
+        write(&mut here, plan(put(json!([line])), "i4")).unwrap();
+        let new = write(&mut here, plan(put(pair.clone()), "i5")).unwrap();
+        assert!(write(&mut here, plan(gesture(old, ""), "i6")).is_err());
+        assert_eq!(content_of(&here).unwrap()["body"]["blocks"], pair);
+        let current = new.last().unwrap().change.hash().to_string();
+        write(&mut here, plan(gesture(current, ""), "i7")).unwrap();
+        assert_eq!(
+            content_of(&here).unwrap()["body"]["blocks"][1]["text"],
+            "Changed"
+        );
+    }
+
+    #[test]
+    fn local_rich_guards_leave_the_wire_encoding_unchanged() {
+        use collab_types::store::wire::{Edit, MAX_WIRE_BYTES, ResolvedPassage};
+        use serde_json::json;
+        let body = json!({"blocks":[{"text":"a".repeat(2_100_000)}]});
+        let rich = Edit::Rich {
+            field: "body".into(),
+            value: body.clone(),
+            texts: vec!["text".into()],
+            before: Some(body.clone()),
+            append_from: None,
+        };
+        let original = Edit::Merge {
+            field: "body".into(),
+            value: body,
+            texts: vec!["text".into()],
+        };
+        let bytes = serde_json::to_vec(&rich).unwrap();
+        assert!(bytes.len() < MAX_WIRE_BYTES);
+        assert_eq!(bytes, serde_json::to_vec(&original).unwrap());
+        assert!(matches!(
+            serde_json::from_slice::<Edit>(&bytes),
+            Ok(Edit::Merge { .. })
+        ));
+        let splice = Edit::SpliceBlocks {
+            field: "body".into(),
+            total: 1,
+            start: 0,
+            before: vec!["A".into()],
+            after: vec![json!({"text":"AB"})],
+            resolved: Some(ResolvedPassage {
+                blocks: vec![json!({"text":"A"})],
+                revision: Some("local".into()),
+            }),
+        };
+        let old = json!({"SpliceBlocks":{"field":"body","total":1,"start":0,"before":["A"],"after":[{"text":"AB"}]}});
+        assert_eq!(serde_json::to_value(splice).unwrap(), old);
+        assert!(matches!(
+            serde_json::from_value::<Edit>(old),
+            Ok(Edit::SpliceBlocks { resolved: None, .. })
+        ));
+    }
+
+    #[test]
     fn two_plans_on_one_store_rebase_in_either_order_and_refuse_overlap() {
         use collab_types::store::wire::{Command, Edit};
         use serde_json::json;
@@ -2831,6 +3047,7 @@ mod store {
                 total: 1,
                 start: 0,
                 before: vec![before.to_owned()],
+                resolved: None,
                 after: vec![after],
             }],
         };
