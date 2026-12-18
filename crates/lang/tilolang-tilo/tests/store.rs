@@ -203,6 +203,8 @@ action open_app(app_name: Text) {
         unstoppable: Rc<RefCell<bool>>,
         /// Whether a handed package is from a publisher nobody the workspace trusts vouches for.
         unverified: Rc<RefCell<bool>>,
+        /// A local refusal carries only the reason, with no item to show.
+        review_refusal: Rc<RefCell<Option<&'static str>>>,
         /// Whether the device lost its jobs: Tilo restarted while they ran.
         lost: Rc<RefCell<bool>>,
     }
@@ -240,6 +242,9 @@ action open_app(app_name: Text) {
                 "details" => Ok(details()),
                 "remotes" => Ok(remotes()),
                 "browse" => Ok(browse()),
+                "review" if self.review_refusal.borrow().is_some() => {
+                    Ok(serde_json::json!({"trouble": *self.review_refusal.borrow()}).to_string())
+                }
                 "review" | "reference" => Ok(review(*self.unverified.borrow())),
                 "prepare-report" => Ok(prepared()),
                 "report-status" => Ok(case()),
@@ -557,6 +562,84 @@ action open_app(app_name: Text) {
     /// The engine's word when a job ends: what it came to, in the line the app keeps.
     fn done_words() -> serde_json::Value {
         serde_json::json!({"state": "done", "done": 1, "total": 1, "why": "", "status": "Done."})
+    }
+
+    #[test]
+    fn a_refused_package_shows_the_reason_without_offering_install() {
+        let m = Market::new();
+        let first = Value::file(FileValue::new(
+            "local.tapp",
+            "application/vnd.tilo.package",
+            10,
+            "h1",
+        ));
+        m.call("import_package", vec![Value::resource(&m.root), first]);
+        assert_eq!(m.text(&m.root, "reviewed_app"), "so.tilo.local");
+        *m.engine.review_refusal.borrow_mut() = Some("app-package-signature");
+        let file = Value::file(FileValue::new(
+            "other.tapp",
+            "application/vnd.tilo.package",
+            10,
+            "h1",
+        ));
+        m.call("import_package", vec![Value::resource(&m.root), file]);
+        assert_eq!(m.text(&m.root, "command_trouble"), "app-package-signature");
+        let page = dump(m.window().tree());
+        assert!(page.contains("signature doesn't match"), "{page}");
+        assert_eq!(m.text(&m.root, "reviewed_app"), "");
+        let old_page = dump(m.page(&m.app("so.tilo.local")).tree());
+        assert!(!old_page.contains("Install reviewed package"));
+        assert!(
+            m.try_call("install_reviewed", vec![Value::resource(&m.root)])
+                .is_err()
+        );
+        assert_eq!(m.engine.ops(), ["call:review", "call:review"]);
+    }
+
+    #[test]
+    fn ordinary_jobs_cannot_replay_an_earlier_local_install() {
+        let m = Market::new();
+        *m.engine.unverified.borrow_mut() = true;
+        let file = Value::file(FileValue::new(
+            "local.tapp",
+            "application/vnd.tilo.package",
+            10,
+            "h1",
+        ));
+        m.call("import_package", vec![Value::resource(&m.root), file]);
+        m.call_root("install_reviewed");
+        let input = m.engine.input_of("install");
+        assert!(!input.is_empty());
+        m.ended("done", &done_words());
+        assert_eq!(m.text(&m.root, "reviewed_app"), "");
+        let local = m.app("so.tilo.local");
+        let ids = &m.app.compiled.ids;
+        for variant in ["AppJob.install", "AppJob.update", "AppJob.install_runtime"] {
+            let job = Value::Enum(tilolang_runtime::EnumValue {
+                ty: ids.get("AppJob").unwrap().to_owned(),
+                variant: ids.get(variant).unwrap().to_owned(),
+                fields: std::collections::BTreeMap::new(),
+            });
+            let before = m.engine.ops();
+            m.call(
+                "begin",
+                vec![
+                    Value::resource(&m.root),
+                    Value::resource(&local),
+                    job,
+                    Value::text(&input),
+                ],
+            );
+            assert!(
+                m.text(&local, "failed")
+                    .contains("Review this exact package")
+            );
+            assert_eq!(
+                m.engine.ops(),
+                before,
+                "{variant} reused a file after its review was cleared"
+            );
+        }
     }
 
     tilo_test_env::scenario! {
@@ -960,10 +1043,13 @@ action open_app(app_name: Text) {
             // A stale card cannot stand in for what this exact file still says on the press.
             let reviewed: serde_json::Value = serde_json::from_str(&review(true)).unwrap();
             let original = reviewed["item"].as_str().unwrap();
-            for field in ["publisher", "key", "digest", "available", "trust"] {
+            for field in ["name", "origin", "publisher", "key", "digest", "available", "trust"] {
                 let mut stale: serde_json::Value = serde_json::from_str(original).unwrap();
                 stale[field] = "changed".into();
                 m.call("absorb_text", vec![Value::resource(&m.root), Value::text(stale.to_string())]);
+                if field == "trust" {
+                    assert!(!dump(m.page(&local).tree()).contains("Package verified"));
+                }
                 m.call_root("install_reviewed");
                 assert!(!m.engine.ops().contains(&"start:install".to_owned()), "{field}");
                 m.call("absorb_text", vec![Value::resource(&m.root), Value::text(original)]);

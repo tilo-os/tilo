@@ -418,7 +418,8 @@ type Details {
 
 /// A reviewed package, ready to install.
 type Review {
-    item: Text
+    // A refusal only names the trouble. It has no item to show.
+    item: Text = ""
     root: Text = ""
     trouble: Text = ""
 }
@@ -871,6 +872,18 @@ fn change_failure(a: App) -> Text {
 action begin(s: Store, a: App, job: AppJob, ask: Text) {
     if change_runs(a) {
         return
+    }
+    // This action is callable on its own. Only install_reviewed can hand a
+    // local file to the engine, after checking the review that is open now.
+    if job == .install or job == .update or job == .install_runtime {
+        let ordinary = match json.decode<Change>(ask) {
+            .ok(change) => change.kind != "local",
+            .err(_) => false,
+        }
+        if not ordinary {
+            a.failed = std.say("Review this exact package before installing it")
+            return
+        }
     }
     let said = progress_word(job, a)
     a.notice = ""
@@ -1897,6 +1910,10 @@ action import_package(s: Store, file: File) -> host.Resource (
         open_reference(s, file)
         return s
     }
+    // A failed review must not leave the previous file ready to install.
+    s.reviewed_app = ""
+    s.reviewed_root = ""
+    s.reviewed_file = .none
     match engine.call(
         "review",
         json.encode(PackageAsk(file: file.url, name: file.name, size: file.size)),
@@ -1937,6 +1954,9 @@ action install_reviewed(s: Store) (label: "Install reviewed package", icon: .dow
     require not s.blocks.any(b -> b.identity == s.reviewed_app) "This app is blocked"
     let a = s.apps.find(x -> x.identity == s.reviewed_app)
     if let found = a {
+        if change_runs(found) {
+            return
+        }
         // The card can outlive a catalogue refresh or an edit in another window.
         // Compare what it showed with this file before starting any work for the person.
         let same = if let f = s.reviewed_file {
@@ -1948,6 +1968,8 @@ action install_reviewed(s: Store) (label: "Install reviewed package", icon: .dow
                             and review.root == s.reviewed_root
                             and found.versions.any(v -> v.root == review.root)
                             and item.identity == found.identity
+                            and item.name == found.name
+                            and item.origin == found.origin
                             and item.available == found.available
                             and item.publisher == found.publisher
                             and item.key == found.key
@@ -1964,21 +1986,26 @@ action install_reviewed(s: Store) (label: "Install reviewed package", icon: .dow
             found.failed = std.say("Review this exact package before installing it")
             return
         }
-        begin(
-            s,
-            found,
-            .install,
-            json.encode(
-                Change(
-                    identity: found.identity,
-                    kind: "local",
-                    version: found.available,
-                    root: s.reviewed_root,
-                    publisher: found.publisher,
-                    file: if let f = s.reviewed_file { f.url } else { "" },
-                ),
-            ),
+        let change = Change(
+            identity: found.identity,
+            kind: "local",
+            version: found.available,
+            root: s.reviewed_root,
+            publisher: found.publisher,
+            file: if let f = s.reviewed_file { f.url } else { "" },
         )
+        found.notice = ""
+        match engine.start("install", json.encode(change), done: j -> change_done(s, found, j)) {
+            .ok(id) => {
+                found.job = id
+                found.progress = progress_word(.install, found)
+                found.failed = ""
+            }
+            .err(why) => {
+                found.progress = ""
+                found.failed = failure_words(why)
+            }
+        }
     }
 }
 

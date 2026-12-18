@@ -450,7 +450,7 @@ view app_page(a: App) {
                         message: "Signed with key {a.key}. Install it only if you know who made it.",
                         kind: .warning,
                     )
-                } else {
+                } else if a.trust == "attestor" or a.trust == "publisher_signed" {
                     ui.Banner(
                         "Package verified",
                         message: "Review its details before installing it.",
@@ -483,10 +483,12 @@ view app_page(a: App) {
                 if not a.runnable {
                     ui.Fact("Only built for {a.processors}", icon: .triangle_alert, priority: 1)
                 }
-                ui.Fact(
-                    trust_short(a),
-                    icon: if a.trust == "unverified" { .triangle_alert } else { .shield_check },
-                )
+                if trust_short(a) != "" {
+                    ui.Fact(
+                        trust_short(a),
+                        icon: if a.trust == "unverified" { .triangle_alert } else { .shield_check },
+                    )
+                }
             }
             if a.summary != "" and a.description == "" {
                 text(a.summary, role: .reading)

@@ -890,6 +890,7 @@ d-banfx2pr-ask = Anfrage
 
 d-emblroed = Beginnen
     .doc = Ein Auftrag, den die Engine für `a` gestartet hat, oder warum sie keinen gestartet hat.
+    .w-review-this-exact-package-before-installing = Prüfe genau dieses Paket, bevor du es installierst
 
 d-emblroed-a = A
 
