@@ -3228,6 +3228,34 @@ mod store {
     }
 
     #[test]
+    fn a_heading_cannot_silently_disappear_when_rebased_over_typing() {
+        use collab_types::store::wire::{Edit, ResolvedPassage};
+        use serde_json::json;
+        use tilo_resource_store::wire::write;
+        let mut here = draft_issue_store();
+        let live = json!([{"kind":"paragraph","text":"Lake 🌊","id":"anchor"}]);
+        let put = Edit::Merge {
+            field: "body".into(),
+            texts: vec!["text".into()],
+            value: json!({"blocks":live}),
+        };
+        write(&mut here, draft_edit(put, "i2")).unwrap();
+        let heading = Edit::SpliceBlocks {
+            field: "body".into(),
+            total: 1,
+            start: 0,
+            before: vec!["Lake".to_owned()],
+            resolved: Some(ResolvedPassage {
+                blocks: vec![json!({"kind":"paragraph","text":"Lake","id":"anchor"})],
+                revision: None,
+            }),
+            after: vec![json!({"kind":"heading","attrs":{"level":1},"text":"Lake","id":"anchor"})],
+        };
+        assert!(write(&mut here, draft_edit(heading, "i3")).is_err());
+        assert_eq!(content_of(&here).unwrap()["body"]["blocks"], live);
+    }
+
+    #[test]
     fn a_passage_cannot_take_another_id_or_follow_an_identical_new_paragraph() {
         use collab_types::store::wire::{Edit, ResolvedPassage};
         use serde_json::json;

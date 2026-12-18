@@ -2490,28 +2490,30 @@ mod ported {
         }
     }
 
+    struct WriteAfterRead {
+        port: Rc<tilo_resource_store::LocalPort>,
+        after_read: RefCell<Option<Box<dyn FnOnce()>>>,
+    }
+    impl tilo_resource_store::Port for WriteAfterRead {
+        fn command(
+            &self,
+            command: collab_types::store::wire::Command,
+        ) -> Result<collab_types::store::wire::Reply, String> {
+            use collab_types::store::wire::Reply;
+            let reply = self.port.command(command)?;
+            if matches!(reply, Reply::Content(Some(_)))
+                && let Some(write) = self.after_read.take()
+            {
+                write();
+            }
+            Ok(reply)
+        }
+    }
+
     #[test]
     fn unsigned_passage_observes_the_revision_before_reading_equal_paragraphs() {
-        use collab_types::store::wire::{Command, Reply};
-        use tilo_resource_store::{LocalPort, Port};
         use tilolang_tilo::action::BLOCK_EDITS;
         use tilolang_tilo::publish::{edit_action, edit_block_action};
-
-        struct Between {
-            port: Rc<LocalPort>,
-            after_read: RefCell<Option<Box<dyn FnOnce()>>>,
-        }
-        impl Port for Between {
-            fn command(&self, command: Command) -> Result<Reply, String> {
-                let reply = self.port.command(command)?;
-                if matches!(reply, Reply::Content(Some(_)))
-                    && let Some(write) = self.after_read.take()
-                {
-                    write();
-                }
-                Ok(reply)
-            }
-        }
 
         let discussion = App::compile(DISCUSSION, &[]);
         let app = App::compile(SOURCE, &[discussion.meta().clone()]);
@@ -2546,7 +2548,7 @@ mod ported {
         };
         replace("Same\nSame");
 
-        let between = Rc::new(Between {
+        let between = Rc::new(WriteAfterRead {
             port: ws.port(),
             after_read: RefCell::new(None),
         });
@@ -2559,7 +2561,7 @@ mod ported {
             replace("Same\nSame");
         })));
         let args = serde_json::json!({"block":"body.1","before":"Same","text":"Changed"});
-        let edit = || {
+        let edit = |args: &serde_json::Value| {
             edit_block_action(
                 &reader,
                 app.meta(),
@@ -2571,12 +2573,22 @@ mod ported {
                 &tilolang_runtime::SourceWords,
             )
         };
-        let Err(error) = edit() else {
+        let Err(error) = edit(&args) else {
             panic!("the old second paragraph was removed");
         };
         assert!(error.contains("changed while reading"), "{error}");
         assert!(between.after_read.borrow().is_none());
-        edit().expect("a fresh read can edit the new second paragraph");
+        edit(&args).expect("a fresh read can edit the new second paragraph");
+        let style = |before: &str, level| {
+            edit(&serde_json::json!({
+                "block":"body.1","before":before,"text":before,"heading":level
+            }))
+        };
+        assert!(style("Same", 1).is_err());
+        assert!(style("Changed", 7).is_err());
+        style("Changed", 2).unwrap();
+        style("Changed", 0).unwrap();
+        style("Changed", 1).unwrap();
         let fresh = Runtime::new(ws.store(), TestAuthority::new()).unwrap();
         discussion.load(&fresh);
         app.load(&fresh);
@@ -2588,7 +2600,7 @@ mod ported {
                 .lines()
                 .filter(|s| !s.is_empty())
                 .collect::<Vec<_>>(),
-            ["Same", "Changed"]
+            ["Same", "# Changed"]
         );
     }
 

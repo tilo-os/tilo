@@ -3414,9 +3414,10 @@ pub fn edit_block_action(
     };
     let text = args.get("text").and_then(Json::as_str).unwrap_or_default();
     let before = args.get("before").and_then(Json::as_str);
+    let heading = heading_level(args, before, text)?;
     let mut passage = None;
     let value = if let Some(before) = before {
-        let (value, range) = edited_passage(&rich, edit.kind, place, before, text)?;
+        let (value, range) = edited_passage(&rich, edit.kind, place, before, text, heading)?;
         passage = Some(range);
         value
     } else {
@@ -3439,6 +3440,9 @@ pub fn edit_block_action(
     if let Some(before) = before {
         recorded.insert("before".to_owned(), Json::String(before.to_owned()));
     }
+    if let Some(level) = heading {
+        recorded.insert("heading".to_owned(), Json::from(level));
+    }
     recorded.insert("block".to_owned(), Json::String(address.to_owned()));
     if edit.text {
         recorded.insert("text".to_owned(), Json::String(text.to_owned()));
@@ -3458,12 +3462,28 @@ pub fn edit_block_action(
     )
 }
 
+fn heading_level(
+    args: &serde_json::Map<String, Json>,
+    before: Option<&str>,
+    text: &str,
+) -> Result<Option<i64>, &'static str> {
+    args.get("heading")
+        .filter(|v| !v.is_null())
+        .map(|v| {
+            v.as_i64()
+                .filter(|_| before == Some(text))
+                .ok_or("A heading needs the unchanged displayed paragraph.")
+        })
+        .transpose()
+}
+
 fn edited_passage(
     rich: &tilolang_runtime::rich::RichValue,
     kind: BlockEditKind,
     place: usize,
     before: &str,
     text: &str,
+    heading: Option<i64>,
 ) -> Result<(tilolang_runtime::rich::RichValue, crate::resources::Passage), String> {
     use tilolang_runtime::rich::{value_of, wire_of};
     if kind != BlockEditKind::Replace
@@ -3490,7 +3510,16 @@ fn edited_passage(
     {
         return Err("The passage moved. Search again for its block address.".to_owned());
     }
-    let blocks = crate::paragraph::splice(affected, before, text)?;
+    let blocks = if let Some(level) = heading {
+        let [current] = affected else {
+            return Err("Select one paragraph to change its heading.".to_owned());
+        };
+        let mut styled = current.clone();
+        crate::paragraph::set_heading(&mut styled, before, level)?;
+        vec![styled]
+    } else {
+        crate::paragraph::splice(affected, before, text)?
+    };
     let mut replacement = value_of(&tilo_ui_graph::rich::RichText {
         blocks,
         ..Default::default()
@@ -3674,6 +3703,11 @@ fn block_edit_type(
             "before".to_owned(),
             ParamType::Text,
             "Displayed plain lines to splice at the zero-based block address. Use the block returned by search, not a display line number.".to_owned(),
+        ));
+        params.push(ActionParam::optional_owned(
+            "heading".to_owned(),
+            ParamType::Integer,
+            "Heading level 1 to 6 or 0 for body text. Supply the unchanged line as before and text.".to_owned(),
         ));
     }
     let spec = ActionSpec::typed_on(

@@ -663,6 +663,20 @@ fn block_verbs(declared: &TypeMeta) -> Vec<VerbSurface> {
                     within: None,
                 });
             }
+            if edit.id == crate::action::EDIT_BLOCK_ACTION {
+                params.extend([
+                    ParamSurface {
+                        name: "before".into(), required: false,
+                        schema: json!({"type":"string","description":"Displayed lines to splice at this block."}),
+                        ty: FieldType::Text, within: None,
+                    },
+                    ParamSurface {
+                        name: "heading".into(), required: false,
+                        schema: json!({"type":"integer","minimum":0,"maximum":6,"description":"Heading level or 0 for body text. Supply the unchanged line as before and text."}),
+                        ty: FieldType::Int, within: None,
+                    },
+                ]);
+            }
             VerbSurface {
                 id: edit.id.to_owned(),
                 name: String::new(),

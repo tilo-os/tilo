@@ -450,3 +450,33 @@ fn two_people_can_append_the_same_words_to_a_note() {
         assert_eq!(paragraphs(&replica, &note), ["Crates", "Ready", "Ready"]);
     }
 }
+
+#[test]
+fn a_heading_keeps_the_paragraph_identity_and_inline_marks() {
+    let (mut service, note, label, body_field) = notebook();
+    let original = body(&service, &note);
+    for level in [2, 0] {
+        service
+            .invoke_for(
+                &agent(),
+                "",
+                &label,
+                "edit-block",
+                &args(json!({
+                    "block": format!("{label}#{body_field}.0"),
+                    "before":"First paragraph.", "text":"First paragraph.", "heading":level,
+                })),
+            )
+            .unwrap();
+        service.settle();
+        let after = body(&service, &note);
+        assert_eq!(after.blocks[0].id, original.blocks[0].id);
+        assert_eq!(after.blocks[0].marks, original.blocks[0].marks);
+        assert_eq!(after.blocks[1..], original.blocks[1..]);
+        if level == 0 {
+            assert_eq!(after.blocks, original.blocks);
+        } else {
+            assert!(after.markdown().starts_with("## **First** paragraph."));
+        }
+    }
+}

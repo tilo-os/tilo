@@ -947,6 +947,11 @@ fn splice_blocks(
             let ([one], [_]) = (replacement.as_mut_slice(), range) else {
                 return Err(Fail);
             };
+            // A style change has no text splice to rebase. Treat concurrent
+            // typing as a conflict instead of acknowledging a lost heading.
+            if one.get("kind") != block.get("kind") || one.get("attrs") != block.get("attrs") {
+                return Err(Fail);
+            }
             *one = rebase_words(block, was, one).ok_or(Fail)?;
         }
     }

@@ -4,6 +4,31 @@ use tilolang_runtime::textdiff::diff;
 
 const CONFLICT: &str = "This passage changed. Copy your edit before reopening the note.";
 
+/// Change the heading level of one displayed paragraph, retaining inline marks.
+///
+/// # Errors
+/// Rejects a stale line, a structured block or a level outside the editor's range.
+pub fn set_heading(block: &mut Block, before: &str, level: i64) -> Result<(), &'static str> {
+    if block.text != before || !matches!(block.kind.as_str(), "paragraph" | "text" | "" | "heading")
+    {
+        return Err(CONFLICT);
+    }
+    match level {
+        0 => {
+            block.kind = "paragraph".into();
+            block.attrs.remove("level");
+        }
+        1..=6 => {
+            block.kind = "heading".into();
+            block
+                .attrs
+                .insert("level".into(), tilo_ui_graph::rich::Attr::Int(level));
+        }
+        _ => return Err("A heading level must be between 1 and 6, or 0 for body text."),
+    }
+    Ok(())
+}
+
 fn edge_matches(before: &str, current: &str, at: usize, len: usize) -> bool {
     // A boundary insertion has no deleted characters to overlap. A common
     // character (the final s of Crates and Labels) is not enough to attach
