@@ -1029,115 +1029,171 @@ impl ResourceReads for Settings {
     }
 }
 
-/// A device's settings are read by its person from any of their devices, and by whoever the
-/// person grants that setting in their own workspace; a role in a served workspace reaches none,
-/// a grant on one setting reaches no other, and the person can take a grant back.
+/// The device's person reads its settings from another device. Their agent needs a grant for
+/// each setting, and administering a workspace this device serves gives no access to them.
 #[tokio::test(flavor = "multi_thread")]
-async fn a_devices_own_settings_are_read_by_its_person_and_whoever_they_grant() {
-    use tilo_server_protocol::workspaces::Role;
-
+async fn a_devices_own_settings_stay_with_its_person_and_their_granted_agent() {
     let h = host().await;
     let workspaces = h.workspaces();
     let own = tilo_server_protocol::servers::person_workspace_id(&h.cert.user_public_key);
-    // The person's own workspace exists here, where the grants that reach their devices are
-    // written.
     if workspaces.summary(&own).await.is_err() {
         workspaces
             .create_workspace("Servers", Some(&own))
             .await
             .expect("the person's own workspace is founded");
     }
-    // Bob joins Kitchen as a member and is made one of its administrators, with no grant naming
-    // him for a setting; Carol joins too and is made one as well.
-    let bob_root = SigningKey::from_bytes(&[2; 32]);
-    let (bob_key, bob_cert) = device_cert(&bob_root, "Bob's", DeviceCapabilities::primary());
-    entry_join_as(
-        workspaces,
-        &h.cert,
-        &h.kitchen,
-        (&bob_key, &bob_cert),
-        1,
-        Role::Editor,
-    )
-    .await;
-    let carol_root = SigningKey::from_bytes(&[3; 32]);
-    let (carol_key, carol_cert) = device_cert(&carol_root, "Carol's", DeviceCapabilities::member());
-    entry_join_as(
-        workspaces,
-        &h.cert,
-        &h.kitchen,
-        (&carol_key, &carol_cert),
-        2,
-        Role::Editor,
-    )
-    .await;
-    let bob = hex::encode(bob_root.verifying_key().to_bytes());
-    let carol = hex::encode(carol_root.verifying_key().to_bytes());
-    record_grants(
-        workspaces,
-        &h.kitchen,
-        &[
-            roles::administrator_grant(&h.kitchen, &bob, Grantee::person(h.person.clone())),
-            roles::administrator_grant(&h.kitchen, &carol, Grantee::person(h.person.clone())),
-        ],
-    )
-    .await;
-    // What reaches the device is a grant in the person's own workspace, on one setting's node:
-    // Carol's administrator role in Kitchen reaches nothing of it.
-    record_grants(
-        workspaces,
-        &own,
-        &[Grant::new(
-            "carol-server",
-            Grantee::person(carol.clone()),
-            tilo_workspace_service::workspaces::server_controls::settings_node(
-                &own,
-                &workspaces.device_cert().device_public_key,
-                "server",
-            ),
-            KindSet::READ,
-            Answer::Allow,
-            Grantee::person(h.person.clone()),
-        )],
-    )
-    .await;
-
     workspaces.publish_own(
         DEVICE_SETTINGS,
         tilo_workspace_service::workspaces::OwnReaders::OwnRecords,
         std::sync::Arc::new(Settings),
     );
     let reads = workspaces.resource_reads();
-
-    // The person's own laptop: a device of theirs this computer never saw, reading any setting.
     let laptop = Caller::authenticated(h.cert.user_public_key, [21; 32]).in_workspace(own.clone());
     for record in ["server", "displays"] {
-        assert!(
-            reads.read(&laptop, &setting(&own, record)).await.is_ok(),
+        assert_eq!(
+            reads.read(&laptop, &setting(&own, record)).await.unwrap(),
+            ResourceCopy::reading(serde_json::json!({"layout": "us"}), None),
             "the person reads {record} from another of their devices"
         );
     }
 
-    // Bob administers a workspace this device serves, and no grant names him: he reads nothing,
-    // and neither does his agent.
-    an_administrator_with_no_grant_reads_nothing(
-        &reads, &own, &h.kitchen, &bob_root, &bob_key, &bob,
-    )
-    .await;
-
-    // Carol was granted one setting in the person's own workspace, so she reads that one. Her
-    // administrator role in Kitchen, which this device serves, reached nothing of it.
-    a_granted_setting_reads_alone_until_it_is_taken_back(
-        workspaces,
-        &reads,
+    let agent = h.agent("helper", &own);
+    let server = setting(&own, "server");
+    assert_setting_refused(reads.read(&agent, &server).await);
+    let grant = server_read(
+        &h,
         &own,
-        &h.kitchen,
-        &carol_root,
-        &carol_key,
-    )
-    .await;
+        "helper-server",
+        Grantee::agent("helper", &h.person),
+    );
+    let id = grant.id.clone();
+    h.grant(&own, vec![grant]).await;
+    administrators_cannot_read_device_settings(&h, &own).await;
+    assert_eq!(
+        reads.read(&agent, &server).await.unwrap(),
+        reads.read(&laptop, &server).await.unwrap(),
+        "the agent reads the granted setting"
+    );
+    assert_setting_refused(reads.read(&agent, &setting(&own, "displays")).await);
+    taken_back(workspaces, &own, &h.cert, [id]).await;
+    assert_setting_refused(reads.read(&agent, &server).await);
+    assert!(matches!(
+        reads.read(&laptop, &server).await,
+        Ok(ResourceCopy::Reading { .. })
+    ));
+
     what_the_session_publishes_is_read_by_the_person_here_alone(&h, &reads).await;
     h.server.shutdown().await;
+}
+
+fn server_read(h: &Host, own: &str, id: &str, grantee: Grantee) -> Grant {
+    Grant::new(
+        id,
+        grantee,
+        tilo_workspace_service::workspaces::server_controls::settings_node(
+            own,
+            &h.cert.device_public_key,
+            "server",
+        ),
+        KindSet::READ,
+        Answer::Allow,
+        Grantee::person(&h.person),
+    )
+}
+
+fn assert_setting_refused(read: Result<ResourceCopy, ActionCallError>) {
+    let refusal = read.expect_err("the caller cannot read this setting");
+    assert!(refusal.to_string().contains("Only this device's person"));
+    assert_eq!(
+        refusal,
+        ActionCallError::Refused {
+            reason: tilo_actions::remote::DEVICE_SETTINGS_REFUSED.into(),
+        }
+    );
+}
+
+/// Neither a grant to a person nor the controls requested for Kitchen's administrators can
+/// extend this person's own workspace to someone else.
+async fn administrators_cannot_read_device_settings(h: &Host, own: &str) {
+    use tilo_peer_state::workspace_membership::WorkspaceMembershipCommand;
+    use tilo_server_protocol::workspaces::Role;
+    use tilo_workspace_service::workspaces::fixtures::made_as;
+
+    let workspaces = h.workspaces();
+    let join = async |seed, name, capabilities| {
+        let root = SigningKey::from_bytes(&[seed; 32]);
+        let (key, cert) = device_cert(&root, name, capabilities);
+        entry_join_as(
+            workspaces,
+            &h.cert,
+            &h.kitchen,
+            (&key, &cert),
+            seed,
+            Role::Editor,
+        )
+        .await;
+        cert
+    };
+    let bob = join(2, "Bob", DeviceCapabilities::primary()).await;
+    let carol = join(3, "Carol", DeviceCapabilities::member()).await;
+    let grants = [&bob, &carol].map(|cert| {
+        roles::administrator_grant(
+            &h.kitchen,
+            &hex::encode(cert.user_public_key),
+            Grantee::person(&h.person),
+        )
+    });
+    record_grants(workspaces, &h.kitchen, &grants).await;
+    let kitchen = workspaces.policy_of(&h.kitchen).await.unwrap();
+    let before = workspaces.policy_of(own).await.unwrap();
+    let grant = server_read(
+        h,
+        own,
+        "carol-server",
+        Grantee::person(hex::encode(carol.user_public_key)),
+    );
+    let refusal = made_as(
+        workspaces,
+        own,
+        &h.cert,
+        WorkspaceMembershipCommand::Grant { grant },
+    )
+    .await
+    .expect_err("the person's own workspace refuses a grant to Carol");
+    assert_eq!(refusal.code(), 403);
+    assert_eq!(
+        refusal.to_string(),
+        "This is your own workspace. To work with someone, start a shared workspace."
+    );
+    assert_eq!(workspaces.policy_of(own).await.unwrap(), before);
+
+    // The helper may skip ineligible administrators or report the same refusal.
+    // Neither outcome may change either workspace's policy.
+    if let Err(reason) = workspaces
+        .grant_server_controls(&h.kitchen, h.cert.device_public_key)
+        .await
+    {
+        assert_eq!(reason, refusal.to_string());
+    }
+    assert_eq!(workspaces.policy_of(own).await.unwrap(), before);
+    assert_eq!(workspaces.policy_of(&h.kitchen).await.unwrap(), kitchen);
+
+    let reads = workspaces.resource_reads();
+    for cert in [bob, carol] {
+        let person = hex::encode(cert.user_public_key);
+        assert!(kitchen.is_administrator(&person));
+        let admin = Caller::authenticated(cert.user_public_key, cert.device_public_key)
+            .in_workspace(h.kitchen.clone());
+        // Even an agent with the same name as the owner's acts for a different person.
+        let agent = Caller::local_agent("helper", person).in_workspace(h.kitchen.clone());
+        for record in ["server", "displays"] {
+            let address = setting(own, record);
+            assert_setting_refused(reads.read(&admin, &address).await);
+            assert_setting_refused(reads.read(&agent, &address).await);
+        }
+    }
+    let stranger = Caller::authenticated(STRANGER, [22; 32]).in_workspace(own.to_owned());
+    assert_setting_refused(reads.read(&stranger, &setting(own, "server")).await);
 }
 
 /// What the person's desktop session lists under Settings is read through its seat, by the person
@@ -1268,85 +1324,6 @@ fn seat_deciding_as_settings(
                 };
             tilo_actions::remote::Pending::ready(answer)
         })
-}
-
-/// An administrator of a workspace this device serves, named by no grant, reads no setting of
-/// this device, and neither does his agent.
-async fn an_administrator_with_no_grant_reads_nothing(
-    reads: &tilo_workspace_service::workspaces::RecordReads,
-    own: &str,
-    kitchen: &str,
-    bob_root: &SigningKey,
-    bob_key: &SigningKey,
-    bob: &str,
-) {
-    let bob_caller = Caller::authenticated(
-        bob_root.verifying_key().to_bytes(),
-        bob_key.verifying_key().to_bytes(),
-    )
-    .in_workspace(kitchen.to_owned());
-    let Err(refusal) = reads.read(&bob_caller, &setting(own, "server")).await else {
-        unreachable!("an administrator with no grant is refused a setting");
-    };
-    assert!(
-        matches!(refusal, ActionCallError::Refused { .. }),
-        "an administrator with no grant is refused: {refusal:?}"
-    );
-    assert!(
-        refusal.to_string().contains("Only this device's person"),
-        "the refusal says who reads them: {refusal}"
-    );
-    let agent = Caller::local_agent("bob-agent", bob.to_owned()).in_workspace(kitchen.to_owned());
-    assert!(
-        reads.read(&agent, &setting(own, "server")).await.is_err(),
-        "an administrator's agent reads none of them"
-    );
-}
-
-/// Carol, granted one setting in the person's own workspace, reads that one, and none of it once
-/// the person takes the grant back.
-async fn a_granted_setting_reads_alone_until_it_is_taken_back(
-    workspaces: &tilo_workspace_service::workspaces::Workspaces,
-    reads: &tilo_workspace_service::workspaces::RecordReads,
-    own: &str,
-    kitchen: &str,
-    carol_root: &SigningKey,
-    carol_key: &SigningKey,
-) {
-    let carol_caller = Caller::authenticated(
-        carol_root.verifying_key().to_bytes(),
-        carol_key.verifying_key().to_bytes(),
-    )
-    .in_workspace(kitchen.to_owned());
-    assert!(
-        reads
-            .read(&carol_caller, &setting(own, "server"))
-            .await
-            .is_ok(),
-        "whoever the person granted the setting reads it"
-    );
-    assert!(
-        reads
-            .read(&carol_caller, &setting(own, "displays"))
-            .await
-            .is_err(),
-        "a grant on one setting reaches no other"
-    );
-
-    // The person takes the grant back: Carol reads nothing of that setting.
-    tilo_workspace_service::workspaces::fixtures::revoke_grants(
-        workspaces,
-        own,
-        &[tilo_action_policy::GrantId::new("carol-server")],
-    )
-    .await;
-    assert!(
-        reads
-            .read(&carol_caller, &setting(own, "server"))
-            .await
-            .is_err(),
-        "the setting reads nothing after the person revokes the grant"
-    );
 }
 
 /// The person's shell lists the workspace's invocations through the device's own reader, as its
