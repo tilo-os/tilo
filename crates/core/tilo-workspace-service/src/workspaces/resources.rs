@@ -892,6 +892,7 @@ impl Resources {
     }
 
     /// Whether the store holds a record of the apps the workspace runs, as it changes.
+    #[cfg(any(test, feature = "test-support"))]
     pub(super) fn apps_written(&self) -> tokio::sync::watch::Receiver<bool> {
         self.apps_written.subscribe()
     }
