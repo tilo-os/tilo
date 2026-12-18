@@ -5308,7 +5308,67 @@ export function mountTilolangApp({
     }};
   }
 
+  // The rail scrolls independently of the app. A menu positioned relative
+  // to its button would be clipped by both the scrollport and the layer.
+  // Keep the real menu in its wrapper for events and sequential focus.
+  const webRail = appId === 'so.tilo.shell' && container.classList.contains('tilo-web-rail');
+  let railMenu;
+  function positionRailMenu() {
+    const strip = surface.querySelector('.w-layer > :is(.w-col, .w-row):has(> .w-menu-wrap)');
+    const vertical = strip?.classList.contains('w-col');
+    if (vertical) {
+      strip.style.overflowY = 'auto';
+      strip.style.overflowX = 'hidden';
+      for (const button of strip.children) button.style.flexShrink = '0';
+    }
+    const menu = strip?.querySelector(':scope > .w-menu-wrap.open > .w-menu-popup[role=menu]');
+    if (railMenu && railMenu.menu !== menu) {
+      railMenu.events.abort();
+      railMenu = null;
+    }
+    if (!menu) return;
+    const wrap = menu.parentElement;
+    const trigger = wrap.querySelector('button[data-a=menu_toggle]');
+    const place = () => {
+      const tr = trigger.getBoundingClientRect();
+      const bounds = strip.getBoundingClientRect();
+      if (tr.bottom <= bounds.top || tr.top >= bounds.bottom ||
+          tr.right <= bounds.left || tr.left >= bounds.right) {
+        sendWebCmd({kind:'menu_close'});
+        return;
+      }
+      const {innerWidth, innerHeight} = doc.defaultView;
+      Object.assign(menu.style, {
+        position:'fixed', width:'max-content', minWidth:'min(196px, 88vw)',
+        overflowWrap:'anywhere', overscrollBehavior:'contain',
+      });
+      const {width, height} = menu.getBoundingClientRect();
+      const left = vertical ? tr.right + 6 : tr.left;
+      const top = vertical ? tr.top : tr.top - height - 6;
+      menu.style.left = Math.max(8, Math.min(left, innerWidth - width - 8)) + 'px';
+      menu.style.top = Math.max(8, Math.min(top, innerHeight - height - 8)) + 'px';
+    };
+    if (!railMenu) {
+      const events = new AbortController();
+      railMenu = {menu, events};
+      const {signal} = events;
+      const dismissOutside = ev => {
+        if (!wrap.contains(ev.target)) sendWebCmd({kind:'menu_close'});
+      };
+      doc.addEventListener('pointerdown', dismissOutside, {capture:true, signal});
+      doc.addEventListener('focusin', dismissOutside, {signal});
+      // A frame or the browser chrome can take focus without a focusin here.
+      doc.defaultView.addEventListener('blur', () => sendWebCmd({kind:'menu_close'}), {signal});
+      strip.addEventListener('scroll', place, {passive:true, signal});
+      doc.defaultView.addEventListener('resize', place, {signal});
+      place();
+      menu.querySelector('button:not(:disabled)')?.focus({preventScroll:true});
+    } else place();
+    return menu;
+  }
+
   function positionOpenMenus() {
+    const floating = webRail && positionRailMenu();
     const vw = globalThis.innerWidth || 1280;
     const vh = globalThis.innerHeight || 800;
     const open = new Set(surface.querySelectorAll(
@@ -5330,6 +5390,7 @@ export function mountTilolangApp({
       panels.get(popover).place();
     }
     for (const menu of surface.querySelectorAll('.w-menu-popup[data-menu-for], .w-menu-wrap.open > .w-menu-popup')) {
+      if (menu === floating) continue;
       const key = menu.dataset?.menuFor;
       if (key && menu.classList.contains('w-ctx-popup') && ctxMenuAnchor && ctxMenuAnchor.key === key) {
         const mw = Math.max(196, menu.offsetWidth || 216);
@@ -7165,8 +7226,10 @@ export function mountTilolangApp({
     }
     if (ev.key === 'Escape' && surface.querySelector('.w-menu-wrap.open, .w-menu-popup[data-menu-for]')) {
       ev.preventDefault();
+      const trigger = railMenu?.menu.parentElement.querySelector('button[data-a=menu_toggle]');
       ctxMenuAnchor = null;
       sendWebCmd({kind: 'menu_close'});
+      trigger?.focus({preventScroll:true});
       return;
     }
     if (ev.key === 'Escape' && drawer) {
@@ -7626,6 +7689,7 @@ export function mountTilolangApp({
       clearTimeout(liveWidgetTimer);
       doc.removeEventListener('visibilitychange', tickLiveWidgets);
       doc.removeEventListener('click', onDocClick);
+      railMenu?.events.abort();
       doc.removeEventListener('keydown', onDocKeydown);
       commentBounds?.disconnect();
       resizeObserver?.disconnect();

@@ -5,7 +5,7 @@ import {cpSync, mkdtempSync, rmSync, symlinkSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join, resolve} from 'node:path';
 import {launch, serve} from '../../../../tools/web/chrome.mjs';
-import {key, searcher, until} from './shell.mjs';
+import {click, key, searcher, until} from './shell.mjs';
 
 const root = mkdtempSync(join(tmpdir(), 'tilo-launcher-'));
 let browser, server;
@@ -50,6 +50,9 @@ try {
   });
   await search(tab, 2, 'set your name', 'Set your name');
   await until(tab, "!!document.querySelector('dialog[open] input[name=display-name]')", 'the name form');
+  await key(tab, 'k', 2);
+  assert.ok(await tab.evaluate(`document.activeElement.closest('dialog[open]') &&
+    !document.querySelector('.tilo-web-rail :is(.w-autocomplete, [role=menu])')`), 'the modal keeps the keyboard');
   await key(tab, 'Escape');
   await until(tab, "!document.querySelector('dialog[open]')", 'the name form closing');
 
@@ -59,8 +62,161 @@ try {
   await search(tab, 2, 'waiting', 'Waiting to join');
   await until(tab, "!!document.querySelector('.tilo-waiting .tilo-entry-error:not([hidden])')", 'the access refusal');
   assert.equal(await tab.evaluate('window.reads'), 0);
+  await railMenus(await browser.tab(), server.url);
 } finally {
   await browser?.close();
   await server?.close();
   rmSync(root, {recursive: true, force: true});
+}
+
+// Use the versioned engine and the real rail. The frame is a local, opaque
+// page, and the only workspace data available to the tab is its fixture.
+async function railMenus(tab, url) {
+  const size = (width, height) => tab.send('Emulation.setDeviceMetricsOverride',
+    {width, height, deviceScaleFactor: 2, mobile: false});
+  await size(1200, 800);
+  await tab.send('Network.setUserAgentOverride', {
+    userAgent: await tab.evaluate('navigator.userAgent'), acceptLanguage: 'de-DE',
+  });
+  await tab.navigate(url + '/blank.html?app=browser');
+  await tab.waitFor('location.pathname === "/blank.html" && !!document.body');
+  await tab.evaluate(`import('/v/previous/shell/host.mjs').then(({mountWebShell}) => {
+    const person = 'a'.repeat(64);
+    window.shell = mountWebShell({peer: {
+      workspace: 'studio', userPublicKey: person,
+      resourceScope: {workspace: 'studio', origin: location.origin, hostDevice: 'host'},
+      getSnapshot: () => ({phase: 'ready', deviceId: 'desktop',
+        health: {transport: {authenticated: true, phase: 'connected'}}}),
+      actions: {async read(app, record) {
+        if (app === 'tilo.workspace' && record === 'workspace/members') {
+          return {records: [{value: {people: [{actor: {member: {person}}, role: 'editor', removed: false}]}}]};
+        }
+        return null;
+      }},
+    }});
+    window.rail = document.querySelector('.tilo-web-rail');
+    window.toggles = () => rail.querySelectorAll('.w-menu-wrap > button[data-a=menu_toggle]');
+    window.workspaceButton = () => toggles()[0];
+    window.profile = () => toggles()[1];
+    window.strip = () => workspaceButton().closest('.w-row, .w-col');
+    window.menu = () => rail.querySelector('.w-menu-wrap > [role=menu]');
+    window.panel = () => document.querySelector('.w-window-panel:not([hidden])');
+    window.focusVisible = () => {
+      const active = document.activeElement;
+      const r = active.getBoundingClientRect();
+      return menu()?.contains(active) && r.top >= 0 && r.bottom <= innerHeight &&
+        r.left >= 0 && r.right <= innerWidth &&
+        active.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)) &&
+        ![...rail.querySelectorAll('.ts-tl-host, .w-layer, .w-layer > *')].some(el => el.scrollLeft);
+    };
+  })`);
+  await until(tab, 'profile() && panel()?.querySelector("input") && !document.querySelector(".w-window-bar").hidden',
+    'the Browser and the workspace menu');
+  await tab.evaluate('shell.setTheme(false)');
+  // A native button needs the character after keydown to activate with Enter.
+  const nativeKey = async (name, shift = false) => {
+    const pressed = {key: name, code: name, windowsVirtualKeyCode: name === 'Tab' ? 9 : 13, modifiers: shift ? 8 : 0};
+    await tab.send('Input.dispatchKeyEvent', {type: 'keyDown', ...pressed, text: name === 'Enter' ? '\r' : ''});
+    await tab.send('Input.dispatchKeyEvent', {type: 'keyUp', ...pressed});
+  };
+  const press = async target => {
+    const point = await tab.evaluate(`(() => {
+      const button = ${target};
+      const {x, y, width, height} = button.getBoundingClientRect();
+      return [x + width / 2, y + height / 2];
+    })()`);
+    await click(tab, ...point);
+  };
+  const open = async (target = 'workspaceButton()') => {
+    await press(target);
+    await until(tab, '!!menu()', 'the rail menu');
+    const hits = await tab.evaluate(`(() => {
+      const {x, y, width, height, right, bottom} = menu().getBoundingClientRect();
+      const points = [0.1, 0.3, 0.5, 0.7, 0.9];
+      return [x >= 0 && y >= 0 && right <= innerWidth && bottom <= innerHeight,
+        ...points.flatMap(i => points.map(j => menu().contains(document.elementFromPoint(x + width * i, y + height * j))))];
+    })()`);
+    assert.ok(hits[0], 'the menu fits the viewport');
+    assert.equal(hits.slice(1).filter(Boolean).length, 25, 'the menu receives hits across the app');
+    assert.ok(await tab.evaluate('focusVisible()'), 'focus inside the visible menu');
+  };
+  for (let i = 1; i < 5; i++) {
+    await press('document.querySelector(".w-window-bar > .w-window-icon:last-child")');
+    await until(tab, `document.querySelectorAll('.w-window-tab').length === ${i + 1} && panel()?.querySelector('input')`,
+      'a new Browser tab');
+  }
+  await tab.evaluate(`(() => {
+    const input = panel().querySelector('input');
+    input.focus();
+    input.value = location.origin + '/blank.html';
+  })()`);
+  await key(tab, 'Enter');
+  await until(tab, '!!panel().querySelector("iframe[sandbox][src]")', 'the embedded page');
+  await open();
+  assert.ok(await tab.evaluate(`menu().innerText.includes('Neuer Arbeitsbereich')`));
+  await tab.evaluate('window.first = document.activeElement');
+  await nativeKey('Tab');
+  assert.ok(await tab.evaluate('focusVisible() && document.activeElement !== first'), 'Tab moves without panning the rail');
+  await nativeKey('Tab', true);
+  assert.ok(await tab.evaluate('focusVisible() && document.activeElement === first'), 'Shift+Tab returns to the first row');
+  await key(tab, 'ArrowDown');
+  await key(tab, 'Escape');
+  assert.ok(await tab.evaluate('!menu() && document.activeElement === workspaceButton()'));
+  await nativeKey('Enter');
+  await until(tab, 'focusVisible()', 'keyboard reopening');
+  await press('panel().querySelector("iframe")');
+  await until(tab, '!menu() && document.activeElement === panel().querySelector("iframe")', 'focus in the embedded page');
+  await open();
+  await nativeKey('Tab', true);
+  assert.ok(await tab.evaluate('document.activeElement === workspaceButton()'));
+  await nativeKey('Tab', true);
+  await until(tab, '!menu() && document.activeElement !== workspaceButton()', 'tabbing back out of the page');
+  await open('profile()');
+  await key(tab, 'ArrowUp');
+  await nativeKey('Enter');
+  await until(tab, '!menu() && document.documentElement.style.colorScheme === "dark"', 'Switch appearance');
+  await open();
+  await press('document.querySelectorAll(".w-window-tab [role=tab]")[3]');
+  assert.ok(await tab.evaluate('!menu() && document.querySelectorAll(".w-window-tab [role=tab]")[3].ariaSelected === "true"'));
+  await key(tab, 'Delete');
+  await until(tab, 'document.querySelectorAll(".w-window-tab").length === 4', 'close the selected tab');
+  await tab.evaluate("shell.openApp('files')");
+  await until(tab, `document.querySelector('.w-split-primary [data-tl-dir="apps/tl/files"]')?.innerText.includes('Dateien')`, 'Files');
+  await open();
+  await key(tab, 'k', 2);
+  await until(tab, 'document.activeElement.matches(".w-autocomplete input") && !menu()', 'Search takes focus');
+  await key(tab, 'Escape');
+  assert.ok(await tab.evaluate('!menu() && !rail.querySelector(".w-autocomplete")'));
+  await open('profile()');
+  await key(tab, 'ArrowUp');
+  await nativeKey('Tab');
+  assert.ok(await tab.evaluate('!menu() && document.activeElement.matches(".w-view-toggle")'), 'Tab leaves the last row');
+  await size(1000, 300);
+  await until(tab, 'strip().scrollHeight > strip().clientHeight', 'the short, scrollable rail');
+  await open();
+  await tab.send('Input.dispatchMouseEvent', {type: 'mouseWheel', x: 24, y: 120, deltaY: 700, deltaX: 0});
+  await until(tab, 'strip().scrollTop > 0 && !menu() && profile().getBoundingClientRect().bottom <= innerHeight',
+    'scrolling past the workspace button dismisses its popup');
+  await open('profile()');
+  await key(tab, 'ArrowUp');
+  assert.ok(await tab.evaluate('focusVisible() && strip().scrollTop > 0'), 'the last row is reachable');
+  await key(tab, 'Escape');
+  assert.ok(await tab.evaluate('!menu() && document.activeElement === profile() && strip().scrollTop > 0'));
+  await size(390, 844);
+  await until(tab, 'strip()?.matches(".w-row") && workspaceButton().getBoundingClientRect().top > 700', 'the bottom rail');
+  await open();
+  await key(tab, 'Escape');
+  assert.ok(await tab.evaluate('!menu() && document.activeElement === workspaceButton()'));
+  await open('profile()');
+  await press('profile()');
+  assert.ok(await tab.evaluate('!menu()'));
+  await size(320, 240);
+  await until(tab, 'rail.getBoundingClientRect().width === innerWidth && profile().getBoundingClientRect().bottom <= innerHeight',
+    'the short bottom rail');
+  await open();
+  await key(tab, 'ArrowUp');
+  assert.ok(await tab.evaluate('focusVisible()'), 'the clipped list scrolls to the last row');
+  await key(tab, 'Escape');
+  await open('profile()');
+  await key(tab, 'Escape');
 }
