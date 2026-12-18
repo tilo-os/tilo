@@ -1395,13 +1395,36 @@ heavy = true
 # one feature cannot slip into a build that leaves it out. No `unify`: these
 # builds' features are the point, so their units are their own.
 [[check]]
-name = "workspace-service-features"
+name = "workspace-service-features/{case}"
 on = ["dispatch", "idle:60m", "stable"]
-# These feature combinations can fill the only ARM worker for minutes.
-# Run them on the larger x86 workers so native ARM builds can still start.
+# One Cargo graph per feature set keeps dependencies reusable without
+# unifying the features of different consumers. Leave ARM free for its builds.
 requires = ["arch=x86_64"]
 egress = { to = ["code.tilo.so:443"], pinned = true }
-run = "for features in '' device-keys apps agents apps,agents apps,test-support agents,test-support; do\n    cargo check --locked -p tilo-workspace-service --all-targets ${features:+--features \"$features\"} || exit 1\ndone\nfor features in '' device-keys apps agents test-support agents,test-support; do\n    cargo check --locked -p tilo-person-services --all-targets ${features:+--features \"$features\"} || exit 1\ndone\nfor features in '' agents files agents,files test-support agents,test-support; do\n    cargo check --locked -p tilo-app-host --all-targets ${features:+--features \"$features\"} || exit 1\ndone\n"
+cargo = "check --locked --all-targets -p {args}"
+run = "exec cargo check --locked --all-targets -p {args}"
+[check.matrix]
+case = [
+    { case = "workspace-service/base", args = "tilo-workspace-service" },
+    { case = "workspace-service/agents", args = "tilo-workspace-service --features agents" },
+    { case = "workspace-service/agents-test", args = "tilo-workspace-service --features agents,test-support" },
+    { case = "workspace-service/device-keys", args = "tilo-workspace-service --features device-keys" },
+    { case = "workspace-service/apps", args = "tilo-workspace-service --features apps" },
+    { case = "workspace-service/apps-test", args = "tilo-workspace-service --features apps,test-support" },
+    { case = "workspace-service/apps-agents", args = "tilo-workspace-service --features apps,agents" },
+    { case = "person-services/base", args = "tilo-person-services" },
+    { case = "person-services/agents", args = "tilo-person-services --features agents" },
+    { case = "person-services/test", args = "tilo-person-services --features test-support" },
+    { case = "person-services/agents-test", args = "tilo-person-services --features agents,test-support" },
+    { case = "person-services/device-keys", args = "tilo-person-services --features device-keys" },
+    { case = "person-services/apps", args = "tilo-person-services --features apps" },
+    { case = "app-host/base", args = "tilo-app-host" },
+    { case = "app-host/agents", args = "tilo-app-host --features agents" },
+    { case = "app-host/test", args = "tilo-app-host --features test-support" },
+    { case = "app-host/agents-test", args = "tilo-app-host --features agents,test-support" },
+    { case = "app-host/files", args = "tilo-app-host --features files" },
+    { case = "app-host/agents-files", args = "tilo-app-host --features agents,files" },
+]
 
 [[check]]
 name = "android"
