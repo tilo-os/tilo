@@ -3519,7 +3519,9 @@ test('dock hover follows distance on both axes without moving its layout or swal
   }
   await tab.send('Input.dispatchKeyEvent', {type:'keyDown',key:'Tab',code:'Tab',windowsVirtualKeyCode:9});
   assert.equal(await tab.evaluate(`(async () => {
-    await new Promise(resolve=>setTimeout(resolve,40));
+    // Keyboard labels are laid out on the next frame, which may be more
+    // than 40 ms away on a busy worker. They must be present on that frame.
+    await new Promise(requestAnimationFrame);
     return document.querySelector('.w-dock-label')?.textContent;
   })()`), 'App 0');
   const navigate = async (key, code) => {
