@@ -593,6 +593,12 @@ d-qw6kcwed-date_style = Datumsformat
 
 d-qw6kcwed-time_style = Zeitformat
 
+d-c5alnwwt = CSV-Datei öffnen
+    .doc = Öffnet eine CSV-Datei und zeigt das neu hinzugefügte Blatt an.
+    .w-this-file-holds-no-table-to = Diese Datei enthält keine Tabelle zum Importieren
+
+d-c5alnwwt-file = Datei
+
 d-f3ht7636 = Tabelle importieren
     .doc = Importiert eine Tabelle, eine Arbeitsmappe oder einen Notion-Export als neue Blätter nach denen, die die Arbeitsmappe hält.
     .did = importierte eine Tabelle

@@ -1240,20 +1240,52 @@ action set_settings(
     }
 }
 
-/// Imports a table, a workbook or a Notion export as new sheets after the ones the workbook holds.
 // ---------------------------------------------------------------------------------------------
 // Files: a table, a workbook or a Notion export in, and the workbook or one sheet out.
+/// Opens a CSV on the sheet it adds. The file chooser imports into the current workbook
+/// without changing the sheet the person is working on.
+action open_csv(w: Workbook, file: File) -> Sheet (
+    icon: .file_plus,
+    label: "Open a CSV file",
+    opens: ["text/csv", .csv],
+) {
+    let imported: List<List<List<Text>>> = []
+    match file.sheets() {
+        .ok(text) => match json.decode<List<List<List<Text>>>>(text) {
+            .ok(tables) => {
+                imported = tables
+            }
+            .err(why) => { std.refuse(why) }
+        },
+        .err(why) => { std.refuse(why) }
+    }
+    let rows = imported.first() ?? []
+    let csv = (file.name.lower().split(".").last() ?? "") == "csv"
+    if not csv or imported.len() != 1 or rows.len() < 2 or text_at(row_at(rows, 0), 2) == "1" {
+        std.refuse("This file holds no table to import")
+    }
+    let made = w.sheets.insert(imported_sheet(w, file, rows))
+    for row in rows {
+        if text_at(row, 0) == "cell" and text_at(row, 2) != "" {
+            made.cells.put(text_at(row, 1), text_at(row, 2))
+        }
+    }
+    if w.title == "" {
+        w.title = named_after(file.name)
+    }
+    made
+}
+
+/// Imports a table, a workbook or a Notion export as new sheets after the ones the workbook holds.
 action import_table(w: Workbook, file: File) (
     icon: .file_plus,
     label: "Import a table",
     did: "imported a table",
     opens: [
-    "text/csv",
     "text/tab-separated-values",
     "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
     "application/vnd.oasis.opendocument.spreadsheet",
     "application/zip",
-    .csv,
     .tsv,
     .xlsx,
     .ods,
@@ -1262,13 +1294,7 @@ action import_table(w: Workbook, file: File) (
     require not rows_of(file.sheets()).is_empty() "This file holds no table to import"
     let imported = rows_of(file.sheets())
     for rows in imported {
-        let head = row_at(rows, 0)
-        let named = text_at(head, 1)
-        let name = if named == "" or taken_name(w, named) {
-            free_name(w, w.sheets.len() + 1)
-        } else { named }
-        let made = w.sheets.insert(Sheet(name: name, source: file.url))
-        made.hidden = text_at(head, 2) == "1"
+        let made = w.sheets.insert(imported_sheet(w, file, rows))
         for row in rows {
             if text_at(row, 0) == "cell" {
                 let reference = text_at(row, 1)
@@ -1283,6 +1309,16 @@ action import_table(w: Workbook, file: File) (
     if w.title == "" {
         w.title = named_after(file.name)
     }
+}
+
+/// A sheet from a file keeps its name when free. Fill its cells after inserting it.
+fn imported_sheet(w: Workbook, file: File, rows: List<List<Text>>) -> Sheet {
+    let head = row_at(rows, 0)
+    let named = text_at(head, 1)
+    let name = if named == "" or taken_name(w, named) {
+        free_name(w, w.sheets.len() + 1)
+    } else { named }
+    Sheet(name: name, source: file.url, hidden: text_at(head, 2) == "1")
 }
 
 /// The name a file gives the workbook: its own, without its ending.
