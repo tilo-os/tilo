@@ -8537,3 +8537,24 @@ test('hosted code scrolls as one sample and copies only the current fence', asyn
     writes:['if a < b:\n' + long + '\n\n    return "☕"','separate','updated'],errors:['Denied'],
   });
 });
+
+test('a table preview stays read-only beside an editable sheet', async t => {
+  const tab = await fixture(t);
+  const result = await tab.evaluate(`(async () => {
+    const {mountTilolangApp} = await import('/shell/tilolang-view.mjs');
+    let pane;
+    await new Promise(onReady => {
+      pane = mountTilolangApp({container:document.body, appDir:'apps/tl/files',
+        appId:'so.tilo.file-explorer', client:{onChanges(){return ()=>{}}}, onReady});
+    });
+    try {
+      pane.surface.innerHTML = ['true','false'].map(readonly =>
+        '<div class="w-sheet" aria-readonly="'+readonly+'"><table><tr><td class="w-sheet-cell">Pier</td></tr></table></div>').join('');
+      return [...pane.surface.querySelectorAll('td')].map(cell => {
+        cell.dispatchEvent(new MouseEvent('dblclick', {bubbles:true}));
+        return cell.querySelector('input')?.value ?? cell.textContent + ' (static)';
+      });
+    } finally { pane.dispose(); }
+  })()`);
+  assert.deepEqual(result, ['Pier (static)', 'Pier']);
+});

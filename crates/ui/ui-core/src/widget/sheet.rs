@@ -181,7 +181,7 @@ impl Metrics {
             row_label_w: f64::from(row_label_w),
             pad: f64::from(sp.s2),
             header_pad: f64::from(sp.s3),
-            control_h: f64::from(sp.s16) + f64::from(sp.s4),
+            control_h: f64::from(theme.tokens.metrics.bar_control_height),
             scale: f64::from(theme.text_scale),
             gutter: f64::from(theme.tokens.metrics.scrollbar_gutter),
             column_width,
@@ -269,6 +269,7 @@ pub struct Sheet {
     answered: HashSet<Addr>,
     peers: Vec<((Addr, Addr), Peer)>,
     editable: bool,
+    explicit_selection: bool,
     /// The chosen cells: where the choice started, and where it reaches.
     anchor: Addr,
     focus: Addr,
@@ -326,6 +327,7 @@ impl Sheet {
             answered: HashSet::new(),
             peers: Vec::new(),
             editable: true,
+            explicit_selection: false,
             anchor: (0, 0),
             focus: (0, 0),
             scroll_x: 0.0,
@@ -465,7 +467,16 @@ impl Sheet {
             self.peers = peers;
             changed = true;
         }
+        if self.explicit_selection != selection.is_some() {
+            self.explicit_selection = selection.is_some();
+            changed = true;
+        }
         if self.editable != editable {
+            if !editable {
+                self.cancel_edit();
+                self.drag = None;
+                self.fill_from = None;
+            }
             self.editable = editable;
             changed = true;
         }
@@ -483,6 +494,11 @@ impl Sheet {
             self.dirty = true;
         }
         changed
+    }
+
+    // A read-only excerpt has no active cell until someone enters it.
+    fn shows_selection(&self) -> bool {
+        self.editable || self.explicit_selection || self.focused
     }
 
     /// The chosen area.
@@ -829,7 +845,7 @@ impl Sheet {
                 self.step(if shift { -1 } else { 1 }, 0, false);
                 true
             }
-            Key::Named(NamedKey::Enter | NamedKey::F2) => {
+            Key::Named(NamedKey::Enter | NamedKey::F2) if self.editable => {
                 self.begin_edit(self.focus, None);
                 true
             }
@@ -852,7 +868,7 @@ impl Sheet {
                 self.step(0, -i64::from(rows), shift);
                 true
             }
-            Key::Named(NamedKey::Delete | NamedKey::Backspace) => {
+            Key::Named(NamedKey::Delete | NamedKey::Backspace) if self.editable => {
                 self.clear_selection();
                 true
             }
@@ -878,20 +894,20 @@ impl Sheet {
                         )));
                     return true;
                 }
-                if text.eq_ignore_ascii_case("x") {
+                if self.editable && text.eq_ignore_ascii_case("x") {
                     let cut = self.copy_selection();
                     self.events
                         .cut
                         .fire(Some(tilo_ui_base::component::Value::Text(cut)));
                     return true;
                 }
-                if text.eq_ignore_ascii_case("v") {
+                if self.editable && text.eq_ignore_ascii_case("v") {
                     self.events.paste.fire(None);
                     return true;
                 }
                 false
             }
-            Key::Character(text) if !control && !modifiers.state().alt_key() => {
+            Key::Character(text) if self.editable && !control && !modifiers.state().alt_key() => {
                 let typed = text.to_string();
                 self.begin_edit(self.focus, Some(&typed));
                 true
@@ -1086,6 +1102,9 @@ impl Sheet {
 
     /// A header edge's grab: resizing a column or a row.
     fn resize_grab(&self, point: Point) -> Option<Drag> {
+        if !self.editable {
+            return None;
+        }
         let body = self.body();
         let header_h = self.header_h();
         let header_w = self.header_w();
@@ -1174,7 +1193,7 @@ impl Widget for Sheet {
         // Selection tint, then the cells, then the lines over them.
         let (start, end) = self.selection();
         for row in rows.clone() {
-            if row < start.1 || row > end.1 {
+            if !self.shows_selection() || row < start.1 || row > end.1 {
                 continue;
             }
             for column in columns.clone() {
@@ -1347,10 +1366,11 @@ impl Widget for Sheet {
                         *ctx.handled = true;
                         return;
                     }
-                    if self
-                        .fill_handle_rect()
-                        .inflate(f64::from(4), f64::from(4))
-                        .contains(point)
+                    if self.editable
+                        && self
+                            .fill_handle_rect()
+                            .inflate(f64::from(4), f64::from(4))
+                            .contains(point)
                     {
                         self.commit_edit(None);
                         self.fill_from = Some(self.selection().1);
@@ -1471,8 +1491,9 @@ impl Widget for Sheet {
                 let addr = (column, row);
                 let reference = cell_ref(addr);
                 let value = self.cells.get(&addr).map(|cell| cell.text.clone());
-                let selected =
-                    (start.0..=end.0).contains(&column) && (start.1..=end.1).contains(&row);
+                let selected = self.shows_selection()
+                    && (start.0..=end.0).contains(&column)
+                    && (start.1..=end.1).contains(&row);
                 cells.push(
                     AccessNode::new(Role::Cell)
                         .with_name(reference)
@@ -1482,7 +1503,7 @@ impl Widget for Sheet {
                         .with_state(
                             AccessState::new()
                                 .selected(selected)
-                                .focused(addr == self.focus),
+                                .focused(self.focused && addr == self.focus),
                         ),
                 );
             }
@@ -1661,7 +1682,8 @@ impl Sheet {
             if band.x1 < body.x0 || band.x0 > body.x1 {
                 continue;
             }
-            if (start.0..=end.0).contains(&column)
+            if self.shows_selection()
+                && (start.0..=end.0).contains(&column)
                 && start.1 == 0
                 && end.1 == self.rows.saturating_sub(1)
             {
@@ -1686,7 +1708,8 @@ impl Sheet {
             if band.y1 < body.y0 || band.y0 > body.y1 {
                 continue;
             }
-            if (start.1..=end.1).contains(&row)
+            if self.shows_selection()
+                && (start.1..=end.1).contains(&row)
                 && start.0 == 0
                 && end.0 == self.columns.saturating_sub(1)
             {
@@ -1759,12 +1782,12 @@ impl Sheet {
         let bottom_right = self.cell_rect(end);
         let outline =
             Rect::new(top_left.x0, top_left.y0, bottom_right.x1, bottom_right.y1).intersect(body);
-        if !outline.is_zero_area() {
+        if self.shows_selection() && !outline.is_zero_area() {
             ctx.stroke_rect(outline, colors.intent.accent_ink, 1.5);
         }
         // The active cell reads strongest.
         let active = self.cell_rect(self.focus).intersect(body);
-        if !active.is_zero_area() {
+        if self.shows_selection() && !active.is_zero_area() {
             ctx.stroke_rect(active, colors.intent.accent_ink, 2.0);
         }
         if self.focused {
@@ -2098,6 +2121,34 @@ mod window_tests {
         assert!(sheet.matches.is_empty());
     }
 
+    #[test]
+    fn a_read_only_grid_accepts_copy_but_never_cut_or_paste() {
+        let queue: tilo_ui_base::Intents<Fired> = tilo_ui_base::Intents::default();
+        let mut sheet = Sheet::new();
+        sheet.set_props(crate::widget::SheetProps {
+            columns: 2,
+            rows: 2,
+            cells: vec![cell("A1", "Pier")],
+            editable: false,
+            copy: Event::View(Intent::new(&queue, "sheet", "copy")),
+            cut: Event::View(Intent::new(&queue, "sheet", "cut")),
+            paste: Event::View(Intent::new(&queue, "sheet", "paste")),
+            ..Default::default()
+        });
+        let ctrl = Modifiers::from(winit::keyboard::ModifiersState::CONTROL);
+        for ch in ["c", "x", "v"] {
+            let key = tilo_ui_base::synthetic_input::key_event(
+                Key::Character(ch.into()),
+                None,
+                ElementState::Pressed,
+            );
+            sheet.key(&key, ctrl);
+        }
+        let fired = queue.take();
+        assert_eq!(fired.len(), 1);
+        assert_eq!(fired[0].event, "copy");
+    }
+
     /// Copy, cut and paste are the person's clipboard, which only the app can reach: the grid
     /// reports the chosen cells as a table and asks the app to paste.
     #[test]
@@ -2109,6 +2160,7 @@ mod window_tests {
             rows: 3,
             cells: vec![cell("A1", "a"), cell("B1", "b")],
             selection: Some("A1:B1".to_owned()),
+            editable: true,
             copy: Event::View(Intent::new(&queue, "sheet", "copy")),
             cut: Event::View(Intent::new(&queue, "sheet", "cut")),
             paste: Event::View(Intent::new(&queue, "sheet", "paste")),

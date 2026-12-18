@@ -4803,6 +4803,9 @@ button.w-quote-lines:hover .w-quote-body { color: inherit; }
 .w-sheet-table th { position: sticky; top: 0; background: var(--tilo-raised); color: var(--tilo-text-dim); font-weight: 500; font-size: 11px; padding: 4px 8px; border: 1px solid var(--tilo-border); }
 .w-sheet-rowhdr { position: sticky; left: 0; width: 38px; text-align: right; }
 .w-sheet-cell { min-width: 84px; padding: 5px 8px; border: 1px solid var(--tilo-border); cursor: cell; white-space: nowrap; }
+.w-sheet[aria-readonly="true"] .w-sheet-cell:not([data-ev]) {
+  max-width: 20em; overflow: hidden; text-overflow: ellipsis; cursor: text; user-select: text;
+}
 .w-sheet-cell.bold { font-weight: 600; }
 .w-sheet-cell.num { text-align: right; font-variant-numeric: tabular-nums; }
 .w-sheet-cell.selected { outline: 2px solid var(--tilo-accent); outline-offset: -2px; background: var(--tilo-selected); }

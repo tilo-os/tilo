@@ -7011,6 +7011,7 @@ export function mountTilolangApp({
     const cell = ev.target?.closest?.('.w-sheet-cell');
     if (!cell || cell.querySelector('input')) return;
     const sheet = cell.closest('.w-sheet');
+    if (sheet?.getAttribute('aria-readonly') === 'true') return;
     const orig = cell.textContent ?? '';
     const input = doc.createElement('input');
     input.type = 'text';

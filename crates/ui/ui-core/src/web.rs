@@ -1546,6 +1546,9 @@ impl WebRender for Sheet {
     fn render_web(props: SheetProps, ctx: &mut WebRenderCtx<'_>, out: &mut String) {
         let sel = props.selection.as_deref().unwrap_or("");
         out.push_str("<div class=\"w-sheet\" role=\"grid\"");
+        if !props.editable {
+            out.push_str(" aria-readonly=\"true\"");
+        }
         ctx.write_key_attr(out);
         if let Some(n) = props.name.as_deref() {
             let _ = write!(out, " aria-label=\"{}\"", escape(n));
@@ -1554,23 +1557,31 @@ impl WebRender for Sheet {
             let _ = write!(out, " data-selection=\"{}\"", escape(sel));
         }
         out.push('>');
-        // Formula / active-cell bar
-        let active_text = if sel.is_empty() {
-            ""
-        } else {
-            props
-                .cells
-                .iter()
-                .find(|c| c.cell.eq_ignore_ascii_case(sel))
-                .map_or("", |c| c.text.as_str())
-        };
-        let _ = write!(
-            out,
-            "<div class=\"w-sheet-bar\"><span class=\"w-sheet-addr numeric\">{}</span>\
+        // A read-only preview has no formula input.
+        if props.editable {
+            let active_text = if sel.is_empty() {
+                ""
+            } else {
+                props
+                    .cells
+                    .iter()
+                    .find(|c| c.cell.eq_ignore_ascii_case(sel))
+                    .map_or("", |c| c.text.as_str())
+            };
+            let _ = write!(
+                out,
+                "<div class=\"w-sheet-bar\"><span class=\"w-sheet-addr numeric\">{}</span>\
              <span class=\"w-sheet-formula\">{}</span></div>",
-            escape(if sel.is_empty() { "A1" } else { sel }),
-            escape(active_text)
-        );
+                escape(if sel.is_empty() { "A1" } else { sel }),
+                escape(active_text)
+            );
+        }
+        // Index once instead of searching every cell for every visible address.
+        let mut cells = std::collections::HashMap::new();
+        for cell in &props.cells {
+            cells.entry(cell.cell.to_ascii_uppercase()).or_insert(cell);
+        }
+        let selectable = ctx.has_event("select");
         let rows = props.rows.clamp(1, 60) as usize;
         let cols = props.columns.clamp(1, 26) as usize;
         out.push_str("<div class=\"w-sheet-scroll\"><table class=\"w-sheet-table\"><thead><tr><th class=\"w-sheet-corner\"></th>");
@@ -1588,10 +1599,7 @@ impl WebRender for Sheet {
             for c in 0..cols {
                 let col_letter = char::from(b'A' + (c as u8 % 26));
                 let addr = format!("{col_letter}{}", r + 1);
-                let cell = props
-                    .cells
-                    .iter()
-                    .find(|cell| cell.cell.eq_ignore_ascii_case(&addr));
+                let cell = cells.get(&addr);
                 let mut cls = String::from("w-sheet-cell");
                 if !sel.is_empty() && sel.eq_ignore_ascii_case(&addr) {
                     cls.push_str(" selected");
@@ -1615,12 +1623,15 @@ impl WebRender for Sheet {
                     }
                 }
                 let text = cell.map(|c| c.text.as_str()).unwrap_or("");
-                let _ = write!(
-                    out,
-                    "<td class=\"{cls}\" data-cell=\"{addr}\" data-a=\"fire\" data-ev=\"select\" data-k=\"{}\" data-val=\"{addr}\">{}</td>",
-                    escape(ctx.key()),
-                    escape(text)
-                );
+                let _ = write!(out, "<td class=\"{cls}\" data-cell=\"{addr}\"");
+                if selectable {
+                    let _ = write!(
+                        out,
+                        " data-a=\"fire\" data-ev=\"select\" data-k=\"{}\" data-val=\"{addr}\"",
+                        escape(ctx.key())
+                    );
+                }
+                let _ = write!(out, ">{}</td>", escape(text));
             }
             out.push_str("</tr>");
         }
