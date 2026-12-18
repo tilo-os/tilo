@@ -902,6 +902,47 @@ function settleDraft(foot, start) {
   ], timing);
 }
 
+// Calendar opens the agenda for a date. In compact months the date owns
+// the whole hit area and the agenda holds the individual event actions.
+function prepareMonth(root) {
+  for (const date of root.querySelectorAll('.w-timeline-month .w-month-date')) {
+    const cell = date.parentElement;
+    cell.classList.add('has-agenda');
+    date.tabIndex = cell.classList.contains('selected') ? 0 : -1;
+    const events = cell.querySelectorAll(':scope > .w-timeline-chip');
+    if (!events.length) continue;
+    const labels = Array.from(events, event => event.getAttribute('aria-label'));
+    date.setAttribute('aria-description', labels.join(', '));
+    const marks = date.ownerDocument.createElement('span');
+    marks.className = 'w-day-marks';
+    marks.setAttribute('aria-hidden', 'true');
+    for (let i = 0; i < Math.min(events.length, 3); i++) {
+      const dot = date.ownerDocument.createElement('span');
+      dot.className = 'w-day-mark ' + (Array.from(events[i].classList).find(c => c.startsWith('tone-')) || '');
+      marks.append(dot);
+    }
+    if (events.length > 3) marks.append('+');
+    date.append(marks);
+  }
+}
+
+function moveMonthFocus(ev) {
+  if (ev.altKey || ev.ctrlKey || ev.metaKey || ev.shiftKey) return;
+  const month = ev.target.closest('.w-timeline-month');
+  const dates = Array.from(month.querySelectorAll('.w-month-date'));
+  const index = dates.indexOf(ev.target);
+  const forward = month.matches(':dir(rtl)') ? -1 : 1;
+  const step = {ArrowLeft:-forward, ArrowRight:forward, ArrowUp:-7, ArrowDown:7,
+    Home:-(index % 7), End:6 - index % 7}[ev.key];
+  if (step == null) return;
+  ev.preventDefault();
+  const target = dates[index + step];
+  if (!target) return;
+  ev.target.tabIndex = -1;
+  target.tabIndex = 0;
+  target.focus();
+}
+
 // Give the transcript and its navigation separate hit areas. Compose the
 // detached tree before reconciliation so the live scroller, draft and
 // focused controls stay mounted while a reply streams.
@@ -5140,6 +5181,7 @@ export function mountTilolangApp({
       if (html.includes('w-seg-group')) prepareSegments(surface);
       if (html.includes('data-opens-item')) composeOverview(surface);
       if (html.includes('w-history-jump')) composeHistory(surface);
+      if (resolvedAppId === 'so.tilo.calendar' && html.includes('w-timeline-month')) prepareMonth(surface);
     } else {
       const tpl = doc.createElement('template');
       tpl.innerHTML = html;
@@ -5150,6 +5192,7 @@ export function mountTilolangApp({
       if (html.includes('w-seg-group')) prepareSegments(tpl.content);
       if (html.includes('data-opens-item')) composeOverview(tpl.content);
       if (html.includes('w-history-jump')) composeHistory(tpl.content);
+      if (resolvedAppId === 'so.tilo.calendar' && html.includes('w-timeline-month')) prepareMonth(tpl.content);
       if (resolvedAppId === 'so.tilo.notes' && !noteDraft && active?.matches?.(noteEditor)
           && surface.contains(active)) {
         const next = tpl.content.querySelector(noteEditor);
@@ -6202,6 +6245,8 @@ export function mountTilolangApp({
     // The IME owns Enter and Escape while a candidate is being chosen.
     // Some browsers finish composition before dispatching the final keydown.
     if (ev.isComposing || ev.keyCode === 229 || ev.defaultPrevented) return;
+    if (ev.target.matches?.('.has-agenda > .w-month-date')) moveMonthFocus(ev);
+    if (ev.defaultPrevented) return;
     treeKey(ev);
     if (ev.defaultPrevented) return;
     if (ev.target.matches?.('.w-seg-group > button.w-seg')) {

@@ -4957,6 +4957,42 @@ test('list groups keep their folds through new rows and never count partial page
   assert.deepEqual(result,{initial:[true,true,false],preserved:true,completed:true,partial:true});
 });
 
+test('Calendar keeps busy weeks level and lets the keyboard explore dates before opening a day', async t => {
+  const {css, tab} = await assistantReadingFixture(t);
+  const result = await tab.evaluate(`(async()=>{
+    const {mountTilolangApp}=await import('/shell/tilolang-view.mjs');
+    document.head.appendChild(document.createElement('style')).textContent = ${JSON.stringify(css)};
+    let app;
+    await new Promise(onReady=>app=mountTilolangApp({container:document.body,appDir:'apps/tl/calendar',
+      appId:'so.tilo.calendar',client:{onChanges(){return ()=>{};}},onReady}));
+    try {
+      const meetings = Array.from({length:8},(_,i)=>'<button aria-label="Meeting '+i+'" class="w-timeline-chip tone-info">Meeting</button>').join('');
+      const days = Array.from({length:42},(_,i)=>'<div class="w-timeline-cell'+(i===8?' selected':'')+'">' +
+        '<button class="w-month-date"><time class="w-timeline-daynum">'+i+'</time></button>' +
+        (i===8?meetings:'')+'</div>').join('');
+      app.setReading('thread','<div class="w-timeline-month" style="width:350px">'+days+'</div>');
+      const month = app.surface.querySelector('.w-timeline-month');
+      const dates = [...month.querySelectorAll('.w-month-date')];
+      const busy = dates[8], event = month.querySelector('.w-timeline-chip');
+      const compact = busy.offsetHeight >= 44 && busy.offsetHeight === dates[0].offsetHeight &&
+        busy.getAttribute('aria-description')?.includes('Meeting 7') && !event.offsetWidth;
+      const rect = busy.getBoundingClientRect();
+      const hit = document.elementFromPoint(rect.left + rect.width/2, rect.bottom - 10)?.closest('button') === busy;
+      busy.focus();
+      const move = key => {
+        document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{key,bubbles:true,cancelable:true}));
+        return dates.indexOf(document.activeElement);
+      };
+      const path = ['ArrowDown','ArrowLeft','Home','End','ArrowUp'].map(move);
+      month.dir = 'rtl';
+      path.push(move('ArrowRight'));
+      month.style.width = '900px';
+      return {compact,hit,path,wide:event.offsetWidth > 0 && !busy.querySelector('.w-day-marks').offsetWidth};
+    } finally { app.dispose(); }
+  })()`);
+  assert.deepEqual(result, {compact:true,hit:true,path:[15,14,14,20,13,12],wide:true});
+});
+
 for (const motion of ['reduce','no-preference']) test('grouped task navigation follows live moves, skips folds and keeps the editor focused (' + motion + ')', async t => {
   const {css, tab} = await assistantReadingFixture(t);
   await tab.send('Emulation.setEmulatedMedia', {features:[{name:'prefers-reduced-motion',value:motion}]});

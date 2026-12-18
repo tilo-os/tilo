@@ -4187,11 +4187,46 @@ button.w-quote-lines:hover .w-quote-body { color: inherit; }
     &:is(:hover, :focus-visible) { background: var(--tilo-selected); }
   }
 }
-:is(.w-timeline-chip,.w-timeline-block).tone-success { --event-color: var(--tilo-success); }
-:is(.w-timeline-chip,.w-timeline-block).tone-warning { --event-color: var(--tilo-warning); }
-:is(.w-timeline-chip,.w-timeline-block).tone-danger { --event-color: var(--tilo-danger); }
-:is(.w-timeline-chip,.w-timeline-block).tone-info { --event-color: var(--tilo-info); }
-:is(.w-timeline-chip,.w-timeline-block).tone-neutral { --event-color: var(--tilo-text-dim); }
+.w-day-marks { display: none; }
+@container month (width < 510px) {
+  .w-timeline-cell.has-agenda {
+    min-height: 47px;
+    padding: 0;
+    & > .w-timeline-chip { display: none; }
+    & > .w-month-date {
+      flex: 1;
+      flex-direction: column;
+      justify-content: start;
+      padding-top: 4px;
+      gap: 1px;
+      border-radius: 0;
+      &:focus-visible { outline: 2px solid var(--tilo-focus); outline-offset: -2px; }
+    }
+    & .w-timeline-daynum { width: 26px; height: 26px; font-size: 13px; }
+    & .w-day-marks {
+      display: flex;
+      gap: 3px;
+      align-items: center;
+      height: 10px;
+      font-size: 11px; font-weight: 600;
+    }
+    & .w-day-mark {
+      width: 5px;
+      height: 5px;
+      border-radius: 50%;
+      background: var(--event-color, var(--tilo-accent));
+      @media (forced-colors: active) { background: ButtonText; }
+    }
+    @media (prefers-reduced-motion: no-preference) {
+      transition: background-color var(--tilo-fade) ease;
+    }
+  }
+}
+:is(.w-timeline-chip,.w-timeline-block,.w-day-mark).tone-success { --event-color: var(--tilo-success); }
+:is(.w-timeline-chip,.w-timeline-block,.w-day-mark).tone-warning { --event-color: var(--tilo-warning); }
+:is(.w-timeline-chip,.w-timeline-block,.w-day-mark).tone-danger { --event-color: var(--tilo-danger); }
+:is(.w-timeline-chip,.w-timeline-block,.w-day-mark).tone-info { --event-color: var(--tilo-info); }
+:is(.w-timeline-chip,.w-timeline-block,.w-day-mark).tone-neutral { --event-color: var(--tilo-text-dim); }
 .w-timeline-chip:hover { --event-tint: 24%; }
 .w-timeline-chip {
   padding: 2px 6px; border-radius: 4px; border: none; font-size: 11px; text-align: left;
