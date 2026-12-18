@@ -449,7 +449,7 @@ view strips(a: Layout) {
     let steps_in_bar = strip_steps_in_bar(shell, space.width_class == .wide)
     layers(fill) {
         shell_around(a, false, shared, not steps_in_bar) {
-            strips_view(a, lists, shared?.key ?? "", fill)
+            strips_view(a, lists, shared?.row ?? "", fill)
         }
         // The floating windows stand on the display where the layout keeps them, over the rows.
         for s in floating_strips(a) {

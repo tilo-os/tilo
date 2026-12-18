@@ -145,7 +145,7 @@ fn narrow_navigation_stays_below_the_apps_in_both_themes() {
             let target = f64::from(sample.tokens.metrics.min_pointer_target);
             let mut shell = staged(sample, (width, height));
             let count = bounds(&shell, "1 of 3");
-            let next = bounds(&shell, "Next strip · List");
+            let next = bounds(&shell, "Next strip: List");
             let press = bounds(&shell, "New strip");
             let surface = shelf_holding(&shell, &[count, next, press]);
             assert!(surface[0] >= 0. && surface[0] + surface[2] <= f64::from(width));
@@ -172,7 +172,7 @@ fn narrow_navigation_stays_below_the_apps_in_both_themes() {
                 .count();
             assert_eq!(windows, expected, "{width}×{height}");
             shell.called.take();
-            shell.press("Next strip · List");
+            shell.press("Next strip: List");
             assert!(
                 shell
                     .called
@@ -192,7 +192,7 @@ fn a_wide_bar_keeps_navigation_beside_the_strip_and_steps_to_the_next_row() {
         let mut shell = staged(theme, (1280, 800));
         let menu = bounds(&shell, "Morning");
         let count = bounds(&shell, "1 of 3");
-        let next = bounds(&shell, "Next strip · List");
+        let next = bounds(&shell, "Next strip: List");
         let new = bounds(&shell, "New strip");
         assert!(
             count.x1 <= next.x0 && next.x1 <= new.x0 && new.x1 <= menu.x0,
@@ -213,7 +213,7 @@ fn a_wide_bar_keeps_navigation_beside_the_strip_and_steps_to_the_next_row() {
         }
         assert_eq!(shell.said().iter().filter(|s| *s == "1 of 3").count(), 1);
         shell.called.take();
-        shell.press("Next strip · List");
+        shell.press("Next strip: List");
         let calls = shell.called.calls();
         assert!(
             calls.iter().any(|(name, args)| (name == "show-strip"
@@ -262,5 +262,37 @@ fn the_count_holds_at_ten_thousand_strips_in_german() {
     assert!(
         width <= 320.0 - 16.0,
         "controls and German count need {width}"
+    );
+}
+
+/// A split pair has one control row. The second window is in front, so
+/// using the shared history control must address the second place.
+#[test]
+fn hosted_windows_share_the_focused_windows_controls() {
+    let mut shell = StagedWindow::staged(
+        "two hosted windows",
+        (1280, 800),
+        Theme::light().with_reduce_motion(true),
+    );
+    let tree = shell.instance.root_tree().expect("split workspace");
+    assert_eq!(tree.of_kind("ui.WindowWell").len(), 2);
+    let back = "Back in this window";
+    let buttons = shell
+        .accessible()
+        .into_iter()
+        .filter(|node| node.name.as_deref() == Some(back) && node.bounds.is_some())
+        .count();
+    assert_eq!(buttons, 1);
+    let clock = bounds(&shell, "4:28 PM");
+    let button = bounds(&shell, back);
+    assert!(button.y0 < clock.y1 && button.y1 > clock.y0);
+    shell.called.take();
+    shell.press(back);
+    let calls = shell.called.calls();
+    assert!(
+        calls.iter().any(|(name, args)| name.ends_with("history")
+            && args.iter().any(|(key, value)| key == "tab"
+                && matches!(value, tilolang_runtime::Value::Text(tab) if tab == "f-1"))),
+        "{calls:?}"
     );
 }

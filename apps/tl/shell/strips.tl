@@ -554,7 +554,7 @@ view row_window(a: Layout, s: LayoutStrip, lists: Bool, shared: Text) {
     if s.leaving {
         leaving_window(a, s)
     } else {
-        standing_window(a, s, lists, shared == s.key, true)
+        standing_window(a, s, lists, shared != "" and shared == s.row, true)
     }
 }
 
@@ -578,7 +578,7 @@ view strip_window(a: Layout, s: LayoutStrip, lists: Bool, shared: Text) {
     if s.leaving {
         leaving_window(a, s)
     } else {
-        standing_window(a, s, lists, shared == s.key, false)
+        standing_window(a, s, lists, not s.floating and shared != "" and shared == s.row, false)
     }
 }
 
@@ -594,9 +594,9 @@ view leaving_window(a: Layout, s: LayoutStrip) {
     }
 }
 
-/// A single independent surface cannot host frame controls inside its own
-/// toolbar. Decide once at the display root so the bar and the window
-/// always agree, including during a resize.
+/// Hosted surfaces cannot take frame buttons into their own toolbars.
+/// Keep a tiled row at a stable height as focus moves between its windows.
+/// The top bar follows the focused window while the panes keep their actions.
 fn shared_bar_strip(a: Layout, width: Float) -> Option<LayoutStrip> {
     let c = shell
     if width < 78.0
@@ -615,35 +615,34 @@ fn shared_bar_strip(a: Layout, width: Float) -> Option<LayoutStrip> {
         or not device.shares.starting.is_empty() {
         return .none
     }
-    let here = strips_here(a)
-    if here.len() != 1 {
-        return .none
-    }
-    if let s = here.first() {
-        let placed = places_of(a, s.key)
-        if s.key != strip_in_front(a) or s.floating or s.leaving or placed.len() != 1 {
-            return .none
-        }
-        if let p = placed.first(), w = shown_window(p) {
-            // A field, an app's own commands and a live page need their local row.
-            if w.bar != .none
-                or w.elsewhere
-                or w.as_page
-                or w.not_responding
-                or w.bar_field != ""
-                or w.bar_location != "" and w.bar_location != w.title
-                or query_of(p.key) != .none {
-                return .none
-            }
-            if let r = placed_resource(p.resource) {
-                if p.shown_as != "" or meta(r).opens {
-                    return .none
-                }
-            }
+    let front = strip_in_front(a)
+    if let s = strips_here(a).find(x -> x.key == front and not x.floating) {
+        let row = row_strips(a, s)
+        if s.row != "" and row.all(x -> can_share_bar(a, x)) {
             return .some(s)
         }
     }
     .none
+}
+
+/// Tabs, inline views, a live share and an open field need their own row.
+fn can_share_bar(a: Layout, s: LayoutStrip) -> Bool {
+    let placed = places_of(a, s.key)
+    if s.leaving or placed.len() != 1 {
+        return false
+    }
+    if let p = placed.first(), w = shown_window(p) {
+        return not p.leaving
+            and w.bar == .none
+            and not w.elsewhere
+            and not w.as_page
+            and not w.not_responding
+            and w.ended == .none
+            and w.bar_field == ""
+            and (w.bar_location == "" or w.bar_location == w.title)
+            and not composed(p)
+    }
+    false
 }
 
 /// A window that stands: its places, its bar and its content, drawn as the style shows a window.

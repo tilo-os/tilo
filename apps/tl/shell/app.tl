@@ -263,13 +263,15 @@ view bar(shared: Option<LayoutStrip>) {
                                     row(gap: .related, align: .center) {
                                         strip_part(wide)
                                         if let s = shared, p = strip_place(layout, s) {
-                                            ui.Text(
-                                                place_own_title(p),
-                                                role: .label,
-                                                lines: 1,
-                                                truncate,
-                                                max: 11rem,
-                                            )
+                                            ui.Swapped(shown: p.key, motion: .brisk) {
+                                                ui.Text(
+                                                    place_own_title(p),
+                                                    role: .label,
+                                                    lines: 1,
+                                                    truncate,
+                                                    max: 11rem,
+                                                )
+                                            }
                                         }
                                     }
                                 } else {
@@ -281,10 +283,10 @@ view bar(shared: Option<LayoutStrip>) {
                 }
             }
             trailing: {
-                if let single = shared {
+                if let focused = shared {
                     window_controls(
-                        single,
-                        strip_place(layout, single),
+                        focused,
+                        strip_place(layout, focused),
                         shell_lists(false, true),
                         false,
                     )
@@ -738,6 +740,21 @@ view strip_part(wide: Bool) {
                     .small
                 } else if shell.bar_size == .large { .large } else { .regular },
             ) {
+                let windows = strips_of(layout, shown.key).filter(x -> not x.leaving)
+                if windows.len() > 1 {
+                    for each in windows {
+                        if let p = strip_place(layout, each) {
+                            ui.MenuItem(
+                                place_title(p),
+                                checked: each.key == strip_in_front(layout),
+                                icon: .app_window,
+                            ) {
+                                on choose: show_place(the_place(p.key))
+                            }
+                        }
+                    }
+                    ui.MenuSeparator()
+                }
                 for r in strips {
                     ui.MenuItem(r.name, checked: r.key == shown.key, icon: .columns_2) {
                         on choose: session.show_strip(workspace: workspace, strip: r.key)
