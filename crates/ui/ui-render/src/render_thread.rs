@@ -704,19 +704,13 @@ pub fn spawn_render_thread_deferred(
                 }
                 if target_valid && !first_present_recorded {
                     first_present_recorded = true;
-                    tilo_startup_metrics::mark("first-frame-presented");
-                    tilo_startup_metrics::own_first_present();
+                    report_startup();
                     if let Some(device) = render_cx.devices.get(surface.dev_id) {
                         renderer.start_deferred_pipelines(
                             &device.device,
                             crate::pipeline_cache::persist_unsaved,
                         );
                     }
-                    tilo_startup_metrics::dump();
-                    if let Some(line) = tilo_startup_metrics::summary_line(&startup_app_name()) {
-                        tilo_ui_base::diag!("{line}");
-                    }
-                    tilo_startup_metrics::close_startup();
                 }
 
                 // `Scene::reset` clears the encoding without freeing the
@@ -2339,6 +2333,12 @@ mod retained_damage_tests {
                  {differing} pixels that a full render does not have"
             );
         }
+    }
+}
+
+fn report_startup() {
+    if let Some(line) = tilo_startup_metrics::first_present_summary(&startup_app_name()) {
+        tilo_ui_base::diag!("{line}");
     }
 }
 

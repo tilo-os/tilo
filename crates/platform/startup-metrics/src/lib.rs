@@ -955,6 +955,18 @@ pub fn close_startup() {
     STARTUP_OPEN.store(false, std::sync::atomic::Ordering::Relaxed);
 }
 
+/// Finish measuring process startup when its first window presents. Later
+/// windows have their own first frames, but the process only starts once.
+pub fn first_present_summary(app: &str) -> Option<String> {
+    if !STARTUP_OPEN.swap(false, std::sync::atomic::Ordering::Relaxed) {
+        return None;
+    }
+    mark("first-frame-presented");
+    own_first_present();
+    dump();
+    summary_line(app)
+}
+
 /// Enable capture; idempotent. Reads `TILO_STARTUP_METRICS_PATH`: unset leaves the module
 /// disabled, set means the file is written as marks come (see [`mark`]), on [`dump`] and at
 /// process exit through a [`ScopedDumper`]. Run it at the earliest point in `main`, so
