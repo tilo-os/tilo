@@ -2517,10 +2517,14 @@ test('a dock handle keeps its hit area and label while hover updates the shell',
   const lifted = await settledDock(tab,false);
   const [gx,gy] = await tab.evaluate("centre(document.querySelector('[data-drag-start]'))");
   // Passing the divider on the way to another icon does not repaint the shell.
-  await tab.evaluate(`(() => {
+  await tab.evaluate(`(async () => {
     const shape = document.querySelector('[data-hover] rect');
     shape.dispatchEvent(new PointerEvent('pointermove', {bubbles:true, pointerType:'mouse'}));
-    shape.dispatchEvent(new PointerEvent('pointerout', {bubbles:true, relatedTarget:document.body}));
+    // Cross into the gap on the shelf. Leaving for document.body starts
+    // the exit animation before the next real mouse event can arrive.
+    shape.dispatchEvent(new PointerEvent('pointerout', {bubbles:true, relatedTarget:shape.closest('.w-drag-run')}));
+    await new Promise(requestAnimationFrame);
+    await new Promise(requestAnimationFrame);
   })()`);
   await move(gx,gy);
   await move(gx+2,gy);
