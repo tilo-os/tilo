@@ -929,6 +929,39 @@ fn sheet_visibility_merges_with_cell_edits_without_replacing_the_sheet() {
 }
 
 #[test]
+fn ods_date_styles_use_cell_family_and_explicit_format_overrides() {
+    let common = r#"<s:style s:name="Base" s:family="table-cell" s:data-style-name="calendar"/>
+        <n:date-style s:name="calendar"><n:month/><n:text>/</n:text><n:day/><n:text>/</n:text><n:year/></n:date-style>"#;
+    let automatic = r#"<s:style s:name="Short" s:family="table-cell" s:parent-style-name="Base"/>
+        <s:style s:name="Base" s:family="table-cell" s:data-style-name="plain"/>
+        <s:style s:name="Numeric" s:family="table-cell" s:parent-style-name="Base" s:data-style-name="plain"/>
+        <s:style s:name="Missing" s:family="table-cell" s:data-style-name="unknown"/>
+        <s:style s:name="Empty" s:family="table-cell" s:data-style-name="empty"/>
+        <s:style s:name="Time" s:family="table-cell" s:data-style-name="clock"/>
+        <s:style s:name="Local" s:family="table-cell" x:data-style-name="plain" s:data-style-name="local"/>
+        <s:style s:name="Table" s:family="table" s:data-style-name="local"/>
+        <n:number-style s:name="plain"><n:number/></n:number-style>
+        <n:date-style s:name="empty"><x:year/></n:date-style>
+        <n:date-style s:name="clock"><n:hours/></n:date-style>
+        <n:date-style s:name="local"><n:year/><n:month/><n:day/></n:date-style>"#;
+    let (content, styles) = visibility_parts(common, "", automatic, "Table");
+    let ns = r#"xmlns:n="urn:oasis:names:tc:opendocument:xmlns:datastyle:1.0" office:version"#;
+    let styles = styles.replace("office:version", ns);
+    let content = content.replace("office:version", ns).replace(
+        r#"office:value-type="string"><text:p>Rates</text:p>"#,
+        r#"x:style-name="Numeric" t:style-name="Short" office:value-type="float" office:value="45000" table:formula="of:=44999+1">"#);
+    let bytes = styled_ods(content.as_bytes(), styles.as_bytes());
+    let (parsed, dates) = OdsCodec::parse_with_date_styles(&bytes).unwrap();
+    assert_eq!(dates.into_iter().collect::<Vec<_>>(), ["Local", "Short"]);
+    assert_eq!(parsed, OdsCodec::parse(&bytes).unwrap());
+    let cell = &parsed.sheets[1].cells[0].1;
+    assert_eq!(cell.style.as_deref(), Some("Short"));
+    assert_eq!(cell.formula.as_deref(), Some("of:=44999+1"));
+    assert_eq!(cell.cell_type, CellType::Number);
+    assert_eq!(cell.value, "45000");
+}
+
+#[test]
 fn malformed_ods_parts_never_apply_partial_visibility_or_cells() {
     let (content, styles) = visibility_parts(HIDE, "", CHILD, "Local");
     let mut invalid_utf8 = styles.as_bytes().to_vec();
@@ -961,7 +994,7 @@ fn malformed_ods_parts_never_apply_partial_visibility_or_cells() {
             .into_bytes(),
     ] {
         let bytes = styled_ods(content.as_bytes(), &invalid);
-        assert!(OdsCodec::parse(&bytes).is_err());
+        assert!(OdsCodec::parse_with_date_styles(&bytes).is_err());
         assert!(OdsCodec.import(&bytes, &mut wb).is_err());
         assert_eq!(wb.materialize(), before);
         assert_eq!(wb.versions().len(), versions);
@@ -1047,7 +1080,10 @@ fn ods_invalid_declarations_reject_either_part_before_workbook_changes() {
             styled_ods(format!("{prefix}{content}").as_bytes(), styles.as_bytes()),
             styled_ods(content.as_bytes(), format!("{prefix}{styles}").as_bytes()),
         ] {
-            assert!(OdsCodec::parse(&bytes).is_err(), "{prefix}");
+            assert!(
+                OdsCodec::parse_with_date_styles(&bytes).is_err(),
+                "{prefix}"
+            );
             assert!(OdsCodec.import(&bytes, &mut wb).is_err(), "{prefix}");
             assert_eq!(wb.materialize(), before);
             assert_eq!(wb.versions().len(), versions);

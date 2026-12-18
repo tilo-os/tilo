@@ -55,12 +55,42 @@ impl OdsCodec {
     /// # Errors
     /// [`CodecError::Parse`] for a malformed or over-limit package.
     pub fn parse(bytes: &[u8]) -> Result<ParsedWorkbook, CodecError> {
+        Self::parse_inner(bytes, None)
+    }
+
+    /// Parse once and identify cell style references that format numeric
+    /// values as dates, including automatic styles local to content.xml.
+    pub fn parse_with_date_styles(
+        bytes: &[u8],
+    ) -> Result<(ParsedWorkbook, BTreeSet<String>), CodecError> {
+        let mut dates = DateStyles::default();
+        let parsed = Self::parse_inner(bytes, Some(&mut dates))?;
+        let names = dates
+            .cells
+            .common
+            .keys()
+            .chain(dates.cells.automatic.keys())
+            .cloned()
+            .collect::<BTreeSet<_>>();
+        Ok((
+            parsed,
+            names
+                .into_iter()
+                .filter(|name| dates.cells.resolve(Some(name.clone())))
+                .collect(),
+        ))
+    }
+
+    fn parse_inner(
+        bytes: &[u8],
+        dates: Option<&mut DateStyles>,
+    ) -> Result<ParsedWorkbook, CodecError> {
         let pkg = crate::package::ZipPackage::read(bytes)?;
         let content = pkg
             .get("content.xml")
             .ok_or_else(|| CodecError::Parse("ods: missing content.xml".into()))?;
         let mut parsed = ParsedWorkbook {
-            sheets: parse_content(content, pkg.get("styles.xml"))?,
+            sheets: parse_content(content, pkg.get("styles.xml"), dates)?,
             ..ParsedWorkbook::default()
         };
         if let Some(meta) = pkg.get("meta.xml") {
@@ -284,20 +314,106 @@ fn attr(
     Ok(None)
 }
 
-struct TableStyle {
-    hidden: Option<bool>,
+struct StyleRule {
+    value: Option<bool>,
     parent: Option<String>,
 }
 
 #[derive(Default)]
-struct TableStyles {
-    common: BTreeMap<String, TableStyle>,
-    automatic: BTreeMap<String, TableStyle>,
-    default_hidden: Option<bool>,
+struct StyleFamily {
+    common: BTreeMap<String, StyleRule>,
+    automatic: BTreeMap<String, StyleRule>,
+    default_value: Option<bool>,
 }
 
-impl TableStyles {
-    fn from_part(xml: Option<&[u8]>) -> Result<Self, CodecError> {
+const NUMBER: Namespace<'static> =
+    Namespace(b"urn:oasis:names:tc:opendocument:xmlns:datastyle:1.0");
+
+#[derive(Default)]
+struct DateStyles {
+    cells: StyleFamily,
+    formats: BTreeSet<String>,
+    current: Option<String>,
+    references: Vec<(String, String)>,
+}
+
+impl DateStyles {
+    // ODF 1.2 §§16.27, 19.469.3. A date format must actually show a
+    // calendar component. A time-only or empty format is not a date.
+    fn observe(&mut self, reader: &Xml, e: &BytesStart, automatic: bool) -> Result<(), CodecError> {
+        let (ns, local) = reader.resolver().resolve_element(e.name());
+        if reader.resolver().level() == 3 {
+            self.current = None;
+            if ns == Bound(NUMBER) && local.as_ref().ends_with(b"-style") {
+                if let Some(name) = attr(reader, e, STYLE, b"name")?.filter(|n| !n.is_empty()) {
+                    self.formats.remove(&name);
+                    if local.as_ref() == b"date-style" {
+                        self.current = Some(name);
+                    }
+                }
+            } else if ns == Bound(STYLE)
+                && local.as_ref() == b"style"
+                && attr(reader, e, STYLE, b"family")?.as_deref() == Some("table-cell")
+                && let Some(name) = attr(reader, e, STYLE, b"name")?.filter(|n| !n.is_empty())
+            {
+                if let Some(data) = attr(reader, e, STYLE, b"data-style-name")? {
+                    self.references.push((name.clone(), data));
+                }
+                let named = self.cells.group(automatic);
+                insert_rule(named, name, attr(reader, e, STYLE, b"parent-style-name")?)?;
+            }
+        } else if reader.resolver().level() == 4
+            && ns == Bound(NUMBER)
+            && matches!(
+                local.as_ref(),
+                b"year" | b"month" | b"day" | b"day-of-week" | b"week-of-year" | b"quarter"
+            )
+            && let Some(name) = self.current.take()
+        {
+            self.formats.insert(name);
+        }
+        Ok(())
+    }
+
+    // Data styles may follow their references. An explicit non-date
+    // format overrides an inherited date.
+    fn finish_group(&mut self, automatic: bool) {
+        let cells = self.cells.group(automatic);
+        for (name, data) in self.references.drain(..) {
+            if let Some(style) = cells.get_mut(&name) {
+                style.value = Some(self.formats.contains(&data));
+            }
+        }
+    }
+}
+
+fn insert_rule(
+    named: &mut BTreeMap<String, StyleRule>,
+    name: String,
+    parent: Option<String>,
+) -> Result<&mut StyleRule, CodecError> {
+    let std::collections::btree_map::Entry::Vacant(entry) = named.entry(name) else {
+        return Err(CodecError::Parse("ods: duplicate style in family".into()));
+    };
+    Ok(entry.insert(StyleRule {
+        parent,
+        value: None,
+    }))
+}
+
+impl StyleFamily {
+    fn group(&mut self, automatic: bool) -> &mut BTreeMap<String, StyleRule> {
+        if automatic {
+            &mut self.automatic
+        } else {
+            &mut self.common
+        }
+    }
+
+    fn from_part(
+        xml: Option<&[u8]>,
+        mut dates: Option<&mut DateStyles>,
+    ) -> Result<Self, CodecError> {
         let mut styles = Self::default();
         let Some(xml) = xml else { return Ok(styles) };
         let mut reader = xml_reader(xml)?;
@@ -312,9 +428,9 @@ impl TableStyles {
                 }
                 Event::Start(e) if reader.resolver().level() == 2 => {
                     if element(&reader, &e, OFFICE, b"styles") {
-                        styles.read_group(&mut reader, false)?;
+                        styles.read_group(&mut reader, false, dates.as_deref_mut())?;
                     } else if element(&reader, &e, OFFICE, b"automatic-styles") {
-                        styles.read_group(&mut reader, true)?;
+                        styles.read_group(&mut reader, true, None)?;
                     }
                 }
                 Event::Eof if !root => {
@@ -328,7 +444,12 @@ impl TableStyles {
 
     // ODF 1.2 §§19.498, 20.406. Read only direct table styles in this
     // container, and table:display only on their own style:table-properties.
-    fn read_group(&mut self, reader: &mut Xml, automatic: bool) -> Result<(), CodecError> {
+    fn read_group(
+        &mut self,
+        reader: &mut Xml,
+        automatic: bool,
+        mut dates: Option<&mut DateStyles>,
+    ) -> Result<(), CodecError> {
         let named = if automatic {
             &mut self.automatic
         } else {
@@ -337,8 +458,13 @@ impl TableStyles {
         let mut current = None;
         loop {
             let event = next_event(reader)?;
+            if let Some(dates) = dates.as_deref_mut()
+                && let Event::Start(e) | Event::Empty(e) = &event
+            {
+                dates.observe(reader, e, automatic)?;
+            }
             match (reader.resolver().level(), &event) {
-                (2, Event::End(_)) => return Ok(()),
+                (2, Event::End(_)) => break,
                 (3, Event::Start(e) | Event::Empty(e)) => {
                     current = None;
                     if !element(reader, e, STYLE, b"style")
@@ -351,20 +477,13 @@ impl TableStyles {
                     }
                     if local_name(e) == b"default-style" {
                         if !automatic {
-                            current = Some(&mut self.default_hidden);
+                            current = Some(&mut self.default_value);
                         }
                     } else if let Some(name) =
                         attr(reader, e, STYLE, b"name")?.filter(|s| !s.is_empty())
                     {
-                        let std::collections::btree_map::Entry::Vacant(entry) = named.entry(name)
-                        else {
-                            return Err(CodecError::Parse("ods: duplicate table style".into()));
-                        };
-                        let style = entry.insert(TableStyle {
-                            parent: attr(reader, e, STYLE, b"parent-style-name")?,
-                            hidden: None,
-                        });
-                        current = Some(&mut style.hidden);
+                        let parent = attr(reader, e, STYLE, b"parent-style-name")?;
+                        current = Some(&mut insert_rule(named, name, parent)?.value);
                     }
                 }
                 (4, Event::Start(e) | Event::Empty(e))
@@ -385,26 +504,30 @@ impl TableStyles {
                 _ => {}
             }
         }
+        if let Some(dates) = dates {
+            dates.finish_group(automatic);
+        }
+        Ok(())
     }
 
     // Only the initial reference can select an automatic style. All parent
     // lookups use common styles (ODF 1.2 §§16.2, 19.506). Consume parent links
     // to terminate cycles and cache shared chains without recursive descent.
-    fn hidden(&mut self, mut name: Option<String>) -> bool {
+    fn resolve(&mut self, mut name: Option<String>) -> bool {
         let mut automatic = name.as_ref().and_then(|key| self.automatic.get_mut(key));
         if let Some(style) = automatic.as_deref_mut() {
-            if let Some(hidden) = style.hidden {
-                return hidden;
+            if let Some(result) = style.value {
+                return result;
             }
             name = style.parent.take();
         }
         let mut path = Vec::new();
-        let mut hidden = self.default_hidden.unwrap_or(false);
+        let mut result = self.default_value.unwrap_or(false);
         while let Some(key) = name
             && let Some(style) = self.common.get_mut(&key)
         {
-            if let Some(value) = style.hidden {
-                hidden = value;
+            if let Some(value) = style.value {
+                result = value;
                 break;
             }
             name = style.parent.take();
@@ -412,13 +535,13 @@ impl TableStyles {
         }
         for key in path {
             if let Some(style) = self.common.get_mut(&key) {
-                style.hidden = Some(hidden);
+                style.value = Some(result);
             }
         }
         if let Some(style) = automatic {
-            style.hidden = Some(hidden);
+            style.value = Some(result);
         }
-        hidden
+        result
     }
 }
 
@@ -431,8 +554,12 @@ impl TableStyles {
     clippy::too_many_lines,
     reason = "one streaming pass keeps every table/row/cell state transition in a single auditable match"
 )]
-fn parse_content(xml: &[u8], styles: Option<&[u8]>) -> Result<Vec<ParsedSheet>, CodecError> {
-    let mut styles = TableStyles::from_part(styles)?;
+fn parse_content(
+    xml: &[u8],
+    styles: Option<&[u8]>,
+    mut dates: Option<&mut DateStyles>,
+) -> Result<Vec<ParsedSheet>, CodecError> {
+    let mut styles = StyleFamily::from_part(styles, dates.as_deref_mut())?;
     let mut reader = xml_reader(xml)?;
     // Automatic styles in styles.xml belong to that file alone.
     styles.automatic.clear();
@@ -460,7 +587,7 @@ fn parse_content(xml: &[u8], styles: Option<&[u8]>) -> Result<Vec<ParsedSheet>, 
                 if reader.resolver().level() == 2
                     && element(&reader, &e, OFFICE, b"automatic-styles") =>
             {
-                styles.read_group(&mut reader, true)?;
+                styles.read_group(&mut reader, true, dates.as_deref_mut())?;
             }
             Event::Start(e) | Event::Empty(e) if element(&reader, &e, TABLE, b"table") => {
                 let name =
@@ -468,7 +595,7 @@ fn parse_content(xml: &[u8], styles: Option<&[u8]>) -> Result<Vec<ParsedSheet>, 
                 sheets.push(ParsedSheet {
                     name,
                     cells: Vec::new(),
-                    hidden: styles.hidden(attr(&reader, &e, TABLE, b"style-name")?),
+                    hidden: styles.resolve(attr(&reader, &e, TABLE, b"style-name")?),
                 });
                 row = 0;
             }
@@ -492,7 +619,7 @@ fn parse_content(xml: &[u8], styles: Option<&[u8]>) -> Result<Vec<ParsedSheet>, 
             Event::Empty(e)
                 if local_name(&e) == b"table-cell" || local_name(&e) == b"covered-table-cell" =>
             {
-                let cell = read_cell_attrs(&e, col.saturating_add(1));
+                let cell = read_cell_attrs(&reader, &e, col.saturating_add(1))?;
                 col = col.saturating_add(cell.repeat);
                 if let Some(input) = resolve_cell(&cell) {
                     row_cells.push((cell.col, cell.repeat, input));
@@ -501,7 +628,7 @@ fn parse_content(xml: &[u8], styles: Option<&[u8]>) -> Result<Vec<ParsedSheet>, 
             Event::Start(e)
                 if local_name(&e) == b"table-cell" || local_name(&e) == b"covered-table-cell" =>
             {
-                cur = read_cell_attrs(&e, col.saturating_add(1));
+                cur = read_cell_attrs(&reader, &e, col.saturating_add(1))?;
                 in_text_p = false;
             }
             Event::End(e)
@@ -614,12 +741,12 @@ struct OdsCell {
     text: String,
 }
 
-fn read_cell_attrs(e: &quick_xml::events::BytesStart, col: u32) -> OdsCell {
+fn read_cell_attrs(reader: &Xml, e: &BytesStart, col: u32) -> Result<OdsCell, CodecError> {
     let repeat = attr_local(e, b"number-columns-repeated")
         .and_then(|v| v.parse::<u32>().ok())
         .unwrap_or(1)
         .max(1);
-    OdsCell {
+    Ok(OdsCell {
         col,
         repeat,
         value_type: attr_local(e, b"value-type").unwrap_or_default(),
@@ -628,9 +755,9 @@ fn read_cell_attrs(e: &quick_xml::events::BytesStart, col: u32) -> OdsCell {
         date_value: attr_local(e, b"date-value").or_else(|| attr_local(e, b"time-value")),
         string_value: attr_local(e, b"string-value"),
         formula: attr_local(e, b"formula").filter(|f| !f.is_empty()),
-        style: attr_local(e, b"style-name").filter(|s| !s.is_empty()),
+        style: attr(reader, e, TABLE, b"style-name")?.filter(|s| !s.is_empty()),
         text: String::new(),
-    }
+    })
 }
 
 fn resolve_cell(cell: &OdsCell) -> Option<CellInput> {
@@ -688,8 +815,9 @@ fn resolve_cell(cell: &OdsCell) -> Option<CellInput> {
 const CONTENT_NS: &str = r#"xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:of="urn:oasis:names:tc:opendocument:xmlns:of:1.2" xmlns:calcext="urn:org:documentfoundation:names:experimental:calc:xmlns:calcext:1.0""#;
 
 fn content_xml(snap: &WorkbookSnapshot, styles: Option<&[u8]>) -> Result<String, CodecError> {
-    let styles = TableStyles::from_part(styles).map_err(|e| CodecError::Export(e.to_string()))?;
-    let default_hidden = styles.default_hidden.unwrap_or(false);
+    let styles =
+        StyleFamily::from_part(styles, None).map_err(|e| CodecError::Export(e.to_string()))?;
+    let default_hidden = styles.default_value.unwrap_or(false);
     let mut automatic = String::new();
     let mut style_attr = String::new();
     // Only sheets differing from the preserved table default need a style.

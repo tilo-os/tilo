@@ -14,11 +14,15 @@ use tilo_doc_codecs::ods::common_styles_part;
 
 use crate::model::{CellFormat, addr_to_a1};
 use crate::xlsx::SheetTable;
-use tilo_formats::Currency;
+use tilo_formats::{Currency, DateStyle};
 
 pub fn parse_ods(bytes: &[u8]) -> anyhow::Result<Vec<SheetTable>> {
-    let parsed = OdsCodec::parse(bytes)?;
-    crate::xlsx::tables_from_parsed(parsed.sheets, &BTreeMap::new())
+    let (parsed, dates) = OdsCodec::parse_with_date_styles(bytes)?;
+    let formats = dates
+        .into_iter()
+        .map(|name| (name, CellFormat::Date(DateStyle::Iso)))
+        .collect();
+    crate::xlsx::tables_from_parsed(parsed.sheets, &formats)
 }
 
 pub fn ods_bytes(tables: &[SheetTable]) -> anyhow::Result<Vec<u8>> {
@@ -145,6 +149,27 @@ mod tests {
             .read_to_string(&mut out)
             .unwrap();
         out
+    }
+
+    #[test]
+    fn date_format_preserves_numeric_and_formula_cells() {
+        let date = CellFormat::Date(DateStyle::Iso);
+        let table = SheetTable {
+            name: "Dates".into(),
+            hidden: false,
+            rows: vec![vec![
+                Some(cell("45351", date)),
+                Some(ImportedCell {
+                    formula: Some("=A1+1".into()),
+                    ..cell("45352", date)
+                }),
+                Some(cell("45351", CellFormat::General)),
+                Some(cell("45351", CellFormat::Text)),
+            ]],
+        };
+        let bytes = ods_bytes(std::slice::from_ref(&table)).unwrap();
+        let loaded = parse_ods(&bytes).unwrap();
+        assert_eq!(loaded[0].rows, table.rows);
     }
 
     #[test]
