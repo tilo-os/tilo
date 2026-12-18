@@ -7,8 +7,16 @@
 //! the person did there for the app's connection ([`DesktopHandle::take_bar_events`]).
 
 use super::{DesktopHandle, TabId};
-use ui::window_targets::{TargetAction, WindowTarget};
+use ui::window_targets::{TargetAction, WindowControl, WindowTarget};
 use ui::window_toolbar::{SearchOpening, ToolbarEvent, WindowOffer, WindowToolbar};
+
+/// One client's drawn controls relative to the desktop, with their roles and supported actions.
+pub struct ClientControls {
+    pub connection: u64,
+    /// False while the app has announced a different tree that it has yet to draw.
+    pub current: bool,
+    pub controls: Vec<(String, Vec<TargetAction>, WindowControl)>,
+}
 
 /// What the apps in processes of their own asked of their windows' bars since the last update pass,
 /// and what the person did there for them.
@@ -557,8 +565,55 @@ impl DesktopHandle {
     /// does in what it offers.
     #[must_use]
     pub fn window_controls(&self) -> Vec<ui::window_targets::WindowControl> {
-        let shared = self.shared.borrow();
         let mut shown = Vec::new();
+        self.visit_window_controls(None, |_, control| shown.push(control));
+        shown
+    }
+
+    /// The controls published by the client drawing this tab, with their roles and owner.
+    /// Only a settled client surface can be used to aim a physical press. A dialog or a
+    /// different connection taking over the tab invalidates the previous content.
+    pub fn client_controls(
+        &self,
+        tab: TabId,
+        origin: (f64, f64),
+    ) -> Result<ClientControls, &'static str> {
+        let shared = self.shared.borrow();
+        let (owner, drawn) = shared
+            .bars
+            .targets
+            .get(&tab)
+            .ok_or("no_drawn_client_controls")?;
+        if shared.bars.modal.get(owner) == Some(&true) {
+            return Err("client_modal");
+        }
+        let (connection, named) = speaking(&shared.bars, tab).ok_or("no_drawn_client_controls")?;
+        if connection != *owner {
+            return Err("client_owner_changed");
+        }
+        if drawn.is_empty() {
+            return Err("no_drawn_client_controls");
+        }
+        let mut controls = Vec::new();
+        self.visit_window_controls(Some((tab, origin)), |target, control| {
+            controls.push((target.role.clone(), target.actions.clone(), control));
+        });
+        if controls.is_empty() {
+            return Err("client_not_at_origin");
+        }
+        Ok(ClientControls {
+            connection,
+            current: named == drawn,
+            controls,
+        })
+    }
+
+    fn visit_window_controls(
+        &self,
+        only: Option<(TabId, (f64, f64))>,
+        mut visit: impl FnMut(&WindowTarget, WindowControl),
+    ) {
+        let shared = self.shared.borrow();
         for (tab, content) in shared.shown_tabs.content() {
             let Some((_, targets)) = shared.bars.targets.get(&tab) else {
                 continue;
@@ -571,26 +626,31 @@ impl DesktopHandle {
             // that surface is drawn at, which is the well's once the client has committed the
             // room the shell gave it.
             let (x0, y0) = drawn.map_or((content.x0, content.y0), |drawn| (drawn.x0, drawn.y0));
+            if only.is_some_and(|expected| drawn.is_none() || expected != (tab, (x0, y0))) {
+                continue;
+            }
             for target in targets {
-                shown.push(ui::window_targets::WindowControl {
-                    name: target.name.clone(),
-                    identity: target.identity.clone(),
-                    rect: (
-                        x0 + target.rect[0],
-                        y0 + target.rect[1],
-                        target.rect[2] - target.rect[0],
-                        target.rect[3] - target.rect[1],
-                    ),
-                    shown: target
-                        .shown
-                        .map(|[sx0, sy0, sx1, sy1]| (x0 + sx0, y0 + sy0, sx1 - sx0, sy1 - sy0)),
-                    level: target.level,
-                    selected: target.selected,
-                    pressable: target.pressable(),
-                });
+                visit(
+                    target,
+                    WindowControl {
+                        name: target.name.clone(),
+                        identity: target.identity.clone(),
+                        rect: (
+                            x0 + target.rect[0],
+                            y0 + target.rect[1],
+                            target.rect[2] - target.rect[0],
+                            target.rect[3] - target.rect[1],
+                        ),
+                        shown: target
+                            .shown
+                            .map(|[sx0, sy0, sx1, sy1]| (x0 + sx0, y0 + sy0, sx1 - sx0, sy1 - sy0)),
+                        level: target.level,
+                        selected: target.selected,
+                        pressable: target.pressable(),
+                    },
+                );
             }
         }
-        shown
     }
 
     /// Press the control `name` of `tab`'s window: the one *that* window shows, whichever other

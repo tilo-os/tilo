@@ -656,38 +656,143 @@ def live_action(app, resource, action, params=(), peer="12"):
                        "params": [{"name": p, "ty": "text", "required": True} for p in params]}}
 
 
+def client_control(session, request):
+    """Model the socket, keeping guarded dispatch separate from bare pointer input."""
+    if request["op"] == "list_targets" and "client" in request:
+        return {"targets": session.targets(), "stamp": "ab" * 32}
+    if (request["op"] == "click_window_at" and request.get("stamp") == "ab" * 32
+            and type(request.get("target")) is int):
+        return session.guarded(request["x"], request["y"], request["button"])
+    raise AssertionError("unexpected client request")
+
+
 class LiveRows(unittest.TestCase):
     def setUp(self):
         from unittest.mock import Mock
-        self.window = {"app_id": "example", "window": 2, "tab": 8, "rect": [200, 80, 500, 300],
+        self.window = {"app_id": "example", "workspace_id": WORKSPACE, "window": 2, "tab": 8, "rect": [200, 80, 500, 300],
                        "active": True, "frames": 5, "surface": {
                            "mapped": True, "geometry": [200, 120, 500, 260], "covered_by": [],
                            "effect": {"offset": [0, 0], "scale": 1, "opacity": 1},
                            "buffer": {"size": [500, 260]}}}
         self.session = Mock()
-        self.session.click_at.return_value = {"ok": {}}
+        self.session.guarded.return_value = {"ok": {}}
+        self.session.control.side_effect = lambda req: client_control(self.session, req)
         self.session.presented_frames.side_effect = lambda: self.window["frames"]
-        self.listing = {"identity": "list", "name": "Entries", "shown": [220, 150, 440, 210]}
+        self.listing = {"identity": "list", "pressable": True, "name": "Entries", "role": "List",
+                        "rect": [220, 150, 440, 210], "shown": [220, 150, 440, 210], "actions": ["activate"]}
         self.row = {"identity": "open", "name": "one", "rect": [220, 330, 470, 60],
+                    "role": "ListItem", "actions": ["activate", "show-context-menu"],
                     "shown": [220, 330, 460, 45], "pressable": True}
         self.session.targets.return_value = [self.listing, self.row]
 
     def press(self, verify=lambda: None):
         return walk.press_live_row(self.session, lambda: self.window, "one", "open", "list", verify)
 
+    def test_shell_affordances_do_not_decide_where_the_pointer_is_routed(self):
+        self.window.update(workspace_id=WORKSPACE, workspace="Same name")
+        # A shell layout container and the well itself are addressable over the whole client.
+        area = self.window["surface"]["geometry"]
+        shell = [{"name": name, "shown": area, "rect": area, "pressable": True}
+                 for name in ("layout", "8")]
+        self.session.targets.return_value = [*shell, self.listing, self.row]
+        presses = []
+
+        def control(req):
+            self.assertEqual(req["client"], {"window": 2, "tab": 8, "workspace": WORKSPACE,
+                                             "app_id": "example", "geometry": area})
+            if req["op"] == "list_targets":
+                return {"targets": [self.listing, self.row], "stamp": "ab" * 32}
+            presses.append(req)
+            return {"ok": {}}
+
+        self.session.control.side_effect = control
+        self.press()
+        press, = presses
+        self.assertEqual((press["op"], press["stamp"], press["x"], press["y"]),
+                         ("click_window_at", "ab" * 32, 440, 345))
+        self.assertEqual(press["target"], 1)
+        self.session.click_at.assert_not_called()
+        self.session.guarded.assert_not_called()
+
+    def test_an_unbound_listing_or_failed_route_never_falls_back_to_click_at(self):
+        controls = [self.listing, self.row]
+        for reply in ({"targets": controls}, {"targets": controls, "stamp": ""},
+                      {"targets": controls, "stamp": "ab" * 32, "error": "failed"}):
+            self.session.control.side_effect = lambda req: reply
+            with self.subTest(reply=reply), self.assertRaises(walk.Failed):
+                self.press()
+        sent = []
+
+        def refused(req):
+            if req["op"] == "list_targets":
+                return {"stamp": "ab" * 32, "targets": controls}
+            sent.append(req["op"])
+            raise walk.Refused(req["op"], {"code": "shell_surface", "message": "private label"})
+
+        self.session.control.side_effect = refused
+        with self.assertRaisesRegex(walk.Failed, "shell_surface") as failure:
+            self.press()
+        self.assertNotIn("private label", str(failure.exception))
+        self.assertIn("control #1", str(failure.exception))
+        self.assertEqual(sent, ["click_window_at"])
+        self.session.click_at.assert_not_called()
+
+    def test_equal_row_bounds_do_not_authorize_a_changed_client_frame(self):
+        controls = [self.listing, self.row]
+        self.session.control.side_effect = [
+            {"targets": controls, "stamp": stamp * 32} for stamp in ("ab", "ab", "cd")]
+        with self.assertRaises(walk.Failed):
+            self.press()
+        self.assertTrue(all(call.args[0]["op"] == "list_targets"
+                            for call in self.session.control.call_args_list))
+        self.session.click_at.assert_not_called()
+
+    def test_a_well_in_motion_resets_stability_and_is_fatal_at_dispatch(self):
+        controls = {"targets": [self.listing, self.row], "stamp": "ab" * 32}
+        moving = walk.Refused("list_targets", {"code": "client_not_at_origin"})
+        self.session.control.side_effect = [controls, moving, controls, controls, moving]
+        with self.assertRaisesRegex(walk.Failed, "client_not_at_origin"):
+            self.press()
+        self.assertEqual([call.args[0]["op"] for call in self.session.control.call_args_list],
+                         ["list_targets"] * 5)
+        self.session.guarded.assert_not_called()
+        self.session.click_at.assert_not_called()
+
+    def test_a_menu_only_row_cannot_open_and_an_activation_cannot_show_a_menu(self):
+        for right, action in [(False, "show-context-menu"), (True, "activate")]:
+            self.row["actions"] = [action]
+            with self.subTest(action=action), self.assertRaisesRegex(walk.Failed, "offers no"):
+                walk.press_live_row(self.session, lambda: self.window, "one", "open", "list",
+                                    lambda: None, context_menu=right)
+        self.session.guarded.assert_not_called()
+        self.session.click_at.assert_not_called()
+
+    def test_an_unlabelled_client_obstruction_reports_safe_geometry_only(self):
+        overlay = dict(self.row, name="private", identity=None, shown=[420, 320, 80, 60])
+        self.session.targets.return_value.append(overlay)
+        with self.assertRaisesRegex(walk.Failed, "control #2") as failure:
+            self.press()
+        self.assertIn("(420, 320, 80, 60)", str(failure.exception))
+        self.assertNotIn("private", str(failure.exception))
+        self.session.guarded.assert_not_called()
+        self.session.click_at.assert_not_called()
+
     def test_scrolled_window_origin_and_list_clip_bound_the_single_press(self):
         result = self.press()
         self.assertEqual(result["shown"], (220, 330, 440, 30))
-        self.session.click_at.assert_called_once_with(440, 345)
-        self.session.control.assert_not_called()
+        self.session.guarded.assert_called_once_with(440, 345, "left")
+        self.session.click_at.assert_not_called()
         result = walk.into_view(self.session, "one", self.window, self.row)
         self.assertEqual(result["shown"], [220, 330, 460, 45])
-        self.session.control.assert_not_called()
+        self.session.click_at.assert_not_called()
+        self.session.guarded.assert_called_once()
 
     def test_after_a_wheel_the_pressed_row_is_the_one_the_window_now_shows(self):
         self.row.update(rect=[220, 425, 440, 30], shown=None)
 
         def scroll(request):
+            if request["op"] != "scroll":
+                return client_control(self.session, request)
             self.assertEqual(request["op"], "scroll")
             self.assertLess(request["dy"], 0)
             self.assertEqual(request["y"], 250)
@@ -697,13 +802,15 @@ class LiveRows(unittest.TestCase):
 
         self.session.control.side_effect = scroll
         self.assertTrue(self.press()["scrolled"])
-        self.session.click_at.assert_called_once_with(440, 295)
-        self.session.control.assert_called_once()
+        self.session.guarded.assert_called_once_with(440, 295, "left")
+        self.assertEqual(sum(call.args[0]["op"] == "scroll" for call in self.session.control.call_args_list), 1)
 
     def test_disappearance_after_a_turn_cannot_fall_back_to_a_label_or_old_rect(self):
         self.row.update(rect=[220, 425, 440, 30], shown=None)
 
         def scroll(request):
+            if request["op"] != "scroll":
+                return client_control(self.session, request)
             self.window["frames"] += 1
             self.session.targets.return_value = [self.listing, dict(self.row, identity="other")]
             return {"ok": {}}
@@ -712,10 +819,12 @@ class LiveRows(unittest.TestCase):
         with self.assertRaises(walk.Failed):
             self.press()
         self.session.click_at.assert_not_called()
+        self.session.guarded.assert_not_called()
 
     def test_last_sample_must_still_show_the_same_enabled_unobstructed_row(self):
         for change in ({"shown": None}, {"name": "other"}, {"identity": "other"},
-                       {"rect": [220, 325, 470, 60]}, {"pressable": False}):
+                       {"rect": [220, 325, 470, 60]}, {"pressable": False, "actions": []},
+                       {"actions": []}, {"actions": ["unknown"]}, {"role": None}):
             self.session.targets.return_value = [self.listing, self.row]
             with self.subTest(change=change), self.assertRaises(walk.Failed):
                 self.press(lambda: setattr(self.session.targets, "return_value",
@@ -725,9 +834,11 @@ class LiveRows(unittest.TestCase):
             with self.assertRaises(walk.Failed):
                 self.press()
         self.session.click_at.assert_not_called()
+        self.session.guarded.assert_not_called()
 
     def test_changed_active_window_or_popup_at_the_final_sample_gets_no_press(self):
         for changed in ({"active": False}, {"tab": 9}, {"window": 3}, {"app_id": "elsewhere"},
+                        {"workspace_id": OTHER_WORKSPACE},
                         {"surface": dict(self.window["surface"], covered_by=[4])},
                         {"surface": dict(self.window["surface"], mapped=False)}):
             initial = self.window.copy()
@@ -735,6 +846,7 @@ class LiveRows(unittest.TestCase):
                 self.press(lambda: self.window.update(changed))
             self.window = initial
         self.session.click_at.assert_not_called()
+        self.session.guarded.assert_not_called()
 
     def test_a_reflow_and_adjacent_row_require_new_stable_bounds(self):
         first = dict(self.row, rect=[220, 210, 400, 36], shown=[220, 210, 400, 36])
@@ -742,33 +854,36 @@ class LiveRows(unittest.TestCase):
         current = [self.listing, adjacent, self.row]
         self.session.targets.side_effect = [[self.listing, first], current, current, current]
         self.press()
-        self.session.click_at.assert_called_once_with(440, 345)
+        self.session.guarded.assert_called_once_with(440, 345, "left")
 
     def test_a_different_surface_origin_rejects_the_final_sample(self):
         def translate():
             self.window["surface"]["geometry"] = [800, 120, 500, 260]
         with self.assertRaises(walk.Failed):
             self.press(translate)
-        self.session.control.assert_not_called()
         self.session.click_at.assert_not_called()
+        self.session.guarded.assert_not_called()
 
     def test_failed_wheel_ack_is_final_even_if_the_row_moves(self):
         self.row.update(rect=[220, 425, 440, 30], shown=None)
         def scroll(request):
+            if request["op"] != "scroll":
+                return client_control(self.session, request)
             self.window["frames"] += 1
             self.row.update(rect=[220, 280, 440, 30], shown=[220, 280, 440, 30])
             return {"ok": {}, "error": "uncertain"}
         self.session.control.side_effect = scroll
         with self.assertRaisesRegex(walk.Failed, "not acknowledged"):
             self.press()
-        self.session.control.assert_called_once()
+        self.assertEqual(sum(call.args[0]["op"] == "scroll" for call in self.session.control.call_args_list), 1)
         self.session.click_at.assert_not_called()
+        self.session.guarded.assert_not_called()
 
     def test_an_uncertain_pointer_result_does_not_repeat_the_open(self):
-        self.session.click_at.return_value = {"ok": {}, "error": "uncertain"}
+        self.session.guarded.return_value = {"ok": {}, "error": "uncertain"}
         with self.assertRaisesRegex(walk.Failed, "not acknowledged"):
             self.press()
-        self.session.click_at.assert_called_once()
+        self.session.guarded.assert_called_once()
 
 
 class FilesDispatch(unittest.TestCase):
@@ -796,6 +911,8 @@ class FilesDispatch(unittest.TestCase):
         self.responses = {"selected_entries": [], "clipboard_status": '{"paths":["walk.png"],"cut":false}'}
 
     def control(self, request):
+        if "op" in request:
+            return client_control(self.session, request)
         message = request["message"]
         if "CatalogueRequest" in message:
             return live_page(self.offered, self.app, peer=self.peer)
@@ -1088,13 +1205,15 @@ class FilesDispatch(unittest.TestCase):
         self.session.windows.side_effect = lambda ident=None: [] if ident == app else [self.window]
         self.offered.append(live_action(self.app, self.root, "open_entry", ["path"]))
         self.session.targets.return_value = [
-            {"identity": self.root + "\x1ftouch_entry", "shown": [200, 190, 500, 300]},
+            {"identity": self.root + "\x1ftouch_entry", "pressable": True, "name": "Files", "role": "List",
+             "actions": ["activate"], "rect": [200, 190, 500, 300], "shown": [200, 190, 500, 300]},
             {"identity": self.root + "\x1fopen_entry", "name": name, "pressable": True,
+             "role": "ListItem", "actions": ["activate", "show-context-menu"],
              "rect": [200, 210, 490, 38], "shown": [200, 210, 490, 38]}]
-        self.session.click_at.return_value = {"ok": {}}
+        self.session.guarded.return_value = {"ok": {}}
         result = self.driver.op(row)
         self.assertEqual(result["path"], name)
-        self.session.click_at.assert_called_once_with(445, 229)
+        self.session.guarded.assert_called_once_with(445, 229, "left")
         self.session.key.assert_not_called()
         self.assertEqual([c["target"]["address"]["action"] for c in self.calls], ["read", "read"])
         self.session.windows.side_effect = None
@@ -1183,6 +1302,8 @@ class FilesDispatch(unittest.TestCase):
         self.offered.append(action)
         self.session.targets.return_value = [
             {"name": name, "identity": identity, "rect": bounds, "shown": bounds, "pressable": True,
+             "role": "ListItem" if identity == go else "List",
+             "actions": ["activate", "show-context-menu"] if identity == go else ["activate"],
              "level": None, "selected": False}
             for name, identity, bounds in [
                 ("Files", self.root + "\x1ftouch_entry", [280, 108, 700, 606]),
@@ -1190,13 +1311,18 @@ class FilesDispatch(unittest.TestCase):
                 ("Projects", go, [280, 144, 684, 36])]]
         presses = []
         def control(req):
-            if "op" not in req:
+            if req.get("op") != "click_window_at":
                 return self.control(req)
             presses.append(req)
             return {"ok": {}}
         self.session.control.side_effect = control
         self.driver.op(spec)
-        self.assertEqual(presses, [{"op": "click_at", "button": "right", "x": 622, "y": 162}])
+        press, = presses
+        self.assertEqual((press["op"], press["button"], press["x"], press["y"]),
+                         ("click_window_at", "right", 622, 162))
+        self.assertEqual(press["client"]["workspace"], WORKSPACE)
+        self.assertEqual(press["target"], 2)
+        self.session.click_at.assert_not_called()
         self.session.click_named.assert_not_called()
         self.session.click_doing.assert_not_called()
 
@@ -1371,13 +1497,15 @@ class FilesPackage(unittest.TestCase):
             live_action(store, resource, verb) for verb in ("read", "import_package", "install_reviewed")]
         self.reads = Mock()
         def control(req):
+            if "op" in req:
+                return client_control(session, req)
             if "CatalogueRequest" in req["message"]:
                 return live_page(session.actions.return_value, store)
             call = req["message"]["Invoke"]
             return walk.real_apps.frame({"Receipt": {"invocation": call["invocation"],
                                                       "status": self.reads(call)}})
         session.control.side_effect = control
-        session.click_at.return_value = {"ok": {}}
+        session.guarded.return_value = {"ok": {}}
         self.driver = walk.Walk(spec, "tl", session.state, session.state, session=session)
         self.driver.step_on = None
         signer = "1234567890abcdef" * 4
@@ -1397,21 +1525,27 @@ class FilesPackage(unittest.TestCase):
         value = {"item": resource, "fields": self.fields}
         self.reads.return_value = {"Completed": {"output": {"value": value}}}
         self.targets = session.targets.return_value = [
-            {"name": name, "shown": [10, 10, 50, 20], "pressable": False}
+            {"name": name, "shown": [10, 10, 50, 20], "rect": [10, 10, 50, 20],
+             "role": "Label", "actions": [], "pressable": False}
             for name in ["Counter", "Unverified publisher",
                          "Signed with key 1234 5678 90ab cdef. Install it only if you know who made it.",
                          "Install reviewed package"]]
-        self.targets[-1].update(identity=resource + "\x1finstall_reviewed", pressable=True)
+        self.targets[-1].update(identity=resource + "\x1finstall_reviewed", pressable=True,
+                                role="Button", actions=["activate"])
 
     def reviewed(self):
         found = self.driver.op(self.review)
         self.driver.steps.append({"id": "package", "ops": [{**self.review, "found": found}]})
         self.session.click_at.assert_not_called()
+        self.session.guarded.assert_not_called()
 
     def test_only_the_reviewed_file_is_pressed_once_after_two_reads(self):
         self.reviewed()
         result = self.driver.op(self.press)
-        self.session.click_at.assert_called_once_with(35, 20)
+        self.session.guarded.assert_called_once_with(35, 20, "left")
+        press, = [c.args[0] for c in self.session.control.call_args_list
+                  if c.args[0].get("op") == "click_window_at"]
+        self.assertEqual((press["target"], press["client"]["workspace"]), (3, WORKSPACE))
         self.assertEqual(self.reads.call_count, 2)
         for call in self.reads.call_args_list:
             self.assertEqual(call.args[0]["target"], {"provider": "12", "address": {
@@ -1445,7 +1579,7 @@ class FilesPackage(unittest.TestCase):
         with self.assertRaisesRegex(walk.Failed, "provider changed"):
             self.driver.op(read)
         self.assertEqual(self.reads.call_count, 3)
-        self.session.click_at.assert_called_once()
+        self.session.guarded.assert_called_once()
 
     def test_store_aliases_are_never_the_document_that_authorizes_install(self):
         store = "so.tilo.store"
@@ -1459,6 +1593,7 @@ class FilesPackage(unittest.TestCase):
         with self.assertRaises(walk.Failed):
             self.driver.op(self.press)
         self.session.click_at.assert_not_called()
+        self.session.guarded.assert_not_called()
 
     def test_only_one_store_root_with_its_own_read_and_install_can_be_reviewed(self):
         rows = self.session.actions.return_value
@@ -1470,6 +1605,7 @@ class FilesPackage(unittest.TestCase):
                     self.driver.op(self.review)
         self.reads.assert_not_called()
         self.session.click_at.assert_not_called()
+        self.session.guarded.assert_not_called()
 
     def test_install_rechecks_the_actual_control_and_window_after_the_workspace(self):
         from unittest.mock import patch
@@ -1500,14 +1636,15 @@ class FilesPackage(unittest.TestCase):
         with self.assertRaisesRegex(walk.Failed, "workspace"):
             self.driver.op(self.press)
         self.session.click_at.assert_not_called()
+        self.session.guarded.assert_not_called()
 
-    def test_only_the_owning_shell_frame_can_surround_the_install_control(self):
+    def test_a_client_cannot_pose_as_the_shell_frame_around_install(self):
         window, = self.session.windows.return_value
         area = window["rect"]
         self.assertEqual(window["surface"]["geometry"], area)
         frame = {"name": "App Store", "rect": area, "shown": area, "pressable": True,
+                 "role": "Window", "actions": ["activate"],
                  "identity": "tl:so.tilo.shell:root-oomdh5mi\x1fstrip\x1fbring_forward"}
-        self.targets.append(frame)
         self.reviewed()
         for other in (frame, dict(frame, name="Other"), dict(frame, shown=[0, 0, 400, 200]),
                       dict(frame, identity="tl:other:root-a\x1fstrip\x1fbring_forward")):
@@ -1516,6 +1653,7 @@ class FilesPackage(unittest.TestCase):
                 self.driver.op(self.press)
             self.targets.pop()
         self.session.click_at.assert_not_called()
+        self.session.guarded.assert_not_called()
 
     def test_review_rejects_a_foreign_receipt_even_if_the_payload_matches(self):
         control = self.session.control.side_effect
@@ -1528,6 +1666,7 @@ class FilesPackage(unittest.TestCase):
         with self.assertRaisesRegex(walk.Failed, "no unambiguous result"):
             self.driver.op(self.review)
         self.session.click_at.assert_not_called()
+        self.session.guarded.assert_not_called()
 
     def test_a_store_title_does_not_establish_workspace_ownership(self):
         self.reviewed()
@@ -1540,6 +1679,7 @@ class FilesPackage(unittest.TestCase):
         with self.assertRaises(walk.Failed):
             self.driver.op(self.press)
         self.session.click_at.assert_not_called()
+        self.session.guarded.assert_not_called()
 
     def test_store_review_must_be_the_handler_that_opened_the_file(self):
         self.reviewed()
@@ -1547,15 +1687,16 @@ class FilesPackage(unittest.TestCase):
         with self.assertRaises(walk.Failed):
             self.driver.op(self.press)
         self.session.click_at.assert_not_called()
+        self.session.guarded.assert_not_called()
 
     def test_install_never_retries_an_uncertain_press(self):
         self.reviewed()
-        self.session.click_at.return_value = {"ok": {}, "error": "lost"}
+        self.session.guarded.return_value = {"ok": {}, "error": "lost"}
         with self.assertRaisesRegex(walk.Failed, "acknowledged"):
             self.driver.op(self.press)
         with self.assertRaisesRegex(walk.Failed, "already pressed"):
             self.driver.op(self.press)
-        self.session.click_at.assert_called_once_with(35, 20)
+        self.session.guarded.assert_called_once_with(35, 20, "left")
 
     def test_a_ready_store_does_not_replace_a_successful_step(self):
         self.reviewed()
@@ -1566,6 +1707,7 @@ class FilesPackage(unittest.TestCase):
             with self.assertRaises(walk.Failed):
                 self.driver.op(self.press)
         self.session.click_at.assert_not_called()
+        self.session.guarded.assert_not_called()
         for records in [[], [{"id": "package-install", "ops": []}],
                         [{"id": "package-install", "failed": "no receipt"}]]:
             self.driver.steps = records
@@ -1600,6 +1742,7 @@ class FilesPackage(unittest.TestCase):
             with self.assertRaises(walk.Failed):
                 self.driver.op(self.press)
         self.session.click_at.assert_not_called()
+        self.session.guarded.assert_not_called()
 
 
 class TheAskAStepAnswers(unittest.TestCase):

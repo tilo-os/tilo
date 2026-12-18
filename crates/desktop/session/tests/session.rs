@@ -351,6 +351,272 @@ fn invoke_with(session: &mut Session, resource: &str, action: &str, arguments: &
 
 use crate::common::helpers::invoke_empty as invoke;
 
+/// The shell publishes the well by its place as well as drawing the client there. Only the
+/// client's drawn frame describes the controls a pointer routed into that surface reaches.
+#[test]
+fn a_checked_press_reaches_the_client_through_its_shell_well() {
+    use crate::common::control;
+    use serde_json::json;
+    use ui::window_targets::{TargetAction, WindowTarget};
+
+    let _settled = tilo_ui_base::motion::testing::settled();
+    let dir = tempfile::tempdir().unwrap();
+    let socket = dir.path().join("control.sock");
+    let mut session = crate::common::headless(Options {
+        collab: false,
+        test_control: Some(socket.clone()),
+        ..Options::default()
+    });
+    let app = "org.example.Folder";
+    let mut client = mapped(&mut session, app);
+    let (id, _) = window(session.compositor(), app).unwrap();
+    let layout = session.desktop().with_policy(|policy| policy.placement());
+    let (_, well) = layout.shown.iter().find(|(win, _)| *win == id).unwrap();
+    #[allow(clippy::cast_possible_truncation, reason = "the well's logical size")]
+    let size = (well.width().round() as i32, well.height().round() as i32);
+    take_size(&mut session, &mut client, app, size);
+    let tab = session.handle().focused_tab().expect("active client tab");
+    let (id, (x, y, w, h)) = window(session.compositor(), app).unwrap();
+    let target = WindowTarget {
+        role: "ListItem".into(),
+        name: "One".into(),
+        identity: Some("document\u{1f}open".into()),
+        rect: [20., 40., 160., 76.],
+        shown: Some([20., 48., 160., 76.]),
+        actions: vec![TargetAction::Activate],
+        level: None,
+        selected: false,
+    };
+    session
+        .handle()
+        .declare_targets(tab, 41, vec![target.clone()]);
+    let scope = json!({"tab": tab, "window": id, "app_id": app, "workspace": active_workspace(&session),
+                       "geometry": [x, y, w, h]});
+    let all = control(&mut session, &socket, &json!({"op": "list_targets"}));
+    let well_id = tab.to_string();
+    assert!(
+        all["targets"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|t| t["name"].as_str() == Some(well_id.as_str())
+                && t["pressable"] == true
+                && t["identity"].is_null()),
+        "the well itself is a named affordance"
+    );
+    let list = json!({"op": "list_targets", "client": scope});
+    let drawn = control(&mut session, &socket, &list);
+    assert_eq!(
+        drawn["targets"].as_array().map(Vec::len),
+        Some(1),
+        "only the client row"
+    );
+    assert_eq!(drawn["targets"][0]["role"], "ListItem");
+    assert_eq!(drawn["targets"][0]["actions"], json!(["activate"]));
+    assert_eq!(
+        drawn["targets"][0]["shown"],
+        json!([f64::from(x + 20), f64::from(y + 48), 140., 28.])
+    );
+    let press = json!({"op": "click_window_at", "client": scope, "stamp": drawn["stamp"],
+                       "target": 0, "x": x + 90, "y": y + 62});
+    for (field, wrong) in [
+        ("tab", json!(tab + 1)),
+        ("window", json!(id + 1)),
+        ("app_id", json!("org.example.Other")),
+        ("workspace", json!("different")),
+        ("geometry", json!([x, y + 1, w, h])),
+    ] {
+        let mut stale = list.clone();
+        stale["client"][field] = wrong;
+        assert!(
+            control(&mut session, &socket, &stale)
+                .get("error")
+                .is_some()
+        );
+    }
+    let mut outside = press.clone();
+    outside["y"] = json!(y + 41);
+    assert_eq!(
+        control(&mut session, &socket, &outside)["error"]["code"],
+        "target_missed"
+    );
+    let mut missing = press.clone();
+    missing["target"] = json!(1);
+    assert_eq!(
+        control(&mut session, &socket, &missing)["error"]["code"],
+        "target_missed"
+    );
+    let mut menu = press.clone();
+    menu["button"] = json!("right");
+    assert_eq!(
+        control(&mut session, &socket, &menu)["error"]["code"],
+        "target_missed",
+        "the row offers activation only"
+    );
+    assert_eq!(control(&mut session, &socket, &press), json!({"ok": {}}));
+    pump(&mut session, &mut [&mut client], |_, clients| {
+        clients[0].seen.buttons.len() >= 2
+    });
+    assert_eq!(client.seen.buttons, [(0x110, true), (0x110, false)]);
+    session.handle().set_connection_modal(41, true);
+    assert_eq!(
+        control(&mut session, &socket, &press)["error"]["code"],
+        "client_modal"
+    );
+    session.handle().set_connection_modal(41, false);
+    session.handle().declare_targets(
+        tab,
+        41,
+        vec![WindowTarget {
+            name: "Other".into(),
+            ..target.clone()
+        }],
+    );
+    assert_eq!(
+        control(&mut session, &socket, &press)["error"]["code"],
+        "client_changed"
+    );
+    session
+        .handle()
+        .declare_targets(tab, 42, vec![target.clone()]);
+    assert_eq!(
+        control(&mut session, &socket, &press)["error"]["code"],
+        "client_changed"
+    );
+
+    // A real shell banner passes over the well. Where it draws the shell takes the pointer,
+    // even though the same client continues to hold the keyboard and offer its control.
+    session
+        .notices()
+        .post(tilo_notifications_service::centre::Notification::new(
+            "Backup", "Done",
+        ));
+    let (left, top, width, height) =
+        crate::common::wait_for(&mut session, "the banner", |session| {
+            session.shell_drawn_text_bounds("Done")
+        });
+    let (cx, cy) = (left + width / 2., top + height / 2.);
+    let (local_x, local_y) = (cx - f64::from(x), cy - f64::from(y));
+    assert!(
+        local_x > 0. && local_x < f64::from(w) && local_y > 0. && local_y < f64::from(h),
+        "banner point {cx},{cy} in client {x},{y} {w}x{h}"
+    );
+    let bounds = [local_x - 2., local_y - 2., local_x + 2., local_y + 2.];
+    session.handle().declare_targets(
+        tab,
+        42,
+        vec![WindowTarget {
+            rect: bounds,
+            shown: Some(bounds),
+            ..target.clone()
+        }],
+    );
+    let drawn = control(&mut session, &socket, &list);
+    let covered = json!({"op": "click_window_at", "client": scope, "stamp": drawn["stamp"],
+                         "target": 0, "x": cx, "y": cy});
+    assert_eq!(
+        control(&mut session, &socket, &covered)["error"]["code"],
+        "shell_surface"
+    );
+    assert!(session.shell_control("Dismiss").is_some());
+    session
+        .handle()
+        .declare_targets(tab, 42, vec![target.clone()]);
+    let mut uncovered = press.clone();
+    uncovered["stamp"] = control(&mut session, &socket, &list)["stamp"].clone();
+    assert!(uncovered["stamp"].is_string());
+    invoke(&mut session, tilo_session::SESSION_RESOURCE, "power-menu");
+    assert_eq!(
+        session
+            .read(tilo_session::shell::state::POWER_MENU)
+            .unwrap()["open"],
+        true
+    );
+    let denial = control(&mut session, &socket, &uncovered);
+    assert_eq!(denial["error"]["code"], "overlay_active", "{denial}");
+    assert_eq!(
+        session
+            .read(tilo_session::shell::state::POWER_MENU)
+            .unwrap()["open"],
+        true
+    );
+    client.exchange();
+    assert_eq!(
+        client.seen.buttons.len(),
+        2,
+        "no press into a dialog, replacement, banner or menu"
+    );
+    invoke(
+        &mut session,
+        tilo_session::shell::state::POWER_MENU,
+        "close",
+    );
+    // Closing a menu can temporarily take the well off stage. Wait for the shell to
+    // place the same client at its drawn position before testing new content.
+    crate::common::until(
+        &mut session,
+        "the drawn row after closing the menu",
+        |session| {
+            session.desktop().window_controls().iter().any(|row| {
+                row.identity == target.identity
+                    && row.shown == Some((f64::from(x + 20), f64::from(y + 48), 140., 28.))
+            })
+        },
+    );
+    let reopened = control(&mut session, &socket, &list);
+    assert_eq!(reopened["stamp"], uncovered["stamp"], "{reopened}");
+
+    // The app can name an updated row before it has drawn it. Only a fresh listing of
+    // the newly drawn control can authorize a press, even when the action id is reused.
+    let moved = WindowTarget {
+        rect: [20., 80., 160., 116.],
+        shown: Some([20., 80., 160., 108.]),
+        actions: vec![TargetAction::Activate, TargetAction::ShowContextMenu],
+        ..target
+    };
+    session
+        .handle()
+        .declare_press_names(tab, 43, vec![moved.clone()]);
+    assert_eq!(
+        control(&mut session, &socket, &uncovered)["error"]["code"],
+        "client_owner_changed"
+    );
+    session
+        .handle()
+        .declare_press_names(tab, 42, vec![moved.clone()]);
+    assert_eq!(
+        control(&mut session, &socket, &uncovered)["error"]["code"],
+        "client_pending"
+    );
+    session.handle().declare_targets(tab, 42, vec![moved]);
+    assert_eq!(
+        control(&mut session, &socket, &uncovered)["error"]["code"],
+        "client_changed"
+    );
+    menu["stamp"] = control(&mut session, &socket, &list)["stamp"].clone();
+    assert_eq!(
+        control(&mut session, &socket, &menu)["error"]["code"],
+        "target_missed"
+    );
+    menu["y"] = json!(y + 96);
+    assert_eq!(control(&mut session, &socket, &menu), json!({"ok": {}}));
+    pump(&mut session, &mut [&mut client], |_, clients| {
+        clients[0].seen.buttons.len() >= 4
+    });
+    assert_eq!(&client.seen.buttons[2..], [(0x111, true), (0x111, false)]);
+
+    let mut other = mapped(&mut session, "org.example.Other");
+    assert_ne!(session.handle().focused_tab(), Some(tab));
+    assert_eq!(
+        control(&mut session, &socket, &menu)["error"]["code"],
+        "inactive_client"
+    );
+    client.exchange();
+    other.exchange();
+    assert_eq!(client.seen.buttons.len(), 4);
+    assert!(other.seen.buttons.is_empty());
+}
+
 #[test]
 fn a_window_becomes_a_tab_of_the_strip_and_shows_where_the_strip_lays_it_out() {
     let _settled = tilo_ui_base::motion::testing::settled();

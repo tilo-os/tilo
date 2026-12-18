@@ -2196,6 +2196,14 @@ impl Compositor {
         (pointer.x, pointer.y)
     }
 
+    /// Check that a plain press would reach the focused window's own client surface.
+    ///
+    /// # Errors
+    /// The reason the seat after motion or the current hit test disagrees with that window.
+    pub fn check_window_pointer(&self, id: u64, at: (f64, f64)) -> Result<(), &'static str> {
+        self.data.state.check_window_pointer(id, at)
+    }
+
     /// Hide the pointer while the person's keyboard and pointer drive another of their devices, and
     /// show it again where it waited when they come back.
     pub fn park_pointer(&mut self, parked: bool) {

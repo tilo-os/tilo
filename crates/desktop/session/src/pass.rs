@@ -1314,6 +1314,7 @@ fn session<'a>(
         apps_kept: *shared.app_stores.borrow() == crate::app_stores::AppStores::Kept,
         apps_in_workspace: shared.app_stores.borrow().to_string(),
         handle: &shared.handle,
+        desktop: &shared.desktop,
         overlays: &shared.overlays,
         overview: &shared.overview,
         view: shared.view.as_deref(),

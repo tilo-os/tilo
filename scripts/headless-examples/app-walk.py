@@ -2115,6 +2115,67 @@ def window_frame(window, targets):
     return frames[0] if len(frames) == 1 else None
 
 
+def client_targets(session, window):
+    """The drawn controls of this client alone. A session without a bound listing cannot press."""
+    def valid(t):
+        return (isinstance(t, dict) and isinstance(t.get("name"), str)
+                and isinstance(t.get("role"), str) and t["role"]
+                and isinstance(t.get("actions"), list)
+                and all(a in ("activate", "show-context-menu") for a in t["actions"])
+                and t.get("pressable") is bool(t["actions"])
+                and "shown" in t and (t["shown"] is None or
+                    (isinstance(t["shown"], list) and intersection(t["shown"]))))
+
+    client = {"window": window["window"], "tab": window["tab"], "app_id": window["app_id"],
+              "workspace": window["workspace_id"], "geometry": window["surface"]["geometry"]}
+    reply = session.control({"op": "list_targets", "client": client})
+    if (not isinstance(reply, dict) or set(reply) != {"stamp", "targets"}
+            or not isinstance(reply["stamp"], str) or not re.fullmatch("[0-9a-f]{64}", reply["stamp"])
+            or not isinstance(reply["targets"], list)
+            or not all(valid(t) for t in reply["targets"])):
+        raise Failed("no bound client controls for the focused window")
+    return reply["targets"], {"client": client, "stamp": reply["stamp"]}
+
+
+def clear_client_point(window, offered, point, target, listing=None, *, context_menu=False):
+    """Only the compositor can tell whether a shell surface would take this point.
+    Inside the client, refuse every competing press, including unlabelled controls."""
+    cx, cy = point
+    needed = "show-context-menu" if context_menu else "activate"
+    part = intersection(target.get("rect"), target.get("shown"), window["surface"]["geometry"])
+    if (needed not in target["actions"] or not part or not
+            (part[0] <= cx < part[0] + part[2] and part[1] <= cy < part[1] + part[3])):
+        raise Failed(f"the client offers no {needed} at {point}")
+    chosen = None
+    for index, other in enumerate(offered):
+        if other is target:
+            chosen = index
+            continue
+        if other is listing or not other["pressable"] or other["shown"] is None:
+            continue
+        x, y, w, h = other["shown"]
+        if x <= cx < x + w and y <= cy < y + h:
+            # No labels, document keys or user content in a refusal.
+            raise Failed(f"client control #{index} at {(x, y, w, h)} covers {point} of {part} "
+                         f"in window {window['window']} tab {window['tab']} frame {window.get('frames')}")
+    if chosen is None:
+        raise Failed("no matching drawn client control")
+    return chosen
+
+
+def click_client(session, guard, point, *, context_menu=False):
+    """One physical press, only if the same client frame would receive the pointer."""
+    request = {"op": "click_window_at", **guard, "x": point[0], "y": point[1],
+               "button": "right" if context_menu else "left"}
+    try:
+        return session.control(request)
+    except Refused as error:
+        client = guard["client"]
+        raise Failed(f"window {client['window']} tab {client['tab']} control #{guard['target']} "
+                     f"at {point} in {client['geometry']} "
+                     f"refused the press ({error.code})") from None
+
+
 def press_live_row(session, window_of, name, identity, list_identity, verify, context_menu=False):
     """Press once after the exact list, row and owning surface agree across samples.
     The caller checks the model path and action again before the final hit test."""
@@ -2123,7 +2184,8 @@ def press_live_row(session, window_of, name, identity, list_identity, verify, co
     def current_window():
         nonlocal owner
         window = window_of()
-        instance = (window.get("app_id"), window.get("window"), window.get("tab"))
+        instance = (window.get("app_id"), window.get("window"), window.get("tab"),
+                    window.get("workspace_id"))
         if not all(instance) or window.get("active") is not True or owner not in (None, instance):
             raise Failed("the list window changed or lost focus")
         owner = instance
@@ -2136,7 +2198,7 @@ def press_live_row(session, window_of, name, identity, list_identity, verify, co
     def sample():
         window = current_window()
         area = window["surface"]["geometry"]
-        offered = session.targets()
+        offered, guard = client_targets(session, window)
         rows = [t for t in offered if t.get("name") == name and t.get("identity") == identity]
         lists = [t for t in offered if t.get("identity") == list_identity and drawn(t)]
         if len(rows) != 1 or len(lists) != 1 or rows[0].get("pressable") is not True:
@@ -2148,20 +2210,12 @@ def press_live_row(session, window_of, name, identity, list_identity, verify, co
         if part:
             x, y, w, h = part
             cx, cy = x + w / 2, y + h / 2
-            frame = window_frame(window, offered)
-            for other in offered:
-                if other is row or other is listing or other is frame or not other.get("pressable"):
-                    continue
-                shown = other.get("shown")
-                if not shown:
-                    continue
-                a, b, wide, high = shown
-                if a <= cx < a + wide and b <= cy < b + high:
-                    raise Failed(f"another control covers the row for {name}")
+            guard["target"] = clear_client_point(window, offered, (cx, cy), row, listing,
+                                                 context_menu=context_menu)
         latest = current_window()
         if latest["surface"]["geometry"] != area:
             raise Failed("window changed during the row lookup")
-        return latest, dict(row, shown=part, list_area=listing["shown"])
+        return latest, dict(row, shown=part, list_area=listing["shown"], guard=guard)
 
     def bounds(window, row):
         surface = window["surface"]
@@ -2169,14 +2223,22 @@ def press_live_row(session, window_of, name, identity, list_identity, verify, co
                 or surface.get("effect") != {"offset": [0, 0], "scale": 1, "opacity": 1}):
             return None
         return (window["window"], window["tab"], tuple(window["rect"]), tuple(surface["geometry"]),
-                tuple(row["list_area"]), tuple(row["rect"]), row["shown"])
+                tuple(row["list_area"]), tuple(row["rect"]), row["shown"], row["guard"]["stamp"])
 
     scrolled = False
     previous = None
 
     def ready():
         nonlocal scrolled, previous
-        window, row = sample()
+        try:
+            window, row = sample()
+        except Refused as error:
+            # The shell can be placing the client again as a menu closes. Only the
+            # initial observations may wait for placement. A final check or press is final.
+            if error.code != "client_not_at_origin":
+                raise
+            previous = None
+            return None
         if not row["shown"]:
             previous = None
             scrolled = True
@@ -2195,14 +2257,10 @@ def press_live_row(session, window_of, name, identity, list_identity, verify, co
     window, row = sample()
     if bounds(window, row) != anchor:
         raise Failed(f"the row moved before the press on {name}")
-    x, y, w, h = anchor[-1]
+    x, y, w, h = anchor[6]
     point = (x + w / 2, y + h / 2)
     pressed_at = time.time()
-    if context_menu:
-        reply = session.control({"op": "click_at", "button": "right",
-                                 "x": point[0], "y": point[1]})
-    else:
-        reply = session.click_at(*point)
+    reply = click_client(session, row["guard"], point, context_menu=context_menu)
     if reply != {"ok": {}}:
         raise Failed(f"press on {name} was not acknowledged")
     return {"path": name, "identity": identity, "window": anchor[0], "tab": anchor[1],
@@ -6319,15 +6377,15 @@ class Walk:
         return window, area
 
     def install_target(self, value, review):
-        window, area = self.store_window(self.packages[value["file"]][0])
+        workspace = self.packages[value["file"]][0]
+        window, area = self.store_window(workspace)
         warning = f"Signed with key {review['key']}. Install it only if you know who made it."
         button = "Install reviewed package"
         names = [value["title"], "Unverified publisher", warning, button]
         forbidden = ["Package installed. Open it from its app details.",
                      "App Store wants to use the internet", "Package verified"]
-        # The session lists every offered surface. Include differently named
-        # controls too: an overlay could receive the pointer at this point.
-        offered = self.session.targets()
+        # The warning and action must both come from the client that will take the press.
+        offered, guard = client_targets(self.session, dict(window, workspace_id=workspace))
         shown = self.targets_inside(area, offered)
         labels = [t["name"] for t in shown]
         if (any(label not in labels for label in names)
@@ -6341,15 +6399,9 @@ class Walk:
                 or buttons[0].get("pressable") is not True or not buttons[0].get("shown")):
             raise Failed("expected one visible, enabled Store install action")
         x, y, w, h = part_to_press(button, buttons[0])
-        frame = window_frame(window, offered)
-        for other in offered:
-            if other is buttons[0] or other is frame or not other.get("pressable") or not drawn(other):
-                continue
-            a, b, width, height = part_to_press(other["name"], other)
-            if a <= x + w / 2 < a + width and b <= y + h / 2 < b + height:
-                raise Failed("another control covers the Install button")
+        guard["target"] = clear_client_point(window, offered, (x + w / 2, y + h / 2), buttons[0])
         return (window["window"], window.get("tab"), tuple(window.get("rect") or ()), area,
-                tuple(buttons[0].get("rect") or ()), (x, y, w, h))
+                tuple(buttons[0].get("rect") or ()), guard, (x, y, w, h))
 
     def op_review_package(self, value) -> dict:
         review, _ = self.review_button(value)
@@ -6380,7 +6432,7 @@ class Walk:
         x, y, w, h = current[-1]
         self.installs_sent.add(name)
         try:
-            reply = self.session.click_at(x + w / 2, y + h / 2)
+            reply = click_client(self.session, current[-2], (x + w / 2, y + h / 2))
         except (TypeError, ValueError) as error:
             raise Failed("invalid Install reply") from error
         if reply != {"ok": {}}:

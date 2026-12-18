@@ -1076,6 +1076,48 @@ impl State {
         })
     }
 
+    /// Check the seat after motion and before a button. A popup or subsurface can share the
+    /// window id without sharing the content's controls, so compare the actual Wayland surface.
+    pub(crate) fn check_window_pointer(&self, id: u64, at: (f64, f64)) -> Result<(), &'static str> {
+        let pointer = self.seat.get_pointer().ok_or("no_pointer")?;
+        let held = self.held_modifiers();
+        if self.locked()
+            || self.surface_holds_keys()
+            || held.logo
+            || held.alt
+            || held.ctrl
+            || held.shift
+        {
+            return Err("input_captured");
+        }
+        if pointer.is_grabbed() || self.pressed_surface.is_some() || !self.buttons_down.is_empty() {
+            return Err("pointer_grabbed");
+        }
+        if self.pointer != Point::from(at) {
+            return Err("pointer_constrained");
+        }
+        if self.pointer_target != PointerTarget::Clients
+            || self.shell_surface_under(self.pointer).is_some()
+        {
+            return Err("shell_surface");
+        }
+        let window = self.mapped_window(id).ok_or("window_gone")?;
+        if self.focused_element() != Some(window) || self.modal_dialog_of(window).is_some() {
+            return Err("window_not_focused");
+        }
+        let surface = surface_of(window).ok_or("no_client_surface")?;
+        if self
+            .pointer_surface_under(self.pointer)
+            .map(|(hit, _)| hit)
+            .as_ref()
+            != Some(&surface)
+            || pointer.current_focus().as_ref() != Some(&surface)
+        {
+            return Err("different_surface");
+        }
+        Ok(())
+    }
+
     /// A surface's frame drawn on another thread came in: where it now shows something (or no
     /// longer does) under a pointer that stayed still, the pointer is routed by what it is over now,
     /// as it would be had it just moved there.

@@ -39,6 +39,7 @@ use tilo_session_core::surfaces::{PressBy, Surfaces};
 use crate::agent_socket::PeerRefusal;
 use crate::workspace_view::WorkspaceView;
 
+mod client;
 mod gesture_input;
 mod state;
 mod wheel_input;
@@ -233,6 +234,7 @@ pub(crate) struct Session<'a> {
     /// Where keeping them there stands: kept, refused and why, or what it waits on.
     pub(crate) apps_in_workspace: String,
     pub(crate) handle: &'a DesktopHandle,
+    pub(crate) desktop: &'a crate::platform::surfaces::ShellDesktop,
     pub(crate) overlays: &'a Overlays,
     /// Whether the overview the person sees is up, as the shell's surfaces turn it.
     pub(crate) overview: &'a std::cell::Cell<bool>,
@@ -348,6 +350,7 @@ impl Context {
 enum Op {
     ClickAt,
     ClickNamed,
+    ClickWindowAt,
     Drag,
     Key,
     KeyDown,
@@ -388,9 +391,10 @@ enum Op {
 
 impl Op {
     /// Every op the protocol answers, in the order the refusal names them.
-    const ALL: [Self; 31] = [
+    const ALL: [Self; 32] = [
         Self::ClickAt,
         Self::ClickNamed,
+        Self::ClickWindowAt,
         Self::Drag,
         Self::Key,
         Self::KeyDown,
@@ -427,6 +431,7 @@ impl Op {
         Some(match request.get("op").and_then(Json::as_str)? {
             "click_at" => Self::ClickAt,
             "click_named" => Self::ClickNamed,
+            "click_window_at" => Self::ClickWindowAt,
             "drag" => Self::Drag,
             "key" => Self::Key,
             "key_down" => Self::KeyDown,
@@ -465,6 +470,7 @@ impl Op {
         match self {
             Self::ClickAt => "click_at",
             Self::ClickNamed => "click_named",
+            Self::ClickWindowAt => "click_window_at",
             Self::Drag => "drag",
             Self::Key => "key",
             Self::KeyDown => "key_down",
@@ -524,6 +530,7 @@ impl Op {
         matches!(
             self,
             Self::ClickAt
+                | Self::ClickWindowAt
                 | Self::Drag
                 | Self::Key
                 | Self::KeyDown
@@ -1071,6 +1078,9 @@ fn loop_answer(
     if let Some(answer) = asked_of_shell(ctx, op, request, compositor, session) {
         return answer;
     }
+    if op == Op::ClickWindowAt {
+        return client::click(request, compositor, session);
+    }
     if op == Op::Scroll {
         return wheel(request, compositor, held);
     }
@@ -1269,6 +1279,9 @@ fn asked_of_shell(
                 return Some(refusal("parse_error", "`says` takes `text`"));
             };
             json!({"answer": {"says": says(session, text)}})
+        }
+        Op::ListTargets if request.get("client").is_some() => {
+            client::listing(request, compositor, session)
         }
         Op::ListTargets => json!({"targets": listed_targets(request, session)}),
         Op::ClickNamed => return Some(clicked_named(request, session)),
@@ -1841,32 +1854,23 @@ fn listed_targets(request: &Json, session: &Session<'_>) -> Vec<Json> {
                         == Some(doing)
                 })
         })
-        .map(|control| {
-            let (x, y, w, h) = control.rect;
-            let level = control.level;
-            let selected = control.selected;
-            let pressable = control.pressable;
-            match control.identity {
-                Some(identity) => json!({
-                    "name": control.name,
-                    "identity": identity,
-                    "rect": [x, y, w, h],
-                    "level": level,
-                    "selected": selected,
-                    "pressable": pressable,
-                    "shown": control.shown.map(|(x, y, w, h)| json!([x, y, w, h])),
-                }),
-                None => json!({
-                    "name": control.name,
-                    "rect": [x, y, w, h],
-                    "level": level,
-                    "selected": selected,
-                    "pressable": pressable,
-                    "shown": control.shown.map(|(x, y, w, h)| json!([x, y, w, h])),
-                }),
-            }
-        })
+        .map(|control| Json::Object(target_fields(&control)))
         .collect()
+}
+
+fn target_fields(control: &ui::window_targets::WindowControl) -> serde_json::Map<String, Json> {
+    let mut entry = serde_json::Map::from_iter([
+        ("name".into(), json!(control.name)),
+        ("rect".into(), json!(control.rect)),
+        ("level".into(), json!(control.level)),
+        ("selected".into(), json!(control.selected)),
+        ("pressable".into(), json!(control.pressable)),
+        ("shown".into(), json!(control.shown)),
+    ]);
+    if let Some(identity) = &control.identity {
+        entry.insert("identity".into(), json!(identity));
+    }
+    entry
 }
 
 /// The answer to `click_named`: the control the caller names, by its name or by what it does, is

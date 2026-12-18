@@ -153,6 +153,7 @@ tilo_test_env::scenario! {
             [
                 "click_at",
                 "click_named",
+                "click_window_at",
                 "daemon_link",
                 "drag",
                 "keeping_devices",
@@ -518,6 +519,7 @@ tilo_test_env::scenario! {
             injected,
             [
                 "click_at",
+                "click_window_at",
                 "drag",
                 "key",
                 "key_down",
