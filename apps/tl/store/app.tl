@@ -600,7 +600,7 @@ fn trust_words(a: App) -> Text {
     } else if a.trust == "attestor" {
         "Verified by an attestor this computer already trusts."
     } else if a.trust == "unverified" {
-        "Nobody you trust vouches for the key that signed it, {a.key}. It installs as an ordinary app and keeps only its own records."
+        "The publisher of this package is unverified. It was signed with key {a.key}. It installs as an ordinary app and keeps only its own records."
     } else { "" }
 }
 
@@ -899,8 +899,8 @@ action begin(s: Store, a: App, job: AppJob, ask: Text) {
 /// Reads one app as it stands now: what the workspace runs, what the computer fetched, and the
 /// newest offer its source makes.
 action read_app(s: Store, a: App) {
-    if a.origin == "flathub" {
-        // Flathub's catalogue is read here, so its row is what the app already holds.
+    if a.origin == "flathub" or a.origin == "local" {
+        // Flathub and a file the person handed us supply their own details.
         return
     }
     match engine.call("one", json.encode(OneAsk(identity: a.identity))) {
@@ -1401,10 +1401,33 @@ action absorb_text(s: Store, text: Text) -> Option<App> {
             return .none
         }
         .ok(item) => {
+            // A catalogue refresh cannot speak for the file currently under review.
+            if s.reviewed_app == item.identity and item.origin != "local" and item.key == "" {
+                return .none
+            }
             let found = if let known = s.apps.find(x -> x.identity == item.identity) {
                 known.name = item.name
                 known.summary = item.summary
-                if known.description == "" {
+                if item.origin == "local" {
+                    // Another source can use the same app id. Its page says nothing about this file.
+                    known.description = item.description
+                    known.screenshots = item.screenshots
+                    known.digest = item.digest
+                    known.size = 0
+                    known.installed_size = 0
+                    known.runtime = ""
+                    known.runtime_registry = ""
+                    known.details_read = false
+                    for p in known.permissions {
+                        known.permissions.remove(p)
+                    }
+                    for r in known.releases {
+                        known.releases.remove(r)
+                    }
+                    for l in known.languages {
+                        known.languages.remove(l)
+                    }
+                } else if known.description == "" {
                     known.description = item.description
                 }
                 known.developer = item.developer
@@ -1889,12 +1912,14 @@ action import_package(s: Store, file: File) -> host.Resource (
                 if review.trouble != "" {
                     s.command_trouble = review.trouble
                 } else if let a = absorb_text(s, review.item) {
+                    s.command_trouble = ""
                     s.reviewed_root = review.root
                     s.reviewed_app = a.identity
                     s.reviewed_file = .some(file)
                     // A new review starts clean: what an earlier try came to is no word on this
                     // file.
                     a.failed = ""
+                    a.notice = ""
                     // What the person opened the package for: its review stands in front of them,
                     // with the one step that installs this exact file.
                     return a
@@ -1909,8 +1934,36 @@ action import_package(s: Store, file: File) -> host.Resource (
 action install_reviewed(s: Store) (label: "Install reviewed package", icon: .download) {
     require s.reviewed_app != "" "Review this exact package before installing it"
     require s.apps.any(x -> x.identity == s.reviewed_app) "Review this exact package before installing it"
+    require not s.blocks.any(b -> b.identity == s.reviewed_app) "This app is blocked"
     let a = s.apps.find(x -> x.identity == s.reviewed_app)
     if let found = a {
+        // The card can outlive a catalogue refresh or an edit in another window.
+        // Compare what it showed with this file before starting any work for the person.
+        let same = if let f = s.reviewed_file {
+            let ask = PackageAsk(file: f.url, name: f.name, size: f.size)
+            match engine.call("review", json.encode(ask)) {
+                .ok(text) => match json.decode<Review>(text) {
+                    .ok(review) => match json.decode<Item>(review.item) {
+                        .ok(item) => review.trouble == ""
+                            and review.root == s.reviewed_root
+                            and found.versions.any(v -> v.root == review.root)
+                            and item.identity == found.identity
+                            and item.available == found.available
+                            and item.publisher == found.publisher
+                            and item.key == found.key
+                            and item.digest == found.digest
+                            and item.trust == found.trust,
+                        .err(_) => false,
+                    },
+                    .err(_) => false,
+                },
+                .err(_) => false,
+            }
+        } else { false }
+        if not same {
+            found.failed = std.say("Review this exact package before installing it")
+            return
+        }
         begin(
             s,
             found,

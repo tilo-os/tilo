@@ -885,6 +885,8 @@ action open_app(app_name: Text) {
                 "so.tilo.local",
                 "a failed install keeps its review"
             );
+            assert!(!m.engine.ops().contains(&"call:one".to_owned()),
+                "a local package has no catalogue row to read over the refusal");
             let page = m.page(&local);
             assert!(
                 of_kind(page.tree(), "ui.Button").into_iter().any(|button| {
@@ -934,11 +936,43 @@ action open_app(app_name: Text) {
         {
             let m = Market::new();
             *m.engine.unverified.borrow_mut() = true;
+            let listing = NOTES.replace("so.tilo.notes", "so.tilo.local");
+            m.call("absorb_text", vec![Value::resource(&m.root), Value::text(listing.clone())]);
             let file = Value::file(FileValue::new("local.tapp", "application/vnd.tilo.package", 10, "h1"));
             m.call("import_package", vec![Value::resource(&m.root), file]);
             let local = m.app("so.tilo.local");
             assert_eq!(m.text(&local, "trust"), "unverified");
             assert_eq!(m.text(&local, "key"), "ab12 cd34 ef56 7890");
+            assert_eq!(m.text(&local, "description"), "", "no stale listing for this file");
+            assert_eq!(m.text(&local, "digest"), "");
+            m.call("read_details", vec![Value::resource(&local)]);
+            let page = dump(m.page(&local).tree());
+            assert!(page.contains("Unverified publisher"), "{page}");
+            assert!(page.contains("ab12 cd34 ef56 7890"), "{page}");
+            assert!(page.contains("Install reviewed package"), "{page}");
+            assert!(!page.contains("Package verified"), "{page}");
+            assert_eq!(m.engine.ops(), ["call:review"], "the file supplies its own details");
+
+            // A catalogue read finishing after the open cannot replace the file's warning.
+            m.call("absorb_text", vec![Value::resource(&m.root), Value::text(listing)]);
+            assert_eq!(m.text(&local, "trust"), "unverified");
+            assert_eq!(m.text(&local, "key"), "ab12 cd34 ef56 7890");
+            // A stale card cannot stand in for what this exact file still says on the press.
+            let reviewed: serde_json::Value = serde_json::from_str(&review(true)).unwrap();
+            let original = reviewed["item"].as_str().unwrap();
+            for field in ["publisher", "key", "digest", "available", "trust"] {
+                let mut stale: serde_json::Value = serde_json::from_str(original).unwrap();
+                stale[field] = "changed".into();
+                m.call("absorb_text", vec![Value::resource(&m.root), Value::text(stale.to_string())]);
+                m.call_root("install_reviewed");
+                assert!(!m.engine.ops().contains(&"start:install".to_owned()), "{field}");
+                m.call("absorb_text", vec![Value::resource(&m.root), Value::text(original)]);
+            }
+            m.call("block_app", vec![Value::resource(&m.root), Value::resource(&local)]);
+            assert!(!dump(m.page(&local).tree()).contains("Install reviewed package"));
+            assert!(m.try_call("install_reviewed", vec![Value::resource(&m.root)]).is_err());
+            assert!(!m.engine.ops().contains(&"start:install".to_owned()));
+            m.call("unblock_app", vec![Value::resource(&m.root), Value::resource(&local)]);
             // One press installs the package the card names, as any reviewed package.
             m.call_root("install_reviewed");
             let asked: serde_json::Value =

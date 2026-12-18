@@ -2900,3 +2900,40 @@ fn the_persons_shell_keeps_and_takes_back_their_device_answers() {
         "the person's Take back was not kept (their shell was told {told})"
     );
 }
+
+/// Opening a package lends the Store a file. Its own process has no person's
+/// invocation to read workspace governance, even in the person's own workspace.
+#[test]
+fn a_stores_own_line_cannot_read_the_persons_workspace_catalogue_or_trust() {
+    const TEST: &str = "device::local::tests::a_stores_own_line_cannot_read_the_persons_workspace_catalogue_or_trust";
+    let Some(root) = isolated_root(TEST) else {
+        return;
+    };
+    let daemon = Arc::new(Daemon::start_reporting(&root, &mut |_| {}).unwrap());
+    let workspace = daemon.workspace().unwrap();
+    let mut app = a_process();
+    let store = "so.tilo.store";
+    daemon
+        .apps()
+        .record_own_tilolang(app.id(), store, &workspace);
+    let wire = app_cli::device::Wire::in_workspace(
+        own_line(&daemon, (app.id(), store, &workspace)),
+        &workspace,
+    );
+    for (path, args) in [
+        (
+            "workspace/apps#offers",
+            serde_json::json!({"catalogue": true}),
+        ),
+        ("workspace/apps#installed", serde_json::json!({})),
+        ("workspace/trust#list", serde_json::json!({})),
+    ] {
+        assert_eq!(
+            wire.workspace(path, &args),
+            Err(ActionCallError::UnknownAction.said()),
+            "{path}"
+        );
+    }
+    app.kill().unwrap();
+    app.wait().unwrap();
+}

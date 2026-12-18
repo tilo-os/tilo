@@ -129,6 +129,7 @@ fn answer(book: &Mutex<Book>, line: &str) -> Option<String> {
         let mut book = book.lock().ok()?;
         book.asked.push(json!({
             "workspace": WORKSPACE,
+            "serving": request.on_behalf_of.map(|id| id.to_string()),
             "path": format!("workspace/{child}#{}", request.target.address.action),
             "args": args,
         }));

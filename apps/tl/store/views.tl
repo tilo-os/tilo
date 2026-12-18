@@ -10,7 +10,7 @@ opened action read_sources(s: Store) {
 
 /// Opening an app's page reads what its source says about it, once.
 opened action read_details(a: App) uses web {
-    if not a.details_read { show_details(root Store, a) }
+    if a.origin != "local" and not a.details_read { show_details(root Store, a) }
 }
 
 view catalogue(s: Store) {
@@ -457,14 +457,16 @@ view app_page(a: App) {
                         kind: .success,
                     )
                 }
-                if not change_runs(a) {
+                if not change_runs(a) and not blocked(s, a) {
                     ui.Button("Install reviewed package", icon: .download, role: .primary) {
                         on press: install_reviewed(s)
                     }
                 }
             }
             ui.Facts {
-                ui.Fact(device_words(a), icon: .circle_check)
+                if a.origin != "local" {
+                    ui.Fact(device_words(a), icon: .circle_check)
+                }
                 if a.available != "" {
                     ui.Fact("Latest: version {a.available}", icon: .package)
                 }

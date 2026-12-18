@@ -1048,6 +1048,7 @@ d-dxyl32te-file = Datei
 d-7cabzl2m = Geprüftes Paket installieren
     .doc = Installiert das gerade geprüfte Paket, nachdem die Person seine Angaben gelesen hat.
     .w-review-this-exact-package-before-installing = Prüfe genau dieses Paket, bevor du es installierst
+    .w-this-app-is-blocked = Diese App ist gesperrt
 
 d-viajklb6 = Referenz öffnen
     .doc = Öffnet eine `.flatpakref`: sie kommt als Karte in den Katalog, und die Installation bleibt ein eigener Schritt der Person.
@@ -1140,7 +1141,7 @@ d-n4wf76ry = Vertrauensworte
     .w-tilo-has-not-independently-reviewed-this = Tilo hat diese App nicht unabhängig geprüft.
     .w-this-metadata-comes-from-a-repository = Diese Angaben stammen aus einem Repository, das dein Arbeitsbereich eingerichtet hat. Tilo hat die App nicht unabhängig geprüft.
     .w-verified-by-an-attestor-this-computer = Von einem Attestor geprüft, dem dieser Computer schon vertraut.
-    .w-nobody-you-trust-vouches-for-the = Niemand, dem du vertraust, bürgt für den Schlüssel, mit dem es signiert ist: { $key }. Es wird als gewöhnliche App installiert und führt nur seine eigenen Einträge.
+    .w-the-publisher-of-this-package-is = Der Herausgeber dieses Pakets ist nicht verifiziert. Es wurde mit dem Schlüssel { $key } signiert. Es wird als gewöhnliche App installiert und führt nur seine eigenen Einträge.
 
 d-chuviu52 = Vertrauen kurz
     .w-publisher-verified = Herausgeber geprüft

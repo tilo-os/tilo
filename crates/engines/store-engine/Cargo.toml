@@ -37,7 +37,7 @@ tilo-test-env = { path = "../../../tools/test-env" }
 tempfile.workspace = true
 tilo-app-package = { path = "../../core/tilo-app-package" }
 # The action wire's frames the stand-in daemon answers.
-tilo-actions = { path = "../../core/actions" }
+tilo-actions = { path = "../../core/actions", features = ["test-support"] }
 
 [lints]
 workspace = true

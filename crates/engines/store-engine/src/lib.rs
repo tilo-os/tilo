@@ -896,55 +896,67 @@ fn review(input: &str) -> Result<String, String> {
     review_bytes(&bytes)
 }
 
-/// The review of package bytes, split from [`review`] so the answer is testable over bytes a
-/// device holds without standing up its content store.
-fn review_bytes(bytes: &[u8]) -> Result<String, String> {
+/// Check the same file at review and again before a hand-off. Its own signature
+/// authenticates the bytes, without saying who trusts that publisher.
+fn signed_app(bytes: &[u8]) -> Result<tilo_app_package::PackageMeta, &'static str> {
     if bytes.is_empty() || bytes.len() > MAX_IMPORT_BYTES {
-        return review_trouble("Choose a Tilo app package smaller than 64 MiB.");
+        return Err("Choose a Tilo app package smaller than 64 MiB.");
     }
     let mut discard = tilo_app_package::blobs::DiscardBlobs;
     let Ok(tapp) = tilo_app_package::tapp::read(bytes, &mut discard) else {
-        return review_trouble("This file is not a valid signed Tilo package.");
+        return Err("This file is not a valid signed Tilo package.");
     };
-    if tapp.meta.root.signature.is_none() {
-        return review_trouble(tilo_app_package::UNSIGNED_REFUSAL_KEY);
-    }
-    // The signature is the publisher's, or nothing about the file is shown: a root that names a
-    // trusted key with bytes that key never signed is a forgery of that publisher.
-    if !tilo_app_package::signature_is_own(&tapp.meta) {
-        return review_trouble(tilo_app_package::SIGNATURE_REFUSAL_KEY);
-    }
+    check_publisher(&tapp.meta)?;
     let package = &tapp.meta.manifest.package;
     if !matches!(package.kind, tilo_app_package::Kind::App) {
-        return review_trouble(
+        return Err(
             "Choose an app package. System components and runtimes use the system updater.",
         );
     }
-    let root = hex::encode(tapp.meta.id.0);
-    let publisher = hex::encode(tapp.meta.root.publisher_identity);
-    let listing = offers()?;
-    let installed = installed_rows()?;
-    let mut item = listing
-        .apps
-        .iter()
-        .find(|offer| {
-            offer.package_id == package.id
-                && offer.tapp_root_hash_hex == root
-                && offer.publisher_pubkey_hex == publisher
-        })
-        .map(|offer| {
-            let mut item = tilo_item(offer, &installed, 0);
-            item.versions.truncate(1);
-            item
-        });
+    if registry_types::BlockList::load().is_blocked(&package.id) {
+        return Err("This app is blocked.");
+    }
+    Ok(tapp.meta)
+}
+
+/// The signed root authenticates the manifest bytes. The publisher they
+/// name must be the same key that signed the root, as the builder requires.
+fn check_publisher(meta: &tilo_app_package::PackageMeta) -> Result<(), &'static str> {
+    if meta.root.signature.is_none() {
+        return Err(tilo_app_package::UNSIGNED_REFUSAL_KEY);
+    }
+    if !tilo_app_package::signature_is_own(meta)
+        || meta.manifest.publisher.identity_bytes().ok() != Some(meta.publisher())
+    {
+        return Err(tilo_app_package::SIGNATURE_REFUSAL_KEY);
+    }
+    Ok(())
+}
+
+fn review_bytes(bytes: &[u8]) -> Result<String, String> {
+    let meta = match signed_app(bytes) {
+        Ok(meta) => meta,
+        Err(why) => return review_trouble(why),
+    };
+    let package = &meta.manifest.package;
+    let root = hex::encode(meta.id.0);
+    let publisher = hex::encode(meta.root.publisher_identity);
+    // A file open and the chooser hand the window bytes, with no invocation
+    // to read the person's catalogue or trust list. Only Install asks for one.
+    let inspecting = tilo_action_line::continues_now().is_some_and(|ask| ask.invocation.is_none());
+    let mut item = if inspecting {
+        None
+    } else {
+        offered_package(&package.id, &root, &publisher)?
+    };
     let local = item.is_none();
-    let vouched = if local {
-        match local_vouched(&tapp.meta) {
+    let vouched = if local && !inspecting {
+        match local_vouched(&meta) {
             Ok(vouched) => vouched,
             Err(why) => return review_trouble(&why),
         }
     } else {
-        true
+        false
     };
     let item = item.get_or_insert_with(|| Item {
         identity: package.id.clone(),
@@ -975,6 +987,8 @@ fn review_bytes(bytes: &[u8]) -> Result<String, String> {
         (if vouched { "attestor" } else { "unverified" }).clone_into(&mut item.trust);
     }
     item.key = tilo_app_package::trust::short_fingerprint(&publisher);
+    // The signed root can travel with all or only some of its blobs.
+    item.digest = blake3::hash(bytes).to_hex().to_string();
     writes(&json!({
         "item": record(item)?,
         "root": root,
@@ -982,48 +996,66 @@ fn review_bytes(bytes: &[u8]) -> Result<String, String> {
     }))
 }
 
-/// Whether someone the workspace trusts vouches for the publisher of a package file no registry
-/// offers: an attestor in the workspace's trust list signed for it, or the system ships its own
-/// apps under that key.
-///
-/// # Errors
-/// The workspace refuses the publisher's key: the review says so, and nothing installs.
+fn offered_package(id: &str, root: &str, publisher: &str) -> Result<Option<Item>, String> {
+    let listing = offers()?;
+    let Some(offer) = listing.apps.iter().find(|offer| {
+        offer.package_id == id
+            && offer.tapp_root_hash_hex == root
+            && offer.publisher_pubkey_hex == publisher
+    }) else {
+        return Ok(None);
+    };
+    let mut item = tilo_item(offer, &installed_rows()?, 0);
+    item.versions.truncate(1);
+    Ok(Some(item))
+}
+
+/// A standalone review with no device has no workspace endorsements.
 fn local_vouched(meta: &tilo_app_package::PackageMeta) -> Result<bool, String> {
-    let listed = app_cli::device::Daemon::reach()
-        .and_then(|mut daemon| daemon.workspace("workspace/trust#list", &json!({})))
-        .unwrap_or_default();
-    let rows = |key: &str| {
-        listed
-            .get(key)
-            .and_then(Value::as_array)
-            .cloned()
-            .unwrap_or_default()
-    };
-    let text = |row: &Value, key: &str| row.get(key).and_then(Value::as_str).map(str::to_owned);
-    let attestors: Vec<tilo_app_package::trust::TrustedAttestor> = rows("attestors")
-        .iter()
-        .filter_map(|row| {
-            Some(tilo_app_package::trust::TrustedAttestor {
-                id: text(row, "id")?,
-                pubkey_hex: text(row, "pubkey_hex")?,
-                scope: tilo_app_package::trust::AttestorScope::parse(
-                    &text(row, "scope").unwrap_or_else(|| "all".to_owned()),
-                )
-                .ok()?,
-            })
-        })
-        .collect();
+    match app_cli::device::Daemon::reach() {
+        Ok(mut daemon) => publisher_trust(meta, &mut daemon),
+        Err(_) if tilo_action_line::own_line().is_none() => Ok(false),
+        Err(why) => Err(why),
+    }
+}
+
+/// A revoked key refuses the package. A valid signature by a key with no
+/// endorsement leaves the publisher unverified.
+fn publisher_trust(
+    meta: &tilo_app_package::PackageMeta,
+    daemon: &mut app_cli::device::Daemon,
+) -> Result<bool, String> {
+    #[derive(Deserialize)]
+    struct Trust {
+        attestors: Vec<Attestor>,
+        revoked: Vec<tilo_app_package::trust::RevokedKey>,
+    }
+    #[derive(Deserialize)]
+    struct Attestor {
+        id: String,
+        pubkey_hex: String,
+        scope: String,
+    }
+    let listed = daemon.workspace("workspace/trust#list", &json!({}))?;
+    let listed: Trust = serde_json::from_value(listed)
+        .map_err(|error| format!("Reading the workspace trust list: {error}"))?;
+    let mut attestors = Vec::new();
+    for row in listed.attestors {
+        let attestor = tilo_app_package::trust::TrustedAttestor {
+            id: row.id,
+            pubkey_hex: row.pubkey_hex,
+            scope: tilo_app_package::trust::AttestorScope::parse(&row.scope)
+                .map_err(|error| error.to_string())?,
+        };
+        attestor.pubkey_bytes().map_err(|error| error.to_string())?;
+        attestors.push(attestor);
+    }
     let revoked = tilo_app_package::RevocationList {
-        revoked: rows("revoked")
-            .iter()
-            .filter_map(|row| {
-                Some(tilo_app_package::trust::RevokedKey {
-                    pubkey_hex: text(row, "pubkey_hex")?,
-                    reason: text(row, "reason").unwrap_or_default(),
-                })
-            })
-            .collect(),
+        revoked: listed.revoked,
     };
+    for key in &revoked.revoked {
+        key.pubkey_bytes().map_err(|error| error.to_string())?;
+    }
     if revoked.find(&meta.root.publisher_identity).is_some() {
         return Err(
             "Your workspace refuses this publisher's key, so this package can't be installed."
@@ -1118,14 +1150,24 @@ fn change(change: &Change, update: bool, local: Option<&[u8]>) -> Result<String,
             };
             // The package the reviewed card names, and no other: a file changed since its review
             // is reviewed again.
-            let mut discard = tilo_app_package::blobs::DiscardBlobs;
-            let named = tilo_app_package::tapp::read(bytes, &mut discard).is_ok_and(|tapp| {
-                tapp.meta.manifest.package.id == change.identity
-                    && hex::encode(tapp.meta.id.0) == change.root
-            });
-            if !named {
+            let meta = signed_app(bytes)?;
+            if meta.manifest.package.id != change.identity
+                || meta.manifest.package.version != change.version
+                || hex::encode(meta.id.0) != change.root
+                || hex::encode(meta.root.publisher_identity) != change.publisher
+            {
                 return Err("This file changed since its review. Review it again.".to_owned());
             }
+            if tilo_action_line::own_line().is_some()
+                && tilo_action_line::continues_now()
+                    .and_then(|ask| ask.invocation)
+                    .is_none()
+            {
+                return Err("Choose Install reviewed package in the Store.".to_owned());
+            }
+            // Use the running Install call, before uploading even the first piece.
+            // An unverified publisher is allowed, a refusal or revocation stops here.
+            publisher_trust(&meta, &mut app_cli::device::Daemon::reach()?)?;
             app_cli::device::install_package(bytes, "the reviewed package", false)
                 .map(|_| "Package installed. Open it from its app details.".to_owned())
         }
@@ -2013,54 +2055,21 @@ mod bot_tests {
 }
 
 #[cfg(test)]
+#[path = "../tests/support/package.rs"]
+mod package_fixture;
+
+#[cfg(test)]
 mod install_tests {
+    use super::package_fixture::reviewed_package;
     use super::*;
     use tilo_test_env::ScopedEnv;
-
-    /// A signed package the Store's review hands on: a tiny app, packed for this machine.
-    fn reviewed_package(scratch: &std::path::Path) -> Vec<u8> {
-        let identity = tilo_app_package::pack::SigningIdentity::generate();
-        let payload = scratch.join("payload");
-        std::fs::create_dir_all(payload.join("bin")).expect("the payload's bin");
-        std::fs::write(payload.join("bin/app"), b"#!/bin/true\ntilo app\n").expect("the payload");
-        let publisher = hex::encode(identity.public_key_bytes());
-        let manifest = format!(
-            r#"
-[package]
-id = "so.tilo.editor"
-version = "1.0.0"
-kind = "app"
-
-[publisher]
-identity = "ed25519:{publisher}"
-signature = ""
-
-[sandbox]
-namespaces = ["user"]
-seccomp = "tilo-default"
-landlock = "strict"
-
-[sandbox.net]
-mode = "off"
-
-[entrypoint]
-bin = "bin/app"
-type = "gui"
-"#
-        );
-        let manifest =
-            tilo_app_package::Manifest::from_toml_str(&manifest).expect("the manifest reads");
-        let packed = tilo_app_package::pack::pack(&payload, &manifest, &identity)
-            .expect("the package packs");
-        tilo_app_package::tapp::to_bytes(&packed.meta, Some(&packed)).expect("the package writes")
-    }
 
     /// A package file only its own key signed, which no attestor the workspace trusts vouches
     /// for, reviews as from an unverified publisher rather than being refused.
     #[test]
     fn a_self_signed_file_reviews_as_from_an_unverified_publisher() {
         let scratch = tempfile::tempdir().expect("a scratch runtime");
-        let bytes = reviewed_package(scratch.path());
+        let bytes = reviewed_package(scratch.path()).expect("the signed file");
         let mut env = ScopedEnv::new();
         env.set("XDG_RUNTIME_DIR", scratch.path());
         env.set("TILO_DAEMON_NATIVE", scratch.path().join("native.sock"));
@@ -2079,7 +2088,7 @@ type = "gui"
     #[test]
     fn a_reviewed_package_installs_with_no_writable_temp_dir() {
         let scratch = tempfile::tempdir().expect("a scratch runtime");
-        let bytes = reviewed_package(scratch.path());
+        let bytes = reviewed_package(scratch.path()).expect("the signed file");
         // A temporary directory that cannot be made: the path is a file.
         let no_temp = scratch.path().join("no-temp-dir");
         std::fs::write(&no_temp, b"").expect("the file that stands where a directory would");
@@ -2087,21 +2096,19 @@ type = "gui"
         env.set("TMPDIR", &no_temp);
         env.set("XDG_RUNTIME_DIR", scratch.path());
         env.set("TILO_DAEMON_NATIVE", scratch.path().join("native.sock"));
-        let root = hex::encode(
-            tilo_app_package::tapp::read(
-                bytes.as_slice(),
-                &mut tilo_app_package::blobs::DiscardBlobs,
-            )
-            .expect("the package reads")
-            .meta
-            .id
-            .0,
-        );
+        let meta = tilo_app_package::tapp::read(
+            bytes.as_slice(),
+            &mut tilo_app_package::blobs::DiscardBlobs,
+        )
+        .expect("the package reads")
+        .meta;
         let asked = Change {
             identity: "so.tilo.editor".to_owned(),
             kind: "local".to_owned(),
             file: "reviewed".to_owned(),
-            root,
+            root: hex::encode(meta.id.0),
+            publisher: hex::encode(meta.root.publisher_identity),
+            version: meta.manifest.package.version,
             ..Change::default()
         };
         let other = Change {
@@ -2195,6 +2202,28 @@ type = "gui"
     }
 
     #[test]
+    fn a_valid_root_signature_cannot_name_another_publisher_in_the_manifest() {
+        let scratch = tempfile::tempdir().expect("a scratch runtime");
+        let (_, packed) = valid_package(scratch.path());
+        let other = tilo_app_package::pack::SigningIdentity::generate();
+        let mut root = packed.meta.root.clone();
+        root.publisher_identity = other.public_key_bytes();
+        root.signature = Some(other.sign_signed_root(&root).unwrap());
+        let meta = tilo_app_package::PackageMeta::from_root(
+            root,
+            packed.meta.manifest_bytes.clone(),
+            packed.meta.collection_bytes.clone(),
+        )
+        .expect("the hashes still match");
+        assert!(tilo_app_package::signature_is_own(&meta));
+        assert_eq!(check_publisher(&packed.meta), Ok(()));
+        assert_eq!(
+            check_publisher(&meta),
+            Err(tilo_app_package::SIGNATURE_REFUSAL_KEY)
+        );
+    }
+
+    #[test]
     fn a_forged_signature_is_refused_at_the_review_and_the_hand_off() {
         let scratch = tempfile::tempdir().expect("a scratch runtime");
         let config = scratch.path().join("config");
@@ -2225,6 +2254,8 @@ type = "gui"
 
         let ask = |root: String| Change {
             identity: "so.tilo.forged".to_owned(),
+            publisher: hex::encode(packed.meta.root.publisher_identity),
+            version: packed.meta.manifest.package.version.clone(),
             kind: "local".to_owned(),
             file: "reviewed".to_owned(),
             root,
