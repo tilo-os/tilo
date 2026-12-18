@@ -291,12 +291,14 @@ vm_b test installed-atspi-apps.sh 'type-into Notes "New note" --field "Block tex
   cat "$out/notes-type.txt" >&2
   die "Notes on the joined device opened no note to type into"
 }
+# Settings may still be open from pairing. Leave the saved note on screen
+# for the final desktop check. The VM and its windows go away together.
 at "typing and checking the save on B"
 vm_b type "$joined_sentence"
-vm_b test installed-atspi-apps.sh "typed '$joined_sentence' --state /tmp/joined-notes --status Saved" \
+vm_b test installed-atspi-apps.sh "typed '$joined_sentence' --state /tmp/joined-notes --status Saved --keep-open" \
   > "$out/notes-saved.txt" 2>&1 || {
   cat "$out/notes-saved.txt" >&2
-  die "a note written on the joined device is not saved"
+  die "could not verify the typed note and its save state on the joined device"
 }
 # Still the desktop once startup settles: nothing replaced it afterwards.
 vm_b test native-atspi-smoke.sh established \

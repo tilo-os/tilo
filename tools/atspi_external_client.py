@@ -1324,6 +1324,7 @@ def check_present(address: str, state: Path, app_name: str, name: str) -> None:
 
 def check_typed(
     address: str, state: Path, expected: str, status: str | None = None, min_chars: int | None = None,
+    *, keep_open: bool = False,
 ) -> None:
     """The document opened by `prepare_typing` holds exactly EXPECTED and,
     with STATUS, the app names its save state STATUS and no other. With
@@ -1360,7 +1361,8 @@ def check_typed(
         seen = sorted({text[:200] for text in texts.values() if text})
         raise CheckError(f"typed {expected[:200]!r}, but the document's text nodes hold {seen!r}")
     finally:
-        close_window(client, pid)
+        if not keep_open:
+            close_window(client, pid)
         state.unlink(missing_ok=True)
 
 
@@ -1688,6 +1690,7 @@ def main() -> int:
     )
     typed = sub.add_parser("typed", help="check the document `type-into` opened holds exactly TEXT")
     typed.add_argument("text")
+    typed.add_argument("--keep-open", action="store_true", help="leave the document open after checking it")
     typed.add_argument("--state", type=Path, required=True)
     typed.add_argument("--status", help="the save state the app must name once the text reads back")
     typed.add_argument(
@@ -1780,7 +1783,7 @@ def main() -> int:
             prepare_typing(address, args.app_name, args.create, args.state, args.field)
             return 0
         if args.command == "typed":
-            check_typed(address, args.state, args.text, args.status, args.min_chars)
+            check_typed(address, args.state, args.text, args.status, args.min_chars, keep_open=args.keep_open)
             return 0
         if args.command == "reopen-history":
             reopen_history(address, args.app_name, args.package, args.expect_text)
