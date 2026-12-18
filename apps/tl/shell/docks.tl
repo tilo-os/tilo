@@ -65,18 +65,33 @@ fn grip_position(edge: Edge, x: Float, y: Float) -> Float {
 }
 
 fn grip_size(origin: Float, edge: Edge, x: Float, y: Float) -> Float {
-    (origin + grip_position(edge, x, y)).max(0.8).min(2.0)
+    let size = (origin + grip_position(edge, x, y)).max(0.8).min(2.0)
+    (size * 100.0).round().to_float() / 100.0
 }
 
-action resize_dock(s: Shell, element: Text, origin: Float, x: Float, y: Float) (
+/// A tap on the divider must not turn a fitted size into a fixed preference.
+/// Ignore two pixels of travel at the resting size, including on the way back.
+fn grip_moved(start: Float, face: Float, origin: Float, edge: Edge, x: Float, y: Float) -> Bool {
+    let extent = (face * start).max(36.0)
+    let travel = (origin + grip_position(edge, x, y) - start) * extent
+    let size = grip_size(origin, edge, x, y)
+    start == 0.0 or (travel > 2.0 or travel < -2.0) and size != start
+}
+
+action resize_dock(s: Shell, element: Text, origin: Float, x: Float, y: Float, start: Float = 0.0) (
     label: "Resize dock",
 ) {
-    if element == "dock" {
-        s.dock_auto_fit = false
-        s.dock_scale = grip_size(origin, s.dock_edge, x, y)
-        s.tuned = true
-    } else if let d = s.docks.find(d -> d.id() == element) {
-        d.scale = grip_size(origin, d.edge, x, y)
+    let extra = s.docks.find(d -> d.id() == element)
+    let face = dock_face(dock_button_size(s, extra))
+    let edge = extra?.edge ?? s.dock_edge
+    if grip_moved(start, face, origin, edge, x, y) {
+        if element == "dock" {
+            s.dock_auto_fit = false
+            s.dock_scale = grip_size(origin, edge, x, y)
+            s.tuned = true
+        } else if let d = extra {
+            d.scale = grip_size(origin, edge, x, y)
+        }
     }
 }
 
@@ -93,6 +108,7 @@ view dock_grip(
     cap: Bool = false,
 ) {
     state origin: Float = 0.0
+    state start: Float = 0.0
     state hovered: Option<Int> = .none
     let element = if let d = extra { d.id() } else { "dock" }
     let edge = extra?.edge ?? s.dock_edge
@@ -103,8 +119,8 @@ view dock_grip(
     // icons, while a resize moves the rails with the centre of the shelf.
     let breadth = if cap { 12.0 } else { 16.0 }
     let active = preview > 0.0
-    let extent = (dock_face(dock_button_size(s, extra)) * if active { preview } else { scale })
-        .max(36.0)
+    let face = dock_face(dock_button_size(s, extra))
+    let extent = (face * if active { preview } else { scale }).max(36.0)
     let aimed = hovered != .none
     let stroke = if active { 2.0 } else if aimed { 1.5 } else if cap { 3.0 } else { 1.0 } / breadth
     let length = if active { 0.8 } else if aimed { 0.54 } else if cap { 3.0 / extent } else { 0.62 }
@@ -136,16 +152,23 @@ view dock_grip(
         motion: .brisk,
         cursor: if side { .resize_horizontal } else { .resize_vertical },
         meaning: .picture,
-        label: .some("Resize dock"),
+        label: .some(if active { "{percent(preview)}%" } else { "Resize dock" }),
         width: .some(if side { extent } else { breadth }),
         height: .some(if side { breadth } else { extent }),
     ) {
         on hover(at): set(hovered, at)
-        on drag_start(x, y): set(origin, scale - grip_position(edge, x, y))
+        on drag_start(x, y): set(start, scale)
+            .then(set(origin, scale - grip_position(edge, x, y)))
             .then(set(preview, scale))
         on drag_cancel: set(preview, 0.0)
-        on drag(x, y): set(preview, grip_size(origin, edge, x, y))
-        on drag_end(x, y): resize_dock(s, element, origin, x, y).then(set(preview, 0.0))
+        on drag(x, y): set(
+            preview,
+            if grip_moved(start, face, origin, edge, x, y) {
+                grip_size(origin, edge, x, y)
+            } else { start },
+        )
+        on drag_end(x, y): resize_dock(s, element, origin, x, y, start: start)
+            .then(set(preview, 0.0))
     }
 }
 

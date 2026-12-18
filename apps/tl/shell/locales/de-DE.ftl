@@ -3329,6 +3329,7 @@ d-f5kde5fj-element = Element
 d-f5kde5fj-origin = Ausgangspunkt
 d-f5kde5fj-x = X
 d-f5kde5fj-y = Y
+d-f5kde5fj-start = Ausgangsgröße
 d-qfud36pp = Minimieren
 d-qfud36pp-key = Schlüssel
 d-nu6p2qma = Fenster wiederherstellen

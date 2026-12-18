@@ -5082,6 +5082,7 @@ button.w-quote-lines:hover .w-quote-body { color: inherit; }
       -webkit-line-clamp: 2;
     }
   }
+  &[data-sizing] { min-width: 5em; font-variant-numeric: tabular-nums; font-weight: 600; }
   --anchor: clamp(13px, var(--tip, 50%), 100% - 13px);
   transform-origin: var(--anchor) bottom;
   &[data-edge="top"] { transform-origin: var(--anchor) top; }

@@ -110,6 +110,7 @@ fn fire(handle: u32, tag: &str) -> Json {
 }
 
 fn handle(answer: &Json) -> u32 {
+    assert_eq!(answer["ok"], true, "{}", answer["message"]);
     answer["handle"]
         .as_u64()
         .and_then(|handle| u32::try_from(handle).ok())
@@ -1650,7 +1651,17 @@ fn dock_resize_previews_cancels_and_commits_in_shell() {
             "gesture {event} failed: {:?}",
             answer["error"]
         );
-        scale(&answer)
+        let shown = scale(&answer);
+        if event == "drag" {
+            let percent = (shown * 100.0).round();
+            assert!(
+                answer["body"]
+                    .as_str()
+                    .unwrap()
+                    .contains(&format!(r#"aria-label="{percent}%""#))
+            );
+        }
+        shown
     };
     assert!(grip.contains("data-hover"));
     let hover = |index: Option<i64>| {
@@ -1678,6 +1689,9 @@ fn dock_resize_previews_cancels_and_commits_in_shell() {
     assert_ne!(rails(&aimed), rails(&initial));
     assert!((scale(&aimed) - saved).abs() < 0.001);
     assert_eq!(rails(&hover(None)), rails(&initial));
+    gesture("drag_start", Some(0.75));
+    assert!((gesture("drag", Some(0.74)) - saved).abs() < 0.001);
+    assert!((gesture("drag_end", Some(0.74)) - saved).abs() < 0.001);
     gesture("drag_start", Some(0.75));
     let preview = gesture("drag", Some(0.5));
     assert!(

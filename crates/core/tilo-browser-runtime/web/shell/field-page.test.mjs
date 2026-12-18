@@ -2399,6 +2399,14 @@ async function dockFixture(t, grip = '<div class="w-drawing" data-drag-start sty
         (window.dockHovers ??= []).push(command.value);
         return web_open_app();
       }
+      if (command.key === 'size') {
+        (window.gripEvents ??= []).push(command.event);
+        const result = JSON.parse(web_open_app());
+        if (command.event === 'drag_start' || command.event === 'drag') {
+          result.body = result.body.replace('Resize dock', command.event === 'drag_start' ? '125%' : '175%');
+        }
+        return JSON.stringify(result);
+      }
       (window.dockClicks ??= []).push(command.key);
       return '{"ok":true}';
     }
@@ -8193,5 +8201,30 @@ test('hosted readers can return to a moving reply above the draft and interrupt 
       return {opened,fits,keyboard,instant,paused,landed:atEnd() && jump.inert && document.activeElement === draft};
     })()`);
     assert.deepEqual(result, {opened:true,fits:true,keyboard:true,instant:reduced,paused:true,landed:true});
+  }
+});
+
+test('a captured dock grip shows the shell scale in the editor until release or cancellation', async t => {
+  const tab = await dockFixture(t, '<div data-edge-handle></div><div class="w-drawing" data-k="size" ' +
+    'data-drag-start data-drag data-drag-end data-drag-cancel data-hover aria-label="Resize dock" ' +
+    'style="flex:none;width:16px;height:40px;touch-action:none"><svg width="16" height="40"></svg></div>');
+  const mouse = (type, x, y) => tab.send('Input.dispatchMouseEvent', {
+    type,x,y,button:'left',buttons:type==='mouseReleased'?0:1,clickCount:1,
+  });
+  const [x,y] = await tab.evaluate(`(() => {
+    const b = document.querySelector('[data-k=size]').getBoundingClientRect();
+    return [b.x+8,b.y+20];
+  })()`);
+  for (const cancel of [false,true]) {
+    await mouse('mousePressed',x,y);
+    await tab.waitFor("document.querySelector('.w-dock-label[data-sizing]')?.textContent === '125%'", {timeout:3000});
+    await mouse('mouseMoved',x,y-36);
+    await tab.waitFor("document.querySelector('.w-dock-label')?.textContent === '175%'", {timeout:3000});
+    assert.ok(await tab.evaluate(`document.querySelector('.w-dock-label').getBoundingClientRect().bottom <
+      document.querySelector('[data-k=size]').getBoundingClientRect().top`));
+    if (cancel) await tab.send('Input.dispatchKeyEvent',{type:'keyDown',key:'Escape',code:'Escape'});
+    await mouse('mouseReleased',x,y-36);
+    assert.deepEqual(await tab.evaluate('window.gripEvents.splice(0)'),['drag_start','drag',cancel?'drag_cancel':'drag_end']);
+    assert.equal(await tab.evaluate("!!document.querySelector('.w-dock-label[data-sizing]')"),false);
   }
 });

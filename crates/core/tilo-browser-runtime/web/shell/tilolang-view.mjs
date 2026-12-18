@@ -2485,7 +2485,7 @@ function inViewReports(surface, send) {
 
 // Drawings use fractions of the drawing, including coordinates outside
 // the box. Keep the original box for a grip that moves during its drag.
-function drawingGestures(surface, send) {
+function drawingGestures(surface, send, resizeGrip) {
   const win = surface.ownerDocument.defaultView;
   const controller = new win.AbortController();
   const listen = (el, type, handler) => el.addEventListener(type, handler, {signal:controller.signal});
@@ -2542,6 +2542,7 @@ function drawingGestures(surface, send) {
   function reset() {
     const grip = held;
     held = next = null;
+    if (grip?.dock) resizeGrip(null);
     win.cancelAnimationFrame(frame);
     frame = null;
     if (grip?.el.hasPointerCapture(grip.id)) grip.el.releasePointerCapture(grip.id);
@@ -2557,7 +2558,8 @@ function drawingGestures(surface, send) {
     const box = el.getBoundingClientRect();
     if (!box.width || !box.height) return;
     if (hovered?.timer) clearHover();
-    held = {el, box, id:e.pointerId, key:el.dataset.k};
+    held = {el, box, id:e.pointerId, key:el.dataset.k, dock:el.matches(dockGrip)};
+    if (held.dock) resizeGrip(el);
     e.preventDefault();
     el.setPointerCapture(e.pointerId);
     fire('drag_start', e);
@@ -2583,6 +2585,7 @@ function drawingGestures(surface, send) {
     if (held && e.key === 'Escape') { e.preventDefault(); cancel(); }
   });
   listen(win, 'blur', cancel);
+  listen(win, 'resize', () => { if (held?.dock) cancel(); });
   return {
     refresh() {
       if (held && !valid()) reset();
@@ -3360,6 +3363,8 @@ function dockMotion(surface) {
       // side. Keep its label beyond both while pointing at the divider.
       if (target.matches(dockGrip)) {
         const pick = near ? Math.max : Math.min;
+        // The grip is inset and can be shorter than the resting tiles.
+        if (sizing) tip = pick(tip, target.closest('.w-chrome-body').getBoundingClientRect()[face]);
         // The previous sibling can be the entire pinned group.
         const geometry = active?.geometry;
         const gap = geometry?.grips.find(entry => entry.grip === target)?.gap;
@@ -3392,7 +3397,7 @@ function dockMotion(surface) {
     // The accessible label names the action. Show the window title on its own.
     const label = (restore && description) || target.getAttribute('aria-label');
     const body = target.closest('.w-chrome-body');
-    if (!label || body?.querySelector('[data-edge-handle]')) return hideHint();
+    if (!label || (!sizing && body?.querySelector('[data-edge-handle]'))) return hideHint();
     const edge = body?.dataset.edge ?? 'bottom';
     // Reserve the full lift once. Rewrapping as the icon rises would
     // change the caption's height and force layout on every frame.
@@ -3415,7 +3420,20 @@ function dockMotion(surface) {
     metrics = null;
     placeHint(item, offset);
   }
+  // A captured divider owns the caption, including on touch and in the
+  // editor. Use the shell's actual preview, never an estimate from motion.
+  let sizing = false;
+  function resizeGrip(grip) {
+    hideHint();
+    sizing = !!grip;
+    hint.toggleAttribute('data-sizing', sizing);
+    if (!grip) return;
+    stop();
+    target = grip;
+    hintFrame = win.requestAnimationFrame(showHint);
+  }
   function offerHint(event) {
+    if (sizing) return;
     // A jump can land on a tile's padding just before its face grows
     // under the pointer. Transfer an existing label on that first frame.
     const button = event.target.closest?.(shortcut) ??
@@ -3452,6 +3470,7 @@ function dockMotion(surface) {
     else delay = win.setTimeout(showHint, discover);
   }
   function exitHint(event) {
+    if (sizing) return;
     if (!target || target.contains(event.relatedTarget)) return;
     if (event.type === 'focusout' && !keyboard) return;
     if (event.type === 'pointerout' && keyboard) return;
@@ -3554,7 +3573,7 @@ function dockMotion(surface) {
   // doesn't move the dock. Keep its label and cached anchors intact.
   surface.addEventListener('scroll', event => {
     for (const wave of waves.values()) wave.scroll(event.target);
-    if (!target || !event.target.contains(target)) return;
+    if (sizing || !target || !event.target.contains(target)) return;
     if (keyboard && target === surface.ownerDocument.activeElement) {
       hintFrame ??= win.requestAnimationFrame(showHint);
     } else hideHint();
@@ -3962,7 +3981,8 @@ function dockMotion(surface) {
       restoreTitle = target.title;
       target.removeAttribute('title');
     }
-    if (hint.isConnected) hintFrame ??= win.requestAnimationFrame(showHint);
+    if (sizing && target && !hintFrame) renderHint();
+    else if (hint.isConnected) hintFrame ??= win.requestAnimationFrame(showHint);
     // Recheck after a live editor change. Fixed taskbars need no geometry
     // reads or animation frame on pointer moves.
     for (const wave of waves.values()) wave.refreshLane();
@@ -4065,7 +4085,7 @@ function dockMotion(surface) {
   reduced.addEventListener('change', suspend);
   win.addEventListener('blur', suspend);
   return {
-    refresh, wheel,
+    refresh, wheel, resizeGrip,
     rest() { interrupt(); stop(); hideHint(); },
     dispose() {
       stop();
@@ -6228,7 +6248,7 @@ export function mountTilolangApp({
       pictures ??= windowPictures(surface, pictureSource);
     }
     pictures?.refresh();
-    if (!drawings && html.includes('w-drawing')) drawings = drawingGestures(surface, sendWebCmd);
+    if (!drawings && html.includes('w-drawing')) drawings = drawingGestures(surface, sendWebCmd, grip => dock?.resizeGrip(grip));
     drawings?.refresh();
     if (!inView && html.includes('data-in-view')) inView = inViewReports(surface, sendWebCmd);
     inView?.refresh();
