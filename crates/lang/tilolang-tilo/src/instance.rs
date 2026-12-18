@@ -3531,8 +3531,20 @@ impl Instance {
         let Some(host) = self.host() else {
             return value;
         };
-        let resolve =
-            |target: &ResourceRef| -> Option<ResourceRef> { host.runtime().resolve_ref(target) };
+        let resolve = |target: &ResourceRef| -> Option<ResourceRef> {
+            let Some((_, path)) = crate::publish::split_published(&target.doc) else {
+                return host.runtime().resolve_ref(target);
+            };
+            // A local id can also occur under another publisher. Only use a
+            // typed reading if it names the address the sender actually gave.
+            let known = ResourceRef::parse_id(path, "")
+                .and_then(|local| host.runtime().resolve_ref(&local))
+                .filter(|item| {
+                    item.id_string() == target.doc
+                        || published_of(&host, item).is_some_and(|(_, id)| id == target.doc)
+                });
+            Some(known.unwrap_or_else(|| ResourceRef::published(&target.doc)))
+        };
         resolved_value(value, &resolve)
     }
 

@@ -416,6 +416,13 @@ pub fn runtime_value(value: &wire::Value) -> Option<Value> {
         wire::Value::Int(number) => Value::Int(*number),
         wire::Value::Float(number) => Value::Float(*number),
         wire::Value::Bool(flag) => Value::Bool(*flag),
+        // Keep a drag's publisher until the receiving runtime has a chance
+        // to resolve it. Parsing as a local id here would discard the app.
+        wire::Value::Ref(target)
+            if target.ty.is_empty() && crate::publish::split_published(&target.id).is_some() =>
+        {
+            Value::resource(&ResourceRef::root(&target.id, ""))
+        }
         wire::Value::Ref(target) => Value::resource(&runtime_resource(target)?),
         wire::Value::Actor(who) => Value::Actor(who.id.clone()),
         // A file a person handed the window: its name, its media type, its size and the hash its
