@@ -1487,12 +1487,8 @@ def check_described(address: str, state: Path, name: str, expected: str) -> None
         state.unlink(missing_ok=True)
 
 
-OSK_SERVICE_TIMEOUT_SECONDS = 60
-OSK_TYPING_TIMEOUT_SECONDS = 15
-# Three letter keys across the keyboard's middle letter row.
-OSK_KEY_FRACTIONS = (0.2, 0.45, 0.7)
-OSK_ROW_FRACTION = 0.55
 SCREEN_COORDS = "0"
+WINDOW_COORDS = "1"
 
 
 def extents_reply(reply: str) -> tuple[int, int, int, int] | None:
@@ -1512,24 +1508,6 @@ def keyboard_rect(width: float, height: float) -> tuple[float, float, float, flo
     w = min(max(width - margin * 2.0, 1.0), 960.0)
     h = min(min(max(height * 0.40, 220.0), 380.0), max(height - margin * 2.0, 1.0))
     return (width - w) / 2.0, max(height - h - margin, 0.0), w, h
-
-
-def osk_processes() -> list[int]:
-    """This user's running on-screen keyboard processes."""
-    uid = os.getuid()
-    found = []
-    for entry in Path("/proc").iterdir():
-        if not entry.name.isdigit():
-            continue
-        try:
-            if entry.stat().st_uid != uid:
-                continue
-            argv0 = (entry / "cmdline").read_bytes().split(b"\0", 1)[0]
-        except OSError:
-            continue
-        if argv0.endswith(b"/bin/osk"):
-            found.append(int(entry.name))
-    return found
 
 
 def shell_viewport(shell: AtspiClient) -> tuple[int, int]:
@@ -1588,46 +1566,34 @@ def osk_search(address: str, fifo: Path) -> None:
             raise CheckError(f"the search field has no on-screen extents: {rect}")
         centre = (rect[0] + rect[2] / 2, rect[1] + rect[3] / 2)
         before = field_text(shell, field)
-        # A touchscreen in use is what starts the keyboard service.
         tap(*centre)
-        deadline = time.monotonic() + OSK_SERVICE_TIMEOUT_SECONDS
-        stable_since = None
-        while True:
-            if osk_processes():
-                stable_since = stable_since or time.monotonic()
-                # Alive past one restart period: it did not exit at start.
-                if time.monotonic() - stable_since >= 6:
-                    break
-            else:
-                stable_since = None
-            if time.monotonic() >= deadline:
-                raise CheckError(
-                    "the on-screen keyboard never kept running after a touch on the search field; "
-                    f"session log: {app_log('osk')}"
-                )
-            time.sleep(POLL_SECONDS * 4)
-        kx, ky, kw, kh = keyboard_rect(width, height)
-        deadline = time.monotonic() + OSK_TYPING_TIMEOUT_SECONDS * 2
-        while True:
-            # The tap on the focused field shows the keyboard for it.
-            tap(*centre)
-            time.sleep(1.5)
-            for fx in OSK_KEY_FRACTIONS:
-                tap(kx + kw * fx, ky + kh * OSK_ROW_FRACTION)
-                time.sleep(0.4)
-            typed_deadline = time.monotonic() + OSK_TYPING_TIMEOUT_SECONDS
-            text = before
-            while time.monotonic() < typed_deadline:
-                text = field_text(shell, field)
-                if text != before and text.strip():
-                    print(f"on-screen keyboard typed {text!r} into the search field")
-                    return
-                time.sleep(POLL_SECONDS * 4)
-            if time.monotonic() >= deadline:
-                raise CheckError(
-                    f"tapping the on-screen keyboard's keys left the search field at {text!r}; "
-                    f"keyboard processes {osk_processes()}; session log: {app_log('osk')}"
-                )
+        # The keyboard is a session view. Use its actual letter keys so the
+        # test follows the layout and scale the person sees.
+        word = "cat"
+        # Wayland exposes the key bounds relative to the keyboard surface.
+        kx, ky, _, _ = keyboard_rect(width, height)
+        tree = wait_for_tree(shell, ("On-screen keyboard", *word), "on-screen keyboard")
+        targets = []
+        for letter in word:
+            keys = shell.clickable(tree, letter)
+            if len(keys) != 1:
+                raise CheckError(f"expected one {letter!r} key, found {len(keys)}")
+            rect = extents_reply(
+                shell.call(keys[0], "org.a11y.atspi.Component.GetExtents", WINDOW_COORDS)
+            )
+            if not rect or rect[2] <= 0 or rect[3] <= 0:
+                raise CheckError(f"no touch target for {letter!r}: {rect}")
+            targets.append((kx + rect[0] + rect[2] / 2, ky + rect[1] + rect[3] / 2))
+        # Each stroke updates suggestions and can replace both the keys and
+        # the query field. Tap in sequence, then read the current field.
+        for x, y in targets:
+            tap(x, y)
+            time.sleep(0.4)
+        _, field = wait_for_shell_node(shell, APP_QUERY, editable=True)
+        text = field_text(shell, field)
+        if text != before + word:
+            raise CheckError(f"tapped {word!r}, expected {before + word!r}, read {text!r}")
+        print(f"on-screen keyboard typed {text!r} into the search field")
     finally:
         with fifo.open("w") as touch:
             touch.write("done\n")
