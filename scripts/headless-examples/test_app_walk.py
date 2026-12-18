@@ -2813,6 +2813,114 @@ class PressingTheControlASelectorNames(unittest.TestCase):
         self.assertEqual(session.pressed, [("doing", "row-7f3a\x1fopen")])
 
 
+class AssistantProviderForm(unittest.TestCase):
+    """Run just the operations after the edit, against published controls only."""
+
+    def setUp(self):
+        from unittest.mock import Mock, patch
+        spec = walk.load_walk("assistant")[1]
+        ops = next(s["ops"] for s in spec["steps"] if s["id"] == "provider")
+        edit = next(i for i, op in enumerate(ops) if "type" in op)
+        self.save, self.gone = ops[edit + 1:edit + 3]
+        self.window = wire_window(spec["tl"]["id"], title="Assistant")
+        self.session = Mock(spec=walk.Session)
+        self.session.windows.return_value = [self.window]
+        self.session.click_at.return_value = {"ok": {}}
+        self.driver = walk.Walk(spec, "tl", HERE, HERE, session=self.session)
+        self.driver.window = self.window
+        self.button = {"name": "Save key", "identity": "tilo.view\x1fform-action",
+                       "pressable": True, "rect": [200, 180, 90, 32], "shown": [200, 180, 90, 32]}
+        self.now = 0
+        self.enterContext(patch.object(time, "monotonic", lambda: self.now))
+        self.enterContext(patch.object(time, "sleep", self.advance))
+
+    def advance(self, delay):
+        self.now += delay
+
+    def test_waits_for_the_edit_and_presses_once_at_the_new_bounds(self):
+        disabled = dict(self.button, pressable=False, rect=[200, 90, 90, 32], shown=[200, 90, 90, 32])
+        frame = {"name": "Assistant", "rect": self.window["surface"]["geometry"],
+                 "shown": self.window["surface"]["geometry"], "pressable": True,
+                 "identity": "tl:so.tilo.shell:root-oomdh5mi\x1f5\x1fbring_forward"}
+
+        def targets(**kwargs):
+            if self.session.click_at.called:
+                return []
+            return [disabled if self.now < 0.2 else self.button, frame]
+
+        self.session.targets.side_effect = targets
+        self.driver.op(self.save)
+        self.session.click_at.assert_called_once_with(245, 196)
+        self.assertGreaterEqual(self.now, 0.2)
+        self.driver.op(self.gone)
+
+    def test_only_the_button_in_the_edited_window_can_be_pressed(self):
+        other = dict(self.button, rect=[200, 8, 90, 32], shown=[200, 8, 90, 32])
+        self.session.targets.return_value = [other, self.button]
+        self.driver.op(self.save)
+        self.session.click_at.assert_called_once_with(245, 196)
+
+    def test_disabled_stays_bounded_and_gets_no_press(self):
+        self.session.targets.return_value = [dict(self.button, pressable=False)]
+        with self.assertRaisesRegex(walk.Failed, "timed out"):
+            self.driver.op(self.save)
+        self.assertLessEqual(self.now, walk.PRESS_WITHIN + 0.11)
+        self.session.click_at.assert_not_called()
+        self.session.click_named.assert_not_called()
+
+    def test_no_guess_at_a_missing_ambiguous_or_covered_button(self):
+        for targets in ([dict(self.button, name="Save key elsewhere")],
+                        [dict(self.button, identity="tl:so.tilo.settings:root\x1fsave")],
+                        [dict(self.button, identity="tl:so.tilo.shell:root\x1fsave")],
+                        [dict(self.button, shown=None)], [dict(self.button, pressable=None)],
+                        [{k: v for k, v in self.button.items() if k != "pressable"}],
+                        [self.button, dict(self.button, identity="another")],
+                        [self.button, dict(self.button, name="Confirm", identity="overlay")]):
+            with self.subTest(targets=targets), self.assertRaises(walk.Failed):
+                self.session.targets.return_value = targets
+                self.driver.op(self.save)
+        self.session.click_at.assert_not_called()
+        self.session.click_named.assert_not_called()
+        self.session.click_doing.assert_not_called()
+
+    def test_a_replacement_or_a_late_popup_cannot_take_the_press(self):
+        for first, later in (
+                ([dict(self.button, pressable=False)], [dict(self.button, identity="replacement")]),
+                ([self.button], [self.button, dict(self.button, name="Confirm", identity="popup")])):
+            frames = iter([first])
+            self.session.targets.side_effect = lambda **kw: next(frames, later)
+            with self.subTest(later=later), self.assertRaises(walk.Failed):
+                self.driver.op(self.save)
+        self.session.click_at.assert_not_called()
+
+    def test_focus_or_tab_change_during_lookup_cancels_the_press(self):
+        for change in ({"active": False}, {"window": 2}, {"tab": 8}, {"workspace": "Other"}):
+            self.session.windows.return_value = [self.window]
+
+            def changed(**kwargs):
+                self.session.windows.return_value = [dict(self.window, **change)]
+                return [self.button]
+
+            self.session.targets.side_effect = changed
+            with self.subTest(change=change), self.assertRaises(walk.Failed):
+                self.driver.op(self.save)
+        self.session.click_at.assert_not_called()
+
+    def test_an_acknowledged_press_still_has_to_close_the_form(self):
+        self.session.targets.return_value = [self.button]
+        self.driver.op(self.save)
+        with self.assertRaisesRegex(walk.Failed, "still on screen.*Save key"):
+            self.driver.op(self.gone)
+        self.session.click_at.assert_called_once_with(245, 196)
+
+    def test_an_unacknowledged_press_fails_without_retry(self):
+        self.session.targets.return_value = [self.button]
+        self.session.click_at.return_value = {"refused": {}}
+        with self.assertRaises(walk.Failed):
+            self.driver.op(self.save)
+        self.session.click_at.assert_called_once_with(245, 196)
+
+
 class PressingAControlByItsStableKey(unittest.TestCase):
     """A window's "…" and a page's "…" may say the same words; the window's carries a key no
     words name, and a step that names the key presses that one, never the first of the words."""

@@ -2337,7 +2337,8 @@ def window_area(window: dict | None) -> list | None:
     return area if area is not None and len(area) == 4 else None
 
 
-def press(session: Session, selector, verb: str = "activate", window: dict | None = None) -> dict:
+def press(session: Session, selector, verb: str = "activate", window: dict | None = None,
+          *, lookup=None) -> dict:
     """Press the control `selector` names, as a person's pointer does; `verb`
     opens its context menu where the control offers one.
 
@@ -2347,10 +2348,14 @@ def press(session: Session, selector, verb: str = "activate", window: dict | Non
     drawn, not on the one named. The identity answers for a control that has no
     words of its own (a row the app names by its id), and `{"key": ..}` presses a
     control by the stable key its view gave it, which its words may share with
-    another."""
+    another. A window-scoped lookup must still find the same enabled pointer
+    target just before the press."""
     def available():
         # A form can already show Save while validating the last edit.
         # Read the bounds again when the button accepts a press.
+        if lookup is not None:
+            found = lookup()
+            return found if found and found.get("pressable") is True else None
         found = control(session, selector)
         return found if found and found.get("pressable", True) else None
 
@@ -2361,6 +2366,10 @@ def press(session: Session, selector, verb: str = "activate", window: dict | Non
     # asks before it changes anything — and a walk answers no question. Where the control is
     # drawn, the press lands on it.
     click_at = getattr(session, "click_at", None)
+    # A window-scoped press must never fall back to a desktop-wide activation.
+    if lookup is not None and (verb != "activate" or not click_at or not drawn(target)
+                               or available() != target):
+        raise Failed(f"the control {selector!r} changed before the press")
     if verb == "activate" and click_at and drawn(target):
         x, y, w, h = part_to_press(selector, target)
         return click_at(x + w / 2, y + h / 2)
@@ -3704,10 +3713,62 @@ class Walk:
             until_shown("the Files view menu to close", lambda: not find(["Sort by name"]))
         return {"pressed": pressed}
 
+    def window_button(self, name):
+        """One exact button in the window where the walk made its edit. The
+        session lists targets across windows, including the shell's controls."""
+        offered = self.session.targets()
+        window, area = self.focused_window(self.v["id"])
+        surface = window.get("surface") or {}
+        if (not self.window or not self.window.get("active") or not window.get("tab")
+                or any(window.get(k) != self.window.get(k)
+                       for k in ("app_id", "window", "tab", "workspace"))
+                or surface.get("mapped") is not True or not intersection(surface.get("geometry"))
+                or surface.get("clip") is not None or surface.get("covered_by")):
+            raise Failed("the edited window changed or is no longer visible")
+        buttons = [t for t in self.targets_inside(area, offered) if t.get("name") == name]
+        if not buttons:
+            return None
+        if len(buttons) != 1:
+            raise Failed(f"ambiguous button {name!r} in the edited window")
+        button, = buttons
+        identity = button.get("identity") or ""
+        if identity.startswith("tl:") and not identity.startswith(f"tl:{self.v['id']}:"):
+            raise Failed(f"another app owns the button {name!r}")
+        part = intersection(area, button.get("rect"), button.get("shown"))
+        if not part:
+            return None
+        x, y, w, h = part
+        frame = window_frame(window, offered)
+        for other in offered:
+            if other is button or other is frame or not other.get("pressable") or not drawn(other):
+                continue
+            a, b, width, height = part_to_press(other["name"], other)
+            if a <= x + w / 2 < a + width and b <= y + h / 2 < b + height:
+                raise Failed(f"another control covers {name!r}")
+        return dict(button, shown=part)
+
     def op_press(self, value) -> dict:
         selector = pick(value, self.variant)
-        found = self.window_control(selector)
-        press(self.session, selector, window=self.opened_window)
+        if isinstance(selector, dict) and set(selector) == {"in_window"}:
+            selector = selector["in_window"]
+            if not isinstance(selector, str) or not selector.strip():
+                raise Failed("a window press needs an exact button name")
+            found = None
+
+            def lookup():
+                nonlocal found
+                current = self.window_button(selector)
+                if current:
+                    if found and current.get("identity") != found.get("identity"):
+                        raise Failed(f"the button {selector!r} was replaced")
+                    found = current
+                return current
+
+            if press(self.session, selector, lookup=lookup) != {"ok": {}}:
+                raise Failed(f"the press of {selector!r} was not acknowledged")
+        else:
+            found = self.window_control(selector)
+            press(self.session, selector, window=self.opened_window)
         return {"pressed": selector, "offered": found is not None, **self.identity(found)}
 
     def op_early_press(self, value) -> dict:
