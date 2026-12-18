@@ -733,3 +733,49 @@ fn production_surface_paints_the_target_page_and_routes_its_semantic_effects() {
     assert_eq!(status["target"]["source"], "declared-model");
     assert_eq!(status["target"]["destination_check_required"], true);
 }
+
+#[test]
+fn saving_a_report_waits_for_consent_and_leaves_the_destination_alone() {
+    use tilo_process_services::portal::PortalOutcome;
+    let (services, recorder) = tilo_process_services::process::ProcessServices::recording();
+    let _host = tilo_process_services::process::enter(&services);
+    let mut setup = preview();
+    recorder.respond_to_pick(PortalOutcome::Cancelled);
+    let (tx, scans) = std::sync::mpsc::channel();
+    setup
+        .report_export
+        .choose_with(move || {
+            tx.send(()).unwrap();
+            report(Some("aarch64"), vec![supported_graphics()])
+        })
+        .unwrap();
+    assert_eq!(
+        setup.apply(InstallerPreviewEffect::SaveHardwareReport),
+        Err("installer-preview-target-busy")
+    );
+    tilo_test_env::wait_until("picker cancellation", || setup.report_export.poll());
+    assert!(scans.try_recv().is_err());
+    assert_eq!(recorder.pick_requests().len(), 1);
+
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("hardware.json");
+    recorder.respond_to_pick(PortalOutcome::Opened(path.clone()));
+    setup
+        .report_export
+        .choose_with(|| report(Some("aarch64"), vec![supported_graphics()]))
+        .unwrap();
+    tilo_test_env::wait_until("local report", || setup.report_export.poll());
+    assert!(setup.target.report().is_none());
+    setup
+        .apply(InstallerPreviewEffect::ContinuePreview)
+        .unwrap();
+    assert_eq!(
+        setup.apply(InstallerPreviewEffect::SaveHardwareReport),
+        Err("installer-preview-wrong-page")
+    );
+    setup.target.import_file(&path).unwrap();
+    assert_eq!(
+        setup.target.report().unwrap().identity.model.as_deref(),
+        Some("Prepared Laptop 14")
+    );
+}

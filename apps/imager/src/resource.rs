@@ -167,6 +167,10 @@ pub enum ImagerEffect {
     #[effect(job)]
     #[effect(label = "imager-drop-title")]
     ChooseImage,
+    /// Save this computer's hardware details to a new file.
+    #[effect(kind = "outside", attended, returns)]
+    #[effect(label = "installer-report-save-title")]
+    SaveHardwareReport,
     /// Bring a folder of this computer along on the installer, chosen with the system's chooser.
     #[effect(kind = "outside")]
     #[effect(job)]

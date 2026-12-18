@@ -13,11 +13,13 @@ impl InstallerPreview {
         } else {
             j.page.key()
         };
-        let heading_role = if matches!(j.page, Page::Migrate | Page::Storage)
+        let heading_role = if matches!(j.page, Page::Migrate | Page::Storage | Page::Destination)
             && self.rect.width() < self.profile_breakpoint
             && theme.text_scale > 1.25
         {
             TextRole::Title
+        } else if j.page == Page::Destination && self.rect.width() < self.profile_breakpoint {
+            TextRole::LargeTitle
         } else if matches!(j.page, Page::Destination | Page::Password) {
             TextRole::Display
         } else {
@@ -49,8 +51,12 @@ impl InstallerPreview {
             .with_id("installer.heading")
             .with_align(tilo_ui_base::ParagraphAlign::Start)
             .with_role(heading_role)
-            .with_balanced_wrap()
             .with_heading_level(1);
+        let heading = if j.page == Page::Destination {
+            heading
+        } else {
+            heading.with_balanced_wrap()
+        };
         let mut title = layout::stack().push(Box::new(heading));
         if !matches!(
             j.page,
@@ -110,6 +116,9 @@ impl InstallerPreview {
                         self.choice("desktop", j.destination == Some(Destination::Desktop)),
                     ));
                 }
+                if self.live && !self.demo {
+                    body = body.push(Box::new(self.report_export_control()));
+                }
                 if !self.machine.waiting.is_empty() {
                     body = body.push(Box::new(self.waiting_machines()));
                 }
@@ -141,12 +150,8 @@ impl InstallerPreview {
             }
             Page::Purpose => {
                 body = body
-                    .push(Box::new(
-                        self.choice("purpose-computer", j.purpose == "computer"),
-                    ))
-                    .push(Box::new(
-                        self.choice("purpose-server", j.purpose == "server"),
-                    ));
+                    .push(Box::new(self.purpose_choice("computer")))
+                    .push(Box::new(self.purpose_choice("server")));
             }
             Page::Storage => {
                 let destination = j.destination.unwrap_or(Destination::Computer);

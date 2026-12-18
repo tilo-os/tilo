@@ -201,18 +201,18 @@ imager-setup-desktop-command-unavailable = This operation is unavailable in the 
 # Guided installer.
 installer-preview-destination-heading = Welcome to Tilo
 
-installer-preview-destination-intro = Where would you like to install it?
+installer-preview-destination-intro = How would you like to use Tilo?
 
 installer-preview-computer-title = On this computer
 
-installer-preview-computer-body = Install Tilo alongside your current system. You’ll review the disk changes before installing.
+installer-preview-computer-body = Keep your system and install Tilo alongside it.
 
-installer-preview-computer-usb-body = Direct installation isn’t enabled in this build. You can make a USB installer instead.
+installer-preview-computer-usb-body = Install from a USB drive.
 installer-native-full-os-body = Install alongside Windows without a USB drive. You’ll review the disk changes before installing.
 
 installer-preview-another-title = On another computer
 
-installer-preview-another-body = Make an install plan and carry it to that computer. Nothing is written on that computer unless you approve it there or on your devices.
+installer-preview-another-body = Check its hardware first.
 
 installer-preview-migrate-heading = Files and accounts
 
@@ -282,13 +282,19 @@ installer-preview-target-payload-missing = No verified Tilo image is available f
 
 installer-preview-target-required = Enter this to identify the other computer.
 
+installer-report-save-title = Save hardware report…
+installer-report-save = Save
+installer-report-hint = Take this computer’s details to the one preparing your installer.
+installer-report-saving = Preparing a local report…
+installer-report-saved = Report saved. Review the details before sharing.
+installer-report-failed = Couldn’t save the report. Try a new file name in a writable folder.
 installer-preview-target-import = Import hardware report…
 
 installer-preview-target-use-model = Name a model instead
 
 installer-preview-target-recheck = Check again
 
-installer-preview-target-scan-hint = On the other computer, run imager --hardware-report hardware.json and bring the saved file here.
+installer-preview-target-scan-hint = On the other computer, choose “Save hardware report” on Imager’s first screen. Bring the saved file here.
 
 installer-preview-target-report-invalid = That file is not a Tilo hardware report for another computer.
 
@@ -546,7 +552,7 @@ installer-hardware-source-declared = Model named for another computer; hardware 
 
 installer-preview-desktop-title = As a desktop
 
-installer-preview-desktop-body = Use the Tilo desktop with your existing Linux system.
+installer-preview-desktop-body = Add Tilo to Linux.
 
 installer-preview-migrate-title = Migrate from this computer
 

@@ -343,11 +343,11 @@ fn a_host_discloses_its_route_and_refuses_what_it_cannot_install() {
         app.settle();
         app.view(|preview| {
             assert_eq!(preview.journey.page, Page::Destination);
-            let name = control(preview, "installer.choice.computer")
+            let description = control(preview, "installer.choice.computer")
                 .unwrap()
                 .accessibility()
                 .unwrap()
-                .name
+                .description
                 .unwrap();
             let expected = if BUILD_ALLOW == Some("1") || runtime_check == "1" {
                 t("installer-preview-computer-body")
@@ -355,8 +355,8 @@ fn a_host_discloses_its_route_and_refuses_what_it_cannot_install() {
                 t("installer-preview-computer-usb-body")
             };
             assert!(
-                name.contains(&expected),
-                "the first choice must disclose its actual route: {name}"
+                description.contains(&expected),
+                "the first choice must disclose its actual route: {description}"
             );
         });
     }

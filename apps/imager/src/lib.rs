@@ -86,6 +86,7 @@ mod hosting;
 mod layout;
 pub mod model;
 pub mod release;
+mod report_export;
 pub mod resource;
 pub mod setup;
 mod timezones;

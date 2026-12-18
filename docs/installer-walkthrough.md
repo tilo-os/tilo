@@ -106,16 +106,18 @@ credential is absent; see `apps/imager/packaging/README.md`.
   external physical media, unmounts the selected disk with `diskutil`, writes
   through `/dev/rdiskN`, verifies it, and ejects it.
 
-To check a different computer, run Imager on that computer first. From a
-terminal in the folder where you want to save the report, run
+Open Imager on the computer you want to check. On the first setup screen,
+choose **Save hardware report…** and pick a new file name. Cancelling the
+picker skips the scan. Imager saves the model and device details locally
+without administrator access and leaves existing files untouched. Review
+the report before transferring it to the computer preparing the installer.
+
+From a terminal you can also run
 `imager --hardware-report hardware.json`. On a Mac with Imager in Applications, run
 
 ```sh
 "/Applications/Tilo Imager.app/Contents/MacOS/tilo-imager" --hardware-report hardware.json
 ```
-
-The command runs without administrator access. It saves a local file and refuses to replace
-an existing one. Review the hardware details before sharing the file.
 
 On the preparing computer, choose **Import hardware report** in guided
 setup and select the file. The report helps choose an image. The destination

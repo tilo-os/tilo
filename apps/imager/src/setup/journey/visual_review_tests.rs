@@ -183,3 +183,50 @@ fn current_migrate_password_and_review_raster_matrix() {
         }
     }
 }
+
+#[test]
+#[cfg(unix)]
+fn hardware_report_is_available_before_choosing_a_destination() {
+    for (name, theme, viewport) in [
+        ("destination-dark", Theme::dark(), (320, 568)),
+        ("destination-light", Theme::light(), (480, 800)),
+        ("destination-wide", Theme::light(), (1180, 820)),
+    ] {
+        let mut app = Walk::at(Page::Destination, viewport, theme);
+        app.edit(|preview| {
+            preview.live = true;
+            preview.journey.destination = None;
+        });
+        app.settle();
+        evidence(app.harness(), name);
+        assert!(
+            super::harness::control(app.harness().root_widget_mut(), "installer.save-report")
+                .is_some()
+        );
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn the_image_writer_can_save_a_report_without_choosing_an_image() {
+    use crate::resource::ImagerEffect;
+    use tilo_process_services::portal::PortalOutcome;
+    let (_state, _environment) = super::harness::private_state();
+    let (services, recorder) = tilo_process_services::process::ProcessServices::recording();
+    let _host = tilo_process_services::process::enter(&services);
+    for (name, theme, viewport) in [
+        ("writer-dark", Theme::dark(), (320, 568)),
+        ("writer-light", Theme::light(), (960, 720)),
+    ] {
+        let mut app = crate::hosting::testing::TestHost::launched(&[]);
+        app.harness().resize(viewport).unwrap();
+        app.harness().set_theme(theme.with_reduce_motion(true));
+        app.settle();
+        evidence(app.harness(), name);
+        recorder.respond_to_pick(PortalOutcome::Cancelled);
+        app.effect(&ImagerEffect::SaveHardwareReport).unwrap();
+        app.settle();
+        assert!(app.state().source.is_none());
+    }
+    assert_eq!(recorder.pick_requests().len(), 2);
+}

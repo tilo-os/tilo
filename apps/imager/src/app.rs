@@ -64,6 +64,7 @@ struct PendingWriterResult {
 }
 
 pub struct ImagerApp {
+    report_export: crate::report_export::ReportExport,
     source: Option<Source>,
     /// The chosen image's descriptor, under the id of the choice it opened: what the writer
     /// copies, and what a window shows when it says the image is held.
@@ -133,6 +134,7 @@ impl ImagerApp {
     pub fn new() -> Self {
         Self {
             dirty: true,
+            report_export: crate::report_export::ReportExport::default(),
             source: None,
             source_file: None,
             recent: Vec::default(),
@@ -822,6 +824,12 @@ impl ImagerApp {
             })
     }
 
+    fn offers_report(&self) -> bool {
+        self.live
+            && self.step == Step::Source
+            && self.media_destination == crate::release::MediaDestination::Unspecified
+    }
+
     fn source_body(&self) -> Column {
         let mut body = layout::body(&CATALOG.t("imager-page-choose-image"));
         if let Some(source) = &self.source
@@ -879,6 +887,14 @@ impl ImagerApp {
                     }
                 }),
         ));
+        if self.offers_report() {
+            let save = Button::new(
+                "imager.save-report",
+                &CATALOG.t("installer-report-save-title"),
+            )
+            .on_click(self.presses(ImagerEffect::SaveHardwareReport));
+            body = body.push(Box::new(self.report_export.control(save)));
+        }
         let recent = self.shown_recent();
         if !recent.is_empty() {
             let rows = recent
@@ -2170,6 +2186,15 @@ impl ImagerApp {
                     },
                 ))
             }
+            ImagerEffect::SaveHardwareReport => {
+                if !self.offers_report() {
+                    return Err(CATALOG.t("installer-preview-wrong-page"));
+                }
+                self.report_export.choose().map_err(|key| CATALOG.t(key))?;
+                self.view_key = None;
+                self.dirty = true;
+                Ok(Effected::done())
+            }
             ImagerEffect::ChooseImage => {
                 self.set_status(&crate::setup::strings::t("imager-status-opening-picker"));
                 self.dirty = true;
@@ -2295,6 +2320,17 @@ impl ImagerApp {
     }
     pub(crate) fn effect_statuses(&self) -> Vec<EffectStatus> {
         let mut statuses = Vec::new();
+        if !self.offers_report() || self.report_export.pending() {
+            statuses.push(EffectStatus::unavailable(
+                ImagerEffect::SAVE_HARDWARE_REPORT,
+                "unavailable",
+                CATALOG.t(if self.report_export.pending() {
+                    "installer-preview-target-busy"
+                } else {
+                    "installer-preview-wrong-page"
+                }),
+            ));
+        }
         if self.release_download.is_none() {
             statuses.push(EffectStatus::unavailable(
                 ImagerEffect::CANCEL_DOWNLOAD,
@@ -2610,6 +2646,9 @@ impl Widget for ImagerApp {
             self.status = Self::download_status(&progress);
         }
         self.drain_job();
+        if self.report_export.poll() {
+            self.view_key = None;
+        }
 
         if self.close_requested && !self.close_work_active() {
             self.close_intent = true;
@@ -2812,7 +2851,10 @@ impl Widget for ImagerApp {
     }
 
     fn needs_idle_sync(&self) -> bool {
-        self.close_requested || self.job_control.is_some() || self.release_download.is_some()
+        self.report_export.pending()
+            || self.close_requested
+            || self.job_control.is_some()
+            || self.release_download.is_some()
     }
 }
 

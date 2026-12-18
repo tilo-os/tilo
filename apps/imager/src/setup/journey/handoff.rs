@@ -169,6 +169,7 @@ impl InstallerPreview {
                 t("installer-preview-usb-body"),
                 self.journey.destination == Some(Destination::Another),
             )));
+        content = content.push(Box::new(self.report_export_control()));
         if let Some(error) = self.error {
             content = content.push(Box::new(Text::new(&t(error))));
         }

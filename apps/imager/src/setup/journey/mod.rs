@@ -8,6 +8,7 @@ use crate::release::MediaDestination;
 
 mod capabilities;
 mod demo;
+use crate::report_export;
 mod scenarios;
 pub use scenarios::SCENARIOS;
 mod devices;
@@ -107,6 +108,10 @@ pub enum InstallerPreviewEffect {
         #[param("Architecture: x86_64 or aarch64")]
         architecture: String,
     },
+    /// Save this computer's hardware report to a file the person chooses.
+    #[effect(kind = "outside", attended, returns)]
+    #[effect(label = "installer-report-save-title")]
+    SaveHardwareReport,
     #[effect(kind = "outside", attended, returns)]
     #[effect(label = "installer-preview-target-file-title")]
     ChooseTargetHardwareReport,
@@ -391,6 +396,7 @@ pub struct InstallerPreview {
     /// The setup page the review handed over to, while it is shown.
     native: Option<native::NativeSetup>,
     target: target::Target,
+    report_export: report_export::ReportExport,
     sign_in: migrate::SignIn,
     /// The choices already kept on this computer, so an unchanged page writes nothing.
     remembered: Option<draft::Choices>,
@@ -418,6 +424,7 @@ impl Default for InstallerPreview {
             install_preferences: crate::model::InstallProfile::default(),
             native: None,
             target: target::Target::default(),
+            report_export: report_export::ReportExport::default(),
             sign_in: migrate::SignIn::default(),
             remembered: None,
             live: false,
@@ -644,6 +651,12 @@ impl InstallerPreview {
             return native.offers(id)
                 || matches!(id, "read-preview" | "back-in-preview" | "continue-preview");
         }
+        if id == "save-hardware-report" {
+            return self.live
+                && !self.demo
+                && self.journey.page == Page::Destination
+                && !self.report_export.pending();
+        }
         if native::is_native(id) {
             return false;
         }
@@ -769,6 +782,13 @@ impl InstallerPreview {
                 InstallerPreviewEffect::BackInPreview => Err("installer-preview-identity-busy"),
                 _ => Err("installer-preview-wrong-page"),
             };
+        }
+        if effect == InstallerPreviewEffect::SaveHardwareReport {
+            if !self.live || self.journey.page != Page::Destination {
+                return Err("installer-preview-wrong-page");
+            }
+            self.dirty = true;
+            return self.report_export.choose();
         }
         if self.full_os_host && self.live {
             return self.apply_full_os_host(effect);
@@ -1184,18 +1204,19 @@ impl InstallerPreview {
         let password_focus_changed = self.track_password_focus();
         let native_changed = self.native.as_mut().is_some_and(native::NativeSetup::poll);
         let target_changed = self.target.poll();
+        let export_changed = self.report_export.poll();
         let plan_changed = if self.live { self.poll_plan() } else { false };
-        self.dirty |= plan_changed;
         let storage_changed = self.storage.poll();
         let sign_in_changed = self.sign_in.poll();
-        self.dirty |= native_changed || target_changed || storage_changed || sign_in_changed;
-        let commands = std::mem::take(&mut *self.commands.borrow_mut());
-        let changed = native_changed
+        let refreshed = native_changed
             || target_changed
+            || export_changed
             || plan_changed
             || storage_changed
-            || sign_in_changed
-            || !commands.is_empty();
+            || sign_in_changed;
+        self.dirty |= refreshed;
+        let commands = std::mem::take(&mut *self.commands.borrow_mut());
+        let changed = refreshed || !commands.is_empty();
         if changed {
             self.persist_choices();
         }
@@ -1221,6 +1242,14 @@ impl InstallerPreview {
             self.dirty = true;
         }
         changed || focus_confirmation || password_focus_changed
+    }
+
+    fn report_export_control(&self) -> ui::widget::Column {
+        self.report_export.control(self.button(
+            "installer.save-report",
+            "installer-report-save-title",
+            InstallerPreviewEffect::SaveHardwareReport,
+        ))
     }
 
     fn button(&self, id: &str, label: &str, effect: InstallerPreviewEffect) -> Button {
@@ -1326,13 +1355,7 @@ impl InstallerPreview {
         Ok(())
     }
 
-    fn choice(&self, key: &str, selected: bool) -> Card {
-        self.option_card(key, selected)
-    }
-
-    /// `key` as a choice of this page that the person confirms and continues
-    /// from.
-    fn option_card(&self, key: &str, selected: bool) -> Card {
+    fn choice(&self, key: &str, selected: bool) -> ListRow {
         let title = t(&format!("installer-preview-{key}-title"));
         let description = if key == "computer" && self.live && self.full_os_host {
             t(if self.direct_route_enabled() {
@@ -1348,29 +1371,49 @@ impl InstallerPreview {
         self.labelled_option(key, title, description, selected)
     }
 
-    /// One option with words of its own: a value the person typed, or a name
-    /// the catalogue cannot spell ahead of time.
     fn labelled_option(
         &self,
         key: &str,
         title: String,
         description: String,
         selected: bool,
-    ) -> Card {
-        let choice = key.strip_prefix("purpose-").unwrap_or(key).to_string();
+    ) -> ListRow {
         let icon = match key {
-            "computer" | "purpose-computer" | "purpose-server" | "os" | "server" => Icon::Monitor,
             "another" => Icon::Usb,
             "desktop" => Icon::MonitorSmartphone,
-            _ => Icon::Shield,
+            _ => Icon::Monitor,
         };
+        let commands = self.commands.clone();
+        let choice = key.to_owned();
+        ListRow::new(format!("installer.choice.{key}"), title)
+            .icon(icon)
+            .two_line_title()
+            .secondary(description)
+            .secondary_lines(4)
+            .emphasized(true)
+            .selected(selected)
+            .disclosure()
+            .on_activate(move || {
+                commands
+                    .borrow_mut()
+                    .push(InstallerPreviewEffect::ChooseAndContinuePreview {
+                        choice: choice.clone(),
+                    });
+            })
+    }
+
+    fn purpose_choice(&self, purpose: &'static str) -> Card {
+        let key = format!("purpose-{purpose}");
+        let selected = self.journey.purpose == purpose;
+        let title = t(&format!("installer-preview-{key}-title"));
+        let description = t(&format!("installer-preview-{key}-body"));
         let copy = layout::related()
             .push(Box::new(Text::new(&title).with_role(TextRole::Title)))
             .push(Box::new(Text::new(&description)));
         let contents = Row::new()
             .with_rhythm(Rhythm::Group)
             .push(Box::new(
-                IconWidget::new(icon)
+                IconWidget::new(Icon::Monitor)
                     .sized(ui::widget::IconSize::Large)
                     .accent(),
             ))
@@ -1389,7 +1432,7 @@ impl InstallerPreview {
             commands
                 .borrow_mut()
                 .push(InstallerPreviewEffect::ChooseAndContinuePreview {
-                    choice: choice.clone(),
+                    choice: purpose.to_owned(),
                 });
         })
     }
@@ -2146,7 +2189,9 @@ impl Widget for InstallerPreview {
             || self.sign_in.busy()
     }
     fn needs_idle_sync(&self) -> bool {
-        self.sign_in.busy()
+        self.report_export.pending()
+            || self.target.busy()
+            || self.sign_in.busy()
             || self
                 .native
                 .as_ref()

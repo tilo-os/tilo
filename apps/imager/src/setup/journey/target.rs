@@ -5,9 +5,7 @@ use std::path::Path;
 use std::sync::mpsc::TryRecvError;
 
 use hardware_report::{MAX_REPORT_BYTES, ReportSource, SupportReport};
-use tilo_process_services::portal::{
-    FileFilter, OpenFileChannel, OpenFileOutcome, OpenedFile, PickRequest,
-};
+use tilo_process_services::portal::{OpenFileChannel, OpenFileOutcome, OpenedFile, PickRequest};
 use tilo_ui_base::icons::Icon;
 use tilo_ui_base::{tokens::Rhythm, tokens::TextRole};
 use tilo_ui_base::{widget::LabelPlacement, widget::Spacer, widget::Widget};
@@ -348,11 +346,7 @@ impl Target {
             &t("installer-preview-target-file-title"),
             &t("installer-preview-target-file-accept"),
         )
-        .filter(
-            FileFilter::new(&t("installer-preview-target-file-filter"))
-                .glob("*.json")
-                .mimetype("application/json"),
-        )
+        .filter(crate::report_export::report_filter())
         .all_files()
         .max_contents_bytes(MAX_REPORT_BYTES);
         self.picker = Some(request.send_open_handle());
