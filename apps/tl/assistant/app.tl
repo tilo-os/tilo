@@ -1387,10 +1387,10 @@ view sub_agents_panel(
             if not subs.is_empty() {
                 row(gap: .related, align: .center, wrap: true) {
                     if waiting > 0 {
-                        ui.Badge("Needs you · {waiting}", tone: .warning)
+                        ui.Badge("Needs you ({waiting})", tone: .warning)
                     }
                     if working > 0 {
-                        ui.Badge("Working · {working}", tone: .info)
+                        ui.Badge("Working ({working})", tone: .info)
                     }
                     spacer()
                     ui.Button("Start a sub-agent", icon: .plus, role: .primary) {
@@ -1489,10 +1489,19 @@ view sub_agent_card(a: Assistant, s: workspace.Agent, sub: workspace.Sub, place:
                         ui.Spinner(label: "", beside: .caption)
                     }
                     sub_badge(sub)
-                    let byline = if sub.role.trim() != "" and sub.role != s.name {
-                        [s.name, sub.role].join(" · ")
-                    } else { s.name }
-                    ui.Text(byline, role: .caption, secondary: true, lines: 1, truncate, fill)
+                    row(gap: .tight, align: .center, fill) {
+                        ui.Text(s.name, role: .caption, lines: 1, truncate)
+                        if sub.role.trim() != "" and sub.role != s.name {
+                            ui.Text(
+                                sub.role,
+                                role: .caption,
+                                secondary: true,
+                                lines: 1,
+                                truncate,
+                                fill,
+                            )
+                        }
+                    }
                     if is_sub_active(s) {
                         ui.MenuButton(
                             "Job actions",
