@@ -447,15 +447,16 @@ view bar(p: Page) {
 }
 "#;
 
-/// The painter's engine: its work needs nothing of the app's own, so the device runs it.
+/// The same page can paint on the device or use its own process's state.
 struct Painter;
 
 impl tilolang_engine::Provider for Painter {
     fn jobs(&self) -> &'static [tilolang_engine::JobOp] {
-        const JOBS: &[tilolang_engine::JobOp] = &[tilolang_engine::JobOp::new(
-            "page.paint",
-            tilolang_engine::Needs::NOTHING,
-        )];
+        use tilolang_engine::{JobOp, Needs};
+        const JOBS: &[JobOp] = &[
+            JobOp::new("page.paint", Needs::NOTHING),
+            JobOp::new("page.local", Needs::APP_STATE),
+        ];
         JOBS
     }
 
@@ -466,11 +467,18 @@ impl tilolang_engine::Provider for Painter {
     fn start(
         &self,
         _job: &str,
-        _op: &str,
+        op: &str,
         _input: &str,
-        _moved: tilolang_engine::JobSink,
+        moved: tilolang_engine::JobSink,
     ) -> Result<(), String> {
-        Err("the device's engine host runs it".to_owned())
+        if op != "page.local" {
+            return Err("the device's engine host runs it".to_owned());
+        }
+        moved.moved(
+            tilolang_engine::State::Done,
+            serde_json::json!({ "done": 4, "total": 4 }),
+        );
+        Ok(())
     }
 
     fn cancel(&self, _job: &str) -> bool {
@@ -482,6 +490,15 @@ impl tilolang_engine::Provider for Painter {
 /// when no view asks for progress, and later turns must not repeat the edit.
 #[test]
 fn opening_a_window_receives_its_job_result_once() {
+    check_opened_job("page.paint");
+}
+
+#[test]
+fn a_window_can_finish_its_own_job_before_the_device_has_a_record() {
+    check_opened_job("page.local");
+}
+
+fn check_opened_job(op: &str) {
     let device = device();
     tilolang_engine::register(PAINTER, Arc::new(Painter));
     let source = r#"app so.tilo.painter "Painter" (icon: .hash, category: .utility)
@@ -516,7 +533,8 @@ view painting(p: Page) {
     ui.Text(p.words)
 }
 "#;
-    let compiled = compile(source, &tilolang::IdsLock::new(), &[])
+    let source = source.replace("page.paint", op);
+    let compiled = compile(&source, &tilolang::IdsLock::new(), &[])
         .unwrap_or_else(|diagnostics| panic!("the page compiles: {diagnostics:?}"));
     let bus = Rc::<Bus>::default();
     bus.wake_on_answers(wake());
@@ -532,21 +550,26 @@ view painting(p: Page) {
     );
     let mut window = window.expect("the page opens");
     settle(&mut host, &mut window);
-    assert_eq!(root_text(&host, "words"), "Loading");
     let FromProcess::EngineStart(job) = said(&device) else {
         panic!("the device is asked to paint");
     };
     assert!(job.invocation.is_empty());
-    let (_, id) = tilo_actions::remote::parse_job_path(&job.job).expect("a job path");
-    bus.publish_device_record(
-        &tilo_actions::remote::device_record_space(&DEVICE),
-        tilo_actions::remote::DEVICE_JOBS,
-        &id,
-        serde_json::json!({
-            "id": id, "app": PAINTER, "op": "page.paint", "state": "done",
-            "detail": { "done": 4, "total": 4 },
-        }),
-    );
+    assert_eq!(job.here, op == "page.local");
+    if job.here {
+        assert_eq!(ended(&device)["id"], job.job);
+    } else {
+        assert_eq!(root_text(&host, "words"), "Loading");
+        let (_, id) = tilo_actions::remote::parse_job_path(&job.job).expect("a job path");
+        bus.publish_device_record(
+            &tilo_actions::remote::device_record_space(&DEVICE),
+            tilo_actions::remote::DEVICE_JOBS,
+            &id,
+            serde_json::json!({
+                "id": id, "app": PAINTER, "op": "page.paint", "state": "done",
+                "detail": { "done": 4, "total": 4 },
+            }),
+        );
+    }
     settle(&mut host, &mut window);
     settle(&mut host, &mut window);
     assert_eq!(root_text(&host, "words"), "Loading 4 of 4");

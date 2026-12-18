@@ -382,6 +382,12 @@ impl Invocations {
         for job in self.window_jobs.0.take() {
             self.follow_job(&job.path);
             if let Some(followed) = self.jobs.get_mut(&job.path) {
+                // begin_here_with records even the queued state before start
+                // returns. Follow this window's own engine on each wake, even
+                // if the device hasn't received its first report yet.
+                if tilolang_engine::job(&job.path).is_some() {
+                    followed.address = None;
+                }
                 followed.local = Some(job);
             }
         }
