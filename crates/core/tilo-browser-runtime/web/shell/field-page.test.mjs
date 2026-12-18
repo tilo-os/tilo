@@ -3177,6 +3177,68 @@ test('minimize reveals a clipped destination before landing and respects later m
   await tab.evaluate('pane.dispose()');
 });
 
+test('window flights follow repeated resizes without jumping or restarting', async t => {
+  const tab = await fixture(t, `
+    export default function init() {}
+    export function web_open_app() { return JSON.stringify({ok:true, handle:1, body:'<div></div>'}); }
+    export function web_set_reading(_, key, body) { return JSON.stringify({ok:true, body}); }
+    export function web_close_app() {}
+  `);
+  await tab.evaluate(`(async () => {
+    const {mountTilolangApp} = await import('/shell/tilolang-view.mjs');
+    await new Promise(onReady => window.pane = mountTilolangApp({
+      container:document.body, appDir:'apps/tl/shell', appId:'so.tilo.shell', onReady,
+    }));
+    const surface = pane.surface;
+    Object.assign(surface.style, {position:'relative', flex:'none', width:'700px', height:'500px'});
+    const tile = '<div data-landing="doc" style="position:absolute;right:32px;bottom:10px;width:48px;height:48px"></div>';
+    const show = outgoing => {
+      pane.setReading('frame', '<section data-k="win" style="position:absolute;inset:20px 32px 84px 44px" ' +
+        (outgoing ? 'inert data-flight-to="doc"></section>' + tile : 'data-flight-from="doc"></section>'));
+      const motion = surface.querySelector('section').getAnimations()[0];
+      motion.pause();
+      motion.currentTime = 0;
+      return motion;
+    };
+    const pose = () => {
+      const el = surface.querySelector('section');
+      const r = el.getBoundingClientRect();
+      return [r.x,r.y,r.width,r.height,Number(getComputedStyle(el).opacity)];
+    };
+    const checkPose = before => {
+      if (pose().some((n,i) => Math.abs(n-before[i]) > .02)) throw Error('Jump from ' + before + ' to ' + pose());
+    };
+    const resize = async (motion, time, width, height) => {
+      motion.currentTime = time;
+      const before = pose();
+      Object.assign(surface.style, {width:width+'px', height:height+'px'});
+      await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+      checkPose(before);
+      if (surface.querySelector('section').getAnimations()[0] !== motion) throw Error('Restarted');
+    };
+    const down = show(true);
+    await resize(down, 65, 550, 620);
+    await resize(down, 135, 390, 560);
+    await resize(down, 200, 610, 420);
+    down.finish();
+    const [x,y,w,h] = pose();
+    const target = surface.querySelector('[data-landing]').getBoundingClientRect();
+    if (Math.abs(x+w/2-target.x-24) > .02 || Math.abs(y+h/2-target.y-24) > .02) throw Error('Missed dock');
+    pane.setReading('frame', tile);
+    const up = show(false);
+    await resize(up, 60, 470, 540);
+    await resize(up, 135, 680, 480);
+    const returning = pose();
+    window.reversed = show(true);
+    checkPose(returning);
+    await resize(reversed, 90, 400, 580);
+  })()`);
+  await tab.send('Emulation.setEmulatedMedia', {features:[{name:'prefers-reduced-motion', value:'reduce'}]});
+  assert.equal(await tab.evaluate(`reversed.finished.then(() =>
+    getComputedStyle(pane.surface.querySelector('section')).opacity)`), '0');
+  await tab.evaluate('pane.dispose()');
+});
+
 test('minimize follows its dock tile, reverses in place and respects reduced motion', async t => {
   const tab = await fixture(t, `
     export default function init() {}

@@ -1872,13 +1872,14 @@ function revealDockTile(tile, instant) {
     width:rect.width, height:rect.height};
 }
 
-// Only measure at handoff. The compositor can then move the window without
-// running layout on each frame, even when its canvas is zoomed.
+// Measure at handoff and on workspace resize. The compositor owns the
+// frames in between, including when the canvas is zoomed.
 function windowFlights(surface, send) {
   const doc = surface.ownerDocument;
   const reduced = doc.defaultView.matchMedia('(prefers-reduced-motion: reduce)');
   const active = new Map();
   const arriving = new Map();
+  const retarget = new WeakMap();
   const starts = new Map();
   function sample(el) {
     return {rect: el.getBoundingClientRect(), opacity: Number(doc.defaultView.getComputedStyle(el).opacity)};
@@ -1920,11 +1921,9 @@ function windowFlights(surface, send) {
     const {rect, opacity} = start;
     if (!box.width || !box.height || !rect.width || !rect.height) return;
     frame.setAttribute('data-restoring','');
-    const animation = frame.animate([
-      {transform: pose(box, rect, 1, !start.tile), opacity},
-      {opacity: 1, offset: 0.32},
-      {transform: 'none', opacity: 1},
-    ], {duration: 270, easing: 'cubic-bezier(.2,.75,.22,1)'});
+    const animation = animate(frame, box, start.tile ? fitted(box, rect) : rect, box,
+      [{opacity, offset:0}, {opacity:1, offset:.32}, {opacity:1, offset:1}],
+      {duration:270, easing:'cubic-bezier(.2,.75,.22,1)'}, next => next);
     arriving.set(frame, {animation, from: frame.dataset.flightFrom});
     animation.onfinish = () => {
       if (arriving.get(frame)?.animation !== animation) return;
@@ -1932,15 +1931,67 @@ function windowFlights(surface, send) {
       frame.removeAttribute('data-restoring');
     };
   }
-  function pose(box, rect, fallbackScale = 1, matchFrame = false) {
-    const x = rect && box.width ? (rect.x + rect.width / 2 - box.x) / box.width * 100 - 50 : 0;
-    const y = rect && box.height ? (rect.y + rect.height / 2 - box.y) / box.height * 100 - 50 : 0;
-    let scale = fallbackScale;
-    if (rect?.width && rect.height && box.width && box.height) {
-      const sx = rect.width / box.width, sy = rect.height / box.height;
-      scale = matchFrame ? sx + ', ' + sy : Math.min(1, sx, sy);
+  function fitted(box, rect, fallback = 1) {
+    const scale = rect?.width && rect.height
+      ? Math.min(1, rect.width / box.width, rect.height / box.height) : fallback;
+    const width = box.width * scale, height = box.height * scale;
+    const center = rect ?? box;
+    return {x:center.x + (center.width - width) / 2, y:center.y + (center.height - height) / 2, width, height};
+  }
+  function pose(box, rect) {
+    const x = (rect.x + rect.width / 2 - box.x) / box.width * 100 - 50;
+    const y = (rect.y + rect.height / 2 - box.y) / box.height * 100 - 50;
+    return 'translate(' + x + '%, ' + y + '%) scale(' + rect.width / box.width + ', ' + rect.height / box.height + ')';
+  }
+  function animate(frame, box, start, end, fade, timing, destination) {
+    let at = 0;
+    const keys = () => [
+      ...fade,
+      {transform:pose(box, start), offset:at},
+      {transform:pose(box, end), offset:1},
+    ].sort((a,b) => a.offset - b.offset);
+    const animation = frame.animate(keys(), timing);
+    const viewport = surface.getBoundingClientRect();
+    let width = viewport.width, height = viewport.height;
+    const resize = new doc.defaultView.ResizeObserver(() => {
+      const area = surface.getBoundingClientRect();
+      if (!area.width || !area.height || (area.width === width && area.height === height)) return;
+      width = area.width;
+      height = area.height;
+      redirect();
+    });
+    function redirect() {
+      if (!surface.contains(frame) || animation.playState === 'idle') return;
+      // The existing transform is relative to the new frame by now.
+      // Recover its old screen rectangle from the eased animation time.
+      // Replacing just the remaining segment keeps the fade and deadline.
+      const effect = animation.effect;
+      const progress = effect.getComputedTiming().progress;
+      if (progress == null || progress >= 1 || progress < at) return;
+      const fraction = (progress - at) / (1 - at);
+      const current = {};
+      for (const key of ['x','y','width','height']) {
+        current[key] = start[key] + (end[key] - start[key]) * fraction;
+      }
+      effect.setKeyframes([]);
+      const next = frame.getBoundingClientRect();
+      if (next.width && next.height) {
+        box = next;
+        start = current;
+        end = destination(next);
+        at = progress;
+      }
+      effect.setKeyframes(keys());
     }
-    return 'translate(' + x + '%, ' + y + '%) scale(' + scale + ')';
+    retarget.set(animation, redirect);
+    resize.observe(surface);
+    const stop = () => {
+      resize.disconnect();
+      retarget.delete(animation);
+    };
+    animation.addEventListener('finish', stop, {once:true});
+    animation.addEventListener('cancel', stop, {once:true});
+    return animation;
   }
   function refresh() {
     for (const [frame, flight] of arriving) {
@@ -1979,15 +2030,25 @@ function windowFlights(surface, send) {
         continue;
       }
       const from = frame.getBoundingClientRect();
+      if (!from.width || !from.height) {
+        queueMicrotask(finish);
+        continue;
+      }
       const point = controlPoint?.split(',').map(Number);
-      const root = point && !tile ? surface.getBoundingClientRect() : null;
-      const landing = tile ?? (root && {x: root.x + point[0], y: root.y + point[1], width: 0, height: 0});
+      function destination(box, target) {
+        const root = point && !target ? surface.getBoundingClientRect() : null;
+        const landing = target ?? (root && {x:root.x + point[0], y:root.y + point[1], width:0, height:0});
+        return fitted(box, landing, to ? .06 : .92);
+      }
       const start = starts.get(to);
-      flight.animation = frame.animate([
-        {transform: pose(from, start?.rect, 1, true), opacity: start?.opacity ?? 1},
-        {opacity: Math.min(0.96, start?.opacity ?? 1), offset: 0.68},
-        {transform: pose(from, landing, to ? 0.06 : 0.92), opacity: 0},
-      ], {duration: to ? 270 : 160, easing: 'cubic-bezier(.32,0,.18,1)', fill: 'forwards'});
+      const opacity = start?.opacity ?? 1;
+      flight.animation = animate(frame, from, start?.rect ?? from, destination(from, tile),
+        [{opacity, offset:0}, {opacity:Math.min(.96, opacity), offset:.68}, {opacity:0, offset:1}],
+        {duration:to ? 270 : 160, easing:'cubic-bezier(.32,0,.18,1)', fill:'forwards'},
+        next => {
+          const target = [...surface.querySelectorAll('[data-landing]')].find(el => el.dataset.landing === to);
+          return destination(next, revealDockTile(target, true));
+        });
       flight.animation.onfinish = finish;
     }
   }
@@ -2001,6 +2062,11 @@ function windowFlights(surface, send) {
   return {
     before,
     refresh,
+    // The debounced tilolang layout can move the dock again after CSS reflow.
+    resized() {
+      for (const flight of active.values()) retarget.get(flight.animation)?.();
+      for (const flight of arriving.values()) retarget.get(flight.animation)?.();
+    },
     dispose() {
       reduced.removeEventListener('change', settle);
       doc.removeEventListener('visibilitychange', settle);
@@ -5429,6 +5495,7 @@ export function mountTilolangApp({
               const res = JSON.parse(engine.mod.web_resize(handle, w, h));
               if (res.ok && typeof res.body === 'string') {
                 applyWebBody(res.body);
+                flights?.resized();
               }
             } catch {}
           }, 80);
