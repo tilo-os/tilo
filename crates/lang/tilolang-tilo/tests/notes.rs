@@ -2431,7 +2431,9 @@ mod ported {
                 None,
             )
         };
-        let error = edit().err().expect("the old second paragraph was removed");
+        let Err(error) = edit() else {
+            panic!("the old second paragraph was removed");
+        };
         assert!(error.contains("changed while reading"), "{error}");
         assert!(between.after_read.borrow().is_none());
         edit().expect("a fresh read can edit the new second paragraph");

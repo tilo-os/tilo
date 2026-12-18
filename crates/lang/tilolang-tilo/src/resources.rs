@@ -6236,6 +6236,22 @@ fn rich_to_store(value: &tilolang_runtime::rich::RichValue) -> Result<Json, Stor
     Ok(json)
 }
 
+fn preserve_replacement_intent(commands: &mut [Command], action: &str) {
+    // An editor submits its entire value, even when the change happens
+    // to look like an append. Never reinterpret a stale replacement.
+    if action == RUNTIME_EDIT || crate::publish::is_direct_edit(action) {
+        for command in commands {
+            if let Command::Edit { edits, .. } = command {
+                for edit in edits {
+                    if let Edit::Rich { append_from, .. } = edit {
+                        *append_from = None;
+                    }
+                }
+            }
+        }
+    }
+}
+
 /// The store omits empty mark lists. A second write within one action
 /// can still see the first write's explicit empty list in the local value.
 fn rich_base(before: Option<&Json>) -> Result<Option<Json>, StoreError> {
@@ -7078,19 +7094,7 @@ impl Store for ResourceStore {
         };
         let stamp = self.stamp(&state, note, migrating.is_some());
         let mut commands = self.commands(&state, &stamp);
-        // An editor submits its entire value, even when the change happens
-        // to look like an append. Never reinterpret a stale replacement.
-        if note.action == RUNTIME_EDIT || crate::publish::is_direct_edit(&note.action) {
-            for command in &mut commands {
-                if let Command::Edit { edits, .. } = command {
-                    for edit in edits {
-                        if let Edit::Rich { append_from, .. } = edit {
-                            *append_from = None;
-                        }
-                    }
-                }
-            }
-        }
+        preserve_replacement_intent(&mut commands, &note.action);
         let by = note.invoker.clone();
         let mut state = state;
         // What was made from a resource links to it: whoever reads its links reads them again.

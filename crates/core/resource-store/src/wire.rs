@@ -640,6 +640,30 @@ fn merge_rich(
     Err(Fail)
 }
 
+fn block_id(block: &Json) -> Option<&str> {
+    block
+        .get("id")
+        .and_then(Json::as_str)
+        .filter(|id| !id.is_empty())
+}
+
+/// Equal text at the same position can belong to a newly inserted paragraph.
+fn check_unnamed_block(
+    tx: &Transaction<'_>,
+    list: &ObjId,
+    at: usize,
+    revision: &str,
+) -> Result<(), automerge::AutomergeError> {
+    use automerge::AutomergeError::Fail;
+    let hash = revision.parse().map_err(|_| Fail)?;
+    let (_, then) = tx.get_at(list, at, &[hash])?.ok_or(Fail)?;
+    let (_, current) = tx.get(list, at)?.ok_or(Fail)?;
+    if then != current {
+        return Err(Fail);
+    }
+    Ok(())
+}
+
 /// Resolve a gesture only after entering the document's write transaction.
 /// The app may have planned another edit against exactly the same old text.
 #[allow(
@@ -682,15 +706,8 @@ fn splice_blocks(
         return Err(Fail);
     };
     let range = live.get(start..end).ok_or(Fail)?;
-    let named = |block: &Json| {
-        block
-            .get("id")
-            .and_then(Json::as_str)
-            .filter(|id| !id.is_empty())
-            .map(str::to_owned)
-    };
-    if after.first().and_then(named) != range.first().and_then(named)
-        || after.iter().skip(1).any(|b| named(b).is_some())
+    if after.first().and_then(block_id) != range.first().and_then(block_id)
+        || after.iter().skip(1).any(|b| block_id(b).is_some())
     {
         return Err(Fail);
     }
@@ -699,31 +716,23 @@ fn splice_blocks(
         let original = resolved
             .map(|r| r.blocks.get(offset).ok_or(Fail))
             .transpose()?;
-        let id = named(block);
+        let id = block_id(block);
         if let Some(original) = original {
-            if named(original) != id
+            if block_id(original) != id
                 || original.get("text").and_then(Json::as_str) != Some(was.as_str())
             {
                 return Err(Fail);
             }
             if id.is_none() {
-                let hash = resolved
-                    .and_then(|r| r.revision.as_ref())
-                    .ok_or(Fail)?
-                    .parse()
-                    .map_err(|_| Fail)?;
                 let at = start.checked_add(offset).ok_or(Fail)?;
-                let (_, then) = tx.get_at(&list, at, &[hash])?.ok_or(Fail)?;
-                let (_, current) = tx.get(&list, at)?.ok_or(Fail)?;
-                if then != current {
-                    return Err(Fail);
-                }
+                let revision = resolved.and_then(|r| r.revision.as_deref()).ok_or(Fail)?;
+                check_unnamed_block(tx, &list, at, revision)?;
             }
         }
-        if let Some(id) = &id {
+        if let Some(id) = id {
             if live
                 .iter()
-                .filter(|b| b.get("id").and_then(Json::as_str) == Some(id.as_str()))
+                .filter(|b| block_id(b) == Some(id))
                 .take(2)
                 .count()
                 != 1

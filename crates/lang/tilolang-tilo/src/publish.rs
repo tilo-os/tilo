@@ -3280,6 +3280,20 @@ fn field_names(declared: &TypeMeta) -> String {
         .join(", ")
 }
 
+fn paragraph_blocks(
+    action: &str,
+    text: &str,
+) -> Result<Vec<tilo_doc::snapshot::BlockView>, String> {
+    if text.trim().is_empty() {
+        return Err(format!(
+            "`{}` takes what the paragraph says; `{}` removes one",
+            action,
+            crate::action::DELETE_BLOCK_ACTION
+        ));
+    }
+    tilolang_runtime::rich::RichValue::from_markdown(text).map(|rich| rich.blocks)
+}
+
 /// The paragraph edit `edit` `args` asks for, written to `store` as `invoker`'s: the paragraph of
 /// a rich-text field of the resource `id` that `args.block` names
 /// (`tl:<app>:<id>#<field>.<place>`) is set to what its Markdown says, preceded by it, or removed
@@ -3355,16 +3369,6 @@ pub fn edit_block_action(
         return Err(format!("the field `{field}` is no rich text"));
     };
     let text = args.get("text").and_then(Json::as_str).unwrap_or_default();
-    let said = || -> Result<Vec<tilo_doc::snapshot::BlockView>, String> {
-        if text.trim().is_empty() {
-            return Err(format!(
-                "`{}` takes what the paragraph says; `{}` removes one",
-                edit.id,
-                crate::action::DELETE_BLOCK_ACTION
-            ));
-        }
-        tilolang_runtime::rich::RichValue::from_markdown(text).map(|rich| rich.blocks)
-    };
     let before = args.get("before").and_then(Json::as_str);
     let mut passage = None;
     let value = if let Some(before) = before {
@@ -3373,8 +3377,12 @@ pub fn edit_block_action(
         value
     } else {
         let change = match edit.kind {
-            BlockEditKind::Replace => tilolang_runtime::rich::BlockChange::Replace(said()?),
-            BlockEditKind::Insert => tilolang_runtime::rich::BlockChange::Insert(said()?),
+            BlockEditKind::Replace => {
+                tilolang_runtime::rich::BlockChange::Replace(paragraph_blocks(edit.id, text)?)
+            }
+            BlockEditKind::Insert => {
+                tilolang_runtime::rich::BlockChange::Insert(paragraph_blocks(edit.id, text)?)
+            }
             BlockEditKind::Delete => tilolang_runtime::rich::BlockChange::Delete,
         };
         rich.with_block(place, &change)?

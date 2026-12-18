@@ -2810,23 +2810,47 @@ mod store {
         }
     }
 
+    fn draft_issue_store() -> Store {
+        use collab_types::store::wire::Command;
+        use tilo_resource_store::wire::write;
+        let mut here = issues();
+        write(
+            &mut here,
+            Command::Put {
+                kind: ISSUE.into(),
+                id: "a".into(),
+                resource: resource("board", "a0", "Draft", "open"),
+                stamp: stamp("make", "i1"),
+            },
+        )
+        .unwrap();
+        here
+    }
+
+    fn draft_edit(
+        edit: collab_types::store::wire::Edit,
+        call: &str,
+    ) -> collab_types::store::wire::Command {
+        collab_types::store::wire::Command::Edit {
+            kind: ISSUE.into(),
+            id: "a".into(),
+            stamp: stamp("edit", call),
+            edits: vec![edit],
+        }
+    }
+
     #[test]
     fn concurrent_rich_writes_keep_appends_and_refuse_stale_replacements() {
-        use collab_types::store::wire::{Command, Edit};
+        use collab_types::store::wire::Edit;
         use serde_json::json;
         use tilo_resource_store::wire::write;
+        let plan = draft_edit;
 
         let paragraph = |words: &str| {
             json!({"kind":"paragraph", "text":words, "id":"anchor",
             "marks":[{"name":"bold","value":true,"start":0,"end":4}]})
         };
         let base = json!({"blocks":[paragraph("Lake")]});
-        let plan = |edit, invocation: &str| Command::Edit {
-            kind: ISSUE.to_owned(),
-            id: "a".to_owned(),
-            stamp: stamp("edit", invocation),
-            edits: vec![edit],
-        };
         let append = |words: &str| Edit::Rich {
             texts: vec!["text".into()],
             field: "body".into(),
@@ -2835,17 +2859,7 @@ mod store {
             value: json!({"blocks":[paragraph("Lake"),{"kind":"paragraph","text":words}]}),
         };
         for reverse in [false, true] {
-            let mut here = issues();
-            write(
-                &mut here,
-                Command::Put {
-                    kind: ISSUE.to_owned(),
-                    id: "a".to_owned(),
-                    resource: resource("board", "a0", "Draft", "open"),
-                    stamp: stamp("make", "i1"),
-                },
-            )
-            .unwrap();
+            let mut here = draft_issue_store();
             write(
                 &mut here,
                 plan(
@@ -2930,26 +2944,11 @@ mod store {
 
     #[test]
     fn a_passage_cannot_take_another_id_or_follow_an_identical_new_paragraph() {
-        use collab_types::store::wire::{Command, Edit, ResolvedPassage};
+        use collab_types::store::wire::{Edit, ResolvedPassage};
         use serde_json::json;
         use tilo_resource_store::wire::write;
-        let mut here = issues();
-        write(
-            &mut here,
-            Command::Put {
-                kind: ISSUE.into(),
-                id: "a".into(),
-                resource: resource("board", "a0", "Draft", "open"),
-                stamp: stamp("make", "i1"),
-            },
-        )
-        .unwrap();
-        let plan = |edit, call: &str| Command::Edit {
-            kind: ISSUE.into(),
-            id: "a".into(),
-            stamp: stamp("edit", call),
-            edits: vec![edit],
-        };
+        let plan = draft_edit;
+        let mut here = draft_issue_store();
         let line = json!({"kind":"paragraph","text":"Same","id":""});
         let put = |blocks| Edit::Merge {
             field: "body".into(),
