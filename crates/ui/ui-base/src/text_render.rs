@@ -2613,10 +2613,16 @@ impl TextRenderer {
         if max_lines == 0 || text.is_empty() || max_width <= 0.0 {
             return Vec::new();
         }
-        if max_lines == 1 {
+        if max_lines == 1 && (path || !text.contains(['\n', '\r'])) {
             return vec![self.elide_styled(text, max_width, style, path)];
         }
-        let wrapped = self.wrap_lines(text, style, max_width);
+        // Only paths need the end of the hidden text (the leaf or extension).
+        let wrapped = self.wrap_visible(
+            text,
+            style,
+            max_width,
+            if path { usize::MAX } else { max_lines },
+        );
         if wrapped.len() <= max_lines {
             return wrapped
                 .into_iter()
@@ -2639,51 +2645,67 @@ impl TextRenderer {
 
     /// Greedy UAX #14 wrap of `text` at `max_width`.
     pub fn wrap_lines(&mut self, text: &str, style: &TextStyle, max_width: f32) -> Vec<String> {
-        fn collapsible_edge(character: char) -> bool {
-            matches!(character, ' ' | '\t' | '\n' | '\r')
-        }
+        self.wrap_visible(text, style, max_width, usize::MAX)
+    }
 
-        let opportunities: Vec<_> = line_break_opportunities(text).collect();
+    fn wrap_visible(
+        &mut self,
+        text: &str,
+        style: &TextStyle,
+        max_width: f32,
+        limit: usize,
+    ) -> Vec<String> {
+        let mut opportunities = line_break_opportunities(text).peekable();
         let mut lines = Vec::new();
         let mut start = 0usize;
         while start < text.len() {
-            while let Some(character) = text.get(start..).and_then(|rest| rest.chars().next()) {
-                if !collapsible_edge(character) {
-                    break;
-                }
-                start = start.saturating_add(character.len_utf8());
-            }
-            if start == text.len() {
+            let rest = text
+                .get(start..)
+                .unwrap_or_default()
+                .trim_start_matches([' ', '\t']);
+            if rest.is_empty() {
                 break;
             }
-
-            let mut first = None;
-            let mut best = None;
-            for &(end, kind) in opportunities.iter().filter(|(end, _)| *end > start) {
-                first.get_or_insert(end);
+            start = text.len().saturating_sub(rest.len());
+            // Keep the first opportunity beyond the line for the next row.
+            // A mandatory break can occupy a line of its own (a paragraph gap).
+            let mut end = start;
+            while let Some(&(next, kind)) = opportunities.peek() {
+                if next <= start {
+                    opportunities.next();
+                    continue;
+                }
                 let candidate = text
-                    .get(start..end)
+                    .get(start..next)
                     .unwrap_or_default()
-                    .trim_end_matches(collapsible_edge);
-                let fits = self.measure_style(candidate, None, style).0 <= max_width;
-                if fits {
-                    best = Some(end);
-                    if kind == LineBreakKind::Mandatory {
-                        break;
-                    }
-                } else {
+                    .trim_end_matches([' ', '\t', '\n', '\r']);
+                if end > start && self.measure_style(candidate, None, style).0 > max_width {
+                    break;
+                }
+                opportunities.next();
+                end = next;
+                if kind == LineBreakKind::Mandatory {
                     break;
                 }
             }
-            let end = best.or(first).unwrap_or(text.len());
-            let line = text
+            if end == start {
+                end = text.len();
+            }
+            let mut line = text
                 .get(start..end)
                 .unwrap_or_default()
-                .trim_end_matches(collapsible_edge);
-            if !line.is_empty() {
-                lines.push(line.to_string());
-            }
+                .trim_end_matches([' ', '\t', '\n', '\r'])
+                .to_owned();
             start = end;
+            if lines.len().saturating_add(1) == limit
+                && !text.get(end..).unwrap_or_default().trim().is_empty()
+            {
+                line.push(ELLIPSIS);
+            }
+            lines.push(line);
+            if lines.len() == limit {
+                break;
+            }
         }
         lines
     }
@@ -4874,6 +4896,23 @@ mod tests {
                 assert_eq!(lines, vec!["two words".to_string()]);
                 assert!(!lines[0].ends_with('\u{2026}'));
             }
+        }
+
+        phase a_preview_keeps_paragraphs_and_marks_the_last_visible_line;
+        {
+            let mut tr = crate::font_catalog::fixture_renderer();
+            let style = TextStyle::new(14.0);
+            let note = "Field guide\r\n\r\nAt first light\nLow tide";
+            assert_eq!(
+                tr.clamp_to_lines(note, &style, 400., 4),
+                ["Field guide", "", "At first light", "Low tide"]
+            );
+            assert_eq!(
+                tr.clamp_to_lines(note, &style, 400., 3),
+                ["Field guide", "", "At first light…"]
+            );
+            assert_eq!(tr.clamp_to_lines(note, &style, 400., 1), ["Field guide…"]);
+            assert_eq!(tr.clamp_to_lines("Title\n", &style, 400., 1), ["Title"]);
         }
 
         phase file_names_keep_the_stem_and_extension_without_splitting_a_cluster;
