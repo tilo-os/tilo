@@ -1161,6 +1161,36 @@ fn desktop_editor_moves_a_dock_but_rejects_a_bar_on_a_side_edge() {
 }
 
 #[test]
+fn a_window_tab_activates_its_own_place() {
+    let page = open(
+        &files_json(&app_files()),
+        "apps/tl/shell",
+        r#"{"scenario":"a window of several places","width":1280,"height":800}"#,
+    );
+    assert_eq!(page["ok"], true, "{}", page["message"]);
+    let body = page["body"].as_str().unwrap();
+    let strip = body
+        .split_once(r#"role="tablist""#)
+        .unwrap()
+        .1
+        .split_once("</div>")
+        .unwrap()
+        .0;
+    let tabs: Vec<_> = strip.split("<button").skip(1).collect();
+    assert_eq!(tabs.len(), 3);
+    assert!(tabs[0].contains(r#"aria-selected="true""#));
+    assert_eq!(strip.matches(r#"aria-selected="true""#).count(), 1);
+    let answer = fire(handle(&page), tabs[1]);
+    let call = &answer["pressed"][0];
+    assert_eq!(call["action"], "activate", "{call}");
+    assert_eq!(call["resource"], "shell:place:p-1", "{call}");
+    let stale = tabs[1].replace(r#"data-val=""#, r#"data-val="removed-"#);
+    let rejected = fire(handle(&page), &stale);
+    assert_eq!(rejected["pressed"], serde_json::json!([]));
+    assert!(tilolang_web::app_close(handle(&page)));
+}
+
+#[test]
 fn a_docked_strip_only_meets_the_display_opposite_the_dock() {
     let files = files_json(&app_files());
     for (scenario, leading, trailing) in [

@@ -154,21 +154,33 @@ impl WebRender for Quote {
 
 impl WebRender for TabStrip {
     fn render_web(props: TabStripProps, ctx: &mut WebRenderCtx<'_>, out: &mut String) {
-        out.push_str("<div class=\"w-tab-strip\" role=\"tablist\"");
+        out.push_str(r#"<div class="w-tab-strip w-seg-group" role="tablist""#);
         ctx.write_key_attr(out);
         out.push('>');
-        for tab in &props.tabs {
-            let active = props
-                .active
-                .as_ref()
-                .zip(tab.item.as_ref())
-                .is_some_and(|(a, b)| a == b);
-            let cls = if active { "w-tab active" } else { "w-tab" };
+        // The body falls back to the first place when selection is absent or stale.
+        let selected = props
+            .active
+            .as_ref()
+            .and_then(|active| {
+                props
+                    .tabs
+                    .iter()
+                    .position(|tab| tab.item.as_ref() == Some(active))
+            })
+            .unwrap_or(0);
+        for (index, tab) in props.tabs.iter().enumerate() {
+            let active = selected == index;
+            let cls = if active { " active" } else { "" };
+            let title = escape(tab.title.as_deref().unwrap_or(&tab.key));
             let _ = write!(
                 out,
-                "<button type=\"button\" class=\"{cls}\" role=\"tab\" aria-selected=\"{active}\" data-a=\"fire\" data-ev=\"activate\" data-k=\"{}\">{}</button>",
-                escape(&tab.key),
-                escape(tab.title.as_deref().unwrap_or(&tab.key))
+                r#"<button type="button" class="w-tab w-seg{cls}" role="tab" aria-selected="{active}" title="{title}""#
+            );
+            ctx.write_event_attrs("activate", out);
+            let _ = write!(
+                out,
+                r#" data-val="{}"><span>{title}</span></button>"#,
+                escape(&tab.key)
             );
         }
         out.push_str("</div>");

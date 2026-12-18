@@ -3156,9 +3156,23 @@ button.w-change-mark {
     & .w-bc-sep .tilo-glyph { width: 10px; }
   }
 }
-.w-tab-strip { display: flex; align-items: center; gap: 2px; }
-.w-tab { appearance: none; border: 0; background: transparent; color: var(--tilo-text-dim); font: inherit; font-size: 13px; padding: 6px 12px; border-radius: var(--tilo-item-radius, 6px); cursor: pointer; }
-.w-tab.active { background: var(--tilo-selected); color: var(--tilo-text); font-weight: 500; }
+/* The selected tab is the window title. Keep frame actions reachable
+   even when the strip has more places than fit at their minimum width. */
+.w-window-bar:has(> .w-tab-strip) > .w-window-title { display: none; }
+.w-tab-strip.w-seg-group {
+  flex: 1; min-width: 0; overflow-x: auto; overscroll-behavior-x: contain;
+  scrollbar-width: none; background: transparent; border: 0; padding: 3px;
+}
+.w-tab-strip > .w-tab {
+  flex: 0 1 auto; min-width: 64px; max-width: 16rem; min-height: 32px;
+  font-size: 13px; border-radius: var(--tilo-item-radius, 6px);
+}
+.w-tab-strip > .w-tab > span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.w-tab-strip > .w-tab:focus-visible { outline-offset: -2px; }
+@media (pointer: coarse) {
+  .w-tab-strip.w-seg-group { padding-block: 0; }
+  .w-tab-strip > .w-tab { min-height: 42px; }
+}
 .w-link { color: var(--tilo-accent); text-decoration: none; }
 .w-link:hover { text-decoration: underline; }
 .w-ring { position: relative; display: inline-flex; align-items: center; justify-content: center; }

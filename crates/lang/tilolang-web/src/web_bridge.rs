@@ -1045,6 +1045,14 @@ impl WebUiPage {
                         return Ok(self.render());
                     };
                     (level, key, Some(item))
+                } else if ev == "activate"
+                    && let Some((level, strip)) = self.window.find_node(key)
+                    && strip.kind == "ui.TabStrip"
+                {
+                    let Some(item) = val.and_then(|tab| WebWindow::tab_item(strip, tab)) else {
+                        return Ok(self.render());
+                    };
+                    (level, key, Some(item))
                 } else if ev == "pressed"
                     && let Some((level, item)) = self.window.find_node(key)
                     && item.kind == "ui.TimelineItem"

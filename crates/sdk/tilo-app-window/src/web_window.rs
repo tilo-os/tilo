@@ -247,6 +247,27 @@ impl WebWindow {
         tree_choice(tree, row).map(|item| (level, WireVal::Ref(item.clone())))
     }
 
+    /// The browser names a tab by its view key. Resolve its resource only
+    /// from the current strip, including when another window has the same title.
+    #[must_use]
+    pub fn tab_item(strip: &Node, key: &str) -> Option<WireVal> {
+        let tabs = crate::adapter::part_components(strip, catalogue().get("TabStrip")?, "tabs");
+        let tab = tabs
+            .into_iter()
+            .map(unwrap_single_fragment)
+            .find(|tab| tab.key == key && component_name(&tab.kind) == Some("TabItem"))?;
+        Self::item_ref(tab)
+    }
+
+    fn item_ref(row: &Node) -> Option<WireVal> {
+        let item = match row.props.get("item")? {
+            WireVal::Opt(Some(inner)) => inner.as_ref(),
+            value => value,
+        };
+        let WireVal::Ref(_) = item else { return None };
+        Some(item.clone())
+    }
+
     /// A list opens the resource in its current row. Only accept the row key from
     /// the browser, never a resource id or the item of a list nested in that row.
     #[must_use]
@@ -269,12 +290,7 @@ impl WebWindow {
                 crate::adapter::part_components(list, catalogue().get("VirtualList")?, "rows");
             rows.into_iter().map(unwrap_single_fragment).find(matches)?
         };
-        let item = match row.props.get("item")? {
-            WireVal::Opt(Some(inner)) => inner.as_ref(),
-            value => value,
-        };
-        let WireVal::Ref(_) = item else { return None };
-        Some((level, item.clone()))
+        Some((level, Self::item_ref(row)?))
     }
 
     /// Both the moved item and the slot it replaces must still belong to
