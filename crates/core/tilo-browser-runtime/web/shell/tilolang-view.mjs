@@ -3038,7 +3038,7 @@ function dockMotion(surface) {
   win.addEventListener('blur', hideHint);
   win.addEventListener('resize', hideHint);
   let run = null, pointer, frame, pressed, fixed = false;
-  let geometry, lastTime, axis, strength = 0, leaving = false;
+  let geometry, lastTime, axis, strength = 0, velocity = 0, leaving = false;
   // The wave transforms the children. The resting layers never move with it.
   // Remeasure only when layout, scroll or a shell update changes their anchors.
   const observer = new win.ResizeObserver(invalidate);
@@ -3068,7 +3068,7 @@ function dockMotion(surface) {
         layer.style.removeProperty('--dock-shift');
       }
     }
-    strength = 0;
+    strength = velocity = 0;
     leaving = false;
     axis = lastTime = geometry = frame = null;
   }
@@ -3203,10 +3203,23 @@ function dockMotion(surface) {
     // An End key or a fast reversal must never lift all the apps in between.
     // Sample once per frame irrespective of the number of tiles.
     const tracking = duration ? Math.exp(-dt * 9 / duration) : 0;
-    const fade = duration ? Math.exp(-dt * 5 / duration) : 0;
     axis = aim;
-    strength = goal + (strength - goal) * fade;
-    if (Math.abs(strength - goal) < .003) strength = goal;
+    // Solve one critically damped spring for the whole shelf. A reversal
+    // starts at the painted height without coasting away from the pointer.
+    // Integrate elapsed time exactly so faster displays see the same arc.
+    if (velocity * (goal - strength) < 0) velocity = 0;
+    if (duration && strength !== goal) {
+      const rate = 7 / duration;
+      const decay = Math.exp(-rate * dt);
+      const distance = strength - goal;
+      const slope = velocity + rate * distance;
+      strength = goal + (distance + slope * dt) * decay;
+      velocity = (velocity - rate * slope * dt) * decay;
+    }
+    if (!duration || Math.abs(strength - goal) < .003) {
+      strength = goal;
+      velocity = 0;
+    }
     if (leaving && !strength) return stop();
     let requested = 0, moving = false;
     for (const item of items) {

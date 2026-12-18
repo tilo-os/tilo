@@ -2252,6 +2252,54 @@ test('a pinned app opens and closes around the same point without moving its nei
   }
 });
 
+test('dock lift and return ease into motion equally at 60 and 120 Hz', async t => {
+  const tab = await dockFixture(t);
+  const samples = await tab.evaluate(`(() => {
+    const lane = document.querySelector('.w-drag-run');
+    lane.style.setProperty('--tilo-fade','130ms');
+    const tile = lane.children[2], button = tile.querySelector('button');
+    const box = tile.getBoundingClientRect();
+    const point = {bubbles:true, pointerType:'mouse', clientX:box.x+box.width/2, clientY:box.y+box.height/2};
+    const request = window.requestAnimationFrame, cancel = window.cancelAnimationFrame;
+    const frames = new Map();
+    let id = 0, now = performance.now();
+    window.requestAnimationFrame = fn => { frames.set(++id,fn); return id; };
+    window.cancelAnimationFrame = key => frames.delete(key);
+    performance.now = () => now;
+    const sample = (type, hz) => {
+      button.dispatchEvent(new PointerEvent(type,point));
+      const widths = [sizes(false)[2]];
+      for (let i = 1; i <= hz/4; i++) {
+        now += 1000/hz;
+        const batch = [...frames.values()];
+        frames.clear();
+        for (const frame of batch) frame(now);
+        if (i % (hz/60) === 0) widths.push(sizes(false)[2]);
+      }
+      return widths;
+    };
+    try {
+      return [60,120].map(hz=>[sample('pointerover',hz),sample('pointerout',hz)]);
+    } finally {
+      delete performance.now;
+      window.requestAnimationFrame = request;
+      window.cancelAnimationFrame = cancel;
+      pane.dispose();
+    }
+  })()`);
+  for (const [index, widths] of samples[0].entries()) {
+    const travel = widths.at(-1) - widths[0];
+    assert.ok(index ? travel < -1 : travel > 1);
+    const progress = widths.map(w => (w - widths[0]) / travel);
+    assert.ok(progress[1] > .1 && progress[1] < .35, 'no initial snap');
+    assert.ok(progress[3] > .7 && progress[8] > .98, 'settles promptly');
+    for (let i = 1; i < widths.length; i++) {
+      assert.ok(progress[i] >= progress[i-1], 'no overshoot');
+      assert.ok(Math.abs(widths[i] - samples[1][index][i]) < .1, 'same position at equal time');
+    }
+  }
+});
+
 test('a jump across the dock transfers lift directly and reverses without a flash in the middle', async t => {
   const tab = await dockFixture(t);
   for (const vertical of [false, true]) {
