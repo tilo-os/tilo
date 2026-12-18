@@ -2425,6 +2425,40 @@ test('dock hover follows distance on both axes without moving its layout or swal
   await tab.evaluate('pane.dispose()');
 });
 
+test('long dock titles wrap clear of a magnified app on either side of a narrow screen', async t => {
+  const tab = await dockFixture(t);
+  await tab.send('Emulation.setDeviceMetricsOverride', {width:320,height:640,deviceScaleFactor:1,mobile:false});
+  const move = (x,y) => tab.send('Input.dispatchMouseEvent', {type:'mouseMoved', x,y});
+  for (const edge of ['leading','trailing']) {
+    await move(160,10);
+    const point = await tab.evaluate(`(async () => {
+      const [bar, dock] = document.querySelectorAll('.w-chrome-body');
+      bar.hidden = true;
+      dock.dataset.edge = '${edge}';
+      dock.style.cssText = 'position:absolute;top:90px;margin:0;' + ('${edge}' === 'leading' ? 'left' : 'right') + ':0';
+      window.appButton = dock.querySelectorAll('button')[2];
+      appButton.setAttribute('aria-label','Planning — Product design for desktop and mobile.pdf');
+      await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+      const box = appButton.closest('.w-layer').getBoundingClientRect();
+      return [box.x + box.width/2, box.y + box.height/2];
+    })()`);
+    await move(...point);
+    await tab.waitFor("document.querySelector('.w-dock-label')?.textContent === appButton.getAttribute('aria-label')", {timeout:5000});
+    const result = await tab.evaluate(`(async () => {
+      const label = document.querySelector('.w-dock-label');
+      await Promise.all(label.getAnimations().map(a => a.finished));
+      const face = appButton.getBoundingClientRect();
+      const box = label.getBoundingClientRect();
+      const text = label.firstElementChild;
+      return {clear:'${edge}' === 'leading' ? box.left >= face.right + 10 : box.right <= face.left - 10,
+        fits:box.left >= 3 && box.right <= innerWidth - 3 && text.scrollHeight <= text.clientHeight + 1,
+        wrapped:box.height > 40, lifted:face.width > appButton.offsetWidth * 1.4};
+    })()`);
+    assert.deepEqual(result, {clear:true, fits:true, wrapped:true, lifted:true}, edge);
+  }
+  await tab.evaluate('pane.dispose()');
+});
+
 test('dock focus lifts the chosen icon under a stationary pointer and hands back on motion', async t => {
   const tab = await dockFixture(t);
   const key = (key, code) => tab.send('Input.dispatchKeyEvent', {type:'keyDown', key, code:key, windowsVirtualKeyCode:code});

@@ -3920,11 +3920,27 @@ button.w-quote-lines:hover .w-quote-body { color: inherit; }
 
 .w-dock-label {
   position: absolute; left: 0; top: 0; width: max-content; box-sizing: border-box; z-index: 1000; pointer-events: none;
-  max-width: min(22em, calc(100% - 8px)); padding: 5px 11px;
-  overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
+  max-width: min(22em, calc(100% - 8px), var(--label-room, 100%)); padding: 5px 11px;
   font-size: 13px; font-weight: 500; line-height: 18px; color: var(--tilo-text);
-  background: var(--tilo-floating-ground, Canvas); border: 1px solid var(--tilo-border);
+  background: var(--tilo-raised, Canvas); border: 1px solid var(--tilo-border);
   border-radius: 10px; box-shadow: 0 3px 12px #0002;
+  & > span {
+    display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3;
+    overflow: hidden; overflow-wrap: anywhere; white-space: normal; text-wrap: balance; text-align: center;
+  }
+  --anchor: clamp(13px, var(--tip, 50%), 100% - 13px);
+  transform-origin: var(--anchor) bottom;
+  &[data-edge="top"] { transform-origin: var(--anchor) top; }
+  &[data-edge="leading"] { transform-origin: left var(--anchor); }
+  &[data-edge="trailing"] { transform-origin: right var(--anchor); }
+  &::after {
+    content: ""; position: absolute; width: 8px; height: 8px;
+    background: inherit; border: inherit; border-width: 0 1px 1px 0; border-bottom-right-radius: 2px;
+    left: var(--anchor); top: 100%; translate: -50% -50%; rotate: 45deg;
+  }
+  &[data-edge="top"]::after { top: 0; rotate: 225deg; }
+  &[data-edge="leading"]::after { left: 0; top: var(--anchor); rotate: 135deg; }
+  &[data-edge="trailing"]::after { left: 100%; top: var(--anchor); rotate: -45deg; }
 }
 @media (prefers-reduced-motion: no-preference) {
   .w-dock-label {

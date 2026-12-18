@@ -2113,6 +2113,8 @@ function dockMotion(surface) {
   // neighbouring tiles, and follow the moving face without resizing the shelf.
   const hint = surface.ownerDocument.createElement('div');
   hint.className = 'w-dock-label';
+  const caption = hint.appendChild(surface.ownerDocument.createElement('span'));
+  caption.dir = 'auto';
   hint.setAttribute('aria-hidden', 'true');
   const shortcut = '.w-magnify > button.icon-only[aria-label]';
   const laneOf = node => node?.closest?.('.w-chrome-body .w-scroll:has(.w-magnify)')
@@ -2165,14 +2167,31 @@ function dockMotion(surface) {
     const top = (side ? center - h / 2 : tip + (near ? 12 : -h - 12)) - metrics.y;
     const dx = sx + Math.max(4, Math.min(left, width - w - 4));
     const dy = sy + Math.max(4, Math.min(top, height - h - 4));
+    // At a screen corner the label slides inward. Keep its tip on the
+    // selected icon instead of pointing at the neighbouring app.
+    const anchor = side ? center - metrics.y + sy - dy : center - metrics.x + sx - dx;
+    hint.style.setProperty('--tip', Math.round(anchor) + 'px');
     hint.style.translate = dx + 'px ' + dy + 'px';
   }
   function showHint() {
     hintFrame = null;
     if (!target || !surface.contains(target)) return hideHint();
     const label = target.getAttribute('aria-label');
-    if (!label || target.closest('.w-chrome-body')?.querySelector('[data-edge-handle]')) return hideHint();
-    if (hint.textContent !== label) hint.textContent = label;
+    const body = target.closest('.w-chrome-body');
+    if (!label || body?.querySelector('[data-edge-handle]')) return hideHint();
+    const edge = body?.dataset.edge ?? 'bottom';
+    // Reserve the full lift once. Rewrapping as the icon rises would
+    // change the caption's height and force layout on every frame.
+    if (edge === 'leading' || edge === 'trailing') {
+      const tile = target.parentElement;
+      const slot = tile.parentElement.getBoundingClientRect();
+      const bounds = surface.parentElement.getBoundingClientRect();
+      const grow = reduced.matches || tile.hasAttribute('data-fixed') ? 0 : Number(tile.style.getPropertyValue('--grow'));
+      const space = edge === 'leading' ? bounds.right - slot.right : slot.left - bounds.left;
+      hint.style.setProperty('--label-room', Math.max(0, space - slot.width * grow - 16) + 'px');
+    } else hint.style.removeProperty('--label-room');
+    hint.dataset.edge = edge;
+    if (caption.textContent !== label) caption.textContent = label;
     if (!hint.isConnected) surface.parentElement.appendChild(hint);
     metrics = null;
     placeHint();
