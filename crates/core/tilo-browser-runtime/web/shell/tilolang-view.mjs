@@ -2293,7 +2293,8 @@ function dockMotion(surface) {
     const fade = win.getComputedStyle(run).getPropertyValue('--tilo-fade').trim() || '130ms';
     const duration = parseFloat(fade) * (fade.endsWith('ms') ? 1 : 1000);
     const slack = items.reduce((sum, item) => sum + item.inset, 0);
-    return {vertical, items, body, start: Math.max(0, start - 4), end: Math.max(0, end - 4),
+    return {vertical, items, body, balance:geometry?.vertical === vertical ? geometry.balance : undefined,
+      start: Math.max(0, start - 4), end: Math.max(0, end - 4),
       stretch, slack, size: body?.[span], duration};
   }
   function paint(now) {
@@ -2324,13 +2325,21 @@ function dockMotion(surface) {
     if (leaving && !strength) return stop();
     let requested = 0, moving = false;
     for (const item of items) {
+      // On exit shrink the wave that was actually painted. Continuing
+      // toward the last sample can lift a new tile after the hand has left.
+      if (leaving) {
+        item.trackLight = false;
+        item.weight ??= 0;
+        requested += item.extent * item.weight;
+        continue;
+      }
       const distance = Math.abs(axis - item.center);
       // Same compact, twice-differentiable curve as Magnify::target.
       const t = item.extent ? Math.max(0, 1 - distance / (2.25 * item.extent)) : 0;
       const wanted = item.grow * t ** 3 * (10 + t * (6 * t - 15));
       // Keep the highlight in place while an outgoing face settles.
       // A jump to a distant tile must not swing its light across the icon.
-      item.trackLight = !leaving && wanted > 0;
+      item.trackLight = wanted > 0;
       const remaining = ((item.weight ?? wanted) - wanted) * tracking;
       item.weight = Math.abs(remaining) < .0003 ? wanted : wanted + remaining;
       if (item.weight !== wanted) moving = true;
@@ -2355,7 +2364,8 @@ function dockMotion(surface) {
     // At either end grow inward so the first and last targets stay
     // reachable in a scrolling lane. Keep the middle of the run centred.
     const edge = item => Math.max(0, 1 - Math.abs(axis - item.center) / Math.max(1, item.extent));
-    const desired = (1 - edge(items[0]) + edge(items.at(-1))) / 2;
+    const desired = leaving ? (geometry.balance ?? .5)
+      : (1 - edge(items[0]) + edge(items.at(-1))) / 2;
     const drift = ((geometry.balance ?? desired) - desired) * tracking;
     geometry.balance = Math.abs(drift) < .0003 ? desired : desired + drift;
     if (!room && geometry.balance !== desired) moving = true;
@@ -2380,11 +2390,20 @@ function dockMotion(surface) {
       body.style.setProperty('--dock-stretch', room ? 1 + extraSpace / size : 1);
       run.toggleAttribute('data-wave-room', !!room);
     }
-    for (const {layer, lift, extent, advance, center, trackLight} of items) {
+    for (const item of items) {
+      const {layer, lift, extent, advance, center, trackLight} = item;
       const shift = offset + advance;
-      const percent = extent ? shift / extent * 100 : 0;
-      layer.style.setProperty('--dock-shift', percent.toFixed(3) + '%');
-      layer.style.setProperty('--dock-lift', lift.toFixed(4));
+      // Most icons in a long run only slide. Leave the resting face and
+      // its descendants alone when the pointer moves over a distant app.
+      if (item.lastShift !== shift) {
+        const percent = extent ? shift / extent * 100 : 0;
+        layer.style.setProperty('--dock-shift', percent.toFixed(3) + '%');
+        item.lastShift = shift;
+      }
+      if (item.lastLift !== lift) {
+        layer.style.setProperty('--dock-lift', lift.toFixed(4));
+        item.lastLift = lift;
+      }
       if (trackLight && lift > 0) {
         const position = Math.max(-.5, Math.min(.5, (axis - center - shift) / (extent * (1 + lift))));
         layer.style.setProperty('--dock-light', vertical

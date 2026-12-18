@@ -1210,6 +1210,14 @@ html, body {
   font-size: 11px; line-height: 16px;
 }
 .w-btn.tile .w-dot { width: 10px; height: 10px; }
+/* Counts and dots follow the corner without growing into the artwork.
+   The button's own zoom still sets the resting size. */
+.w-magnify.tiled > .w-btn.tile > :is(.w-badge, .w-dot) {
+  transform-origin: 70% 30%;
+  &:dir(rtl) { transform-origin: 30% 30%; }
+  transform: scale(calc(1 / (1 + var(--dock-lift, 0))));
+  pointer-events: none;
+}
 .w-btn.tile:hover:not(:disabled) { background: rgb(255 255 255 / 12%); }
 .w-btn.tile:active:not(:disabled) { background: rgb(0 0 0 / 14%); }
 :is(.w-btn.tile,.w-icon.app-tile,.w-icon.file-preview) .tile-mark { width: 75%; height: 75%; flex: none; }
@@ -4048,6 +4056,9 @@ button.w-quote-lines:hover .w-quote-body { color: inherit; }
     --dock-shine: clamp(0, var(--dock-lift, 0), 1);
     transition: scale var(--tilo-move) var(--tilo-settle), translate var(--tilo-move) var(--tilo-settle),
       --dock-shine var(--dock-follow, 90ms) ease-out;
+    box-shadow: inset 0 1px rgb(255 255 255 / 40%),
+      0 1px 3px rgb(0 0 0 / 18%),
+      0 calc(4px * var(--dock-shine)) calc(8px * var(--dock-shine)) rgb(0 0 0 / calc(.16 * var(--dock-shine)));
     background-image:
       radial-gradient(ellipse 76% 76% at var(--dock-light, 32% 0%),
         rgb(255 255 255 / calc(.33 * var(--dock-shine))), transparent),

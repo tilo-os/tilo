@@ -2096,8 +2096,12 @@ test('dock hover follows distance on both axes without moving its layout or swal
   for (const vertical of [false, true]) {
     const point = await tab.evaluate(`(() => {
       const el = document.querySelectorAll('.w-drag-run')[+${vertical}].children[2];
+      const badge = document.createElement('span');
+      badge.className = 'w-badge tone-accent';
+      el.querySelector('button').appendChild(badge);
       const r = el.getBoundingClientRect();
-      return {x: r.x + r.width / 2, y: r.y + r.height / 2, size: sizes(${vertical})[2]};
+      return {x: r.x + r.width / 2, y: r.y + r.height / 2, size: sizes(${vertical})[2],
+        badge:badge.getBoundingClientRect().height};
     })()`);
     const move = async delta => {
       await tab.send('Input.dispatchMouseEvent', {type: 'mouseMoved',
@@ -2208,16 +2212,26 @@ test('dock hover follows distance on both axes without moving its layout or swal
         const resumed = sizes(${vertical})[2];
         await tick(1000);
         const peak = sizes(${vertical})[2];
+        const badge = button.querySelector('.w-badge').getBoundingClientRect().height;
+        // Leave with the far tile still on its way up. No face should
+        // get larger after the pointer has cleared the shelf.
+        move('pointermove', ${(point.size + 4) * 2});
+        await tick(1000/144);
+        const exit = sizes(${vertical});
         move('pointerout', 0);
+        await tick(1000/144);
+        const next = sizes(${vertical});
         await tick(1000);
         const rested = sizes(${vertical})[2];
-        return {sweepReads, returning, resumed, peak, rested};
+        return {sweepReads, returning, resumed, peak, rested, badge, exit, next};
       } finally {
         window.requestAnimationFrame = request;
         delete item.getBoundingClientRect;
         move('pointerover', 0);
       }
     })()`);
+    assert.ok(Math.abs(tracking.badge - point.badge) < .1, 'the badge follows its corner at resting size');
+    assert.ok(tracking.next.every((size,i) => size <= tracking.exit[i] + .01), JSON.stringify(tracking));
     assert.equal(tracking.peak, middle[2], 're-entry completes the lift');
     assert.equal(tracking.rested, point.size, 'a long frame completes the return');
     assert.equal(tracking.sweepReads, 0, 'moving across a stable shelf reuses resting geometry');
