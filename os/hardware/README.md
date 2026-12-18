@@ -292,10 +292,12 @@ directory. Keep each DSP and its device tree together. The hashes detect later
 changes. They cannot tell whether the files came from the right laptop.
 Keep the inputs and resulting images local unless redistribution is permitted.
 
-Follow the update origin and build instructions below with the selected
-profile. Stop if there is no reviewed origin for the board. Before offering
-installation, test unlock, storage, networking, audio, power management,
-updates and recovery on the physical model.
+For a local image, use [container-only development staging](../../docs/development-signing.md#container-only-development-staging)
+with the same `TILO_HARDWARE_PROFILE` set in the rootful build environment.
+Use the isolated development origin and signing material described there.
+That step stops before disk imaging. There is no production update channel
+for these profiles. Before offering installation, test unlock, storage,
+networking, audio, power management, updates and recovery on each model.
 
 ## Local firmware input
 
