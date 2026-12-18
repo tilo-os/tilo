@@ -216,3 +216,4 @@ window-from = Von { $site }
 window-back = Vorherige Startadresse
 window-forward = Nächste Startadresse
 window-resume = { $site }/ öffnen
+window-address-wait = Adresse nicht geöffnet. Drücke die Eingabetaste erneut, sobald die Tabs verfügbar sind.

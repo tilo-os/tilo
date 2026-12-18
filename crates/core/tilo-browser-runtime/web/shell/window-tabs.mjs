@@ -5,16 +5,22 @@ import {localeMessages, localized} from '../arrival.mjs';
 
 const MEMORY = 'tilo-window-group';
 
+// An edit can belong to the same person through a reconnect. Identifying
+// its author is independent of permission to visit a site.
+function draftOwner(peer, state = peer.getSnapshot?.()) {
+  const scope = peer.resourceScope;
+  if (!scope?.hostDevice || !scope.origin || !scope.workspace || scope.workspace !== peer.workspace ||
+      !peer.actions || peer.actions.retired?.aborted || !peer.userPublicKey || !state?.deviceId) return null;
+  return JSON.stringify([scope.origin, scope.hostDevice, peer.userPublicKey, scope.workspace, state.deviceId]);
+}
+
 // A copied sessionStorage (a duplicated outer tab) isn't a new admission.
 // The host, person, workspace and device must all still be admitted.
 function admitted(peer) {
-  const scope = peer.resourceScope;
   const state = peer.getSnapshot?.();
-  if (!scope?.hostDevice || !scope.origin || !scope.workspace || scope.workspace !== peer.workspace ||
-      !peer.actions || peer.actions.retired?.aborted ||
-      !peer.userPublicKey || !state?.deviceId || state.phase !== 'ready' ||
-      state.health?.transport?.authenticated !== true || state.health.transport.phase !== 'connected') return null;
-  return JSON.stringify([scope.origin, scope.hostDevice, peer.userPublicKey, scope.workspace, state.deviceId]);
+  if (state?.phase !== 'ready' || state.health?.transport?.authenticated !== true ||
+      state.health.transport.phase !== 'connected') return null;
+  return draftOwner(peer, state);
 }
 
 async function fingerprint(scope) {
@@ -111,7 +117,7 @@ export function mountWindowGroup({container, client, app, locale, saved, mount, 
   const group = 'web-' + win.crypto.randomUUID();
   const tabs = [];
   let current, language, blank, number = 0, disposed = false, visible = true;
-  let scope, owner, allowed = false, revision = 0;
+  let scope, owner, approvedSession, revision = 0;
   const say = (key, fallback, args) => localized(language, 'window-' + key, fallback, args);
   function add(parent, tag, name) {
     const el = doc.createElement(tag);
@@ -147,7 +153,8 @@ export function mountWindowGroup({container, client, app, locale, saved, mount, 
   const plus = action(bar, '+', create);
   const focus = (tab, event) => press('focus', event, {}, 'desktop:tab:' + tab.key);
   const close = (tab, event) => press('close-tab', event, {}, 'desktop:tab:' + tab.key);
-  const usable = () => !disposed && visible && allowed && owner && owner === admitted(peer);
+  const allowed = () => approvedSession && approvedSession === peer.actions && owner && owner === admitted(peer);
+  const usable = () => !disposed && visible && allowed();
   const at = (tab, by = 0) => tab.visits[tab.index + by];
   const origin = tab => tab.resume || site(at(tab));
 
@@ -175,7 +182,7 @@ export function mountWindowGroup({container, client, app, locale, saved, mount, 
     try { win.sessionStorage.removeItem(MEMORY); } catch { /* Storage is optional. */ }
   }
   function remember() {
-    if (!allowed || !scope || owner !== admitted(peer)) return;
+    if (!allowed() || !scope) return;
     if (!tabs.some(origin)) return forget();
     try {
       win.sessionStorage.setItem(MEMORY, JSON.stringify({scope, app, active:current.number,
@@ -198,7 +205,7 @@ export function mountWindowGroup({container, client, app, locale, saved, mount, 
   function render() {
     if (!current || disposed) return;
     const enabled = usable();
-    bar.hidden = !allowed && !owner;
+    bar.hidden = !owner;
     label(list, say('tabs', 'Tabs'));
     label(plus, say('new', 'New tab'));
     label(back, say('back', 'Previous starting address'));
@@ -298,6 +305,10 @@ export function mountWindowGroup({container, client, app, locale, saved, mount, 
           focusAddress:address,
           blank:address && blank,
           selected:() => current === tab && usable(),
+          // Identify the writer while membership is being checked. Only
+          // selected() can authorize a visit, at the time of the gesture.
+          draftOwner:() => current === tab && visible && !disposed ? draftOwner(peer) : null,
+          addressWait:() => say('address-wait', 'Address not opened. Press Enter again when the tabs are available.'),
           onAddress:(source, submitted) => moved(tab, source, submitted),
           onAddressReady(layout) {
             if (disposed || !tabs.includes(tab)) return;
@@ -349,7 +360,7 @@ export function mountWindowGroup({container, client, app, locale, saved, mount, 
 
   function begin() {
     if (disposed || current) return;
-    if (allowed && restored(saved, app, scope)) {
+    if (allowed() && restored(saved, app, scope)) {
       for (const row of saved.tabs) make(row);
       select(tabs.find(tab => tab.number === saved.active), false, false);
     } else select(make(), false, false);
@@ -359,7 +370,7 @@ export function mountWindowGroup({container, client, app, locale, saved, mount, 
     ++revision;
     forget();
     saved = owner = scope = blank = null;
-    allowed = false;
+    approvedSession = null;
     for (const tab of tabs.splice(0)) {
       tab.view?.dispose();
       tab.panel.remove();
@@ -372,17 +383,17 @@ export function mountWindowGroup({container, client, app, locale, saved, mount, 
     if (!disposed) changed();
   }
   async function verify() {
-    const turn = ++revision, initial = admitted(peer);
-    allowed = false;
+    const turn = ++revision, initial = admitted(peer), session = peer.actions;
+    approvedSession = null;
     render();
     if (!initial) return;
     const granted = await mayOpen().catch(() => false);
     const bound = granted && await fingerprint(initial).catch(() => null);
-    if (disposed || turn !== revision || initial !== admitted(peer)) return;
+    if (disposed || turn !== revision || initial !== admitted(peer) || session !== peer.actions) return;
     if (granted) {
       owner = initial;
       scope = bound;
-      allowed = true;
+      approvedSession = session;
     } else if (owner) withdraw();
     if (!current) begin();
     else { render(); remember(); }

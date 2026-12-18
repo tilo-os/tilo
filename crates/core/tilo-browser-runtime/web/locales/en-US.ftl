@@ -223,3 +223,4 @@ window-from = From { $site }
 window-back = Previous starting address
 window-forward = Next starting address
 window-resume = Open { $site }/
+window-address-wait = Address not opened. Press Enter again when the tabs are available.

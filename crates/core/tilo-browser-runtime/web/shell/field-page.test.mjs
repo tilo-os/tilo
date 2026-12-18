@@ -7776,11 +7776,17 @@ async function browserTabs(t) {
         health:{transport:{authenticated:true, phase:'connected'}}}),
       subscribe(fn) { window.update = fn; }};
     const client = {peer, onChanges(fn) { window.access = fn; }};
+    window.peer = peer;
+    window.recheck = () => {
+      window.membership = new Promise(done => { window.answer = allowed => { window.membership = null; done(allowed); }; });
+      access([{app:'tilo.workspace', record:'workspace/members'}]);
+    };
     window.views = mountWindowGroup({
       container:document.body, client, app:'so.tilo.browser', locale:'en-US', saved:takeWindowGroup(window),
       mount:(container,windowBar) => mountTilolangApp({container, windowBar, appDir:'apps/tl/browser',
+        onToast(text) { window.notice = text; return {close() { window.notice = null; }}; },
         client:{peer, onChanges() {}}}),
-      dispatch:(press, event) => views.session(press,event), mayOpen:async () => true, changed() {},
+      dispatch:(press, event) => views.session(press,event), mayOpen:async () => window.membership ?? true, changed() {},
     });
     window.input = () => document.querySelector('[role="tabpanel"]:not([hidden]) input');
     window.frame = () => document.querySelector('[role="tabpanel"]:not([hidden]) iframe');
@@ -7805,6 +7811,87 @@ async function browserTabs(t) {
   };
   return {tab, key, submit, type, start};
 }
+
+test('Browser keeps a trusted address through a membership check and waits for a new Return', async t => {
+  const {tab, key, type} = await browserTabs(t);
+  const ready = async () => {
+    await tab.evaluate('answer(true)');
+    await tab.waitFor('!newTab().disabled');
+  };
+  await tab.evaluate('recheck()');
+  await type('example.com/first');
+  await ready();
+  assert.equal(await tab.evaluate('!frame() && !window.sent'), true);
+  await key('Enter');
+  assert.deepEqual(await tab.evaluate('window.sent'), ['https://example.com/first']);
+  await tab.evaluate('window.first = frame(); window.sent = []; recheck()');
+  await type('example.org/next');
+  await key('Enter');
+  assert.deepEqual(await tab.evaluate('[newTab().disabled, document.activeElement === input(), input().value, frame() === first, sent]'),
+    [true, true, 'example.org/next', true, []]);
+  assert.match(await tab.evaluate('window.notice'), /Enter/);
+  await ready();
+  assert.equal(await tab.evaluate('frame() === first && !sent.length'), true);
+  await key('Enter');
+  assert.deepEqual(await tab.evaluate('[sent, !window.notice]'), [['https://example.org/next'], true]);
+  await tab.evaluate('newTab().focus()');
+  await key('Enter');
+  await tab.waitFor('views.readings().length === 2 && document.activeElement === input()');
+  await tab.evaluate('window.sent = []; recheck()');
+  await type('https://example.org/full');
+  await key('Enter');
+  await ready();
+  assert.equal(await tab.evaluate('!frame() && !sent.length && input().value === "https://example.org/full"'), true);
+  await key('Enter');
+  assert.deepEqual(await tab.evaluate('sent'), ['https://example.org/full']);
+  await tab.evaluate('window.sent = []; recheck()');
+  await key('Enter');
+  await ready();
+  assert.deepEqual(await tab.evaluate('sent'), []);
+  await tab.evaluate('window.phase = "admitting"; update()');
+  await type('example.com/reconnected');
+  await key('Enter');
+  await tab.evaluate('window.phase = "ready"; update()');
+  await tab.waitFor('!newTab().disabled');
+  assert.deepEqual(await tab.evaluate('sent'), []);
+  await key('Enter');
+  assert.deepEqual(await tab.evaluate('sent'), ['https://example.com/reconnected']);
+});
+
+test('Browser refuses stale drafts and late grants while the tab is being checked', async t => {
+  const {tab, key, type} = await browserTabs(t);
+  await tab.evaluate('recheck()');
+  await type('example.org/stale');
+  await key('Enter');
+  await tab.evaluate('input().value = "https://other.example.org/"; answer(true)');
+  await tab.waitFor('!newTab().disabled');
+  await key('Enter');
+  assert.equal(await tab.evaluate('!window.sent && !frame()'), true);
+  await tab.evaluate('recheck()');
+  await type('example.com/session');
+  await tab.evaluate('peer.actions = {}; answer(true); recheck(); answer(true)');
+  await tab.waitFor('!newTab().disabled');
+  await key('Enter');
+  assert.equal(await tab.evaluate('!window.sent && !frame()'), true);
+  await type('example.com/corrected');
+  await key('Enter');
+  assert.deepEqual(await tab.evaluate('window.sent'), ['https://example.com/corrected']);
+  await tab.evaluate('recheck()');
+  await type('example.org/superseded');
+  await tab.evaluate('window.superseded = answer; recheck(); superseded(true)');
+  await key('Enter');
+  assert.equal(await tab.evaluate('newTab().disabled && sent.length === 1'), true);
+  await tab.evaluate('answer(true)');
+  await tab.waitFor('!newTab().disabled');
+  assert.equal(await tab.evaluate('sent.length'), 1);
+  await tab.evaluate('recheck()');
+  await type('example.org/refused');
+  await key('Enter');
+  await tab.evaluate('window.late = answer; access([{app:"workspace/access",reason:"refused"}]); late(true)');
+  await tab.evaluate('new Promise(done => requestAnimationFrame(() => done(true)))');
+  assert.deepEqual(await tab.evaluate('[input() == null, frame() == null, !window.notice, sent]'),
+    [true, true, true, ['https://example.com/corrected']]);
+});
 
 test('Browser completes a typed site on Return in its own tab and remembers just the origin', async t => {
   const {tab, key, type, start} = await browserTabs(t);

@@ -6316,6 +6316,11 @@ export function mountTilolangApp({
   // Only a local edit of this field can supply a missing scheme. Rebinding
   // a record or filling the control from a patch cannot grant that intent.
   const addressEdits = new WeakMap();
+  let addressNotice;
+  function clearAddressNotice() {
+    addressNotice?.close?.();
+    addressNotice = null;
+  }
 
   // Back, Forward and opening a remembered site are explicit activations
   // in the desktop bar. They go through the mounted address control and
@@ -6330,6 +6335,7 @@ export function mountTilolangApp({
   function editAndSubmitAddress(field, value) {
     const {record, k, lvl, a} = field.dataset;
     if (!record || !k || a !== 'edit' || field.readOnly || !windowBar.selected()) return;
+    clearAddressNotice();
     addressEdits.delete(field);
     field.focus({preventScroll:true});
     if (doc.activeElement !== field) return;
@@ -7452,9 +7458,11 @@ export function mountTilolangApp({
     }
     if (!el?.dataset?.k) return;
     if (el === addressField()) {
+      clearAddressNotice();
       const {record, k, lvl} = el.dataset;
-      addressEdits.set(el, ev.isTrusted && doc.activeElement === el && windowBar.selected()
-        ? {record, k, lvl, value:el.value} : null);
+      const owner = windowBar.draftOwner();
+      addressEdits.set(el, ev.isTrusted && doc.activeElement === el && owner
+        ? {record, k, lvl, value:el.value, owner, session:client.peer.actions} : null);
     }
     const formHost = el.closest?.('form.w-modal[data-form-id], form[data-a="form_submit"][data-form-id]');
     if (formHost) {
@@ -7687,10 +7695,22 @@ export function mountTilolangApp({
       if (ev.repeat) return;
       flushPendingEditPressed();
       const field = ev.target;
+      if (field === addressField()) {
+        // Keep typing available through a recheck. Never replay a key on
+        // completion. The next deliberate Return can use the same draft.
+        if (!windowBar.selected() || !engine || handle == null) {
+          if (ev.isTrusted && field === doc.activeElement) {
+            addressNotice = onToast(windowBar.addressWait()) ?? addressNotice;
+          }
+          return;
+        }
+        clearAddressNotice();
+      }
       if (ev.isTrusted && addressEdits.has(field)) {
         const edit = addressEdits.get(field);
         // A replaced draft must not fall through as a new explicit URL.
         if (!edit || field !== doc.activeElement || field !== addressField() || !windowBar.selected() ||
+            edit.owner !== windowBar.draftOwner() || edit.session !== client.peer.actions ||
             field.value !== edit.value || field.dataset.record !== edit.record ||
             field.dataset.k !== edit.k || field.dataset.lvl !== edit.lvl) return;
         addressEdits.delete(field);
@@ -8040,6 +8060,7 @@ export function mountTilolangApp({
     },
     refresh() { void hydrateFromWorkspace(); },
     setVisible(visible) {
+      if (!visible) clearAddressNotice();
       host.style.display = visible ? 'flex' : 'none';
       replyModels?.setVisible(visible);
       if (visible && engine && handle != null && !disposed) {
@@ -8071,6 +8092,7 @@ export function mountTilolangApp({
     },
     dispose() {
       disposed = true;
+      clearAddressNotice();
       copies.dispose();
       replyModels?.dispose();
       activity?.dispose();
