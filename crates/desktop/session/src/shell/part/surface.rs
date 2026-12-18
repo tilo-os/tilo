@@ -501,7 +501,7 @@ impl super::ShellPart {
             }
         }
         // A picture no view names any more goes: it has left the surface that showed it.
-        flights.retain(|key, _| named.iter().any(|(named, _)| named == key));
+        flights.retain(|key, _| named.contains_key(key));
         let mut out = Vec::with_capacity(named.len());
         for (key, rect) in named {
             let Some(source) = self.source_of(&key, windows(&key)) else {
@@ -633,11 +633,15 @@ impl super::ShellPart {
         }
         let posed = self.posed_pictures();
         let mut pictures = self.drawn_pictures.borrow_mut();
-        // A picture no view shows any more lets its pixels go.
+        // Poses keep the BTreeMap order of Previews::pictures. Release stale
+        // pixels without rescanning the overview for each cached window.
+        debug_assert!(posed.is_sorted_by(|a, b| a.key < b.key));
         pictures.retain(|key, _| {
             posed
-                .iter()
-                .any(|posed| posed.key == *key && posed.source == super::Pictured::Drawn)
+                .binary_search_by(|picture| picture.key.cmp(key))
+                .ok()
+                .and_then(|index| posed.get(index))
+                .is_some_and(|picture| picture.source == super::Pictured::Drawn)
         });
         let mut rendered = false;
         for posed in posed
