@@ -42,6 +42,30 @@ fn a_desktop_keeps_restored_windows_in_reach_without_moving_the_canvas() {
     }
 }
 
+#[test]
+fn opening_a_wide_place_keeps_the_handle_in_reach_and_respects_later_pans() {
+    let mut first = place(40., 80., 1000., 700., false);
+    first.band = band_of(true);
+    let mut map = Map::from_props(
+        "work",
+        MapProps {
+            ground: true,
+            ..MapProps::default()
+        },
+    )
+    .pin("note", first, Box::new(tilo_ui_base::widget::Spacer::new()));
+    laid(&mut map);
+    let rect = map.laid.borrow()["note"];
+    assert!(rect.x0 > 0. && rect.y0 > 0. && rect.x1 < 800. && rect.y1 < 600.);
+    assert_eq!(map.canvas_places()["note"], first);
+    let mut camera = map.camera();
+    camera.origin.x += 90.;
+    map.set_camera(camera);
+    laid(&mut map);
+    assert!(map.camera().same(camera));
+    assert!(map.laid.borrow()["note"].x0 < 0.);
+}
+
 /// Over the free canvas the pointer is a text cursor, since a click there puts a caret to write
 /// at; over a place, what the place holds says, and outside the map the map says nothing.
 #[test]

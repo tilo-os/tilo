@@ -1629,6 +1629,7 @@ impl Map {
         // on their places; a canvas scales them with the camera, from their top-leading corner.
         let world = self.world;
         let contain = self.contain_pins && !world;
+        let canvas = self.ground && !world && !contain;
         let moving = Rc::clone(&self.placed);
         let motion = self.motion;
         let laid: Rc<RefCell<HashMap<String, Rect>>> = Rc::clone(&self.laid);
@@ -1656,6 +1657,31 @@ impl Map {
                         centred.set(Some(camera));
                     }
                     None => centre.set(Some((at, zoom))),
+                }
+            } else if canvas
+                && followed.get().is_none()
+                && shown.get().same(MapCamera::default())
+                && let Some(first) = places.borrow().first()
+                && (first.band > 0.0 || first.grows)
+            {
+                // On a small screen open with the first place in reach. The
+                // handle keeps its screen height even as the content scales.
+                let inset = 12.0;
+                let width = f64::from(available.width) - 2.0 * inset;
+                let height = f64::from(available.height) - first.band - 2.0 * inset;
+                let zoom = (width / first.width.max(1.0))
+                    .min(height / first.height.unwrap_or(1.0).max(1.0))
+                    .clamp(MAP_ZOOM_MIN, 1.0);
+                if width > 0.0 && height > 0.0 && zoom < 1.0 {
+                    let camera = MapCamera {
+                        origin: Point::new(
+                            first.x - inset / zoom,
+                            first.y - (inset + first.band) / zoom,
+                        ),
+                        zoom,
+                    };
+                    shown.set(camera);
+                    centred.set(Some(camera));
                 }
             }
             let camera = shown.get();
