@@ -33,7 +33,7 @@ class Element {
 /** The parts of the entry a page turned away fills in (index.html,
  * `#arrival-refusal`): its words, and the field a link is pasted into. */
 const ENTRY_PARTS = ['arrival-refusal', 'arrival-refusal-heading', 'arrival-refusal-body', 'arrival-invite', 'arrival-invite-toggle',
-  'arrival-invite-link', 'arrival-invite-error'];
+  'arrival-invite-link', 'arrival-invite-error', 'arrival-wait-email'];
 
 // Run the real page wiring and workspace actions. Replace only the booted
 // WASM/GPU peer, arrival animation, and root device key with fixtures. `pair`
@@ -70,7 +70,7 @@ async function fixture({boot, remembered = [], own = false, search = '', session
     // A card is found by its kind, as the page looks for the one a new card replaces.
     querySelector: selector => document.body.children.find(card => selector === `[data-card="${card.dataset.card}"]`) ?? null,
     getElementById: id => id === 'status' ? status : id === 'surface' ? new Element('canvas')
-      : id.startsWith('arrival-failure') || (entryParts && ENTRY_PARTS.includes(id)) ? (screen[id] ??= new Element(id)) : null};
+      : id.startsWith('arrival-failure') || id.startsWith('arrival-reconnect') || (entryParts && ENTRY_PARTS.includes(id)) ? (screen[id] ??= new Element(id)) : null};
   if (captureShell) {
     document.body.appendChild = node => { document.body.append(node); return node; };
     document.head.appendChild = node => { document.head.append(node); return node; };
@@ -315,6 +315,87 @@ test('a page that cannot open its workspace shows one failure screen: the cause,
   const other = screen['arrival-failure-others'].children[labels.indexOf('Other')];
   other.children[0].listeners.get('click')();
   assert.ok(calls.includes('history') || calls.includes('assign'), 'it opens the other workspace');
+});
+
+test('retrying beside a wait list keeps the form and accepts the eventual refusal once', async () => {
+  const home = {name: 'Lounge', host: {origin: ORIGIN}, admission: `${ORIGIN}/peer/v1/directory/current/`};
+  let attempts = 0;
+  let ready;
+  const firstTry = new Promise(resolve => { ready = resolve; });
+  const page = fixture({entryParts: true, boot: async ({deps, onStep}) => {
+    onStep('join');
+    return deps.enterViaHost({workspace: home});
+  }, join: async () => {
+    if (++attempts === 1) {
+      Object.assign(document.documentElement.dataset, {front: '', refusal: 'wait-list'});
+      document.getElementById('arrival-wait-email').value = 'visitor@example.test';
+      setImmediate(ready);
+      throw Object.assign(new Error('No answer'), {name: 'HostAdmissionError', code: 'unavailable'});
+    }
+    throw Object.assign(new Error('Invitation needed'), {name: 'HostAdmissionError', code: 'invitation-only', entry: {waitList: true}});
+  }});
+  await firstTry;
+  const retry = document.getElementById('arrival-reconnect-now');
+  retry.listeners.get('click')();
+  retry.listeners.get('click')();
+  const {failure, calls, listeners, screen} = await page;
+  assert.equal(failure, null);
+  assert.equal(attempts, 2);
+  assert.equal(screen['arrival-wait-email'].value, 'visitor@example.test');
+  assert.equal(document.documentElement.dataset.refusal, 'wait-list');
+  assert.equal(document.documentElement.dataset.reconnect, undefined);
+  for (const {listener} of listeners.filter(({type}) => type === 'online')) listener();
+  assert.ok(!calls.includes('reload'));
+});
+
+test('Stop during a join still holds when the accepted peer times out before it is ready', async () => {
+  const home = {name: 'Lounge', host: {origin: ORIGIN}, admission: `${ORIGIN}/peer/v1/directory/current/`};
+  let timedOut;
+  const failed = new Promise(resolve => { timedOut = resolve; });
+  const page = fixture({boot: async ({deps, onStep}) => {
+    onStep('join');
+    return admit({scope: {kind: 'workspace', host: ORIGIN, workspace: 'current'},
+      deps: {...deps, workspaceAt: () => home}, runtime: {wayIn: () => 'entry', admittedAsAsked: () => true}});
+  }, join: async ({wait}) => {
+    const waiting = wait({error: {code: 'full'}});
+    document.getElementById('arrival-reconnect-now').listeners.get('click')();
+    await waiting;
+    document.getElementById('arrival-reconnect-stop').listeners.get('click')();
+    return {workspace: 'current', whenReady: async () => {
+      setImmediate(timedOut);
+      throw Object.assign(new Error('Workspace admission timed out'), {code: 'unanswered'});
+    }};
+  }});
+  await failed;
+  const stopped = document.getElementById('arrival-reconnect-stop').hidden;
+  document.getElementById('arrival-reconnect-now').listeners.get('click')();
+  const {failure, calls} = await page;
+  assert.equal(failure, null);
+  assert.equal(stopped, true);
+  assert.equal(calls.filter(call => call === 'reload').length, 1);
+});
+
+test('a retry ending in a refusal hands the page to the entry without another attempt', async () => {
+  const home = {name: 'Lounge', host: {origin: ORIGIN}, admission: `${ORIGIN}/peer/v1/directory/current/`};
+  for (const code of ['invitation-only', 'device-revoked']) {
+    const {calls, screen, listeners} = await fixture({entryParts: true, boot: async ({deps, onStep}) => {
+      onStep('join');
+      return deps.enterViaHost({workspace: home});
+    }, join: async ({wait}) => {
+      const held = wait({error: {code: 'full'}, attempt: 1});
+      assert.equal(document.documentElement.dataset.reconnect, 'busy');
+      document.getElementById('arrival-reconnect-now').listeners.get('click')();
+      await held;
+      throw Object.assign(new Error('Turned away'), {name: 'HostAdmissionError', code});
+    }});
+    const root = document.documentElement.dataset;
+    assert.equal(root.arrival, 'stopped');
+    assert.equal(root.reconnect, undefined);
+    if (code === 'invitation-only') assert.equal(root.refusal, 'invite');
+    else assert.equal(screen['arrival-failure-retry'].hidden, true);
+    for (const {listener} of listeners.filter(({type}) => type === 'online')) listener();
+    assert.ok(!calls.includes('reload'));
+  }
 });
 
 test('a browser removed from its person’s devices reads that on arrival, on the one failure screen, with nothing to try again', async () => {

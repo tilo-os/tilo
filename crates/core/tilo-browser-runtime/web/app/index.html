@@ -196,9 +196,9 @@ addEventListener('click',function(event){if(event.target&&event.target.id==='arr
     #arrival-bar > span { display: block; height: 100%; background: #6c6c76; transform-origin: left; transform: scaleX(var(--progress, 0)); transition: transform 200ms linear; }
     #arrival-retry { display: none; position: fixed; z-index: 2; left: 50%; top: calc(50% + 80px); transform: translateX(-50%); font: inherit; padding: 8px 14px; border-radius: 8px; border: 0; background: #4a7dff; color: white; cursor: pointer; }
     #arrival-retry:focus-visible { outline: 2px solid #9ab4ff; outline-offset: 2px; }
-    [data-arrival=stopped]:not([data-entry=refused]):not([data-entry=unsupported]) #arrival-retry { display: block; }
-    /* A step that does not move on: Try again beside the wait (arrival.mjs, stall.inline.js). */
-    [data-arrival-stalled]:not([data-arrival=done]):not([data-arrival=stopped]) body:not(:has(.tilo-entry-card)) #arrival-retry { display: block; }
+    [data-arrival=stopped]:not([data-entry=refused]):not([data-entry=unsupported]):not([data-reconnect]) body:not(:has(.tilo-entry-card)) #arrival-retry { display: block; }
+    /* A stalled step is a fallback. Any foreground screen takes precedence. */
+    :where([data-arrival-stalled]:not([data-arrival=done], [data-arrival=stopped]) body:not(:has(.tilo-entry-card))) #arrival-retry { display: block; }
     html:not([data-arrival=done]):not([data-arrival=stopped]):not([data-arrival-status]) #status { width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
     #bar { overflow: hidden; }
     [data-arrival=done] #status { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
@@ -210,6 +210,7 @@ addEventListener('click',function(event){if(event.target&&event.target.id==='arr
        beside it says each change once. */
     #arrival-reconnect { display: none; }
     [data-reconnect] #arrival-reconnect { position: fixed; inset: 0; z-index: 2; display: flex; flex-direction: column; align-items: center; box-sizing: border-box; padding: max(40px, calc(50vh - 170px)) 24px 32px; overflow-y: auto; text-align: center; background: #121214; }
+    body:has(.tilo-entry-card) #arrival-reconnect,
     [data-reconnect] :is(#arrival, #arrival-note, #arrival-retry, #status) { display: none; }
     .reconnect-main { display: flex; flex-direction: column; align-items: center; width: min(400px, 100%); }
     .reconnect-main > svg { display: block; margin-bottom: 24px; animation: tilo-breathe 5s ease-in-out infinite; }
@@ -217,10 +218,14 @@ addEventListener('click',function(event){if(event.target&&event.target.id==='arr
     #arrival-reconnect-body { margin: 0; font-size: 15px; line-height: 1.5; color: #a8a8b2; text-wrap: balance; }
     #arrival-reconnect-next { min-height: 1.5em; margin: 8px 0 24px; font-size: 13px; line-height: 1.5; color: #7f7f89; font-variant-numeric: tabular-nums; }
     .reconnect-said { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-    #arrival-reconnect-now { display: inline-flex; align-items: center; justify-content: center; gap: 8px; box-sizing: border-box; min-width: 136px; height: 40px; padding: 0 18px; font: inherit; font-size: 15px; font-weight: 500; border-radius: 8px; border: 0; background: #f2f2f4; color: #121214; cursor: pointer; }
+    .reconnect-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
+    #arrival-reconnect-heading { overflow-wrap: anywhere; }
+    #arrival-reconnect-now { display: inline-flex; align-items: center; justify-content: center; gap: 8px; box-sizing: border-box; min-width: 136px; min-height: 44px; padding: 8px 18px; font: inherit; font-size: 15px; font-weight: 500; border-radius: 8px; border: 0; background: #f2f2f4; color: #121214; cursor: pointer; }
     #arrival-reconnect-now:hover { background: #ffffff; }
     #arrival-reconnect-now:disabled { cursor: default; background: #c9c9cf; }
-    #arrival-reconnect-now:focus-visible { outline: 2px solid #9ab4ff; outline-offset: 2px; }
+    #arrival-reconnect-stop { min-height: 44px; padding: 8px 16px; border: 1px solid #34363d; border-radius: 8px; font: inherit; font-size: 15px; color: #d4d4d8; background: transparent; cursor: pointer; }
+    #arrival-reconnect-stop:hover { background: #26282e; }
+    .reconnect-actions button:focus-visible { outline: 2px solid #9ab4ff; outline-offset: 2px; }
     .reconnect-spinner { display: none; width: 12px; height: 12px; border-radius: 50%; border: 2px solid rgb(18 18 20 / 25%); border-top-color: #121214; animation: tilo-spin 800ms linear infinite; }
     #arrival-reconnect-now[aria-busy=true] .reconnect-spinner { display: block; }
     @keyframes tilo-spin { to { transform: rotate(360deg); } }
@@ -239,6 +244,17 @@ addEventListener('click',function(event){if(event.target&&event.target.id==='arr
       [data-reconnect] #arrival-reconnect { padding-top: max(32px, calc(42vh - 170px)); }
       #arrival-reconnect h1 { font-size: 20px; }
     }
+    @media (max-height: 480px) {
+      [data-reconnect] #arrival-reconnect { padding: 14px 16px 20px; }
+      .reconnect-main > svg { display: none; }
+      #arrival-reconnect h1 { margin-bottom: 4px; font-size: 18px; }
+      #arrival-reconnect-body { font-size: 14px; line-height: 1.35; }
+      #arrival-reconnect-next { margin: 4px 0 10px; }
+      /* Even a long workspace name leaves Stop within reach. */
+      .reconnect-actions { position: sticky; bottom: 0; z-index: 1; flex-wrap: nowrap; width: 100%; padding-block: 4px; background: #121214; }
+      #arrival-reconnect-now, #arrival-reconnect-stop { min-width: 0; padding: 6px 10px; }
+      #arrival-reconnect-details { margin-top: 12px; padding-top: 10px; }
+    }
     @media (prefers-reduced-motion: reduce) {
       .reconnect-main > svg, .reconnect-spinner { animation: none; }
       #arrival-reconnect-details summary::before { transition: none; }
@@ -255,7 +271,12 @@ addEventListener('click',function(event){if(event.target&&event.target.id==='arr
   <div id="arrival" aria-hidden="true"><svg viewBox="0 0 100 100" width="44" height="44"><path d="M10.98 31.85 Q10.979892448752274 27.96648782251284 14.4 26.12 L20.26 22.97 Q24.843373493975903 20.50602409638554 24.84 25.71 L24.84 74.29 Q24.843373493975903 79.49397590361446 20.26 77.03 L14.4 73.88 Q10.979892448752274 72.03351217748715 10.98 68.15 Z" fill="#3b4376"/><path d="M89.02 31.85 Q89.02010755124772 27.96648782251284 85.6 26.12 L79.74 22.97 Q75.1566265060241 20.50602409638554 75.16 25.71 L75.16 74.29 Q75.1566265060241 79.49397590361446 79.74 77.03 L85.6 73.88 Q89.02010755124772 72.03351217748715 89.02 68.15 Z" fill="#3b4376"/><rect x="29" y="16" width="42" height="68" rx="6" fill="#6f82ff"/></svg><p id="arrival-line"></p><span id="arrival-bar" hidden><span></span></span></div>
   <p id="arrival-note" role="status" hidden></p>
   <button id="arrival-retry" type="button">Try again</button>
-  <section id="arrival-reconnect" aria-labelledby="arrival-reconnect-heading"><div class="reconnect-main"><svg aria-hidden="true" viewBox="0 0 100 100" width="44" height="44"><path d="M10.98 31.85 Q10.979892448752274 27.96648782251284 14.4 26.12 L20.26 22.97 Q24.843373493975903 20.50602409638554 24.84 25.71 L24.84 74.29 Q24.843373493975903 79.49397590361446 20.26 77.03 L14.4 73.88 Q10.979892448752274 72.03351217748715 10.98 68.15 Z" fill="#3b4376"/><path d="M89.02 31.85 Q89.02010755124772 27.96648782251284 85.6 26.12 L79.74 22.97 Q75.1566265060241 20.50602409638554 75.16 25.71 L75.16 74.29 Q75.1566265060241 79.49397590361446 79.74 77.03 L85.6 73.88 Q89.02010755124772 72.03351217748715 89.02 68.15 Z" fill="#3b4376"/><rect x="29" y="16" width="42" height="68" rx="6" fill="#6f82ff"/></svg><h1 id="arrival-reconnect-heading"></h1><p id="arrival-reconnect-body"></p><p id="arrival-reconnect-next" aria-hidden="true"></p><p id="arrival-reconnect-said" class="reconnect-said" role="status" aria-live="polite"></p><button id="arrival-reconnect-now" type="button" aria-busy="false"><span class="reconnect-spinner" aria-hidden="true"></span><span id="arrival-reconnect-now-label">Try now</span></button><details id="arrival-reconnect-details"><summary id="arrival-reconnect-summary">Technical details</summary><pre id="arrival-reconnect-text"></pre><button id="arrival-reconnect-copy" class="reconnect-copy" type="button">Copy details</button></details></div></section>
+  <section id="arrival-reconnect" aria-labelledby="arrival-reconnect-heading"><div class="reconnect-main"><svg aria-hidden="true" viewBox="0 0 100 100" width="44" height="44"><path d="M10.98 31.85 Q10.979892448752274 27.96648782251284 14.4 26.12 L20.26 22.97 Q24.843373493975903 20.50602409638554 24.84 25.71 L24.84 74.29 Q24.843373493975903 79.49397590361446 20.26 77.03 L14.4 73.88 Q10.979892448752274 72.03351217748715 10.98 68.15 Z" fill="#3b4376"/><path d="M89.02 31.85 Q89.02010755124772 27.96648782251284 85.6 26.12 L79.74 22.97 Q75.1566265060241 20.50602409638554 75.16 25.71 L75.16 74.29 Q75.1566265060241 79.49397590361446 79.74 77.03 L85.6 73.88 Q89.02010755124772 72.03351217748715 89.02 68.15 Z" fill="#3b4376"/><rect x="29" y="16" width="42" height="68" rx="6" fill="#6f82ff"/></svg><h1 id="arrival-reconnect-heading" tabindex="-1"></h1><p id="arrival-reconnect-body"></p><p id="arrival-reconnect-next" aria-hidden="true"></p><p id="arrival-reconnect-said" class="reconnect-said" role="status" aria-live="polite"></p>
+    <div class="reconnect-actions">
+      <button id="arrival-reconnect-now" type="button" aria-busy="false"><span class="reconnect-spinner" aria-hidden="true"></span><span id="arrival-reconnect-now-label">Try now</span></button>
+      <button id="arrival-reconnect-stop" type="button">Stop retrying</button>
+    </div>
+    <details id="arrival-reconnect-details"><summary id="arrival-reconnect-summary">Technical details</summary><pre id="arrival-reconnect-text"></pre><button id="arrival-reconnect-copy" class="reconnect-copy" type="button">Copy details</button></details></div></section>
   <header id="bar"><span id="status" role="status">Loading Tilo…</span></header>
   <script type="module">
     // A Tilo link under this entry: app mode. The route is in the

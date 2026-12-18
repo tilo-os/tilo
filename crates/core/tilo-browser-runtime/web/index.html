@@ -393,9 +393,9 @@ document.addEventListener('click',function(e){
     #arrival-bar > span { display: block; height: 100%; background: var(--e-dim); transform-origin: left; transform: scaleX(var(--progress, 0)); transition: transform 200ms linear; }
     #arrival-retry { display: none; position: fixed; z-index: 2; left: 50%; top: calc(50% + 80px); transform: translateX(-50%); font: inherit; padding: 8px 14px; border-radius: 8px; border: 0; background: #4a7dff; color: white; cursor: pointer; }
     #arrival-retry:focus-visible { outline: 2px solid var(--e-focus); outline-offset: 2px; }
-    [data-arrival=stopped]:not([data-entry=refused]):not([data-entry=unsupported]):not([data-failure]) #arrival-retry { display: block; }
-    /* A step that does not move on: Try again beside the wait (arrival.mjs, stall.inline.js). */
-    [data-arrival-stalled]:not([data-arrival=done]):not([data-arrival=stopped]) body:not(:has(.tilo-entry-card)) #arrival-retry { display: block; }
+    [data-arrival=stopped]:not([data-entry=refused]):not([data-entry=unsupported]):not([data-failure]):not([data-first-screen], [data-front], [data-reconnect]) body:not(:has(.tilo-entry-card)) #arrival-retry { display: block; }
+    /* A stalled step is a fallback. Any foreground screen takes precedence. */
+    :where([data-arrival-stalled]:not([data-arrival=done], [data-arrival=stopped]) body:not(:has(.tilo-entry-card))) #arrival-retry { display: block; }
     /* Turned away for coming without an invitation: an entry of its own
        (entry-page.mjs `offerRefusal`). One calm group, its top fixed a little
        above the middle so nothing it reveals moves what is above: the mark,
@@ -409,7 +409,7 @@ document.addEventListener('click',function(e){
        (entry-page.mjs `offerFront`), over the page still loading; the ways
        to sign in show once the runtime that signs in is there. */
     [data-front]:not([data-arrival=stopped]) .refusal-alt { visibility: hidden; }
-    :is([data-front], [data-arrival=stopped][data-entry=refused])[data-refusal] #arrival-refusal { position: fixed; inset: 0; z-index: 3; display: flex; flex-direction: column; align-items: center; box-sizing: border-box; padding: max(40px, calc(50vh - 230px)) 24px 0; overflow-y: auto; text-align: center; background: var(--e-ground); }
+    :where([data-front], [data-arrival=stopped][data-entry=refused]):is([data-refusal=invite], [data-refusal=wait-list]) #arrival-refusal { position: fixed; inset: 0; z-index: 3; display: flex; flex-direction: column; align-items: center; box-sizing: border-box; padding: max(40px, calc(50vh - 230px)) 24px 0; overflow-y: auto; text-align: center; background: var(--e-ground); }
     [data-refusal] #status { position: fixed; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
     .refusal-main { display: flex; flex-direction: column; align-items: center; width: min(400px, 100%); }
     .refusal-main > svg { display: block; margin-bottom: 24px; }
@@ -475,7 +475,7 @@ document.addEventListener('click',function(e){
     html:not([data-arrival=done]):not([data-arrival=stopped]):not([data-arrival-status]) #status { width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
     .tilo-entry-card { z-index: 3; }
     /* A workspace that turned this browser away for good: only its card shows. */
-    [data-refusal] #bar { visibility: hidden; }
+    :is([data-refusal=invite], [data-refusal=wait-list]):not([data-failure]) #bar { visibility: hidden; }
     /* Stopped (failure-screen.mjs): the one failure screen, in the
        reconnect screen's language. What stopped the page as a heading,
        its cause and what to do in one paragraph, the action that gets the
@@ -485,7 +485,6 @@ document.addEventListener('click',function(e){
        for screen readers. */
     #arrival-failure { display: none; }
     [data-failure] #arrival-failure { position: fixed; inset: 0; z-index: 2; display: flex; flex-direction: column; align-items: center; box-sizing: border-box; padding: max(40px, calc(50vh - 190px)) 24px 32px; overflow-y: auto; text-align: center; background: var(--e-ground); }
-    [data-failure] :is(#arrival, #arrival-note, #arrival-retry, #arrival-reconnect, .tilo-entry-card) { display: none; }
     [data-failure] #status { position: fixed; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
     .failure-main { display: flex; flex-direction: column; align-items: center; width: min(420px, 100%); }
     .failure-main > svg { display: block; margin-bottom: 24px; }
@@ -525,6 +524,15 @@ document.addEventListener('click',function(e){
        beside it says each change once. */
     #arrival-reconnect { display: none; }
     [data-reconnect] #arrival-reconnect { position: fixed; inset: 0; z-index: 2; display: flex; flex-direction: column; align-items: center; box-sizing: border-box; padding: max(40px, calc(50vh - 170px)) 24px 32px; overflow-y: auto; text-align: center; background: var(--e-ground); }
+    /* Only the front screen contributes controls to the tab order. The first visit's
+       setup or wait list may already be in use while the session is connecting. */
+    [data-failure] :is(#arrival, #arrival-note, #arrival-retry, #arrival-reconnect, #arrival-refusal, .tilo-entry-card) { display: none; }
+    :is([data-refusal], [data-first-screen]) :is(#arrival, #arrival-note, #arrival-retry),
+    [data-refusal]:not([data-front]) #arrival-reconnect,
+    [data-first-screen]:not([data-first-screen=connected]) #arrival-reconnect,
+    [data-first-screen=connected][data-reconnect] #first-screen,
+    [data-first-screen] :is(#arrival-refusal, #arrival-failure),
+    body:has(.tilo-entry-card) #arrival-reconnect,
     [data-reconnect] :is(#arrival, #arrival-note, #arrival-retry, #status) { display: none; }
     .reconnect-main { display: flex; flex-direction: column; align-items: center; width: min(400px, 100%); }
     .reconnect-main > svg { display: block; margin-bottom: 24px; animation: tilo-breathe 5s ease-in-out infinite; }
@@ -532,10 +540,14 @@ document.addEventListener('click',function(e){
     #arrival-reconnect-body { margin: 0; font-size: 15px; line-height: 1.5; color: var(--e-body); text-wrap: balance; }
     #arrival-reconnect-next { min-height: 1.5em; margin: 8px 0 24px; font-size: 13px; line-height: 1.5; color: var(--e-note); font-variant-numeric: tabular-nums; }
     .reconnect-said { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-    #arrival-reconnect-now { display: inline-flex; align-items: center; justify-content: center; gap: 8px; box-sizing: border-box; min-width: 136px; height: 40px; padding: 0 18px; font: inherit; font-size: 15px; font-weight: 500; border-radius: 8px; border: 0; background: var(--e-strong); color: var(--e-ground); cursor: pointer; }
+    .reconnect-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
+    #arrival-reconnect-heading { overflow-wrap: anywhere; }
+    #arrival-reconnect-now { display: inline-flex; align-items: center; justify-content: center; gap: 8px; box-sizing: border-box; min-width: 136px; min-height: 44px; padding: 8px 18px; font: inherit; font-size: 15px; font-weight: 500; border-radius: 8px; border: 0; background: var(--e-strong); color: var(--e-ground); cursor: pointer; }
     #arrival-reconnect-now:hover { background: var(--e-strongest); }
     #arrival-reconnect-now:disabled { cursor: default; background: var(--e-disabled); }
-    #arrival-reconnect-now:focus-visible { outline: 2px solid var(--e-focus); outline-offset: 2px; }
+    #arrival-reconnect-stop { min-height: 44px; padding: 8px 16px; border: 1px solid var(--e-edge); border-radius: 8px; font: inherit; font-size: 15px; color: var(--e-button-ink); background: transparent; cursor: pointer; }
+    #arrival-reconnect-stop:hover { background: var(--e-hover); }
+    .reconnect-actions button:focus-visible { outline: 2px solid var(--e-focus); outline-offset: 2px; }
     .reconnect-spinner { display: none; width: 12px; height: 12px; border-radius: 50%; border: 2px solid var(--e-spin-track); border-top-color: var(--e-ground); animation: tilo-spin 800ms linear infinite; }
     #arrival-reconnect-now[aria-busy=true] .reconnect-spinner { display: block; }
     @keyframes tilo-spin { to { transform: rotate(360deg); } }
@@ -556,6 +568,24 @@ document.addEventListener('click',function(e){
       [data-reconnect] #arrival-reconnect { padding-top: max(32px, calc(42vh - 170px)); }
       #arrival-reconnect h1 { font-size: 20px; }
     }
+    @media (max-height: 480px) {
+      [data-reconnect] #arrival-reconnect { padding: 14px 16px 20px; }
+      .reconnect-main > svg { display: none; }
+      #arrival-reconnect h1 { margin-bottom: 4px; font-size: 18px; }
+      #arrival-reconnect-body { font-size: 14px; line-height: 1.35; }
+      #arrival-reconnect-next { margin: 4px 0 10px; }
+      /* Even a long workspace name leaves Stop within reach. */
+      .reconnect-actions { position: sticky; bottom: 0; z-index: 1; flex-wrap: nowrap; width: 100%; padding-block: 4px; background: var(--e-ground); }
+      #arrival-reconnect-now, #arrival-reconnect-stop { min-width: 0; padding: 6px 10px; }
+      #arrival-reconnect-details { margin-top: 12px; padding-top: 10px; }
+    }
+    /* A directory listing can arrive before admission. Keep the form and
+       the one retry panel in the same scroll and keyboard order. */
+    [data-front][data-refusal] #arrival-refusal { position: static; overflow: visible; }
+    [data-front][data-reconnect] #arrival-reconnect { position: static; overflow: visible; padding: 20px 24px 32px; }
+    [data-front][data-reconnect] :is(.refusal-alt, .refusal-foot, .reconnect-main > svg) { display: none; }
+    [data-front] .reconnect-main { border-top: 1px solid var(--e-divider); padding-top: 20px; }
+    [data-front] #arrival-reconnect h1 { font-size: 17px; }
     @media (prefers-reduced-motion: reduce) {
       .reconnect-main > svg, .reconnect-spinner { animation: none; }
       :is(#arrival-reconnect-details, #arrival-failure-details) summary::before { transition: none; }
@@ -852,7 +882,12 @@ document.addEventListener('click',function(e){
   <button id="arrival-retry" type="button">Try again</button>
   <section id="arrival-refusal" aria-labelledby="arrival-refusal-heading"><div class="refusal-main"><svg aria-hidden="true" viewBox="0 0 100 100" width="44" height="44"><path d="M10.98 31.85 Q10.979892448752274 27.96648782251284 14.4 26.12 L20.26 22.97 Q24.843373493975903 20.50602409638554 24.84 25.71 L24.84 74.29 Q24.843373493975903 79.49397590361446 20.26 77.03 L14.4 73.88 Q10.979892448752274 72.03351217748715 10.98 68.15 Z" fill="#3b4376"/><path d="M89.02 31.85 Q89.02010755124772 27.96648782251284 85.6 26.12 L79.74 22.97 Q75.1566265060241 20.50602409638554 75.16 25.71 L75.16 74.29 Q75.1566265060241 79.49397590361446 79.74 77.03 L85.6 73.88 Q89.02010755124772 72.03351217748715 89.02 68.15 Z" fill="#3b4376"/><rect x="29" y="16" width="42" height="68" rx="6" fill="#6f82ff"/></svg><h1 id="arrival-refusal-heading"></h1><p id="arrival-refusal-body"></p><form id="arrival-wait" class="refusal-field" novalidate><input id="arrival-wait-email" name="email" type="email" inputmode="email" autocomplete="email" spellcheck="false" autocapitalize="off" maxlength="254" placeholder="you@example.com" aria-label="Email" aria-describedby="arrival-wait-note"><button type="submit">Join the wait list</button></form><p id="arrival-wait-done" role="status"></p><p id="arrival-wait-again-line" class="refusal-note" hidden><span id="arrival-wait-again-prompt"></span> <button id="arrival-wait-again" class="refusal-link" type="button"></button></p><p id="arrival-wait-off" class="refusal-note"><span id="arrival-wait-change"></span> <button id="arrival-wait-leave" class="refusal-link" type="button"></button></p><p id="arrival-wait-note" class="refusal-note"></p><p id="arrival-wait-contact" class="refusal-note"></p><div class="refusal-alt"><p class="refusal-ways"><button id="arrival-sign-in-open" class="refusal-link" type="button">Sign in</button><span class="refusal-or" aria-hidden="true">·</span><button id="arrival-invite-toggle" class="refusal-link" type="button" aria-expanded="false" aria-controls="arrival-invite">Have an invite link?</button></p><p id="arrival-sign-in-note" role="alert"></p><form id="arrival-invite" class="refusal-field" hidden><input id="arrival-invite-link" type="text" inputmode="url" autocomplete="off" spellcheck="false" placeholder="Paste an invite or pairing link" aria-label="Invite or pairing link"><button type="submit">Open</button><p id="arrival-invite-error" role="alert"></p></form></div></div><div class="refusal-foot"></div></section>
   <section id="arrival-failure" aria-labelledby="arrival-failure-heading"><div class="failure-main"><svg aria-hidden="true" viewBox="0 0 100 100" width="44" height="44"><path d="M10.98 31.85 Q10.979892448752274 27.96648782251284 14.4 26.12 L20.26 22.97 Q24.843373493975903 20.50602409638554 24.84 25.71 L24.84 74.29 Q24.843373493975903 79.49397590361446 20.26 77.03 L14.4 73.88 Q10.979892448752274 72.03351217748715 10.98 68.15 Z" fill="#3b4376"/><path d="M89.02 31.85 Q89.02010755124772 27.96648782251284 85.6 26.12 L79.74 22.97 Q75.1566265060241 20.50602409638554 75.16 25.71 L75.16 74.29 Q75.1566265060241 79.49397590361446 79.74 77.03 L85.6 73.88 Q89.02010755124772 72.03351217748715 89.02 68.15 Z" fill="#3b4376"/><rect x="29" y="16" width="42" height="68" rx="6" fill="#6f82ff"/></svg><h1 id="arrival-failure-heading"></h1><p id="arrival-failure-body"></p><div class="failure-actions"><button id="arrival-failure-host" type="button" hidden></button><button id="arrival-failure-retry" type="button" hidden>Try again</button></div><div id="arrival-failure-elsewhere" hidden><p id="arrival-failure-others-heading"></p><ul id="arrival-failure-others"></ul></div><details id="arrival-failure-details" hidden><summary id="arrival-failure-summary">Technical details</summary><pre id="arrival-failure-text"></pre><button id="arrival-failure-copy" class="reconnect-copy" type="button">Copy details</button></details></div></section>
-  <section id="arrival-reconnect" aria-labelledby="arrival-reconnect-heading"><div class="reconnect-main"><svg aria-hidden="true" viewBox="0 0 100 100" width="44" height="44"><path d="M10.98 31.85 Q10.979892448752274 27.96648782251284 14.4 26.12 L20.26 22.97 Q24.843373493975903 20.50602409638554 24.84 25.71 L24.84 74.29 Q24.843373493975903 79.49397590361446 20.26 77.03 L14.4 73.88 Q10.979892448752274 72.03351217748715 10.98 68.15 Z" fill="#3b4376"/><path d="M89.02 31.85 Q89.02010755124772 27.96648782251284 85.6 26.12 L79.74 22.97 Q75.1566265060241 20.50602409638554 75.16 25.71 L75.16 74.29 Q75.1566265060241 79.49397590361446 79.74 77.03 L85.6 73.88 Q89.02010755124772 72.03351217748715 89.02 68.15 Z" fill="#3b4376"/><rect x="29" y="16" width="42" height="68" rx="6" fill="#6f82ff"/></svg><h1 id="arrival-reconnect-heading"></h1><p id="arrival-reconnect-body"></p><p id="arrival-reconnect-next" aria-hidden="true"></p><p id="arrival-reconnect-said" class="reconnect-said" role="status" aria-live="polite"></p><button id="arrival-reconnect-now" type="button" aria-busy="false"><span class="reconnect-spinner" aria-hidden="true"></span><span id="arrival-reconnect-now-label">Try now</span></button><a id="arrival-reconnect-host" class="reconnect-copy" target="_blank" rel="noopener" hidden></a><details id="arrival-reconnect-details"><summary id="arrival-reconnect-summary">Technical details</summary><pre id="arrival-reconnect-text"></pre><button id="arrival-reconnect-copy" class="reconnect-copy" type="button">Copy details</button></details></div></section>
+  <section id="arrival-reconnect" aria-labelledby="arrival-reconnect-heading"><div class="reconnect-main"><svg aria-hidden="true" viewBox="0 0 100 100" width="44" height="44"><path d="M10.98 31.85 Q10.979892448752274 27.96648782251284 14.4 26.12 L20.26 22.97 Q24.843373493975903 20.50602409638554 24.84 25.71 L24.84 74.29 Q24.843373493975903 79.49397590361446 20.26 77.03 L14.4 73.88 Q10.979892448752274 72.03351217748715 10.98 68.15 Z" fill="#3b4376"/><path d="M89.02 31.85 Q89.02010755124772 27.96648782251284 85.6 26.12 L79.74 22.97 Q75.1566265060241 20.50602409638554 75.16 25.71 L75.16 74.29 Q75.1566265060241 79.49397590361446 79.74 77.03 L85.6 73.88 Q89.02010755124772 72.03351217748715 89.02 68.15 Z" fill="#3b4376"/><rect x="29" y="16" width="42" height="68" rx="6" fill="#6f82ff"/></svg><h1 id="arrival-reconnect-heading" tabindex="-1"></h1><p id="arrival-reconnect-body"></p><p id="arrival-reconnect-next" aria-hidden="true"></p><p id="arrival-reconnect-said" class="reconnect-said" role="status" aria-live="polite"></p>
+    <div class="reconnect-actions">
+      <button id="arrival-reconnect-now" type="button" aria-busy="false"><span class="reconnect-spinner" aria-hidden="true"></span><span id="arrival-reconnect-now-label">Try now</span></button>
+      <button id="arrival-reconnect-stop" type="button">Stop retrying</button>
+    </div>
+    <a id="arrival-reconnect-host" class="reconnect-copy" target="_blank" rel="noopener" hidden></a><details id="arrival-reconnect-details"><summary id="arrival-reconnect-summary">Technical details</summary><pre id="arrival-reconnect-text"></pre><button id="arrival-reconnect-copy" class="reconnect-copy" type="button">Copy details</button></details></div></section>
   <div id="bar"><span id="status" role="status">Loading Tilo…</span></div>
   <script type="module">
     // A Tilo link under this entry: desktop mode. The route is in the

@@ -142,6 +142,89 @@ test('a host that asks for a longer wait gets it, and leaving the page stops wai
   const waiting = reconnect.wait({reason: 'busy', attempt: 0, signal: leaving.signal});
   leaving.abort(new DOMException('left', 'AbortError'));
   await assert.rejects(waiting, {name: 'AbortError'});
+  assert.equal(view.hidden, 1);
+});
+
+test('stopping retries survives the deadline, visibility changes and going back online', async () => {
+  const {reconnect, window, document, view, advance} = harness();
+  const waiting = reconnect.wait({error: new TypeError('Failed to fetch')});
+  reconnect.stop();
+  assert.equal(view.shown.at(-1).waiting, 'stopped');
+  advance(60_000);
+  window.navigator.onLine = false;
+  window.dispatch('offline');
+  assert.equal(view.shown.at(-1).reason, 'offline');
+  window.navigator.onLine = true;
+  window.dispatch('online');
+  document.dispatch('visibilitychange');
+  assert.equal(view.shown.at(-1).reason, 'unreachable');
+  assert.equal(view.shown.at(-1).waiting, 'stopped');
+  assert.equal(await settled(waiting), false);
+  reconnect.tryNow();
+  assert.equal(await settled(waiting), true);
+
+  // The request is out. Stopping now only affects what follows its answer.
+  reconnect.stop();
+  assert.equal(view.shown.at(-1).waiting, 'trying');
+  const next = reconnect.wait({reason: 'busy', attempt: 1});
+  advance(60_000);
+  assert.equal(await settled(next), false);
+  assert.equal(view.shown.at(-1).waiting, 'stopped');
+  reconnect.tryNow();
+  assert.equal(await settled(next), true);
+});
+
+test('no retry while offline, hidden, behind consent, or before the host allows it', async () => {
+  const {reconnect, window, document, view, advance} = harness({online: false});
+  const waiting = reconnect.wait({error: {code: 'full'}, retryAfterMs: 10_000});
+  reconnect.tryNow();
+  assert.equal(await settled(waiting), false);
+  window.navigator.onLine = true;
+  window.dispatch('online');
+  assert.equal(view.shown.at(-1).reason, 'busy');
+  assert.equal(view.shown.at(-1).held, true);
+  reconnect.stop();
+  reconnect.tryNow();
+  advance(9_999);
+  assert.equal(await settled(waiting), false);
+  document.visibilityState = 'hidden';
+  advance(1000);
+  window.dispatch('online');
+  reconnect.tryNow();
+  assert.equal(await settled(waiting), false);
+  view.covered = () => true;
+  document.visibilityState = 'visible';
+  document.dispatch('visibilitychange');
+  reconnect.tryNow();
+  assert.equal(await settled(waiting), false);
+  view.covered = () => false;
+  assert.equal(view.shown.at(-1).waiting, 'stopped');
+  reconnect.tryNow();
+  assert.equal(await settled(waiting), true);
+});
+
+test('opening setup and the wait list need a fresh choice on each failed attempt', async () => {
+  const {reconnect, window, document, view, advance} = harness();
+  view.manual = () => true;
+  const busy = reconnect.wait({error: {code: 'full'}, retryAfterMs: 8000});
+  assert.equal(view.shown.at(-1).waiting, 'stopped');
+  window.dispatch('online');
+  reconnect.tryNow();
+  advance(7999);
+  assert.equal(await settled(busy), false);
+  advance(1);
+  assert.equal(await settled(busy), true);
+
+  const unreachable = reconnect.wait({error: {code: 'unanswered'}, attempt: 1});
+  advance(60_000);
+  window.dispatch('online');
+  document.dispatch('visibilitychange');
+  assert.equal(await settled(unreachable), false);
+  assert.equal(view.shown.at(-1).waiting, 'stopped');
+  reconnect.tryNow();
+  assert.equal(await settled(unreachable), true);
+  await assert.rejects(reconnect.wait({error: {code: 'invitation-only'}}), {code: 'invitation-only'});
+  assert.equal(view.hidden, 1);
 });
 
 test('each failure is named for the person by what happened', () => {
@@ -175,6 +258,12 @@ test('the technical details name the error, tries, host and build, and never a s
   assert.match(text, /Page build: 7a6b77364b9df9cf618d/);
   assert.ok(!text.includes(key) && !text.includes(token), text);
   assert.equal(redact(`cert {"signature":"${'Zm9v'.repeat(20)}"}`), 'cert {"signature":"[redacted]"}');
+  for (const name of ['install', 'link', 'wait-list-confirm', 'wait-list-remove']) {
+    const url = `https://user:pass@entry.example/?${name}=example-code&x=1`;
+    const details = reconnectDetails({reason: 'unreachable', error: new Error(`Failed to fetch ${url}`), attempt: 0});
+    assert.doesNotMatch(details, /user:pass|example-code/);
+    assert.match(details, /entry\.example\/\?.*=\[redacted\]&x=1/);
+  }
   assert.match(reconnectDetails({reason: 'unreachable', error: null, attempt: 0}), /Last error: none[\s\S]*Host: unknown/);
 });
 
@@ -185,6 +274,7 @@ test('the screen says each change once to screen readers, and holds Try now whil
       const listeners = {};
       elements.set(id, {id, textContent: '', disabled: false, dataset: {}, attributes: {},
         setAttribute(name, value) { this.attributes[name] = value; },
+        focus() { document.activeElement = this; },
         addEventListener: (type, listener) => { listeners[type] = listener; }, click: () => listeners.click?.()});
     }
     return elements.get(id);
@@ -209,10 +299,12 @@ test('the screen says each change once to screen readers, and holds Try now whil
   view.show({...state, remainingMs: 38_000});
   assert.equal(element('arrival-reconnect-said').textContent, '', 'the countdown is not announced each second');
   assert.equal(element('arrival-reconnect-now').disabled, false);
+  element('arrival-reconnect-now').focus();
   element('arrival-reconnect-now').click();
   assert.equal(tried, 1);
   view.show({...state, waiting: 'trying'});
   assert.equal(element('arrival-reconnect-now').disabled, true);
+  assert.equal(document.activeElement, element('arrival-reconnect-stop'));
   assert.equal(element('arrival-reconnect-now').attributes['aria-busy'], 'true');
   assert.equal(element('arrival-reconnect-said').textContent, 'Trying now…');
   element('arrival-reconnect-copy').click();
@@ -227,6 +319,15 @@ test('the screen says each change once to screen readers, and holds Try now whil
   assert.equal(element('arrival-reconnect-host').hidden, false);
   assert.equal(element('arrival-reconnect-host').href, 'https://127.0.0.1:24100');
   assert.equal(element('arrival-reconnect-host').textContent, 'Open 127.0.0.1:24100');
+  document.location = {origin: 'https://127.0.0.1:24100'};
+  view.show({...state, origin: document.location.origin});
+  assert.equal(element('arrival-reconnect-host').hidden, true, 'opening the same site cannot diagnose its certificate');
+  view.show({...state, reason: 'refused', waiting: 'stopped', stopped: true});
+  assert.doesNotMatch(element('arrival-reconnect-body').textContent, /expired|reset|authenticat/i);
+  assert.equal(element('arrival-reconnect-now-label').textContent, 'Resume retries');
+  assert.equal(element('arrival-reconnect-stop').hidden, true);
+  assert.equal(document.activeElement, element('arrival-reconnect-now'));
+  assert.match(element('arrival-reconnect-said').textContent, /Automatic retries are off/);
   view.hide();
   assert.equal(document.documentElement.dataset.reconnect, undefined);
 });

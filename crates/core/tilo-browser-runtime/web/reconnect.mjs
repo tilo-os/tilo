@@ -11,7 +11,9 @@
  *
  * Between tries the page waits with exponential backoff and jitter
  * (`backoffDelay`), paused while the tab is hidden or the browser offline
- * and resumed at once when it is back; "Try now" tries at once. The screen
+ * and resumed when it is back. "Try now" skips only the page's backoff,
+ * never a wait the host asked for. "Stop retrying" or Escape leaves the
+ * next try to the person, even if the network comes back. The screen
  * says what happened in plain words, counts down to the next try and keeps
  * the technical details (`reconnectDetails`, never a token, key or
  * certificate) folded below, to copy.
@@ -54,14 +56,14 @@ export function reconnectReason(error, {online = true} = {}) {
 /** Long hex or base64url runs (keys, tokens, certificates, signatures) and
  * secret link parameters, as they could appear in an error's words. */
 const SECRETS = [
-  /([?&#](?:invite|token|ticket|pair|key|secret)=)[^&\s"']+/gi,
+  /([?&#](?:invite|token|ticket|pair|install|link|key|secret|wait-list-confirm|wait-list-remove)=)[^&\s"']+/gi,
   /\b[0-9a-f]{32,}\b/gi,
   /[A-Za-z0-9_-]{32,}={0,2}/g,
 ];
 
 /** `text` with anything that could be a secret replaced by `[redacted]`. */
 export function redact(text) {
-  let out = String(text ?? '');
+  let out = String(text ?? '').replace(/(https?:\/\/)[^/\s?#]*@/gi, '$1[redacted]@');
   out = out.replace(SECRETS[0], '$1[redacted]');
   for (const pattern of SECRETS.slice(1)) out = out.replace(pattern, '[redacted]');
   return out;
@@ -127,7 +129,7 @@ export function countdownText(ms) {
 
 /**
  * The reconnect wait, driving `view` (`{show(state), hide()}`). `wait(...)`
- * resolves once the page should try again: after the backoff, at once on
+ * resolves once the page should try again: after the backoff, on
  * "Try now" (`tryNow()`), when the browser comes back online, or when the
  * tab is shown again after its time passed. While the page tries, the view
  * says so (`trying`); `done()` hides it once the page got in.
@@ -139,29 +141,36 @@ export function createReconnect({view, window = globalThis, document = globalThi
   const hidden = () => document?.visibilityState === 'hidden';
   const render = () => {
     if (!current) return;
-    const waiting = !online() ? 'offline' : current.trying ? 'trying' : 'counting';
+    const waiting = current.trying ? 'trying' : current.stopped ? 'stopped' : !online() ? 'offline' : 'counting';
     view.show({...current.info, reason: online() ? current.info.reason : 'offline', waiting,
-      remainingMs: Math.max(0, current.deadline - now())});
+      stopped: current.stopped, held: now() < current.earliest, remainingMs: Math.max(0, current.deadline - now())});
   };
-  const fire = () => {
-    if (!current || current.trying) return;
+  const clear = () => {
+    if (!current) return;
     cancel(current.timer);
-    current.trying = true;
-    render();
-    const {resolve} = current;
-    resolve();
+    current.detach();
+    current = null;
   };
-  const tick = () => {
+  const tick = (immediate = false) => {
     if (!current || current.trying) return;
     cancel(current.timer);
     // Paused: nothing is tried while the tab is hidden or the browser offline.
-    if (hidden() || !online()) { render(); return; }
+    if (current.stopped || hidden() || !online()) { render(); return; }
     const remaining = current.deadline - now();
-    if (remaining <= 0) { fire(); return; }
+    if (remaining <= 0 || (immediate && now() >= current.earliest)) {
+      // A foreground setup or consent screen owns the page. A background
+      // reload must not discard a wait-list form being filled in.
+      if (view.covered?.()) { current.stopped = true; render(); return; }
+      current.trying = true;
+      current.detach();
+      render();
+      current.resolve();
+      return;
+    }
     render();
     current.timer = schedule(tick, Math.min(1000, remaining % 1000 || 1000));
   };
-  const onOnline = () => { if (current && !current.trying) fire(); };
+  const onOnline = () => tick(true);
   const onOffline = () => tick();
   const onVisible = () => { if (!hidden()) tick(); };
   window?.addEventListener?.('online', onOnline);
@@ -172,7 +181,12 @@ export function createReconnect({view, window = globalThis, document = globalThi
      * failed with `error`; `retryAfterMs` is the least wait the host asked
      * for. Rejects when `signal` aborts. */
     wait({reason, error, attempt = 0, since = now(), origin, build, retryAfterMs = 0, signal} = {}) {
-      if (current) cancel(current.timer);
+      // Stopping while a request is in flight prevents any *further*
+      // automatic attempts. It cannot take back a request already sent.
+      // Setup and the wait list can outlive an attempt. A press there
+      // authorizes one try, even if its answer changes the reason to wait.
+      const stopped = current?.stopped || view.manual?.() || false;
+      clear();
       // Never wait or retry after a deliberate revocation or permanent refusal.
       if (permanentRefusal(error) || ['device-revoked', 'device_revoked', 'workspace-deleted'].includes(reason)) {
         current = null;
@@ -180,31 +194,43 @@ export function createReconnect({view, window = globalThis, document = globalThi
         return Promise.reject(error ?? Object.assign(new Error('This device was removed from your devices.'), {code: reason ?? 'device-revoked'}));
       }
       return new Promise((resolve, reject) => {
-        signal?.throwIfAborted();
-        const self = {};
-        const delay = Math.max(backoffDelay(attempt, random), retryAfterMs ?? 0);
-        current = {info: {reason: reason ?? reconnectReason(error, {online: online()}), error, attempt, since, origin, build},
-          deadline: now() + delay, trying: false, resolve, timer: null, self};
-        signal?.addEventListener('abort', () => {
-          if (current?.self !== self) return;
-          cancel(current.timer);
-          current = null;
+        const abort = () => {
+          clear();
+          view.hide();
           reject(signal.reason);
-        }, {once: true});
+        };
+        const start = now();
+        const earliest = start + Math.max(0, retryAfterMs ?? 0);
+        current = {info: {reason: reason ?? reconnectReason(error), error, attempt, since, origin, build},
+          earliest, deadline: Math.max(start + backoffDelay(attempt, random), earliest), stopped, trying: false,
+          resolve, timer: null, detach: () => signal?.removeEventListener('abort', abort)};
+        if (signal?.aborted) { abort(); return; }
+        signal?.addEventListener('abort', abort, {once: true});
         tick();
       });
     },
-    /** Try at once, and count down anew from the next failure. */
-    tryNow: () => fire(),
-    /** The page got in: the screen goes. */
+    /** Cancel the countdown. Only an explicit resume can start it again. */
+    stop() {
+      if (!current) return;
+      cancel(current.timer);
+      current.stopped = true;
+      render();
+    },
+    /** Resume the same wait, without starting another join or changing identity. */
+    tryNow() {
+      if (!current || current.trying || hidden() || view.covered?.()) return;
+      current.stopped = false;
+      tick(true);
+    },
+    /** The page got an answer. Hand the screen to the workspace or its refusal. */
     done() {
-      if (current) cancel(current.timer);
-      current = null;
+      clear();
       view.hide();
     },
     /** Stop listening to the window; the screen stays as it is. */
     dispose() {
-      if (current) cancel(current.timer);
+      clear();
+      view.dispose?.();
       window?.removeEventListener?.('online', onOnline);
       window?.removeEventListener?.('offline', onOffline);
       document?.removeEventListener?.('visibilitychange', onVisible);
@@ -216,29 +242,59 @@ export function createReconnect({view, window = globalThis, document = globalThi
  * workspace's name, body], each a locale message id and its English. */
 const COPY = {
   unreachable: [['arrival-reconnect-unreachable', 'Can’t reach { $workspace }'], ['arrival-reconnect-unreachable-unnamed', 'Can’t reach the workspace'],
-    ['arrival-reconnect-unreachable-body', 'It may be restarting. It opens here as soon as it’s back.']],
-  refused: [['arrival-reconnect-refused', 'Reconnecting to { $workspace }'], ['arrival-reconnect-refused-unnamed', 'Reconnecting to workspace'],
-    ['arrival-reconnect-refused-body', 'Your browser session expired or was reset. Re-authenticating automatically…']],
+    ['arrival-reconnect-unreachable-body', 'It may be restarting. Check your connection or try again later.']],
+  refused: [['arrival-reconnect-refused', 'Couldn’t join { $workspace }'], ['arrival-reconnect-refused-unnamed', 'Couldn’t join the workspace'],
+    ['arrival-reconnect-refused-body', 'The workspace hasn’t let this browser in.']],
   offline: [['arrival-reconnect-offline', 'You’re offline'], ['arrival-reconnect-offline', 'You’re offline'],
-    ['arrival-reconnect-offline-body', 'The workspace opens as soon as you’re back online.']],
+    ['arrival-reconnect-offline-body', 'Check your network connection.']],
   busy: [['arrival-reconnect-busy', '{ $workspace } is busy'], ['arrival-reconnect-busy-unnamed', 'The workspace is busy'],
-    ['arrival-reconnect-busy-body', 'A lot of people are getting in right now. It opens here once there’s room.']],
+    ['arrival-reconnect-busy-body', 'The workspace can’t accept another connection yet.']],
 };
 
 /**
  * The reconnect screen in `document` (index.html `#arrival-reconnect`),
  * worded from `messages()` (the locale's), naming `workspace()`. Shown
- * while `data-reconnect` is on the root. `onTryNow` runs on "Try now".
+ * while `data-reconnect` is on the root. Only this screen handles Escape
+ * while it is in front. A countdown tick never takes focus from a control.
  */
 export function domReconnectView({document = globalThis.document, messages = () => new Map(), workspace = () => null,
-  onTryNow = () => {}, clipboard = globalThis.navigator?.clipboard} = {}) {
+  onTryNow = () => {}, onStop = () => {}, clipboard = globalThis.navigator?.clipboard} = {}) {
   const $ = id => document.getElementById(id);
   const root = document.documentElement;
   const say = (id, english, args) => localized(messages(), id, english, args);
   const set = (id, text) => { const element = $(id); if (element && element.textContent !== text) element.textContent = text; };
   let details = '';
   let announced = null;
-  $('arrival-reconnect-now')?.addEventListener('click', () => onTryNow());
+  const panel = $('arrival-reconnect');
+  const button = $('arrival-reconnect-now');
+  const stop = $('arrival-reconnect-stop');
+  const disclosure = $('arrival-reconnect-details');
+  const covered = () => panel?.getClientRects?.().length === 0;
+  const manual = () => 'firstScreen' in root.dataset || 'front' in root.dataset;
+  // Skip can finish setup long after the countdown stopped underneath it.
+  // Move focus when the reconnect screen actually takes over, never away
+  // from a person typing in the wait list.
+  let setup;
+  const focusOnReveal = () => {
+    if (covered()) return;
+    setup?.disconnect();
+    if (!('front' in root.dataset)) $('arrival-reconnect-heading')?.focus?.();
+  };
+  const escape = event => {
+    if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing || event.repeat || covered()) return;
+    if (disclosure?.open) {
+      disclosure.open = false;
+      $('arrival-reconnect-summary')?.focus();
+    } else if (stop && !stop.hidden) onStop();
+    else return;
+    event.preventDefault();
+  };
+  const dispose = () => {
+    setup?.disconnect();
+    document.removeEventListener?.('keydown', escape);
+  };
+  button?.addEventListener('click', () => { if (!button.disabled && !covered()) onTryNow(); });
+  stop?.addEventListener('click', () => { if (!stop.hidden && !covered()) onStop(); });
   $('arrival-reconnect-copy')?.addEventListener('click', async () => {
     const button = $('arrival-reconnect-copy');
     const copyLabel = say('arrival-reconnect-copy', 'Copy details');
@@ -255,26 +311,34 @@ export function domReconnectView({document = globalThis.document, messages = () 
     }
   });
   return {
+    covered, manual, dispose,
     show(state) {
+      const opening = !('reconnect' in root.dataset);
       const named = workspace();
       const [heading, unnamed, body] = COPY[state.reason] ?? COPY.unreachable;
       const title = named ? say(heading[0], heading[1], {workspace: named}) : say(unnamed[0], unnamed[1]);
       // A host on a machine's own address that never answers may be one
       // whose certificate this browser refuses: waiting does not fix that,
       // and only the browser can say which it is.
-      const local = state.reason === 'unreachable' && localHost(state.origin);
+      const host = originOnly(state.origin);
+      const local = state.reason === 'unreachable' && localHost(host) && host.startsWith('https://') && host !== document.location?.origin;
       const words = local
-        ? say('arrival-reconnect-unreachable-local-body', '{ $host } may be restarting, or this browser doesn’t trust its certificate. Open it to see which; the workspace opens here as soon as it answers.', {host: hostName(state.origin)})
+        ? say('arrival-reconnect-unreachable-local-body', '{ $host } may be restarting, or this browser doesn’t trust its certificate. Open it to check.', {host: hostName(host)})
         : say(body[0], body[1]);
       const opener = $('arrival-reconnect-host');
       if (opener) {
         opener.hidden = !local;
         if (local) {
-          opener.href = state.origin;
-          opener.textContent = say('entry-failure-open-host', 'Open { $server }', {server: hostName(state.origin)});
-        }
+          opener.href = host;
+          opener.textContent = say('entry-failure-open-host', 'Open { $server }', {server: hostName(host)});
+        } else opener.removeAttribute?.('href');
       }
-      const next = state.waiting === 'trying' ? say('arrival-reconnect-trying', 'Trying now…')
+      const trying = state.waiting === 'trying';
+      const next = state.stopped ? trying
+        ? say('arrival-reconnect-finishing', 'This attempt is still running. Automatic retries are off.')
+        : manual() ? say('arrival-reconnect-manual', 'Automatic retries are off.')
+          : say('arrival-reconnect-stopped', 'Automatic retries are off. You can close this tab.')
+        : trying ? say('arrival-reconnect-trying', 'Trying now…')
         : state.waiting === 'offline' ? say('arrival-reconnect-waiting-online', 'Waiting for the network…')
           : say('arrival-reconnect-next', 'Trying again in { $time }', {time: countdownText(state.remainingMs)});
       set('arrival-reconnect-heading', title);
@@ -283,24 +347,45 @@ export function domReconnectView({document = globalThis.document, messages = () 
       // Said to screen readers when the case or the step changes, not on
       // every second of the countdown.
       const said = `${title}. ${words}`;
-      if (announced !== `${said}|${state.waiting}`) {
-        announced = `${said}|${state.waiting}`;
-        set('arrival-reconnect-said', state.waiting === 'trying' ? next : said);
+      const announcement = trying ? next : state.stopped ? `${said} ${next}` : said;
+      if (announced !== announcement) {
+        announced = announcement;
+        set('arrival-reconnect-said', announcement);
       }
-      const button = $('arrival-reconnect-now');
+      const focused = document.activeElement;
       if (button) {
-        button.disabled = state.waiting === 'trying';
-        button.setAttribute('aria-busy', String(state.waiting === 'trying'));
+        button.disabled = trying || (!state.stopped && (state.waiting === 'offline' || Boolean(state.held)));
+        button.setAttribute('aria-busy', String(trying));
       }
-      set('arrival-reconnect-now-label', say('arrival-reconnect-try-now', 'Try now'));
+      if (stop) stop.hidden = Boolean(state.stopped);
+      set('arrival-reconnect-stop', say('arrival-reconnect-stop', 'Stop retrying'));
+      set('arrival-reconnect-now-label', state.stopped && !trying
+        ? manual() ? say('arrival-retry', 'Try again') : say('arrival-reconnect-resume', 'Resume retries')
+        : say('arrival-reconnect-try-now', 'Try now'));
       set('arrival-reconnect-summary', say('arrival-reconnect-details', 'Technical details'));
       if (details !== (details = reconnectDetails(state))) {
         set('arrival-reconnect-text', details);
         set('arrival-reconnect-copy', say('arrival-reconnect-copy', 'Copy details'));
       }
       root.dataset.reconnect = state.reason;
+      if (opening) {
+        document.addEventListener?.('keydown', escape);
+        if ('firstScreen' in root.dataset && covered() && document.defaultView?.MutationObserver) {
+          setup = new document.defaultView.MutationObserver(focusOnReveal);
+          setup.observe(root, {attributeFilter: ['data-first-screen']});
+        }
+        focusOnReveal();
+      } else if ((focused === stop && stop?.hidden) || (focused === button && button?.disabled)
+        || (focused === opener && opener?.hidden)) {
+        // The action that just disappeared may be far below the heading.
+        // Let the browser scroll its replacement into view.
+        const nextFocus = !button?.disabled ? button : !stop?.hidden ? stop : $('arrival-reconnect-summary');
+        nextFocus?.focus?.();
+      }
     },
     hide() {
+      dispose();
+      if (disclosure) disclosure.open = false;
       delete root.dataset.reconnect;
       announced = null;
     },

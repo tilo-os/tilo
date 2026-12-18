@@ -36,7 +36,7 @@ import {deviceLabel, ofThisSite, PAIRING_SIGNING_IN, PAIRING_WAIT, PAIRING_WHOSE
 import {browserIdentity, browserPerson, currentIdentity, fetchEnvelope, keepRecoveryWordsShown, keptIdentity, recoveryWords, recoveryWordsShown, signInWithPasskey} from './identity.mjs';
 import {createReconnect, describeError, domReconnectView} from './reconnect.mjs';
 import {domFailureView, failureCause, failureDetails, failureScreen, namedOrigin, unanswered} from './failure-screen.mjs';
-import {hostUnreachable, refusalText, rejoinedName, retryUnreachable} from './session-refusal.mjs';
+import {hostUnreachable, reachedHost, refusalText, rejoinedName, retryUnreachable} from './session-refusal.mjs';
 import {deviceRemoved} from './session-refusal.mjs';
 import {sameEntry} from './entered-workspaces.mjs';
 import {isInvitedServer, invitedOrigin, nameInvitedServer, siteNames, siteServer} from './site-host.mjs';
@@ -453,7 +453,10 @@ export async function showPersonalRecoveryWords({peer = null} = {}) {
 // remembers, as coming to the site afresh does.
 globalThis.addEventListener?.('pageshow', event => {
   if (!event.persisted) return;
-  const arrival = document.documentElement.dataset.arrival;
+  const {dataset} = document.documentElement;
+  // A paused attempt and an unfinished form are still usable on return.
+  if ('reconnect' in dataset || 'front' in dataset) return;
+  const arrival = dataset.arrival;
   if (arrival === 'open' || arrival === 'join' || arrival === 'load') globalThis.location.reload();
 });
 
@@ -483,6 +486,9 @@ export async function startEntryPage({mode}) {
   // status line, unless something else (admission, a visit) is said there;
   // the arrival screen's line shows that note (arrival.mjs).
   const root = document.documentElement.dataset;
+  // A browser can refuse even the sessionStorage getter. A missing retry
+  // history must never hide the controls or undo a successful admission.
+  const retryHistory = {storage: remembering(() => globalThis.sessionStorage)};
   const opening = mode === 'app' ? 'Opening the app…' : 'Opening the workspace…';
   const notes = {open: opening};
   const arrive = step => {
@@ -499,9 +505,6 @@ export async function startEntryPage({mode}) {
   };
   // The arrival screen's line and bar follow those steps (arrival.mjs).
   startArrival();
-  // Someone new at the site itself, whose home keeps a wait list: its
-  // entry, at once, while the runtime loads behind it for signing in.
-  if (mode === 'desktop' && !embed) void offerFront();
   // What the page says when something stops it, in the arrival screen's
   // language once its locale file is in.
   let messages = new Map();
@@ -509,7 +512,26 @@ export async function startEntryPage({mode}) {
   /** The reconnect screen (`reconnect.mjs`), while the host does not let
    * the page in yet: one for every reason the page waits. */
   const reconnect = createReconnect({view: domReconnectView({messages: () => messages, workspace: () => workspaceName,
-    onTryNow: () => reconnect.tryNow()})});
+    onTryNow: () => reconnect.tryNow(), onStop: () => reconnect.stop()})});
+  const retryHasFocus = () => document.getElementById('arrival-reconnect')?.contains?.(document.activeElement);
+  const focusAnswer = id => {
+    const heading = document.getElementById(id) ?? status;
+    if (heading) {
+      heading.tabIndex = -1;
+      heading.focus();
+    }
+  };
+  // The directory can answer after a countdown has already started.
+  // Once the wait list is in use, leave the next attempt to the visitor.
+  if (mode === 'desktop' && !embed) void offerFront().then(shown => {
+    if (!shown) return;
+    reconnect.stop();
+    // The form now precedes the controls. Keep a focused action in view,
+    // or start at the new heading if the visitor hadn't moved on yet.
+    if (!retryHasFocus()) return;
+    if (document.activeElement.id === 'arrival-reconnect-heading') focusAnswer('arrival-refusal-heading');
+    else document.activeElement.scrollIntoView({block: 'center'});
+  });
   /** What this page did not catch, for the site's host to log. */
   const pageErrors = reportErrors();
   /** The page's one failure screen (failure-screen.mjs). */
@@ -529,6 +551,9 @@ export async function startEntryPage({mode}) {
     const cause = failureCause(error, {settled, admitted: inside, drawn, online: navigator.onLine !== false,
       siteAnswers: unanswered(error) ? await siteAnswers() : true, hostIsSite: host === location.origin});
     const screen = failureScreen(cause, {workspace, host, step, error, messages: words});
+    // The standalone app has only the load fallback, not a separate failure
+    // screen. It must honour the same decision about whether retry can help.
+    if (mode === 'app' && !screen.retry) root.entry = 'refused';
     const others = embed || mode !== 'desktop' || !admitting?.entry ? [] : await otherWorkspaces({...admitting, runtime});
     failureView.show({screen, others, details: failureDetails({cause, host, step, error, build: PAGE_BUILD})});
     // Offline, the page tries again by itself once the browser is back.
@@ -743,6 +768,10 @@ export async function startEntryPage({mode}) {
     },
     onAdmitted: async peer => {
       admitted = peer;
+      // The entry can accept a peer that never becomes ready. Only now
+      // is it safe to forget Stop and the backoff across page loads.
+      reconnect.done();
+      reachedHost(retryHistory);
       // The host that answers at the peer's origin now: workspaces remembered there
       // under another host went with that host's state, and a stale membership is reconciled.
       const hostDevice = hostDeviceOf(peer?.host?.hostCert);
@@ -840,7 +869,7 @@ export async function startEntryPage({mode}) {
       }
       // A page that came back here by itself because the host turned it
       // away (session-refusal.mjs) joins under the name it went by.
-      displayName = chosenDisplayName(identity?.userPublicKey ?? kept?.userPublicKey) ?? rejoinedName();
+      displayName = chosenDisplayName(identity?.userPublicKey ?? kept?.userPublicKey) ?? rejoinedName(retryHistory);
       // A workspace with no capacity right now (full, or this address asking too
       // often) is waited out on the reconnect screen, as long as its entry
       // asked: the page joins as the same person once there is workspace.
@@ -849,7 +878,6 @@ export async function startEntryPage({mode}) {
         runtime: kept?.paired ? await peerRuntime('tickets') : runtime, onPairingCode: showPairingCode,
         wait: next => reconnect.wait({...next, origin: workspace.host.origin, build: PAGE_BUILD,
           retryAfterMs: Number.isFinite(next.error?.retryAfter) ? next.error.retryAfter * 1000 : 0})});
-      reconnect.done();
       enteredViaEntry = true;
       return peer;
     },
@@ -1084,27 +1112,45 @@ export async function startEntryPage({mode}) {
     }
   };
 
-  try {
-    const admittedResult = await boot({mode, status, deps, onStep: arrive});
-    await openWorkspacePage(admittedResult);
-  } catch (error) {
-    // A host that did not answer before the page got in (it is starting,
-    // or restarting) is asked again on the reconnect screen, with backoff,
-    // the tries counted across the reloads: nothing the host refused.
-    if (!admitted && hostUnreachable(error)) {
+  // A host that did not answer before the page got in can be asked again.
+  // Only the bare site's wait list retries in place. Keep its one form
+  // mounted, without saving the draft or repeating a mail link's action.
+  async function enter() {
+    for (;;) {
+      let error;
+      try {
+        return await boot({mode, status, deps, onStep: arrive});
+      } catch (cause) {
+        if (admitted || !hostUnreachable(cause)) throw cause;
+        error = cause;
+      }
       // Where the session stood when it gave up, in its own words: whether it reached the
       // host at all, and what it last said, so a log tells a host that never answered from
       // one that answered and never let the page in.
-      console.warn('admission: the host did not answer yet, trying again', error?.message,
-        JSON.stringify({code: error?.code ?? null, phase: error?.phase ?? null, connected: error?.connected ?? null,
-          sessionError: error?.sessionError ?? null, sessionErrorCode: error?.sessionErrorCode ?? null}));
-      const {attempt, since} = retryUnreachable();
+      console.warn('admission: the host did not answer yet', describeError(error));
+      const {attempt, since} = retryUnreachable(retryHistory);
       const origin = failingHost(error) ?? location.origin;
       await reconnect.wait({error, attempt, since, origin, build: PAGE_BUILD,
         retryAfterMs: Number.isFinite(error?.retryAfter) ? error.retryAfter * 1000 : 0});
-      location.reload();
-      return;
+      if (!('front' in root)) {
+        location.reload();
+        return null;
+      }
+      listingsRead.clear();
     }
+  }
+  try {
+    const admittedResult = await enter();
+    await openWorkspacePage(admittedResult);
+  } catch (error) {
+    // An attempt can end in a definitive refusal. Retire the countdown
+    // and its keyboard handler before offering the entry's own choices.
+    const fromRetry = retryHasFocus();
+    reconnect.done();
+    const handBack = id => {
+      // Until layout runs, the browser may still name the hidden button.
+      if (fromRetry && (document.activeElement === document.body || retryHasFocus())) focusAnswer(id);
+    };
     if (embed) tell('idle');
     // Stopped after the host let the person in: opening the desktop failed.
     const inside = stoppedInside(admitted, root.arrival);
@@ -1143,6 +1189,7 @@ export async function startEntryPage({mode}) {
       const waitList = await signInWaitList({listing: error.listing, host, workspace, home: admitting.entry?.home, listings: deps.listings});
       offerRefusal({messages, language, named: linked.name, error, workspace: linked, runtime, link: admitting.link,
         home: homeAdmissionWorkspace(admitting.entry), pair: pairSignIn(linked), signIn: true, waitList});
+      handBack('arrival-refusal-heading');
       status.textContent = `${document.getElementById('arrival-refusal-heading')?.textContent ?? ''}. ${document.getElementById('arrival-refusal-body')?.textContent ?? ''}`;
       return;
     }
@@ -1157,6 +1204,7 @@ export async function startEntryPage({mode}) {
       const turnedAway = visitedAt ?? admitting?.entry?.home ?? null;
       offerRefusal({messages, language, named, error, workspace: turnedAway, runtime, link: admitting?.link,
         home: homeAdmissionWorkspace(admitting?.entry) ?? entryWorkspace(turnedAway), pair: pairSignIn(turnedAway)});
+      handBack('arrival-refusal-heading');
       // Its answer, not a failure of this page to report as an uncaught
       // error (every stranger at such an entry would send one).
       return;
@@ -1185,6 +1233,7 @@ export async function startEntryPage({mode}) {
       }
     }
     await showFailure({error, settled, admitted: inside, step, workspace: named ?? known?.name ?? null, messages});
+    handBack('arrival-failure-heading');
     // The cause reaches the console and, once, the site's host (above):
     // thrown on, it is not reported a second time as uncaught.
     pageErrors.reported(error);
