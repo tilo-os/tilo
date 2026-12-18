@@ -3533,13 +3533,25 @@ default = false
 # flows its release waits for (tilo-sh-e2e, onboarding, tilo-sh-admits-a-page) serve this bundle
 # too: they drive the bytes that ship, and a release compiles the web entry once. A release tag
 # builds `web-entry-bundle`; image-web-entry takes whichever its run has (see there).
+# Cargo keys include the crate's entire directory, including browser scripts.
+# Cache Binaryen separately by the actual split modules so a UI-only edit can
+# reuse optimization without changing what the development image serves.
 [[check]]
-name = "web-entry-dev-wasm"
+name = "web-entry-dev-split"
 egress = { to = ["code.tilo.so:443"], pinned = true }
 cargo = "build --locked -p tilo-browser-runtime --lib --target wasm32-unknown-unknown --profile wasm-split-check"
-run = "bash tools/ci/publish/web-entry-bundle.sh wasm /target/publish/web-entry-dev/wasm check"
+run = "bash tools/ci/publish/web-entry-bundle.sh wasm /target/publish/web-entry-dev/split check --no-wasm-opt"
 needs = ["test-assets"]
 env = { TILO_TEST_ASSET_SEED = "/target/test-assets" }
+requires = ["arch=x86_64"]
+heavy = true
+outputs = ["/target/publish/web-entry-dev/split/**"]
+on = ["dispatch"]
+
+[[check]]
+name = "web-entry-dev-wasm"
+run = "crates/core/tilo-browser-runtime/scripts/build.sh /target/publish/web-entry-dev/wasm --profile check --wasm-only --wasm-from /target/publish/web-entry-dev/split"
+needs = ["web-entry-dev-split"]
 requires = ["arch=x86_64"]
 heavy = true
 outputs = ["/target/publish/web-entry-dev/wasm/**"]

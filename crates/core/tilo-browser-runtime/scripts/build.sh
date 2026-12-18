@@ -13,7 +13,7 @@
 # bundle. It is included in build.json so the engine and shell move together.
 # usage: build.sh OUTPUT_DIR [--profile release|assert|check|local|dev|quick] [--[no-]wasm-opt]
 #                 [--no-split] [--update]
-#                 [--wasm-only | --wasm-from WASM_DIR] [--wasm-steps auto|builder|local]
+#                 [--wasm-only] [--wasm-from WASM_DIR] [--wasm-steps auto|builder|local]
 # `--profile release` compiles with Cargo's `wasm-split` profile (release
 # optimisation, symbol table kept for the splitter), cuts the module into the
 # one a page starts from and the modules it loads when it needs them, and runs
@@ -55,6 +55,8 @@
 # assembles the bundle around such a directory instead of compiling: the
 # pages and locales from this tree, and build.json for this tree's
 # revision. A change to the pages alone then compiles nothing.
+# Together, --wasm-from and --wasm-only optimize a previously split,
+# unoptimized pkg/ into a fresh output directory and record the optimizer.
 # Needs the wasm32-unknown-unknown target and a wasm-bindgen CLI matching the
 # crate's pinned wasm-bindgen. Compiles with `cargo`, or with the cargo `$CARGO`
 # names: a cargo that compiles elsewhere brings the module back to this tree's
@@ -72,7 +74,7 @@ set -euo pipefail
 
 crate=$(cd "$(dirname "$0")/.." && pwd)
 repo=$(cd "$crate/../../.." && pwd)
-usage='usage: build.sh OUTPUT_DIR [--profile release|assert|check|local|dev|quick] [--[no-]wasm-opt] [--no-split] [--update] [--wasm-only | --wasm-from WASM_DIR] [--module-only] [--wasm-steps auto|builder|local]'
+usage='usage: build.sh OUTPUT_DIR [--profile release|assert|check|local|dev|quick] [--[no-]wasm-opt] [--no-split] [--update] [--wasm-only] [--wasm-from WASM_DIR] [--module-only] [--wasm-steps auto|builder|local]'
 out=${1:?$usage}
 shift
 profile=release
@@ -139,7 +141,10 @@ case $profile in
   *) split=0 ;;
 esac
 [[ $split == 0 ]] || export TILO_WASM_SPLIT=1
-[[ $wasm_only == 0 || -z $wasm_from ]] || { echo '--wasm-only and --wasm-from exclude each other' >&2; exit 2; }
+if [[ $wasm_only == 1 && -n $wasm_from && ( $update == 1 || $optimize != 1 ) ]]; then
+  echo 'Optimizing a saved module requires a fresh build with wasm-opt enabled' >&2
+  exit 2
+fi
 [[ $module_only == 0 || ( $wasm_only == 0 && -z $wasm_from ) ]] || {
   echo '--module-only builds nothing but pkg/; not with --wasm-only or --wasm-from' >&2; exit 2;
 }
@@ -338,23 +343,10 @@ if [[ $split == 1 ]]; then
   bash "$repo/tools/web/wasm-split/split.sh" "$linked" "$out/pkg"
   took wasm-split "$began"
 fi
-# What the app SDK's own web build passes wasm-opt, so the module a size check
-# measures is the module the site serves (tools/web/wasm-opt-flags).
-wasm_opt_flags=$(grep -v '^[[:space:]]*#' "$repo/tools/web/wasm-opt-flags" | xargs)
-if [[ $optimize == 1 ]]; then
-  command -v wasm-opt >/dev/null || { echo 'wasm-opt (binaryen) is required; pass --no-wasm-opt to skip' >&2; exit 2; }
-  # A few at a time: the start module alone takes gigabytes to optimize.
-  # shellcheck disable=SC2086
-  began=$SECONDS
-  printf '%s\0' "$out"/pkg/*.wasm | xargs -0 -P 4 -I {} wasm-opt $wasm_opt_flags {} -o {}
-  took wasm-opt "$began"
-else
-  wasm_opt_flags=
-fi
 rustc_version=$(rustc --version)
 bindgen_version=$("$bindgen" --version)
 wasm_opt_version=
-if [[ $optimize == 1 ]]; then wasm_opt_version=$(wasm-opt --version); fi
+wasm_opt_flags=
 }
 
 # The same wasm phase, on the builder the cargo compiles on, and the directory
@@ -421,6 +413,10 @@ print(f"optimize={1 if w['wasmOpt'] else 0}")
 PY
   ) || exit 2
   eval "$read_wasm"
+  if [[ $wasm_only == 1 && $optimize == 1 ]]; then
+    echo 'The saved module has already been optimized' >&2
+    exit 2
+  fi
   mkdir -p "$out"
   # pkg/ is swapped, never copied into: an output this script built before
   # holds one already, and a copy beside it is a bundle with two.
@@ -440,6 +436,18 @@ for file in tilo_browser_runtime.js tilo_browser_runtime_bg.wasm; do
     echo "$out/pkg has no $file: did another build write into $out meanwhile?" >&2; exit 1;
   }
 done
+# Use the same optimizer and flags whether the split ran here or upstream.
+if [[ ( -z $wasm_from && $optimize == 1 ) || ( -n $wasm_from && $wasm_only == 1 ) ]]; then
+  command -v wasm-opt >/dev/null || { echo 'wasm-opt (binaryen) is required' >&2; exit 2; }
+  optimize=1
+  wasm_opt_version=$(wasm-opt --version)
+  wasm_opt_flags=$(grep -v '^[[:space:]]*#' "$repo/tools/web/wasm-opt-flags" | xargs)
+  # A few at a time: the start module alone takes gigabytes to optimize.
+  began=$SECONDS
+  # shellcheck disable=SC2086
+  printf '%s\0' "$out"/pkg/*.wasm | xargs -0 -P 4 -I {} wasm-opt $wasm_opt_flags {} -o {}
+  took wasm-opt "$began"
+fi
 if [[ $module_only == 1 ]]; then
   # Only what Cargo compiles and wasm-bindgen writes: what a test that drives
   # the runtime's exports serves beside the page's modules.

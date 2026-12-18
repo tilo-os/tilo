@@ -8,12 +8,12 @@
 # `web-entry-bundle` assembles the pages around it for this commit (the bundle records it). The
 # image contexts take the bundle as an output instead of compiling it again, and it builds beside
 # the server's native binaries rather than after them.
-# usage: web-entry-bundle.sh wasm OUT [PROFILE] | web-entry-bundle.sh bundle OUT WASM_DIR [PROFILE]
+# usage: web-entry-bundle.sh wasm OUT [PROFILE] [--no-wasm-opt] | web-entry-bundle.sh bundle OUT WASM_DIR [PROFILE]
 # PROFILE is build.sh's: `release` (the default) is what ships; `check` is the same without the
 # whole-program link, which the local tilo.sh stack serves (os/containers/tilo-sh/stack.sh).
 set -euo pipefail
 . "$(dirname -- "${BASH_SOURCE[0]}")/lib.sh"
-usage='usage: web-entry-bundle.sh wasm OUT [PROFILE] | web-entry-bundle.sh bundle OUT WASM_DIR [PROFILE]'
+usage='usage: web-entry-bundle.sh wasm OUT [PROFILE] [--no-wasm-opt] | web-entry-bundle.sh bundle OUT WASM_DIR [PROFILE]'
 part=${1:?$usage}
 out=${2:?$usage}
 cd "$repo_root"
@@ -23,7 +23,7 @@ mkdir -p "$(dirname -- "$out")"
 case $part in
   wasm)
     python3 tools/font-catalog.py root crates/ui/ui-core/assets/fonts --scope fixtures --cache "$TILO_FONT_ASSET_CACHE" >/dev/null
-    crates/core/tilo-browser-runtime/scripts/build.sh "$out" --profile "${3:-release}" --wasm-only >/dev/null
+    crates/core/tilo-browser-runtime/scripts/build.sh "$out" --profile "${3:-release}" --wasm-only "${@:4}" >/dev/null
     ;;
   bundle)
     wasm=${3:?$usage}
