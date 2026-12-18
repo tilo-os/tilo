@@ -69,10 +69,9 @@ impl InboundBridge {
         event: CollabEvent,
         turn: Option<EventTurn>,
     ) -> bool {
-        let Some(bytes) = self.fitting_bytes(&event) else {
+        let Some((budget, bytes, limit)) = self.charge(&event) else {
             return false;
         };
-        let (budget, limit) = self.budget();
         let reservation = loop {
             let freed = budget.1.notified();
             tokio::pin!(freed);
@@ -155,10 +154,9 @@ impl InboundBridge {
     /// back when the owner is behind; `Ok(false)` when it can never be
     /// delivered.
     fn try_queue(&self, event: CollabEvent, turn: Option<EventTurn>) -> Result<bool, ReplyParts> {
-        let Some(bytes) = self.fitting_bytes(&event) else {
+        let Some((budget, bytes, limit)) = self.charge(&event) else {
             return Ok(false);
         };
-        let (budget, limit) = self.budget();
         let Some(reservation) = budget.reserve(bytes, limit) else {
             return Err((event, turn));
         };
@@ -182,25 +180,29 @@ impl InboundBridge {
         }
     }
 
-    /// The budget an event is charged to, and its limit.
-    fn budget(&self) -> (&super::ByteBudget, usize) {
-        (&self.state.event_bytes, SDK_EVENT_QUEUE_BYTES)
-    }
-
-    /// The bytes `event` retains, when it can fit its budget at all. One
-    /// that never can is a protocol violation, not a burst: the bridge fails
-    /// closed rather than wait for workspace that never comes.
-    fn fitting_bytes(&self, event: &CollabEvent) -> Option<usize> {
+    /// Charge the retained allocation, including the event itself. A successful
+    /// store read can carry a whole document. Once it outgrows the control
+    /// queue, share the document budget so small replies can still get through.
+    /// Both immediate delivery and queued retries must use the same budget.
+    fn charge(&self, event: &CollabEvent) -> Option<(&super::ByteBudget, usize, usize)> {
         let required_bytes = event_bytes(event).unwrap_or(usize::MAX);
-        let (_, limit) = self.budget();
+        let (budget, limit) = if required_bytes > SDK_EVENT_QUEUE_BYTES
+            && matches!(
+                event,
+                CollabEvent::ResourceCommandResult { result: Ok(_), .. }
+            ) {
+            (&self.state.document_event_bytes, SDK_DOCUMENT_EVENT_BYTES)
+        } else {
+            (&self.state.event_bytes, SDK_EVENT_QUEUE_BYTES)
+        };
         if required_bytes <= limit {
-            return Some(required_bytes);
+            return Some((budget, required_bytes, limit));
         }
         tracing::error!(
             event_kind = event_kind(event),
             required_bytes,
             limit_bytes = limit,
-            "collab: inbound control event exceeds its retained byte budget"
+            "collab: inbound event exceeds its retained byte budget"
         );
         self.state.fail_closed("inbound event byte budget");
         None

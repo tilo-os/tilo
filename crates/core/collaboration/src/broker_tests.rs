@@ -3876,6 +3876,33 @@ tilo_test_env::scenario! {
         assert!(state.is_healthy());
     }
 
+    phase a_document_read_can_fill_its_allocation_and_still_receive_the_next_reply;
+    {
+        let (tx, mut rx) = tokio_mpsc::channel(2);
+        let state = BridgeState::new();
+        let inbound = InboundBridge::new(tx, state.clone());
+        // A long note grew the reply buffer to 4 MiB before the data itself
+        // reached that size. The event envelope counts against the budget too.
+        let mut note = Vec::with_capacity(SDK_EVENT_QUEUE_BYTES);
+        note.extend_from_slice(b"note");
+        for (request_id, bytes) in [(1, note), (2, b"next".to_vec())] {
+            assert!(inbound.send_reply(CollabEvent::ResourceCommandResult {
+                request_id,
+                result: Ok(bytes),
+            }));
+        }
+        for (id, expected) in [(1, b"note"), (2, b"next")] {
+            let CollabEvent::ResourceCommandResult { request_id, result } =
+                rx.try_recv().unwrap().event
+            else {
+                panic!("expected the store's reply");
+            };
+            assert_eq!(request_id, id);
+            assert_eq!(result.unwrap(), expected);
+        }
+        assert!(state.is_healthy());
+    }
+
     phase oversized_inbound_action_fails_before_queueing;
     {
         let (tx, mut rx) = tokio_mpsc::channel(1);
