@@ -138,18 +138,27 @@ impl AppBrokerState {
         let actor = self.caller_actor(caller);
         self.launchable
             .note_view(&workspace, actor.actor(), &app_id);
-        let (done, answer) = pending();
-        let caller = caller.clone();
-        host.invoke(&caller, request)
-            .then(move |receipt| match receipt {
-                Some(Ok(receipt)) => follow(host, caller, receipt, done),
-                Some(Err(error)) => done.complete(Err(error)),
-                None => done.complete(Err(ActionCallError::Unavailable {
-                    reason: "the workspace's host did not answer".into(),
-                })),
-            });
-        answer
+        let admission = host.invoke(caller, request);
+        follow_admission(host, caller.clone(), admission)
     }
+}
+
+/// Return the outcome on the original line when the caller at the other end
+/// cannot observe this invocation as the actor who admitted it.
+pub(in crate::collab_app_broker) fn follow_admission(
+    host: Arc<dyn ActionProvider + Send + Sync>,
+    caller: Caller,
+    admission: Pending<Result<InvocationReceipt, ActionCallError>>,
+) -> Pending<Result<InvocationReceipt, ActionCallError>> {
+    let (done, answer) = pending();
+    admission.then(move |receipt| match receipt {
+        Some(Ok(receipt)) => follow(host, caller, receipt, done),
+        Some(Err(error)) => done.complete(Err(error)),
+        None => done.complete(Err(ActionCallError::Unavailable {
+            reason: "the workspace's host did not answer".into(),
+        })),
+    });
+    answer
 }
 
 /// Complete `done` with `receipt` once the host says the invocation settled:

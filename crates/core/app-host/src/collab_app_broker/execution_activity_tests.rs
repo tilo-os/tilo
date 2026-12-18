@@ -138,6 +138,54 @@ fn request() -> InvokeRequest {
     }
 }
 
+/// A child step is admitted as its caller. The app that asked for the step
+/// cannot read that caller's records, so the original reply must carry its end.
+#[tokio::test]
+async fn a_delegated_step_returns_its_outcome_without_granting_the_app_observation() {
+    use tilo_actions::remote::ReceiptStatus;
+    let (state, caller, mut app) = fixture();
+    let step = request();
+    let admission = state.action_invoke(&caller, None, None, &step);
+    let child = app.try_recv().unwrap();
+    let line = crate::collab_broker::AppCalls(Arc::clone(&state));
+    let serving = Caller::launched("so.tilo.test").in_workspace(caller.workspace().unwrap());
+    let reply =
+        action_provider::follow_admission(device_host(Arc::clone(&state)), caller, admission);
+    state
+        .apply_invocation_update(
+            7,
+            child.id,
+            tilo_actions::InvocationUpdate::Succeeded {
+                invocation: child.invocation,
+                output: tilo_actions::ActionOutput::default(),
+            },
+            None,
+        )
+        .await
+        .unwrap();
+    let receipt = tilo_test_env::within("the child answers", reply)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(receipt.invocation, step.invocation);
+    assert!(
+        matches!(receipt.status, ReceiptStatus::Completed { .. }),
+        "{receipt:?}"
+    );
+    assert!(line.observe(&serving, &child.invocation).is_none());
+    let unrelated = Caller::launched("so.tilo.other").in_workspace(serving.workspace().unwrap());
+    assert!(matches!(
+        answered(line.invoke(
+            &unrelated,
+            InvokeRequest {
+                on_behalf_of: Some(child.invocation),
+                ..request()
+            }
+        )),
+        Err(ActionCallError::NotPermitted)
+    ));
+}
+
 #[tokio::test]
 async fn only_admitted_execution_and_validated_terminal_emit_activity() {
     let (state, caller, mut app) = fixture();

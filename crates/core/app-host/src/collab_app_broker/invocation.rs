@@ -171,7 +171,11 @@ impl AppBrokerState {
         };
         match continued {
             Ok(Some((asked, origin))) => {
-                self.action_invoke_with_origin(&asked, None, None, Some(&origin), request)
+                // The child belongs to the original caller. A later observe
+                // on the app line is the app's alone and cannot see it.
+                let admission =
+                    self.action_invoke_with_origin(&asked, None, None, Some(&origin), request);
+                action_provider::follow_admission(device_host(Arc::clone(self)), asked, admission)
             }
             Ok(None) => self.action_invoke(caller, None, None, request),
             Err(why) => {

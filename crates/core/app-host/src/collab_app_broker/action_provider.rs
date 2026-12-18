@@ -57,6 +57,7 @@ mod connection;
 pub(super) mod delivering;
 mod directory;
 mod hosted;
+pub(super) use hosted::follow_admission;
 mod install_on_open;
 pub use install_on_open::{install_request, release_to_install};
 mod launch_child;
