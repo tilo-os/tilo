@@ -592,6 +592,16 @@ tilo_test_env::scenario! {
             assert_eq!(setup.apply(InstallerPreviewEffect::ContinuePreview), Err(reason));
             assert_eq!(setup.journey.page, Page::Target);
         }
+        for identifier in ["MacBookAir10,1", "Mac14,8", "Mac15,14", "Mac16,10"] {
+            setup.target.set_fields("Apple", identifier, "2024", "", "");
+            assert_eq!(setup.apply(InstallerPreviewEffect::ContinuePreview), Err("installer-preview-target-apple-silicon"));
+        }
+        setup.target.set_fields("Apple", "MacBook Pro", "", "MacBookPro16,3", "");
+        assert!(setup.target.ready());
+        setup.target.set_fields("Apple", "MacBook Pro", "", "MacBookPro18,3", "");
+        assert_eq!(setup.target.blocking_reason(), Some("installer-preview-target-apple-silicon"));
+        setup.target.set_fields("HP", "OmniBook", "", "", "X1E-78-100");
+        assert_eq!(setup.target.blocking_reason(), Some("installer-preview-target-snapdragon"));
         setup.target.set_fields("Dell", "XPS 13 9340", "Intel", "", "");
         assert!(setup.target.ready());
         setup.target.set_fields("Lenovo", "ThinkPad X1", "Snapdragon X65 modem", "", "");
@@ -604,6 +614,13 @@ tilo_test_env::scenario! {
         setup.apply(InstallerPreviewEffect::ContinuePreview).unwrap();
         let media = tilo_ui_base::LocalState::new(None);
         setup.media = Some(media.clone());
+        let mut surface = report(Some("aarch64"), vec![supported_graphics()]);
+        surface.identity.board = Some("microsoft,romulus13".into());
+        surface.identity.variant = None;
+        setup.target.import_bytes(None, &surface.to_json().unwrap()).unwrap();
+        assert_eq!(setup.open_media_writer(), Err("installer-preview-target-snapdragon"));
+        assert!(media.get().is_none());
+        setup.apply(InstallerPreviewEffect::ClearTargetHardwareReport).unwrap();
         for board in ["raspberrypi,3-model-b-plus", "xunlong,orangepi-3b-v2.1"] {
             let mut scan = report(Some("aarch64"), vec![supported_graphics()]);
             scan.identity.board = Some(board.into());

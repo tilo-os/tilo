@@ -146,23 +146,10 @@ fn identify_platform(identity: &mut RawIdentity, compatible: &[u8]) {
         if identity.manufacturer.is_some() && identity.model.is_some() {
             return;
         }
-        match board {
-            "lenovo,thinkpad-t14s-lcd" => ("Lenovo", "ThinkPad T14s Gen 6 LCD"),
-            "lenovo,thinkpad-t14s-oled" => ("Lenovo", "ThinkPad T14s Gen 6 OLED"),
-            "lenovo,yoga-slim7x" => ("Lenovo", "Yoga Slim 7x"),
-            "asus,vivobook-s15" => ("ASUS", "Vivobook S 15"),
-            "asus,zenbook-a14-ux3407ra" => ("ASUS", "Zenbook A14 UX3407RA"),
-            "dell,inspiron-14-plus-7441" => ("Dell", "Inspiron 14 Plus 7441"),
-            "dell,latitude-7455" => ("Dell", "Latitude 7455"),
-            "dell,xps13-9345" => ("Dell", "XPS 13 9345"),
-            "hp,elitebook-ultra-g1q" => ("HP", "EliteBook Ultra G1q"),
-            "hp,omnibook-x14" => ("HP", "OmniBook X 14-fe0"),
-            "medion,sprchrgd14s1" => ("Medion", "SPRCHRGD 14 S1"),
-            "microsoft,denali-oled" => ("Microsoft", "Surface Pro 11 OLED"),
-            "microsoft,romulus13" => ("Microsoft", "Surface Laptop 7 13.8-inch"),
-            "microsoft,romulus15" => ("Microsoft", "Surface Laptop 7 15-inch"),
-            _ => return,
-        }
+        let Some(model) = super::architecture::snapdragon_x_board(board) else {
+            return;
+        };
+        model
     } else {
         // Board-specific SD media takes precedence over generic UEFI product fields.
         match board {

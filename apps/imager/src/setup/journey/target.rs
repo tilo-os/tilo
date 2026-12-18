@@ -37,6 +37,7 @@ pub(super) fn report_profile(report: &SupportReport) -> Result<&'static str, &'s
         report.identity.model.as_deref().unwrap_or_default(),
         report.identity.variant.as_deref().unwrap_or_default(),
         report.identity.board.as_deref().unwrap_or_default(),
+        report.identity.sku.as_deref().unwrap_or_default(),
     )
 }
 
@@ -46,6 +47,7 @@ fn select_profile(
     model: &str,
     variant: &str,
     board: &str,
+    sku: &str,
 ) -> Result<&'static str, &'static str> {
     let vendor = vendor.trim();
     let model = model.trim();
@@ -68,7 +70,9 @@ fn select_profile(
     {
         return Err("installer-preview-target-sd-board");
     }
-    if hardware_report::is_apple_silicon(architecture, vendor, model, variant) {
+    if hardware_report::is_apple_silicon(architecture, vendor, model, variant)
+        || hardware_report::is_apple_silicon(architecture, vendor, board, sku)
+    {
         return Err("installer-preview-target-apple-silicon");
     }
     if lenovo && model.eq_ignore_ascii_case("83ED") {
@@ -88,7 +92,7 @@ fn select_profile(
             .any(|name| model.eq_ignore_ascii_case(name)))
         || (lenovo
             && (model.eq_ignore_ascii_case("21N1") || model.eq_ignore_ascii_case("Yoga Slim 7x")))
-        || [model, variant, board].iter().any(|s| {
+        || [model, variant, board, sku].iter().any(|s| {
             hardware_report::names_snapdragon_x(s)
                 || (architecture == "aarch64" && s.to_ascii_lowercase().contains("snapdragon"))
         })
@@ -190,6 +194,7 @@ impl Target {
                 &self.model(),
                 &self.variant(),
                 &self.board(),
+                &self.sku(),
             ),
         }
     }

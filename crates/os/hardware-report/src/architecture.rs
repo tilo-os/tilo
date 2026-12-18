@@ -1,10 +1,35 @@
 //! Native host architecture for selecting bootable installation media.
 
+// Linux reports the root compatible string. A report from another OS
+// may preserve that board ID without the SoC or a processor name.
+pub(super) fn snapdragon_x_board(board: &str) -> Option<(&'static str, &'static str)> {
+    Some(match board {
+        "lenovo,thinkpad-t14s-lcd" => ("Lenovo", "ThinkPad T14s Gen 6 LCD"),
+        "lenovo,thinkpad-t14s-oled" => ("Lenovo", "ThinkPad T14s Gen 6 OLED"),
+        "lenovo,yoga-slim7x" => ("Lenovo", "Yoga Slim 7x"),
+        "asus,vivobook-s15" => ("ASUS", "Vivobook S 15"),
+        "asus,zenbook-a14-ux3407ra" => ("ASUS", "Zenbook A14 UX3407RA"),
+        "dell,inspiron-14-plus-7441" => ("Dell", "Inspiron 14 Plus 7441"),
+        "dell,latitude-7455" => ("Dell", "Latitude 7455"),
+        "dell,xps13-9345" => ("Dell", "XPS 13 9345"),
+        "hp,elitebook-ultra-g1q" => ("HP", "EliteBook Ultra G1q"),
+        "hp,omnibook-x14" => ("HP", "OmniBook X 14-fe0"),
+        "medion,sprchrgd14s1" => ("Medion", "SPRCHRGD 14 S1"),
+        "microsoft,denali-oled" => ("Microsoft", "Surface Pro 11 OLED"),
+        "microsoft,romulus13" => ("Microsoft", "Surface Laptop 7 13.8-inch"),
+        "microsoft,romulus15" => ("Microsoft", "Surface Laptop 7 15-inch"),
+        _ => return None,
+    })
+}
+
 /// A Snapdragon laptop processor, including firmware that gives only the
 /// part number. A PC can also have a Snapdragon X65 modem or an X1 model name.
 #[must_use]
 pub fn names_snapdragon_x(text: &str) -> bool {
     let name = text.to_ascii_lowercase().replace("(r)", "");
+    if snapdragon_x_board(name.trim()).is_some() {
+        return true;
+    }
     let mut words = name
         .split(|c: char| !c.is_ascii_alphanumeric() && c != '-')
         .filter(|word| !word.is_empty())
@@ -29,6 +54,28 @@ pub fn names_snapdragon_x(text: &str) -> bool {
     false
 }
 
+// System Information's Model Identifier survives even when the chip is
+// unknown. Only rule out generic media here, never infer a chip or SKU.
+// Apple groups the first M1 models under older product-specific prefixes.
+fn apple_silicon_identifier(text: &str) -> bool {
+    let id = text.trim().to_ascii_lowercase();
+    let Some((model, configuration)) = id.split_once(',') else {
+        return false;
+    };
+    let Some(configuration) = configuration.parse::<u8>().ok() else {
+        return false;
+    };
+    matches!(
+        (model, configuration),
+        ("macbookair10" | "macbookpro17" | "macmini9", 1)
+            | ("macbookpro18", 1..=4)
+            | ("imac21" | "mac13", 1..=2)
+            | ("mac14", 2..=3 | 5..=10 | 12..=15)
+            | ("mac15", 3..=14)
+            | ("mac16", 1..=3 | 5..=13)
+    )
+}
+
 /// Recognize a Mac that needs Apple's boot chain. A manual selection can
 /// still carry the preparing computer's architecture, so also check the
 /// chip in a model name such as "Mac mini (M4, 2024)".
@@ -39,12 +86,14 @@ pub fn is_apple_silicon(architecture: &str, vendor: &str, model: &str, variant: 
         .any(|name| vendor.trim().eq_ignore_ascii_case(name))
         && (architecture == "aarch64"
             || [model, variant].iter().any(|text| {
-                text.split(|c: char| !c.is_ascii_alphanumeric())
-                    .any(|word| {
-                        ["M1", "M2", "M3", "M4"]
-                            .iter()
-                            .any(|chip| word.eq_ignore_ascii_case(chip))
-                    })
+                apple_silicon_identifier(text)
+                    || text
+                        .split(|c: char| !c.is_ascii_alphanumeric())
+                        .any(|word| {
+                            ["M1", "M2", "M3", "M4"]
+                                .iter()
+                                .any(|chip| word.eq_ignore_ascii_case(chip))
+                        })
             }))
 }
 
