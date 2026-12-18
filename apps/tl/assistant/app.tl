@@ -374,7 +374,7 @@ view window(a: Assistant) {
     } else if not has_model(p) {
         ui.NavShell(content_kind: .page, title: std.say("Assistant")) {
             content: {
-                ui.Scroll(fill_height: true) {
+                ui.Scroll(fill_height: true, centre: true, reveals_focus: true) {
                     setup(a, p)
                 }
             }
@@ -4016,7 +4016,12 @@ view setup(a: Assistant, p: models.ModelProviders, onboarding: Bool = true) {
     state key: Text = ""
     state note: Text = ""
     let missing_key = p.providers.find(x -> onboarding and needs_key(x))
-    stack(gap: .group, padding: .group, align: .center, fill: 1.0) {
+    stack(
+        gap: .group,
+        padding: .group,
+        align: if sign_in != "" or missing_key != .none { .center } else { .stretch },
+        fill: 1.0,
+    ) {
         if onboarding {
             spacer()
             if let provider = missing_key {
@@ -4037,13 +4042,9 @@ view setup(a: Assistant, p: models.ModelProviders, onboarding: Bool = true) {
                 )
             } else {
                 ui.EmptyState(
-                    "Choose the AI your assistant uses",
+                    "Connect your assistant",
                     icon: .sparkles,
-                    message: if note != "" {
-                        note
-                    } else {
-                        "Sign in with an account you already have, or use an API key."
-                    },
+                    message: if note != "" { note } else { "Use an account or an API key." },
                     error: note != "",
                     inline: true,
                 )
@@ -4087,7 +4088,12 @@ view setup(a: Assistant, p: models.ModelProviders, onboarding: Bool = true) {
                         }
                     }
                     ui.Button("Cancel", role: .plain, size: .small) {
-                        on press: models.cancel_sign_in(signIn: sign_in).then(set(sign_in, ""))
+                        on press: models
+                            .cancel_sign_in(signIn: sign_in)
+                            .then(set(sign_in, ""))
+                            .then(set(sign_in_code, ""))
+                            .then(set(sign_in_page, ""))
+                            .then(set(note, ""))
                     }
                 }
             }
@@ -4121,45 +4127,82 @@ view setup(a: Assistant, p: models.ModelProviders, onboarding: Bool = true) {
                 }
             }
         } else {
-            stack(gap: .related, align: .stretch, max: 22rem) {
-                ui.Button(
-                    "Sign in with ChatGPT",
-                    icon: .openai,
-                    role: if onboarding { .primary } else { .secondary },
-                    fill,
-                ) {
-                    on press: {
-                        let step = models.begin_sign_in(using: .subscription)
-                        set(sign_in, step.sign_in)
-                            .then(set(sign_in_code, step.code))
-                            .then(set(sign_in_page, step.page))
-                            .then(set(note, ""))
-                    }
-                }
-                ui.Button("Sign in with GitHub Copilot", icon: .github_copilot, fill) {
-                    on press: {
-                        let step = models.begin_sign_in(service: "github-copilot")
-                        set(sign_in, step.sign_in)
-                            .then(set(sign_in_code, step.code))
-                            .then(set(sign_in_page, step.page))
-                            .then(set(note, ""))
-                    }
-                }
-                ui.Button("Use Claude", icon: .claude, fill) {
-                    on press: models.add_preset(preset: "anthropic").then(set(note, ""))
-                }
-                ui.Button("Use Gemini", icon: .gemini, fill) {
-                    on press: models.add_preset(preset: "gemini").then(set(note, ""))
-                }
-                if not p.presets.is_empty() {
-                    ui.MenuButton("Other provider or API key", icon: .key) {
-                        for preset in p.presets {
-                            ui.MenuItem(preset.name) {
-                                on choose: models
+            row(distribute: .center) {
+                stack(gap: .related, align: .stretch, max: 26rem, fill) {
+                    ui.Card {
+                        stack(gap: .tight) {
+                            ui.ListRow(
+                                "ChatGPT",
+                                icon: .openai,
+                                value: "Sign in",
+                                disclosure: true,
+                                wrap_title: true,
+                            ) {
+                                on activate: {
+                                    let step = models.begin_sign_in(using: .subscription)
+                                    set(sign_in, step.sign_in)
+                                        .then(
+                                            set(sign_in_code, step.code),
+                                        )
+                                        .then(
+                                            set(sign_in_page, step.page),
+                                        )
+                                        .then(set(note, ""))
+                                }
+                            }
+                            ui.ListRow(
+                                "GitHub Copilot",
+                                icon: .github_copilot,
+                                value: "Sign in",
+                                disclosure: true,
+                                wrap_title: true,
+                            ) {
+                                on activate: {
+                                    let step = models.begin_sign_in(service: "github-copilot")
+                                    set(sign_in, step.sign_in)
+                                        .then(
+                                            set(sign_in_code, step.code),
+                                        )
+                                        .then(
+                                            set(sign_in_page, step.page),
+                                        )
+                                        .then(set(note, ""))
+                                }
+                            }
+                            ui.ListRow(
+                                "Claude",
+                                icon: .claude,
+                                value: "API key",
+                                disclosure: true,
+                                wrap_title: true,
+                            ) {
+                                on activate: models
                                     .add_preset(
-                                        preset: preset.preset,
+                                        preset: "anthropic",
                                     )
                                     .then(set(note, ""))
+                            }
+                            ui.ListRow(
+                                "Gemini",
+                                icon: .gemini,
+                                value: "API key",
+                                disclosure: true,
+                                wrap_title: true,
+                            ) {
+                                on activate: models.add_preset(preset: "gemini").then(set(note, ""))
+                            }
+                        }
+                    }
+                    if not p.presets.is_empty() {
+                        ui.MenuButton("Other provider or API key", icon: .key) {
+                            for preset in p.presets {
+                                ui.MenuItem(preset.name) {
+                                    on choose: models
+                                        .add_preset(
+                                            preset: preset.preset,
+                                        )
+                                        .then(set(note, ""))
+                                }
                             }
                         }
                     }

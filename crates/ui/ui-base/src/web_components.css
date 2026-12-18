@@ -1043,9 +1043,13 @@ html, body {
 }
 /* The final choice can be a menu. Open into the space the choices
    occupy, even when the list ends at the bottom of a small pane. */
-.w-nav-content > .w-scroll.fill:has(> .w-col > .w-empty.inline + .w-col > .w-btn[data-fill]) {
+.w-nav-content > .w-scroll.fill:has(
+  > .w-col > .w-empty.inline + .w-col > .w-btn[data-fill],
+  > .w-col > .w-empty.inline + .w-row > .w-col > .w-card
+) {
   container: introduction / size;
-  & .w-empty.inline + .w-col > .w-menu-wrap {
+  & .w-empty.inline + .w-col > .w-menu-wrap,
+  & .w-empty.inline + .w-row > .w-col > .w-menu-wrap {
     flex: none; width: 100%;
     & > .w-btn {
       height: auto; min-height: 46px; padding: 8px 16px; gap: 12px;
@@ -1070,12 +1074,29 @@ html, body {
     }
   }
 }
+/* A group of destinations shares a single surface. Keep the connection
+   method beside each name, including with larger text and longer labels. */
+.w-empty.inline + .w-row > .w-col > .w-card:has(.w-row-chevron) {
+  padding: 6px;
+  background: var(--tilo-ground);
+  border-radius: var(--tilo-radius, 12px);
+  & .w-list-row {
+    min-height: 46px;
+    padding-inline: 12px;
+    & > .w-row-icon { color: var(--tilo-text); }
+    & > .w-row-val { max-width: 42%; white-space: normal; overflow-wrap: anywhere; text-align: end; }
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    transition: translate var(--tilo-move) var(--tilo-settle), opacity var(--tilo-fade) ease;
+    @starting-style { translate: 0 6px; opacity: 0; }
+  }
+}
 @container introduction (height < 535px) {
-  .w-col:has(> .w-empty.inline + .w-col > .w-btn[data-fill]) {
+  .w-col:has(> .w-empty.inline) {
     justify-content: safe center;
     & > .w-spacer { display: none; }
   }
-  .w-empty.inline:has(+ .w-col > .w-btn[data-fill]) {
+  .w-empty.inline {
     padding: 0; gap: 5px;
     & .w-empty-icon { width: 42px; height: 42px; margin: 0; border-radius: 14px; }
     & .w-empty-icon .tilo-glyph { width: 26px; height: 26px; }
@@ -1083,10 +1104,16 @@ html, body {
   }
 }
 @container introduction (height < 445px) {
-  .w-empty.inline:has(+ .w-col > .w-btn[data-fill]) .w-empty-icon { display: none; }
+  .w-empty.inline .w-empty-icon { display: none; }
 }
 @container introduction (height < 380px) and (width >= 480px) {
-  .w-col:has(> .w-empty.inline + .w-col > .w-btn[data-fill]) { padding-block: 4px !important; }
+  .w-col:has(> .w-empty.inline) { padding-block: 4px !important; }
+  .w-empty.inline + .w-row > .w-col:has(> .w-card) {
+    max-width: 42rem !important;
+    & > .w-card > .w-card-body > .w-col {
+      display: grid; grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+  }
   .w-empty.inline + .w-col:has(> .w-btn[data-fill]):not(:has(> .w-input)) {
     display: grid; grid-template-columns: repeat(2, minmax(0, 1fr));
     max-width: 42rem !important;
@@ -2661,7 +2688,22 @@ button.w-change-mark {
   .w-drag-source[role="button"] > .w-list-row,
   .w-list-row:is(.interactive, :has(.w-open-item)) { min-height: 44px; }
 }
-.w-list-row.interactive:hover { background: var(--tilo-hover); }
+@media (hover: hover) {
+  .w-list-row.interactive:hover { background: var(--tilo-hover); }
+}
+.w-list-row.interactive:active:not(:has([data-stop-prop]:active)) {
+  background: var(--tilo-pressed, var(--tilo-selected));
+}
+.w-list-row.interactive > .w-row-chevron {
+  &:dir(rtl) { scale: -1 1; }
+  @media (prefers-reduced-motion: no-preference) {
+    transition: translate var(--tilo-move) var(--tilo-settle);
+    @media (hover: hover) {
+      .w-list-row:hover > & { translate: 2px 0; }
+      .w-list-row:hover > &:dir(rtl) { translate: -2px 0; }
+    }
+  }
+}
 .w-vlist > [data-list-value] { border-radius: var(--tilo-item-radius, 7px); }
 @media (prefers-reduced-motion: no-preference) {
   .w-vlist > [data-list-value] { transition: background-color var(--tilo-fade, 110ms) ease; }

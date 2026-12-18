@@ -43,7 +43,7 @@ fn the_setup_follows_the_providers_the_host_lists_after_the_window_opened() {
     assert!(
         session
             .window
-            .node_named("Choose the AI your assistant uses")
+            .node_named("Connect your assistant")
             .is_some(),
         "the window asks for a model"
     );
@@ -65,12 +65,23 @@ fn the_setup_follows_the_providers_the_host_lists_after_the_window_opened() {
         "the listing that came after the window opened offers its providers"
     );
 
+    // Adding the presets must leave every provider reachable on the
+    // first screen, including when the setup is vertically centred.
+    for name in ["ChatGPT", "GitHub Copilot", "Claude", "Gemini"] {
+        let (_, node) = session.window.node_named(name).expect("provider");
+        let bounds = node.bounds().expect("laid out provider");
+        assert!(
+            bounds.y0 >= 0.0 && bounds.y1 <= f64::from(super::VIEWPORT.1) && bounds.y1 > bounds.y0,
+            "{name} outside the viewport: {bounds:?}"
+        );
+    }
+
     platform.models(&keyed());
     session.settle();
     assert!(
         session
             .window
-            .node_named("Choose the AI your assistant uses")
+            .node_named("Connect your assistant")
             .is_none(),
         "a workspace with a model is past choosing one"
     );
@@ -101,7 +112,7 @@ fn signing_in_asks_the_models_provider_naming_the_persons_press() {
     platform.models(&presets());
     session.settle();
     // The compositor's serial of the person's click, as the window reads it with the event.
-    session.window.press_named("Sign in with ChatGPT");
+    session.window.press_named("ChatGPT");
     let issued = tilo_ui_base::press::current().expect("the harness issued the press a serial");
     session.settle();
     tilo_ui_base::press::forget();

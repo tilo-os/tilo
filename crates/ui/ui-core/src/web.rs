@@ -423,7 +423,21 @@ impl WebRender for ListRow {
         if interactive {
             cls.push_str(" interactive");
         }
-        let _ = write!(out, "<div class=\"{cls}\" role=\"listitem\"");
+        // A standalone choice that leads to the next step is a button.
+        // Keep list semantics for resource rows and rows with their own
+        // controls, whose children must stay in the accessibility tree.
+        let role = if interactive
+            && props.disclosure
+            && props.item.is_none()
+            && props.checkbox.is_none()
+            && !ctx.has_part("below")
+            && !ctx.has_part("trailing")
+        {
+            "button"
+        } else {
+            "listitem"
+        };
+        let _ = write!(out, "<div class=\"{cls}\" role=\"{role}\"");
         ctx.write_key_attr(out);
         let drag_res = props
             .item

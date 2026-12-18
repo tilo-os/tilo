@@ -70,6 +70,34 @@ fn models_with_presets(ada: &Replica) {
     );
 }
 
+#[test]
+fn choosing_an_api_key_adds_the_matching_provider() {
+    for (title, preset) in [("Claude", "anthropic"), ("Gemini", "gemini")] {
+        let ada = workspace(Arc::new(AtomicBool::new(false)));
+        models(&ada, false);
+        agents(&ada, false);
+        let mut open = window(&ada);
+        let sent = Sent::new();
+        ada.host.runtime().set_foreign_invoker(sent.clone());
+        let row = open
+            .tree()
+            .of_kind("ui.ListRow")
+            .into_iter()
+            .find(|node| node.props.get("title") == Some(&Value::text(title)))
+            .expect("provider choice");
+        let key = row.key.clone();
+        open.fire(&key, "activate").expect("choose provider");
+        open.poll_patches().expect("the press runs");
+        let added = sent.last_args("add-preset");
+        assert!(
+            added
+                .iter()
+                .any(|(key, value)| key == "preset" && *value == Value::text(preset)),
+            "{title} chose {added:?}"
+        );
+    }
+}
+
 /// The providers a person may add reach a window already asking for a model, as the host
 /// publishes the workspace's reading after it.
 #[test]
@@ -78,7 +106,7 @@ fn a_reading_that_arrives_later_offers_the_providers_it_names() {
     models(&ada, false);
     agents(&ada, false);
     let mut open = window(&ada);
-    assert_shows(&mut open, "Sign in with ChatGPT");
+    assert_shows(&mut open, "ChatGPT");
     models_with_presets(&ada);
     open.poll_patches().expect("the reading reaches the window");
     assert_shows(&mut open, "Other provider or API key");
@@ -672,8 +700,8 @@ fn the_assistant_asks_for_a_model_makes_itself_and_shows_what_its_answer_did() {
     models(&ada, false);
     agents(&ada, false);
     let mut open = window(&ada);
-    assert_shows(&mut open, "Choose the AI your assistant uses");
-    assert_shows(&mut open, "Sign in with ChatGPT");
+    assert_shows(&mut open, "Connect your assistant");
+    assert_shows(&mut open, "ChatGPT");
 
     // A model set up in Settings: the window offers to make the assistant, and makes nothing
     // until the person presses for it.
@@ -2153,7 +2181,7 @@ fn the_assistant_offers_only_the_hosts_enabled_keyless_local_models() {
     offered["enabled"] = json!(false);
     publish(&offered);
     open.poll_patches().unwrap();
-    assert_shows(&mut open, "Choose the AI your assistant uses");
+    assert_shows(&mut open, "Connect your assistant");
     assert!(!asks_for_key(&open));
 
     offered["enabled"] = json!(true);
@@ -2161,7 +2189,7 @@ fn the_assistant_offers_only_the_hosts_enabled_keyless_local_models() {
     offered["models"] = json!([]);
     publish(&offered);
     open.poll_patches().unwrap();
-    assert_shows(&mut open, "Choose the AI your assistant uses");
+    assert_shows(&mut open, "Connect your assistant");
 
     offered["models"] = models;
     publish(&offered);

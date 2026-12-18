@@ -1094,7 +1094,20 @@ fn assistant_setup_has_one_window_header_and_one_set_of_commands() {
     let assistant = open(&files, "apps/tl/assistant", r#"{"width":390,"height":720}"#);
     assert_eq!(assistant["ok"], true, "{}", assistant["message"]);
     let html = assistant["body"].as_str().expect("setup page");
-    assert!(html.contains("Sign in with ChatGPT"));
+    for (name, method) in [
+        ("ChatGPT", "Sign in"),
+        ("GitHub Copilot", "Sign in"),
+        ("Claude", "API key"),
+        ("Gemini", "API key"),
+    ] {
+        let (before, after) = html.split_once(&format!(">{name}<")).expect("provider");
+        let row = before.rsplit_once("class=\"w-list-row").expect("row").1;
+        assert!(row.contains(r#"data-ev="activate""#));
+        assert!(row.contains(r#"role="button""#));
+        assert!(row.contains(r#"tabindex="0""#));
+        let choice = after.split_once("w-row-chevron").expect("next step").0;
+        assert!(choice.contains(&format!(">{method}</span>")));
+    }
     assert_eq!(html.matches(r#"<header class="w-nav-head">"#).count(), 1);
     assert_eq!(html.matches(r#"class="w-overflow-menu""#).count(), 1);
     let h = handle(&assistant);

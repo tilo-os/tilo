@@ -487,7 +487,11 @@ impl Scrollable {
     /// `c` as the child, in the wrapper that keeps it at least the viewport's height when the
     /// view asks for one.
     fn content(&self, c: Element) -> Element {
-        if self.content_fills_viewport || (self.centre && !self.horizontal_strip()) {
+        // Vertical centering uses the child's measured height and align_self
+        // below. A grid here would measure wrapped rows at their intrinsic
+        // minimum width and can put the first control below the viewport.
+        let centre_across = self.centre && self.axis_has_horizontal() && !self.horizontal_strip();
+        if self.content_fills_viewport || centre_across {
             Box::new(ViewportContent::new(c).centred(self.centre))
         } else {
             c
