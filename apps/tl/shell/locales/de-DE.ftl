@@ -3145,6 +3145,8 @@ d-pwk62ajy = Schreibtisch bearbeiten
 
 d-pwk62ajy-element = Element
 
+d-pwk62ajy-shortcut = Verknüpfung
+
 d-nt2m3456 = Dock hinzufügen
     .w-this-edge-already-has-a-dock = An diesem Rand ist bereits ein Dock
 
@@ -3244,6 +3246,25 @@ d-b6r7cfr6 = Weitere Optionen
 d-lx24rjc7 = Verknüpfung
     .w-remove = Entfernen
 
+d-dfi4dghk = Dock wechseln
+
+d-dfi4dghk-source = Quelle
+
+d-dfi4dghk-destination = Ziel
+
+d-dfi4dghk-key = Schlüssel
+
+d-7l4yteqc = Verknüpfung bearbeiten
+    .w-position = Position
+    .w-move-to-dock = Dock wechseln
+    .w-back-to-dock = Zurück zum Dock
+    .w-move-earlier = Nach vorne
+    .w-already-first = Bereits an erster Stelle
+    .w-move-later = Nach hinten
+    .w-already-last = Bereits an letzter Stelle
+    .w-remove-shortcut = Verknüpfung entfernen
+    .w-pin-to-the-dock = Im Dock behalten
+
 d-p5kvyqun = Dock bearbeiten
     .w-size = Größe
     .w-when-it-shows = Sichtbarkeit
@@ -3337,3 +3358,4 @@ d-xnvwwwfz = Fenster bearbeiten
 
 d-t6ijtyf3 = Fenstervorschau
     .w-desktop = Desktop
+d-mu4wmj52 = Ausgewählte Verknüpfung

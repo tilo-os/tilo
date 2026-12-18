@@ -545,7 +545,7 @@ view dock_contents(s: Shell) {
         section("Pinned items") {
             ui.DragRun(axis: .vertical, align: .stretch) {
                 on drop(moved: DockItem, at: Int): place_item(s, moved, at)
-                for item in s.dock_items {
+                for item in saved_shortcuts(s, .none) {
                     shortcut_row(s, item, .none)
                 }
             }

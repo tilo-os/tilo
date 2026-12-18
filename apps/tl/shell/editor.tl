@@ -9,25 +9,27 @@ type ExtraDock {
     finish: Finish = .translucent
 }
 
-action edit_desktop(s: Shell, element: Text) (label: "Edit desktop") {
+action edit_desktop(s: Shell, element: Text, shortcut: Text = "") (label: "Edit desktop") {
     s.settings_open = false
     s.editing = element
+    s.editing_shortcut = shortcut
 }
 
 action finish_editing(s: Shell) (label: "Done") {
     s.editing = ""
+    s.editing_shortcut = ""
 }
 
 action add_dock(s: Shell, edge: Edge) (label: "Add dock") {
     require edge != s.dock_edge and not s.docks.any(d -> d.edge == edge) "This edge already has a dock"
     let made = s.docks.insert(ExtraDock(edge: edge, size: s.dock_size))
     made.items.insert(DockItem(key: "launcher", icon: "layout-grid"))
-    s.editing = made.id()
+    edit_desktop(s, made.id())
 }
 
 action remove_dock(s: Shell, d: ExtraDock) (label: "Remove dock") {
     s.docks.remove(d)
-    s.editing = "dock"
+    edit_desktop(s, "dock")
 }
 
 action add_shortcut(d: ExtraDock, key: Text, title: Text, icon: Text) (label: "Add shortcut") {
@@ -84,9 +86,11 @@ action dock_drop(s: Shell, held: host.Resource, edge: Edge) (label: "Move to edg
 /// Press a handle to select the element or drag it directly to another edge.
 view editor_handle(s: Shell, element: Text, address: Text, title: Text) {
     let tiles = if element == "dock" and s.dock_look == .tiles {
-        s.dock_items.filter(item -> item.pinned or s.dock_running).map(item -> item.icon)
+        saved_shortcuts(s, .none)
+            .filter(item -> item.pinned or s.dock_running)
+            .map(item -> item.icon)
     } else if let dock = s.docks.find(d -> d.id() == element and d.look == .tiles) {
-        dock.items.map(item -> item.icon)
+        saved_shortcuts(s, .some(dock)).map(item -> item.icon)
     } else { [] }
     ui.DragSource(address, title: title, handle: true, preview_tiles: tiles) {
         on activate: edit_desktop(s, element)
@@ -245,7 +249,8 @@ view extra_options(s: Shell, d: ExtraDock, page: Int) {
             }
         }
     }
-    if page == 2 or d.items.is_empty() {
+    let saved = saved_shortcuts(s, .some(d))
+    if page == 2 or saved.is_empty() {
         ui.MenuButton("Add shortcut", icon: .plus) {
             if not d.items.any(i -> i.key == "launcher") {
                 ui.MenuItem("Launcher", icon: .layout_grid) {
@@ -262,7 +267,7 @@ view extra_options(s: Shell, d: ExtraDock, page: Int) {
         }
         ui.DragRun(axis: .vertical, align: .stretch) {
             on drop(item: DockItem, at: Int): arrange_shortcut(d, item, at)
-            for item in d.items {
+            for item in saved {
                 shortcut_row(s, item, .some(d))
             }
         }
@@ -280,6 +285,11 @@ view shortcut_row(s: Shell, item: DockItem, extra: Option<ExtraDock>) {
     let look = extra?.look ?? s.dock_look
     let title = dock_item_name(item)
     ui.DragItem(item, title: title) {
+        on activate: edit_desktop(
+            s,
+            if let d = extra { d.id() } else { "dock" },
+            shortcut: item.key,
+        )
         row(align: .center, gap: .related, padding: .tight) {
             ui.Icon(
                 if item.icon == "" { .app_window } else { item.icon },
@@ -294,6 +304,119 @@ view shortcut_row(s: Shell, item: DockItem, extra: Option<ExtraDock>) {
                     on press: if let d = extra { remove_shortcut(d, item) } else { unpin(s, item) }
                 }
             }
+        }
+    }
+}
+
+// Move only a saved shortcut. Resolve both docks again at activation, so
+// a menu left open across a removal cannot discard the original shortcut.
+action transfer_shortcut(s: Shell, source: Text, destination: Text, key: Text) (
+    label: "Move to dock",
+) {
+    if source == destination or key == "launcher" {
+        return
+    }
+    let from_dock = s.docks.find(d -> d.id() == source)
+    let held: Option<DockItem> = if source == "dock" {
+        s.dock_items.find(i -> i.key == key)
+    } else if let d = from_dock { d.items.find(i -> i.key == key) } else { .none }
+    if let item = held {
+        if destination == "dock" {
+            if not s.dock_shown or s.dock_items.any(i -> i.key == key) {
+                return
+            }
+            s.dock_items.move(item, to: s.dock_items.count())
+        } else if let to_dock = s.docks.find(d -> d.id() == destination) {
+            if to_dock.items.any(i -> i.key == key) {
+                return
+            }
+            to_dock.items.move(item, to: to_dock.items.count())
+        } else {
+            return
+        }
+        s.tuned = true
+        edit_desktop(s, destination, shortcut: key)
+    }
+}
+
+// Resolve the current row every time. A reorder or a removal on another
+// device must never make the inspector act on the old slot's new occupant.
+view shortcut_tools(s: Shell, item: DockItem, extra: Option<ExtraDock>, keys: List<Text>) {
+    let at = keys.index_of(item.key) ?? -1
+    let edge = extra?.edge ?? s.dock_edge
+    let side = edge == .left or edge == .right
+    let look = extra?.look ?? s.dock_look
+    row(align: .center, gap: .related) {
+        ui.Button("Back to dock", icon: .arrow_left, role: .plain, icon_only: true) {
+            on press: edit_desktop(s, s.editing)
+        }
+        ui.Icon(
+            if item.icon == "" { .app_window } else { item.icon },
+            size: .large,
+            tile: look == .tiles,
+        )
+        ui.Text(dock_item_name(item), role: .heading, fill, lines: 2, truncate)
+    }
+    if at >= 0 {
+        row(align: .center, gap: .related, wrap: true) {
+            ui.Text("Position", role: .label)
+            spacer
+            row(align: .center, gap: .related, fill: 0) {
+                ui.Button(
+                    "Move earlier",
+                    icon: if side { .arrow_up } else { .arrow_left },
+                    icon_only: true,
+                    enabled: at > 0,
+                    description: if at == 0 { "Already first" } else { "Move earlier" },
+                ) {
+                    on press: if let d = extra {
+                        arrange_shortcut(d, item, at - 1)
+                    } else { place_item(s, item, at - 1) }
+                }
+                ui.Text("{at + 1} / {keys.len()}", role: .caption, numeric: true)
+                ui.Button(
+                    "Move later",
+                    icon: if side { .arrow_down } else { .arrow_right },
+                    icon_only: true,
+                    enabled: at + 1 < keys.len(),
+                    description: if at + 1 == keys.len() { "Already last" } else { "Move later" },
+                ) {
+                    on press: if let d = extra {
+                        arrange_shortcut(d, item, at + 1)
+                    } else { place_item(s, item, at + 1) }
+                }
+            }
+        }
+        let others = s.docks.filter(
+            d -> d.id() != s.editing and not d.items.any(i -> i.key == item.key),
+        )
+        let main = extra != .none and s.dock_shown and not s.dock_items.any(i -> i.key == item.key)
+        if item.key != "launcher" and (main or not others.is_empty()) {
+            ui.MenuButton("Move to dock", icon: .arrow_up_down) {
+                if main {
+                    ui.MenuItem(s.dock_edge.label()) {
+                        on choose: transfer_shortcut(s, s.editing, "dock", item.key)
+                    }
+                }
+                for other in others {
+                    ui.MenuItem(other.edge.label()) {
+                        on choose: transfer_shortcut(s, s.editing, other.id(), item.key)
+                    }
+                }
+            }
+        }
+        ui.Button("Remove shortcut", icon: .x, role: .plain) {
+            on press: if let d = extra {
+                remove_shortcut(d, item).then(edit_desktop(s, s.editing))
+            } else if item.key == "launcher" {
+                set_dock_launcher(s, false).then(edit_desktop(s, "dock"))
+            } else {
+                unpin(s, item).then(edit_desktop(s, "dock"))
+            }
+        }
+    } else {
+        ui.Button("Pin to the dock", icon: .pin) {
+            on press: pin(s, item.key, item.title, item.icon)
         }
     }
 }
@@ -442,16 +565,31 @@ view edit_panel(
     let both = s.dock_shown and s.dock_edge == opposite or s.docks.any(d -> d.edge == opposite)
     let shift = if stacked and not both { 116.0 } else { 0.0 }
     let available = if stacked and both { (viewport - 116.0).max(124.0) } else { viewport }
-    let room = if compact and dock_selected { (available - 44.0).max(100.0) } else { available }
     let free = cases(Edge)
         .filter(edge -> edge != s.dock_edge and not s.docks.any(d -> d.edge == edge))
     let selected = s.docks.find(d -> d.id() == s.editing)
+    let picked: Option<DockItem> = if not dock_selected or s.editing_shortcut == "" {
+        .none
+    } else if let d = selected {
+        d.items.find(i -> i.key == s.editing_shortcut)
+    } else {
+        s.dock_items.find(i -> i.key == s.editing_shortcut)
+            ?? unfiled_running(s).find(i -> i.key == s.editing_shortcut)
+    }
+    let room = if compact and dock_selected and picked == .none {
+        (available - 44.0).max(100.0)
+    } else { available }
     // Size the extra dock inspector for the longest of its three pages.
     // Keep the tabs still when switching, and scroll long shortcut lists.
-    let page_height = if let d = selected {
+    let page_height = if picked != .none {
+        let height = if compact {
+            if width < 244.0 { 256.0 } else { 232.0 }
+        } else { 160.0 }
+        room.min(height * (space.rem / 14.0).max(1.0))
+    } else if let d = selected {
         let row = if compact { 72.0 } else { 58.0 }
         let tools = if compact { 288.0 } else { 212.0 }
-        let items = row * (2.0 + d.items.count().to_float())
+        let items = row * (2.0 + saved_shortcuts(s, .some(d)).len().to_float())
         room.min(tools.max(items) * (space.rem / 14.0).max(1.0))
     } else { room }
     // Keep a way back on screen while inspecting the dock at full size.
@@ -568,7 +706,7 @@ view edit_panel(
                 body: {
                     stack(gap: .related) {
                         // Keep the section switch reachable above a long list of shortcuts.
-                        if dock_selected {
+                        if dock_selected and picked == .none {
                             ui.ViewTabs(label: "Dock", selected: dock_page) {
                                 ui.Segment("Style")
                                 ui.Segment("Size")
@@ -581,14 +719,17 @@ view edit_panel(
                         stack(height: 1dp * page_height, gap: .none) {
                             ui.Swapped(
                                 shown: if dock_selected {
-                                    "{s.editing}/{dock_page}"
+                                    "{s.editing}/{dock_page}/{s.editing_shortcut}"
                                 } else { s.editing },
                                 motion: .brisk,
                                 fill,
                             ) {
                                 scroll(height: 1dp * page_height) {
                                     stack(gap: .related) {
-                                        if s.editing == "windows" {
+                                        if let item = picked {
+                                            let keys = saved_shortcuts(s, selected).map(i -> i.key)
+                                            shortcut_tools(s, item, selected, keys)
+                                        } else if s.editing == "windows" {
                                             edit_windows(s)
                                         } else if s.editing == "bar" {
                                             edit_bar(s)

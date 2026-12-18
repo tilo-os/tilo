@@ -188,7 +188,8 @@ view dock_run(s: Shell, compact_width: Float, span: Float) {
         ""
     } else if compact_width > 0.0 and not held.is_empty() { "restore" } else { front }
     let loose = running.len() + held.len()
-    let count = s.dock_items.count(i -> i.pinned or s.dock_running) + loose
+    let saved = saved_shortcuts(s, .none)
+    let count = saved.filter(i -> i.pinned or s.dock_running).len() + loose
     // Without a boundary between pins and windows, keep the icons centred.
     // In the editor the move handle already occupies the leading end.
     let caps = compact_width == 0.0 and s.editing == "" and loose == 0
@@ -224,11 +225,11 @@ view dock_run(s: Shell, compact_width: Float, span: Float) {
                     align: if s.dock_edge == .left { .start } else { .end },
                 ) {
                     on drop(moved: DockItem, at: Int): place_item(s, moved, at)
-                    for item in s.dock_items {
+                    for item in saved {
                         if item.pinned or s.dock_running {
                             ui.DragItem(item, title: dock_item_name(item)) {
                                 on activate: if s.editing != "" {
-                                    edit_desktop(s, "dock")
+                                    edit_desktop(s, "dock", shortcut: item.key)
                                 } else if item.key == "launcher" {
                                     device.show_surface(device.overlays, surface: "launcher")
                                 } else { open_item(s, item.key) }
@@ -265,7 +266,7 @@ view dock_run(s: Shell, compact_width: Float, span: Float) {
         // scrolls into view. Respect a custom order, and put it back in
         // the drag run for editing or a continuous magnification wave.
         let anchor = if tight and s.editing == "" and not s.dock_zoom {
-            if let first = s.dock_items.first() {
+            if let first = saved.first() {
                 if first.key == "launcher" and (first.pinned or s.dock_running) { first }
             }
         }
@@ -328,12 +329,12 @@ view dock_run(s: Shell, compact_width: Float, span: Float) {
                             at,
                             after_launcher: anchor != .none,
                         )
-                        for item in s.dock_items {
+                        for item in saved {
                             if (anchor == .none or item.key != "launcher")
                                 and (item.pinned or s.dock_running) {
                                 ui.DragItem(item, title: dock_item_name(item)) {
                                     on activate: if s.editing != "" {
-                                        edit_desktop(s, "dock")
+                                        edit_desktop(s, "dock", shortcut: item.key)
                                     } else if item.key == "launcher" {
                                         device.show_surface(device.overlays, surface: "launcher")
                                     } else { open_item(s, item.key) }
@@ -395,11 +396,11 @@ view dock_run(s: Shell, compact_width: Float, span: Float) {
                     align: if s.dock_edge == .top { .start } else { .end },
                 ) {
                     on drop(moved: DockItem, at: Int): place_item(s, moved, at)
-                    for item in s.dock_items {
+                    for item in saved {
                         if item.pinned or s.dock_running {
                             ui.DragItem(item, title: dock_item_name(item)) {
                                 on activate: if s.editing != "" {
-                                    edit_desktop(s, "dock")
+                                    edit_desktop(s, "dock", shortcut: item.key)
                                 } else if item.key == "launcher" {
                                     device.show_surface(device.overlays, surface: "launcher")
                                 } else { open_item(s, item.key) }
@@ -509,6 +510,16 @@ action open_item(s: Shell, key: Text (label: "App")) {
     } else { session.open_app(app: key) }
 }
 
+// A deleted shortcut can lose its fields before it leaves the collection.
+// Only addressable entries have a button, a position and a drag target.
+fn saved_shortcuts(s: Shell, extra: Option<ExtraDock>) -> List<DockItem> {
+    if let d = extra {
+        d.items.filter(i -> i.key.trim() != "")
+    } else {
+        s.dock_items.filter(i -> i.key.trim() != "")
+    }
+}
+
 /// What the dock names an item: the app's or the resource's own name, and the launcher's this
 /// package's, in the person's language.
 fn dock_item_name(item: DockItem) -> Text {
@@ -572,7 +583,9 @@ view dock_tile(
     } else { false }
     let is_running = item.running or not windows.is_empty()
     let attention = item.attention or windows.any(w -> w.attention)
-    let focused = front != "" and current != .none
+    let focused = if s.editing != "" {
+        s.editing == (extra?.id() ?? "dock") and s.editing_shortcut == item.key
+    } else { front != "" and current != .none }
     let name = if item.badge == 0 { title } else { "{title}, {item.badge} new" }
     let edge = extra?.edge ?? s.dock_edge
     let access = edge == .left or edge == .right
@@ -616,7 +629,7 @@ view dock_tile(
                 }
             }
             ui.MenuItem("Edit desktop", icon: .settings) {
-                on choose: edit_desktop(s, element)
+                on choose: edit_desktop(s, element, shortcut: item.key)
             }
             ui.MenuItem("Style settings", icon: .settings) {
                 on choose: open_style_settings(s)
@@ -649,28 +662,32 @@ view dock_tile(
                 alert: attention,
             ) {
                 on press: if s.editing != "" {
-                    edit_desktop(s, element)
+                    edit_desktop(s, element, shortcut: item.key)
                 } else if item.key == "launcher" {
                     device.show_surface(device.overlays, surface: "launcher")
                 } else { open_item(s, item.key) }
             }
         }
-        if item.key != "launcher" {
+        if item.key != "launcher" or s.editing != "" {
             // Keep a pinned app's mark mounted. Launch and quit grow or
             // contract it around its centre without changing the hit box.
             let taskbar = s.preset == .windows and look == .tiles
-            let span = if not is_running {
+            let span = if focused and s.editing != "" {
+                12.0
+            } else if not is_running {
                 0.0
             } else if multiple {
                 if focused { 10.0 } else if taskbar { 6.0 } else { 4.0 }
             } else if taskbar {
                 if focused { 16.0 } else { 8.0 }
             } else if focused { 10.0 } else { 4.0 }
-            let depth = if not is_running { 0.0 } else if taskbar or focused { 3.0 } else { 4.0 }
+            let depth = if focused and s.editing != "" {
+                3.0
+            } else if not is_running { 0.0 } else if taskbar or focused { 3.0 } else { 4.0 }
             // Keep both shapes through the transition so the second dot
             // can grow and retract without changing the tile's layout.
-            let tail = if multiple { depth } else { 0.0 }
-            let gap = if multiple { 2.0 } else { 0.0 }
+            let tail = if multiple and s.editing == "" { depth } else { 0.0 }
+            let gap = if multiple and s.editing == "" { 2.0 } else { 0.0 }
             let start = (16.0 - span - gap - tail) / 2.0
             row(
                 at: if edge == .left {
@@ -697,6 +714,7 @@ view dock_tile(
 }
 
 view extra_run(s: Shell, d: ExtraDock, compact_width: Float) {
+    let saved = saved_shortcuts(s, .some(d))
     let compact = compact_width > 0.0
     state preview: Float = 0.0
     let side = d.edge == .left or d.edge == .right
@@ -705,13 +723,13 @@ view extra_run(s: Shell, d: ExtraDock, compact_width: Float) {
     } else if side {
         d.scale.min(side_face(s, compact_width) / 48.0)
     } else {
-        compact_shelf_scale(compact_width, d.items.count(), d.scale)
+        compact_shelf_scale(compact_width, saved.len(), d.scale)
     }
     let front = dock_focus(s)
     if s.editing != "" and not compact {
         editor_handle(s, d.id(), d.id(), d.edge.label())
     }
-    if d.items.is_empty() {
+    if saved.is_empty() {
         ui.Button("Add shortcut", icon: .plus, icon_only: true) {
             on press: edit_desktop(s, d.id())
         }
@@ -725,10 +743,10 @@ view extra_run(s: Shell, d: ExtraDock, compact_width: Float) {
                 align: if d.edge == .left or d.edge == .top { .start } else { .end },
             ) {
                 on drop(moved: DockItem, at: Int): arrange_shortcut(d, moved, at)
-                for item in d.items {
+                for item in saved {
                     ui.DragItem(item, title: dock_item_name(item)) {
                         on activate: if s.editing != "" {
-                            edit_desktop(s, d.id())
+                            edit_desktop(s, d.id(), shortcut: item.key)
                         } else if item.key == "launcher" {
                             device.show_surface(device.overlays, surface: "launcher")
                         } else { open_item(s, item.key) }
