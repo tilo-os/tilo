@@ -1536,6 +1536,43 @@ fn a_pointer_can_cross_the_raised_part_of_the_dock() {
 }
 
 #[test]
+fn changing_one_docks_size_leaves_the_other_at_its_chosen_size() {
+    let mut shell = StagedWindow::staged(
+        "editing the desktop",
+        (1280, 800),
+        tilo_ui_base::Theme::dark(),
+    );
+    let side = |shell: &StagedWindow| tiles(&shell.harness.targets(), false)[0];
+    settle(&mut shell);
+    let main = dock(&shell)[0];
+    let left = side(&shell);
+    shell.harness.click_at(left.center().x, left.center().y);
+    shell.exchange();
+    settle(&mut shell);
+    shell.press("Size");
+    settle(&mut shell);
+    shell.press("Regular");
+    settle(&mut shell);
+    let smaller = side(&shell).width();
+    assert!(smaller < left.width());
+    assert_eq!(dock(&shell)[0].width(), main.width());
+    let out = captures();
+    std::fs::create_dir_all(&out).expect("captures");
+    shell.harness.render_png(&out.join("editor-side-size.png"));
+
+    shell.harness.click_at(main.center().x, main.center().y);
+    shell.exchange();
+    settle(&mut shell);
+    shell.press("Small");
+    settle(&mut shell);
+    assert!(dock(&shell)[0].width() < main.width());
+    assert_eq!(side(&shell).width(), smaller);
+    shell.press("Done");
+    settle(&mut shell);
+    assert_eq!(side(&shell).width(), smaller);
+}
+
+#[test]
 fn the_dock_inspector_switches_pages_and_edits_the_live_run() {
     let mut shell = StagedWindow::staged(
         "editing the desktop",

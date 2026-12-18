@@ -32,6 +32,10 @@ view dock(s: Shell, compact_width: Float, span: Float) {
     }
 }
 
+fn dock_button_size(s: Shell, extra: Option<ExtraDock>) -> Size {
+    if (extra?.look ?? s.dock_look) == .compact { .small } else { extra?.size ?? s.dock_size }
+}
+
 /// Positive travel points into the screen. The handle stays on the outside edge
 /// while the tiles grow, so its own movement cannot feed back into the gesture.
 fn grip_position(edge: Edge, x: Float, y: Float) -> Float {
@@ -75,7 +79,9 @@ view dock_grip(
     // during a drag, keeping the pointer's coordinate system stable.
     let breadth = if cap { 12.0 } else { 16.0 }
     let active = preview > 0.0
-    let extent = if s.dock_size == .large { (40.0 * scale).max(36.0).min(48.0) } else { 36.0 }
+    let extent = if dock_button_size(s, extra) == .large {
+        (40.0 * scale).max(36.0).min(48.0)
+    } else { 36.0 }
     let aimed = hovered != .none
     let stroke = if active { 2.0 } else if aimed { 1.5 } else if cap { 3.0 } else { 1.0 } / breadth
     let length = if active { 0.8 } else if aimed { 0.54 } else if cap { 3.0 / extent } else { 0.62 }
@@ -127,8 +133,9 @@ fn fitted_scale(s: Shell, room: Float, count: Int, running: Int) -> Float {
     if not s.dock_auto_fit or s.dock_fit != .floating or count == 0 {
         s.dock_scale
     } else {
-        let large = s.dock_size == .large and s.dock_look != .compact
-        let face = if large { 40.0 } else if s.dock_size == .regular { 32.0 } else { 26.0 }
+        let size = dock_button_size(s, .none)
+        let large = size == .large
+        let face = if large { 40.0 } else if size == .regular { 32.0 } else { 26.0 }
         let gap = if s.dock_look == .tiles { 4.0 } else { 12.0 }
         let wave = if s.dock_zoom { 2.25 * s.dock_zoom_amount } else { 0.0 }
         let free = room - 60.0 - gap * count.to_float() - (12.0 - gap) * running.to_float()
@@ -266,7 +273,7 @@ view dock_run(s: Shell, compact_width: Float, span: Float) {
             }
             let extent = if space.compact {
                 1dp * (16.0 + 48.0 * shown.max(1.0))
-            } else if s.dock_size == .large {
+            } else if dock_button_size(s, .none) == .large {
                 1dp * (16.0 + 40.0 * shown)
             } else {
                 1dp * (16.0 + 32.0 * shown).max(48.0 * shown + 2.0)
@@ -555,6 +562,7 @@ view dock_tile(
     let edge = extra?.edge ?? s.dock_edge
     let access = edge == .left or edge == .right
     let look = extra?.look ?? s.dock_look
+    let size = dock_button_size(s, extra)
     let scale = if preview > 0.0 { preview } else { extra?.scale ?? s.dock_scale }
     let element = if let d = extra { d.id() } else { "dock" }
     let zoom = extra?.zoom ?? if s.dock_zoom { s.dock_zoom_amount } else { 0.0 }
@@ -618,9 +626,9 @@ view dock_tile(
                 description: if focused and multiple and s.editing == "" {
                     "Switch to {destination?.title ?? title}"
                 } else { title },
-                size: if look == .compact or s.dock_size == .small {
+                size: if size == .small {
                     .small
-                } else if s.dock_size == .large { .large } else { .regular },
+                } else if size == .large { .large } else { .regular },
                 count: item.badge,
                 dot: attention,
                 alert: attention,

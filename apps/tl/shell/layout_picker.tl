@@ -300,11 +300,17 @@ view showing_options(s: Shell, bar: Bool = false) {
     }
 }
 
-view dock_size_options(s: Shell) {
-    ui.ToggleGroup(caption: "Size", fill: true) {
-        for size in cases(Size) {
-            ui.Segment(size.label(), chosen: s.dock_size == size) {
-                on press: set_dock_size(s, size)
+view dock_size_options(s: Shell, extra: Option<ExtraDock> = .none, caption: Option<Text> = .none) {
+    // Compact always uses small buttons. Keep the chosen size for the
+    // other styles and leave the scale slider available in every style.
+    if (extra?.look ?? s.dock_look) != .compact {
+        ui.ToggleGroup(caption: caption ?? std.say("Size"), fill: true) {
+            for size in cases(Size) {
+                ui.Segment(size.label(), chosen: (extra?.size ?? s.dock_size) == size) {
+                    on press: if let d = extra {
+                        size_shortcuts(d, size)
+                    } else { set_dock_size(s, size) }
+                }
             }
         }
     }

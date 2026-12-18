@@ -782,9 +782,6 @@ d-6phinc3w = Teilzeile
     .w-shown = Gezeigt
     .w-hidden = Verborgen
 
-d-wfodxd7e = Dockgröße
-    .w-size = Größe
-
 d-e25dashr = Dockeinstellungen
 
 d-rhvkse4d = Verhalten des Docks
@@ -1334,6 +1331,7 @@ d-htrvh33d = Stilbereich
     .w-close = Schließen
 
 d-tcyusdmx = Einstellungen des Desktopstils
+    .w-size = Größe
     .w-window-buttons = Fensterschaltflächen
     .w-show-the-top-bar = Obere Leiste zeigen
     .w-bar-edge = Leistenkante
@@ -3115,7 +3113,9 @@ d-o6kk65hc = Kante
 
 d-nj63mavl = Einträge
 
-d-zl4bplg7 = Größe
+d-ot63d4hn = Größe
+
+d-zl4bplg7 = Skalierung
 
 d-bkloxobm = Zoom
 
@@ -3123,7 +3123,9 @@ d-hq7bsqjg = Ausführung
 
 d-as2tb7gd-filter-edge = Kante
 
-d-as2tb7gd-filter-scale = Größe
+d-as2tb7gd-filter-size = Größe
+
+d-as2tb7gd-filter-scale = Skalierung
 
 d-as2tb7gd-filter-zoom = Zoom
 
@@ -3160,6 +3162,10 @@ d-wduchjsm = Verknüpfung verschieben
 d-wduchjsm-item = Eintrag
 
 d-wduchjsm-at = Uhrzeit
+
+d-hdiavwd4 = Größe der Verknüpfungen ändern
+
+d-hdiavwd4-size = Größe
 
 d-lpz5k2r5 = Dock-Material
 
@@ -3217,6 +3223,7 @@ d-pwwi4esx = Leiste bearbeiten
     .w-bar-size = Größe der Leiste
 
 d-b6r7cfr6 = Weitere Optionen
+    .w-size = Größe
     .w-icon-size = Symbolgröße
     .w-magnification = Vergrößerung
     .w-dock-material = Dock-Material
@@ -3228,6 +3235,7 @@ d-lx24rjc7 = Verknüpfung
     .w-remove = Entfernen
 
 d-p5kvyqun = Dock bearbeiten
+    .w-size = Größe
     .w-when-it-shows = Sichtbarkeit
     .w-show-the-dock = Dock zeigen
     .w-icon-size = Symbolgröße

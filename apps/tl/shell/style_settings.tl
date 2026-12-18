@@ -282,13 +282,7 @@ view desktop_style_settings(s: Shell) {
                 }
             }
         }
-        ui.ToggleGroup(caption: "Dock size", fill: true) {
-            for size in cases(Size) {
-                ui.Segment(size.label(), chosen: s.dock_size == size) {
-                    on press: set_dock_size(s, size)
-                }
-            }
-        }
+        dock_size_options(s, caption: .some(std.say("Dock size")))
         ui.Toggle(shown: s.dock_zoom, label: "Magnify the item under the pointer") {
             on check(on): set_dock_zoom(s, on)
         }

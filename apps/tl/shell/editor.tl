@@ -2,6 +2,7 @@
 type ExtraDock {
     edge: Edge = .left
     items: Collection<DockItem>
+    size: Size = .large
     scale: Float = 1.2
     look: DockLook = .tiles
     zoom: Float = 0.4
@@ -19,7 +20,7 @@ action finish_editing(s: Shell) (label: "Done") {
 
 action add_dock(s: Shell, edge: Edge) (label: "Add dock") {
     require edge != s.dock_edge and not s.docks.any(d -> d.edge == edge) "This edge already has a dock"
-    let made = s.docks.insert(ExtraDock(edge: edge))
+    let made = s.docks.insert(ExtraDock(edge: edge, size: s.dock_size))
     made.items.insert(DockItem(key: "launcher", icon: "layout-grid"))
     s.editing = made.id()
 }
@@ -40,6 +41,10 @@ action remove_shortcut(d: ExtraDock, item: DockItem) (label: "Remove shortcut") 
 
 action arrange_shortcut(d: ExtraDock, item: DockItem, at: Int) (label: "Move shortcut") {
     if d.items.any(i -> i == item) { d.items.move(item, to: at) }
+}
+
+action size_shortcuts(d: ExtraDock, size: Size) (label: "Dock size: {size}", group: "Dock") {
+    d.size = size
 }
 
 action finish_dock(d: ExtraDock, finish: Finish) (label: "Dock material") {
@@ -210,6 +215,7 @@ view edit_bar(s: Shell) {
 
 view extra_options(s: Shell, d: ExtraDock, page: Int) {
     if page == 1 {
+        dock_size_options(s, .some(d))
         ui.Text("Icon size", role: .label)
         ui.Slider(
             bind: d.scale,
