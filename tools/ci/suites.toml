@@ -1170,12 +1170,17 @@ package = "tilolang-service"
 # The service's tests compile the built-in packages from their sources, over the replicas of
 # tilolang-tilo's test fixtures: the package sources these tests stage live in
 # tilolang-tilo's test-only loader, and the replicas in its test module, which they take by path.
+# The history test reads the window's German catalogue to compare denied and missing restores.
 inputs = [
   "apps/tl/",
   "crates/lang/tilolang-tilo/src/fixtures.rs",
   "crates/lang/tilolang-tilo/tests/fixtures.rs",
+  "crates/sdk/tilo-app-window/locales/de-DE.ftl",
 ]
-readers = ["crates/lang/tilolang-service/tests/it.rs"]
+readers = [
+  "crates/lang/tilolang-service/tests/it.rs",
+  "crates/lang/tilolang-service/tests/direct_readers.rs",
+]
 
 [[cargo]]
 package = "tilolang-web"
