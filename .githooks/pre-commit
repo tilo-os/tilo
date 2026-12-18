@@ -10,7 +10,7 @@ set -euo pipefail
 # The policy scripts need Python 3.11 or newer (tomllib) as python3 (.githooks/python.sh).
 . "$(dirname -- "${BASH_SOURCE[0]}")/python.sh"
 root="$(git rev-parse --show-toplevel)"
-full_index="$(git rev-parse --git-path index)"
+full_index="$(git rev-parse --path-format=absolute --git-path index)"
 fail=0
 
 # Keep the real manifest pairing for lock validation: a combined merge lock
