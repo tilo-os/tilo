@@ -27,7 +27,6 @@ use tilo_action_calls::settle_with;
 use tilo_action_services::workspace_invocations::{
     CANCEL, Origin, RETRY, Spend, UNDO, WaitingReason,
 };
-use tilo_actions::InvocationId;
 use tilo_actions::remote::WORKSPACE_INVOCATIONS_PROVIDER;
 use tilo_actions::remote::secret_arguments::{
     SecretAnswers, SecretParameters, secret_arguments, without_secrets,
@@ -38,6 +37,54 @@ use tilo_actions::remote::{
     MAX_REMOTE_WAIT, Pending, ReceiptStatus, RemoteActionTarget, ResourceWake, RunningTool,
     pending,
 };
+use tilo_actions::{ActionFailure, InvocationId, InvocationUpdate};
+
+/// How `invocation` ends when it was refused at its admission: `error` says why.
+#[must_use]
+pub fn failed(invocation: InvocationId, error: &ActionCallError) -> InvocationState {
+    InvocationState::new(
+        invocation,
+        InvocationUpdate::Failed {
+            invocation,
+            error: ActionFailure {
+                code: error.code().to_owned(),
+                message: error.to_string(),
+                details: None,
+                retryable: false,
+            },
+        },
+    )
+}
+
+/// How `invocation` ended, as the receipt it was answered with at once says: `None` for one
+/// still running. A refusal ends the call without it running.
+#[must_use]
+pub fn ended_as(
+    invocation: InvocationId,
+    answered: &Result<InvocationReceipt, ActionCallError>,
+) -> Option<InvocationState> {
+    let status = match answered {
+        Ok(receipt) => &receipt.status,
+        Err(error) => return Some(failed(invocation, error)),
+    };
+    let update = match status {
+        ReceiptStatus::Completed { output } => InvocationUpdate::Succeeded {
+            invocation,
+            output: output.clone(),
+        },
+        ReceiptStatus::Failed { error } => InvocationUpdate::Failed {
+            invocation,
+            error: error.clone(),
+        },
+        ReceiptStatus::Cancelled { message } => InvocationUpdate::Cancelled {
+            invocation,
+            message: message.clone(),
+        },
+        ReceiptStatus::Rejected { error } => return Some(failed(invocation, error)),
+        ReceiptStatus::Accepted => return None,
+    };
+    Some(InvocationState::new(invocation, update))
+}
 
 /// Whether `caller` may write the resource an invocation was made from
 /// ([`Recorded::origin`]): what a provider's own grant check answers at the moment it is
@@ -1498,7 +1545,13 @@ impl Invocations {
             Some(original),
         );
         let (provider, runs_as) = route;
+        let records = Arc::clone(records);
         provider.invoke(&runs_as, request).map(move |result| {
+            // The outer receipt names the retry. Its own record needs the
+            // provider's answer: a synchronous provider may retain no state.
+            if let Some(ended) = ended_as(fresh, &result) {
+                records.answered(ended);
+            }
             result.map(|_| InvocationReceipt {
                 invocation: asked,
                 status: ReceiptStatus::Completed {
@@ -2485,50 +2538,46 @@ mod tests {
         }
     }
 
+    #[derive(Default)]
+    struct RetryRuns {
+        received: Mutex<Vec<InvokeRequest>>,
+        reply: Mutex<Option<Result<ReceiptStatus, ActionCallError>>>,
+    }
+
+    impl ActionProvider for RetryRuns {
+        fn query(
+            &self,
+            _: &Caller,
+            _: CatalogueQuery,
+        ) -> Pending<Result<CataloguePage, ActionCallError>> {
+            Pending::ready(Ok(CataloguePage::default()))
+        }
+        fn invoke(
+            &self,
+            _: &Caller,
+            request: InvokeRequest,
+        ) -> Pending<Result<InvocationReceipt, ActionCallError>> {
+            let invocation = request.invocation;
+            self.received.lock().unwrap().push(request);
+            let answer = self.reply.lock().unwrap().take().unwrap_or_else(|| {
+                Ok(ReceiptStatus::Completed {
+                    output: ActionOutput::default(),
+                })
+            });
+            Pending::ready(answer.map(|status| InvocationReceipt { invocation, status }))
+        }
+        fn observe(&self, _: &Caller, _: &InvocationId) -> Option<InvocationState> {
+            None
+        }
+        fn cancel(&self, _: &Caller, _: &InvocationId) -> Pending<Result<(), ActionCallError>> {
+            Pending::ready(Ok(()))
+        }
+    }
+
     /// Explicit user retry attaches [`RETRY_FACET`] naming the original invocation so once-only
     /// turns know to bypass a prior `Done` record.
     #[test]
     fn explicit_retry_tags_request_with_retry_facet() {
-        #[derive(Default)]
-        struct RetryRuns {
-            received: Mutex<Vec<InvokeRequest>>,
-        }
-        impl ActionProvider for RetryRuns {
-            fn query(
-                &self,
-                _: &Caller,
-                _: CatalogueQuery,
-            ) -> Pending<Result<CataloguePage, ActionCallError>> {
-                Pending::ready(Ok(CataloguePage::default()))
-            }
-            fn invoke(
-                &self,
-                _: &Caller,
-                request: InvokeRequest,
-            ) -> Pending<Result<InvocationReceipt, ActionCallError>> {
-                let invocation = request.invocation;
-                self.received.lock().unwrap().push(request);
-                Pending::ready(Ok(InvocationReceipt {
-                    invocation,
-                    status: ReceiptStatus::Completed {
-                        output: ActionOutput::default(),
-                    },
-                }))
-            }
-            fn observe(&self, _: &Caller, id: &InvocationId) -> Option<InvocationState> {
-                Some(InvocationState::new(
-                    *id,
-                    InvocationUpdate::Succeeded {
-                        invocation: *id,
-                        output: ActionOutput::default(),
-                    },
-                ))
-            }
-            fn cancel(&self, _: &Caller, _: &InvocationId) -> Pending<Result<(), ActionCallError>> {
-                Pending::ready(Ok(()))
-            }
-        }
-
         let invocations = Arc::new(Invocations::default());
         let asked = Caller::local_person("ada").in_new_execution();
         let request = request();
@@ -2561,6 +2610,10 @@ mod tests {
         let fresh = InvocationId(uuid::Uuid::parse_str(fresh_str).unwrap());
         let retried = invocations.get(&asked, &fresh).expect("retried recorded");
         assert_eq!(retried.retries, Some(original));
+        assert!(retried.ended_ms.is_some());
+        assert!(
+            matches!(retried.state.unwrap().update, InvocationUpdate::Succeeded { invocation, .. } if invocation == fresh)
+        );
         let facets = {
             let received = runs.received.lock().unwrap();
             assert_eq!(received.len(), 1, "provider received the retried request");
@@ -2576,6 +2629,112 @@ mod tests {
                 .iter()
                 .any(|f| f.key == RETRY_FACET && f.value == original.0.to_string()),
             "retry facet should reference original invocation: {facets:?}"
+        );
+
+        // Only an accepted call needs a subsequent update. A dispatch error
+        // still reaches the requester and must not leave a running record.
+        for reply in [
+            Ok(ReceiptStatus::Accepted),
+            Ok(ReceiptStatus::Rejected {
+                error: ActionCallError::NotPermitted,
+            }),
+            Ok(ReceiptStatus::Cancelled { message: None }),
+            Err(ActionCallError::NotPermitted),
+        ] {
+            *runs.reply.lock().unwrap() = Some(reply.clone());
+            let result = answered(
+                &invocations,
+                &asked,
+                &record_action(&original, RETRY),
+                &never,
+            );
+            let id = runs.received.lock().unwrap().last().unwrap().invocation;
+            let row = invocations.get(&asked, &id).unwrap();
+            assert_eq!(row.retries, Some(original));
+            if let Err(error) = &reply {
+                assert_eq!(&result.unwrap_err(), error);
+                assert!(row.ended_ms.is_some());
+                assert!(
+                    matches!(row.state.unwrap().update, InvocationUpdate::Failed { invocation, .. } if invocation == id)
+                );
+            } else if matches!(reply, Ok(ReceiptStatus::Cancelled { .. })) {
+                assert!(row.ended_ms.is_some());
+                assert!(
+                    matches!(row.state.unwrap().update, InvocationUpdate::Cancelled { invocation, .. } if invocation == id)
+                );
+            } else if matches!(reply, Ok(ReceiptStatus::Rejected { .. })) {
+                assert!(row.ended_ms.is_some());
+                assert!(
+                    matches!(row.state.unwrap().update, InvocationUpdate::Failed { invocation, .. } if invocation == id)
+                );
+            } else {
+                assert!(result.is_ok());
+                assert!(row.ended_ms.is_none());
+                invocations.answered(InvocationState::new(
+                    id,
+                    InvocationUpdate::Succeeded {
+                        invocation: id,
+                        output: ActionOutput::default(),
+                    },
+                ));
+                assert!(invocations.get(&asked, &id).unwrap().ended_ms.is_some());
+            }
+        }
+        assert_eq!(runs.received.lock().unwrap().len(), 5);
+    }
+
+    #[test]
+    fn a_failed_retry_returns_its_address_and_keeps_the_providers_error() {
+        let invocations = Arc::new(Invocations::default());
+        let caller = Caller::local_person("ada").in_new_execution();
+        let original = request();
+        let runs = Arc::new(RetryRuns::default());
+        invocations.record(
+            &caller,
+            &caller,
+            &original,
+            Some("w1"),
+            (Arc::clone(&runs) as _, caller.clone()),
+        );
+        let error = ActionFailure {
+            code: "busy".into(),
+            message: "The terminal is busy".into(),
+            details: Some(serde_json::json!({ "queue": 2 })),
+            retryable: true,
+        };
+        *runs.reply.lock().unwrap() = Some(Ok(ReceiptStatus::Failed {
+            error: error.clone(),
+        }));
+
+        let retry = record_action(&original.invocation, RETRY);
+        let receipt = answered(&invocations, &caller, &retry, &|_, _| false).unwrap();
+        assert_eq!(receipt.invocation, retry.invocation);
+        let ReceiptStatus::Completed { output } = receipt.status else {
+            panic!("the retry command returns the new record");
+        };
+        let fresh = {
+            let received = runs.received.lock().unwrap();
+            assert_eq!(received.len(), 1, "the provider must receive one retry");
+            received[0].invocation
+        };
+        assert_ne!(fresh, original.invocation);
+        assert_ne!(fresh, retry.invocation);
+        let answer = output.value.unwrap();
+        assert_eq!(answer["invocation"], fresh.0.to_string());
+        assert_eq!(answer["retries"], original.invocation.0.to_string());
+        assert_eq!(
+            answer["address"],
+            format!("{WORKSPACE_INVOCATIONS_PROVIDER}/{}", fresh.0)
+        );
+        let row = invocations.get(&caller, &fresh).unwrap();
+        assert_eq!(row.retries, Some(original.invocation));
+        assert!(row.ended_ms.is_some());
+        assert_eq!(
+            row.state.unwrap().update,
+            InvocationUpdate::Failed {
+                invocation: fresh,
+                error,
+            }
         );
     }
 

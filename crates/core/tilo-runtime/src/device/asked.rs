@@ -36,8 +36,8 @@ use tilo_actions::remote::{
     InvocationReceipt, InvocationState, InvokeArgument, InvokeRequest, Pending, ReceiptStatus,
     RemoteActionTarget, ResourceAddress, pending,
 };
-use tilo_actions::{ActionFailure, InvocationId, InvocationUpdate};
-use tilo_invocations::{Invocations, Route, TakeBack, take_back_run};
+use tilo_actions::{InvocationId, InvocationUpdate};
+use tilo_invocations::{Invocations, Route, TakeBack, ended_as, failed, take_back_run};
 use tilo_lock::MutexRecover as _;
 use tilo_remote_actions::asked::AskedStore;
 use tilo_workspace_service::workspaces::at_root::{AtRoot, Certifying, RootKept, RootRun};
@@ -811,22 +811,6 @@ impl DeviceAsked {
     }
 }
 
-/// How `invocation` ends when it was refused at its admission: `error` says why.
-fn failed(invocation: InvocationId, error: &ActionCallError) -> InvocationState {
-    InvocationState::new(
-        invocation,
-        InvocationUpdate::Failed {
-            invocation,
-            error: ActionFailure {
-                code: error.code().to_owned(),
-                message: error.to_string(),
-                details: None,
-                retryable: false,
-            },
-        },
-    )
-}
-
 /// Whether `a` and `b` are the same asker: the same person's, under the same key and agent.
 fn same_asker(a: &Caller, b: &Caller) -> bool {
     a.user_public_key() == b.user_public_key()
@@ -859,33 +843,6 @@ fn refused(answered: &Result<InvocationReceipt, ActionCallError>) -> Option<&Act
         }) => Some(error),
         Ok(_) => None,
     }
-}
-
-/// How `invocation` ended, as the receipt it was answered with at once says: `None` for one
-/// still running or refused, which end elsewhere.
-fn ended_as(
-    invocation: InvocationId,
-    answered: &Result<InvocationReceipt, ActionCallError>,
-) -> Option<InvocationState> {
-    let Ok(InvocationReceipt { status, .. }) = answered else {
-        return None;
-    };
-    let update = match status {
-        ReceiptStatus::Completed { output } => InvocationUpdate::Succeeded {
-            invocation,
-            output: output.clone(),
-        },
-        ReceiptStatus::Failed { error } => InvocationUpdate::Failed {
-            invocation,
-            error: error.clone(),
-        },
-        ReceiptStatus::Cancelled { message } => InvocationUpdate::Cancelled {
-            invocation,
-            message: message.clone(),
-        },
-        ReceiptStatus::Accepted | ReceiptStatus::Rejected { .. } => return None,
-    };
-    Some(InvocationState::new(invocation, update))
 }
 
 /// What a call that no longer waits here is refused another answer with.
