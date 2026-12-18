@@ -529,6 +529,10 @@ function morphNode(existing, next, activeEl, preserveInputValue) {
     }
     return;
   }
+  if (existing.hasAttribute('data-opens-item')) {
+    updateOverview(existing, next, activeEl, preserveInputValue);
+    return;
+  }
   const selected = existing.classList.contains('w-seg-group') && existing.querySelector(':scope > .w-seg.active');
   morphChildren(existing, next, activeEl, preserveInputValue);
   if (selected) moveSelection(existing, selected);
@@ -1053,6 +1057,103 @@ function composeOverview(root) {
     }
     groupOverview(list);
   }
+}
+
+// Only reveal inside the list. A task can be in a zoomed card on a
+// scrollable desktop and moving the outer viewport loses the reader's place.
+function revealOverviewRow(button) {
+  const pane = button.closest('.w-docked-content, .w-scroll, .w-nav-pane-body');
+  if (!pane) return;
+  const view = pane.getBoundingClientRect();
+  const scale = view.height / pane.offsetHeight;
+  if (!scale) return;
+  const row = (button.closest('.w-list-row') ?? button).getBoundingClientRect();
+  const group = button.closest('.w-list-group');
+  const head = group?.firstElementChild;
+  // A pinned heading can appear visible hundreds of rows from its
+  // actual position. Bring the start back before folding those rows.
+  if (head === button) {
+    const delta = group.getBoundingClientRect().top - row.top;
+    if (delta < -scale) {
+      pane.scrollBy({top:delta / scale, behavior:'instant'});
+      return;
+    }
+  }
+  const inset = head && head !== button ? head.offsetHeight * scale : 0;
+  const gap = Math.min(4 * scale, Math.max(0, (view.height - inset - row.height) / 2));
+  const dy = Math.min(0, row.top - view.top - inset - gap) || Math.max(0, row.bottom - view.bottom + gap);
+  if (Math.abs(dy) >= scale) pane.scrollBy({top:dy / scale, behavior:'instant'});
+}
+
+function focusOverviewRow(button) {
+  button.focus({preventScroll:true});
+  if (!button.matches('.w-list-group :is(.w-open-item, .w-row-check):focus-visible')) revealOverviewRow(button);
+}
+
+// A direct jump needs the full scroll range now. Fade the revealed rows
+// without animating their height underneath the destination.
+function openOverviewRow(button, focus) {
+  const group = button.closest('.w-list-group:not([open])');
+  if (group) {
+    group.dataset.revealing = '';
+    group.open = true;
+  }
+  if (focus) focusOverviewRow(button);
+  else revealOverviewRow(button);
+  if (group) delete group.dataset.revealing;
+}
+
+// The editor and the overview can be visible together. A move between
+// days replaces the row's parent. Follow the same control only when the
+// move itself detached it, leaving an active editor and its caret alone.
+function updateOverview(list, next, active, preserveInputValue) {
+  const previous = list.hasAttribute('data-open-item') && list.querySelector('.w-open-item[aria-current]');
+  const focused = active?.matches?.('.w-open-item, .w-row-check') &&
+    active.closest('.w-vlist') === list && active.closest('.w-list-item')?.dataset.resource;
+  morphChildren(list, next, active, preserveInputValue);
+  if (focused && !active.isConnected && list.ownerDocument.activeElement === list.ownerDocument.body) {
+    const row = [...list.querySelectorAll('.w-list-item[data-resource]')].find(item => item.dataset.resource === focused);
+    const control = row?.querySelector(active.matches('.w-open-item') ? '.w-open-item' : '.w-row-check');
+    if (control) {
+      openOverviewRow(control, true);
+      return;
+    }
+  }
+  if (!list.hasAttribute('data-open-item') || previous?.isConnected && previous.hasAttribute('aria-current')) return;
+  const current = list.querySelector('.w-open-item[aria-current]');
+  if (current) openOverviewRow(current, false);
+}
+
+// Browse headings and visible rows without opening a document on each
+// keystroke. Enter, Space, Tab and modified shortcuts remain native.
+function overviewKey(event) {
+  const item = event.target;
+  if (event.altKey || event.metaKey || event.ctrlKey || event.shiftKey ||
+      !item.matches?.('.w-open-item, .w-list-group > summary')) return;
+  const list = item.closest('.w-vlist[data-opens-item]');
+  if (!list) return;
+  const key = event.key;
+  const group = item.closest('.w-list-group');
+  if (group && (key === 'ArrowRight' || key === 'ArrowLeft')) {
+    const expand = (key === 'ArrowRight') !== group.matches(':dir(rtl)');
+    if (item.tagName !== 'SUMMARY') {
+      if (expand) return;
+      focusOverviewRow(group.firstElementChild);
+    } else if (expand && group.open) {
+      const first = group.querySelector('.w-open-item');
+      if (first) focusOverviewRow(first);
+    } else if (group.open !== expand) item.click();
+    event.preventDefault();
+    return;
+  }
+  if (!['ArrowUp','ArrowDown','Home','End'].includes(key)) return;
+  const stops = [...list.querySelectorAll(
+    ':scope > .w-list-group > summary, :scope > .w-list-group[open] > .w-list-item .w-open-item, :scope > .w-list-item .w-open-item')];
+  const i = stops.indexOf(item);
+  if (i < 0) return;
+  event.preventDefault();
+  const target = key === 'Home' ? 0 : key === 'End' ? stops.length - 1 : i + (key === 'ArrowUp' ? -1 : 1);
+  if (stops[target]) focusOverviewRow(stops[target]);
 }
 
 // Move focus in visual order without taking the modified keys used to reorder items.
@@ -5308,6 +5409,8 @@ export function mountTilolangApp({
   }, true);
 
   surface.addEventListener('click', ev => {
+    const heading = ev.target.closest?.('.w-list-group[open] > summary');
+    if (heading) revealOverviewRow(heading);
     const branch = ev.target.closest?.('.w-tree-fold')?.parentElement;
     if (branch) {
       ev.stopPropagation();
@@ -5417,10 +5520,8 @@ export function mountTilolangApp({
         .find(el => el.dataset.k === listBack.dataset.list);
       if (!list) return;
       const current = list.querySelector('.w-open-item[aria-current]');
-      const group = current?.closest('.w-list-group');
-      if (group) group.open = true;
       sendWebCmd({kind:'fire', key:list.dataset.k, event:'closed'});
-      current?.focus({preventScroll:true});
+      if (current?.isConnected) openOverviewRow(current, true);
       return;
     }
     const row = ev.target?.closest?.('.w-list-row');
@@ -6092,6 +6193,11 @@ export function mountTilolangApp({
     deferredParagraphs.delete(target);
   });
 
+  // Tab can land below a pinned heading. The browser still considers
+  // the whole control visible, so account for the heading ourselves.
+  surface.addEventListener('focusin', ({target}) => {
+    if (target.matches?.('.w-list-group :is(.w-open-item, .w-row-check):focus-visible')) revealOverviewRow(target);
+  });
   surface.addEventListener('keydown', ev => {
     // The IME owns Enter and Escape while a candidate is being chosen.
     // Some browsers finish composition before dispatching the final keydown.
@@ -6159,6 +6265,8 @@ export function mountTilolangApp({
         return;
       }
     }
+    overviewKey(ev);
+    if (ev.defaultPrevented) return;
     if (ev.key === 'Enter' && !ev.isComposing
         && ev.target?.matches?.('.w-autocomplete > input[role=combobox][data-input-event]')) {
       ev.preventDefault();

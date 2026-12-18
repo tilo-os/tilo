@@ -4954,6 +4954,71 @@ test('list groups keep their folds through new rows and never count partial page
   assert.deepEqual(result,{initial:[true,true,false],preserved:true,completed:true,partial:true});
 });
 
+for (const motion of ['reduce','no-preference']) test('grouped task navigation follows live moves, skips folds and keeps the editor focused (' + motion + ')', async t => {
+  const {css, tab} = await assistantReadingFixture(t);
+  await tab.send('Emulation.setEmulatedMedia', {features:[{name:'prefers-reduced-motion',value:motion}]});
+  const result = await tab.evaluate(`(async()=>{
+    const {mountTilolangApp}=await import('/shell/tilolang-view.mjs');
+    document.head.appendChild(document.createElement('style')).textContent = ${JSON.stringify(css)};
+    let app;
+    await new Promise(onReady=>app=mountTilolangApp({container:document.body,appDir:'apps/tl/tasks',
+      appId:'so.tilo.tasks',client:{onChanges(){return ()=>{};}},onReady}));
+    const task = id => '<div class="w-list-item" data-k="'+id+'" data-resource="'+id+'">' +
+      '<div class="w-list-row"><input class="w-row-check" type="checkbox"><div class="w-row-main">' +
+      '<div class="w-row-title-line"><span class="w-row-title">'+id+'</span></div></div></div></div>';
+    const show = (id, moved=false) => app.setReading('thread',
+      '<div class="w-nav-columns"><section class="w-nav-overview"><div class="w-nav-pane-body" style="height:170px;flex:none">' +
+      '<div class="w-vlist" data-k="today" data-opens-item data-open-item="'+id+'">' +
+      '<h3 class="w-list-group-head">Today</h3>' + (moved ? '' : task('Milk')) +
+      Array.from({length:14},(_,i)=>task('Call'+i)).join('') +
+      '<h3 class="w-list-group-head">Tomorrow</h3>' + task('Books') + (moved ? task('Milk') : '') +
+      '</div></div></section><textarea>Draft</textarea></div>');
+    const key = key => document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{key,bubbles:true,cancelable:true}));
+    show('Milk');
+    const pane=app.surface.querySelector('.w-nav-pane-body');
+    const [first,second]=pane.querySelectorAll('details');
+    const editor=app.surface.querySelector('textarea');
+    const row = id => [...pane.querySelectorAll('.w-list-item')].find(n=>n.dataset.resource===id);
+    const title = id => row(id).querySelector('button');
+    const box = n => n.getBoundingClientRect();
+    const visible = id => box(title(id)).top >= box(row(id).closest('details').firstElementChild).bottom &&
+      box(title(id)).bottom <= box(pane).bottom;
+    first.firstElementChild.focus();
+    key('ArrowLeft');
+    key('ArrowDown');
+    const skipped=!first.open && document.activeElement===second.firstElementChild;
+    key('Home');
+    key('ArrowRight');
+    key('ArrowRight');
+    const entered=document.activeElement===title('Milk');
+    second.open=false;
+    row('Milk').querySelector('input').focus();
+    show('Milk',true);
+    const moved=second.open && document.activeElement===row('Milk').querySelector('input') && visible('Milk');
+    title('Milk').focus();
+    key('Home');
+    key('ArrowDown');
+    const top=visible('Call0');
+    key('End');
+    const end=visible('Milk') && document.activeElement===title('Milk');
+    editor.focus();
+    editor.setSelectionRange(1,3);
+    first.open=false;
+    await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+    await Promise.all(first.getAnimations({subtree:true}).map(a=>a.finished.catch(()=>{})));
+    show('Call9',true);
+    const revealed=first.open && visible('Call9') && document.activeElement===editor && editor.selectionStart===1;
+    const pinned=box(first).top < box(pane).top && box(first.firstElementChild).top >= box(pane).top;
+    first.firstElementChild.click();
+    const anchored=box(first).top >= box(pane).top - 1;
+    show('Call9',false);
+    const folded=!first.open && document.activeElement===editor;
+    app.dispose();
+    return {skipped,entered,moved,top,end,revealed,pinned,anchored,folded};
+  })()`);
+  assert.deepEqual(result,{skipped:true,entered:true,moved:true,top:true,end:true,revealed:true,pinned:true,anchored:true,folded:true});
+});
+
 test('an overview opens its own row in a narrow pane and restores focus on Back', async t => {
   const css = readFileSync(new URL('../../../../ui/ui-base/src/web_components.css', import.meta.url), 'utf8');
   const body = active => `<div class="w-nav-shell has-overview${active ? '' : ' overview-only'}" style="height:500px">

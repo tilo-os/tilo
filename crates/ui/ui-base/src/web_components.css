@@ -1992,10 +1992,25 @@ button.w-change-mark {
   flex: none;
   border: 0;
   & + .w-list-group { margin-block-start: 4px; }
+  &[data-revealing]::details-content { transition-property: opacity; }
+  @media (prefers-reduced-motion: reduce) {
+    & > summary, & > summary > .w-group-count { transition: none; }
+  }
   & > summary {
+    position: sticky;
+    top: 0;
+    z-index: 1;
+    background: var(--tilo-ground);
     padding: 6px 10px;
     gap: 9px;
     text-align: start;
+  }
+  & > summary:hover {
+    background: color-mix(in srgb, var(--tilo-text) 5%, var(--tilo-ground));
+  }
+  &:not([open]):has(.w-open-item[aria-current]) > summary {
+    background: var(--tilo-selected);
+    & > .w-group-count { color: var(--tilo-accent-ink, var(--tilo-focus)); font-weight: 600; }
   }
   & > summary > .w-list-group-head { flex: 1; min-width: 0; padding: 0; }
   & > summary > .w-disclosure-chevron {
