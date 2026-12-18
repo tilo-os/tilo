@@ -6522,6 +6522,59 @@ test('long drafts and picker popovers fit a short Assistant split pane', async t
   assert.deepEqual(result, {compact:true, readable:true, touch:true, bottom:true, still:true, actions:true, fitsQueue:true, reachable:true, priority:true, wide:true, focused:true});
 });
 
+test('a landscape draft returns a line to the conversation without covering the picker or Send', async t => {
+  const {tab, css} = await assistantReadingFixture(t);
+  await tab.send('Emulation.setTouchEmulationEnabled', {enabled:true});
+  await tab.evaluate(`(() => {
+    document.head.appendChild(document.createElement('style')).textContent = ${JSON.stringify(css)};
+    document.body.innerHTML = '<main class="w-nav-main" style="width:540px;height:300px;flex:none">' +
+      '<div class="w-docked"><div class="w-docked-content">Latest reply</div>' +
+      '<div class="w-docked-foot"><div class="w-col"><div class="w-row">' +
+      '<textarea class="w-input w-rich-input" rows="1"></textarea>' +
+      '<button class="w-btn primary icon-only">Send</button></div>' +
+      '<div class="w-row" style="gap:6px;flex-wrap:wrap"><button class="w-btn icon-only">+</button>' +
+      ['Provider-'.repeat(14),'Effort: Default'].map(label =>
+        '<div class="w-menu-wrap"><button class="w-btn secondary"><span>'+label+'</span></button></div>').join('') +
+      '<div class="w-spacer"></div></div></div></div></div></main>';
+  })()`);
+  for (const dir of ['ltr','rtl']) {
+    const result = await tab.evaluate(`(() => {
+      const main = document.querySelector('main');
+      main.dir = '${dir}';
+      main.style.width = '540px';
+      const field = main.querySelector('textarea');
+      const tools = main.querySelector('.w-row + .w-row');
+      const box = el => el.getBoundingClientRect();
+      field.value = '';
+      field.focus();
+      const reply = main.querySelector('.w-docked-content');
+      const room = box(reply).height;
+      const compact = box(field).width >= 150 && box(field).bottom <= box(tools).bottom + 1 &&
+        box(field).bottom > box(tools).top && room >= 225;
+      field.value = 'More lines '.repeat(90);
+      field.setSelectionRange(4, 8);
+      const menu = tools.querySelector('.w-menu-wrap');
+      menu.classList.add('open');
+      menu.insertAdjacentHTML('beforeend', '<div class="w-popover-body" data-side="above"><div style="flex:none;height:600px">Choices</div></div>');
+      const popup = menu.lastElementChild;
+      const fits = box(popup).top >= box(main).top && box(popup).bottom <= box(field).top &&
+        box(popup).left >= box(main).left && box(popup).right <= box(main).right &&
+        popup.scrollHeight > popup.clientHeight;
+      popup.remove();
+      menu.classList.remove('open');
+      const reachable = [...main.querySelectorAll('button')].every(button => {
+        const r = box(button);
+        return r.width >= 44 && r.height >= 44 &&
+          document.elementFromPoint(r.x + r.width/2, r.y + r.height/2)?.closest('button') === button;
+      });
+      main.style.width = '360px';
+      const narrow = box(tools).top >= box(field).bottom && main.scrollWidth === main.clientWidth;
+      return {compact, fits, reachable, narrow, kept:document.activeElement === field && field.selectionEnd === 8};
+    })()`);
+    assert.deepEqual(result, {compact:true, fits:true, reachable:true, narrow:true, kept:true}, dir);
+  }
+});
+
 test('a shorter Assistant pane keeps suggested actions above the focused composer', async t => {
   const tab = await fixture(t);
   const css = readFileSync(new URL('../../../../ui/ui-base/src/web_components.css', import.meta.url), 'utf8');

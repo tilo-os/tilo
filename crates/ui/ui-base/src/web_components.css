@@ -372,6 +372,50 @@ html, body {
   min-height: min-content;
 }
 
+/* Landscape phones and shallow split views can give a whole line back
+   to the reply. Keep the draft, Send and pickers in keyboard order.
+   Extra actions or usage counters need the full width of a second row. */
+@container draft-pane (height < 410px) {
+  .w-nav-main .w-docked-foot:has(textarea.w-rich-input) {
+    padding-block: 4px 6px;
+  }
+  .w-docked-foot .w-col:has(> .w-row > textarea.w-rich-input):has(> .w-row + .w-row) {
+    gap: 2px !important;
+    padding: 4px;
+    border-radius: 18px;
+  }
+}
+@container draft-pane (height < 410px) and (width >= 540px) {
+  .w-docked-foot .w-col:has(> .w-row > textarea.w-rich-input):has(> .w-row + .w-row > .w-menu-wrap):not(:has(
+    > .w-row + .w-row > :not(.w-menu-wrap,.w-spacer,.w-btn.icon-only),
+    > .w-row + .w-row > .w-menu-wrap ~ .w-menu-wrap ~ .w-menu-wrap
+  )) {
+    position: relative;
+    flex-direction: row;
+    align-items: flex-end;
+    gap: 8px !important;
+    & > .w-row:has(> textarea) {
+      flex: 1 1 0%;
+      min-width: 0;
+      gap: 4px !important;
+    }
+    & > .w-row + .w-row {
+      position: static;
+      flex: 0 1 auto;
+      max-width: min(58%, 100% - 216px);
+      flex-wrap: nowrap !important;
+      gap: 4px !important;
+      padding-inline-start: 6px;
+      border-inline-start: 1px solid var(--tilo-border);
+      & > .w-menu-wrap > .w-btn { padding-inline: 8px; }
+      /* The picker now clears the entire draft, including wrapped lines. */
+      & > .w-menu-wrap > .w-popover-body[data-side="above"] {
+        max-height: min(360px, 65dvh, max(96px, 100cqh - 100% - 26px));
+      }
+    }
+  }
+}
+
 /* ── Composer ── */
 /* Inline threads share the draft and trailing actions with chat.
    Keep standalone rich editors and their separate Save controls independent. */
@@ -2217,6 +2261,9 @@ button.w-change-mark {
    of a disclosure. The reader opened it from its heading. */
 .w-vlist[data-follow-end] > .w-msg:has(.w-disclosure[open]) { overflow-anchor: none; }
 .w-vlist[data-page-column][data-follow-end] { padding-block: 16px; flex: none; }
+@container draft-pane (height < 410px) {
+  .w-vlist[data-page-column][data-follow-end] { padding-block: 4px; }
+}
 .w-docked-content:has(.w-vlist[data-follow-end]) { overscroll-behavior-y: contain; }
 /* The unread action can remain visible at the very end. Leave the final
    row and its actions clear of it. Keep this space stable while scrolling
