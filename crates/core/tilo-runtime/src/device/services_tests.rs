@@ -8204,12 +8204,13 @@ fn a_program_is_not_listed_what_this_device_keeps_for_its_person_alone() {
     ) else {
         return;
     };
-    let listed = |(provider, caller): &(tilo_api::session::Provider, Caller)| {
+    let listed = |(provider, caller): &(tilo_api::session::Provider, Caller),
+                  name: Option<&str>| {
         provider
             .query(
                 caller,
                 CatalogueQuery {
-                    provider: Some(super::super::wifi::PROVIDER.to_owned()),
+                    provider: name.map(str::to_owned),
                     ..CatalogueQuery::default()
                 },
             )
@@ -8219,18 +8220,40 @@ fn a_program_is_not_listed_what_this_device_keeps_for_its_person_alone() {
             .expect("the daemon answers")
             .expect("the catalogue is listed")
     };
-    let own = listed(&calls.own);
+    let wifi = super::super::wifi::PROVIDER;
+    let own = listed(&calls.own, Some(wifi));
     assert!(
         !own.rows.is_empty(),
         "the person's own catalogue lists what their device answers: {own:?}"
     );
-    for (who, page) in [
-        ("a program that dialled", listed(&calls.bare)),
-        ("a seat's handed program", listed(&calls.handed)),
+    for (who, program) in [
+        ("a program that dialled", &calls.bare),
+        ("a seat's handed program", &calls.handed),
     ] {
+        let page = listed(program, Some(wifi));
         assert!(
             page.rows.is_empty() && page.providers.is_empty(),
             "{who} is listed what it may not invoke: {page:?}"
+        );
+        let workspace = tilo_actions::remote::WORKSPACE_GOVERNANCE_PROVIDER;
+        let directory = listed(program, None);
+        assert!(
+            directory
+                .providers
+                .iter()
+                .any(|entry| entry.provider == workspace),
+            "{who} cannot find the workspace"
+        );
+        assert!(
+            !directory
+                .providers
+                .iter()
+                .any(|entry| entry.provider == wifi),
+            "{who} can discover private Wi-Fi controls"
+        );
+        assert!(
+            !listed(program, Some(workspace)).rows.is_empty(),
+            "{who} cannot list the workspace's actions"
         );
     }
 }

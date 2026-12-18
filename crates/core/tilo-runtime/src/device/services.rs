@@ -8887,7 +8887,12 @@ fn is_seat_provider(provider: &str) -> bool {
 }
 
 /// The refusal of a seat provider's call to a connection that is not the person's shell.
-fn seat_refused() -> ActionCallError {
+fn seat_refused(caller: &Caller) -> ActionCallError {
+    // A program cannot discover a private desktop provider by asking for it
+    // directly. A person using their own connection can be told where to go.
+    if caller.handed_program().is_some() && !caller.acting().is_agent() {
+        return ActionCallError::UnknownAction;
+    }
     ActionCallError::Refused {
         reason: "what your desktop keeps for you (your model keys and the account this computer \
                  is signed in to) is reached through your desktop, not from another program"
@@ -9376,7 +9381,7 @@ impl ActionProvider for RuntimeActionProvider {
         let answer = if !self.seat_kept_from(caller) {
             self.listing(caller, query)
         } else if query.provider.as_deref().is_some_and(is_seat_provider) {
-            return Pending::ready(Err(seat_refused()));
+            return Pending::ready(Err(seat_refused(caller)));
         } else {
             self.listing(caller, query).map(|page| {
                 page.map(|mut page| {
@@ -9394,18 +9399,21 @@ impl ActionProvider for RuntimeActionProvider {
             return answer;
         }
         let providers = self.workspaces.copies().providers();
+        // Governance is registered on this device, but the workspace decides what
+        // this caller may list and invoke. Keep its answer only for an admitted
+        // workspace session, just as listing() routes the provider query.
+        let workspace_tree = self.workspace_tree(caller).is_some();
+        let visible = move |name: &str| {
+            (workspace_tree && name == tilo_actions::remote::WORKSPACE_GOVERNANCE_PROVIDER)
+                || !providers
+                    .get(name)
+                    .is_some_and(|registered| kept_for_the_person_alone(&registered))
+        };
         answer.map(move |page| {
             page.map(|mut page| {
-                page.rows.retain(|row| {
-                    !providers
-                        .get(&row.provider)
-                        .is_some_and(|registered| kept_for_the_person_alone(&registered))
-                });
-                page.providers.retain(|provider| {
-                    !providers
-                        .get(&provider.provider)
-                        .is_some_and(|registered| kept_for_the_person_alone(&registered))
-                });
+                page.rows.retain(|row| visible(&row.provider));
+                page.providers
+                    .retain(|provider| visible(&provider.provider));
                 page
             })
         })
@@ -9442,7 +9450,7 @@ impl ActionProvider for RuntimeActionProvider {
             return Pending::ready(Err(ActionCallError::NotPermitted));
         }
         if self.seat_kept_from(caller) && is_seat_provider(&request.target.provider) {
-            return Pending::ready(Err(seat_refused()));
+            return Pending::ready(Err(seat_refused(caller)));
         }
         // The person's device answers are what they pressed on the system card, which their
         // session carries on the link the daemon made for its shell: to any other caller (a
