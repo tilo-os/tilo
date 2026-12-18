@@ -4144,6 +4144,68 @@ test('a streaming reply copies its visible code once and only confirms successfu
     writes:[code,code,'return 42;','return 42;'], errors:['Fehler','Fehler']});
 });
 
+test('Assistant keeps long activity accessible while reading earlier replies', async t => {
+  const {css, tab} = await assistantReadingFixture(t);
+  await tab.send('Emulation.setDeviceMetricsOverride', {width:800, height:760, deviceScaleFactor:1, mobile:false});
+  for (const reduced of [false, true]) {
+    await tab.send('Emulation.setEmulatedMedia', {
+      features: [{name:'prefers-reduced-motion', value:reduced ? 'reduce' : 'no-preference'}],
+    });
+    await tab.evaluate(`(async () => {
+      const {mountTilolangApp} = await import('/shell/tilolang-view.mjs');
+      const style = document.createElement('style');
+      style.textContent = ${JSON.stringify(css)};
+      document.head.append(style);
+      let app;
+      await new Promise(onReady => {
+        app = mountTilolangApp({
+          container: document.body, appDir: 'apps/tl/assistant', appId: 'so.tilo.assistant',
+          client: {onChanges() { return () => {}; }}, onReady,
+        });
+      });
+      const frame = () => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)));
+      try {
+        const steps = Array.from({length:24}, (_, i) =>
+          '<details class="w-disclosure dense"><summary class="w-disclosure-header">' +
+          '<span class="w-row-icon"></span>Step ' + i + '</summary></details>').join('');
+        app.setReading('thread', '<div class="w-nav-main" style="width:390px;height:680px;flex:none">' +
+          '<div class="w-docked"><div class="w-docked-content"><div class="w-vlist" data-page-column data-follow-end="true">' +
+          '<div class="w-msg" style="min-height:720px">Earlier</div>' +
+          '<div class="w-list-item w-msg" data-agent><div class="w-col"><details class="w-disclosure dense">' +
+          '<summary class="w-disclosure-header">Completed 24 steps</summary>' +
+          '<div class="w-disclosure-body"><div class="w-col">' + steps + '</div></div></details></div></div>' +
+          '<div class="w-msg" style="min-height:720px">Later</div></div><div class="w-history-jump"></div></div>' +
+          '<div class="w-docked-foot"><textarea class="w-input w-rich-input" data-k="draft"></textarea></div></div></div>');
+        await frame();
+        const pane = app.surface.querySelector('.w-docked-content');
+        const group = pane.querySelector('details');
+        const heading = group.firstElementChild;
+        const top = node => node.getBoundingClientRect().top;
+        pane.scrollTop += top(group) - top(pane) - 40;
+        await frame();
+        heading.click();
+        await frame();
+        group.getAnimations({subtree:true}).forEach(a => a.finish());
+        await frame();
+        const step = group.querySelectorAll('details > summary')[7];
+        pane.scrollTop += top(step) - top(pane) - 8;
+        await frame();
+        const rect = heading.getBoundingClientRect();
+        if (Math.abs(rect.top - top(pane)) > 1 || !heading.contains(document.elementFromPoint(rect.left + 20, rect.top + 10))) {
+          throw Error('Lost the collapse control ' + [rect.top, top(pane), top(group)]);
+        }
+        step.focus({preventScroll:true});
+        if (top(step) < heading.getBoundingClientRect().bottom) throw Error('Focused step hidden under heading');
+        heading.click();
+        await frame();
+        group.getAnimations({subtree:true}).forEach(a => a.finish());
+        await frame();
+        if (group.open || Math.abs(top(heading) - top(pane)) > 2) throw Error('Lost earlier reply after collapse');
+      } finally { app.dispose(); style.remove(); }
+    })()`);
+  }
+});
+
 test('Assistant keeps the first draft focused as it settles below the reply', async t => {
   const {css, tab} = await assistantReadingFixture(t);
   await tab.send('Emulation.setDeviceMetricsOverride', {width:800, height:760, deviceScaleFactor:1, mobile:false});
@@ -4166,7 +4228,8 @@ test('Assistant keeps the first draft focused as it settles below the reply', as
       const show = body => app.setReading('thread', '<div class="w-nav-main" style="width:750px;height:680px;flex:none">' +
         '<div class="w-docked"><div class="w-docked-content">' + body +
         '</div><div class="w-docked-foot"><div class="w-row">' +
-        '<textarea class="w-input w-rich-input" data-k="draft">Draft</textarea></div></div></div></div>');
+        '<div class="w-col" style="width:100%;max-width:40rem"><div class="w-col"><div class="w-row">' +
+        '<textarea class="w-input w-rich-input" data-k="draft">Draft</textarea></div></div></div></div></div></div></div>');
       try {
         show('<div class="w-col"><div class="w-col"><div class="w-empty inline">Welcome</div>' +
           '<div class="w-col"><button class="w-btn" data-fill>Catch up</button></div></div></div>');
@@ -4176,6 +4239,10 @@ test('Assistant keeps the first draft focused as it settles below the reply', as
         field.focus({preventScroll:true});
         field.setSelectionRange(1, 3);
         const y = node => node.getBoundingClientRect().top;
+        const grid = app.surface.querySelector('button').parentElement;
+        if (Math.abs(grid.clientWidth - field.closest('.w-col').clientWidth) > 10) {
+          throw Error('Draft width diverged from suggestions ' + [grid.clientWidth, field.closest('.w-col').clientWidth]);
+        }
         const centered = y(app.surface.querySelector('.w-empty')) < y(field) &&
           y(field) < y(app.surface.querySelector('button'));
         // Opening a navigation rail reduces the conversation width without

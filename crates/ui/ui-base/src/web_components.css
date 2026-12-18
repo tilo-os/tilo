@@ -2592,6 +2592,12 @@ button.w-change-mark {
 /* A change of model belongs to the byline. Keep it with the author
    even if a model's name needs a second line on a phone. */
 [data-tl-app="so.tilo.assistant"] {
+  /* The footer already has the conversation's width and outer gutters.
+     A second maximum on the draft would indent it under the starter grid
+     and leave less room for long prompts, model names and attachments. */
+  & .w-nav-main .w-docked-foot .w-row > .w-col:has(> .w-col > .w-row > textarea.w-rich-input) {
+    max-width: 100% !important;
+  }
   /* Keep the total and cost together, with the input and output counts
      below. Providers can omit the price or the individual counts. */
   & .w-msg .w-popover-body > .w-row:has(> .role-caption:first-child) {
@@ -2675,12 +2681,29 @@ button.w-change-mark {
     & .w-row > .w-text.role-caption { font-size: 13px; }
     & .w-spinner.inline { width: 16px; }
     & .w-spinner.inline + .w-text.role-caption { font-size: 14px; overflow-wrap: anywhere; }
+    /* Keep the way back to the reply within reach on long runs. A
+       short pane needs every line for the steps themselves. */
+    @container draft-pane (height >= 420px) {
+      & > .w-col > .w-disclosure.dense[open]:has(.w-disclosure.dense > summary > .w-row-icon) {
+        & > summary {
+          position: sticky;
+          inset-block-start: 0;
+          z-index: 1;
+          color: var(--tilo-text);
+          background: var(--tilo-ground);
+          border-radius: 0;
+          box-shadow: 0 1px var(--tilo-border);
+          &:hover { background: color-mix(in srgb, var(--tilo-accent) 6%, var(--tilo-ground)); }
+        }
+        & > .w-disclosure-body :is(summary, button, a, [tabindex]) { scroll-margin-block-start: 52px; }
+      }
+    }
     /* Group a turn's steps down one line. The status icon leads each
        entry and the opposite edge opens the optional action details. */
     & > .w-col > .w-disclosure.dense > .w-disclosure-body:has(.w-disclosure.dense > summary > .w-row-icon) {
       margin-inline-start: 0;
       border: 0;
-      padding: 0 0 4px;
+      padding: 4px 0;
       gap: 0;
       background: linear-gradient(var(--tilo-border), var(--tilo-border)) 8px 0 / 1px 100% no-repeat;
       &:dir(rtl) { background-position: right 8px top; }

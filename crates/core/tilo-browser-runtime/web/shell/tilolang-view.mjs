@@ -4636,8 +4636,25 @@ export function mountTilolangApp({
         // place as the disclosure grows, even when motion is disabled.
         const readHere = event => {
           opening = event.target.closest?.('[data-result-toggle][aria-expanded="false"]');
-          const header = event.target.closest?.('.w-disclosure:not([open]) > summary');
-          if (header && !event.target.closest('[data-stop-prop]')) state.pinned = false;
+          const header = event.target.closest?.('.w-disclosure > summary');
+          if (!header || event.target.closest('[data-stop-prop]')) return;
+          if (!header.parentElement.open) {
+            state.pinned = false;
+          } else if (win.getComputedStyle(header).position === 'sticky') {
+            // Closing a long trace from its pinned heading should leave
+            // this reply here, even if many more replies follow it.
+            const offset = header.parentElement.getBoundingClientRect().top - header.getBoundingClientRect().top;
+            if (offset < -1) pane.scrollBy({top:offset, behavior:'instant'});
+          }
+        };
+        // Tabbing backwards can focus a step that the browser considers
+        // visible even when a pinned (possibly wrapped) heading covers it.
+        const revealStep = event => {
+          const group = event.target.closest?.('.w-msg[data-agent] > .w-col > .w-disclosure[open]');
+          const header = group?.querySelector(':scope > summary');
+          if (!header || header.contains(event.target) || win.getComputedStyle(header).position !== 'sticky') return;
+          const overlap = header.getBoundingClientRect().bottom + 4 - event.target.getBoundingClientRect().top;
+          if (overlap > 0) pane.scrollBy({top:-overlap, behavior:'instant'});
         };
         // The browser lays out streamed text one line at a time. Follow
         // small advances of the same reply without queuing a scroll for
@@ -4699,6 +4716,7 @@ export function mountTilolangApp({
           pane.removeEventListener('wheel', cancelJump);
           pane.removeEventListener('pointerdown', cancelJump);
           list.removeEventListener('click', readHere, true);
+          list.removeEventListener('focusin', revealStep);
         }};
         following.set(pane, state);
         jump?.addEventListener('click', go);
@@ -4707,6 +4725,7 @@ export function mountTilolangApp({
         pane.addEventListener('wheel', cancelJump, {passive:true});
         pane.addEventListener('pointerdown', cancelJump, {passive:true});
         list.addEventListener('click', readHere, true);
+        list.addEventListener('focusin', revealStep);
         resize.observe(pane);
         if (pane !== list) resize.observe(list);
         pin();
