@@ -610,6 +610,22 @@ test('returning: signed in before the page can open their workspace, the tab ope
   assert.equal(opened.length, 1, 'and only once');
 });
 
+test('reloading while the agent signs in keeps the same ticket until Back', async () => {
+  const pending = fakeCode();
+  const next = maker(fakeCode({code: NEXT}));
+  const stored = new Map([[SETUP, JSON.stringify({step: 'waiting',
+    code: {...pending.saved, kind: 'signIn'}})]]);
+  const {screen, copied} = fixture({stored});
+  screen.offerAgentSignIn(next.make, resumer(pending));
+  await settle();
+  assert.ok(pending.asked > 0);
+  assert.equal(next.made.length, 0, 'the host still accepts the prompt handed to the agent');
+  screen.back();
+  await settle();
+  await screen.signInWithAgent();
+  assert.deepEqual(copied, [signInPrompt(NEXT)]);
+});
+
 test('returning: a sign-in the page could not finish says why', async () => {
   const {screen, last, tick} = fixture();
   const code = fakeCode();
