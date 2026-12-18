@@ -3635,6 +3635,7 @@ view compose_form(d: Draft) {
     // Whether the private notes show: a draft an agent left notes on opens with them beside what
     // it says, and one without grows them at the press that asks.
     state notes_open: Bool = false
+    state reading_thread: Bool = false
     let mail = root Mail
     if not open_to_change(d) or d.recalled {
         field("Status") {
@@ -3815,22 +3816,26 @@ view compose_form(d: Draft) {
             }
         }
     }
-    // An answer shows the conversation it answers under it, so the person reads what their
-    // message goes into without leaving the draft.
+    // The editable quote already shows the message. Load the conversation
+    // only when the writer asks to see the rest of the exchange.
     if let t = thread_named(mail, d.conversation) {
         std.after_body {
-            stack(gap: .group) {
-                ui.Text("This answers {t.subject}", role: .heading)
-                for m in t.messages {
-                    stack(gap: .tight) {
-                        row(gap: .related, align: .center) {
-                            ui.Text(
-                                if m.from_name == "" { m.from } else { m.from_name },
-                                role: .subheading,
-                            )
-                            ui.Time(m.received, role: .caption, past: true, secondary: true)
+            ui.DisclosureRow("Conversation", icon: .reply, expanded: reading_thread) {
+                on toggle: set(reading_thread, not reading_thread)
+                if reading_thread {
+                    stack(gap: .group) {
+                        for m in t.messages {
+                            stack(gap: .tight) {
+                                row(gap: .related, align: .center) {
+                                    ui.Text(
+                                        if m.from_name == "" { m.from } else { m.from_name },
+                                        role: .subheading,
+                                    )
+                                    ui.Time(m.received, role: .caption, past: true, secondary: true)
+                                }
+                                ui.Text(as_lines(m.body), role: .body, secondary: true)
+                            }
                         }
-                        ui.Text(as_lines(m.body), role: .body, secondary: true)
                     }
                 }
             }
@@ -3842,7 +3847,7 @@ view compose_form(d: Draft) {
 /// add an account included, rather than letting the row run past the window. With no account to go
 /// from, the way to add one stands where Send does, and the draft stays as it is.
 template view send_row(mail: Mail, d: Draft) {
-    row(wrap: true) {
+    row(wrap: true, gap: if space.compact { .tight } else { .related }) {
         // A phone's foot is one line: the actions beside Send show their icons, so the foot never
         // eats the room the writing needs.
         ui.Button("Discard", icon: .trash, role: .plain, icon_only: space.compact) {
@@ -3874,7 +3879,13 @@ template view send_row(mail: Mail, d: Draft) {
                     }
                 }
             }
-            ui.Button("Send", icon: .send, role: .primary, key: "Ctrl+Enter") {
+            ui.Button(
+                "Send",
+                icon: .send,
+                role: .primary,
+                icon_only: space.width < 24.0,
+                key: "Ctrl+Enter",
+            ) {
                 on press: send(d)
             }
         }

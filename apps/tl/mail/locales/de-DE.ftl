@@ -849,7 +849,7 @@ d-77mrg5ld = Schreiben
     .w-plain-text = Nur Text
     .w-private-notes = Private Notizen
     .w-add-review-notes = Prüfhinweise hinzufügen
-    .w-this-answers = Dies antwortet auf { $subject }
+    .w-conversation = Unterhaltung
 
 d-oqpazwvc = Senden
     .w-add-an-account = Konto hinzufügen
