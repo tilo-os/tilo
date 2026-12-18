@@ -2880,8 +2880,13 @@ function windowFlights(surface, send) {
   const shelfItems = '.w-layer:has(> .w-magnify), .w-drawing[data-drag-start]';
   const slots = new Map();
   const slides = new Set();
+  const entrances = new Map();
   const slidingLanes = new Map();
-  function clearSlides() {
+  function clearSlides(keepEntrances = false) {
+    if (!keepEntrances) {
+      for (const motion of entrances.values()) motion.cancel();
+      entrances.clear();
+    }
     for (const motion of slides) {
       settlingSlots.delete(motion.effect.target);
       motion.cancel();
@@ -2893,8 +2898,11 @@ function windowFlights(surface, send) {
   function rememberShelf(tiles, next) {
     slots.clear();
     const incoming = next.querySelectorAll('[data-landing]');
+    // An unpinned app opening or closing shifts the whole shelf too. Keep
+    // badge updates and focus changes on the path without layout reads.
     if (tiles.length === incoming.length &&
-        [...tiles].every((tile, i) => tile.dataset.landing === incoming[i].dataset.landing)) return;
+        [...tiles].every((tile, i) => tile.dataset.landing === incoming[i].dataset.landing) &&
+        surface.querySelectorAll('.w-magnify').length === next.querySelectorAll('.w-magnify').length) return;
     for (const lane of surface.querySelectorAll('.w-chrome-body.rounded .w-scroll.strip')) {
       // A scrolling lane has its own reveal motion. Don't compete with it.
       const span = lane.classList.contains('across') ? 'offsetWidth' : 'offsetHeight';
@@ -2912,8 +2920,8 @@ function windowFlights(surface, send) {
       }
       slots.set(lane, {span, boxes, body, rim});
     }
-    // Capture the visible pose before reversing an unfinished slide.
-    clearSlides();
+    // A second launch redirects the slide without restarting a face's fade.
+    clearSlides(true);
   }
   function settleShelf() {
     const landing = new Set([...active.values()].map(flight => flight.to));
@@ -2925,6 +2933,7 @@ function windowFlights(surface, send) {
         const preview = layer.querySelector(':scope > .w-magnify[data-landing]');
         if (!prior) {
           if (preview) moves.push({layer});
+          else if (layer.matches('.w-layer')) moves.push({layer, entering:true});
           continue;
         }
         // A window in flight already targets the final preview position.
@@ -2947,9 +2956,15 @@ function windowFlights(surface, send) {
           {...timing, pseudoElement:'::before'});
         moving.push(group.motion);
       }
-      slidingLanes.set(lane, group);
-      lane.dataset.sliding = '';
-      for (const {layer, box, prior} of moves) {
+      for (const {layer, box, prior, entering} of moves) {
+        if (entering) {
+          // The rim and neighbours need a head start to make space. Keep
+          // the button at full size and fade the artwork and mark together.
+          const fade = layer.animate([{opacity:0}, {opacity:1}], {duration:190, easing:'ease-in-out'});
+          entrances.set(layer, fade);
+          fade.oncancel = fade.onfinish = () => entrances.delete(layer);
+          continue;
+        }
         // Packed rows spend horizontal padding. Scale by the cross axis
         // so the square face never stretches as the gaps close.
         const scale = box && (span === 'offsetWidth' ? prior.height / box.height : prior.width / box.width);
@@ -2960,6 +2975,9 @@ function windowFlights(surface, send) {
         moving.push(motion);
       }
       let remaining = moving.length;
+      if (!remaining) continue;
+      slidingLanes.set(lane, group);
+      lane.dataset.sliding = '';
       for (const motion of moving) {
         slides.add(motion);
         motion.oncancel = motion.onfinish = () => {
@@ -3105,6 +3123,9 @@ function windowFlights(surface, send) {
         const start = starts.get(frame.dataset.flightFrom);
         if (start && frame.animate) restore(frame, start);
       }
+    }
+    for (const [layer, motion] of entrances) {
+      if (!surface.contains(layer)) motion.cancel();
     }
     for (const lane of slidingLanes.keys()) lane.dataset.sliding = '';
     if (slots.size) settleShelf();
@@ -3575,12 +3596,17 @@ function dockMotion(surface) {
         const index = items.findIndex(item => item.layer.compareDocumentPosition(grip) & after);
         return {grip, gap:index < 0 ? items.length : index};
       });
-      // Live app updates can invalidate the resting measurements mid-flight.
-      // Carry motion only for the same tiles still occupying the same slots.
+      // A new running app or preview can shift every slot. Keep each
+      // surviving face at its painted lift as it slides to the new slot.
       if (geometry?.vertical === vertical) {
+        let weights;
         items.forEach((item, i) => {
           const previous = geometry.items[i];
           if (previous?.layer === item.layer) item.weight = previous.weight;
+          else {
+            weights ??= new Map(geometry.items.map(old => [old.layer, old.weight]));
+            item.weight = weights.get(item.layer) ?? 0;
+          }
         });
       }
       const body = run.closest('.w-chrome-body');
@@ -6099,7 +6125,9 @@ export function mountTilolangApp({
       ? draftPanel(firstDraft).getBoundingClientRect() : null;
     lastRenderedHtml = html;
     const active = doc.activeElement;
-    if (!flights && (html.includes('data-flight-to') || html.includes('data-landing'))) flights = windowFlights(surface, sendWebCmd);
+    if (!flights && (html.includes('data-flight-to') || html.includes('data-landing') || html.includes('w-magnify'))) {
+      flights = windowFlights(surface, sendWebCmd);
+    }
     if (wasEmpty && !isBrowser()) {
       surface.innerHTML = html;
       if (html.includes('w-block-editor')) prepareProse(surface);

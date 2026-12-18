@@ -4464,6 +4464,70 @@ test('minimize reveals a clipped destination before landing and respects later m
   await tab.evaluate('pane.dispose()');
 });
 
+test('opening and closing running apps slides the live dock without a minimize or a restart', async t => {
+  const {tab, css} = await assistantReadingFixture(t);
+  await tab.evaluate(`(async () => {
+    const {mountTilolangApp} = await import('/shell/tilolang-view.mjs');
+    document.head.appendChild(document.createElement('style')).textContent = ${JSON.stringify(css)};
+    await new Promise(onReady => window.app = mountTilolangApp({
+      container:document.body, appDir:'apps/tl/shell', appId:'so.tilo.shell', onReady,
+    }));
+    window.show = (apps, label='Notes') => {
+      const tile = (id, name) => '<div class="w-layer" data-k="'+id+'"><div class="w-magnify tiled" style="--grow:.6">' +
+        '<button class="w-btn tile large icon-only" aria-label="'+name+'"></button></div></div>';
+      app.setReading('desktop','<div class="w-row" style="width:580px;justify-content:center;margin-top:150px">' +
+        '<div class="w-chrome-body rounded" data-edge="bottom"><div class="w-scroll strip across">' +
+        '<div class="w-row" style="gap:0">' + tile('notes',label) + tile('mail','Mail') +
+        '<div class="w-drawing" data-k="resize" data-drag-start style="width:16px;height:44px"></div>' +
+        apps.map(name=>tile(name,name)).join('') + '</div></div></div></div>');
+    };
+    show([]);
+    window.pin = document.querySelector('[aria-label=Notes]');
+    window.x = () => {
+      const box = pin.getBoundingClientRect();
+      if (document.elementFromPoint(box.left + box.width/2,box.top + box.height/2) !== pin) throw Error('lost click');
+      return box.left;
+    };
+    window.slide = () => pin.closest('.w-layer').getAnimations()[0];
+    window.frame = (animation, ms) => {
+      animation.pause();
+      animation.currentTime = ms;
+      return x();
+    };
+  })()`);
+  const result = await tab.evaluate(`(() => {
+    const start = x();
+    show(['Tasks']);
+    const first = slide();
+    const began = frame(first, 0);
+    const task = document.querySelector('[aria-label=Tasks]').closest('.w-layer');
+    const fade = task.getAnimations()[0];
+    frame(fade, 60);
+    const opacity = Number(getComputedStyle(task).opacity);
+    const middle = frame(first, 70);
+    show(['Tasks'], 'Notes, 2 new');
+    const stable = slide() === first;
+    show(['Tasks','Files']);
+    const continued = frame(slide(), 0);
+    const kept = task.getAnimations().includes(fade) && Number(getComputedStyle(task).opacity) === opacity;
+    const later = frame(slide(), 80);
+    show([]);
+    const back = frame(slide(), 0);
+    const end = frame(slide(), 210);
+    return [Math.abs(began-start)<.1, middle<start-5, stable, opacity>0 && opacity<1, kept,
+      Math.abs(continued-middle)<.1, later<middle-5, Math.abs(back-later)<.1, Math.abs(end-start)<.1];
+  })()`);
+  assert.deepEqual(result, Array(9).fill(true));
+  await tab.send('Emulation.setEmulatedMedia',{features:[{name:'prefers-reduced-motion',value:'reduce'}]});
+  await tab.waitFor('!slide()');
+  assert.ok(await tab.evaluate(`(() => {
+    const before = x();
+    show(['Tasks']);
+    return x() < before && !slide() && !document.querySelector('[aria-label=Tasks]').closest('.w-layer').getAnimations().length;
+  })()`));
+  await tab.evaluate('app.dispose()');
+});
+
 test('the dock opens a preview slot and reverses from the visible shortcut without losing clicks', async t => {
   const css = readFileSync(new URL('../../../../ui/ui-base/src/web_components.css', import.meta.url), 'utf8');
   const tab = await fixture(t, `
