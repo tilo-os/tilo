@@ -260,6 +260,43 @@ usually slow disk or network I/O, and rebooting would lose the work.
 A reset that the firmware, hypervisor or PMIC triggers runs no kernel code. It
 leaves only the console log, which now has every message up to the reset.
 
+## Snapdragon development with a driver export
+
+These profiles are for image developers. There is no public installer or
+verified boot on these laptops yet. Keep Windows and its recovery partitions.
+A processor name alone cannot select the right panel, storage or firmware.
+
+| Laptop | Profile |
+| --- | --- |
+| ASUS Vivobook S 15 (S5507QA) | `x1e80100-asus-vivobook-s15` |
+| ASUS Zenbook A14 (UX3407RA) | `x1e80100-asus-zenbook-a14` |
+| Dell Inspiron 14 Plus 7441 | `x1e80100-dell-inspiron-14-plus-7441` |
+| Dell Latitude 7455 | `x1e80100-dell-latitude-7455` |
+| HP OmniBook X 14-fe0 | `x1e80100-hp-omnibook-x14` |
+
+The 7.2.10 kernel carries the device trees. The pinned Fedora package supplies
+the audio topology but lacks the matching GPU and DSP binaries. Use a driver
+export from the exact laptop, with one revision of each driver. On the local
+ARM64 builder, point the following command at that export. For example, for
+the Latitude 7455 run
+
+```sh
+export TILO_HARDWARE_PROFILE=x1e80100-dell-latitude-7455
+python3 os/dev/stage_board_firmware.py "$TILO_HARDWARE_PROFILE" /path/to/export
+```
+
+This copies only the files named in the [profile](profiles/) into the ignored
+`os/hardware/firmware/<profile>/` directory and records their SHA-256 hashes.
+If multiple driver versions match, isolate the correct set in a separate
+directory. Keep each DSP and its device tree together. The hashes detect later
+changes. They cannot tell whether the files came from the right laptop.
+Keep the inputs and resulting images local unless redistribution is permitted.
+
+Follow the update origin and build instructions below with the selected
+profile. Stop if there is no reviewed origin for the board. Before offering
+installation, test unlock, storage, networking, audio, power management,
+updates and recovery on the physical model.
+
 ## Local firmware input
 
 For the Lenovo profile, place these six files and `manifest.json` in

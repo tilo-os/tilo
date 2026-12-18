@@ -20,6 +20,7 @@ from unittest.mock import patch
 SCRIPT = Path(__file__).resolve().parents[1] / "dev/prepare-hardware-profile.py"
 sys.path.insert(0, str(SCRIPT.parent))
 import hardware_profile  # noqa: E402
+import stage_board_firmware  # noqa: E402
 from restart_fixture import restart_fixture
 SPEC = importlib.util.spec_from_file_location("prepare_hardware_profile", SCRIPT)
 prepare = importlib.util.module_from_spec(SPEC)
@@ -38,6 +39,59 @@ QUIET_CRASH_RECORD = {"schema_version": 2, "system_firmware": [],
 
 
 class HardwareProfileTest(unittest.TestCase):
+    def test_export_to_initramfs_for_local_snapdragon_profiles(self):
+        export = self.work / "export" / "drivers"
+        export.mkdir(parents=True)
+        for name in NAMES:
+            (export / name.upper()).write_bytes(name.encode())
+        (export / "unrelated.inf").write_bytes(b"other driver")
+        for path in hardware_profile.PROFILES_DIR.glob("x1e80100-*.json"):
+            with self.subTest(profile=path.stem):
+                profile = hardware_profile.load_definition(path.stem)
+                staged = stage_board_firmware.stage(path.stem, export.parent, self.work)
+                self.assertEqual({p.name for p in staged.iterdir()}, {"manifest.json", *profile["firmware"]})
+                (self.kernel / "dtb" / profile["devicetree"]).write_bytes(self.dtb.read_bytes())
+                for driver in profile["boot_modules"]:
+                    (self.kernel / "kernel" / f"{driver}.ko.zst").write_bytes(b"module")
+                for name in profile["system_firmware"]:
+                    if name.endswith("-tplg.bin"):
+                        topology = self.root / prepare.FIRMWARE_PATH / (name + ".xz")
+                        topology.parent.mkdir(parents=True, exist_ok=True)
+                        topology.write_bytes(b"topology")
+                prepare.prepare_profile(path.stem, self.root, self.kver, staged, target_update_ref=TARGET_REF)
+                dracut = (self.root / prepare.DRACUT_PATH).read_text()
+                for name, dest in profile["firmware"].items():
+                    self.assertEqual((self.root / prepare.FIRMWARE_PATH / dest).read_bytes(), name.encode())
+                    self.assertIn(dest, dracut)
+
+    def test_driver_selection_fails_closed_and_keeps_existing_input(self):
+        profile = "x1e80100-asus-vivobook-s15"
+        def stage():
+            return stage_board_firmware.stage(profile, self.firmware, self.work)
+
+        extra = self.firmware / "old"
+        extra.mkdir()
+        duplicate = extra / "ADSP_DTBS.ELF"
+        duplicate.write_bytes(b"another version")
+        with self.assertRaisesRegex(ValueError, "one driver revision"):
+            stage()
+        duplicate.unlink()
+        original = self.firmware / "adsp_dtbs.elf"
+        original.rename(self.work / "outside")
+        with self.assertRaisesRegex(ValueError, "missing firmware"):
+            stage()
+        original.symlink_to(self.work / "outside")
+        with self.assertRaisesRegex(ValueError, "regular file"):
+            stage()
+        self.assertFalse((self.work / profile).exists())
+        original.unlink()
+        original.write_bytes(b"selected")
+        staged = stage()
+        original.write_bytes(b"new")
+        with self.assertRaisesRegex(ValueError, "already staged"):
+            stage()
+        self.assertEqual((staged / original.name).read_bytes(), b"selected")
+
     def test_mac_mini_requires_16k_before_staging_external_storage_drivers(self):
         def stage():
             prepare.prepare_profile("apple-j274", self.root, self.kver, self.firmware,

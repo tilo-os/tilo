@@ -9,6 +9,9 @@ For the Dell XPS 13, check the [9345 model and video decoder limitation](../os/h
 For the ThinkPad T14s Gen 6, check the [21N1 panel and firmware
 requirements](../os/hardware/README.md#thinkpad-t14s-gen-6-with-snapdragon-x-elite).
 The LCD and OLED variants have separate development images.
+For the ASUS Vivobook S 15 and Zenbook A14, Dell Inspiron 7441 and Latitude
+7455, and HP OmniBook X 14-fe0, see the [local firmware requirements](../os/hardware/README.md#snapdragon-development-with-a-driver-export).
+These profiles have no qualified installer.
 
 This page answers three questions and says where each answer comes from:
 
