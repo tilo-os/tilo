@@ -6,7 +6,9 @@ use vello::kurbo::{Affine, Point, Rect, RoundedRect, Stroke};
 
 use tilo_ui_base::{component::Component, component::Described, component::PartViews};
 
-use tilo_ui_base::motion::{ControlChange, MotionValue, frame_now, unit_opacity};
+use tilo_ui_base::motion::{
+    ControlChange, Direction, ListChange, MotionValue, frame_now, unit_opacity,
+};
 use tilo_ui_base::text_render::TextRenderer;
 use tilo_ui_base::theme::Theme;
 use tilo_ui_base::widget::DrawChild;
@@ -98,6 +100,12 @@ pub struct ChromeBody {
     /// Length before any tile rises. Measuring the growing run would make
     /// the permitted growth change in response to its own animation.
     rest_along: Option<f64>,
+    tiles: usize,
+    painted_tiles: usize,
+    // Only the painted ground moves. The row already animates its own
+    // controls, including hit testing and fading out departing items.
+    rim: Option<Box<MotionValue<Rect>>>,
+    rim_damage: Rect,
     raised: bool,
     /// The fixed point on the dock's outer edge, independent of tile growth.
     anchor: Option<Point>,
@@ -105,7 +113,7 @@ pub struct ChromeBody {
     /// the growth settles.
     resting_style: Option<taffy::Style>,
     container: Container,
-    rect: Rect,
+    painted_rect: Rect,
     /// The body's own paint changed since the frame that last drew it: its material, the edge it
     /// stands on or the ground it covers, none of which anything it holds marks as damage.
     dirty: bool,
@@ -149,11 +157,15 @@ impl Described for ChromeBody {
             reserve,
             rest_across: None,
             rest_along: None,
+            tiles: 0,
+            painted_tiles: 0,
+            rim: None,
+            rim_damage: Rect::ZERO,
             raised: false,
             anchor: None,
             resting_style: None,
             container,
-            rect: Rect::ZERO,
+            painted_rect: Rect::ZERO,
             // A body just built has painted no band yet: whatever stands under it draws its
             // ground again.
             dirty: true,
@@ -347,8 +359,58 @@ impl ChromeBody {
         );
     }
 
-    fn paint_body(&mut self, scene: &mut Scene, transform: Affine, theme: &Theme) {
+    fn painted_band(&mut self, theme: &Theme) -> Rect {
         let rect = self.inner().get_rect();
+        // A removal can visit the old layout with the new children before
+        // the solver resizes it. Compare consecutive painted frames only.
+        let previous = std::mem::replace(&mut self.painted_rect, rect);
+        let count = std::mem::replace(&mut self.painted_tiles, self.tiles);
+        let now = frame_now();
+        let motion = theme.motion();
+        if previous != rect
+            && count > 0
+            && self.tiles > 0
+            && count != self.tiles
+            && self.dock_anchor(previous).distance(self.dock_anchor(rect)) < 1.0
+            && (self.across(previous) - self.across(rect)).abs() < 1.0
+            && let Some(source) =
+                tilo_ui_base::RowMotions::<usize>::caused_by_hand(now, motion.reduced())
+        {
+            let rim = self
+                .rim
+                .get_or_insert_with(|| Box::new(MotionValue::new(previous)));
+            // Match the row's reversal from the currently visible pose.
+            rim.snap(rim.get(now));
+            rim.set(
+                rect,
+                ListChange::MOVE.timing(Direction::Enter, motion, source),
+                now,
+            );
+        }
+        let Some(rim) = &mut self.rim else {
+            return rect;
+        };
+        // Follow direct manipulation, resizing and magnification immediately.
+        if rim.target() != rect || motion.reduced() {
+            rim.snap(rect);
+        }
+        if !rim.is_moving(now) {
+            self.rim = None;
+            return rect;
+        }
+        let drawn = rim.get(now);
+        let band = drawn.union(rect);
+        self.rim_damage = band;
+        for shadow in tilo_ui_base::surface::floating_lift(theme) {
+            if let Some(bounds) = tilo_ui_base::surface::shadow_bounds(band, &shadow) {
+                self.rim_damage = self.rim_damage.union(bounds);
+            }
+        }
+        drawn
+    }
+
+    fn paint_body(&mut self, scene: &mut Scene, transform: Affine, theme: &Theme) {
+        let rect = self.painted_band(theme);
         if rect.width() <= 0.0 || rect.height() <= 0.0 {
             return;
         }
@@ -597,18 +659,19 @@ impl Decorator for ChromeBody {
         }
         let run = crate::magnify::RunLayout {
             growth,
+            tiles: (self.reserve && self.shape == ChromeShape::Rounded && !growing).then_some(0),
             edge: self.edge,
             shift,
             spare,
             held: false,
             focus: None,
         };
-        crate::magnify::layout_run(run, || {
+        self.tiles = crate::magnify::layout_run(run, || {
             self.container.apply_layout(taffy, node, origin);
+            crate::magnify::RunLayout::placed_tiles()
         });
-        self.rect = self.container.get_rect();
         if !growing {
-            self.rest_across = Some(self.across(self.rect));
+            self.rest_across = Some(self.across(self.container.get_rect()));
         }
     }
 
@@ -679,7 +742,7 @@ impl Decorator for ChromeBody {
 
     /// The body paints where its content or its own ground changed: a bar at rest draws nothing.
     fn needs_animation_frame(&self) -> bool {
-        self.selection_pending || self.container.needs_animation_frame()
+        self.rim.is_some() || self.selection_pending || self.container.needs_animation_frame()
     }
 
     fn needs_redraw(&self) -> bool {
@@ -688,6 +751,12 @@ impl Decorator for ChromeBody {
 
     fn collect_damage(&self, regions: &mut Vec<Rect>) {
         self.container.collect_damage(regions);
+        if self.rim.is_some() {
+            regions.push(self.rim_damage);
+        }
+        if self.tiles != self.painted_tiles && self.tiles > 0 && self.painted_tiles > 0 {
+            regions.push(self.painted_rect.union(self.container.get_rect()));
+        }
         // The band is the body's own ground, which no content of it marks: a body made of
         // another material repaints all of it.
         if self.dirty || self.selection_pending {

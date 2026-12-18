@@ -1350,3 +1350,98 @@ fn a_centered_dock_keeps_the_drawn_shortcut_when_a_preview_comes_and_goes() {
         assert_eq!(drawn(&mut driver, frame_now())[0].rect, original);
     }
 }
+
+#[test]
+fn a_floating_docks_rim_moves_with_the_running_apps_and_reverses_in_place() {
+    use tilo_process_services::time::testing::with_monotonic_time;
+    use tilo_ui_app::widget::arrange::{Distribute, Part, Row as Shelf};
+    use tilo_ui_base::motion::note_source;
+
+    let face = |id: &str| {
+        Box::new(Magnify::from_props(
+            id,
+            MagnifyProps {
+                active: false,
+                keep: None,
+                destination: None,
+                preview: None,
+                scale: Some(1.25),
+                tile: Some(id.to_owned()),
+                zoom: 0.0,
+                axis: None,
+                body: Some(Box::new(Button::icon_only(id, Icon::X, id))),
+            },
+        ))
+    };
+    let width = |driver: &Driver| {
+        let (width, _) = driver.device_size();
+        driver
+            .render_rgba_transparent()
+            .chunks_exact(width as usize * 4)
+            .map(|line| line.chunks_exact(4).filter(|px| px[3] > 128).count())
+            .max()
+            .unwrap()
+    };
+    for theme in [
+        Theme::dark(),
+        Theme::light(),
+        Theme::light().with_reduce_motion(true),
+    ] {
+        let reduced = theme.motion().reduced();
+        let shelf = Shelf::row().push(face("notes")).push(face("mail"));
+        let chrome = ChromeBody::from_props(
+            "dock",
+            ChromeProps {
+                name: Some("Dock".to_owned()),
+                shape: Some(ChromeShape::Rounded),
+                edge: Some(ChromeEdge::Bottom),
+                material: None,
+                over: None,
+                reserve: true,
+                selected: false,
+                body: Some(Box::new(shelf)),
+            },
+        );
+        let root = Shelf::row()
+            .fill_width()
+            .distribute(Distribute::Center)
+            .push(Box::new(chrome));
+        let mut driver = Driver::for_root(tilo_ui_app::State::new(), root, (480, 120), theme);
+        driver.relayout();
+        let initial = width(&driver);
+        let change = |driver: &mut Driver, add: bool| {
+            note_source(MotionSource::Pointer);
+            driver
+                .with_widget_mut(|dock: &mut ChromeBody| {
+                    let row = tilo_ui_base::widget::Decorator::inner_mut(dock)
+                        .child_mut()
+                        .and_then(|child| child.as_any_mut())
+                        .and_then(|item| item.downcast_mut::<Shelf>())
+                        .expect("running apps");
+                    if add {
+                        row.insert(2, Part::new(face("tasks")));
+                    } else {
+                        assert!(row.remove(2));
+                    }
+                })
+                .expect("floating dock");
+        };
+        let start = Instant::now();
+        with_monotonic_time(start, || change(&mut driver, true));
+        let first = width(&driver);
+        if reduced {
+            assert!(first > initial + 20, "{initial} to {first}");
+            continue;
+        }
+        assert_eq!(initial, first);
+        with_monotonic_time(start + Duration::from_millis(52), || {
+            driver.relayout();
+            let mid = width(&driver);
+            assert!(mid > initial && mid < initial + 50, "{initial} to {mid}");
+            change(&mut driver, false);
+            assert_eq!(width(&driver), mid);
+        });
+        assert!(settle(&mut driver, &mut Vec::new()));
+        assert_eq!(width(&driver), initial);
+    }
+}

@@ -22,6 +22,8 @@ use tilo_ui_base::widget::{DrawChild, Element, Spacer, Widget};
 #[derive(Clone, Copy)]
 pub(crate) struct RunLayout {
     pub growth: f64,
+    /// Count only while placing a resting floating dock.
+    pub tiles: Option<usize>,
     pub edge: ChromeEdge,
     pub shift: Vec2,
     pub spare: f64,
@@ -34,6 +36,7 @@ thread_local! {
     // rested run gives us new pointer anchors for its children.
     static RUN: std::cell::Cell<RunLayout> = const { std::cell::Cell::new(RunLayout {
         growth: 0.0,
+        tiles: None,
         edge: ChromeEdge::Bottom,
         shift: Vec2::ZERO,
         spare: f64::INFINITY,
@@ -76,6 +79,10 @@ fn focused_anchor(widget: &dyn Widget, anchor: Option<Point>) -> Option<Point> {
 }
 
 impl RunLayout {
+    pub(crate) fn placed_tiles() -> usize {
+        RUN.get().tiles.unwrap_or_default()
+    }
+
     /// Resolve the input once per shelf, so the pressed tile and all
     /// neighbours share the same hold and keyboard anchor.
     pub(crate) fn input(shelf: &dyn Widget, reserve: bool) -> Self {
@@ -654,13 +661,20 @@ impl Widget for Magnify {
             };
             target.place(taffy, landing.center());
         }
+        let run = RUN.get();
+        if let Some(tiles) = run.tiles {
+            RUN.set(RunLayout {
+                tiles: Some(tiles.saturating_add(1)),
+                ..run
+            });
+        }
         let RunLayout {
             growth,
             edge,
             shift,
             spare,
             ..
-        } = RUN.get();
+        } = run;
         let resized = (self.spare - spare).abs() > 1e-4;
         self.spare = spare;
         self.run_growth = growth;
