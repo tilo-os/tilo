@@ -8,9 +8,14 @@ use crate::sheet_common::{
     ParsedSheet, ParsedWorkbook, SheetProvider, attr_local, end_local_name, local_name,
 };
 use crate::xml_escape::escape_attr_quotes;
-use quick_xml::events::Event;
-use quick_xml::reader::Reader;
-use std::collections::BTreeMap;
+use quick_xml::events::attributes::Attributes;
+use quick_xml::events::{BytesStart, Event};
+use quick_xml::name::{
+    Namespace,
+    ResolveResult::{Bound, Unbound, Unknown},
+};
+use quick_xml::reader::NsReader;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use tilo_doc::sheet::snapshot::CellType;
 use tilo_doc::sheet::{CellInput, CellView, SheetView, Workbook, WorkbookSnapshot};
@@ -55,7 +60,7 @@ impl OdsCodec {
             .get("content.xml")
             .ok_or_else(|| CodecError::Parse("ods: missing content.xml".into()))?;
         let mut parsed = ParsedWorkbook {
-            sheets: parse_content(content)?,
+            sheets: parse_content(content, pkg.get("styles.xml"))?,
             ..ParsedWorkbook::default()
         };
         if let Some(meta) = pkg.get("meta.xml") {
@@ -90,7 +95,10 @@ impl OdsCodec {
 fn serialize(snap: &WorkbookSnapshot, styles: Option<Vec<u8>>) -> Result<Vec<u8>, CodecError> {
     let mut pkg = crate::package::ZipPackage { parts: Vec::new() };
     pkg.set("mimetype", MIMETYPE.as_bytes().to_vec());
-    pkg.set("content.xml", content_xml(snap).into_bytes());
+    pkg.set(
+        "content.xml",
+        content_xml(snap, styles.as_deref())?.into_bytes(),
+    );
     pkg.set("meta.xml", meta_xml(&snap.properties).into_bytes());
     let has_styles = styles.is_some();
     if let Some(styles) = styles {
@@ -114,6 +122,306 @@ pub fn common_styles_part(office_styles: &str) -> Vec<u8> {
     .into_bytes()
 }
 
+const OFFICE: Namespace<'static> = Namespace(b"urn:oasis:names:tc:opendocument:xmlns:office:1.0");
+const STYLE: Namespace<'static> = Namespace(b"urn:oasis:names:tc:opendocument:xmlns:style:1.0");
+const TABLE: Namespace<'static> = Namespace(b"urn:oasis:names:tc:opendocument:xmlns:table:1.0");
+
+type Xml<'a> = NsReader<&'a [u8]>;
+
+fn xml_char(c: char) -> bool {
+    matches!(c, '\t' | '\n' | '\r' | ' '..='\u{d7ff}' | '\u{e000}'..='\u{fffd}' | '\u{10000}'..)
+}
+
+fn xml_reader(bytes: &[u8]) -> Result<Xml<'_>, CodecError> {
+    // Validate the entire part, including comments and unmodeled content.
+    let text = std::str::from_utf8(bytes).map_err(|e| CodecError::Parse(e.to_string()))?;
+    if !text.chars().all(xml_char) {
+        return Err(CodecError::Parse("ods: invalid XML character".into()));
+    }
+    let mut reader = NsReader::from_str(text);
+    reader.config_mut().enable_all_checks(true);
+    Ok(reader)
+}
+
+// XML 1.0 productions 4 and 4a, excluding the namespace separator.
+fn nc_name(name: &[u8]) -> bool {
+    let Ok(name) = std::str::from_utf8(name) else {
+        return false;
+    };
+    let start = |c| {
+        matches!(c, 'A'..='Z' | 'a'..='z' | '_' | '\u{c0}'..='\u{d6}' |
+        '\u{d8}'..='\u{f6}' | '\u{f8}'..='\u{2ff}' | '\u{370}'..='\u{37d}' |
+        '\u{37f}'..='\u{1fff}' | '\u{200c}'..='\u{200d}' | '\u{2070}'..='\u{218f}' |
+        '\u{2c00}'..='\u{2fef}' | '\u{3001}'..='\u{d7ff}' | '\u{f900}'..='\u{fdcf}' |
+        '\u{fdf0}'..='\u{fffd}' | '\u{10000}'..='\u{effff}')
+    };
+    let mut chars = name.chars();
+    chars.next().is_some_and(start) && chars.all(|c| start(c) ||
+        matches!(c, '-' | '.' | '0'..='9' | '\u{b7}' | '\u{300}'..='\u{36f}' | '\u{203f}'..='\u{2040}'))
+}
+
+fn check_start(reader: &Xml, e: &BytesStart) -> Result<(), CodecError> {
+    let qualified = |name: quick_xml::name::QName| {
+        let (local, prefix) = name.decompose();
+        nc_name(local.as_ref()) && prefix.is_none_or(|p| nc_name(p.as_ref()))
+    };
+    if !qualified(e.name()) || matches!(reader.resolver().resolve_element(e.name()).0, Unknown(_)) {
+        return Err(CodecError::Parse("ods: invalid XML element name".into()));
+    }
+    // Attribute syntax is checked lazily by quick-xml. Consume every
+    // attribute, even on containers, and detect duplicate expanded names.
+    let mut seen = BTreeSet::new();
+    for item in e.attributes() {
+        let a = item.map_err(|err| CodecError::Parse(format!("ods attribute: {err}")))?;
+        let (namespace, local) = reader.resolver().resolve_attribute(a.key);
+        let uri = match namespace {
+            Bound(ns) => Some(ns.into_inner()),
+            Unbound => None,
+            Unknown(_) => return Err(CodecError::Parse("ods: undeclared attribute prefix".into())),
+        };
+        if !qualified(a.key)
+            || !seen.insert((uri, local.into_inner()))
+            || a.value.contains(&b'<')
+            || (a.value.contains(&b'&')
+                && !crate::unescape_attr(&a).is_some_and(|s| s.chars().all(xml_char)))
+        {
+            return Err(CodecError::Parse("ods: invalid XML attribute".into()));
+        }
+    }
+    Ok(())
+}
+
+// ODF uses XML 1.0. BytesDecl's individual accessors can skip malformed
+// fields, so consume the whole declaration in XML 1.0 §2.8 order.
+fn valid_declaration(decl: &[u8], part: &[u8]) -> bool {
+    let Ok(raw) = std::str::from_utf8(decl) else {
+        return false;
+    };
+    let mut version = false;
+    for (index, field) in Attributes::new(raw, "xml".len()).enumerate() {
+        let Ok(field) = field else {
+            return false;
+        };
+        let Ok(name) = std::str::from_utf8(field.key.as_ref()) else {
+            return false;
+        };
+        match (index, name, field.value.as_ref()) {
+            (0, "version", b"1.0") => version = true,
+            (1, "encoding", label)
+                if label.eq_ignore_ascii_case(b"UTF-8")
+                    || (label.eq_ignore_ascii_case(b"US-ASCII") && part.is_ascii()) => {}
+            (1 | 2, "standalone", b"yes" | b"no") => {}
+            _ => return false,
+        }
+        // quick-xml allows adjacent attributes. Each accepted name is
+        // unique and cannot occur in any of the allowed field values.
+        if !raw
+            .split_once(name)
+            .is_some_and(|(prefix, _)| prefix.ends_with([' ', '\t', '\r', '\n']))
+        {
+            return false;
+        }
+    }
+    version
+}
+
+fn next_event<'a>(reader: &mut Xml<'a>) -> Result<Event<'a>, CodecError> {
+    let first = reader.buffer_position() == 0;
+    let remaining = *reader.get_ref();
+    let event = reader
+        .read_event()
+        .map_err(|e| CodecError::Parse(format!("ods xml: {e}")))?;
+    // NsReader tracks open elements with a u16. Reject excessive nesting
+    // before another push, and never use rules from an unfinished document.
+    let level = reader.resolver().level();
+    if level == u16::MAX {
+        return Err(CodecError::Parse("ods: XML nesting too deep".into()));
+    }
+    match &event {
+        Event::Start(e) | Event::Empty(e) => check_start(reader, e)?,
+        Event::Eof if level != 0 => return Err(CodecError::Parse("ods: truncated XML".into())),
+        Event::Decl(decl) if !first || !valid_declaration(decl, remaining) => {
+            return Err(CodecError::Parse("ods: invalid XML declaration".into()));
+        }
+        Event::PI(pi) if pi.target().eq_ignore_ascii_case(b"xml") || !nc_name(pi.target()) => {
+            return Err(CodecError::Parse(
+                "ods: invalid processing instruction target".into(),
+            ));
+        }
+        Event::Text(text) if level == 0 && !text.iter().all(u8::is_ascii_whitespace) => {
+            return Err(CodecError::Parse("ods: text outside XML root".into()));
+        }
+        Event::CData(_) if level == 0 => {
+            return Err(CodecError::Parse("ods: CDATA outside XML root".into()));
+        }
+        Event::GeneralRef(r)
+            if level == 0 || !crate::resolve_general_ref(r).is_some_and(xml_char) =>
+        {
+            return Err(CodecError::Parse("ods: invalid XML reference".into()));
+        }
+        _ => {}
+    }
+    Ok(event)
+}
+
+fn element(reader: &Xml, e: &BytesStart, ns: Namespace, local: &[u8]) -> bool {
+    local_name(e) == local && reader.resolver().resolve_element(e.name()).0 == Bound(ns)
+}
+
+fn attr(
+    reader: &Xml,
+    e: &BytesStart,
+    ns: Namespace,
+    local: &[u8],
+) -> Result<Option<String>, CodecError> {
+    for item in e.attributes() {
+        let a = item.map_err(|err| CodecError::Parse(format!("ods attribute: {err}")))?;
+        let (namespace, name) = reader.resolver().resolve_attribute(a.key);
+        if name.as_ref() == local && namespace == Bound(ns) {
+            return Ok(crate::unescape_attr(&a));
+        }
+    }
+    Ok(None)
+}
+
+struct TableStyle {
+    hidden: Option<bool>,
+    parent: Option<String>,
+}
+
+#[derive(Default)]
+struct TableStyles {
+    common: BTreeMap<String, TableStyle>,
+    automatic: BTreeMap<String, TableStyle>,
+    default_hidden: Option<bool>,
+}
+
+impl TableStyles {
+    fn from_part(xml: Option<&[u8]>) -> Result<Self, CodecError> {
+        let mut styles = Self::default();
+        let Some(xml) = xml else { return Ok(styles) };
+        let mut reader = xml_reader(xml)?;
+        let mut root = false;
+        loop {
+            match next_event(&mut reader)? {
+                Event::Start(e) | Event::Empty(e) if reader.resolver().level() == 1 => {
+                    if root || !element(&reader, &e, OFFICE, b"document-styles") {
+                        return Err(CodecError::Parse("ods: invalid styles.xml root".into()));
+                    }
+                    root = true;
+                }
+                Event::Start(e) if reader.resolver().level() == 2 => {
+                    if element(&reader, &e, OFFICE, b"styles") {
+                        styles.read_group(&mut reader, false)?;
+                    } else if element(&reader, &e, OFFICE, b"automatic-styles") {
+                        styles.read_group(&mut reader, true)?;
+                    }
+                }
+                Event::Eof if !root => {
+                    return Err(CodecError::Parse("ods: missing styles root".into()));
+                }
+                Event::Eof => return Ok(styles),
+                _ => {}
+            }
+        }
+    }
+
+    // ODF 1.2 §§19.498, 20.406. Read only direct table styles in this
+    // container, and table:display only on their own style:table-properties.
+    fn read_group(&mut self, reader: &mut Xml, automatic: bool) -> Result<(), CodecError> {
+        let named = if automatic {
+            &mut self.automatic
+        } else {
+            &mut self.common
+        };
+        let mut current = None;
+        loop {
+            let event = next_event(reader)?;
+            match (reader.resolver().level(), &event) {
+                (2, Event::End(_)) => return Ok(()),
+                (3, Event::Start(e) | Event::Empty(e)) => {
+                    current = None;
+                    if !element(reader, e, STYLE, b"style")
+                        && !element(reader, e, STYLE, b"default-style")
+                    {
+                        continue;
+                    }
+                    if attr(reader, e, STYLE, b"family")?.as_deref() != Some("table") {
+                        continue;
+                    }
+                    if local_name(e) == b"default-style" {
+                        if !automatic {
+                            current = Some(&mut self.default_hidden);
+                        }
+                    } else if let Some(name) =
+                        attr(reader, e, STYLE, b"name")?.filter(|s| !s.is_empty())
+                    {
+                        let std::collections::btree_map::Entry::Vacant(entry) = named.entry(name)
+                        else {
+                            return Err(CodecError::Parse("ods: duplicate table style".into()));
+                        };
+                        let style = entry.insert(TableStyle {
+                            parent: attr(reader, e, STYLE, b"parent-style-name")?,
+                            hidden: None,
+                        });
+                        current = Some(&mut style.hidden);
+                    }
+                }
+                (4, Event::Start(e) | Event::Empty(e))
+                    if element(reader, e, STYLE, b"table-properties") =>
+                {
+                    if let Some(hidden) = current.take() {
+                        *hidden = match attr(reader, e, TABLE, b"display")?.as_deref() {
+                            Some("false" | "0") => Some(true),
+                            Some("true" | "1") => Some(false),
+                            None => None,
+                            Some(_) => {
+                                return Err(CodecError::Parse("ods: invalid table:display".into()));
+                            }
+                        };
+                    }
+                }
+                (_, Event::Eof) => return Err(CodecError::Parse("ods: truncated styles".into())),
+                _ => {}
+            }
+        }
+    }
+
+    // Only the initial reference can select an automatic style. All parent
+    // lookups use common styles (ODF 1.2 §§16.2, 19.506). Consume parent links
+    // to terminate cycles and cache shared chains without recursive descent.
+    fn hidden(&mut self, mut name: Option<String>) -> bool {
+        let mut automatic = name.as_ref().and_then(|key| self.automatic.get_mut(key));
+        if let Some(style) = automatic.as_deref_mut() {
+            if let Some(hidden) = style.hidden {
+                return hidden;
+            }
+            name = style.parent.take();
+        }
+        let mut path = Vec::new();
+        let mut hidden = self.default_hidden.unwrap_or(false);
+        while let Some(key) = name
+            && let Some(style) = self.common.get_mut(&key)
+        {
+            if let Some(value) = style.hidden {
+                hidden = value;
+                break;
+            }
+            name = style.parent.take();
+            path.push(key);
+        }
+        for key in path {
+            if let Some(style) = self.common.get_mut(&key) {
+                style.hidden = Some(hidden);
+            }
+        }
+        if let Some(style) = automatic {
+            style.hidden = Some(hidden);
+        }
+        hidden
+    }
+}
+
 /// Parses the spreadsheet body: `table:table` → `table:table-row` →
 /// `table:table-cell`, positional, honouring column/row repeats and formulas.
 /// A repeated *populated* cell or row is expanded to every position it
@@ -123,9 +431,12 @@ pub fn common_styles_part(office_styles: &str) -> Vec<u8> {
     clippy::too_many_lines,
     reason = "one streaming pass keeps every table/row/cell state transition in a single auditable match"
 )]
-fn parse_content(xml: &[u8]) -> Result<Vec<ParsedSheet>, CodecError> {
-    let s = std::str::from_utf8(xml).map_err(|e| CodecError::Parse(e.to_string()))?;
-    let mut reader = Reader::from_str(s);
+fn parse_content(xml: &[u8], styles: Option<&[u8]>) -> Result<Vec<ParsedSheet>, CodecError> {
+    let mut styles = TableStyles::from_part(styles)?;
+    let mut reader = xml_reader(xml)?;
+    // Automatic styles in styles.xml belong to that file alone.
+    styles.automatic.clear();
+    let mut root = false;
 
     let mut sheets: Vec<ParsedSheet> = Vec::new();
     let mut row: u32 = 0; // last-used 1-based row index
@@ -138,16 +449,26 @@ fn parse_content(xml: &[u8]) -> Result<Vec<ParsedSheet>, CodecError> {
     let mut in_text_p = false;
 
     loop {
-        match reader
-            .read_event()
-            .map_err(|e| CodecError::Parse(format!("content xml: {e}")))?
-        {
-            Event::Start(e) | Event::Empty(e) if local_name(&e) == b"table" => {
-                let name = attr_local(&e, b"name").unwrap_or_else(|| "Sheet".to_string());
+        match next_event(&mut reader)? {
+            Event::Start(e) | Event::Empty(e) if reader.resolver().level() == 1 => {
+                if root || !element(&reader, &e, OFFICE, b"document-content") {
+                    return Err(CodecError::Parse("ods: invalid content.xml root".into()));
+                }
+                root = true;
+            }
+            Event::Start(e)
+                if reader.resolver().level() == 2
+                    && element(&reader, &e, OFFICE, b"automatic-styles") =>
+            {
+                styles.read_group(&mut reader, true)?;
+            }
+            Event::Start(e) | Event::Empty(e) if element(&reader, &e, TABLE, b"table") => {
+                let name =
+                    attr(&reader, &e, TABLE, b"name")?.unwrap_or_else(|| "Sheet".to_string());
                 sheets.push(ParsedSheet {
                     name,
                     cells: Vec::new(),
-                    hidden: false,
+                    hidden: styles.hidden(attr(&reader, &e, TABLE, b"style-name")?),
                 });
                 row = 0;
             }
@@ -227,6 +548,9 @@ fn parse_content(xml: &[u8]) -> Result<Vec<ParsedSheet>, CodecError> {
             }
             Event::GeneralRef(r) if in_text_p => {
                 cur.text.extend(crate::resolve_general_ref(&r));
+            }
+            Event::Eof if !root => {
+                return Err(CodecError::Parse("ods: missing content root".into()));
             }
             Event::Eof => break,
             _ => {}
@@ -363,18 +687,46 @@ fn resolve_cell(cell: &OdsCell) -> Option<CellInput> {
 
 const CONTENT_NS: &str = r#"xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:of="urn:oasis:names:tc:opendocument:xmlns:of:1.2" xmlns:calcext="urn:org:documentfoundation:names:experimental:calc:xmlns:calcext:1.0""#;
 
-fn content_xml(snap: &WorkbookSnapshot) -> String {
+fn content_xml(snap: &WorkbookSnapshot, styles: Option<&[u8]>) -> Result<String, CodecError> {
+    let styles = TableStyles::from_part(styles).map_err(|e| CodecError::Export(e.to_string()))?;
+    let default_hidden = styles.default_hidden.unwrap_or(false);
+    let mut automatic = String::new();
+    let mut style_attr = String::new();
+    // Only sheets differing from the preserved table default need a style.
+    if snap
+        .sheets
+        .iter()
+        .any(|sheet| sheet.hidden != default_hidden)
+    {
+        let mut suffix = 1usize;
+        while styles.common.contains_key(&format!("ta{suffix}"))
+            || styles.automatic.contains_key(&format!("ta{suffix}"))
+        {
+            suffix = suffix.saturating_add(1);
+        }
+        // The override shows sheets for a hidden default, and hides them otherwise.
+        let display = default_hidden;
+        automatic = format!(
+            r#"<office:automatic-styles xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0"><style:style style:name="ta{suffix}" style:family="table"><style:table-properties table:display="{display}"/></style:style></office:automatic-styles>"#
+        );
+        style_attr = format!(r#" table:style-name="ta{suffix}""#);
+    }
     let mut tables = String::new();
     for sheet in &snap.sheets {
-        tables.push_str(&table_xml(sheet));
+        let attr = if sheet.hidden == default_hidden {
+            ""
+        } else {
+            &style_attr
+        };
+        tables.push_str(&table_xml(sheet, attr));
     }
-    format!(
+    Ok(format!(
         r#"<?xml version="1.0" encoding="UTF-8"?>
-<office:document-content {CONTENT_NS}><office:body><office:spreadsheet>{tables}</office:spreadsheet></office:body></office:document-content>"#
-    )
+<office:document-content {CONTENT_NS}>{automatic}<office:body><office:spreadsheet>{tables}</office:spreadsheet></office:body></office:document-content>"#
+    ))
 }
 
-fn table_xml(sheet: &SheetView) -> String {
+fn table_xml(sheet: &SheetView, style_attr: &str) -> String {
     let mut by_row: BTreeMap<u32, Vec<&CellView>> = BTreeMap::new();
     let mut max_col = 1u32;
     for c in &sheet.cells {
@@ -410,7 +762,7 @@ fn table_xml(sheet: &SheetView) -> String {
         prev_row = row;
     }
     format!(
-        r#"<table:table table:name="{}"><table:table-column table:number-columns-repeated="{}"/>{}</table:table>"#,
+        r#"<table:table table:name="{}"{style_attr}><table:table-column table:number-columns-repeated="{}"/>{}</table:table>"#,
         escape_attr_quotes(&sheet.name),
         max_col,
         rows_xml

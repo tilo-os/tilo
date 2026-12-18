@@ -16,7 +16,12 @@ fn zip_of(entries: &[(&str, Vec<u8>)]) -> Vec<u8> {
     let mut zw = ZipWriter::new(Cursor::new(Vec::new()));
     let opts = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
     for (name, data) in entries {
-        zw.start_file(*name, opts).unwrap();
+        let options = if *name == "mimetype" {
+            opts.compression_method(CompressionMethod::Stored)
+        } else {
+            opts
+        };
+        zw.start_file(*name, options).unwrap();
         zw.write_all(data).unwrap();
     }
     zw.finish().unwrap().into_inner()
@@ -589,4 +594,395 @@ fn ods_with(table_xml: &str) -> Vec<u8> {
         ),
         ("content.xml", content.into_bytes()),
     ])
+}
+
+#[test]
+fn ods_table_styles_control_sheet_visibility() {
+    // Independent ODF package, including an automatic style derived from a common one.
+    let content = br#"<office:document-content office:version="1.2"
+        xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0"
+        xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0"
+        xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0"
+        xmlns:of="urn:oasis:names:tc:opendocument:xmlns:of:1.2">
+      <office:automatic-styles>
+        <style:style style:name="ta2" style:family="table"><style:table-properties table:display="false"/></style:style>
+        <style:style style:name="ta3" style:family="table" style:parent-style-name="ta1"/>
+        <style:style style:name="ta4" style:family="table" style:parent-style-name="ta1"><style:table-properties table:display="true"/></style:style>
+      </office:automatic-styles>
+      <office:body><office:spreadsheet>
+        <table:table table:name="First"><table:table-column/><table:table-row><table:table-cell/></table:table-row></table:table>
+        <table:table table:name="A &amp; B" table:style-name="ta2"><table:table-column/><table:table-row>
+          <table:table-cell table:style-name="amount" table:formula="of:=3*7" office:value-type="float" office:value="21"/>
+        </table:table-row></table:table>
+        <table:table table:name="Inherited" table:style-name="ta3"><table:table-column/><table:table-row><table:table-cell/></table:table-row></table:table>
+        <table:table table:name="Last" table:style-name="ta4"><table:table-column/><table:table-row><table:table-cell/></table:table-row></table:table>
+      </office:spreadsheet></office:body>
+    </office:document-content>"#;
+    let styles = br##"<office:document-styles office:version="1.2"
+        xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0"
+        xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0"
+        xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0"
+        xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0">
+      <office:styles>
+        <style:style style:name="ta1" style:family="table"><style:table-properties table:display="false"/></style:style>
+        <style:style style:name="amount" style:family="table-cell"><style:table-cell-properties fo:background-color="#ff9900"/></style:style>
+      </office:styles>
+    </office:document-styles>"##;
+    let bytes = styled_ods(content, styles);
+    let parsed = OdsCodec::parse(&bytes).unwrap();
+    assert_eq!(
+        parsed
+            .sheets
+            .iter()
+            .map(|s| (s.name.as_str(), s.hidden))
+            .collect::<Vec<_>>(),
+        [
+            ("First", false),
+            ("A & B", true),
+            ("Inherited", true),
+            ("Last", false)
+        ]
+    );
+    assert_eq!(parsed.preserved["styles.xml"], styles);
+    let amount = &parsed.sheets[1].cells[0].1;
+    assert_eq!(amount.style.as_deref(), Some("amount"));
+    assert_eq!(amount.formula.as_deref(), Some("of:=3*7"));
+    assert_eq!(amount.value, "21");
+    let mut cell = number_cell("A1", "21", Some("amount"));
+    cell.formula = Some("of:=3*7".into());
+    let mut snap = snapshot_of(vec![
+        ("First", vec![]),
+        ("A & B", vec![cell]),
+        ("Inherited", vec![]),
+        ("Last", vec![]),
+    ]);
+    snap.sheets[1].hidden = true;
+    snap.sheets[2].hidden = true;
+    let out = OdsCodec::export_snapshot(&snap, &parsed.preserved).unwrap();
+    assert_eq!(OdsCodec::parse(&out).unwrap(), parsed);
+}
+
+#[test]
+fn ods_unstyled_and_default_table_visibility() {
+    let legacy = OdsCodec::parse(&sample_ods()).unwrap();
+    assert!(legacy.sheets.iter().all(|sheet| !sheet.hidden));
+
+    let mut snap = snapshot_of(vec![("Shown", vec![]), ("Hidden", vec![])]);
+    snap.sheets[1].hidden = true;
+    let styles = tilo_doc_codecs::ods::common_styles_part(
+        r#"<style:default-style style:family="table"><style:table-properties table:display="false"/></style:default-style>"#,
+    );
+    for preserved in [
+        std::collections::BTreeMap::new(),
+        std::collections::BTreeMap::from([("styles.xml".to_owned(), styles)]),
+    ] {
+        let bytes = OdsCodec::export_snapshot(&snap, &preserved).unwrap();
+        let parsed = OdsCodec::parse(&bytes).unwrap();
+        assert!(!parsed.sheets[0].hidden);
+        assert!(parsed.sheets[1].hidden);
+        assert_eq!(parsed.preserved, preserved);
+    }
+}
+
+fn styled_ods(content: &[u8], styles: &[u8]) -> Vec<u8> {
+    let manifest = br#"<manifest:manifest xmlns:manifest="urn:oasis:names:tc:opendocument:xmlns:manifest:1.0" manifest:version="1.2">
+      <manifest:file-entry manifest:full-path="/" manifest:media-type="application/vnd.oasis.opendocument.spreadsheet"/>
+      <manifest:file-entry manifest:full-path="content.xml" manifest:media-type="text/xml"/>
+      <manifest:file-entry manifest:full-path="styles.xml" manifest:media-type="text/xml"/>
+    </manifest:manifest>"#;
+    zip_of(&[
+        (
+            "mimetype",
+            b"application/vnd.oasis.opendocument.spreadsheet".to_vec(),
+        ),
+        ("content.xml", content.to_vec()),
+        ("styles.xml", styles.to_vec()),
+        ("META-INF/manifest.xml", manifest.to_vec()),
+    ])
+}
+
+const HIDE: &str = r#"<style:style style:name="Base" style:family="table"><style:table-properties table:display="false"/></style:style>"#;
+const SHOW: &str = r#"<style:style style:name="Base" style:family="table"><style:table-properties table:display="true"/></style:style>"#;
+const CHILD: &str =
+    r#"<style:style style:name="Local" style:family="table" style:parent-style-name="Base"/>"#;
+
+fn visibility_parts(
+    common: &str,
+    auxiliary: &str,
+    automatic: &str,
+    reference: &str,
+) -> (String, String) {
+    let ns = r#"xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0"
+        xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0"
+        xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0"
+        xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0"
+        xmlns:t="urn:oasis:names:tc:opendocument:xmlns:table:1.0"
+        xmlns:s="urn:oasis:names:tc:opendocument:xmlns:style:1.0"
+        xmlns:x="urn:example:custom" office:version="1.2""#;
+    let styles = format!(
+        "<office:document-styles {ns}><office:styles>{common}</office:styles>
+        <office:automatic-styles>{auxiliary}</office:automatic-styles></office:document-styles>"
+    );
+    let content = format!(
+        r#"<office:document-content {ns}><office:automatic-styles>{automatic}</office:automatic-styles>
+        <office:body><office:spreadsheet>
+        <table:table table:name="Inventory"><table:table-column/><table:table-row><table:table-cell office:value-type="string"><text:p>Apples</text:p></table:table-cell></table:table-row></table:table>
+        <table:table table:name="Notes" table:style-name="{reference}"><table:table-column/><table:table-row><table:table-cell office:value-type="string"><text:p>Rates</text:p></table:table-cell></table:table-row></table:table>
+        </office:spreadsheet></office:body></office:document-content>"#
+    );
+    (content, styles)
+}
+
+fn check_visibility((content, styles): (String, String), hidden: bool) {
+    let parsed = OdsCodec::parse(&styled_ods(content.as_bytes(), styles.as_bytes())).unwrap();
+    assert_eq!(parsed.sheets.len(), 2);
+    assert!(!parsed.sheets[0].hidden);
+    assert_eq!(parsed.sheets[0].cells[0].1.value, "Apples");
+    assert_eq!(parsed.sheets[1].name, "Notes");
+    assert_eq!(parsed.sheets[1].cells[0].1.value, "Rates");
+    assert_eq!(parsed.sheets[1].hidden, hidden);
+}
+
+#[test]
+fn ods_visibility_content_automatic_cannot_shadow_parent() {
+    check_visibility(
+        visibility_parts(HIDE, "", &format!("{SHOW}{CHILD}"), "Local"),
+        true,
+    );
+    check_visibility(visibility_parts(HIDE, "", SHOW, "Base"), false);
+}
+
+#[test]
+fn ods_visibility_styles_automatic_cannot_shadow_parent() {
+    check_visibility(visibility_parts(HIDE, SHOW, CHILD, "Local"), true);
+    check_visibility(visibility_parts(HIDE, SHOW, "", "Base"), true);
+}
+
+#[test]
+fn ods_visibility_automatic_only_parent_is_ignored() {
+    check_visibility(
+        visibility_parts("", "", &format!("{HIDE}{CHILD}"), "Local"),
+        false,
+    );
+    check_visibility(visibility_parts("", HIDE, "", "Base"), false);
+}
+
+#[test]
+fn ods_visibility_namespaces_and_attribute_order() {
+    let foreign = HIDE.replace("table:display", r#"x:display="true" t:display"#);
+    check_visibility(visibility_parts("", "", &foreign, "Base"), true);
+    for attrs in [
+        r#"x:display="true" t:display="false""#,
+        r#"t:display="false" x:display="true""#,
+    ] {
+        let automatic = format!(
+            r#"<s:style x:name="Other" s:name="Base" x:family="chart" s:family="table">
+            <s:table-properties {attrs}/></s:style>"#
+        );
+        let (content, styles) = visibility_parts("", "", &automatic, "Base");
+        let content = content
+            .replace("table:style-name", r#"x:style-name="Other" t:style-name"#)
+            .replace("table:name=", r#"x:name="Other" t:name="#);
+        check_visibility((content, styles), true);
+    }
+    for foreign in [
+        HIDE.replace("table:display", "x:display"),
+        HIDE.replace("style:table-properties", "x:table-properties"),
+        HIDE.replace("style:style", "x:style"),
+        HIDE.replace("table:display", "display"),
+    ] {
+        check_visibility(visibility_parts("", "", &foreign, "Base"), false);
+    }
+}
+
+#[test]
+fn ods_visibility_rejects_truncated_styles() {
+    let (content, styles) = visibility_parts(HIDE, "", "", "Base");
+    let (unfinished, _) = styles.split_once("</office:styles>").unwrap();
+    assert!(OdsCodec::parse(&styled_ods(content.as_bytes(), unfinished.as_bytes())).is_err());
+    let (unfinished, _) = content.split_once("</office:automatic-styles>").unwrap();
+    assert!(OdsCodec::parse(&styled_ods(unfinished.as_bytes(), styles.as_bytes())).is_err());
+}
+
+#[test]
+fn ods_visibility_inheritance_is_scoped_and_cycle_safe() {
+    let parent = r#"<s:style s:family="table" s:name="Mid" s:parent-style-name="Base"/>"#;
+    let child = CHILD.replace("Base", "Mid");
+    let common = format!("{parent}{HIDE}");
+    check_visibility(visibility_parts(&common, "", &child, "Local"), true);
+    let cycle = parent.replace("Base", "Local");
+    check_visibility(
+        visibility_parts(&format!("{cycle}{child}"), "", "", "Local"),
+        false,
+    );
+    let other_family = SHOW.replace(r#"family="table""#, r#"family="table-cell""#);
+    check_visibility(
+        visibility_parts(&format!("{HIDE}{other_family}"), "", CHILD, "Local"),
+        true,
+    );
+    let (content, styles) = visibility_parts("", "", HIDE, "Base");
+    check_visibility(
+        (
+            content.replace("office:automatic-styles", "x:automatic-styles"),
+            styles,
+        ),
+        false,
+    );
+    let (content, styles) = visibility_parts("", "", HIDE, "Base");
+    check_visibility(
+        (
+            content.replace(
+                "table:display",
+                r#"xmlns:table="urn:example:custom" table:display"#,
+            ),
+            styles,
+        ),
+        false,
+    );
+}
+
+#[test]
+fn ods_visibility_rejects_ambiguous_or_incomplete_rules() {
+    for invalid in [
+        format!("{HIDE}{SHOW}"),
+        HIDE.replace("table:display", r#"t:display="true" table:display"#),
+        HIDE.replace("table:display", "broken table:display"),
+        HIDE.replace("false", "maybe"),
+        HIDE.replace("</style:style>", "</style:other>"),
+    ] {
+        let (content, styles) = visibility_parts(&invalid, "", "", "Base");
+        assert!(OdsCodec::parse(&styled_ods(content.as_bytes(), styles.as_bytes())).is_err());
+    }
+    let (content, styles) = visibility_parts("", "", HIDE, "Base");
+    let (unfinished, _) = content.split_once("</office:document-content>").unwrap();
+    assert!(OdsCodec::parse(&styled_ods(unfinished.as_bytes(), styles.as_bytes())).is_err());
+    let (content, styles) = visibility_parts("", "", &"<x:n>".repeat(65_536), "Base");
+    assert!(OdsCodec::parse(&styled_ods(content.as_bytes(), styles.as_bytes())).is_err());
+}
+
+#[test]
+fn malformed_ods_parts_never_apply_partial_visibility_or_cells() {
+    let (content, styles) = visibility_parts(HIDE, "", CHILD, "Local");
+    let mut invalid_utf8 = styles.as_bytes().to_vec();
+    invalid_utf8.extend_from_slice(b"<!--\xff-->");
+    let mut wb = Workbook::new();
+    let id = wb.add_sheet("Existing");
+    assert!(wb.set_cell(&id, "D5", CellInput::number("8")));
+    let before = wb.materialize();
+    let versions = wb.versions().len();
+    for invalid in [
+        format!("{styles}invalid trailer").into_bytes(),
+        styles
+            .replace("<office:styles>", "<office:styles broken>")
+            .into_bytes(),
+        invalid_utf8,
+        format!("text{styles}").into_bytes(),
+        format!("{styles}<![CDATA[extra]]>").into_bytes(),
+        format!("{styles}<!--bad--comment-->").into_bytes(),
+        styles
+            .replace("<office:styles>", "<office:styles x:a='&missing;'>")
+            .into_bytes(),
+        styles
+            .replace("<office:styles>", "<office:styles t:a='1' table:a='2'>")
+            .into_bytes(),
+        styles
+            .replace("<office:styles>", "<office:styles undeclared:a='1'>")
+            .into_bytes(),
+        styles
+            .replace("<office:styles>", "<office:styles 3bad='1'>")
+            .into_bytes(),
+    ] {
+        let bytes = styled_ods(content.as_bytes(), &invalid);
+        assert!(OdsCodec::parse(&bytes).is_err());
+        assert!(OdsCodec.import(&bytes, &mut wb).is_err());
+        assert_eq!(wb.materialize(), before);
+        assert_eq!(wb.versions().len(), versions);
+    }
+    let invalid = format!("{content}after");
+    assert!(
+        OdsCodec
+            .import(&styled_ods(invalid.as_bytes(), styles.as_bytes()), &mut wb)
+            .is_err()
+    );
+    assert_eq!(wb.materialize(), before);
+    assert_eq!(wb.versions().len(), versions);
+}
+
+#[test]
+fn large_ods_styles_accept_unicode_and_legal_xml_miscellany() {
+    let mut common = String::new();
+    for index in 0..10_000 {
+        write!(common, r#"<s:style s:family="table" s:name="表{index}"/>"#).unwrap();
+    }
+    common.push_str(&HIDE.replace("Base", "非表示"));
+    let (content, styles) =
+        visibility_parts(&common, "", &CHILD.replace("Base", "非表示"), "Local");
+    let styles = styles
+        .replace("xmlns:t=", "xmlns:別名=")
+        .replace("table:display", "別名:display");
+    let styles = format!(
+        "<?xml version='1.0' encoding='UTF-8'?>\n<!-- avant -->{styles}\n<?note fin?><!-- 後 -->\n"
+    );
+    check_visibility((content, styles), true);
+}
+
+#[test]
+fn ods_declarations_allow_xml_whitespace_bom_and_compatible_encodings() {
+    let (content, styles) = visibility_parts(HIDE, "", CHILD, "Local");
+    for prefix in [
+        "\u{feff}",
+        "<?xml version='1.0'?>",
+        "<?xml version='1.0' standalone='yes'?>",
+        "<?xml version='1.0' encoding='us-ASCII' standalone='no'?>",
+        "\u{feff}<?xml\nversion \t= \"1.0\"\r\nencoding= 'uTf-8'\tstandalone ='yes'  ?>\n<!-- 雪 -->",
+        "<?xml-stylesheet type='text/xsl' href='local.xsl'?>",
+    ] {
+        check_visibility(
+            (format!("{prefix}{content}"), format!("{prefix}{styles}")),
+            true,
+        );
+    }
+}
+
+#[test]
+fn ods_invalid_declarations_reject_either_part_before_workbook_changes() {
+    let (content, styles) = visibility_parts(HIDE, "", CHILD, "Local");
+    let mut wb = Workbook::new();
+    let id = wb.add_sheet("Existing");
+    assert!(wb.set_cell(&id, "D5", CellInput::number("8")));
+    let before = wb.materialize();
+    let versions = wb.versions().len();
+    for prefix in [
+        "<?xml?>",
+        "<?XML version='1.0'?>",
+        "<?xml encoding='UTF-8'?>",
+        "<?xml version='1.1'?>",
+        "<?xml version='1.0' broken?>",
+        "<?xml version='1.0' extra='yes'?>",
+        "<?xml version='1.0' standalone='maybe'?>",
+        "<?xml version='1.0' standalone='YES'?>",
+        "<?xml version='1.0' encoding='UTF-16'?>",
+        "<?xml version='1.0' encoding='ISO-8859-1'?>",
+        "<?xml version='1.0' encoding='US-ASCII'?><!-- 雪 -->",
+        "\u{feff}<?xml version='1.0' encoding='US-ASCII'?>",
+        "<?xml version='1.0' version='1.0'?>",
+        "<?xml version='1.0' encoding='UTF-8' encoding='UTF-8'?>",
+        "<?xml version='1.0' standalone='yes' standalone='no'?>",
+        "<?xml encoding='UTF-8' version='1.0'?>",
+        "<?xml version='1.0' standalone='no' encoding='UTF-8'?>",
+        "<?xml version='1.0'encoding='UTF-8'?>",
+        "<?xml version='1.0' encoding='UTF-8'standalone='no'?>",
+        " <?xml version='1.0'?>",
+        "<?xml version='1.0'?><?xml version='1.0'?>",
+    ] {
+        for bytes in [
+            styled_ods(format!("{prefix}{content}").as_bytes(), styles.as_bytes()),
+            styled_ods(content.as_bytes(), format!("{prefix}{styles}").as_bytes()),
+        ] {
+            assert!(OdsCodec::parse(&bytes).is_err(), "{prefix}");
+            assert!(OdsCodec.import(&bytes, &mut wb).is_err(), "{prefix}");
+            assert_eq!(wb.materialize(), before);
+            assert_eq!(wb.versions().len(), versions);
+        }
+    }
 }
