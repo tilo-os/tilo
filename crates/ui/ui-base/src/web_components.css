@@ -1815,7 +1815,7 @@ button.w-change-mark {
      across the grid row. Short names still take a single line. */
   &:has(.w-text.path.multiline + .w-row) {
     padding-block: 12px;
-    & > .w-card-body { flex: 1; }
+    & > .w-card-body, & > .w-card-body > .w-col:only-child { flex: 1; }
     & :is(.w-drag-source, .w-drop-target, .w-col:has(> .w-text.path)) { height: 100%; }
     & .w-text.path.role-label {
       font-size: var(--tilo-label-size, 13px);

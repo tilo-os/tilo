@@ -207,3 +207,50 @@ fn a_middle_press_runs_the_cards_own_command_over_its_content() {
     let fired: Vec<String> = queue.take().into_iter().map(|fired| fired.event).collect();
     assert_eq!(fired, ["open"], "a left press still activates the card");
 }
+
+#[test]
+fn a_corner_action_preserves_the_height_of_a_wrapped_caption() {
+    use crate::widget::arrange::{Grid, Stack};
+    use tilo_ui_base::component::Described as _;
+
+    let card = |tools: Vec<Element>| -> Element {
+        let body = Stack::stack()
+            .push(Box::new(
+                Container::new().with_no_padding().with_height(70.0),
+            ))
+            .push(Box::new(
+                Text::new("Budget for the November field workshop.csv")
+                    .with_lines(Some(2))
+                    .with_truncate(true),
+            ))
+            .push(Box::new(Text::new("46 kB")));
+        Box::new(Card::from_props(
+            "file",
+            CardProps {
+                body: vec![Box::new(body)],
+                tools,
+                ..CardProps::default()
+            },
+        ))
+    };
+    let mut grid = Grid::columns(2)
+        .hugging()
+        .push(card(Vec::new()))
+        .push(card(vec![Box::new(Button::new("pick", "Select"))]));
+    let mut heights = Vec::new();
+    for width in [360.0, 1080.0, 360.0] {
+        crate::test_support::host_solve(&mut grid, width, 600.0);
+        let cards = grid.children();
+        let plain = cards[0].get_rect();
+        let selectable = cards[1].get_rect();
+        assert!(
+            (plain.height() - selectable.height()).abs() <= 1.0,
+            "corner action changed caption space at {width}: {plain:?}, {selectable:?}"
+        );
+        heights.push(selectable.height());
+    }
+    assert!(
+        heights[0] > heights[1] && heights[0] == heights[2],
+        "{heights:?}"
+    );
+}

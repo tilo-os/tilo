@@ -3507,7 +3507,7 @@ test('a touch file grid keeps two columns, folder navigation and selection separ
     document.head.appendChild(document.createElement('style')).textContent = ${JSON.stringify(css)};
     const nav = '<button class="w-btn plain icon-only">←</button>';
     const card = name => '<section class="w-card interactive" tabindex="0"><div class="w-card-body">' +
-      '<div class="w-layer"><div class="w-drag-source"><div class="w-col">' +
+      '<div class="w-col"><div class="w-drag-source"><div class="w-col">' +
       '<div class="w-row" style="justify-content:center"><span class="w-icon file-preview"></span></div>' +
       '<span class="w-text role-label path multiline">' + name + '</span>' +
       '<div class="w-row"><span>CSV</span><span>46 kB</span></div></div></div></div></div><div class="w-hover-toolbar">' +

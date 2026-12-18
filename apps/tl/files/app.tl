@@ -4416,7 +4416,9 @@ view entry_grid(f: Files, s: Session, entries: List<Entry>, chosen: List<Text>) 
                 ui.Card(accessible_name: e.name, selected: selected) {
                     on activate: if e.folder { go(f, e.path) } else { open_entry(f, e.path) }
                     body: {
-                        layers {
+                        // The menu attaches to the whole stack. Let the filename wrap at
+                        // the card's actual width before the grid measures this row.
+                        stack {
                             ui.ContextMenu {
                                 ui.MenuItem(
                                     if selected { "Deselect" } else { "Select" },

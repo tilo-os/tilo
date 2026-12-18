@@ -72,7 +72,9 @@ impl Layout for LayersLayout {
             style.size.height = length(0.0_f32);
             style.min_size.height = length(0.0_f32);
             style.justify_content = Some(taffy::JustifyContent::Center);
-            if self.toolbar {
+        }
+        if self.toolbar {
+            if part.at.is_some() {
                 style.position = taffy::Position::Absolute;
                 style.inset.top = length(0.0_f32);
                 match self.direction {
@@ -80,8 +82,6 @@ impl Layout for LayersLayout {
                     Direction::Rtl => style.inset.left = length(0.0_f32),
                 }
             }
-        }
-        if self.toolbar {
             return style;
         }
         let cell = taffy::Line {
@@ -133,6 +133,13 @@ impl Arranged<LayersLayout> {
         part.at = Some(at);
         self.parts.push(part);
         self
+    }
+
+    /// Corner controls sit inside a card without contributing to its height.
+    #[must_use]
+    pub(crate) fn with_corner_toolbar(mut self, child: tilo_ui_base::widget::Element) -> Self {
+        self.layout.toolbar = true;
+        self.push_at(child, super::units::At::TopTrailing)
     }
 
     /// A transcript row sets the height. The hover controls float over its top edge.

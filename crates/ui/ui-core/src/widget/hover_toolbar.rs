@@ -192,7 +192,7 @@ impl HoverToolbar {
             Stands::Straddling => Layers::layers().push_part(row).with_toolbar(Box::new(face)),
             Stands::Corner => Layers::layers()
                 .push_part(row)
-                .push_at(Box::new(face), At::TopTrailing),
+                .with_corner_toolbar(Box::new(face)),
             // Inside the row's trailing edge, vertically centred, never overflowing neighbours.
             Stands::Trailing => Layers::layers()
                 .push_part(row)
