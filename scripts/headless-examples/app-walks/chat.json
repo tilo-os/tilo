@@ -393,6 +393,10 @@
     {
       "id": "assistant",
       "said": "Make the workspace's assistant from its Assistant section",
+      "requires": [
+        "open",
+        "model"
+      ],
       "ops": {
         "tl": [
           {
@@ -423,6 +427,9 @@
     {
       "id": "assistant-job",
       "said": "Start a sub-agent with a job, handed to the assistant in the conversation it answers in",
+      "requires": [
+        "assistant"
+      ],
       "ops": {
         "tl": [
           {
@@ -460,6 +467,9 @@
     {
       "id": "supervision",
       "said": "See how the assistant stands, the model it plans with and what it spent",
+      "requires": [
+        "assistant"
+      ],
       "ops": {
         "tl": [
           {
@@ -482,6 +492,9 @@
     {
       "id": "standing",
       "said": "The Sub-agents place, where each sub-agent's job, role and standing stand",
+      "requires": [
+        "supervision"
+      ],
       "ops": {
         "tl": [
           {
