@@ -137,6 +137,32 @@ fn a_program_tilo_cannot_vouch_for_is_asked_before_it_works_as_the_persons_agent
         serde_json::from_str::<Value>(&line).unwrap()
     };
 
+    // A connection that goes away without a stable process identity
+    // leaves no approval behind for the next program to collect.
+    for pid in [None, Some(u32::MAX)] {
+        assert!(asks.let_in_within(pid, Duration::ZERO).is_err());
+        assert!(
+            asks.store.waiting_in(&asks.workspace).iter().all(|row| !row
+                .asked
+                .facts
+                .words
+                .contains(AS_YOUR_AGENT)),
+            "the disconnected program's question should be gone"
+        );
+    }
+
+    // A late answer follows the same live process to its next connection.
+    // That connection consumes the answer, so the next one must ask again.
+    let pid = std::process::id();
+    if tilo_process::start_time(pid).is_some() {
+        assert!(asks.let_in_within(Some(pid), Duration::ZERO).is_err());
+        person_answers(&asks, AS_YOUR_AGENT, Offer::Approve);
+        assert_eq!(
+            initialized()["result"]["serverInfo"]["name"],
+            "tilo-runtime"
+        );
+    }
+
     let declined = std::thread::spawn(initialized.clone());
     let asked = person_answers(&asks, AS_YOUR_AGENT, Offer::Decline);
     let program = super::super::local::program_of(Some(std::process::id()));

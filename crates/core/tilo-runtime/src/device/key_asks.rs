@@ -33,7 +33,7 @@ const LET_IN_WITHIN: Duration = Duration::from_secs(25);
 type Asking = (RecordRef, Answered, InvokeRequest);
 
 /// A program process, by its pid and the kernel's start time for it.
-type Process = (u32, Option<u64>);
+type Process = (u32, u64);
 
 /// The person's answer a question waits for: the choice an approve picked, or the words that
 /// refuse.
@@ -58,7 +58,7 @@ pub(crate) struct KeyAsks {
     answers: Mutex<HashMap<InvocationId, Completer<Result<usize, String>>>>,
     /// The program processes asking to work as the person's agent, by pid and the kernel's start
     /// time for it (another process that reuses the pid is another): the answer each waits for.
-    letting_in: Mutex<HashMap<Option<Process>, Answered>>,
+    letting_in: Mutex<HashMap<Process, (RecordRef, Answered)>>,
     /// The person, and this device as it asks them.
     asking: Caller,
     workspace: String,
@@ -127,30 +127,49 @@ impl KeyAsks {
     /// are still asked. A process is asked once while they decide, however often it connects
     /// again, and each yes lets one connection in.
     pub(crate) fn let_in(&self, pid: Option<u32>) -> Result<(), String> {
-        let process = pid.map(|pid| (pid, tilo_process::start_time(pid)));
-        let asked = self.letting_in.lock_recover().remove(&process);
-        let answered = if let Some(answered) = asked {
-            answered
+        self.let_in_within(pid, LET_IN_WITHIN)
+    }
+
+    fn let_in_within(&self, pid: Option<u32>, within: Duration) -> Result<(), String> {
+        // A connection may wait for its own answer. Only a process we can
+        // recognise again may collect an answer on another connection.
+        let process = pid.and_then(|pid| tilo_process::start_time(pid).map(|start| (pid, start)));
+        let mut pending = self.letting_in.lock_recover();
+        let gone: Vec<_> = pending
+            .extract_if(|&(pid, start), _| tilo_process::start_time(pid) != Some(start))
+            .map(|(_, (at, _))| at)
+            .collect();
+        let asked = process.and_then(|key| pending.remove(&key));
+        drop(pending);
+        for at in gone {
+            self.store.withdraw(&at, &t("asked-program-unanswered"));
+        }
+        let (at, answered) = if let Some(asked) = asked {
+            asked
         } else {
             let target = RemoteActionTarget {
                 provider: tilo_device_identity::login::PROVIDER.to_owned(),
                 address: tilo_actions::ActionAddress::new(AGENTS, LET_IN),
             };
-            self.ask(target, pid, "asked-program-agent")?.1
+            let (at, answered, _) = self.ask(target, pid, "asked-program-agent")?;
+            (at, answered)
         };
-        match answered.wait_timeout(LET_IN_WITHIN) {
+        match answered.wait_timeout(within) {
             Ok(answer) => answer
                 .unwrap_or_else(|| Err(t("asked-program-unanswered")))
                 .map(drop),
             Err(answered) => {
-                let mut letting_in = self.letting_in.lock_recover();
-                // An answer is kept for the process to come back for, so only while it runs.
-                letting_in.retain(|held, _| {
-                    held.is_none_or(|(pid, start)| tilo_process::start_time(pid) == start)
-                });
-                letting_in.insert(process, answered);
-                drop(letting_in);
-                Err(t("asked-agent-waiting"))
+                if let Some((pid, start)) = process
+                    && tilo_process::start_time(pid) == Some(start)
+                    && let std::collections::hash_map::Entry::Vacant(slot) =
+                        self.letting_in.lock_recover().entry((pid, start))
+                {
+                    slot.insert((at, answered));
+                    return Err(t("asked-agent-waiting"));
+                }
+                let message = t("asked-program-unanswered");
+                self.store.withdraw(&at, &message);
+                Err(message)
             }
         }
     }
