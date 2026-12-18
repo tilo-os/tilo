@@ -678,7 +678,9 @@ impl Apps {
             .insert(workspace.id.clone(), package.runtimes.clone());
         drop(state);
         tracing::info!(
-            app,
+            target: tilo_startup_metrics::LAUNCH_LATENCY_TARGET,
+            launch_id = timed,
+            app = %app,
             pid = spare.pid,
             instance,
             package_hash = %package.package_id,

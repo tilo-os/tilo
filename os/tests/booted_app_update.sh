@@ -162,15 +162,9 @@ expect_launch_of() {
     [[ $offset =~ ^[0-9]+$ ]] || die "cannot read the session log before opening $name"
     opened="$(open_app "$name")"
     if [[ -n $opened ]]; then
-      bound="$(on "tail -c +$((offset + 1)) \"$log\"" | sed -E 's/\x1b\[[0-9;]*m//g' | tr -d '\r"' |
-        awk -v app="$app_id" '/a window was bound to the app/ {
-          id = hash = ""
-          for (i = 1; i <= NF; i++) {
-            if ($i ~ /^app=/) id = substr($i, 5)
-            if ($i ~ /^package_hash=/) hash = substr($i, 14)
-          }
-          if (id == app) print hash
-        }' | tail -1)"
+      bound="$(on "tail -c +$((offset + 1)) \"$log\"" | tr -d '\r' |
+        grep -E '^[^ ]+ +INFO tilo::launch_latency: a window was bound to the app ' |
+        grep -F " app=$app_id " | sed -n 's/.* package_hash=\([0-9a-f]\{64\}\).*/\1/p' | tail -1)"
       on "$ATSPI close-window '${opened% *}'" || die "could not close $name"
       if [[ -n $bound && $bound == "$package" ]]; then
         ok "$name launched from package $package"
