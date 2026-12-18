@@ -782,15 +782,18 @@ fn missing_required_runtimes(checked: &Checked) -> Result<Vec<String>, Error> {
 
 /// Refuse a package that requires a system interface version this OS does not serve: installed, it
 /// could not work, and it would sit in front of the image's copy that does.
-fn fits_os(checked: &Checked) -> Result<(), Error> {
+///
+/// # Errors
+/// Returns [`Error::InterfacesUnmet`] if this system declares incompatible interfaces.
+pub fn fits_os(manifest: &tilo_app_package::Manifest) -> Result<(), Error> {
     let provided = crate::interfaces::system_interfaces();
-    let unmet = crate::interfaces::unmet(provided.as_ref(), &checked.manifest);
+    let unmet = crate::interfaces::unmet(provided.as_ref(), manifest);
     if unmet.is_empty() {
         return Ok(());
     }
     Err(Error::InterfacesUnmet {
-        package: checked.id().to_string(),
-        version: checked.version().to_string(),
+        package: manifest.package.id.clone(),
+        version: manifest.package.version.clone(),
         unmet: registry_types::interfaces::describe_unmet(&unmet),
     })
 }
@@ -1028,7 +1031,7 @@ pub fn install(
 
     // Dependencies, before anything is stored: a half-succeeded install that then refuses is worse
     // than one that refuses upfront.
-    fits_os(&checked)?;
+    fits_os(&checked.manifest)?;
     satisfy_runtime(&checked, request.ignore_missing_runtime, &mut report)?;
 
     // Into the content store, materialised once; the registry row is the commit point.
@@ -1304,7 +1307,7 @@ pub fn update(
         return Ok(report);
     }
 
-    fits_os(&checked)?;
+    fits_os(&checked.manifest)?;
     satisfy_runtime(&checked, request.ignore_missing_runtime, &mut report)?;
 
     let held = held_below_image(&layers(catalog, &entry.id)?, checked.version());

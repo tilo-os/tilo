@@ -304,6 +304,18 @@ tilo_test_env::scenario! {
         };
 
         let for_newer_os = machine.tapp_requiring("0.2.0", &machine.registry_key, Some(2));
+        // Exercise the normal CLI before its first workspace request. The
+        // offline store below also checks compatibility when applying bytes.
+        let (ok, out) = Machine::run(
+            machine.command(),
+            &["install", for_newer_os.to_str().unwrap(), "--yes"],
+        );
+        assert!(!ok, "{out}");
+        assert!(
+            out.contains("system@2 (this system provides system@1)"),
+            "{out}"
+        );
+
         let (ok, out) = update(&for_newer_os);
         assert!(!ok, "{out}");
         assert!(
