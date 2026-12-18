@@ -100,7 +100,7 @@ cleanup() {
     TILO_SSH_BOUND=30 "$vm" ssh 'journalctl -b --no-pager -o cat -u tilo-security-audit.service --grep="^\[FAIL\]"' || true
     # A service that restarts can be absent from --failed. The reason a
     # repair entry was not staged can also be logged below warning priority.
-    TILO_SSH_BOUND=30 "$vm" ssh 'journalctl -b --no-pager -o short-monotonic -n 40 -u fs.service -u tilo-boot-entries.service -u tilo-esp-write@boot-entries.service' || true
+    TILO_SSH_BOUND=30 "$vm" ssh 'journalctl -b --no-pager -o short-monotonic -n 60 -u fs.service -u tilo-store-volume.service -u tilo-boot-entries.service -u tilo-esp-write@boot-entries.service' || true
     # The session's own account: the compositor logs to its state directory.
     TILO_SSH_BOUND=60 "$vm" ssh 'journalctl -b --no-pager -o short-monotonic -n 400 _UID=$(id -u)' \
       > "$out/session-journal.txt" 2>&1 || true

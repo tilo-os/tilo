@@ -305,10 +305,12 @@ class AtspiClient:
         self.activate(self.clickable(tree, expected), expected, rendered=rendered)
 
     def activate(self, paths: list[str], expected: str, *, rendered: bool) -> None:
-        if rendered:
-            paths = [path for path in paths if self.has_bounds(path)]
         if not paths:
             raise CheckError(f"AT-SPI tree has no click-capable node named {expected!r}")
+        if rendered:
+            paths = [path for path in paths if self.has_bounds(path)]
+            if not paths:
+                raise CheckError(f"no clickable {expected!r} control has visible bounds")
         path = paths[0]
         if len(paths) > 1:
             # A sidebar destination and its published command can share a
@@ -359,11 +361,11 @@ def wait_for_reachable(
         if time.monotonic() >= deadline:
             break
         time.sleep(POLL_SECONDS * 4)
-    observed = "\n".join(sorted({name.strip() for name in latest.values() if name.strip()}))
+    # A Settings window can contain a one-use device code. Report only
+    # the controls we requested, never the contents of the window.
     raise CheckError(
         f"{subject}: tree never exposed {'click-capable ' if clickable else ''}"
-        f"{', '.join(names)}{' (also not after going Back)' if went_back else ''}; "
-        f"observed AT-SPI names:\n{observed}"
+        f"{', '.join(names)}{' (also not after going Back)' if went_back else ''}"
     )
 
 
@@ -1180,7 +1182,17 @@ def settings_device_code(address: str) -> str:
     try:
         settings = AtspiClient(address, bus)
         select_settings_pane(settings, "Devices and access")
-        click_in_app(address, bus, "Add a device", START_TIMEOUT_SECONDS)
+        try:
+            click_in_app(address, bus, "Add a device", START_TIMEOUT_SECONDS)
+        except CheckError as error:
+            # The issuer's window can contain a one-use ticket. Report only
+            # the known states of the pane, never the tree or its contents.
+            names = set(app_labels(settings).values())
+            if "Devices and access could not be read" in names:
+                raise CheckError("Settings cannot read the device list") from error
+            if "Sign in to Tilo" in names and "Sign in" in names:
+                raise CheckError("Settings shows the signed-out pane after setup") from error
+            raise
         confirm_shell_action(shell_client(address), settings, "Add a device")
         click_in_app(address, bus, "Copy code", START_TIMEOUT_SECONDS)
         display = f"WAYLAND_DISPLAY=tilo-privileged-{shell_pid()}"
