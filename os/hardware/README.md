@@ -349,16 +349,27 @@ live boot on the laptop are still needed to establish bootability. Other
 firmware dependencies, including Wi-Fi and Bluetooth, must be checked against
 the chosen kernel and image packages.
 
-## Orange Pi 3B v2.1
+## Orange Pi 3B
 
-`orangepi-3b-v2-1` is the Xunlong Orange Pi 3B hardware revision v2.1
-(RK3566). The profile embeds `rockchip/rk3566-orangepi-3b-v2.1.dtb` and names
-the SD-card drivers the UKI needs before the root is mounted. The Wi-Fi
-driver (`mmc_core`, `cfg80211`, `brcmutil`, `brcmfmac`) is there too: the
-SDIO radio is enumerated by that same controller before the root is mounted,
-and nothing binds it later. So are the HDMI modules (`rockchipdrm`, `dw-hdmi`,
-`phy-rockchip-inno-hdmi`, `display-connector`); mainline U-Boot for this board
-has no video driver, so the monitor stays dark until Linux drives it.
+Read the revision printed on the board before choosing a disk. Both use the
+RK3566 and the same U-Boot build. Each disk embeds a different Linux device
+tree in its unified kernel image. If you cannot confirm the revision, stop
+before writing a card.
+
+| Revision | Development profile | Linux device tree | First boot |
+| --- | --- | --- | --- |
+| v1.1 | `orangepi-3b-v1-1` | `rockchip/rk3566-orangepi-3b-v1.1.dtb` | Connect Ethernet, a screen and a keyboard for the greeter. |
+| v2.1 | `orangepi-3b-v2-1` | `rockchip/rk3566-orangepi-3b-v2.1.dtb` | Starts a session automatically. Use a trusted network. |
+
+Both profiles include the microSD host driver (`dw_mmc-rockchip`) so Linux
+can mount the root filesystem, and the Ethernet driver (`dwmac-rk`).
+U-Boot has no video driver here. The monitor stays dark until Linux starts
+the HDMI driver.
+
+### Orange Pi 3B v2.1
+
+Only the v2.1 profile stages AP6256 firmware and loads `brcmfmac` during
+early SDIO enumeration. Wi-Fi on v1.1 is unverified.
 
 Fedora's `linux-firmware` does not ship the AP6256 files `brcmfmac` loads.
 `os/dev/fetch-orangepi-wifi-firmware.sh` stages Armbian's published
@@ -394,15 +405,14 @@ The board's debug UART is `ttyS2` at 1500000 baud (the device tree's
 path, so the profile names it in `kernel_args` as `console=ttyS2,1500000n8`,
 with `earlycon` so output starts before the UART driver binds.
 
-### Prepare an Orange Pi 3B v2.1 development card
+### Prepare an Orange Pi 3B development card
 
-Check the revision printed on the board. This disk targets **v2.1 only**.
 Use a spare microSD card of at least 32 GB. Keep your working card for
 recovery. **Writing the disk image erases the entire destination card.**
 
 With access to the Tilo build service, follow the
 [SD image instructions](#development-sd-images) with
-`board=orangepi-3b-v2-1`. This is an unsigned development disk. The
+`board` set to the exact profile from the table. This is an unsigned development disk. The
 development image signer covers the container image separately. The SD
 disk has no release signature or physical boot qualification.
 
@@ -421,8 +431,8 @@ writing. After conversion to raw format, the exporter compares both boot
 stages byte for byte and checks the ARM64 fallback loader on the EFI partition.
 
 For first boot, connect the debug UART before power-on. A blank monitor
-during U-Boot is expected. Verify HDMI, keyboard input, Ethernet, Wi-Fi
-and recovery with the original card. Before using this disk for ongoing
+during U-Boot is expected. Verify HDMI, keyboard input, Ethernet and
+recovery with the original card. On v2.1 also verify Wi-Fi. Before using this disk for ongoing
 work, qualify cold boot and an authenticated update and rollback on the
 board, checking that the hardware profile, identity and data survive.
 
@@ -733,8 +743,8 @@ line makes a stuck CPU panic.
 
 ### Development SD images
 
-Choose the exact profile from the Raspberry Pi table above or use
-`orangepi-3b-v2-1` for the [Orange Pi 3B v2.1](#orange-pi-3b-v21).
+Choose the exact profile from the Raspberry Pi table above or the
+[Orange Pi 3B table](#orange-pi-3b).
 Use a spare card of at least
 32 GB for the 16 GiB disk. **Writing the image erases the card.** This is a
 development system that runs from the card. It has no signed update channel.

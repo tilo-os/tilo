@@ -284,6 +284,14 @@ tilo_test_env::scenario! {
         assert_eq!(report.identity.label(), "Raspberry Pi 5 Model B (D0)");
         assert!(!String::from_utf8(bytes).unwrap().contains("PRIVATE"));
 
+        for revision in ["v1.1", "v2.1"] {
+            let compatible = format!("xunlong,orangepi-3b-{revision}\0xunlong,orangepi-3b\0rockchip,rk3566\0");
+            write(root.path(), path, &compatible);
+            assert_eq!(linux::probe_root(root.path()).identity.label(), format!("Orange Pi 3B {revision}"));
+        }
+        write(root.path(), path, "xunlong,orangepi-3b\0rockchip,rk3566\0");
+        assert!(!linux::probe_root(root.path()).identity.is_specific());
+
         // A generic family or a fallback must never identify a specific model.
         for invalid in ["unknown,board\0raspberrypi,5-model-b\0", "raspberrypi,400", "brcm,bcm2712\0"] {
             write(root.path(), path, invalid);
