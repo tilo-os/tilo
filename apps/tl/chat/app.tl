@@ -4499,25 +4499,22 @@ view result_row(item: host.Resource, results: List<host.Resource>, t: host.Invok
     let preview: Option<host.Resource> = if let r = target {
         if meta(r).row { .some(r) } else { .none }
     } else { .none }
-    if let r = preview {
-        ui.DragSource(item.id(), title: title) {
-            on activate: session.open(item)
+    // Keep the same address, drag handle and activation as the preview arrives.
+    ui.DragSource(item.id(), title: title) {
+        on activate: session.open(item)
+        if let r = preview {
             show(r, row: true)
-        }
-    } else if let a = owner {
-        ui.ListRow(title, value: kind, icon: a.icon, dense: true, wrap_title: true) {
-            on activate: session.open(item)
-        }
-    } else {
-        ui.ListRow(
-            title,
-            secondary: if named { "" } else { detail },
-            value: kind,
-            icon: .arrow_up_right,
-            dense: true,
-            wrap_title: true,
-        ) {
-            on activate: session.open(item)
+        } else if let a = owner {
+            ui.ListRow(title, value: kind, icon: a.icon, dense: true, wrap_title: true)
+        } else {
+            ui.ListRow(
+                title,
+                secondary: if named { "" } else { detail },
+                value: kind,
+                icon: .link,
+                dense: true,
+                wrap_title: true,
+            )
         }
     }
 }

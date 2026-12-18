@@ -2404,6 +2404,54 @@ button.w-change-mark {
     }
   }
 }
+/* A result can be picked up or opened before its app's preview is ready.
+   Keep the frame on the source so the preview can replace its contents. */
+.w-msg[data-agent] .w-drag-source[role="button"]:has(> .w-list-row) {
+  min-width: 0;
+  border-radius: var(--tilo-control-radius, 10px);
+  border: 1px solid var(--tilo-border);
+  background: var(--tilo-raised);
+  & > .w-list-row {
+    padding: 8px 12px;
+    min-height: 48px;
+    border-radius: inherit;
+    & > .w-row-icon {
+      display: grid;
+      place-items: center;
+      width: 30px;
+      height: 30px;
+      border-radius: var(--tilo-item-radius, 7px);
+      background: var(--tilo-hover);
+      color: var(--tilo-text);
+    }
+    & .w-row-title { font-size: 14px; line-height: 1.4; }
+    & .w-row-title.multiline { --lines: 3; }
+    & > .w-row-val { max-width: 30%; overflow: hidden; text-overflow: ellipsis; }
+    &:not(:has(> .w-row-chevron, > .w-row-trail))::after {
+      content: "";
+      flex: none;
+      width: 6px;
+      height: 6px;
+      margin-inline: 2px 4px;
+      border-block-start: 1.5px solid;
+      border-inline-end: 1.5px solid;
+      rotate: 45deg;
+      color: var(--tilo-text-dim);
+    }
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    transition: border-color var(--tilo-fade, 110ms) ease, translate var(--tilo-move, 160ms) var(--tilo-settle, ease-out);
+    &:active { translate: 0 1px; }
+    & > .w-list-row::after { transition: translate var(--tilo-move, 160ms) var(--tilo-settle, ease-out); }
+    @media (hover: hover) {
+      &:hover > .w-list-row::after { translate: 2px 0; }
+      &:dir(rtl):hover > .w-list-row::after { translate: -2px 0; }
+    }
+  }
+  @media (hover: hover) {
+    &:hover { border-color: var(--tilo-text-dim); }
+  }
+}
 /* A change of model belongs to the byline. Keep it with the author
    even if a model's name needs a second line on a phone. */
 [data-tl-app="so.tilo.assistant"] {

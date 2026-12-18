@@ -617,7 +617,7 @@ fn open_second_result(ada: &Replica, open: &mut ViewInstance) {
     runtime.set_invoked(
         "step-1",
         Some(&Invoked {
-            made: vec![first.to_owned(), MILK.to_owned(), prompt, reply],
+            made: vec![first.to_owned(), MILK.to_owned(), prompt.clone(), reply],
             ..invoked(
                 "step-1",
                 "ended",
@@ -638,23 +638,24 @@ fn open_second_result(ada: &Replica, open: &mut ViewInstance) {
     // The first result was reported twice. Both addresses must be reachable
     // from the reply even before the Tasks reading arrives.
     let messages = rows(open);
-    let previews: Vec<_> = messages
+    let results: Vec<_> = messages
         .iter()
         .flat_map(|tree| tree.of_kind("ui.DragSource"))
         .collect();
-    assert_eq!(previews.len(), 1, "the reply never links to itself");
-    assert_eq!(
-        previews[0].props.get("title"),
-        Some(&Value::text("Plan my week"))
-    );
-    let results: Vec<_> = messages
-        .iter()
-        .flat_map(|tree| tree.of_kind("ui.ListRow"))
-        .filter(|node| {
-            matches!(node.props.get("title"), Some(Value::Text(label)) if label.starts_with("Tasks "))
-        })
-        .collect();
-    assert_eq!(results.len(), 2, "{results:#?}");
+    assert_eq!(results.len(), 3, "the reply never links to itself");
+    for (label, address) in [
+        ("Tasks 1", first),
+        ("Tasks 2", MILK),
+        ("Plan my week", &prompt),
+    ] {
+        assert!(
+            results.iter().any(|row| {
+                row.props.get("title") == Some(&Value::text(label))
+                    && row.props.get("resource") == Some(&Value::text(address))
+            }),
+            "missing draggable result {label}"
+        );
+    }
     let milk = results
         .iter()
         .find(|row| row.props.get("title") == Some(&Value::text("Tasks 2")))
