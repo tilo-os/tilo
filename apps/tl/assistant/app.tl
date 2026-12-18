@@ -2315,7 +2315,13 @@ view transcript(
     edit_scope: State<Text>,
     revised: State<RichText>,
 ) {
-    ui.VirtualList(follow_end: true, page_column: true, dialogue: true, unseen_from: unseen) {
+    ui.VirtualList(
+        follow_end: true,
+        page_column: true,
+        at_measure: true,
+        dialogue: true,
+        unseen_from: unseen,
+    ) {
         for m in said {
             let made = created(m)
             let prev_model = previous_assistant_model(said, m)
