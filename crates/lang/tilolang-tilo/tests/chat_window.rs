@@ -94,6 +94,10 @@ fn new_channel(instance: &Instance, name: &str) {
 /// Chat's window in a workspace that keeps no assistant, framed by itself as a window on a desktop
 /// that leaves decorations to the client draws itself, in the dark theme.
 fn opened() -> (Instance, Driver) {
+    open_chat(Some("general"))
+}
+
+fn open_chat(initial: Option<&str>) -> (Instance, Driver) {
     let (app_end, window_end) = pair();
     let mut instance = Instance::new(
         Config {
@@ -131,7 +135,9 @@ fn opened() -> (Instance, Driver) {
         .runtime()
         .set_reading(&roster(), &json!({ "agents": [] }).to_string())
         .expect("the roster reads");
-    new_channel(&instance, "general");
+    if let Some(name) = initial {
+        new_channel(&instance, name);
+    }
     instance.update();
     let window = AppWindow::new(Box::new(window_end), Vec::new());
     let mut theme = tilo_ui_base::Theme::dark();
@@ -387,4 +393,153 @@ fn a_selected_row_shows_selection_and_the_keyboard_rings_its_edge() {
         pixel(&keyed, beside_other),
         "the ring stands on the selection's edge, not around the row's box"
     );
+}
+
+/// The bar and system search both use the default name. Selecting the top sidebar row
+/// must reach the first channel even when the second has a draft of its own.
+#[test]
+fn send_in_the_first_of_two_channels_with_the_same_name() {
+    send_in_launch_channel(false);
+}
+
+#[test]
+fn switching_channels_preserves_the_other_draft() {
+    send_in_launch_channel(true);
+}
+
+fn channel_from_search(instance: &Instance, root: &ResourceRef) -> ResourceRef {
+    use crate::fixtures::{action_id, target};
+    use tilolang_tilo::meta::MetaExt;
+
+    let host = instance.host().unwrap();
+    let meta = host.package(CHAT).unwrap().meta;
+    let action = action_id(&meta, "new_channel");
+    let ada = crate::common::ada();
+    host.carrying_out(&ada, || {
+        host.plan(&tilolang_tilo::publish::PlanRequest {
+            app: CHAT,
+            kind: &meta.kind_of("Conversations"),
+            action_id: &action,
+            resource: Some(&root.id_string()),
+            args: &serde_json::Map::new(),
+            caller: None,
+            from: None,
+        })
+    })
+    .unwrap();
+    target(&host.take_returned(&action).unwrap())
+}
+
+fn focus_composer(instance: &mut Instance, harness: &mut Driver, identity: &str) {
+    let (_, field) = harness
+        .a11y_nodes()
+        .into_iter()
+        .find(|(_, node)| node.author_id() == Some(identity))
+        .unwrap();
+    let field = field.bounds().unwrap();
+    harness.click_at(field.x0.midpoint(field.x1), field.y0.midpoint(field.y1));
+    exchange(instance, harness);
+    assert_eq!(harness.a11y_focus().unwrap().1.author_id(), Some(identity));
+}
+
+fn send_in_launch_channel(keep_draft: bool) {
+    use crate::fixtures::{field_id, target};
+    use tilolang_runtime::Value;
+
+    let (mut instance, mut harness) = open_chat(None);
+    let host = instance.host().unwrap();
+    let root = host.root_of(CHAT).unwrap();
+    let records = |at: &ResourceRef, field| {
+        let Value::List(items) = host.runtime().read(at, field).unwrap() else {
+            panic!("expected {field} to be a list");
+        };
+        items.iter().map(target).collect::<Vec<_>>()
+    };
+    let body = |at: &ResourceRef| {
+        let Value::Rich(words) = host.runtime().read(at, "body").unwrap() else {
+            panic!("expected rich text");
+        };
+        words.written_text()
+    };
+    click(&mut instance, &mut harness, "New channel");
+    let [first]: [ResourceRef; 1] = records(&root, "channels")
+        .try_into()
+        .expect("one launch channel");
+    harness.key("Escape");
+    exchange(&mut instance, &mut harness);
+
+    // The action system search runs, without supplying a name.
+    let meta = host.package(CHAT).unwrap().meta;
+    let ada = crate::common::ada();
+    let second = channel_from_search(&instance, &root);
+    instance.update();
+    exchange(&mut instance, &mut harness);
+    assert_eq!(records(&root, "channels"), [first.clone(), second.clone()]);
+    let select = |instance: &mut Instance, harness: &mut Driver, channel: &ResourceRef| {
+        let mut rows: Vec<_> = harness
+            .a11y_nodes()
+            .into_iter()
+            .filter(|(_, node)| {
+                node.label() == Some("new-channel")
+                    && node.role() == tilo_ui_base::accesskit::Role::TreeItem
+            })
+            .map(|(_, node)| (node.bounds().unwrap(), node.author_id().unwrap().to_owned()))
+            .collect();
+        rows.sort_by(|a, b| a.0.y0.total_cmp(&b.0.y0));
+        assert_eq!(rows.len(), 2);
+        assert!(rows[0].1.ends_with(&first.id_string()));
+        let (row, _) = rows
+            .iter()
+            .find(|(_, id)| id.ends_with(&channel.id_string()))
+            .unwrap();
+        harness.click_at(row.x0.midpoint(row.x1), row.y0.midpoint(row.y1));
+        exchange(instance, harness);
+        let draft = records(&root, "drafts")
+            .into_iter()
+            .find(|d| target(&host.runtime().read(d, "conversation").unwrap()) == *channel)
+            .unwrap();
+        let identity = format!(
+            "{}\u{1f}{}",
+            tilolang_tilo::naming::resource_id(CHAT, &draft.id_string()),
+            field_id(&meta, "Draft", "body")
+        );
+        focus_composer(instance, harness, &identity);
+        draft
+    };
+    let other = keep_draft.then(|| {
+        let draft = select(&mut instance, &mut harness, &second);
+        harness.type_text("Keep this");
+        exchange(&mut instance, &mut harness);
+        assert_eq!(body(&draft), "Keep this");
+        harness.key("Escape");
+        exchange(&mut instance, &mut harness);
+        draft
+    });
+    let launch = select(&mut instance, &mut harness, &first);
+    harness.type_text("Hello team");
+    exchange(&mut instance, &mut harness);
+    assert_eq!(body(&launch), "Hello team");
+    harness.key("Enter");
+    exchange(&mut instance, &mut harness);
+    let messages = records(&first, "messages");
+    assert_eq!(messages.len(), 1);
+    assert_eq!(body(&messages[0]), "Hello team");
+    assert_eq!(body(&launch), "");
+    assert!(records(&second, "messages").is_empty());
+    if let Some(draft) = other {
+        assert_eq!(select(&mut instance, &mut harness, &second), draft);
+        assert_eq!(body(&draft), "Keep this");
+        assert_eq!(select(&mut instance, &mut harness, &first), launch);
+        assert!(drawn(&harness, "Hello team").is_some());
+    }
+    let read = host
+        .answer_read(
+            &json!({"item":tilolang_tilo::naming::resource_id(CHAT,&root.id_string())}),
+            &ada,
+        )
+        .unwrap();
+    let channels = &read["fields"]["channels"];
+    assert_eq!(channels["count"], 2);
+    assert_eq!(channels["items"][0]["fields"]["messages"]["count"], 1);
+    assert_eq!(channels["items"][1]["fields"]["messages"]["count"], 0);
 }

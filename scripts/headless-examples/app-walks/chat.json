@@ -39,6 +39,9 @@
     {
       "id": "channel",
       "said": "Start a channel for the launch",
+      "requires": [
+        "open"
+      ],
       "ops": {
         "tl": [
           {
@@ -64,6 +67,18 @@
             "holds": [
               "new-channel"
             ]
+          },
+          {
+            "read": {
+              "record": {
+                "app": "so.tilo.chat",
+                "with_action": "new_channel"
+              },
+              "is": {
+                "fields.channels.count": 1
+              },
+              "within": 10
+            }
           }
         ]
       }
@@ -71,6 +86,9 @@
     {
       "id": "channel-from-search",
       "said": "Start a channel through the desktop's search, as the window's button does",
+      "requires": [
+        "channel"
+      ],
       "ops": {
         "tl": [
           {
@@ -97,24 +115,42 @@
             "holds": [
               "new-channel"
             ]
+          },
+          {
+            "read": {
+              "record": {
+                "app": "so.tilo.chat",
+                "with_action": "new_channel"
+              },
+              "is": {
+                "fields.channels.count": 2
+              },
+              "within": 10
+            }
           }
         ]
       }
     },
     {
       "id": "send",
-      "said": "Say hello in the channel",
+      "said": "Say hello in the launch channel made with the window button",
+      "requires": [
+        "channel-from-search"
+      ],
       "ops": {
         "tl": [
           {
-            "press": "new-channel"
+            "select_row": "new-channel"
           },
           {
-            "click_any": [
-              {
-                "doing": "rxmavdj2"
-              }
+            "must": [
+              "Welcome to #new-channel"
             ]
+          },
+          {
+            "click": {
+              "doing": "rxmavdj2"
+            }
           },
           {
             "type": "Hello team"
@@ -131,6 +167,20 @@
             "holds": [
               "Hello team"
             ]
+          },
+          {
+            "read": {
+              "record": {
+                "app": "so.tilo.chat",
+                "with_action": "new_channel"
+              },
+              "is": {
+                "fields.channels.count": 2,
+                "fields.channels.items.0.fields.messages.count": 1,
+                "fields.channels.items.1.fields.messages.count": 0
+              },
+              "within": 10
+            }
           }
         ]
       }
