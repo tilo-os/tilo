@@ -1450,7 +1450,8 @@ impl ActionArgs {
 /// second, a leap second, and `Z` or an offset such as `+01:00`. Read field by field rather than through a date
 /// library, whose whole calendar and time-zone parser a browser page would download for this one
 /// check.
-fn looks_like_rfc3339(value: &str) -> bool {
+#[must_use]
+pub fn looks_like_rfc3339(value: &str) -> bool {
     let bytes = value.as_bytes();
     let at = |index: usize| bytes.get(index).copied();
     // The number the `count` digits from `start` spell, if they all are digits.

@@ -519,6 +519,15 @@ fn value_of_ty(host: &HostInner, meta: &Meta, json: &Json, ty: &Ty) -> Result<Va
             tilolang_runtime::rich::RichValue::from_text(text),
         )),
         (Ty::Option(_), Json::Null) => Ok(Value::none()),
+        (Ty::Option(inner), Json::Object(encoded)) if matches!(**inner, Ty::Time) => {
+            match (encoded.get("some"), encoded.get("none")) {
+                (Some(Json::String(text)), None) if encoded.len() == 1 => {
+                    time_value(text).map(Value::some)
+                }
+                (None, Some(Json::Null)) if encoded.len() == 1 => Ok(Value::none()),
+                _ => Err("Expected an optional time.".into()),
+            }
+        }
         (Ty::Option(_), Json::Object(encoded))
             if encoded.contains_key("some") || encoded.contains_key("none") =>
         {
@@ -547,6 +556,7 @@ fn value_of_ty(host: &HostInner, meta: &Meta, json: &Json, ty: &Ty) -> Result<Va
             .as_f64()
             .map(Value::Float)
             .ok_or_else(|| "number out of range".to_owned()),
+        (Ty::Time, Json::String(text)) => time_value(text),
         (Ty::Duration, _) => duration_value(json),
         // A JSON document is taken as it was given, whatever its shape.
         (Ty::Json, _) => Ok(Value::Json(Box::new(json.clone()))),
@@ -554,6 +564,39 @@ fn value_of_ty(host: &HostInner, meta: &Meta, json: &Json, ty: &Ty) -> Result<Va
         (Ty::Union(keys), _) => union_value(host, meta, json, keys),
         _ => from_json(json),
     }
+}
+
+/// Published date-time arguments name instants. Convert once, before the app
+/// compares, saves or reads a Time in the person's zone. The language holds
+/// whole UTC seconds, so never round a reminder or clamp a leap second.
+fn time_value(text: &str) -> Result<Value, String> {
+    if !tilo_actions::params::looks_like_rfc3339(text) {
+        return Err("Expected an RFC 3339 timestamp with a time zone.".into());
+    }
+    if text.get(17..19) == Some("60") {
+        return Err("Use a whole second from 00 to 59 for this time.".into());
+    }
+    // RFC 3339 leaves precision open. Check every digit before passing a
+    // whole second to Jiff, including digits beyond nanosecond precision.
+    let whole;
+    let text = if let Some((second, fraction)) = text.split_once('.') {
+        let zone = fraction.trim_start_matches('0');
+        if zone.starts_with(|c: char| c.is_ascii_digit()) {
+            return Err("Use a whole second for this time.".into());
+        }
+        whole = format!("{second}{zone}");
+        &whole
+    } else {
+        text
+    };
+    // The same Timestamp range is needed downstream by Core::local_wall.
+    // Test the instant, not the calendar day written in the caller's zone.
+    let instant = text.parse::<jiff::Timestamp>().map_err(|_| {
+        "This time is outside the supported range for local calendar conversion.".to_owned()
+    })?;
+    let utc = instant.to_string();
+    tilolang::types::check_time(&utc)?;
+    Ok(Value::Text(utc))
 }
 
 /// An actor as arguments name one: a member (`{"person": id}`), else an actor as values carry
@@ -2826,6 +2869,49 @@ mod tests {
     use super::argument_json;
     use tilolang_runtime::meta::{Meta, Ty};
     use tilolang_runtime::value::Value;
+
+    #[test]
+    fn published_times_name_the_same_instant_across_offsets() {
+        for (given, expected) in [
+            ("2026-12-22T23:45:00-05:00", "2026-12-23T04:45:00Z"),
+            ("2026-12-23T10:15:00+05:30", "2026-12-23T04:45:00Z"),
+            ("2026-12-23T04:45:00+00:00", "2026-12-23T04:45:00Z"),
+            ("2026-12-23T04:45:00Z", "2026-12-23T04:45:00Z"),
+            ("2027-01-01T00:30:00.000+05:45", "2026-12-31T18:45:00Z"),
+            ("2028-03-01t00:01:02+01:00", "2028-02-29T23:01:02Z"),
+            ("2026-01-01T00:00:00.0000000000Z", "2026-01-01T00:00:00Z"),
+            (
+                "2026-01-01T00:00:00.00000000000+03:30",
+                "2025-12-31T20:30:00Z",
+            ),
+            ("9999-12-30T22:00:00Z", "9999-12-30T22:00:00Z"),
+            ("9999-12-31T03:45:00+05:45", "9999-12-30T22:00:00Z"),
+            ("1969-12-31 23:59:59z", "1969-12-31T23:59:59Z"),
+        ] {
+            assert_eq!(
+                super::time_value(given),
+                Ok(Value::text(expected)),
+                "{given}"
+            );
+        }
+        for invalid in [
+            "2026-02-30T10:00:00Z",
+            "2026-12-22T10:00:00+24:00",
+            "2026-12-22T10:00:00-01:60",
+            "2026-12-22T10:00:00+0500",
+            "2026-12-22T10:00:00",
+            "2026-12-22T10:00:60Z",
+            "2026-12-22T10:00:00.0000000001Z",
+            "2026-12-22T10:00:00.5-03:30",
+            "0000-01-01T00:00:00+01:00",
+            "9999-12-31T23:59:59-01:00",
+            "9999-12-31T23:59:59Z",
+            "9999-12-30T22:00:01Z",
+            "9999-12-31T03:45:01+05:45",
+        ] {
+            assert!(super::time_value(invalid).is_err(), "{invalid}");
+        }
+    }
 
     /// A `json.Value` argument is the document the code passed: an action called by its address
     /// receives its `arguments` object unchanged, never the runtime's tagged encoding of it.
