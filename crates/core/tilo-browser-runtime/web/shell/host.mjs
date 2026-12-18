@@ -1549,7 +1549,14 @@ export function mountWebShell({
   // An app's request to put something beside it still opens the side pane.
   function desktopAction(pressed, event) {
     const action = String(pressed?.action || '').replace(/_/g, '-');
-    if (mountedApps.get(activeSlug)?.session?.({...pressed, action}, event)) return true;
+    if (mountedApps.get(activeSlug)?.session?.({...pressed, action}, event)) {
+      if (action === 'focus' && overlayHere === 'launcher') {
+        // The selected tab could not take focus while the app was inert.
+        setOverlay('none');
+        splitPrimary.querySelector('.w-window-tab [role=tab][aria-selected="true"]')?.focus({preventScroll: true});
+      }
+      return true;
+    }
     if (['focus', 'close-tab', 'bar-back', 'bar-forward'].includes(action) ||
         (action === 'open-app' && typeof pressed.argument?.beside === 'string' && pressed.argument.beside)) return true;
     return handleSessionAction(pressed);

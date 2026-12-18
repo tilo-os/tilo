@@ -6,7 +6,7 @@ import {tmpdir} from 'node:os';
 import {join, resolve} from 'node:path';
 import {launch, serve} from '../../../../tools/web/chrome.mjs';
 import {click, key, searcher, until} from './shell.mjs';
-import {launcherStarts} from './launcher-starts.mjs';
+import {launcherStarts, launcherTabs} from './launcher-starts.mjs';
 
 const root = mkdtempSync(join(tmpdir(), 'tilo-launcher-'));
 let browser, server;
@@ -182,6 +182,7 @@ async function railMenus(tab, url) {
   assert.ok(await tab.evaluate('!menu() && document.querySelectorAll(".w-window-tab [role=tab]")[3].ariaSelected === "true"'));
   await key(tab, 'Delete');
   await until(tab, 'document.querySelectorAll(".w-window-tab").length === 4', 'close the selected tab');
+  await launcherTabs(tab, press, nativeKey);
   await tab.evaluate("shell.openApp('files')");
   await until(tab, `document.querySelector('.w-split-primary [data-tl-dir="apps/tl/files"]')?.innerText.includes('Dateien')`, 'Files');
   await open();

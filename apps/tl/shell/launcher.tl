@@ -130,9 +130,13 @@ view launcher() {
                             }
                         }
                         ui.Suggestion("group:shell", label: "The shell", header: true)
-                        ui.Suggestion("do:overview", label: "Overview", icon: .layout_grid)
+                        if shown_style() != "so.tilo.shell:web" {
+                            ui.Suggestion("do:overview", label: "Overview", icon: .layout_grid)
+                        }
                         ui.Suggestion("do:workspaces", label: "Workspaces", icon: .layers)
-                        ui.Suggestion("do:notifications", label: "Notifications", icon: .bell)
+                        if shown_style() != "so.tilo.shell:web" {
+                            ui.Suggestion("do:notifications", label: "Notifications", icon: .bell)
+                        }
                         if let volume = device.sound.volume {
                             ui.Suggestion(
                                 "level:volume",
@@ -202,16 +206,21 @@ view launcher() {
 /// The layout's windows whose name holds what the person typed (or the recent ones, with nothing
 /// typed): the instant half of the launcher, filtered as text: `app:` is no filter of a window.
 fn launcher_windows(query: Text, typed: Bool) -> List<device.Window> {
+    // The web host also publishes the foreground app for rail selection.
+    // Only the real tab readings have a focus target on this host.
+    let windows = if shown_style() == "so.tilo.shell:web" {
+        device.windows.all.filter(w -> w.opens_tabs)
+    } else { device.windows.all }
     if typed {
         let needle = query.trim().lower()
-        return device.windows.all
+        return windows
             .filter(
                 w -> w.title.lower().contains(needle) or w.origin_app.lower().contains(needle),
             )
             .sort_by(w -> w.recency)
             .take(8)
     }
-    return device.windows.all.sort_by(w -> w.recency).take(6)
+    return windows.sort_by(w -> w.recency).take(6)
 }
 
 /// What the field says under itself while it has nothing to show: that the search still fills

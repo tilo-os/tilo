@@ -2,6 +2,41 @@
 import assert from 'node:assert/strict';
 import {click, key, until} from './shell.mjs';
 
+// Exercise the live tab group from the rail test. Opening a window should
+// both select the requested tab and give the keyboard back to it.
+export async function launcherTabs(tab, press, nativeKey) {
+  const windows = `rail.querySelectorAll('.w-ac-item[data-val^="win:"]')`;
+  const tabs = `document.querySelectorAll('.w-window-tab [role=tab]')`;
+  for (const index of [0, 1]) {
+    await key(tab, 'k', 2);
+    await until(tab, `document.activeElement.matches('.w-autocomplete input') &&
+      ${windows}.length === ${tabs}.length`, 'Search offering each open tab');
+    const target = `${windows}[${index}]`;
+    assert.equal(await tab.evaluate(`${target}.innerText`), await tab.evaluate(`${tabs}[${index}].innerText`));
+    if (index === 0) {
+      // The previous tab has a sandboxed frame. Let the browser paint the
+      // overlay above it before sending a pointer event to the scrolled row.
+      assert.ok(await tab.evaluate(`new Promise(resolve => {
+        const row = ${target};
+        row.scrollIntoView({block: 'center'});
+        requestAnimationFrame(() => requestAnimationFrame(() => {
+          const r = row.getBoundingClientRect();
+          resolve(row.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)));
+        }));
+      })`));
+      await press(target);
+    } else {
+      const steps = await tab.evaluate(`[...rail.querySelectorAll('.w-ac-item')].indexOf(${target}) + 1`);
+      for (let i = 0; i < steps; i++) await key(tab, 'ArrowDown');
+      assert.ok(await tab.evaluate(`document.activeElement === ${target}`));
+      await nativeKey('Enter');
+    }
+    await until(tab, `!rail.querySelector('.w-autocomplete') && document.activeElement === ${tabs}[${index}] &&
+      document.activeElement.ariaSelected === 'true' && !document.activeElement.closest('[inert]')`,
+      `tab ${index + 1} active and uncovered`);
+  }
+}
+
 export async function launcherStarts(tab, url) {
   const size = (width, height) => tab.send('Emulation.setDeviceMetricsOverride',
     {width, height, deviceScaleFactor: 1, mobile: false});
@@ -42,6 +77,21 @@ export async function launcherStarts(tab, url) {
   await press('Search');
   await until(tab, 'field() === document.activeElement && !field().value', 'a fresh query');
   assert.ok(await tab.evaluate("!!trigger('Open') && !rail.innerText.includes('so.tilo.')"));
+  // The web rail can show Workspaces. The app without a tab group has
+  // no focusable window, and this rail has no overview or notice centre.
+  assert.deepEqual(await tab.evaluate(`[...rail.querySelectorAll('.w-ac-item')]
+    .map(row => row.dataset.val).filter(key => /^(win|do):/.test(key))`), ['do:workspaces']);
+  // First switch modes inside All apps, then enter directly through Search.
+  for (const origin of ['All apps', 'Search']) {
+    await tab.evaluate(`rail.querySelector('[data-val="do:workspaces"]').scrollIntoView({block: 'center'})`);
+    await press('Workspaces');
+    await until(tab, `!field() && rail.innerText.includes('Join a workspace')`, 'the workspace page');
+    await key(tab, 'Escape');
+    await until(tab, `document.activeElement === trigger(${JSON.stringify(origin)}) &&
+      !document.querySelector('.w-split-primary').closest('[inert]')`, `returning to the original ${origin} trigger`);
+    await press('Search');
+    await until(tab, 'field() === document.activeElement', 'the reopened search field');
+  }
   // Tab before the edit debounce expires, then let the workspace reply.
   await tab.send('Input.insertText', {text: 'brow'});
   for (const type of ['rawKeyDown', 'keyUp']) {
