@@ -15,9 +15,11 @@ what=${1:?usage: cross-arm64.sh tilo-vm|imager OUT} out=${2:?usage: cross-arm64.
 . "$(dirname -- "${BASH_SOURCE[0]}")/xwin-env.sh"
 use_windows_sdk aarch64 "${TILO_WINDOWS_SDK:-/target/windows/sdk/sdk-aarch64.tar.zst}"
 target=$(realpath -m "${CARGO_TARGET_DIR:-target}")/aarch64-pc-windows-msvc/release
-commit=${T_COMMIT:-$(git rev-parse HEAD 2>/dev/null || echo unknown)}
+commit=${T_COMMIT:-$(git rev-parse --verify HEAD)}
+[[ $commit =~ ^[0-9a-f]{40}$ ]] || { echo "missing or invalid Windows ARM64 source commit" >&2; exit 1; }
 rm -rf "$out"
 mkdir -p "$out"
+printf '%s\n' "$commit" > "$out/source-commit.txt"
 
 case $what in
   tilo-vm)
@@ -36,12 +38,11 @@ case $what in
     mapfile -t tests < <(find "$target/deps" -maxdepth 1 -name 'imager-*.exe' | sort)
     [[ ${#tests[@]} == 1 ]] || { printf 'expected one imager test executable, found %s\n' "${#tests[@]}" >&2; exit 1; }
     cp "${tests[0]}" "$out/imager-tests.exe"
-    (cd "$out" && sha256sum imager.exe imager-tests.exe > sha256.txt)
+    (cd "$out" && sha256sum imager.exe imager-tests.exe source-commit.txt > sha256.txt)
     ;;
   *)
     printf 'usage: cross-arm64.sh tilo-vm|imager OUT\n' >&2
     exit 2
     ;;
 esac
-printf '%s\n' "$commit" > "$out/source-commit.txt"
 printf 'Windows ARM64 %s from %s: t outputs windows-arm64-%s\n' "$what" "$commit" "$what"

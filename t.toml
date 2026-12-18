@@ -4976,6 +4976,7 @@ heavy = true
 
 [[check]]
 name = "windows-arm64-tilo-vm"
+git = true  # cross-arm64.sh records T_COMMIT with the binaries.
 needs = ["build/windows-sdk-aarch64"]
 egress = { to = ["code.tilo.so:443"], pinned = true }
 run = "bash tools/ci/windows/cross-arm64.sh tilo-vm /target/windows-arm64/tilo-vm"
@@ -4986,6 +4987,7 @@ on = ["dispatch"]
 
 [[check]]
 name = "windows-arm64-imager"
+git = true  # cross-arm64.sh records T_COMMIT with the binaries.
 needs = ["build/windows-sdk-aarch64"]
 egress = { to = ["code.tilo.so:443"], pinned = true }
 run = "bash tools/ci/windows/cross-arm64.sh imager /target/windows-arm64/imager"
