@@ -672,6 +672,52 @@ impl AppBrokerState {
         answer
     }
 
+    /// The workspace service checks the member's device as well as their person.
+    /// Preserve the device the broker verified for this exact press, only at that
+    /// service boundary. Admission, ownership and consent stay on the local call.
+    fn pressed_member(
+        &self,
+        caller: &Caller,
+        origin: Option<&super::published_invocation::InvocationCaller>,
+        registered: &Registered,
+    ) -> Option<Caller> {
+        if registered.provider.as_ref() != tilo_actions::remote::WORKSPACE_GOVERNANCE_PROVIDER {
+            return None;
+        }
+        let Some(super::published_invocation::InvocationCaller::Local {
+            route,
+            admitted,
+            pressed: true,
+            ..
+        }) = origin
+        else {
+            return None;
+        };
+        let workspace = &route.cluster_id;
+        let app = &route.app_id;
+        if app.is_empty()
+            || admitted.verified.capped
+            || &admitted.caller(workspace).through_app(app.clone()) != caller
+        {
+            return None;
+        }
+        // This checks the original clock, worker registration, device and
+        // membership again, including when looking up the action's descriptor.
+        self.current_framework_authority(caller, origin, workspace)
+            .ok()?;
+        admitted.certified_owner().ok()?;
+        self.current_native_person(workspace, admitted.certificate.as_ref()?)
+            .ok()?;
+        let mut member = admitted
+            .certified_caller(workspace, false)
+            .through_app(app.clone());
+        // The continuation's reach isn't part of caller equality.
+        if let Some(limit) = caller.ceiling() {
+            member = member.within(limit);
+        }
+        (member.acting() == caller.acting()).then_some(member)
+    }
+
     /// Admit `request` once `registered` describes the action it calls, asked for that one
     /// action wherever it publishes it (the check a call makes of its row before it is invoked):
     /// what a provider that reads its listing off the caller's thread answers (a built-in app's
@@ -686,8 +732,9 @@ impl AppBrokerState {
         registered: &Registered,
         request: &InvokeRequest,
     ) -> Pending<Result<InvocationReceipt, ActionCallError>> {
+        let member = self.pressed_member(caller, origin, registered);
         let rows = registered.answers.query(
-            caller,
+            member.as_ref().unwrap_or(caller),
             tilo_actions::remote::CatalogueQuery {
                 provider: Some(registered.provider.to_string()),
                 target: Some(request.target.address.clone()),
@@ -975,6 +1022,8 @@ impl AppBrokerState {
             )?;
             Ok(())
         })?;
+        let member = self.pressed_member(caller, decided.origin.as_ref(), registered);
+        let caller = member.as_ref().unwrap_or(caller);
         // A call whose contract declares it cancellable may be asked to stop while it runs: its
         // caller's cancel sets this flag, and the call stops and answers as cancelled.
         // The invocation it continues waits on it, so that invocation can be stopped too: its
@@ -3348,6 +3397,77 @@ mod this_device_verdict_tests {
         ) -> Result<Pending<Outcome>, String> {
             Err("nothing runs in this test".into())
         }
+    }
+
+    #[test]
+    fn only_the_pressed_app_can_present_its_current_members_device() {
+        use super::super::published_invocation::InvocationCaller;
+        use tilo_actions::remote::WORKSPACE_GOVERNANCE_PROVIDER;
+
+        let mut f = super::signed_test_support::Fixture::new(
+            crate::services::ProcessServices::default(),
+            false,
+        );
+        let mut service = registered();
+        service.provider = Arc::from(WORKSPACE_GOVERNANCE_PROVIDER);
+        let app = "so.example.notes";
+        let limit = tilo_action_policy::Reach {
+            kind: tilo_actions::ActionKind::Read,
+            privileged: false,
+        };
+        let via = f.caller.clone().through_app(app).within(limit);
+        let InvocationCaller::Local {
+            route, admitted, ..
+        } = &mut f.origin
+        else {
+            unreachable!()
+        };
+        *route = super::super::CrdtRoute::app(app, &f.workspace);
+        admitted.worker_registration = Some(super::super::PrivateWorkerRegistration {
+            identity: uuid::Uuid::new_v4(),
+            route: route.clone(),
+            certificate: admitted.certificate.clone().unwrap(),
+        });
+        f.state
+            .host_workers
+            .lock()
+            .unwrap()
+            .insert(7, route.clone(), *admitted.clone());
+        assert!(
+            f.state
+                .pressed_member(&via, Some(&f.origin), &service)
+                .is_none()
+        );
+
+        let InvocationCaller::Local { pressed, .. } = &mut f.origin else {
+            unreachable!()
+        };
+        *pressed = true;
+        let member = f
+            .state
+            .pressed_member(&via, Some(&f.origin), &service)
+            .unwrap();
+        assert_eq!(member.ceiling(), Some(limit));
+        assert_eq!(member.acting(), via.acting());
+        assert_eq!(member.workspace(), via.workspace());
+        assert!(member.device_public_key().is_some());
+        let other = f.caller.clone().through_app("so.example.other");
+        assert!(
+            f.state
+                .pressed_member(&other, Some(&f.origin), &service)
+                .is_none()
+        );
+        assert!(
+            f.state
+                .pressed_member(&via, Some(&f.origin), &registered())
+                .is_none()
+        );
+        f.state.host_workers.lock().unwrap().remove(7);
+        assert!(
+            f.state
+                .pressed_member(&via, Some(&f.origin), &service)
+                .is_none()
+        );
     }
 
     fn registered() -> Registered {
