@@ -1459,6 +1459,20 @@ test('a phone gives each workspace view the full width and preserves the other d
       const draft = pane.querySelector('textarea');
       draft.value = 'Keep this';
       const opened = both.hidden && primary.hidden && pane.offsetWidth === content.offsetWidth;
+      const trigger = document.querySelector('.w-view-toggle');
+      trigger.click();
+      const controls = [...bar.querySelectorAll('button:not([hidden]),select')];
+      if (controls.some(el => el.offsetHeight < 44) || second.getAttribute('aria-pressed') !== 'true') {
+        throw Error('Missing touch target or active view');
+      }
+      first.focus();
+      first.dispatchEvent(new KeyboardEvent('keydown', {key:'ArrowDown', bubbles:true}));
+      if (document.activeElement !== second) throw Error('Cannot reach the companion');
+      second.dispatchEvent(new KeyboardEvent('keydown', {key:'ArrowDown', bubbles:true}));
+      if (document.activeElement !== controls.at(-1)) throw Error('Hidden split interrupted keyboard navigation');
+      bar.hidePopover();
+      draft.focus();
+      draft.setSelectionRange(1, 5);
       const travel = async direction => {
         const changed = new Promise(resolve => window.addEventListener('popstate', resolve, {once:true}));
         history[direction]();
@@ -1468,6 +1482,9 @@ test('a phone gives each workspace view the full width and preserves the other d
       if (!pane.hidden || primary.hidden) throw Error('Back lost the thread');
       await travel('forward');
       if (pane.hidden || !primary.hidden || !draft.isConnected) throw Error('Forward lost the draft');
+      if (document.activeElement !== draft || draft.selectionStart !== 1 || draft.selectionEnd !== 5) {
+        throw Error('Forward lost the selection in the live editor');
+      }
       first.click();
       const switched = pane.hidden && !primary.hidden && primary.offsetWidth === content.offsetWidth;
       second.click();

@@ -13,25 +13,56 @@ export const STAGE_CSS = `
   content: ""; width: 16px; height: 14px; border: 1.5px solid; border-radius: 4px;
   background: linear-gradient(currentColor,currentColor) center / 1.5px 100% no-repeat;
 }
-.w-view-toggle:hover, .w-view-toggle[aria-expanded="true"],
-.w-workbench-bar button[aria-pressed="true"] { background: var(--tilo-selection, var(--tilo-raised)); }
+.w-view-toggle:hover, .w-view-toggle[aria-expanded="true"] { background: var(--tilo-selected, var(--tilo-raised)); }
 .w-view-toggle[data-split="true"]::after {
   content: ""; position: absolute; right: 4px; top: 4px; width: 6px; height: 6px;
   background: var(--tilo-accent); border-radius: 50%;
 }
 .w-workbench-bar {
-  position: fixed; inset: auto auto 8px 60px; margin: 0; box-sizing: border-box;
-  max-width: calc(100vw - 16px); width: 244px; padding: 6px;
-  border-radius: 12px; color: var(--tilo-text); background: var(--tilo-raised, var(--tilo-ground));
-  border: 1px solid var(--tilo-border); box-shadow: 0 8px 28px #0002;
+  position: fixed; inset: auto; inset-block-end: 8px; inset-inline-start: 60px;
+  margin: 0; box-sizing: border-box; max-height: calc(100dvh - 16px);
+  max-width: calc(100vw - 16px); width: 264px; padding: 6px;
+  border-radius: 16px; color: var(--tilo-text); background: var(--tilo-ground);
+  border: 1px solid var(--tilo-border); box-shadow: 0 4px 12px #0001, 0 12px 36px #0002;
   font: 500 13px/1.3 "Tilo Sans", sans-serif;
+  overscroll-behavior: contain;
 }
-.w-workbench-bar:popover-open { display: grid; gap: 4px; }
-.w-workbench-bar button, .w-workbench-bar select {
-  justify-content: flex-start; min-width: 0; width: 100%; min-height: 32px; overflow: hidden;
-  text-overflow: ellipsis; white-space: nowrap; text-align: start;
+.w-workbench-bar:popover-open { display: grid; gap: 3px; }
+.w-workbench-bar > :is(.w-btn,.w-select) {
+  min-width: 0; width: 100%; min-height: 36px; font: inherit; text-align: start;
+  border-radius: 10px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
-.w-workbench-bar .w-end-split { border-top: 1px solid var(--tilo-border); }
+.w-workbench-bar > .w-btn {
+  display: flex; justify-content: flex-start; align-items: center; gap: 10px;
+  padding-inline: 11px;
+}
+.w-workbench-bar > .w-btn > span { overflow: hidden; text-overflow: ellipsis; }
+.w-workbench-bar > .w-btn[aria-pressed]::before {
+  content: ""; flex: none; width: 16px; height: 13px; border-radius: 4px;
+  border: 1.5px solid currentColor;
+  background: linear-gradient(currentColor,currentColor) center / 1.5px 100% no-repeat;
+}
+.w-workbench-bar > .w-primary-view::before { box-shadow: inset 6px 0 currentColor; }
+.w-workbench-bar > .w-side-view::before { box-shadow: inset -6px 0 currentColor; }
+.w-workbench-bar > :is(.w-primary-view,.w-side-view):dir(rtl)::before { scale: -1 1; }
+.w-workbench-bar > .w-btn[aria-pressed="true"] {
+  background: color-mix(in srgb, var(--tilo-accent) 12%, var(--tilo-ground));
+}
+.w-workbench-bar > .w-btn[aria-pressed="true"]::before { color: var(--tilo-accent); }
+.w-workbench-bar > .w-btn[aria-pressed="true"]::after {
+  content: ""; flex: none; margin-inline-start: auto; width: 5px; height: 10px;
+  border: solid var(--tilo-accent); border-width: 0 2px 2px 0; rotate: 45deg;
+  margin-inline-end: 4px; margin-block-end: 3px;
+}
+.w-workbench-bar > .w-select { margin-block: 3px; }
+.w-workbench-bar > .w-end-split::before {
+  content: ""; flex: none; width: 16px; height: 16px; rotate: 45deg;
+  background: linear-gradient(currentColor,currentColor) center / 1.5px 100% no-repeat,
+              linear-gradient(currentColor,currentColor) center / 100% 1.5px no-repeat;
+}
+@media (pointer: coarse), (max-width: 768px) {
+  .w-workbench-bar > :is(.w-btn,.w-select) { min-height: 44px; font-size: 14px; }
+}
 @media (prefers-reduced-motion: no-preference) {
   .w-workbench-bar:popover-open {
     animation: tilo-pane-in 150ms ease-out;
@@ -51,7 +82,7 @@ export const STAGE_CSS = `
 .w-workbench-content[data-mode="both"] .w-split-primary { flex: 0 0 var(--first); }
 .w-split-resizer:focus-visible { outline: 2px solid var(--tilo-accent); outline-offset: -2px; }
 @media (max-width: 768px) {
-  .w-workbench-bar { inset: auto 8px 64px auto; }
+  .w-workbench-bar { inset: auto; inset-inline-end: 8px; inset-block-end: 64px; max-height: calc(100dvh - 72px); }
   .tilo-web-rail > .ts-tl-host { min-width: 0; }
 }
 `;
@@ -78,17 +109,36 @@ export function workspaceStage({stage, rail, primary, pane, divider, open, close
   const toggle = element('button', 'w-view-toggle');
   toggle.popoverTargetElement = bar;
   rail.append(toggle);
-  bar.ontoggle = () => toggle.setAttribute('aria-expanded', String(bar.matches(':popover-open')));
-  const first = element('button', 'w-btn plain small');
-  const second = element('button', 'w-btn plain small');
-  const both = element('button', 'w-btn plain small');
+  bar.ontoggle = () => {
+    const shown = bar.matches(':popover-open');
+    toggle.setAttribute('aria-expanded', String(shown));
+    if (shown && toggle.matches(':focus-visible')) {
+      (bar.querySelector('[aria-pressed="true"]') || choose).focus();
+    }
+  };
+  const first = element('button', 'w-btn plain w-primary-view');
+  const second = element('button', 'w-btn plain w-side-view');
+  const both = element('button', 'w-btn plain');
+  for (const button of [first, second, both]) button.append(element('span', ''));
   const choose = element('select', 'w-select');
   const hint = element('option', '');
   hint.value = '';
   hint.disabled = true;
   choose.append(hint);
-  const end = element('button', 'w-btn plain small w-end-split');
+  const end = element('button', 'w-btn plain w-end-split');
   bar.append(first, second, both, choose, end);
+  // Leave the native picker and Tab order alone. Arrow keys cycle through
+  // the available layouts, including when one disappears on rotation.
+  bar.onkeydown = event => {
+    if (event.target === choose || event.altKey || event.ctrlKey || event.metaKey) return;
+    const buttons = [first, second, both, end].filter(button => !button.hidden);
+    const index = buttons.indexOf(event.target);
+    if (index < 0) return;
+    const next = {Home:0, End:buttons.length - 1, ArrowDown:index + 1, ArrowUp:index - 1};
+    if (!Object.hasOwn(next, event.key)) return;
+    event.preventDefault();
+    buttons[(next[event.key] + buttons.length) % buttons.length].focus();
+  };
   const content = element('div', 'w-workbench-content');
   content.append(primary, divider, pane);
   stage.append(bar, content);
@@ -100,7 +150,7 @@ export function workspaceStage({stage, rail, primary, pane, divider, open, close
     toggle.title = companion ? bar.getAttribute('aria-label') : say('open', 'Open beside');
     toggle.setAttribute('aria-label', toggle.title);
     toggle.dataset.split = String(companion);
-    both.textContent = say('both', 'Side by side');
+    both.firstChild.textContent = say('both', 'Side by side');
     hint.textContent = companion ? say('replace', 'Replace side view') : say('open', 'Open beside');
     choose.setAttribute('aria-label', hint.textContent);
     end.textContent = end.title = say('close', 'Close side view');
@@ -144,9 +194,30 @@ export function workspaceStage({stage, rail, primary, pane, divider, open, close
     history.replaceState({...state, tiloView:{id:viewId, side:false}}, '');
     history.pushState({...state, tiloView:{id:viewId, side:true}}, '');
   }
+  // Hiding a pane releases browser focus. Remember the live control, never
+  // its contents. Replacing a document must not keep its old editor alive.
+  const lastFocus = new WeakMap();
+  function rememberFocus(event) {
+    const view = pane.contains(event.target) ? pane : primary;
+    if (view.contains(event.target)) lastFocus.set(view, new WeakRef(event.target));
+  }
+  content.addEventListener('focusin', rememberFocus);
+  function restoreFocus(view) {
+    const target = lastFocus.get(view)?.deref();
+    if (!target || view.hidden || !view.contains(target)) return;
+    // Returning to a document on touch must not summon the keyboard.
+    if (win.matchMedia('(pointer: coarse)').matches &&
+        (target.isContentEditable || target.matches('textarea,input,select'))) return;
+    target.focus({preventScroll:true});
+  }
   function navigate(event) {
     if (!companion || event.state?.tiloView?.id !== viewId) return;
-    show(event.state.tiloView.side ? 'both' : 'first');
+    const side = event.state.tiloView.side;
+    const active = doc.activeElement;
+    show(side ? 'both' : 'first');
+    if (active === doc.body || active === toggle || (side ? primary.hidden && primary.contains(active) : pane.contains(active))) {
+      restoreFocus(side ? pane : primary);
+    }
   }
   win.addEventListener('popstate', navigate);
   function layoutChanged(width) {
@@ -169,8 +240,10 @@ export function workspaceStage({stage, rail, primary, pane, divider, open, close
   function focusView(next) {
     if (next === 'second') rememberSide();
     show(next);
+    const keyboard = bar.querySelector(':focus-visible');
     bar.hidePopover();
     toggle.focus();
+    if (keyboard && next !== 'both') restoreFocus(next === 'first' ? primary : pane);
   }
   first.onclick = () => focusView('first');
   second.onclick = () => focusView('second');
@@ -254,14 +327,14 @@ export function workspaceStage({stage, rail, primary, pane, divider, open, close
     },
     current(name, title, activate = true) {
       bar.title = name;
-      first.textContent = first.title = title;
+      first.firstChild.textContent = first.title = title;
       primary.setAttribute('aria-label', title);
       if (activate && mode === 'second') show(compact ? 'first' : 'both');
     },
     side(title) {
       if (title) layoutChanged(content.clientWidth);
       companion = Boolean(title);
-      second.textContent = second.title = title;
+      second.firstChild.textContent = second.title = title;
       pane.setAttribute('aria-label', title);
       if (companion) rememberSide();
       show(companion ? 'both' : 'first');
@@ -269,6 +342,7 @@ export function workspaceStage({stage, rail, primary, pane, divider, open, close
     dispose() {
       toggle.remove();
       observer.disconnect();
+      content.removeEventListener('focusin', rememberFocus);
       win.removeEventListener('popstate', navigate);
     },
   };
