@@ -872,16 +872,15 @@ async fn an_inbox_arrival_cannot_send_even_when_a_model_breaks_off() {
         } else {
             Arc::default()
         };
-        let result = agents
-            .triggered(
-                &workspace,
-                SCOUT,
-                Where::of(&event).unwrap(),
-                event,
-                person.clone(),
-                (tilo_actions::InvocationId::new(), stop),
-            )
-            .await;
+        let result = Box::pin(agents.triggered(
+            &workspace,
+            SCOUT,
+            Where::of(&event).unwrap(),
+            event,
+            person.clone(),
+            (tilo_actions::InvocationId::new(), stop),
+        ))
+        .await;
         assert_eq!(result.is_err(), id == "failed", "{id}: {result:?}");
         let calls = provider.take_asked();
         if id == "arrived" {
@@ -995,17 +994,16 @@ async fn check_draft_context(personal: bool, shared: bool) {
         "assignee":tilo_member_types::MemberId::agent(SCOUT, &person).mark_value()
     }));
     let run = tilo_actions::InvocationId::new();
-    let result = agents
-        .triggered(
-            &workspace,
-            SCOUT,
-            Where::of(&event).unwrap(),
-            event.clone(),
-            person.clone(),
-            (run, Arc::default()),
-        )
-        .await
-        .unwrap();
+    let result = Box::pin(agents.triggered(
+        &workspace,
+        SCOUT,
+        Where::of(&event).unwrap(),
+        event.clone(),
+        person.clone(),
+        (run, Arc::default()),
+    ))
+    .await
+    .unwrap();
     assert!(matches!(
         result,
         tilo_workspace_service::work::Started::Taken(_)
@@ -1056,17 +1054,16 @@ async fn check_draft_context(personal: bool, shared: bool) {
     assert_eq!(about.app(), Some(TASKS));
     assert_eq!(about.resource, event.record);
     assert_eq!(policy, ws.policy_of(&workspace).await.unwrap().grants);
-    let repeated = agents
-        .triggered(
-            &workspace,
-            SCOUT,
-            Where::of(&event).unwrap(),
-            event,
-            person,
-            (tilo_actions::InvocationId::new(), Arc::default()),
-        )
-        .await
-        .unwrap();
+    let repeated = Box::pin(agents.triggered(
+        &workspace,
+        SCOUT,
+        Where::of(&event).unwrap(),
+        event,
+        person,
+        (tilo_actions::InvocationId::new(), Arc::default()),
+    ))
+    .await
+    .unwrap();
     assert!(matches!(
         repeated,
         tilo_workspace_service::work::Started::Elsewhere(_)
