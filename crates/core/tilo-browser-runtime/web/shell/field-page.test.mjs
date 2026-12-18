@@ -4621,3 +4621,47 @@ test('hour grid tracks local midnight and keeps the reader at the same hour duri
   assert.deepEqual(result, [100,['2026-06-30','2026-06-30',1439,480],
     ['2026-07-01','2026-07-01',0,600],['2026-07-01','2026-07-01',135,900],0]);
 });
+
+test('resource drops use the live source and the highlighted target in this app', async t => {
+  const tab = await fixture(t, `
+    export default function init() { window.ops = []; }
+    export function web_open_app() {
+      return JSON.stringify({ok:true, handle:1, body:
+        '<div class="w-drag-source" draggable="true" data-k="track" data-resource="tl:music:1">Song</div>' +
+        '<div class="w-drop-target" data-drop-ev="drop" data-k="playlist"><span>Playlist</span></div>'});
+    }
+    export function web_act(_, raw) { window.ops.push(JSON.parse(raw)); return '{"ok":true}'; }
+    export function web_close_app() {}
+  `);
+  await tab.evaluate(`(async () => {
+    const {mountTilolangApp} = await import('/shell/tilolang-view.mjs');
+    await new Promise(onReady => window.pane = mountTilolangApp({container:document.body,
+      appDir:'apps/tl/music',appId:'so.tilo.music',client:{onChanges(){return ()=>{};}},onReady}));
+    const song = document.querySelector('.w-drag-source');
+    const list = document.querySelector('.w-drop-target');
+    window.tryDrag = mode => {
+      const dataTransfer = new DataTransfer();
+      const box = list.getBoundingClientRect();
+      const fire = (node, type) => node.dispatchEvent(new DragEvent(type, {bubbles:true, cancelable:true,
+        dataTransfer, clientX:box.left + 12, clientY:box.top + 7}));
+      fire(song, 'dragstart');
+      fire(list.firstChild, 'dragover');
+      const lit = list.hasAttribute('data-over');
+      if (mode === 'cancel') fire(song, 'dragend');
+      if (mode === 'external') dataTransfer.clearData();
+      if (mode === 'changed') song.dataset.resource = 'tl:music:2';
+      if (mode === 'retargeted') list.dataset.k = 'other';
+      fire(list.firstChild, 'drop');
+      fire(song, 'dragend');
+      list.dataset.k = 'playlist';
+      song.dataset.resource = 'tl:music:1';
+      return [lit, list.hasAttribute('data-over')];
+    };
+  })()`);
+  for (const mode of ['cancel','external','changed','retargeted','valid']) {
+    assert.deepEqual(await tab.evaluate(`tryDrag('${mode}')`), [true,false]);
+  }
+  await tab.waitFor('ops.length > 0');
+  assert.deepEqual(await tab.evaluate('ops.map(o => [o.event,o.source,o.key,o.value])'),
+    [['drop','track','playlist',[12,7]]]);
+});

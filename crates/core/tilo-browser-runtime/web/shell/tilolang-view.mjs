@@ -1503,6 +1503,66 @@ function runGestures(surface, send, restDock) {
   return {reset,refresh,dispose() { reset(); sizes.disconnect(); controller.abort(); }};
 }
 
+// Keep both ends in one mounted app. Only an opaque drag identifier leaves
+// the page. The bridge resolves the resource and target from the live tree.
+function resourceDrops(surface, send) {
+  const win = surface.ownerDocument.defaultView;
+  const controller = new win.AbortController();
+  const on = (type, listener) => surface.addEventListener(type, listener, {signal:controller.signal});
+  const format = 'application/x-tilo-local-drag';
+  let drag, over, overKey;
+  function highlight(target) {
+    if (target === over && target?.dataset.k === overKey) return;
+    over?.removeAttribute('data-over');
+    over = target;
+    overKey = target?.dataset.k;
+    over?.setAttribute('data-over', '');
+  }
+  function clear() {
+    highlight(null);
+    drag = null;
+  }
+  function destination(event) {
+    if (!drag || !surface.contains(drag.source) || drag.source.dataset.k !== drag.key ||
+        drag.source.dataset.resource !== drag.id || !event.dataTransfer?.types.includes(format)) return;
+    const target = event.target.closest?.('.w-drop-target[data-drop-ev="drop"][data-k]:not([data-guide-for])');
+    if (target && surface.contains(target) && !drag.source.contains(target)) return target;
+  }
+  on('dragstart', event => {
+    clear();
+    const source = event.target;
+    if (event.defaultPrevented || !event.dataTransfer ||
+        !source.matches?.('.w-drag-source[data-resource][data-k]:not([data-edge-handle])')) return;
+    const token = win.crypto.getRandomValues(new Uint32Array(4)).join("-");
+    event.dataTransfer.setData(format, token);
+    event.dataTransfer.effectAllowed = 'copy';
+    drag = {source, key:source.dataset.k, id:source.dataset.resource, token};
+  });
+  on('dragover', event => {
+    const target = destination(event);
+    highlight(target);
+    if (!target) return;
+    event.preventDefault();
+    event.dataTransfer.dropEffect = 'copy';
+  });
+  on('dragleave', event => {
+    if (over && !over.contains(event.relatedTarget)) highlight(null);
+  });
+  on('drop', event => {
+    const target = destination(event);
+    const held = drag;
+    const current = target === over && target?.dataset.k === overKey;
+    clear();
+    if (!target || !current || event.dataTransfer.getData(format) !== held.token) return;
+    event.preventDefault();
+    const box = target.getBoundingClientRect();
+    send({kind:'fire', event:'drop', key:target.dataset.k, source:held.key,
+      value:[Math.floor(event.clientX-box.left), Math.floor(event.clientY-box.top)]});
+  });
+  on('dragend', clear);
+  return () => { clear(); controller.abort(); };
+}
+
 // Edge guides are behind the workspace. Hit-test their resting rectangles
 // during capture, never the controls or windows painted above them.
 function edgeGestures(surface, send) {
@@ -3298,7 +3358,7 @@ export function mountTilolangApp({
 
   const styleEl = doc.createElement('style');
   const surface = doc.createElement('div');
-  let dock, runs, flights, canvases, drawings, edges, audio, tools;
+  let dock, runs, flights, canvases, drawings, edges, disposeDrops, audio, tools;
   surface.style.cssText = 'flex:1;min-height:0;width:100%;height:100%;position:relative;display:flex;flex-direction:column;';
 
   // The desktop scrolls its canvas, documents and docks independently.
@@ -4339,6 +4399,12 @@ export function mountTilolangApp({
     flights?.refresh();
     if (!drawings && html.includes('w-drawing')) drawings = drawingGestures(surface, sendWebCmd);
     drawings?.refresh();
+    if (html.includes('data-drop-ev') && html.includes('w-drag-source')) {
+      disposeDrops ??= resourceDrops(surface, sendWebCmd);
+    } else if (disposeDrops) {
+      disposeDrops();
+      disposeDrops = null;
+    }
     if (html.includes('data-guide-for')) {
       edges ??= edgeGestures(surface, sendWebCmd);
       edges.refresh();
@@ -5748,6 +5814,7 @@ export function mountTilolangApp({
       dock?.dispose();
       canvases?.dispose();
       drawings?.dispose();
+      disposeDrops?.();
       edges?.dispose();
       runs?.dispose();
       tools?.dispose();

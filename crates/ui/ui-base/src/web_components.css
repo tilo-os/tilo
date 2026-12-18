@@ -4563,6 +4563,12 @@ button.w-quote-lines:hover .w-quote-body { color: inherit; }
   &:is(:hover, :focus-visible) { background: var(--tilo-hover); }
   &[data-moving] { cursor: grabbing; background: var(--tilo-selected); }
 }
+.w-drop-target[data-drop-ev]:not([data-guide-for])[data-over] {
+  outline: 2px solid var(--tilo-accent);
+  outline-offset: -2px;
+  border-radius: var(--tilo-item-radius, 7px);
+  background: var(--tilo-selected);
+}
 .w-drop-target[data-guide-for] {
   position: relative;
   pointer-events: none;
