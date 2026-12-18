@@ -606,8 +606,18 @@ d-moh3hzne = Glocke
     .w-questions-waiting = { $name }, { $asked } Fragen warten
 
 d-fniigjed = Einstellungen der Sicht
-    .w-shell = Shell
-    .w-switching-a-style-keeps-every-window = Ein Stilwechsel lässt jedes Fenster, wo es ist.
+
+d-xal44skw = Layoutübersicht
+    .w-desktop-layout = Schreibtischlayout
+    .w-your-apps-stay-open-when-you = Deine Apps bleiben beim Wechsel geöffnet.
+    .w-edit-desktop = Schreibtisch bearbeiten
+    .w-other-layouts = Weitere Layouts
+
+d-scgnzmme = Layout auswählen
+    .w-arrange-files-previews-and-notes-freely = Ordne Dateien, Vorschauen und Notizen frei an.
+    .w-scroll-through-columns-of-tabbed-windows = Scrolle durch Spalten mit Tabs.
+    .w-app-menus-above-and-a-magnifying = Oben App-Menüs, unten ein Dock mit Vergrößerung.
+    .w-switch-windows-from-the-taskbar = Wechsle Fenster über die Taskleiste.
 
 d-gapwwnqc = Stil zeigen~present
 
@@ -748,7 +758,7 @@ d-dpqvjh2f = Launcher
 
 d-outvdzmi = Layouts
     .w-window-buttons = Fensterschaltflächen
-    .w-layouts = Layouts
+    .w-bars-and-docks = Leisten und Docks
 
 d-5q3okayl = Layoutkarte
     .w-in-use = In Gebrauch
@@ -3087,7 +3097,7 @@ d-3ouu3yqn = Layout wechseln
 d-3ouu3yqn-key = Schlüssel
 
 d-c5kvpa6k = Name der Arbeitsbereichsansicht
-    .w-frames = Rahmen
+    .w-canvas = Leinwand
     .w-macos = macOS
     .w-windows = Windows
     .w-strips = Streifen

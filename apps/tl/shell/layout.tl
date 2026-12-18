@@ -217,14 +217,11 @@ root viewing: Viewing
 
 default view viewing_settings for Viewing
 
-/// The shell's own settings: the style the person shows, and where to pick another. The
-/// styles every installed package offers are listed by their own words; picking one
-/// switches the shell, and the style's own settings stand under the list, from its own document.
+/// Compare desktop layouts and switch to a built-in or installed style.
 view viewing_settings(v: Viewing) {
-    page {
-        section("Shell") {
-            ui.Text("Switching a style keeps every window where it is.")
-            style_switch(v)
+    scroll(fill) {
+        page {
+            workspace_gallery(v)
         }
     }
 }

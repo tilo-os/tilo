@@ -121,11 +121,15 @@ view style_switch(v: Viewing) {
                 on press: use_workspace_view(v, key)
             }
         }
-        for style in styles.installed.offered {
-            if style_listed(style) and not built_in_view(style.style) {
-                ui.Chip(style_label(style), selected: v.style == style.style) {
-                    on press: show_style(v, style.style)
-                }
+        installed_styles(v)
+    }
+}
+
+template view installed_styles(v: Viewing) {
+    for style in styles.installed.offered {
+        if style_listed(style) and not built_in_view(style.style) {
+            ui.Chip(style_label(style), selected: v.style == style.style) {
+                on press: show_style(v, style.style)
             }
         }
     }
@@ -144,7 +148,7 @@ fn built_in_view(style: Text) -> Bool {
 
 fn workspace_view_name(key: Text) -> Text {
     if key == "canvas" {
-        "Frames"
+        "Canvas"
     } else if key == "macos" { "macOS" } else if key == "windows" { "Windows" } else { "Strips" }
 }
 

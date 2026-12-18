@@ -10,7 +10,7 @@
 /// the settings stand.
 view layouts(s: Shell) {
     stack(gap: .section) {
-        style_switch(viewing)
+        workspace_gallery(viewing)
         ui.ToggleGroup(caption: "Window buttons", fill: true) {
             for style in cases(WindowButtons) {
                 ui.Segment(style.label(), chosen: s.window_buttons == style) {
@@ -18,7 +18,7 @@ view layouts(s: Shell) {
                 }
             }
         }
-        section("Layouts") {
+        section("Bars and docks") {
             row(gap: .related, align: .center) {
                 ui.Text(access(s), role: .subheading)
                 if s.tuned {
@@ -29,6 +29,164 @@ view layouts(s: Shell) {
             grid(min: 15rem, gap: .section) {
                 for preset in cases(ChromePreset) {
                     layout_card(s, preset)
+                }
+            }
+        }
+    }
+}
+
+view workspace_gallery(v: Viewing) {
+    section("Desktop layout") {
+        row(align: .center, gap: .related, wrap: true) {
+            ui.Text("Your apps stay open when you switch.", role: .caption, secondary: true)
+            spacer
+            ui.Button("Edit desktop", icon: .settings, size: .small) {
+                on press: edit_desktop(shell, "dock")
+            }
+        }
+        grid(min: 16rem, gap: .sibling) {
+            for key in workspace_views() {
+                workspace_choice(v, key)
+            }
+        }
+        if styles.installed.offered.any(
+            style -> style_listed(style) and not built_in_view(style.style),
+        ) {
+            row(gap: .related, align: .center, wrap: true) {
+                ui.Text("Other layouts", role: .caption, secondary: true)
+                installed_styles(v)
+            }
+        }
+    }
+}
+
+// Reuse the same sheet of text in each arrangement so it is the placement,
+// tabs and desktop controls that change when comparing layouts.
+fn miniature(x: Float, y: Float, w: Float, h: Float, ink: ui.Ink) -> ui.Shape {
+    ui.Shape.rect(x: x, y: y, w: w, h: h, round: 0.22, fill: .some(ink))
+}
+
+fn preview_sheet(x: Float, y: Float, w: Float, h: Float, front: Bool) -> List<ui.Shape> {
+    [
+        ui.Shape.rect(
+            x: x,
+            y: y,
+            w: w,
+            h: h,
+            round: 0.07,
+            fill: .some(.surface),
+            stroke: .some(.track),
+            weight: .hairline,
+        ),
+        miniature(
+            x + w * 0.11,
+            y + h * 0.27,
+            w * 0.49,
+            h * 0.09,
+            if front { .accent } else { .muted },
+        ),
+        miniature(x + w * 0.11, y + h * 0.48, w * 0.77, h * 0.06, .track),
+        miniature(x + w * 0.11, y + h * 0.63, w * 0.63, h * 0.06, .track),
+        miniature(x + w * 0.11, y + h * 0.78, w * 0.71, h * 0.06, .track),
+    ]
+}
+
+fn workspace_scene(key: Text, chosen: Bool) -> List<ui.Shape> {
+    let base = [ui.Shape.rect(x: 0.0, y: 0.0, w: 1.0, h: 1.0, round: 0.1, fill: .some(.track))]
+    let lift = if chosen { 0.04 } else { 0.0 }
+    if key == "strips" {
+        return base
+            + preview_sheet(0.04, 0.1, 0.22, 0.8, false)
+            + preview_sheet(0.29, 0.1 - lift, 0.42, 0.8, true)
+            + preview_sheet(0.74, 0.1, 0.22, 0.8, false)
+            + [
+                miniature(0.32, 0.15 - lift, 0.16, 0.08, .accent),
+                miniature(0.5, 0.15 - lift, 0.16, 0.08, .track),
+            ]
+    }
+    if key == "canvas" {
+        return base
+            + preview_sheet(0.07, 0.12, 0.33, 0.49, false)
+            + preview_sheet(0.53, 0.34 - lift, 0.39, 0.55, true)
+            + [
+                miniature(0.1, 0.33, 0.27, 0.09, .accent),
+                miniature(0.4, 0.36, 0.13, 0.03, .muted),
+                miniature(0.13, 0.7, 0.26, 0.17, .surface),
+                miniature(0.16, 0.76, 0.15, 0.04, .track),
+            ]
+    }
+    let mac = key == "macos"
+    let x = if mac { 0.12 } else { 0.34 }
+    let y = if mac { 0.22 - lift } else { 0.26 - lift }
+    let windows = preview_sheet(
+        if mac { 0.47 } else { 0.08 },
+        if mac { 0.32 } else { 0.09 },
+        0.44,
+        0.45,
+        false,
+    )
+        + preview_sheet(x, y, 0.53, 0.52, true)
+    let controls = if mac {
+        [
+            miniature(0.0, 0.0, 1.0, 0.1, .surface),
+            miniature(0.06, 0.035, 0.2, 0.03, .muted),
+            miniature(0.82, 0.035, 0.11, 0.03, .muted),
+            miniature(x + 0.035, y + 0.045, 0.026, 0.05, .danger),
+            miniature(x + 0.075, y + 0.045, 0.026, 0.05, .warning),
+            miniature(x + 0.115, y + 0.045, 0.026, 0.05, .success),
+            miniature(0.29, 0.82, 0.42, 0.15, .surface),
+        ]
+    } else {
+        [
+            miniature(x + 0.42, y + 0.045, 0.07, 0.04, .muted),
+            miniature(0.0, 0.82, 1.0, 0.18, .surface),
+            miniature(0.84, 0.89, 0.1, 0.04, .muted),
+        ]
+    }
+    base
+        + windows
+        + controls
+        + [0.0, 1.0, 2.0, 3.0, 4.0]
+            .map(
+                i -> miniature(
+                    0.325 + i * 0.075,
+                    if mac { 0.85 } else { 0.865 },
+                    0.05,
+                    0.09,
+                    if i == 1.0 { .accent } else { .muted },
+                ),
+            )
+}
+
+view workspace_choice(v: Viewing, key: Text) {
+    let chosen = matches_view(key)
+    let name = workspace_view_name(key)
+    let description = if key == "canvas" {
+        "Arrange files, previews and notes freely."
+    } else if key == "strips" {
+        "Scroll through columns of tabbed windows."
+    } else if key == "macos" {
+        "App menus above and a magnifying dock below."
+    } else { "Switch windows from the taskbar." }
+    ui.Card(accessible_name: name, selected: chosen) {
+        on activate: use_workspace_view(v, key)
+        body: {
+            row(align: .center, gap: .related) {
+                ui.Drawing(
+                    workspace_scene(key, chosen),
+                    meaning: .decoration,
+                    motion: .brisk,
+                    width: .some(94.0),
+                    height: .some(58.0),
+                )
+                stack(gap: .tight, fill) {
+                    row(gap: .tight, align: .center) {
+                        ui.Text(name, role: .label, fill)
+                        if chosen {
+                            ui.Icon(.circle_check, accent: true, size: .small)
+                        }
+                    }
+                    ui.Text(description, role: .caption, secondary: true)
                 }
             }
         }
@@ -129,23 +287,16 @@ view preview(preset: ChromePreset) {
                 }
             }
         }
-        if preset == .windows_desktop {
-            row(gap: .tight, align: .center, distribute: .center, fill) {
-                ui.Chrome(shape: .rounded, material: .calm) {
-                    row(gap: .tight, padding: .tight) {
-                        ui.Icon(.app_window, size: .small)
-                        ui.Icon(.x, size: .small)
-                    }
-                }
-                ui.Chrome(shape: .rounded, material: .calm) {
-                    row(gap: .tight, padding: .tight) {
-                        ui.Icon(.file_text, size: .small)
-                        ui.Icon(.x, size: .small)
-                    }
-                }
-            }
-        } else {
-            spacer
+        // Keep the same windows between the real bar and dock so their
+        // placement stays easy to compare across presets.
+        row(align: .center, distribute: .center, fill) {
+            ui.Drawing(
+                preview_sheet(0.33, 0.04, 0.52, 0.74, false)
+                    + preview_sheet(0.12, 0.2, 0.52, 0.74, true),
+                meaning: .decoration,
+                width: .some(132.0),
+                height: .some(44.0),
+            )
         }
         if preset == .minimal {
             row(align: .center, distribute: .center, padding: .tight) {
