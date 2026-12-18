@@ -275,10 +275,24 @@ view strips_view(a: Layout, lists: Bool, shared: Text) {
         }
     } else if let workspace = shown_workspace(a) {
         if workspace_holds_nothing(a, workspace.key) {
-            // The page stands as tall as what it holds, so the shell's own scroll moves it down
-            // to the way in at its foot.
-            scroll(axis: .both) {
-                start_cards()
+            // The wallpaper cannot guarantee contrast. Give the actions
+            // a theme surface, edge to edge when the band is narrow.
+            if space.compact {
+                ui.Chrome(shape: .square, material: .calm, fill: 1) {
+                    scroll(axis: .vertical) {
+                        page {
+                            start_cards(true)
+                        }
+                    }
+                }
+            } else {
+                scroll(axis: .both) {
+                    page {
+                        ui.Chrome(shape: .rounded, material: .calm) {
+                            start_cards(false)
+                        }
+                    }
+                }
             }
         } else {
             workspace_rows(a, workspace.key, lists, shared, space.compact, fill)
@@ -317,101 +331,80 @@ fn workspace_holds_nothing(a: Layout, workspace: Text) -> Bool {
     return true
 }
 
-/// The start cards on a shell with no window, one set on each display that shows none: what the
-/// person can open, as one card each, and the shell's own places beside them. A press opens an
-/// app in the workspace in front through the same action the launcher, a script and an agent use;
-/// with nothing to show, the shell is a way in rather than a blank band.
-view start_cards() {
-    // The page keeps its gutter and stands as tall as what it holds; the band's own scroll moves
-    // it, so a phone scrolls the whole page down to the way in at its foot. A scroll of the page's
-    // own would nest inside that one, and a scroller asked to fill a page that hugs its content
-    // has no room to take.
-    let short = space.compact and space.height < 40.0
-    page {
-        stack(gap: .section) {
-            row(gap: .sibling, align: .center, wrap: true) {
-                // A side dock can leave less than twelve ems on a phone.
-                // Let the launcher wrap below the heading in that space.
-                stack(gap: .tight, fill, min: if space.compact { 8rem } else { 12rem }) {
+/// A single scroll holds all the ways into an empty workspace.
+view start_cards(short: Bool) {
+    stack(gap: .section, padding: if short { .none } else { .group }) {
+        row(gap: .sibling, align: .center, wrap: true) {
+            // A side dock can leave less than twelve ems on a phone.
+            // Let the launcher wrap below the heading in that space.
+            stack(gap: .tight, fill, min: if short { 8rem } else { 12rem }) {
+                ui.Text("Start something", role: if short { .title } else { .large_title })
+                if not short {
                     ui.Text(
-                        "Start something",
-                        role: if space.compact { .title } else { .large_title },
+                        "Open an app or invite someone to this workspace.",
+                        role: .body,
+                        secondary: true,
                     )
-                    if not short {
-                        ui.Text(
-                            "Open an app or invite someone to this workspace.",
-                            role: .body,
-                            secondary: true,
-                        )
-                    }
-                }
-                ui.Button(
-                    "Open an app",
-                    icon: .layout_grid,
-                    role: .primary,
-                    description: "Browse all apps",
-                ) {
-                    on press: device.show_surface(device.overlays, surface: "launcher")
                 }
             }
-            grid(min: if short { 10rem } else { 15rem }, gap: .sibling) {
-                ui.Card(accessible_name: "Notes") {
-                    row(gap: .sibling, align: .center) {
-                        ui.Icon(.notebook, size: .large, tile: true)
-                        stack(fill, gap: .tight) {
-                            ui.Text("Notes", role: .subheading)
-                            if not short {
-                                ui.Text("Write ideas down", role: .caption, secondary: true)
-                            }
-                        }
-                    }
-                    on activate: session.launchpad(card: "notes")
-                }
-                ui.Card(accessible_name: "Tasks") {
-                    row(gap: .sibling, align: .center) {
-                        ui.Icon(.list_checks, size: .large, tile: true)
-                        stack(fill, gap: .tight) {
-                            ui.Text("Tasks", role: .subheading)
-                            if not short {
-                                ui.Text("Plan what to do next", role: .caption, secondary: true)
-                            }
-                        }
-                    }
-                    on activate: session.launchpad(card: "tasks")
-                }
+            ui.Button(
+                "Open an app",
+                icon: .layout_grid,
+                role: .primary,
+                description: "Browse all apps",
+            ) {
+                on press: device.show_surface(device.overlays, surface: "launcher")
             }
-            stack(gap: .tight) {
-                ui.ListRow(
-                    "Connect an agent",
-                    secondary: if not short { "Give an agent a task" },
-                    icon: .bot,
-                    disclosure: true,
-                ) {
-                    on activate: session.launchpad(card: "agent")
-                }
-                ui.ListRow(
-                    "Invite people",
-                    secondary: if not short { "Share the workspace" },
-                    icon: .user_plus,
-                    disclosure: true,
-                ) {
-                    on activate: session.launchpad(card: "invite")
-                }
-                ui.ListRow(
-                    "Catch up",
-                    secondary: if not short { "Review recent changes" },
-                    icon: .history,
-                    disclosure: true,
-                ) {
-                    on activate: session.launchpad(card: "activity")
-                }
+        }
+        grid(min: 14rem, gap: .tight) {
+            ui.ListRow(
+                "Notes",
+                secondary: if not short { "Write ideas down" },
+                icon: .notebook,
+                disclosure: true,
+            ) {
+                on activate: session.launchpad(card: "notes")
             }
-            if not space.compact {
-                ui.KeyHints {
-                    ui.KeyHint(["Arrows"], "Move")
-                    ui.KeyHint(["Enter"], "Open")
-                    ui.KeyHint(["Super", "N"], "Every app")
-                }
+            ui.ListRow(
+                "Tasks",
+                secondary: if not short { "Plan what to do next" },
+                icon: .list_checks,
+                disclosure: true,
+            ) {
+                on activate: session.launchpad(card: "tasks")
+            }
+        }
+        stack(gap: .tight) {
+            ui.ListRow(
+                "Connect an agent",
+                secondary: if not short { "Give an agent a task" },
+                icon: .bot,
+                disclosure: true,
+            ) {
+                on activate: session.launchpad(card: "agent")
+            }
+            ui.ListRow(
+                "Invite people",
+                secondary: if not short { "Share the workspace" },
+                icon: .user_plus,
+                disclosure: true,
+            ) {
+                on activate: session.launchpad(card: "invite")
+            }
+            ui.ListRow(
+                "Catch up",
+                secondary: if not short { "Review recent changes" },
+                icon: .history,
+                disclosure: true,
+            ) {
+                on activate: session.launchpad(card: "activity")
+            }
+        }
+        if not short {
+            ui.KeyHints {
+                ui.KeyHint(["Arrows"], "Move")
+                ui.KeyHint(["Enter"], "Open")
+                ui.KeyHint(["Super", "N"], "Every app")
             }
         }
     }
