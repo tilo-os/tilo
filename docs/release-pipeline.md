@@ -434,8 +434,13 @@ Notes reports it saved. It then opens fresh notes to check that Tab nests
 a paragraph and that pasting a PNG from another app creates an image with
 a stored content address. For sustained typing, use `--input tracks=history`.
 It types 2,000 characters, checks the save, reopens the note and times the window’s
-History action until a change has controls a screen reader can use. Run each
-focused track alone. The full desktop track includes all three and exercises
+History action until a change has controls a screen reader can use.
+Use `--input tracks=input` to plug in a keyboard, type into search by touch,
+dismiss search and lock with a newly connected keyboard. The check reads
+the protected password field and verifies the desktop returns after unlock.
+Use `--input tracks=updates` to check packaged launches, an update from a
+test registry, rollback and the App Store. Run each focused track alone.
+The full desktop track includes all five and exercises
 the other installed apps.
 The same checks run on x86 with `os-acceptance-lean-x86_64`. Each run
 boots fresh overlays. The underlying disk can be reused across commits

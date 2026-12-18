@@ -79,7 +79,7 @@ run_track() {
   case $1 in
     devices|desktop|splash) "$1" ;;
     # A focused desktop run has its own evidence and no full desktop verdict.
-    admin|notes|history) bash os/dev/test-installed-desktop.sh "$disk" --out "$out/$1" "--$1-only" ;;
+    admin|notes|history|input|updates) bash os/dev/test-installed-desktop.sh "$disk" --out "$out/$1" "--$1-only" ;;
   esac
 }
 
@@ -91,7 +91,7 @@ fi
 for track in "${tracks[@]}"; do
   case $track in
     devices|desktop|splash) ;;
-    admin|notes|history) (( ${#tracks[@]} == 1 )) || die "run tracks=$track alone; desktop includes it" ;;
+    admin|notes|history|input|updates) (( ${#tracks[@]} == 1 )) || die "run tracks=$track alone; desktop includes it" ;;
     *) die "unknown track: $track" ;;
   esac
 done
@@ -138,7 +138,7 @@ if ((status != 0)); then
   for track in "${failed[@]}"; do
     case $track in
       devices) failure="$out/joined-device/failure.txt" ;;
-      admin|notes|history) failure="$out/$track/failure.txt" ;;
+      admin|notes|history|input|updates) failure="$out/$track/failure.txt" ;;
       desktop) failure="$out/installed-desktop/failure.txt" ;;
       *) continue ;;
     esac

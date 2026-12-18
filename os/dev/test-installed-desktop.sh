@@ -9,9 +9,11 @@
 # test-only minting or bypass enters the image.
 #
 # Usage: os/dev/test-installed-desktop.sh DISK_QCOW2 [--out DIR] [--display gl|2d]
-#                                         [--base-digest sha256:...] [--admin-only|--notes-only|--history-only]
+#                                         [--base-digest sha256:...] [--admin-only|--notes-only|--history-only|--input-only|--updates-only]
 # --admin-only stops after first use and the device admin actions.
 # --notes-only also creates a note and checks saving, nesting and pasting an image.
+# --updates-only exercises packaged launches, updates and rollback.
+# --input-only checks hot-plug, touch typing, lock and unlock.
 # --history-only exercises sustained typing, reopening and History.
 #
 # DISK_QCOW2 is never booted or modified. --base-digest is the OS image the dev
@@ -30,7 +32,7 @@ base_digest=""
 focus=
 while [ "$#" -gt 0 ]; do
   case "$1" in
-    --admin-only|--notes-only|--history-only) focus=$1; shift ;;
+    --admin-only|--notes-only|--history-only|--input-only|--updates-only) focus=$1; shift ;;
     --out) out="${2:?--out needs a directory}"; shift 2 ;;
     --display) display="${2:?--display needs gl or 2d}"; shift 2 ;;
     --base-digest) base_digest="${2:?--base-digest needs a digest}"; shift 2 ;;
@@ -382,15 +384,79 @@ check_startup() {
         --require so.tilo.notes --history "$out/notes-history.log"
 }
 
+check_input() {
+  local usb_kbd usb_kbds touch_log touch_helper
+  # Keyboards plugged in after login reach the running compositor: a USB
+  # keyboard hot-added on QEMU's bus and removed again, listed in the
+  # compositor's input snapshot as opened and dropped.
+  usb_kbd='QEMU QEMU USB Keyboard'
+  at 'input plugged in after sign-in'
+  usb_kbds=$("$vm" test input-hotplug-check.sh "count '$usb_kbd'")
+  "$vm" cmd 'device_add usb-kbd,id=hotplug-kbd'
+  "$vm" test input-hotplug-check.sh "wait-count '$usb_kbd' $((usb_kbds + 1))"
+  "$vm" cmd 'device_del hotplug-kbd'
+  "$vm" test input-hotplug-check.sh "wait-count '$usb_kbd' $usb_kbds"
+
+  # A touchscreen plugged in after login brings up the on-screen keyboard: a tap
+  # on the search field shows it, and taps on three of its letter keys type into
+  # the field, read back over AT-SPI. Root owns the touchscreen; the session
+  # user's client says where to tap.
+  touch_log="$TILO_RUN/touch.log"
+  at 'the on-screen keyboard'
+  "$vm" with-tests "printf '%s\\n' '$TILO_PASS' | sudo -S -p '' \"\$TILO_GUEST_TESTS/input-hotplug-check.sh\" touchscreen \"\$XDG_RUNTIME_DIR/tilo/input-state.json\" \"/run/user/\$(id -u)/tilo-touch\" \"\$(id -un)\"" \
+    > "$touch_log" 2>&1 &
+  touch_helper=$!
+  for _ in $(seq 1 60); do
+    grep -q '^ready' "$touch_log" && break
+    kill -0 "$touch_helper" 2>/dev/null || break
+    sleep 1
+  done
+  if ! grep -q '^ready' "$touch_log"; then
+    cat "$touch_log"
+    die "the compositor never opened a touchscreen plugged in after login"
+  fi
+  if ! "$vm" test installed-atspi-apps.sh 'osk-search "/run/user/$(id -u)/tilo-touch"'; then
+    cat "$touch_log"
+    session_journal
+    die "the on-screen keyboard did not type into a tapped field"
+  fi
+  wait "$touch_helper"
+  cat "$touch_log"
+  "$vm" keys esc
+  "$vm" test native-atspi-smoke.sh keyboard-dismissed
+
+  # Lock is the compositor's too: the Super+L route shows its protected password
+  # field on the session bus. The chord comes from a virtual
+  # keyboard plugged in for it, so a hot-plugged device's keys reach the
+  # compositor as well.
+  at 'the lock screen'
+  "$vm" with-tests "printf '%s\\n' '$TILO_PASS' | sudo -S -p '' \"\$TILO_GUEST_TESTS/input-hotplug-check.sh\" uinput \"\$XDG_RUNTIME_DIR/tilo/input-state.json\""
+  "$vm" test native-atspi-smoke.sh lock
+  "$vm" type "$TILO_PASS"
+  "$vm" keys ret
+  "$vm" test native-atspi-smoke.sh unlocked
+}
+
+check_updates() {
+  # The image's apps are installed packages: Settings updates from a registry,
+  # launches as the new version, and rolls back.
+  at "the image's app update"
+  RUNNER="$vm ssh" "$repo/os/tests/booted_app_update.sh"
+}
+
 if [[ -n $focus ]]; then
   # A cancelled password prompt must leave the next confirmation usable.
-  if [[ $focus != --admin-only ]]; then
+  if [[ $focus == --notes-only || $focus == --history-only ]]; then
     "$vm" test native-atspi-smoke.sh auth
   fi
   admin_actions
   if [[ $focus == --notes-only ]]; then
     create_and_save_note
     edit_notes
+  elif [[ $focus == --updates-only ]]; then
+    check_updates
+  elif [[ $focus == --input-only ]]; then
+    check_input
   elif [[ $focus == --history-only ]]; then
     long_note_history
     check_startup
@@ -529,17 +595,6 @@ edit_notes
 
 long_note_history
 
-# Keyboards plugged in after login reach the running compositor: a USB
-# keyboard hot-added on QEMU's bus and removed again, listed in the
-# compositor's input snapshot as opened and dropped.
-usb_kbd='QEMU QEMU USB Keyboard'
-at 'input plugged in after sign-in'
-usb_kbds=$("$vm" test input-hotplug-check.sh "count '$usb_kbd'")
-"$vm" cmd 'device_add usb-kbd,id=hotplug-kbd'
-"$vm" test input-hotplug-check.sh "wait-count '$usb_kbd' $((usb_kbds + 1))"
-"$vm" cmd 'device_del hotplug-kbd'
-"$vm" test input-hotplug-check.sh "wait-count '$usb_kbd' $usb_kbds"
-
 # The windows opened above logged the GPU adapter they render on: on a virgl
 # boot none fell back to a CPU rasterizer.
 at "the windows' GPU adapter"
@@ -548,53 +603,13 @@ at "the windows' GPU adapter"
 
 check_startup
 
-# A touchscreen plugged in after login brings up the on-screen keyboard: a tap
-# on the search field shows it, and taps on three of its letter keys type into
-# the field, read back over AT-SPI. Root owns the touchscreen; the session
-# user's client says where to tap.
-touch_log="$TILO_RUN/touch.log"
-at 'the on-screen keyboard'
-"$vm" with-tests "printf '%s\\n' '$TILO_PASS' | sudo -S -p '' \"\$TILO_GUEST_TESTS/input-hotplug-check.sh\" touchscreen \"\$XDG_RUNTIME_DIR/tilo/input-state.json\" \"/run/user/\$(id -u)/tilo-touch\" \"\$(id -un)\"" \
-  > "$touch_log" 2>&1 &
-touch_helper=$!
-for _ in $(seq 1 60); do
-  grep -q '^ready' "$touch_log" && break
-  kill -0 "$touch_helper" 2>/dev/null || break
-  sleep 1
-done
-if ! grep -q '^ready' "$touch_log"; then
-  cat "$touch_log"
-  die "the compositor never opened a touchscreen plugged in after login"
-fi
-if ! "$vm" test installed-atspi-apps.sh 'osk-search "/run/user/$(id -u)/tilo-touch"'; then
-  cat "$touch_log"
-  session_journal
-  die "the on-screen keyboard did not type into a tapped field"
-fi
-wait "$touch_helper"
-cat "$touch_log"
-"$vm" keys esc
-"$vm" test native-atspi-smoke.sh keyboard-dismissed
-
-# Lock is the compositor's too: the Super+L route shows its protected password
-# field on the session bus. The chord comes from a virtual
-# keyboard plugged in for it, so a hot-plugged device's keys reach the
-# compositor as well.
-at 'the lock screen'
-"$vm" with-tests "printf '%s\\n' '$TILO_PASS' | sudo -S -p '' \"\$TILO_GUEST_TESTS/input-hotplug-check.sh\" uinput \"\$XDG_RUNTIME_DIR/tilo/input-state.json\""
-"$vm" test native-atspi-smoke.sh lock
-"$vm" type "$TILO_PASS"
-"$vm" keys ret
-"$vm" test native-atspi-smoke.sh unlocked
+check_input
 
 # What makes the disk a dev VM: its status step answers, on this
 # architecture, built on the image it names.
 at "the dev VM's status"
 "$dev_dir/check-dev-vm.sh" --arch "$arch" ${base_digest:+--base-digest "$base_digest"}
-# The image's apps are installed packages: Settings updates from a registry,
-# launches as the new version, and rolls back.
-at "the image's app update"
-RUNNER="$vm ssh" "$repo/os/tests/booted_app_update.sh"
+check_updates
 # The store the image ships works on the running system, not only in the files
 # the build wrote: the registry lists the packages, the runtime bundle matches,
 # and what it offers resolves.
