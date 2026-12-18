@@ -337,22 +337,21 @@ action choose_launcher_row(choice: Text, current: Bool) {
     let argument = if choice.contains(":") {
         choice.slice(kind.len() + 1, choice.len())
     } else { "" }
-    if kind == "row" and (not current or device.search.groups.is_empty()) {
-        if let a = device.apps.installed.find(a -> "applications:{a.key}" == argument) {
+    if kind == "row" {
+        // Results can change between pressing and releasing a row. Resolve
+        // its key again. An installed app can still open while the search
+        // has returned other groups but not that app.
+        let at = if current { search_row_at(argument) } else { -1 }
+        if at >= 0 {
+            session.choose_search_row(row: at)
+            close_launcher()
+        } else if let a = device.apps.installed.find(a -> "applications:{a.key}" == argument) {
             session.open_app(app: a.key)
             close_launcher()
         }
     } else if kind == "win" {
         if let w = device.windows.all.find(w -> w.key == argument) {
             session.focus(window(w))
-            close_launcher()
-        }
-    } else if kind == "row" {
-        // The row is the search's own, chosen by what it is: its place among the rows moves as
-        // sources answer, so the key it carries says which one the person reached.
-        let at = search_row_at(choice.slice(4, choice.len()))
-        if at >= 0 {
-            session.choose_search_row(row: at)
             close_launcher()
         }
     } else if kind == "card" {

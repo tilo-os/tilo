@@ -58,7 +58,9 @@ fn answered(host: &Host, query: &str, app: &str) {
                 "kind": "Apps",
                 "icon": "app-window",
                 "rows": [{
-                    "key": format!("app:{app}"),
+                    "key": format!("applications:{app}"),
+                    "icon": "app-window",
+                    "resource": "",
                     "title": app.rsplit('.').next().unwrap_or(app),
                     "subtitle": "",
                     "facts": [],
@@ -146,4 +148,18 @@ fn the_searchs_first_row_opens_when_it_answered_what_was_typed() {
         Some(tilolang_runtime::Value::Int(0)),
         "the row is the search's own first for this query"
     );
+}
+
+#[test]
+fn an_app_pressed_before_results_changed_still_opens_by_identity() {
+    let host = shell();
+    installed(&host);
+    answered(&host, "t", "so.tilo.chat");
+    let sent = Sent::new();
+    choose(&host, &sent, "row:applications:so.tilo.notes", true);
+    assert_eq!(
+        sent.arg("open-app", "app"),
+        Some(tilolang_runtime::Value::text("so.tilo.notes"))
+    );
+    assert!(called(&sent, "choose-search-row").is_none());
 }
