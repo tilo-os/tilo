@@ -1456,13 +1456,14 @@ impl PackageCache {
         let catalog =
             package_store::Catalog::at(&self.writer.root, package_store::SystemStore::from_env());
         let package = catalog.find(&release.app).ok()??;
-        // Seconds against nanoseconds: an install in the same second as the workspace's choice
-        // counts as after it, and is the same package where the choice was its own install.
+        // The device records whole seconds. A tie can be the previous package still on
+        // disk during a fast update or rollback. Only a strictly later install can override
+        // the workspace's choice.
         let chosen_secs = installed.installed_at_ns / 1_000_000_000;
         if package
             .package_id_hex
             .eq_ignore_ascii_case(&release.package)
-            || package.installed_at < chosen_secs
+            || package.installed_at <= chosen_secs
         {
             return None;
         }

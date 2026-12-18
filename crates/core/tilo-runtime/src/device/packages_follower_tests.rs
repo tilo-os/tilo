@@ -368,6 +368,26 @@ fn install_file(
     })
 }
 
+#[test]
+fn a_same_second_update_keeps_the_workspace_choice() {
+    const APP: &str = "so.tilo.cache-update";
+    let (dir, cache, _env) = device();
+    install_file(dir.path(), &cache, &author(APP, "1.0.0")).unwrap();
+    let catalog =
+        package_store::Catalog::at(&cache.writer.root, package_store::SystemStore::from_env());
+    let local = catalog.find(APP).unwrap().unwrap();
+    let mut choice = tilo_peer_state::InstalledApp {
+        release: release_of(APP, "2.0.0", &author(APP, "2.0.0")),
+        installed_by: String::new(),
+        installed_at_ns: local.installed_at * 1_000_000_000 + 1,
+    };
+    assert!(cache.held_since(&choice).is_none());
+
+    // A person installing the old version in a later second can still roll back.
+    choice.installed_at_ns -= 2;
+    assert_eq!(cache.held_since(&choice).unwrap().version, "1.0.0");
+}
+
 /// A package installed through the cache's own change — the Store's way, or a command's — is
 /// named here as it installs: its surface's types and actions are known before anything opens
 /// it, as they are for one a workspace's follower installs, and as a daemon's start names every
