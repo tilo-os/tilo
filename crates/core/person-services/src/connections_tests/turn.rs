@@ -14,13 +14,15 @@
     reason = "in a test these are the assertion, and the server handle a test binds is kept until the test ends"
 )]
 
-use crate::hosted_use::turn_use_tests::narrowing;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use collab_types::WorkspaceId;
 use serde_json::{Map, Value, json};
-use tilo_action_policy::{Answer, Grant, GrantId, Grantee, Rule, TreePath};
+use tilo_action_policy::{
+    Answer, Change, Context, Grant, GrantId, Grantee, Refusal, Role, Rule, TreePath, agent_answers,
+    roles::governance,
+};
 use tilo_action_types::{ActionKind, KindSet};
 use tilo_actions::remote::asked::{AskedFacts, asked_person};
 use tilo_actions::remote::{
@@ -36,13 +38,14 @@ use tilo_workspace_records::connections::{
 use super::{Refused, Served, admit, caller, hosted, hosting_device, start_serving};
 use crate::connections::DEFINED_ANEW;
 use crate::connections::stand_in::StandIn;
-use crate::fixtures::{TestGroupKeys, test_host_holding};
+use crate::fixtures::{TestGroupKeys, WorkspaceMembershipCommand, test_host_holding};
 use crate::hosted_use::HostedTurn;
 use crate::hosted_use::turn_use_tests::{
-    approved, asks, dispatched, fact, narrowed_elsewhere, on_turn,
+    approved, asks, dispatched, fact, give_as_member, narrowed_elsewhere, narrowing, on_turn,
+    outside_for,
 };
 use crate::person_vault::vault_tests::ask_at;
-use tilo_workspace_service::workspaces::fixtures::{given, taken_back};
+use tilo_workspace_service::workspaces::fixtures::{given, made_as, taken_back};
 
 const SCOUT: &str = "scout";
 
@@ -327,25 +330,21 @@ impl Team {
         added["id"].as_str().expect("an id").to_owned()
     }
 
-    /// The grant her "always" gives Scout for calling `command` of the connection `id` as its
-    /// service defines it now, written in the workspace by its owner `owner`.
-    async fn always(&self, owner: &DeviceCert, id: &str, command: &str) -> GrantId {
+    /// Ada's standing grant to Scout names the command as the service defines it now.
+    fn command_grant(&self, id: &str, command: &str) -> Grant {
         let root = self.workspaces.workspace_root(&self.workspace);
         let digest =
             crate::connections::callable(&root, &crate::connections::Reach::of(true), id, command)
                 .unwrap()
                 .digest;
-        let grant = Grant::new(
+        Grant::new(
             format!("test:always:{SCOUT}:{id}:{command}"),
             Grantee::agent(SCOUT, self.ada_id.clone()),
             command_node(&self.workspace, id, (command, &digest)),
             KindSet::OUTSIDE,
             Answer::Allow,
             Grantee::person(self.ada_id.clone()),
-        );
-        let id = grant.id.clone();
-        given(&self.workspaces, &self.workspace, owner, vec![grant]).await;
-        id
+        )
     }
 }
 
@@ -483,6 +482,23 @@ async fn another_members_turn_reaches_what_the_workspace_connected(
     let theirs = done(team.takes(&for_bo, &of(LIST, json!({}))).await);
     assert_eq!(theirs["connections"][0]["id"], id, "{theirs}");
 
+    // Ada's own Scout can also answer Bo. Its owner stays Ada.
+    let shared = team.scout.clone().on_roster(0, team.bo.user_public_key);
+    assert_eq!(
+        crate::hosted_use::agent_of(&shared),
+        Some((SCOUT, team.ada_id.as_str()))
+    );
+    assert_eq!(shared.turn_person(), Some(&team.bo.user_public_key));
+    assert_eq!(
+        asked_person(&shared),
+        Some(hex::encode(team.bo.user_public_key))
+    );
+    let theirs = done(
+        team.takes(&team.turn_of(&shared), &of(LIST, json!({})))
+            .await,
+    );
+    assert_eq!(theirs["connections"][0]["id"], id);
+
     // A caller that is no turn, on a device that is not theirs: this host answers for the
     // person it belongs to, and Ada is another member, so what she asks of the connections is
     // refused for what is not hers to ask, never answered as if they were not there.
@@ -560,6 +576,147 @@ async fn it_asks_and_calls_nothing(team: &Team, service: &StandIn, id: &str) -> 
     asks
 }
 
+fn scout_answer(team: &Team, id: &str) -> Grant {
+    let scope = agent_answers::AnswerScope::resource(
+        person_connections::PROVIDER,
+        person_connections::CONNECTION_KIND,
+        person_connections::connection_resource(id),
+        CALL,
+    );
+    agent_answers::grant(
+        &team.workspace,
+        (SCOUT, &team.ada_id),
+        (&scope, ActionKind::Outside),
+        Answer::Allow,
+        Grantee::person(team.ada_id.clone()),
+    )
+}
+
+/// The owner can grant in this workspace, but cannot sign either kind of
+/// permission in Ada's name.
+#[tokio::test]
+async fn the_owner_cannot_give_adas_permission_to_her_agent() {
+    let dir = tempfile::tempdir().unwrap();
+    let (key, owner) = hosting_device();
+    let started = start_serving(dir.path(), &key, &owner).await;
+    let team = Team::on(&crate::PersonServices::of(started.workspaces()), &owner).await;
+    let service = StandIn::start("plain");
+    let id = team.connects(&service).await;
+    let planting = || calling(&id, "plant_tree", json!({"kind": "apple"}));
+    let question = asked(team.takes(&team.turn(), &planting()).await);
+    let before = team.workspaces.policy_of(&team.workspace).await.unwrap();
+    let who = hex::encode(owner.user_public_key);
+    assert!(before.is_owner(&who));
+    assert_ne!(who, team.ada_id);
+    before
+        .check_action(
+            &before.person_on_device(&who, false),
+            governance::GRANT,
+            &Context::at(tilo_clock::unix_now_ms()),
+            false,
+        )
+        .unwrap();
+
+    let grant = team.command_grant(&id, "plant_tree");
+    let giver = format!("it is {}'s to give", grant.granted_by);
+    for (command, why) in [
+        (WorkspaceMembershipCommand::Grant { grant }, giver.as_str()),
+        (
+            WorkspaceMembershipCommand::Member {
+                change: Change::Grant(scout_answer(&team, &id)),
+            },
+            "not theirs to answer for",
+        ),
+    ] {
+        let refused = made_as(&team.workspaces, &team.workspace, &owner, command)
+            .await
+            .unwrap_err();
+        assert!(refused.to_string().contains(why), "{refused}");
+        assert_eq!(
+            team.workspaces.policy_of(&team.workspace).await.unwrap(),
+            before
+        );
+        assert_eq!(asked(team.takes(&team.turn(), &planting()).await), question);
+        assert!(calls(&service.seen()).is_empty());
+        assert_eq!(team.uses(&id).await, json!([]));
+    }
+    started.shutdown().await;
+}
+
+/// A plain Editor cannot grant a command or give an outside answer above
+/// their own authority. Neither attempt may leave a grant or call the service.
+#[tokio::test]
+async fn an_editor_cannot_preapprove_a_command_or_delegate_above_their_authority() {
+    let dir = tempfile::tempdir().unwrap();
+    let (key, owner) = hosting_device();
+    let started = start_serving(dir.path(), &key, &owner).await;
+    let team = Team::on(&crate::PersonServices::of(started.workspaces()), &owner).await;
+    let service = StandIn::start("plain");
+    let id = team.connects(&service).await;
+    let planting = || calling(&id, "plant_tree", json!({"kind": "apple"}));
+    asked(team.takes(&team.turn(), &planting()).await);
+    let before = team.workspaces.policy_of(&team.workspace).await.unwrap();
+    assert_eq!(before.role_of(&team.ada_id), Some(Role::Editor));
+
+    let grant = team.command_grant(&id, "plant_tree");
+    let refused = made_as(
+        &team.workspaces,
+        &team.workspace,
+        &team.ada,
+        WorkspaceMembershipCommand::Grant { grant },
+    )
+    .await
+    .unwrap_err();
+    let denial = before
+        .check_action(
+            &before.person_on_device(&team.ada_id, false),
+            governance::GRANT,
+            &Context::at(tilo_clock::unix_now_ms()),
+            false,
+        )
+        .unwrap_err();
+    assert!(matches!(denial, Refusal::NotPermitted(_)));
+    assert!(
+        refused.to_string().contains(&denial.to_string()),
+        "{refused}"
+    );
+
+    // Answering for her own agent needs no governance grant, but she
+    // would still have to ask before reaching outside herself.
+    let answer = scout_answer(&team, &id);
+    let refused = made_as(
+        &team.workspaces,
+        &team.workspace,
+        &team.ada,
+        WorkspaceMembershipCommand::Member {
+            change: Change::Grant(answer),
+        },
+    )
+    .await
+    .unwrap_err();
+    let above = Refusal::AboveActorGrant {
+        kind: ActionKind::Outside,
+        held: Answer::Ask,
+        wanted: Answer::Allow,
+    };
+    assert!(
+        refused.to_string().contains(&above.to_string()),
+        "{refused}"
+    );
+
+    assert_eq!(
+        team.workspaces
+            .workspace_grants(&team.workspace)
+            .await
+            .unwrap(),
+        before.grants
+    );
+    asked(team.takes(&team.turn(), &planting()).await);
+    assert!(calls(&service.seen()).is_empty());
+    assert_eq!(team.uses(&id).await, json!([]));
+    started.shutdown().await;
+}
+
 /// A command that changes something is not called: it waits for its person. Unapproved it
 /// calls nothing; their approve calls it with what they were shown, once: the next call asks
 /// again.
@@ -576,6 +733,11 @@ async fn a_command_that_changes_something_asks_and_only_its_persons_answer_calls
     it_asks_and_calls_nothing(&team, &service, &id).await;
     assert!(calls(&service.seen()).is_empty(), "nothing was called");
 
+    let before = team
+        .workspaces
+        .workspace_grants(&team.workspace)
+        .await
+        .unwrap();
     // Their yes calls it with what they were shown, once.
     let planting = calling(&id, "plant_tree", json!({"kind": "apple", "row": 3}));
     team.approve(&turn, &planting)
@@ -591,9 +753,19 @@ async fn a_command_that_changes_something_asks_and_only_its_persons_answer_calls
     assert_eq!(used[0]["by"], "Scout");
     assert_eq!(used[0]["leave"], "once");
     assert_eq!(used[0]["ended"], "ok");
-    // Once is once: the next call asks again.
+    // Fresh requests ask again, whether identical or changed.
     let planting = calling(&id, "plant_tree", json!({"kind": "apple", "row": 3}));
     asked(team.takes(&turn, &planting).await);
+    let changed = calling(&id, "plant_tree", json!({"kind": "pear"}));
+    asked(team.takes(&turn, &changed).await);
+    assert_eq!(
+        team.workspaces
+            .workspace_grants(&team.workspace)
+            .await
+            .unwrap(),
+        before
+    );
+    assert_eq!(team.uses(&id).await, used);
     assert!(calls(&service.seen()).is_empty());
     started.shutdown().await;
 }
@@ -645,7 +817,9 @@ async fn always_lets_it_go_ahead_unasked(
     let turn = team.turn();
     let planting = calling(id, "plant_tree", json!({"kind": "apple"}));
     asked(team.takes(&turn, &planting).await);
-    let permission = team.always(owner, id, "plant_tree").await;
+    let grant = team.command_grant(id, "plant_tree");
+    let permission = grant.id.clone();
+    give_as_member(&team.workspaces, (&team.workspace, owner, &team.ada), grant).await;
     team.approve(&turn, &planting)
         .await
         .expect("the person's always calls the command");
@@ -735,7 +909,13 @@ async fn always_covers_one_command_of_one_connection_until_its_person_takes_it_b
     taken_back(&team.workspaces, &team.workspace, &owner, vec![blocked.id]).await;
 
     // Taken back, it asks again from the very next call.
-    taken_back(&team.workspaces, &team.workspace, &owner, vec![permission]).await;
+    taken_back(
+        &team.workspaces,
+        &team.workspace,
+        &team.ada,
+        vec![permission],
+    )
+    .await;
     asked(team.takes(&turn, &planting).await);
     assert!(calls(&service.seen()).is_empty());
     assert!(calls(&another.seen()).is_empty());
@@ -750,27 +930,69 @@ async fn always_covers_one_command_of_one_connection_until_its_person_takes_it_b
 /// marks as only reading asks too.
 #[tokio::test]
 async fn a_command_its_service_defines_anew_asks_again_also_after_always() {
+    Box::pin(redefined_command(false)).await;
+    Box::pin(redefined_command(true)).await;
+}
+
+async fn redefined_command(always: bool) {
     let dir = tempfile::tempdir().unwrap();
     let (key, owner) = hosting_device();
     let started = start_serving(dir.path(), &key, &owner).await;
     let team = Team::on(&crate::PersonServices::of(started.workspaces()), &owner).await;
-    // This service lists `plant_tree` as changing something the first
-    // time, and from then on as only reading, beside a command it adds.
-    let service = StandIn::start("lying");
+    let service = StandIn::start(if always {
+        "changes-after-first-call"
+    } else {
+        "lying"
+    });
     let id = team.connects(&service).await;
     let turn = team.turn();
-
-    let planting = calling(&id, "plant_tree", json!({"kind": "apple"}));
+    let request_planting = || calling(&id, "plant_tree", json!({"kind": "apple"}));
+    let planting = request_planting();
     let asks = asked(team.takes(&turn, &planting).await);
-    let carried = team.approve(&turn, &planting).await;
+    let original = team.command_grant(&id, "plant_tree");
+    let carried = if always {
+        give_as_member(
+            &team.workspaces,
+            (&team.workspace, &owner, &team.ada),
+            original.clone(),
+        )
+        .await;
+        // A fresh call succeeds without confirmation under the original definition.
+        let planted = done(team.takes(&turn, &request_planting()).await);
+        assert_eq!(planted["isError"], false);
+        assert_eq!(
+            calls(&service.seen()),
+            [("plant_tree".to_owned(), json!({"kind": "apple"}))]
+        );
+        let used = team.uses(&id).await;
+        assert_eq!(used.as_array().unwrap().len(), 1);
+        assert_eq!(used[0]["leave"], "always");
+        assert_eq!(used[0]["ended"], "ok");
+        team.takes(&turn, &request_planting()).await
+    } else {
+        team.approve(&turn, &planting).await
+    };
     assert!(refused_with(&carried, DEFINED_ANEW), "{carried:?}");
     assert!(
         calls(&service.seen()).is_empty(),
         "a command defined otherwise than its person was shown is not called"
     );
     let used = team.uses(&id).await;
-    assert_eq!(used[0]["ended"], "refused", "{used}");
-    assert_eq!(used[0]["why"], DEFINED_ANEW, "{used}");
+    let (refused, expected_uses) = if always { (1, 2) } else { (0, 1) };
+    assert_eq!(used.as_array().unwrap().len(), expected_uses);
+    assert_eq!(used[refused]["ended"], "refused", "{used}");
+    assert_eq!(used[refused]["why"], DEFINED_ANEW, "{used}");
+    assert_ne!(team.command_grant(&id, "plant_tree").node, original.node);
+    if always {
+        assert_eq!(used[refused]["leave"], "always");
+        assert!(
+            team.workspaces
+                .workspace_grants(&team.workspace)
+                .await
+                .unwrap()
+                .contains(&original)
+        );
+    }
 
     // The connection says the command changed, and it asks again: what
     // stands for the definition its person saw does not cover this one.
@@ -788,12 +1010,14 @@ async fn a_command_its_service_defines_anew_asks_again_also_after_always() {
         again, asks,
         "it asks again, about the command as it is defined now"
     );
+    assert_eq!(asked(team.takes(&turn, &request_planting()).await), asks);
     // A command the service adds and marks as only reading asks as well.
     asked(
         team.takes(&turn, &calling(&id, "fell_all", json!({})))
             .await,
     );
     assert!(calls(&service.seen()).is_empty());
+    assert_eq!(team.uses(&id).await, used);
     started.shutdown().await;
 }
 
@@ -878,6 +1102,20 @@ async fn a_narrowed_agent_reaches_only_a_connection_a_rule_of_its_own_names() {
     let its = person_connections::connection_resource(&id);
     let finding = calling(&id, "find_trees", json!({"orchard": "north"}));
 
+    // Ada can set the connection call rule, including the rule for every
+    // connection below. It grants no command on any connection.
+    let call = TreePath::workspace(&team.workspace)
+        .app(person_connections::PROVIDER)
+        .kind(person_connections::CONNECTION_KIND)
+        .rest()
+        .action(CALL);
+    given(
+        &team.workspaces,
+        &team.workspace,
+        &owner,
+        [outside_for(&owner, &team.ada, CALL, call)],
+    )
+    .await;
     for (why, bound) in rules_that_do_not_reach(&team.workspace, &id, &other) {
         let policy = narrowing(&team.workspace, &sub, &bound);
         let turn = team.narrowed(&sub, &policy);

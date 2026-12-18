@@ -23,12 +23,13 @@ use tilo_workspace_records::vault::{self as workspace_vault, ItemRef};
 use crate::fixtures::hosting_device;
 use crate::fixtures::test_host as serving;
 use crate::fixtures::{admit, caller, hosted};
-use crate::hosted_use::turn_use_tests::{always, approved, asked_by, asks, fact, on_turn};
+use crate::hosted_use::turn_use_tests::{
+    always, approved, asked_by, asks, fact, give_as_member, on_turn,
+};
 use crate::hosted_use::{HostedTurn, PageField, PageFill, PageText};
 use crate::person_vault::vault_tests::{ask, files_holding};
 use tilo_server_protocol::WorkspaceId;
 use tilo_workspace_service::workspaces::actions::ServiceWorkspaceActions as Service;
-use tilo_workspace_service::workspaces::fixtures::given;
 
 const PASSWORD: &str = "correct horse battery staple";
 const SITE: &str = "https://example.test";
@@ -601,7 +602,7 @@ async fn an_agents_own_key_fills_through_its_grants_and_another_members_private_
         Answer::Deny,
         tilo_action_policy::Grantee::person(hex::encode(ada.user_public_key)),
     );
-    given(workspaces, &workspace, &owner, vec![private]).await;
+    give_as_member(workspaces, (&workspace, &owner, &ada), private).await;
     let his_agent = Caller::agent_key("helper", bob.user_public_key, [0x6d; 32])
         .in_workspace(workspace.as_str());
     let his = HostedTurn {

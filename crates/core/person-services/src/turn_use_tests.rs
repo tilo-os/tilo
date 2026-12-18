@@ -14,8 +14,8 @@
 use std::sync::{Arc, Mutex};
 
 use serde_json::{Value, json};
-use tilo_action_policy::{Answer, Grant, Grantee, Rule, TreePath};
-use tilo_action_types::{ActionKind, KindSet};
+use tilo_action_policy::{Answer, Change, Grant, Grantee, Rule, TreePath, agent_answers, roles};
+use tilo_action_types::{ActionKind, KindSet, Lifetime};
 use tilo_actions::InvocationId;
 use tilo_actions::remote::ActionCallError::{
     self, InvalidRequest, NotPermitted, Refused, UnknownAction,
@@ -29,11 +29,11 @@ use tilo_workspace_records::vault as workspace_vault;
 
 use crate::fixtures::hosting_device;
 use crate::fixtures::test_host;
-use crate::fixtures::{admit, caller, hosted};
+use crate::fixtures::{WorkspaceMembershipCommand, admit, caller, hosted};
 use crate::hosted_use::HostedTurn;
 use crate::person_vault::vault_tests::{a_provider, ask, ask_at, files_holding, kept_item};
 use tilo_server_protocol::WorkspaceId;
-use tilo_workspace_service::workspaces::fixtures::{given, taken_back};
+use tilo_workspace_service::workspaces::fixtures::{given, made_as, taken_back};
 
 const PASSWORD: &str = "correct horse battery staple";
 const NAME: &str = "ada";
@@ -44,12 +44,19 @@ const MAIL_USE: &str = "tilo.accounts/add-mail-with-item";
 /// The caller a turn's tools act as: `agent`, certified by `person`'s device, on a turn of
 /// theirs in `workspace`.
 pub(crate) fn on_turn(person: &DeviceCert, workspace: &str, agent: &str) -> Caller {
-    Caller::delegated_agent(agent, person.user_public_key, person.device_public_key)
+    let caller = Caller::delegated_agent(agent, person.user_public_key, person.device_public_key)
         .in_workspace(workspace)
         .named("Scout")
         .in_agent_session("agent-session:test")
         .on_roster(0, person.user_public_key)
-        .on_roster_turn(turn())
+        .on_roster_turn(turn());
+    let owner = hex::encode(person.user_public_key);
+    assert_eq!(
+        crate::hosted_use::agent_of(&caller),
+        Some((agent, owner.as_str()))
+    );
+    assert_eq!(caller.turn_person(), Some(&person.user_public_key));
+    caller
 }
 
 /// The turn a test's agent works.
@@ -75,38 +82,43 @@ pub(crate) async fn dispatched(
         && let (Some(agent), Some(person)) = (caller.acting().agent_id(), caller.turn_person())
     {
         let person = hex::encode(person);
-        listed(workspaces, &workspace, &person, agent, &[]).await;
+        let device = crate::fixtures::admitted_device_of(&person)
+            .map_or_else(|| workspaces.device_cert().clone(), |(device, _)| device);
+        assert_eq!(hex::encode(device.user_public_key), person);
+        listed(workspaces, &workspace, &device, agent).await;
         // A turn given no policy leaves the workspace's grants as the test set them.
         if let Some(policy) = turn.policy {
-            // An agent is the pair of its id and its person: the turn's answers are the ones its
-            // own person gave it.
-            let named = tilo_action_policy::Grantee::agent(agent.to_owned(), person);
-            let answers: Vec<_> = policy
+            // Only replace this person's answers. Workspace denials and grants for
+            // individual uses are independent of the agent's scope.
+            assert_eq!(
+                crate::hosted_use::agent_of(caller),
+                Some((agent, person.as_str()))
+            );
+            let named = Grantee::agent(agent, person);
+            let theirs = |grant: &&Grant| grant.grantee == named && agent_answers::is_answer(grant);
+            let held = workspaces.policy_of(&workspace).await.unwrap();
+            let stale = held
                 .grants
                 .iter()
-                .filter(|grant| grant.grantee == named)
+                .filter(theirs)
+                .filter(|grant| !policy.grants.contains(grant))
+                .map(|grant| Change::Revoke(grant.id.clone()));
+            let fresh = policy
+                .grants
+                .iter()
+                .filter(theirs)
+                .filter(|grant| !held.grants.contains(grant))
                 .cloned()
-                .collect();
-            // The turn's answers are the agent's: whatever the workspace held for it before is
-            // taken back first, as a person setting them anew replaces them.
-            // An answer the workspace holds already, as given, stands as it is; one given anew
-            // takes the place of what it held under that id.
-            let mut fresh = answers.clone();
-            if let Some(held) = workspaces.policy_of(&workspace).await {
-                let stale: Vec<_> = held
-                    .grants
-                    .iter()
-                    .filter(|grant| grant.grantee == named)
-                    .filter(|grant| !answers.contains(grant))
-                    .map(|grant| grant.id.clone())
-                    .collect();
-                if !stale.is_empty() {
-                    crate::fixtures::revoke_grants(workspaces, &workspace, &stale).await;
-                }
-                fresh.retain(|answer| !held.grants.contains(answer));
-            }
-            if !fresh.is_empty() {
-                crate::fixtures::record_grants(workspaces, &workspace, &fresh).await;
+                .map(Change::Grant);
+            for change in stale.chain(fresh) {
+                made_as(
+                    workspaces,
+                    &workspace,
+                    &device,
+                    WorkspaceMembershipCommand::Member { change },
+                )
+                .await
+                .expect("the member sets their own agent's answers");
             }
         }
     }
@@ -154,14 +166,12 @@ pub(crate) fn narrowed_elsewhere(workspace: &str) -> Vec<Rule> {
     )]
 }
 
-/// `agent` in `workspace`'s list of its agents, as `person` keeps it, with the rules `bound`
-/// narrow it to as the workspace's grants on it.
-pub(crate) async fn listed(
+/// List the agent as its person, on their own device.
+async fn listed(
     workspaces: &crate::PersonServices,
     workspace: &str,
-    person: &str,
+    device: &DeviceCert,
     agent: &str,
-    bound: &[Rule],
 ) {
     use tilo_resource::{Id, Replica};
     use tilo_workspace_agent::WorkspaceAgents;
@@ -180,38 +190,17 @@ pub(crate) async fn listed(
                 .is_some()
         });
     if !kept {
-        // The person makes the agent as anyone does, by the workspace's action, signed on a
-        // device of theirs; the host's own person asks on the host's own device.
-        let device = crate::fixtures::admitted_device_of(person)
-            .map_or_else(|| workspaces.device_cert().clone(), |(device, _)| device);
-        let asking = crate::fixtures::caller(&device);
+        let asking = crate::fixtures::caller(device);
         let mut creating = crate::fixtures::request(
             workspace,
             tilo_actions::remote::WORKSPACE_AGENT_CREATE,
             serde_json::json!({"name": "Scout", "id": agent}),
         );
-        creating = crate::fixtures::signed_from(&creating, workspace, (&device, &asking));
+        creating = crate::fixtures::signed_from(&creating, workspace, (device, &asking));
         let workspace_id = collab_types::WorkspaceId::parse(workspace).unwrap();
         Box::pin(workspaces.agents_invoke(workspace_id, &asking, &creating))
             .await
             .expect("the person makes their agent");
-    }
-    let grants: Vec<_> = bound
-        .iter()
-        .enumerate()
-        .map(|(index, rule)| {
-            tilo_action_policy::Grant::new(
-                format!("test-narrowing:{index}"),
-                tilo_action_policy::Grantee::agent(agent.to_owned(), person.to_owned()),
-                rule.node.clone(),
-                rule.kinds,
-                rule.answer,
-                tilo_action_policy::Grantee::person(person.to_owned()),
-            )
-        })
-        .collect();
-    if !grants.is_empty() {
-        crate::fixtures::record_grants(workspaces, workspace, &grants).await;
     }
 }
 
@@ -326,8 +315,71 @@ pub(crate) fn fact<'a>(facts: &'a AskedFacts, label: &str) -> &'a str {
         )
 }
 
-/// The grant `ada`'s "always" gives `agent` for the use `target` makes of `item` at `places`,
-/// written in `workspace` by its owner `owner`: what the workspace then lets stand.
+/// The owner lets the member perform just this outside action. This grants
+/// the agent nothing, including when the action names a connection.
+pub(crate) fn outside_for(
+    owner: &DeviceCert,
+    member: &DeviceCert,
+    id: &str,
+    node: TreePath,
+) -> Grant {
+    Grant::new(
+        format!("test:outside:{id}"),
+        Grantee::person(hex::encode(member.user_public_key)),
+        node,
+        KindSet::OUTSIDE,
+        Answer::Allow,
+        Grantee::person(hex::encode(owner.user_public_key)),
+    )
+}
+
+/// An ordinary grant needs the workspace's grant action once. To allow
+/// an outside effect, the member must also hold that exact permission.
+/// A denial needs no such permission.
+pub(crate) async fn give_as_member(
+    workspaces: &crate::PersonServices,
+    (workspace, owner, member): (&str, &DeviceCert, &DeviceCert),
+    grant: Grant,
+) {
+    let signer = Grantee::person(hex::encode(member.user_public_key));
+    assert_eq!(grant.granted_by, signer);
+    assert_eq!(grant.lifetime, Lifetime::UntilRevoked);
+    let mut permissions = Vec::new();
+    if grant.answer == Answer::Allow {
+        assert_eq!(grant.kinds, KindSet::OUTSIDE);
+        let outside = outside_for(owner, member, grant.id.as_str(), grant.node.clone());
+        assert_eq!(outside.grantee, signer);
+        assert_eq!(outside.lifetime, Lifetime::UntilRevoked);
+        permissions.push(outside);
+    }
+    let give = outside_for(
+        owner,
+        member,
+        "grant-once",
+        roles::governance_action(workspace, roles::governance::GRANT),
+    )
+    .with_lifetime(Lifetime::Once);
+    permissions.push(give.clone());
+    given(workspaces, workspace, owner, permissions.iter().cloned()).await;
+    let before = workspaces.workspace_grants(workspace).await.unwrap();
+    assert!(permissions.iter().all(|right| before.contains(right)));
+    given(workspaces, workspace, member, [grant.clone()]).await;
+    let held = workspaces.workspace_grants(workspace).await.unwrap();
+    assert!(held.contains(&grant));
+    assert!(
+        held.iter().all(|right| right.id != give.id),
+        "grant authority was spent"
+    );
+    assert_eq!(held.len(), before.len());
+    assert!(
+        before
+            .iter()
+            .all(|right| right == &give || held.contains(right)),
+        "only the one-use grant authority was spent"
+    );
+}
+
+/// A standing grant for this agent, item, use and set of destinations.
 pub(crate) async fn always(
     workspaces: &crate::PersonServices,
     (workspace, owner, ada): (&str, &DeviceCert, &DeviceCert),
@@ -354,7 +406,7 @@ pub(crate) async fn always(
         Answer::Allow,
         Grantee::person(hex::encode(ada.user_public_key)),
     );
-    given(workspaces, workspace, owner, vec![grant]).await;
+    give_as_member(workspaces, (workspace, owner, ada), grant).await;
 }
 
 /// The first use of an item by a turn the server carries out waits for its person and uses
@@ -842,6 +894,18 @@ async fn a_narrowed_agent_needs_a_rule_that_names_the_use() {
             answer,
         )
     };
+    // Ada can delegate these two actions. Neither authorizes the use of an item.
+    given(
+        workspaces,
+        &workspace,
+        &owner,
+        [
+            workspace_accounts::LIST,
+            workspace_accounts::ADD_MAIL_WITH_ITEM,
+        ]
+        .map(|action| outside_for(&owner, &ada, action, named(action, Answer::Allow).node)),
+    )
+    .await;
     // Every change of the provider's that can be undone: no outside effect.
     let whole_provider = Rule::new(
         TreePath::workspace(&workspace).app(workspace_accounts::PROVIDER),
@@ -1066,7 +1130,7 @@ pub(crate) fn narrowing(
     caller: &Caller,
     rules: &[Rule],
 ) -> tilo_action_policy::WorkspacePolicy {
-    use tilo_action_policy::agent_answers::{self, AnswerScope};
+    use tilo_action_policy::agent_answers::AnswerScope;
     let mut policy = tilo_action_policy::WorkspacePolicy::new(workspace, "owner");
     let (agent, person) = crate::hosted_use::agent_of(caller).unwrap_or_default();
     for rule in rules {
