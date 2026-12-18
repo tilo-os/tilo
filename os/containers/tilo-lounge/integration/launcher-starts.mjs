@@ -52,6 +52,13 @@ export async function launcherStarts(tab, url) {
     pending.shift()([{title: 'Brown', app: 'so.tilo.notes', record: 'brown'}]);`);
   await until(tab, "rail.innerText.includes('Brown')", 'the delayed workspace row');
   assert.ok(await tab.evaluate('chip === document.activeElement'));
+  // Activating a filter changes the available choices, including when a
+  // second kind arrives after the original choice has been made.
+  await press('Apps');
+  assert.ok(await tab.evaluate("!rail.innerText.includes('Brown') && rail.innerText.includes('Browser')"));
+  await press('Apps');
+  await press('Workspace');
+  assert.ok(await tab.evaluate("rail.innerText.includes('Brown') && !rail.innerText.includes('Browser')"));
 
   await press('All apps');
   assert.ok(await tab.evaluate("!field() && !rail.innerText.includes('Brown') && rows().length > 12"));
@@ -70,8 +77,17 @@ export async function launcherStarts(tab, url) {
   assert.ok(await tab.evaluate("field() === document.activeElement && !field().value && !field().selectionStart"));
   await tab.send('Input.insertText', {text: 'brow'});
   await until(tab, 'pending.length > 0', 'a second request');
-  await press('All apps');
+  await press('Apps');
   await tab.evaluate("pending.shift()([{title:'Brown', app:'so.tilo.notes', record:'brown'}])");
+  await until(tab, "!!trigger('Workspace')", 'a late filter becoming available');
+  assert.ok(await tab.evaluate("!rail.innerText.includes('Brown') && rail.innerText.includes('Browser')"));
+  await press('Apps');
+  await until(tab, "rail.innerText.includes('Brown')", 'clearing a filter applied during a read');
+  await tab.evaluate("field().focus()");
+  await tab.send('Input.insertText', {text: 's'});
+  await until(tab, 'pending.length > 0', 'a new query');
+  await press('All apps');
+  await tab.evaluate("pending.shift()([{title:'Browser draft', app:'so.tilo.notes', record:'brown'}])");
   await key(tab, 'End');
   await until(tab, `(() => {
     const last = rows().at(-1);
@@ -81,7 +97,7 @@ export async function launcherStarts(tab, url) {
   await key(tab, 'Escape');
   await until(tab, "document.activeElement === trigger('Search')", 'focus on the remounted compact trigger');
   await key(tab, 'k', 2);
-  assert.ok(await tab.evaluate("field() === document.activeElement && !field().value && !rail.innerText.includes('Brown')"));
+  assert.ok(await tab.evaluate("field() === document.activeElement && !field().value && !rail.innerText.includes('Browser draft')"));
   await tab.send('Input.insertText', {text: 'ca'});
   await key(tab, 'ArrowDown');
   await until(tab, "pending.length && document.activeElement.matches('.w-ac-item')", 'the first matching app');

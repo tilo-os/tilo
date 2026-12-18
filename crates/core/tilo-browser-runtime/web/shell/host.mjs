@@ -1141,9 +1141,11 @@ export function mountWebShell({
   const appDirById = new Map();
   let installedApps = [];
   let lastSearchRows = [];
+  let filterSearch;
   let searchSeq = 0;
 
   function clearSearch() {
+    filterSearch = null;
     lastSearchRows = [];
     shellHandle?.setReading('session:search', {
       open: false, query: '', searching: false, kinds: [], chosen: [], selected: '', groups: [],
@@ -1179,16 +1181,25 @@ export function mountWebShell({
         result({kind: 'app', app: a.key}, `app:${a.key}`, a.name, '', a.icon));
       groups.push({kind: 'Apps', icon: 'layout-grid', rows: appRows});
     }
-    lastSearchRows = rows;
-    shellHandle?.setReading('session:search', {
-      open: true,
-      query: q,
-      searching: true,
-      kinds: groups.map(g => g.kind),
-      chosen: [],
-      selected: '',
-      groups,
-    });
+    // Keep filters on this query while its workspace results arrive. Only
+    // displayed rows can be chosen, using their original keys and indexes.
+    let chosen = [];
+    let searching = true;
+    function publish(kinds = chosen) {
+      if (seq !== searchSeq) return;
+      const available = groups.map(group => group.kind);
+      chosen = available.filter(kind => kinds.includes(kind));
+      const visible = chosen.length ? groups.filter(group => chosen.includes(group.kind)) : groups;
+      lastSearchRows = [];
+      for (const group of visible) {
+        for (const {index} of group.rows) lastSearchRows[index] = rows[index];
+      }
+      shellHandle?.setReading('session:search', {
+        open: true, query: q, searching, kinds: available, chosen, selected: '', groups: visible,
+      });
+    }
+    filterSearch = publish;
+    publish();
 
     try {
       const resources = await client.listResources('');
@@ -1207,27 +1218,9 @@ export function mountWebShell({
       if (resHits.length > 0) {
         groups.push({kind: 'Workspace', icon: 'file-text', rows: resHits});
       }
-      lastSearchRows = rows;
-      shellHandle?.setReading('session:search', {
-        open: true,
-        query: q,
-        searching: false,
-        kinds: groups.map(g => g.kind),
-        chosen: [],
-        selected: '',
-        groups,
-      });
-    } catch {
-      if (seq !== searchSeq) return;
-      shellHandle?.setReading('session:search', {
-        open: true,
-        query: q,
-        searching: false,
-        kinds: groups.map(g => g.kind),
-        chosen: [],
-        selected: '',
-        groups,
-      });
+    } finally {
+      searching = false;
+      publish();
     }
   }
 
@@ -1496,7 +1489,7 @@ export function mountWebShell({
     commandDialog?.close();
     ++searchSeq;
     cachedMayInvite = false;
-    lastSearchRows = [];
+    clearSearch();
 
     if (!fromHash && globalThis.location) {
       const nextHash = `#/w/${encodeURIComponent(clean)}`;
@@ -1648,7 +1641,7 @@ export function mountWebShell({
       const idx = Number(arg.row ?? -1);
       const hit = arg.key == null
         ? lastSearchRows[idx]
-        : lastSearchRows.find(row => row.key === arg.key);
+        : lastSearchRows.find(row => row?.key === arg.key);
       if (hit?.command) {
         setOverlay('none');
         const dialog = openWorkspaceCommand(doc, client, hit.command);
@@ -1662,6 +1655,7 @@ export function mountWebShell({
       return true;
     }
     if (action === 'filter-search') {
+      if (Array.isArray(arg.kinds)) filterSearch?.(arg.kinds);
       return true;
     }
     return false;
