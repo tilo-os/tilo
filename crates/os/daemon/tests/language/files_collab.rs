@@ -203,13 +203,20 @@ async fn put_file(session: &Session<'_>, workspace: &str, dir: &str, name: &str,
 fn remote_encrypted_chat_primary_is_discoverable_after_host_restart() {
     const CHAT: &str = "so.tilo.chat";
     host::run(|host| async move {
-        let workspace = host.workspace().to_owned();
+        let workspace = host
+            .daemon()
+            .workspaces()
+            .create("Team")
+            .await
+            .unwrap()
+            .workspace;
         // Another person's computer joins and keeps the workspace as a member copy. Its Chat
         // instance writes there, and what it writes reaches this host over the device link.
         let second = host::Second::joined(
             &host,
+            &workspace,
             "Bo",
-            "editor",
+            tilo_action_policy::Role::Editor,
             &[crate::language::hosted_turns::CHAT_PACKAGE],
             &[],
         )
@@ -231,7 +238,7 @@ fn remote_encrypted_chat_primary_is_discoverable_after_host_restart() {
         );
         second.do_in("so.tilo.chat#new_channel", &["name=Shared"]);
         assert!(
-            crate::language::chat::chat_holds_soon(&host, "Shared").await,
+            crate::language::chat::chat_holds_soon_in(&host, &workspace, "Shared").await,
             "the member's write reaches the host's record"
         );
 

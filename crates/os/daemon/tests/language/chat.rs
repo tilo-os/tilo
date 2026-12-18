@@ -54,9 +54,12 @@ fn field(result: &Value, name: &str) -> Value {
 /// Whether one of the workspace's Chat records holds `needle`: the record as the app's readers
 /// lay it out, which is what a page following the chat is sent.
 pub(crate) async fn chat_holds(host: &host::Host, needle: &str) -> Result<bool, String> {
+    chat_holds_in(host, host.workspace(), needle).await
+}
+
+async fn chat_holds_in(host: &host::Host, workspace: &str, needle: &str) -> Result<bool, String> {
     let daemon = host.daemon();
     let workspaces = daemon.workspaces();
-    let workspace = host.workspace();
     let routes = tilo_test_env::within(
         "the daemon's records of the workspace",
         workspaces.document_routes(workspace),
@@ -81,9 +84,13 @@ pub(crate) async fn chat_holds(host: &host::Host, needle: &str) -> Result<bool, 
 /// reaches the daemon's record as the app's changes do, which may still be on their way as the
 /// answer comes.
 pub(crate) async fn chat_holds_soon(host: &host::Host, needle: &str) -> bool {
+    chat_holds_soon_in(host, host.workspace(), needle).await
+}
+
+pub(crate) async fn chat_holds_soon_in(host: &host::Host, workspace: &str, needle: &str) -> bool {
     let deadline = tilo_test_env::hang_deadline();
     loop {
-        match chat_holds(host, needle).await {
+        match chat_holds_in(host, workspace, needle).await {
             Ok(true) => return true,
             Ok(false) => {}
             Err(error) => panic!("{error}"),

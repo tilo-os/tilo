@@ -8,6 +8,7 @@ use std::path::PathBuf;
 use std::process::{Child, Command, Output, Stdio};
 use std::time::{Duration, Instant};
 
+use tilo_action_policy::Role;
 use tilo_test_env::SpawnUnderEnvLock as _;
 
 use super::Host;
@@ -58,7 +59,7 @@ impl Drop for Second {
 }
 
 impl Second {
-    /// A computer of a new person, `name`, that joins `host`'s workspace with `role` and has the
+    /// A computer of a new person, `name`, that joins `workspace` on `host` with `role` and has the
     /// tilolang apps `apps` and the Rust apps `rust` installed, as a person's computer has them.
     ///
     /// # Panics
@@ -67,21 +68,44 @@ impl Second {
     /// install.
     pub async fn joined(
         host: &Host,
+        workspace: &str,
         name: &str,
-        role: &str,
+        role: Role,
         apps: &[&str],
         rust: &[(&str, &str)],
     ) -> Self {
         // A computer's session keeps the workspace it shows as one of the device's records, and
         // the mount serves that workspace's tree. This computer runs no session, so the test
         // keeps it as a session would, before its daemon starts reading it.
-        let mut second = Self::start(name, apps, rust, Some(host.workspace()));
+        let mut second = Self::start(name, apps, rust, Some(workspace));
         // The owner invites them into the workspace, and the link carries the invitation their
         // daemon redeems.
-        let link = invitation_for(host, role, &second.person).await;
+        let link = invitation_for(host, workspace, role, &second.person)
+            .await
+            .expect("the owner invites the person");
         second.tilo_until(&["login", &link], 90);
-        second.workspace = host.workspace().to_owned();
+        let summary = host.daemon().workspaces().summary(workspace).await.unwrap();
+        let person: [u8; 32] = hex::decode(&second.person).unwrap().try_into().unwrap();
+        let member = summary
+            .members
+            .iter()
+            .find(|member| member.root() == Some(person) && !member.removed);
+        assert_eq!(member.and_then(|member| member.role), Some(role));
+        second.workspace = workspace.to_owned();
         second
+    }
+
+    /// The same owner cannot invite this person into their personal workspace.
+    pub async fn assert_personal_is_private(&self, host: &Host) {
+        let personal = host.workspace();
+        assert_ne!(self.workspace, personal);
+        let refused = invitation_for(host, personal, Role::Editor, &self.person).await;
+        assert!(
+            matches!(refused, Err(tilo_actions::remote::ActionCallError::Refused { reason })
+            if reason.contains("This is your own workspace"))
+        );
+        let summary = host.daemon().workspaces().summary(personal).await.unwrap();
+        assert_eq!(summary.people(), 1, "only its owner belongs here");
     }
 
     /// A computer of a new person, `name`, that founds their identity and their own workspace and
@@ -202,7 +226,7 @@ impl Second {
             assert!(
                 Instant::now() < deadline,
                 "`tilo {}` on the second computer: {}\n{}",
-                args.join(" "),
+                args.first().copied().unwrap_or_default(),
                 String::from_utf8_lossy(&output.stderr),
                 std::fs::read_to_string(&self.log).unwrap_or_default(),
             );
@@ -340,20 +364,23 @@ fn show(env: &[(String, OsString)], workspace: &str) {
 
 /// The invitation link a person's `tilo login` takes, for `person` (hex) to join the host's
 /// workspace with `role`: the owner's governance invitation, as the workspace's entry renders it.
-async fn invitation_for(host: &Host, role: &str, person: &str) -> String {
+async fn invitation_for(
+    host: &Host,
+    workspace: &str,
+    role: Role,
+    person: &str,
+) -> Result<String, tilo_actions::remote::ActionCallError> {
     use tilo_actions::remote::WORKSPACE_GOVERNANCE_PROVIDER;
     use tilo_actions::remote::workspace_governance_address;
 
-    let workspace = host.workspace().to_owned();
-    let owner = host.member("its owner's computer", &workspace).await;
+    let owner = host.member("its owner's computer", workspace).await;
     let invited = owner
         .call(
             WORKSPACE_GOVERNANCE_PROVIDER,
-            workspace_governance_address(&workspace, "invite"),
+            workspace_governance_address(workspace, "invite"),
             &serde_json::json!({"role": role, "recipient": person}),
         )
-        .await
-        .expect("the owner invites the person");
+        .await?;
     let tilo_actions::InvocationUpdate::Succeeded { output, .. } = &invited else {
         panic!("the invitation is issued: {invited:?}");
     };
@@ -361,13 +388,11 @@ async fn invitation_for(host: &Host, role: &str, person: &str) -> String {
     let signed = hex::decode(
         answered["invitation"]
             .as_str()
-            .unwrap_or_else(|| panic!("the invitation is in the answer: {answered}")),
+            .expect("the invitation is in the answer"),
     )
     .expect("the invitation is hex");
-    let text = crate::language::files_support::base64(&signed)
-        .replace('+', "-")
-        .replace('/', "_")
-        .trim_end_matches('=')
-        .to_owned();
-    format!("https://entry.example/#/w/{workspace}?invite={text}")
+    let text = tilo_workspace_join::encode_invitation_text(&signed);
+    Ok(format!(
+        "https://entry.example/#/w/{workspace}?invite={text}"
+    ))
 }

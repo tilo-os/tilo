@@ -8,6 +8,8 @@
 //! afterwards is the person's choice, from the file.
 
 use serde_json::{Value, json};
+use tilo_action_policy::Role;
+use tilo_app_host::collab_app_broker::CONTENT_PUT_REFUSED;
 
 use crate::language::files_support::{
     Session, assert_put_file, content_at, content_bytes, content_in, files, form_pdf, kept_when,
@@ -337,39 +339,102 @@ fn a_resumed_upload_of_a_large_file_lands_once_and_whole() {
     });
 }
 
+/// A listed workspace distinct from its founder's personal one. Joining it must
+/// leave its tree for the first writer to found.
+async fn lounge(host: &host::Host) -> String {
+    let daemon = host.daemon();
+    let workspaces = daemon.workspaces();
+    let lounge = workspaces.create("Lounge").await.unwrap().workspace;
+    assert_ne!(lounge, host.workspace());
+    workspaces
+        .found_entry(&lounge, workspaces.device_cert(), |entry| {
+            entry.listing = Some(tilo_action_policy::ListingPolicy {
+                description: "Everyone".into(),
+                default_role: Role::Editor,
+            });
+        })
+        .await
+        .unwrap();
+    assert!(
+        crate::language::files_support::tree_if_kept(host, &lounge)
+            .await
+            .is_none(),
+        "nobody founded the lounge's tree yet",
+    );
+    lounge
+}
+
+/// The same invitation and device login as the mounted folder, with the editor
+/// putting a file through the CLI and the owner's page reading it back.
+#[test]
+fn an_invited_editor_puts_a_file_in_the_lounge_and_the_personal_workspace_stays_private() {
+    host::run(|host| async move {
+        let lounge = lounge(&host).await;
+        let editor = host::Second::joined(&host, &lounge, "Ada", Role::Editor, &[], &[]).await;
+        editor.assert_personal_is_private(&host).await;
+        let dir = tempfile::tempdir().unwrap();
+        let plan = dir.path().join("plan.md");
+        let bytes = b"Launch on Friday.\n";
+        std::fs::write(&plan, bytes).unwrap();
+        let put = editor.run(&["files", "put", plan.to_str().unwrap(), "-w", &lounge]);
+        assert!(
+            put.status.success(),
+            "the editor puts a file: {}",
+            String::from_utf8_lossy(&put.stderr)
+        );
+        let key = host.key("the page");
+        let hash = crate::language::files_support::keeps(
+            &Session::Key(&key),
+            &host,
+            &lounge,
+            ("", "plan.md"),
+            bytes,
+        )
+        .await;
+
+        let viewer = host::Second::joined(&host, &lounge, "Vic", Role::Viewer, &[], &[]).await;
+        let get = viewer.run(&[
+            "files",
+            "get",
+            &format!("tilo.content:{hash}"),
+            "-w",
+            &lounge,
+        ]);
+        assert!(
+            get.status.success(),
+            "the viewer reads the file: {}",
+            String::from_utf8_lossy(&get.stderr)
+        );
+        assert_eq!(get.stdout, bytes);
+        let other = dir.path().join("other.md");
+        std::fs::write(&other, b"Nothing of mine.\n").unwrap();
+        let refused = viewer.run(&["files", "put", other.to_str().unwrap(), "-w", &lounge]);
+        // The broker refuses the upload itself, before Files can open the bytes.
+        assert_eq!(
+            refused.status.code(),
+            Some(1),
+            "the viewer cannot put a file"
+        );
+        assert_eq!(
+            std::str::from_utf8(&refused.stderr).unwrap().trim_end(),
+            format!("tilo: storing the files: {CONTENT_PUT_REFUSED} (failed)"),
+        );
+        let tree = kept_when(&host, &lounge, |_| true).await;
+        assert!(crate::language::files_support::file_at(&tree, "", "other.md").is_none());
+    });
+}
+
 /// A member who edits a public workspace founds its file tree from their computer's mounted
 /// folder; a viewer's computer founds nothing and writes nothing.
 #[test]
 #[ignore = "mounts a FUSE tree: the real-fuse check runs it"]
 fn an_editor_founds_a_public_workspace_tree_and_a_viewer_does_not() {
     host::run(|host| async move {
-        let lounge = host
-            .daemon()
-            .workspaces()
-            .create("Lounge")
-            .await
-            .unwrap()
-            .workspace;
-        host.daemon()
-            .workspaces()
-            .found_entry(&lounge, host.daemon().workspaces().device_cert(), |entry| {
-                entry.listing = Some(tilo_action_policy::ListingPolicy {
-                    description: "Everyone".into(),
-                    default_role: tilo_workspace_join::Role::Editor,
-                });
-            })
-            .await
-            .unwrap();
-        assert!(
-            crate::language::files_support::tree_if_kept(&host, &lounge)
-                .await
-                .is_none(),
-            "nobody founded the lounge's tree yet",
-        );
+        let lounge = lounge(&host).await;
 
         // Another person's computer joins as an editor and mounts the workspace: what it writes
         // into the folder is its record write, and the first change founds the tree.
-        let editor = host::Second::joined(&host, "Ada", "editor", &[], &[]).await;
+        let editor = host::Second::joined(&host, &lounge, "Ada", Role::Editor, &[], &[]).await;
         let folder = editor.mount("Lounge");
         std::fs::write(folder.join("plan.md"), b"Launch on Friday.\n")
             .expect("the editor's mount takes the write");
@@ -384,11 +449,14 @@ fn an_editor_founds_a_public_workspace_tree_and_a_viewer_does_not() {
 
         // A viewer's computer mounts it too, and writes nothing: the folder is read only, and the
         // workspace's tree gains nothing.
-        let viewer = host::Second::joined(&host, "Vic", "viewer", &[], &[]).await;
+        let viewer = host::Second::joined(&host, &lounge, "Vic", Role::Viewer, &[], &[]).await;
         let read_only = viewer.mount("Lounge");
-        assert!(
-            std::fs::write(read_only.join("other.md"), b"Nothing of mine.\n").is_err(),
-            "a viewer's folder takes no write",
+        let refused = std::fs::write(read_only.join("other.md"), b"Nothing of mine.\n")
+            .expect_err("a viewer's folder takes no write");
+        assert_eq!(
+            refused.kind(),
+            std::io::ErrorKind::ReadOnlyFilesystem,
+            "{refused}"
         );
         let tree = crate::language::files_support::kept_when(&host, &lounge, |_| true).await;
         assert!(
@@ -404,31 +472,12 @@ fn an_editor_founds_a_public_workspace_tree_and_a_viewer_does_not() {
 #[ignore = "mounts a FUSE tree: the real-fuse check runs it"]
 fn a_tree_a_computers_mount_founds_is_one_a_page_opens() {
     host::run(|host| async move {
-        let workspace = host
-            .daemon()
-            .workspaces()
-            .create("Lounge")
-            .await
-            .unwrap()
-            .workspace;
-        host.daemon()
-            .workspaces()
-            .found_entry(
-                &workspace,
-                host.daemon().workspaces().device_cert(),
-                |entry| {
-                    entry.listing = Some(tilo_action_policy::ListingPolicy {
-                        description: "Everyone".into(),
-                        default_role: tilo_workspace_join::Role::Editor,
-                    });
-                },
-            )
-            .await
-            .unwrap();
+        let workspace = lounge(&host).await;
 
         // The laptop's folder mounts the workspace and writes the tree's records, as `tilo
         // login` mounts it: the write is the member's document write over the device link.
-        let laptop = host::Second::joined(&host, "Ada's laptop", "editor", &[], &[]).await;
+        let laptop =
+            host::Second::joined(&host, &workspace, "Ada's laptop", Role::Editor, &[], &[]).await;
         let folder = laptop.mount("Lounge");
         std::fs::write(folder.join("plan.md"), b"Launch on Friday.\n")
             .expect("the laptop's mount takes the write");
