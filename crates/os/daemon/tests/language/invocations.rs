@@ -838,3 +838,37 @@ fn a_task_step_in_two_apps_is_taken_back_as_one() {
         assert_eq!(taken["status"], "undone", "{taken}");
     });
 }
+
+/// A task writes into an existing notebook, where the next note shares a placement with
+/// one Notes already signed. Both apps can keep writing there.
+#[test]
+fn a_task_writes_into_a_populated_notebook() {
+    host::run_with(&["tasks", "notes"], |host| async move {
+        for app in [TASKS, NOTES] {
+            host::start_app(host.as_ref(), app)
+                .await
+                .unwrap_or_else(|refused| panic!("{app} starts: {refused:?}"));
+        }
+        let agent = host.agent();
+        let new_note = format!("{NOTES}#new_note");
+        let first = done(&agent, &new_note, json!({"title": "Packing"}), None).await;
+        let task = done(
+            &agent,
+            &format!("{TASKS}#new_task"),
+            json!({"title": "Plan", "notes": "Reserve six lamps"}),
+            None,
+        )
+        .await;
+        let task = task["result"]["id"].as_str().expect("a task");
+        let path = format!("{TASKS}/{task}#write_note");
+        let made = done(&agent, &path, json!({}), None).await;
+        let last = done(&agent, &new_note, json!({"title": "Travel"}), None).await;
+        let mut ids = std::collections::BTreeSet::new();
+        for note in [&first, &made, &last] {
+            let id = note["result"]["id"].as_str().expect("a note");
+            assert!(ids.insert(id));
+            let kept = stored(host.as_ref(), "tl.so.tilo.notes.Note", id, |n| n.is_some()).await;
+            assert!(kept.is_some(), "Notes keeps each note");
+        }
+    });
+}

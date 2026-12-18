@@ -128,6 +128,7 @@ impl Workspaces {
                     &self.inner.host.surfaces,
                     &routed,
                     document,
+                    &[],
                 );
             }
             let app = routed.as_str();

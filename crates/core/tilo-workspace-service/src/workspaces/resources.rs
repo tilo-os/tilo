@@ -3460,6 +3460,7 @@ impl Workspaces {
             &self.inner.host.surfaces,
             app,
             document,
+            std::slice::from_ref(write),
         );
         let app = routed.as_str();
         hosted.may_start(author, (app, document), now)?;
@@ -5809,7 +5810,7 @@ fn routed_apps(
         .map(|batch| {
             batch.first().map_or_else(
                 || app.to_owned(),
-                |write| routed_app(hosted, peer, surfaces, app, &write.doc),
+                |write| routed_app(hosted, peer, surfaces, app, &write.doc, batch),
             )
         })
         .collect()
@@ -5817,7 +5818,7 @@ fn routed_apps(
 
 /// The app a document is written under: `app` for an app's own document, and for a document of
 /// the workspace's store the app whose route already holds it, where that app's surface declares
-/// the document's kind.
+/// or imports the kinds being written.
 ///
 /// A store's document is one document, whichever app's process writes it: the placements of one
 /// reader set hold the resources of many apps' kinds, and a person's own state of one kind is
@@ -5826,35 +5827,50 @@ fn routed_apps(
 /// founding a second copy of the same document under its own name, as the record's own app names
 /// a change whichever store opened the record ([`collab_types::app_surface::app_of_kind`]).
 ///
-/// A route app whose surface declares none of the document's kind cannot sign its write — the
-/// store reads the type of what a write names from the app's surface — so such a document keeps
-/// the writing app's route.
+/// This selects the history and keys only. The caller still needs leave to change each record.
 pub(super) fn routed_app(
     hosted: &HostedWorkspace,
     peer: &tilo_peer_state::StatePeer,
     surfaces: &collab_types::app_surface::Surfaces,
     app: &str,
     document: &str,
+    writes: &[tilo_resource_store::Written],
 ) -> String {
     if !collab_types::is_store_document(document) || peer.holds_document(app, document) {
         return app.to_owned();
     }
-    // A document the store holds none of is the writing app's to found.
-    if hosted.resources.store_mut().document(document).is_none() {
+    let store = hosted.resources.store_mut();
+    let Some(held) = store.document(document) else {
         return app.to_owned();
-    }
-    let kind = collab_types::claim::store_content_kind(document)
-        .or_else(|| collab_types::placed_owner(document));
+    };
+    // A placement's owner can be a parent id, not a kind. Read the kinds the batch
+    // changes against its signed base, including changes that build on one another.
+    // A raw write has no store batch, so keep its document-name check.
+    let kinds = if writes.is_empty() {
+        None
+    } else {
+        let changes: Vec<_> = writes.iter().map(|write| write.change.clone()).collect();
+        let (kinds, missing) =
+            collab_types::claim::store_record_kinds_placed(document, Some(held), &changes);
+        if !missing.is_empty() || kinds.is_empty() {
+            return app.to_owned();
+        }
+        Some(kinds.into_values().flatten().collect::<BTreeSet<_>>())
+    };
+    drop(store);
     peer.records()
         .into_iter()
         .find(|(held_app, held)| {
-            held == document
-                && kind.is_none_or(|kind| {
-                    surfaces
-                        .kinds_of(held_app)
-                        .iter()
-                        .any(|declared| declared == kind)
-                })
+            if held != document {
+                return false;
+            }
+            if let Some(kinds) = &kinds {
+                let writable = surfaces.writes_kinds_of(held_app);
+                return kinds.iter().all(|kind| writable.contains(kind));
+            }
+            collab_types::claim::store_content_kind(document)
+                .or_else(|| collab_types::placed_owner(document))
+                .is_none_or(|kind| surfaces.kinds_of(held_app).iter().any(|k| k == kind))
         })
         .map_or_else(|| app.to_owned(), |(held_app, _)| held_app)
 }
