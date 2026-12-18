@@ -6,7 +6,7 @@
 //! through is the daemon's to know, from its copy of the person's own workspace. Nothing of either
 //! is kept in a file a program reads beside the daemon: every program of the computer asks it here.
 
-use std::io::{BufRead as _, BufReader, Read as _, Write as _};
+use std::io::{self, BufRead as _, BufReader, Read as _, Write as _};
 use std::path::Path;
 use std::time::Duration;
 
@@ -359,11 +359,23 @@ fn ask_at_within(
             .set_read_timeout(Some(within))
             .map_err(|error| error.to_string())?;
     }
-    writeln!(stream, "{request}").map_err(|error| error.to_string())?;
+    // The daemon can stop on either side of the request. Report the same interruption
+    // whether the socket rejects the write, resets, or closes before sending an answer.
+    let interrupted = "Lost contact with Tilo on this computer. Try again in a moment.";
+    let failed = |error: io::Error| match error.kind() {
+        io::ErrorKind::BrokenPipe
+        | io::ErrorKind::ConnectionReset
+        | io::ErrorKind::UnexpectedEof => interrupted.to_owned(),
+        _ => error.to_string(),
+    };
+    writeln!(stream, "{request}").map_err(failed)?;
     let mut line = String::new();
-    BufReader::new(stream.take(ANSWER_MAX))
+    let read = BufReader::new(stream.take(ANSWER_MAX))
         .read_line(&mut line)
-        .map_err(|error| error.to_string())?;
+        .map_err(failed)?;
+    if read == 0 {
+        return Err(interrupted.to_owned());
+    }
     serde_json::from_str(&line).map_err(|error| format!("this computer's daemon answered: {error}"))
 }
 

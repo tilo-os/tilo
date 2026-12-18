@@ -53,23 +53,33 @@ fn adding_a_device_before_sign_in_grants_no_workspace_access() {
     assert!(who.home.is_none());
 }
 
-/// A person who never answers the login leaves the caller waiting: the wait is theirs, not a
-/// clock's, and it ends only when nothing answers it any more, saying so.
+/// Stop after receiving the account lookup, before a login can be submitted. A retry
+/// against the live daemon must still follow the person's approval.
 #[test]
-fn a_login_nothing_answers_ends_instead_of_hanging() {
-    let (home, daemon) = machine(Login::PendingForever);
-    let waiting = std::thread::spawn(|| log_in(CODE, "Codex", "the desk"));
-    drop(daemon);
-    let why = waiting
-        .join()
-        .expect("the login ends")
-        .expect_err("nothing answered the login");
-    // Nothing answers the login any more: it ends there, saying what it found, rather than on a
-    // clock of its own — no endpoint to connect to, or a connection that ended.
-    let found = ["daemon", "running", "Connection"];
-    assert!(
-        found.iter().any(|said| why.contains(said)),
-        "the wait ended, saying what it found: {why}"
+fn a_login_interrupted_during_account_lookup_can_be_retried() {
+    use std::io::BufRead as _;
+
+    let (mut home, daemon) = machine(Login::Pending);
+    let socket = home.root().join("stopping.sock");
+    let listener = tilo_files::native::socket::bind(&socket).expect("the stopping daemon");
+    home.env().set("TILO_DAEMON_OWN", &socket);
+    let stopping = std::thread::spawn(move || {
+        let (stream, _) = listener.accept().expect("a login connection");
+        let mut request = String::new();
+        std::io::BufReader::new(stream)
+            .read_line(&mut request)
+            .expect("the account request");
+        serde_json::from_str::<serde_json::Value>(&request).expect("a JSON request")
+    });
+    let why = log_in(CODE, "Codex", "the desk").expect_err("the daemon stopped");
+    assert_eq!(
+        stopping.join().expect("the last request")["native"],
+        "account#who"
     );
-    drop(home);
+    assert!(why.contains("Try again"), "{why}");
+
+    home.env().remove("TILO_DAEMON_OWN");
+    let who = log_in(CODE, "Codex", "the desk").expect("the person approved the retry");
+    assert_eq!(who.device, daemon.device_key());
+    assert!(who.home.is_some());
 }
