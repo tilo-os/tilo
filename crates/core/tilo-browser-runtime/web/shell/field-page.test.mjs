@@ -1553,7 +1553,7 @@ test('Assistant opens a published result in its live editor and keeps the conver
     }
     export function web_hydrate() { return JSON.stringify({ok:true}); }
     export function web_active_document() {
-      return JSON.stringify({ok:true, document:{app:notes, record}});
+      return JSON.stringify({ok:true, document:{app:notes, record, windowTitle:record === 'root-book/one' ? 'Release plan' : 'Other note'}});
     }
     export function web_act(_, raw) {
       const {key, open} = JSON.parse(raw);
@@ -1571,7 +1571,8 @@ test('Assistant opens a published result in its live editor and keeps the conver
     export function web_close_app() {}
   `, {'apps/tl/notes/app.tl':'app so.tilo.notes "Notes" ()',
     'apps/tl/assistant/app.tl':'app so.tilo.assistant "Assistant" ()'});
-  for (const width of [1050, 390]) {
+  for (const [width, motion] of [[1050, 'no-preference'], [390, 'reduce'], [390, 'no-preference']]) {
+    await tab.send('Emulation.setEmulatedMedia', {features:[{name:'prefers-reduced-motion', value:motion}]});
     await tab.send('Emulation.setDeviceMetricsOverride', {width, height:760, deviceScaleFactor:1, mobile:false});
     const result = await tab.evaluate(`(async () => {
       const {mountWebShell} = await import('/shell/host.mjs');
@@ -1610,17 +1611,30 @@ test('Assistant opens a published result in its live editor and keeps the conver
         log.scrollTop = 328;
         const plan = chat.querySelector('[data-k=one]');
         const narrow = innerWidth === 390;
-        if (narrow) release();
-        else {
+        const body = pane.querySelector('.w-split-body');
+        const entering = () => body.getAnimations().some(a => a.animationName === 'tilo-view-enter');
+        const side = document.querySelector('.w-side-view');
+        if (!narrow) {
           chat.querySelector('[data-k=slow]').click();
           await until(() => delayed && pane.querySelector('p'));
           if (pane.querySelector('p').checkVisibility({visibilityProperty:true})) throw Error('Default page visible');
         }
         plan.focus();
         plan.click();
+        if (narrow) {
+          await until(() => delayed);
+          if (entering() || side.textContent === 'Release plan') throw Error('Revealed unverified document');
+          release();
+        }
         await until(() => pane.querySelector('article') && answers.one);
+        if (entering() !== matchMedia('(prefers-reduced-motion: no-preference)').matches) {
+          throw Error('Document reveal missed the ready state or ignored reduced motion');
+        }
         release();
         if (!narrow) await until(() => answers.slow === false);
+        if (side.textContent !== 'Release plan' || pane.getAttribute('aria-label') !== 'Release plan') {
+          throw Error('Expected the verified title, got ' + side.textContent);
+        }
         const shown = pane.innerText.trim();
         const button = document.querySelector('.w-view-return');
         const fits = chat.hidden === narrow && !pane.hidden && (button.offsetWidth >= 44) === narrow;
@@ -1633,7 +1647,8 @@ test('Assistant opens a published result in its live editor and keeps the conver
         const returned = !chat.hidden && document.activeElement === plan && log.scrollTop === 328 && draft.value === 'Next question';
         chat.querySelector('[data-k=missing]').click();
         await until(() => pane.querySelector('[role=status]') && answers.missing === false);
-        return {shown, fits, returned, refused:!pane.querySelector('article')};
+        const refused = !pane.querySelector('article') && side.textContent === 'Notes';
+        return {shown, fits, returned, refused};
       } finally { release(); shell.dispose(); }
     })()`);
     assert.deepEqual(result, {shown:'root-book/one', fits:true, returned:true, refused:true});

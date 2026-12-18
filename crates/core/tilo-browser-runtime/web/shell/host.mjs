@@ -794,9 +794,13 @@ export function mountWebShell({
       };
       const unavailable = () => {
         if (signal.aborted) return;
+        workbench.sideTitle(title);
         splitBody.removeAttribute('aria-busy');
         workbench.unavailable(splitBody);
       };
+      function updateTitle(status) {
+        workbench.sideTitle(status.record && status.windowTitle || title);
+      }
       const peer = activePeer;
       const app = matched?.key || rawApp;
       const prefix = 'tl:' + app + ':';
@@ -806,11 +810,14 @@ export function mountWebShell({
         actions: peer.actions, signal,
         what: {app, record: key.startsWith(prefix) ? key.slice(prefix.length) : key,
           onStatus(status) {
+            if (signal.aborted) return;
             if (status.phase === 'failed') unavailable();
+            else if (editor) updateTitle(status);
           }},
       }).then(handle => {
         if (signal.aborted) return false;
         editor = handle;
+        updateTitle(editor.state());
         editor.setTheme(dark);
         splitBody.removeAttribute('aria-busy');
         return true;

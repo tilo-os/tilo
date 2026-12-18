@@ -43,9 +43,13 @@ export const STAGE_CSS = `
 }
 .w-workbench-bar > .w-btn {
   display: flex; justify-content: flex-start; align-items: center; gap: 10px;
-  padding-inline: 11px;
+  padding: 7px 11px; height: auto;
 }
-.w-workbench-bar > .w-btn > span { overflow: hidden; text-overflow: ellipsis; }
+.w-workbench-bar > .w-btn > span {
+  min-width: 0; overflow: hidden; white-space: normal; overflow-wrap: anywhere;
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2;
+  line-height: 1.3; text-wrap: pretty;
+}
 .w-workbench-bar > .w-btn[aria-pressed]::before {
   content: ""; flex: none; width: 16px; height: 13px; border-radius: 4px;
   border: 1.5px solid currentColor;
@@ -76,7 +80,10 @@ export const STAGE_CSS = `
   .w-workbench-bar:popover-open {
     animation: tilo-pane-in 150ms ease-out;
   }
-  .w-workbench-content > :is(.w-split-pane,.w-split-primary):not([hidden]) {
+  /* A slow editor can spend the entire entrance waiting for its record.
+     Keep the progress line stationary and reveal the actual content. */
+  .w-workbench-content > .w-split-primary:not([hidden]),
+  .w-split-pane:not([hidden]) > .w-split-body:not([aria-busy]) {
     animation: tilo-view-enter 190ms cubic-bezier(.2,.75,.25,1);
   }
   .w-split-primary { --enter-from: -14px; }
@@ -189,6 +196,15 @@ export function workspaceStage({stage, rail, primary, pane, divider, open, close
       messages = bundle;
       labels();
     });
+  }
+  // A title can arrive after Back or change while the editor is hidden.
+  // Updating it must never reactivate the view or push browser history.
+  function sideTitle(title) {
+    if (second.title === title) return;
+    second.firstChild.textContent = second.title = title;
+    pane.setAttribute('aria-label', title);
+    if (title) toggle.setAttribute('aria-description', title);
+    else toggle.removeAttribute('aria-description');
   }
   function show(next) {
     requested = companion ? next : 'first';
@@ -364,11 +380,11 @@ export function workspaceStage({stage, rail, primary, pane, divider, open, close
       back.setAttribute('aria-label', title);
       if (activate && mode === 'second') show(compact ? 'first' : 'both');
     },
+    sideTitle,
     side(title) {
       if (title) layoutChanged(content.clientWidth);
       companion = Boolean(title);
-      second.firstChild.textContent = second.title = title;
-      pane.setAttribute('aria-label', title);
+      sideTitle(title);
       if (companion) rememberSide();
       show(companion ? 'both' : 'first');
     },
