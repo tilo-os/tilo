@@ -825,7 +825,7 @@ export async function startEntryPage({mode}) {
         });
         return true;
       }
-      return passkeyHome(page);
+      return passkeyHome(page) || holdFirstScreen(page);
     },
     // An embed always shows the workspace the embedding site names.
     chosenWorkspace: () => (embed ? null : remembering(() => chosenWorkspace())),

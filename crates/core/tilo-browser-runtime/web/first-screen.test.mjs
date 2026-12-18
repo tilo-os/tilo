@@ -477,6 +477,17 @@ test('a copied code that expires says so, and the retry copies the fresh one at 
   assert.deepEqual(last('waiting')[2], {text: setupPrompt(NEXT), copied: true});
 });
 
+test('an expired prompt reopens with a working replacement before the host reconnects', async () => {
+  const replacement = fakeCode({code: NEXT});
+  const stored = new Map([[SETUP, JSON.stringify({step: 'waiting',
+    code: {...fakeCode({expiresAt: 1}).saved, kind: 'setup'}, offer: replacement.saved})]]);
+  const {screen, last, copied, kept} = fixture({stored, clock: 2});
+  assert.equal(last('expired')[2].text, setupPrompt(NEXT));
+  assert.equal(await screen.retry('setup'), true);
+  assert.deepEqual(copied, [setupPrompt(NEXT)]);
+  assert.equal(kept().code.code, NEXT);
+});
+
 test('a code that ran out with no fresh one yet: one press makes the prompt and copies it', async () => {
   const stored = new Map();
   const code = fakeCode({expiresAt: 600_000});
@@ -637,9 +648,11 @@ test('signing in from the wait list: the prompt shows at once, a claim signs the
   let back = 0;
   const {screen, last, names, stored, tick} = fixture({signInOnly: true, onBack: () => { back += 1; }});
   const code = fakeCode();
-  screen.offerAgentSignIn(maker(code).make);
+  const tickets = maker(code);
+  screen.offerAgentSignIn(tickets.make);
   await settle();
   await settle();
+  assert.equal(tickets.made.length, 1, 'issuing a second ticket would revoke the one on screen');
   // No click copied it: the screen shows the prompt to copy or select, and
   // says nothing failed.
   assert.deepEqual(last('waiting'), ['waiting', 'sign-in', {text: signInPrompt(CODE), command: signInCommand(CODE), copied: false}]);

@@ -663,6 +663,12 @@ export function createFirstScreen({view: drawn, clipboard, storage = null, now =
     if (!made) throw Object.assign(new Error('this page cannot follow its code yet'), {code: 'not-loaded'});
     return made.follow();
   }});
+  // The first paint can already show a replacement on the expired screen.
+  // Keep its Copy button usable while the host reconnects, just as on Start.
+  const restoreEarlyOffer = () => {
+    const kept = keptOffer();
+    if (kept && !codes.setup.made && !codes.setup.resume) codes.setup.made = waitingFor(kept);
+  };
   // The setup code another tab keeps on its start, taken in place of this
   // one's: the same prompt shows in both. Whether there was one to take.
   const adoptOffer = () => {
@@ -754,6 +760,7 @@ export function createFirstScreen({view: drawn, clipboard, storage = null, now =
       expiredKind = kind;
       save({step: 'expired'});
       drawExpired();
+      if (kind === 'signIn') void prepare(kind);
     };
     // The host forgot the code: it ran out, or its steps did. An agent that
     // logged in is a device of the person by now, and their own workspace
@@ -873,6 +880,7 @@ export function createFirstScreen({view: drawn, clipboard, storage = null, now =
     manualShown = false;
     for (const kind of Object.keys(codes)) codes[kind].note = null;
     view.start();
+    if (state.code?.kind === 'signIn' && !codes.signIn.made) void prepare('signIn');
     if (keep) save({step: 'start', code: null, polled: null, copied: false, manual: false});
     if (!adoptOffer()) {
       show('setup');
@@ -921,6 +929,7 @@ export function createFirstScreen({view: drawn, clipboard, storage = null, now =
         following = next.code.code;
         expiredKind = kind;
         if (next.step !== 'expired') save({step: 'expired'});
+        if (kind === 'setup') restoreEarlyOffer();
         drawExpired();
         return;
       }
@@ -933,8 +942,7 @@ export function createFirstScreen({view: drawn, clipboard, storage = null, now =
     // kept prompt stays on the screen while the page loads.
     if (following || expiredKind) toStart(false);
     else if (!adoptOffer()) {
-      const kept = keptOffer();
-      if (kept && !codes.setup.made && !codes.setup.resume) codes.setup.made = waitingFor(kept);
+      restoreEarlyOffer();
       show('setup');
     }
   };
@@ -961,7 +969,10 @@ export function createFirstScreen({view: drawn, clipboard, storage = null, now =
       ...(kind === 'setup' ? {offer: null} : {})});
     follow(made, mode, mine);
     codes[kind].made = null;
-    void prepare(kind);
+    // The host revokes a tab's previous sign-in request when it issues
+    // another for the same key. Keep the displayed ticket until Back or expiry.
+    clear(codes[kind].renew);
+    if (kind === 'setup') void prepare(kind);
   };
   // Copy what `kind` shows, inside the click. Without a code the button
   // stays and says what it waits for (or why there is none, trying again).
@@ -1129,6 +1140,10 @@ export function createFirstScreen({view: drawn, clipboard, storage = null, now =
       codes.signIn.resume = resume;
       loaded(codes.signIn);
       watchOffers();
+      if (!signInOnly && state.step === 'waiting' && state.code?.kind === 'signIn') {
+        resumeFollow();
+        return;
+      }
       // Signing in from the wait list, the prompt is what the screen is
       // for: shown as soon as its code is in, to copy or select.
       void prepare('signIn').then(() => {
