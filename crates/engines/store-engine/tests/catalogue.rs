@@ -28,6 +28,9 @@ fn a_window_reads_updates_only_for_its_workspace() {
         vec![
             json!({"apps": [{"app": app, "version": "1.0.0", "pinned": true}]}),
             json!({"apps": [offer], "bots": [], "unreachable": []}),
+            json!({}),
+            json!({"apps": [{"app": app, "version": "2.0.0", "pinned": false}]}),
+            json!({"apps": [offer], "bots": [], "unreachable": []}),
         ],
     )
     .expect("the workspace daemon starts");
@@ -35,26 +38,7 @@ fn a_window_reads_updates_only_for_its_workspace() {
         app_cli::device::line_at(&socket).expect("the app receives its line"),
     );
     let store = tilo_store_engine::Store;
-    let (send, receive) = mpsc::channel();
-    store
-        .start_asked(
-            "read-apps",
-            "catalogue",
-            "{}",
-            Some(Asked {
-                workspace: WORKSPACE,
-                invocation: "",
-            }),
-            JobSink::new(move |state, detail| {
-                if matches!(state, State::Done | State::Failed | State::Cancelled) {
-                    let _ = send.send((state, detail));
-                }
-            }),
-        )
-        .expect("the catalogue job starts");
-    let (state, detail) = receive
-        .recv_timeout(Duration::from_secs(10))
-        .expect("the job ends");
+    let (state, detail) = job("read-apps", "catalogue", &json!({})).expect("the Store job ends");
     assert!(matches!(state, State::Done), "{detail}");
     let read = || store.call("catalogue", "{}");
     let catalogue =
@@ -70,7 +54,48 @@ fn a_window_reads_updates_only_for_its_workspace() {
     let other = "aa6be082-0ad7-4ab1-9f1e-fe695c69a929";
     assert!(tilo_action_line::continues(other, None, read).is_err());
     assert!(read().is_err());
+    let selected = json!({"list": [{
+        "identity": app, "kind": "tilo", "version": "2.0.0",
+        "publisher": "ab".repeat(32), "root": "cd".repeat(32)
+    }]});
+    let (state, detail) = job("upgrade", "update-all", &selected).expect("the Store job ends");
+    assert!(matches!(state, State::Done), "{detail}");
+    let refreshed = tilo_action_line::continues(WORKSPACE, None, read).unwrap();
+    let answer: Value = serde_json::from_str(&refreshed).unwrap();
+    let item: Value = serde_json::from_str(answer["items"][0].as_str().unwrap()).unwrap();
+    assert_eq!(item["installed"], "2.0.0");
+    assert_eq!(item["updatable"], false);
+
+    // The daemon refuses a subsequent batch. It must not end as a success.
+    let (state, detail) = job("refused", "update-all", &selected).expect("the Store job ends");
+    assert!(matches!(state, State::Failed), "{detail}");
+    assert!(detail["why"].as_str().unwrap().contains(app));
     let calls = served.asked().expect("the daemon stops");
-    assert_eq!(calls.len(), 2);
+    assert_eq!(calls.len(), 6);
+    assert_eq!(calls[2]["path"], "workspace/apps#install");
+    assert_eq!(calls[2]["args"]["package"], "cd".repeat(32));
+    assert_eq!(calls[2]["args"]["version"], "2.0.0");
     assert_eq!(calls[1]["args"]["catalogue"], true);
+}
+
+fn job(id: &str, op: &str, input: &Value) -> Result<(State, Value), String> {
+    let store = tilo_store_engine::Store;
+    let (send, receive) = mpsc::channel();
+    store.start_asked(
+        id,
+        op,
+        &input.to_string(),
+        Some(Asked {
+            workspace: WORKSPACE,
+            invocation: "",
+        }),
+        JobSink::new(move |state, detail| {
+            if matches!(state, State::Done | State::Failed | State::Cancelled) {
+                let _ = send.send((state, detail));
+            }
+        }),
+    )?;
+    receive
+        .recv_timeout(Duration::from_secs(10))
+        .map_err(|error| error.to_string())
 }

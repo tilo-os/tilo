@@ -1226,43 +1226,47 @@ fn pin(change: &Change, pinned: bool) -> Result<String, String> {
     })
 }
 
-fn update_all(input: &str) -> Result<String, String> {
+fn update_all(
+    input: &str,
+    cancel: &AtomicBool,
+    progress: &mut dyn FnMut(u64, u64),
+) -> Result<String, String> {
     #[derive(Deserialize)]
     struct Ask {
         list: Vec<Change>,
     }
     let ask: Ask = reads(input)?;
-    let total = ask.list.len();
-    let mut updated: usize = 0;
-    let mut first = String::new();
-    for change in &ask.list {
-        match change_app_to_newest(change) {
-            Ok(()) => updated = updated.saturating_add(1),
-            Err(error) => {
-                if first.is_empty() {
-                    first = error;
-                }
+    let total = u64::try_from(ask.list.len()).unwrap_or(u64::MAX);
+    let mut updated = 0_u64;
+    let mut first_error = None;
+    progress(0, total);
+    for (done, app) in (1..=total).zip(&ask.list) {
+        if cancel.load(Ordering::Relaxed) {
+            break;
+        }
+        // Keep the version and signature the person saw, just as Update on one
+        // app does. A batch cannot request a runtime or a local package review.
+        let result = match app.kind.as_str() {
+            "tilo" | "flatpak" => change(app, true, None),
+            _ => Err("This app cannot be updated here.".to_owned()),
+        };
+        match result {
+            Ok(_) => updated = updated.saturating_add(1),
+            Err(why) => {
+                first_error.get_or_insert_with(|| format!("{}: {why}", app.identity));
             }
         }
+        progress(done, total);
     }
-    if updated == total {
-        Ok(format!("Updated {total} apps."))
-    } else if first.is_empty() {
-        Ok(format!("Updated {updated} of {total} apps."))
-    } else {
-        Ok(format!("Updated {updated} of {total} apps; {first}"))
+    // The window reads the cached catalogue when the job ends. Refresh it on
+    // this job's workspace line even when only some of the updates succeeded.
+    if updated > 0 {
+        catalogue(true)?;
     }
-}
-
-fn change_app_to_newest(change: &Change) -> Result<(), String> {
-    let offer = offers()?
-        .apps
-        .into_iter()
-        .find(|offer| offer.package_id == change.identity)
-        .ok_or_else(|| format!("no repository offers {}", change.identity))?;
-    app_cli::device::install_offered(&app_cli::device::release_of(&offer))
-        .map(|_| ())
-        .map_err(|error| format!("{}: {error}", change.identity))
+    match first_error {
+        Some(why) => Err(format!("Updated {updated} of {total} apps. {why}")),
+        None => Ok(format!("Updated {updated} apps.")),
+    }
 }
 
 // repositories
@@ -1780,17 +1784,8 @@ mod jobs {
                     super::pin(&asked, pinned)
                 })
             }
-            "update-all" => spawn(id, moved, "update-all", move |_cancel, progress| {
-                #[derive(serde::Deserialize)]
-                struct Ask {
-                    list: Vec<super::Change>,
-                }
-                let ask: Ask = super::reads(&input)?;
-                let total = u64::try_from(ask.list.len()).unwrap_or(u64::MAX);
-                progress(0, total);
-                let status = update_all(&input)?;
-                progress(total, total);
-                Ok(status)
+            "update-all" => spawn(id, moved, "update-all", move |cancel, progress| {
+                update_all(&input, cancel, progress)
             }),
             "remote-add" | "remote-enable" | "remote-remove" => {
                 let op = op.clone();
