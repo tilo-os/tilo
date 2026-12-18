@@ -975,7 +975,7 @@ test('a reload mid-way shows the step that was kept at once, then follows the sa
     'and what the screen drew, for the next first paint');
   // Loaded again: the page has no codes to offer yet.
   const again = fixture({stored});
-  assert.deepEqual(again.last('waiting'), ['waiting', 'setup', {text: setupPrompt(CODE), copied: true, manual: false}], 'the same step, before the host answers');
+  assert.equal(again.last('waiting')[2].handed, true, 'the spent setup prompt stays hidden before the host answers');
   assert.deepEqual(again.last('steps')[1].map(({text}) => text).slice(0, 2), ['Tilo is installed', 'Claude Code signed in']);
   assert.deepEqual(again.last('net'), ['net', 'Checking with tilo.sh…'], 'and that it is checking');
   const made = maker(fakeCode({code: NEXT}));

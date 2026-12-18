@@ -335,7 +335,7 @@ export function createIdentityActions({
     // message they are in the middle of.
     if (showAgentSetup && setupDue()) {
       offer({...CONNECT_AGENT, source: 'identity', title: 'Set up with your agent'}, 'Want a workspace of your own?',
-        `Paste one line into Claude Code, Codex or any agent. It installs Tilo and signs in as you, with your agent in a workspace of your own. Any time later: ${searchChord}, “${CONNECT_AGENT.title}”.`,
+        `Your agent can install Tilo and link its computer to your identity. Use a computer you trust. To do this later, press ${searchChord} and choose “${CONNECT_AGENT.title}”.`,
         'setup');
       return;
     }

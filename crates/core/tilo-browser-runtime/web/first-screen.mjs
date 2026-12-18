@@ -813,10 +813,12 @@ export function createFirstScreen({view: drawn, clipboard, storage = null, now =
         heard = seen;
         quietSince = now();
         view.net(null);
-        save({polled: JSON.parse(seen)});
+        // Once the computer used the setup prompt, even a reloaded tab
+        // should follow its progress instead of offering the spent code.
+        save({polled: JSON.parse(seen), ...(mode === 'setup' ? {handed: true} : {})});
       }
       const agent = polled.agent || 'Your agent';
-      view.steps(stepLines(polled, mode), {agent: polled.agent || null, detail: polled.detail || null});
+      view.steps(stepLines(polled, mode), {handed: mode === 'setup', agent: polled.agent || null, detail: polled.detail || null});
       const failed = steps.includes('failed') && !steps.includes('entered');
       // A sign-in the agent gave up on is over: the screen says why, once,
       // with one way on, a fresh code.
@@ -1252,6 +1254,7 @@ export function domView(document) {
       // set up shows the setup's column, never the one a past sign-in left.
       $('first-screen').dataset.mode = 'setup';
       this.manual(false);
+      $('first-screen').dataset.agentFailed = 'false';
       $('first-screen').dataset.handed = 'false';
       $('first-screen-heading').focus({preventScroll: true});
     },
@@ -1312,7 +1315,16 @@ export function domView(document) {
       button(which === 'prompt' ? 'first-screen-again' : `first-screen-copy-${which}`, ok);
     },
     left(text) { $('first-screen-left').textContent = text ? `Works once, for ${text}.` : ''; },
-    steps(lines) {
+    steps(lines, {handed, agent} = {}) {
+      const screen = $('first-screen');
+      if (handed) {
+        screen.dataset.handed = 'true';
+        if (agent) {
+          for (const span of screen.querySelectorAll('.fr-hand-agent')) {
+            if (span.textContent !== agent) span.textContent = agent;
+          }
+        }
+      }
       $('first-screen-steps').replaceChildren(...lines.map(({text, done, act, wait, failed}) => {
         const item = document.createElement('li');
         item.className = done ? 'done' : act ? 'act' : wait ? 'wait' : failed ? 'failed' : 'now';
@@ -1339,6 +1351,7 @@ export function domView(document) {
     // The prompt ran out: the fresh one (`text`), or why there is none yet.
     expired(mode, {text = null, note = null} = {}) {
       state('expired', mode);
+      $('first-screen').dataset.agentFailed = 'false';
       showPrompt($('first-screen-prompt'), text);
       $('first-screen-problem').textContent = note ?? '';
       $('first-screen-net').textContent = '';

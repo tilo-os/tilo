@@ -1,5 +1,5 @@
 // The entry page's first screen (web/first-screen.mjs) in headless Chrome, at a
-// phone's width and a laptop's, light and dark: it shows at the first paint
+// phone's width and a laptop's, light and dark: it waits for admission
 // with no runtime loaded, fits without sideways scrolling, its primary
 // button is in view, it makes no code (and so no workspace) until the person
 // presses for one, the click after that copies exactly the prompt shown, a
@@ -32,7 +32,33 @@ const check = (ok, what) => {
   if (!ok) failures.push(what);
 };
 
-for (const [width, height, mobile] of [[390, 844, true], [1280, 800, false]]) {
+// A new browser waits for the site's entry decision. This fixture supplies
+// that decision through the same controller the entry page calls.
+async function enter(tab) {
+  await tab.navigate(`${server.url}/`);
+  await tab.waitFor(`document.readyState !== 'loading' && document.getElementById('first-screen') !== null`);
+  await tab.evaluate(`import('./first-screen.mjs').then(({firstScreen}) => {
+    if (!firstScreen.held) throw new Error('setup did not wait for admission');
+    firstScreen.reveal();
+  })`);
+  await tab.waitFor(`getComputedStyle(document.getElementById('first-screen')).display !== 'none'`);
+}
+
+async function click(tab, id) {
+  const point = await tab.evaluate(`(() => {
+    const button = document.getElementById('${id}');
+    button.scrollIntoView({block: 'nearest', behavior: 'instant'});
+    const r = button.getBoundingClientRect();
+    const x = r.x + r.width / 2, y = r.y + r.height / 2;
+    if (!button.contains(document.elementFromPoint(x, y))) throw new Error('Cannot press ${id}');
+    return {x, y};
+  })()`);
+  for (const type of ['mousePressed', 'mouseReleased']) {
+    await tab.send('Input.dispatchMouseEvent', {type, ...point, button: 'left', clickCount: 1});
+  }
+}
+
+for (const [width, height, mobile] of [[320, 568, true], [390, 844, true], [1280, 800, false]]) {
   for (const scheme of ['light', 'dark']) {
     const name = `${width}-${scheme}`;
     // A fresh profile each time: the screen is for a browser new here.
@@ -41,8 +67,7 @@ for (const [width, height, mobile] of [[390, 844, true], [1280, 800, false]]) {
     await tab.send('Emulation.setDeviceMetricsOverride', {width, height, deviceScaleFactor: 2, mobile});
     await tab.send('Emulation.setEmulatedMedia', {features: [{name: 'prefers-color-scheme', value: scheme}]});
     await tab.send('Browser.grantPermissions', {origin: server.url, browserContextId: context, permissions: ['clipboardReadWrite', 'clipboardSanitizedWrite']}).catch(() => {});
-    await tab.navigate(`${server.url}/`);
-    await tab.waitFor(`document.readyState !== 'loading' && getComputedStyle(document.getElementById('first-screen')).display !== 'none'`, {timeout: 20000});
+    await enter(tab);
     const layout = await tab.evaluate(`(() => {
       const button = document.getElementById('first-screen-agent').getBoundingClientRect();
       return {sideways: document.documentElement.scrollWidth > innerWidth || document.getElementById('first-screen').scrollWidth > innerWidth,
@@ -69,42 +94,40 @@ for (const [width, height, mobile] of [[390, 844, true], [1280, 800, false]]) {
     check(idle.asked === null, `${name}: nothing is made before the person asks (${idle.asked})`);
     check(!idle.well, `${name}: and no prompt box stands empty for it`);
     check(idle.label === 'Set up with your agent', `${name}: the button offers to set up (${idle.label})`);
-    const click = async id => {
-      const at = await tab.evaluate(`(() => { const r = document.getElementById('${id}').getBoundingClientRect(); return {x: r.x + r.width / 2, y: r.y + r.height / 2}; })()`);
-      for (const type of ['mousePressed', 'mouseReleased']) {
-        await tab.send('Input.dispatchMouseEvent', {type, x: at.x, y: at.y, button: 'left', clickCount: 1});
-      }
-    };
     const passkey = await tab.evaluate(`(() => { const b = getComputedStyle(document.getElementById('first-screen-passkey')); return {disabled: document.getElementById('first-screen-passkey').disabled, color: b.color}; })()`);
     check(!passkey.disabled, `${name}: the passkey button reads as one to press before the runtime is in`);
 
     // Set up manually: the MCP server and the commands, with a code the press
     // makes.
-    await click('first-screen-manual-toggle');
-    await tab.waitFor(`document.getElementById('first-screen-commands').textContent.includes('tilo login K7Q-MX2P')`, {timeout: 10000});
+    await click(tab, 'first-screen-manual-toggle');
+    await tab.waitFor(`document.getElementById('first-screen-commands').textContent.includes('sh -s login K7Q-MX2P')`, {timeout: 10000});
     check(await tab.evaluate(`document.getElementById('first-screen-mcp').textContent === 'https://mcp.tilo.sh'`), `${name}: manual shows the MCP server`);
     check(!(await tab.evaluate(`document.getElementById('first-screen').scrollWidth > innerWidth`)), `${name}: manual fits without scrolling sideways`);
     await sleep(300);
     if (shots) writeFileSync(`${shots}/first-screen-${name}-manual.png`, await tab.screenshot());
-    await click('first-screen-manual-toggle');
+    await click(tab, 'first-screen-manual-toggle');
 
     const shown = await tab.evaluate(`document.getElementById('first-screen-offer').textContent`);
-    check(shown.includes('tilo login K7Q-MX2P'), `${name}: the press made the prompt, and it shows`);
+    check(shown.includes('sh -s login K7Q-MX2P'), `${name}: the press made the prompt, and it shows`);
     check(!(await tab.evaluate(`document.getElementById('first-screen').scrollWidth > innerWidth`)), `${name}: the shown prompt wraps rather than scrolling sideways`);
     await sleep(300);
     if (shots) writeFileSync(`${shots}/first-screen-${name}-prompt.png`, await tab.screenshot());
 
-    const BOX = `(() => { const r = document.querySelector('.fr-offer').getBoundingClientRect();
-      return {x: Math.round(r.x), y: Math.round(r.y), width: Math.round(r.width), height: Math.round(r.height),
-        caption: getComputedStyle(document.querySelector('.fr-caption')).display === 'none' ? null : document.querySelector('.fr-caption').textContent}; })()`;
-    const before = await tab.evaluate(BOX);
-    await click('first-screen-agent');
+    // The extra Copy button changes the height of the container. What
+    // matters is that the prompt stays readable and keeps its line breaks.
+    const promptLayout = id => tab.evaluate(`(() => {
+      const pre = document.getElementById('${id}');
+      const r = pre.getBoundingClientRect();
+      const caption = document.querySelector('.fr-caption');
+      return {width: r.width, lines: pre.scrollHeight, visible: r.bottom > 0 && r.top < innerHeight,
+        caption: getComputedStyle(caption).display === 'none' ? null : caption.textContent};
+    })()`);
+    const before = await promptLayout('first-screen-offer');
+    await click(tab, 'first-screen-agent');
     await tab.waitFor(`document.documentElement.dataset.firstScreen === 'waiting'`, {timeout: 10000});
-    const after = await tab.evaluate(BOX);
-    check(before.x === after.x && before.width === after.width,
-      `${name}: the prompt box stays where it was, as wide (${JSON.stringify(before)} → ${JSON.stringify(after)})`);
-    check(before.height === after.height, `${name}: the prompt box keeps its height (${before.height} → ${after.height})`);
-    check(Math.abs(before.y - after.y) <= 1, `${name}: the prompt box does not jump (${before.y} → ${after.y})`);
+    const after = await promptLayout('first-screen-prompt');
+    check(before.visible && after.visible && before.width === after.width && before.lines === after.lines,
+      `${name}: the prompt stays in view and wraps the same way after copying`);
     check(before.caption === 'The code in it works once, for 10 minutes, in this tab only.', `${name}: the caption says how long the code works`);
     check(after.caption === null, `${name}: once copied, the countdown alone says how long it works`);
     const copied = await tab.evaluate(`Promise.race([navigator.clipboard.readText().catch(() => null), new Promise(r => setTimeout(() => r(null), 3000))])`);
@@ -136,6 +159,8 @@ for (const [width, height, mobile] of [[390, 844, true], [1280, 800, false]]) {
       spinning: !!document.querySelector('#first-screen-steps li.now')})`);
     check(failedShown.step === 'failed: Claude Code could not enter your workspace', `${name}: a failure shows the step the agent stopped at (${failedShown.step})`);
     check(failedShown.problem.includes('the host could not be reached'), `${name}: and the agent's reason (${failedShown.problem})`);
+    check(await tab.evaluate(`document.querySelector('.fr-paused').getClientRects().length > 0 &&
+      !document.querySelector('.fr-offer').getClientRects().length`), `${name}: a failed setup no longer offers the spent code`);
     check(failedShown.retry && !failedShown.spinning, `${name}: with a new prompt to try again, and nothing claimed under way`);
     await sleep(300);
     if (shots) writeFileSync(`${shots}/first-screen-${name}-agent-failed.png`, await tab.screenshot());
@@ -152,7 +177,7 @@ for (const [width, height, mobile] of [[390, 844, true], [1280, 800, false]]) {
     check(await tab.evaluate(`!!document.getElementById('first-screen') && document.getElementById('first-screen-done-lead').textContent === 'Opening your workspace…'`),
       `${name}: the screen says it opens the workspace until it can`);
     await tab.evaluate(`import('./first-screen.mjs').then(({firstScreen}) => firstScreen.whenDone(() => {}))`);
-    await tab.waitFor(`!document.getElementById('first-screen')`, {timeout: 5000});
+    await tab.waitFor(`getComputedStyle(document.getElementById('first-screen')).display === 'none'`, {timeout: 5000});
     check(await tab.evaluate(`JSON.parse(localStorage.getItem('tilo-setup')).step === 'done'`), `${name}: the screen is not shown again`);
     await tab.close();
 
@@ -162,15 +187,11 @@ for (const [width, height, mobile] of [[390, 844, true], [1280, 800, false]]) {
     await again.send('Browser.grantPermissions', {origin: server.url, browserContextId: returning, permissions: ['clipboardReadWrite', 'clipboardSanitizedWrite']}).catch(() => {});
     await again.send('Emulation.setDeviceMetricsOverride', {width, height, deviceScaleFactor: 2, mobile});
     await again.send('Emulation.setEmulatedMedia', {features: [{name: 'prefers-color-scheme', value: scheme}]});
-    await again.navigate(`${server.url}/`);
-    await again.waitFor(`getComputedStyle(document.getElementById('first-screen')).display !== 'none'`, {timeout: 20000});
+    await enter(again);
     await again.evaluate(`import('./first-screen.mjs').then(({firstScreen}) => { firstScreen.offerAgentSignIn(async () => ${FAKE_CODE}); })`);
     await again.waitFor(`document.getElementById('first-screen').dataset.signIn === 'ready'`, {timeout: 10000});
-    const button = await again.evaluate(`(() => { const r = document.getElementById('first-screen-agent-sign-in').getBoundingClientRect(); return {x: r.x + r.width / 2, y: r.y + r.height / 2}; })()`);
-    for (const type of ['mousePressed', 'mouseReleased']) {
-      await again.send('Input.dispatchMouseEvent', {type, x: button.x, y: button.y, button: 'left', clickCount: 1});
-    }
-    await again.waitFor(`document.getElementById('first-screen-prompt').textContent.match(/(?:tilo|sh -s) login /)`, {timeout: 10000});
+    await click(again, 'first-screen-agent-sign-in');
+    await again.waitFor(`document.getElementById('first-screen-prompt').textContent.includes('tilo device add K7Q-MX2P')`, {timeout: 10000});
     await again.evaluate(`globalThis.polled = {resolved: true, expired: false, steps: ['resolved'], claimed: {user: '${'ab'.repeat(32)}', invite: '${'cd'.repeat(16)}', by: 'Claude Code on build-box'}}`);
     await again.waitFor(`document.getElementById('first-screen-steps').textContent.includes('vouched for you')`, {timeout: 5000});
     check(await again.evaluate(`document.getElementById('first-screen-prompt').textContent === 'Sign me in to Tilo: run this command, then do what it tells you: tilo device add K7Q-MX2P'`),
@@ -185,12 +206,11 @@ for (const [width, height, mobile] of [[390, 844, true], [1280, 800, false]]) {
     const stuck = await browser.tab({context: silent, firstScreen: true});
     await stuck.send('Emulation.setDeviceMetricsOverride', {width, height, deviceScaleFactor: 2, mobile});
     await stuck.send('Emulation.setEmulatedMedia', {features: [{name: 'prefers-color-scheme', value: scheme}]});
-    await stuck.navigate(`${server.url}/`);
-    await stuck.waitFor(`getComputedStyle(document.getElementById('first-screen')).display !== 'none'`, {timeout: 20000});
+    await enter(stuck);
     await stuck.evaluate(`import('./first-screen.mjs').then(({firstScreen}) => {
       firstScreen.offerSetup(async () => { throw Object.assign(new TypeError('Failed to fetch'), {code: 'unreachable'}); }, null, {ahead: false});
     })`);
-    await stuck.evaluate(`document.getElementById('first-screen-agent').click()`);
+    await click(stuck, 'first-screen-agent');
     await stuck.waitFor(`document.getElementById('first-screen').dataset.setup === 'failed'`, {timeout: 10000});
     const said = await stuck.evaluate(`({note: document.getElementById('first-screen-offer-note').textContent,
       retry: !document.getElementById('first-screen-offer-retry').hidden})`);
