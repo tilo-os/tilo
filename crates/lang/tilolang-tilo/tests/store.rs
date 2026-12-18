@@ -565,6 +565,37 @@ action open_app(app_name: Text) {
     }
 
     #[test]
+    fn opening_a_fresh_local_review_needs_no_details_request_or_approval() {
+        let m = Market::new();
+        *m.engine.unverified.borrow_mut() = true;
+        let file = Value::file(FileValue::new(
+            "local.tapp",
+            "application/vnd.tilo.package",
+            10,
+            "h1",
+        ));
+        let InvokeOutcome::Done(Value::Ref(made)) =
+            m.call("import_package", vec![Value::resource(&m.root), file])
+        else {
+            panic!("the file opens its review");
+        };
+        let local = &made.target;
+        assert_eq!(m.text(local, "origin"), "local");
+        assert!(!m.flag(local, "details_read"));
+        let opened = m.rt.opened_action(&local.ty).unwrap();
+        assert!(m.rt.allows_opening(&me(), local));
+        let result =
+            m.rt.invoke_action(&me(), (opened.as_str(), vec![Value::resource(local)]))
+                .unwrap();
+        assert!(matches!(result, InvokeOutcome::Done(_)), "{result:?}");
+        let page = dump(m.page(local).tree());
+        assert!(page.contains("Install reviewed package"), "{page}");
+        assert!(!page.contains("Package verified"), "{page}");
+        assert_eq!(m.engine.ops(), ["call:review"]);
+        assert!(m.flathub.asked.borrow().is_empty());
+    }
+
+    #[test]
     fn a_refused_package_shows_the_reason_without_offering_install() {
         let m = Market::new();
         let first = Value::file(FileValue::new(
