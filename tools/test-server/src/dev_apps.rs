@@ -391,6 +391,8 @@ fn forget_old(builds: &Path, dir: &Path) {
 fn build_into(dir: &Path, apps: &[&str]) {
     let source = dir.join("tl");
     let out = dir.join("tapps");
+    // A device with no apps still needs a complete build, including the package directory.
+    std::fs::create_dir(&out).expect("the package output directory");
     let publisher = publisher();
     let mut made: Vec<(&str, String, String, String)> = Vec::new();
     for app in apps {
@@ -1077,5 +1079,43 @@ pub fn install_runtimes(store: &Path) {
         if !linked {
             copy_tree(&entry.path(), &target);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_empty_app_set_produces_a_complete_build() {
+        let scratch = tempfile::tempdir().unwrap();
+        build_into(scratch.path(), &[]);
+        assert_eq!(std::fs::read(scratch.path().join(BUILT)).unwrap(), b"");
+        assert_eq!(
+            std::fs::read_dir(scratch.path().join("tapps"))
+                .unwrap()
+                .count(),
+            0
+        );
+        assert!(built_for(&[]).is_empty());
+    }
+
+    #[test]
+    fn a_partial_build_is_never_marked_complete() {
+        let scratch = tempfile::tempdir().unwrap();
+        let dir = scratch.path();
+        let result = std::panic::catch_unwind(|| build_into(dir, &["clocks", "no-such-app"]));
+        assert!(result.is_err());
+        assert!(dir.join("tapps").read_dir().unwrap().next().is_some());
+        assert!(!dir.join(BUILT).exists());
+    }
+
+    #[test]
+    fn a_requested_app_keeps_its_package_and_manifest() {
+        let apps = built_for(&["clocks"]);
+        assert_eq!(apps.len(), 1);
+        assert_eq!(apps[0].app, "so.tilo.clocks");
+        assert!(apps[0].tapp.is_file());
+        assert!(apps[0].manifest.is_file());
     }
 }
