@@ -175,7 +175,15 @@ impl WebRender for Magnify {
         out.push('>');
         ctx.render_part("body", out);
         if destination.is_some() && props.tile.is_some() {
-            out.push_str(r#"<span class="w-dock-miniature" aria-hidden="true"></span>"#);
+            out.push_str(r#"<span class="w-dock-miniature" aria-hidden="true">"#);
+            if let Some(key) = props
+                .preview
+                .as_deref()
+                .filter(|key| Some(*key) == destination)
+            {
+                window_picture(out, key);
+            }
+            out.push_str("</span>");
         }
         out.push_str("</div>");
     }
@@ -279,10 +287,22 @@ impl WebRender for Swapped {
     }
 }
 
+// The host paints only windows the session still offers. An empty canvas
+// leaves the shell's fallback visible, including its withheld indicator.
+fn window_picture(out: &mut String, key: &str) {
+    let _ = write!(
+        out,
+        r#"<canvas class="w-window-picture" data-window-picture="{}" width="320" height="200" aria-hidden="true"></canvas>"#,
+        escape(key)
+    );
+}
+
 impl WebRender for WindowPreview {
     fn render_web(props: WindowPreviewProps, ctx: &mut WebRenderCtx<'_>, out: &mut String) {
         out.push_str("<div class=\"w-window-preview\"");
         ctx.write_key_attr(out);
-        let _ = write!(out, ">{}</div>", escape(&props.window));
+        out.push('>');
+        window_picture(out, &props.window);
+        out.push_str("</div>");
     }
 }

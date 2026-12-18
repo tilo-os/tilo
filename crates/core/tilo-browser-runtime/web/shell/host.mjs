@@ -1352,6 +1352,7 @@ export function mountWebShell({
         voiceController,
         onReady: async ({setReading}) => {
           readyApps.add(h);
+          if (slug === activeSlug) publishWindows();
           presentWorkspace();
           if (slug !== 'settings') return;
           setReading('host-info', {
@@ -1488,6 +1489,7 @@ export function mountWebShell({
     closeSplitPane();
     for (const h of mountedApps.values()) h.dispose();
     mountedApps.clear();
+    shellHandle?.setReading('session:windows', {all: []});
     commandDialog?.close();
     ++searchSeq;
     cachedMayInvite = false;
@@ -1676,6 +1678,11 @@ export function mountWebShell({
     client,
     appDir: 'apps/tl/shell',
     appId: 'so.tilo.shell',
+    windowSource(key) {
+      const page = mountedApps.get(activeSlug);
+      // Browser groups own embedded documents, never a local picture source.
+      return key === 'web-active' && readyApps.has(page) && !page.readings ? page.surface : null;
+    },
     appLabel: 'Tilo',
     dark,
     locale,

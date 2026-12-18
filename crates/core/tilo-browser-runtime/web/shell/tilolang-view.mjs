@@ -8,6 +8,7 @@
  * Agent, another person, or another device writes to the workspace.
  */
 
+import {windowPictures} from './window-pictures.mjs';
 import {browserSiteAddress, keepsBrowserPage, prepareBrowserPage} from './browser-page.mjs';
 import {isAuthoritativeAccessRefusal, normalizeActionName} from './client.mjs';
 import {replyMotion} from './reply-motion.mjs';
@@ -4283,6 +4284,7 @@ export function mountTilolangApp({
   onReady = null,
   onSessionAction = null,
   windowBar = null,
+  windowSource = null,
   onOpenAnotherApp = null,
   onSplitOpen = null,
   onNoticesChanged = null,
@@ -4624,6 +4626,13 @@ export function mountTilolangApp({
   surface.addEventListener('pointerdown', noteSwapInput, true);
   surface.addEventListener('keydown', noteSwapInput, true);
   surface.addEventListener('click', noteSwapInput, true);
+  let pictures;
+  const sources = new Map();
+  function pictureSource(key) {
+    const entry = sources.get(key);
+    return entry && entry.workspace === client?.workspace && entry.source === windowSource(key)
+      ? entry.source : null;
+  }
   let dock, runs, flights, canvases, drawings, inView, edges, disposeDrops, dragPane, audio, tools;
   surface.style.cssText = 'flex:1;min-height:0;width:100%;height:100%;position:relative;display:flex;flex-direction:column;';
 
@@ -6215,6 +6224,10 @@ export function mountTilolangApp({
     if (!canvases && html.includes('w-map canvas')) canvases = canvasMotion(surface, sendWebCmd);
     canvases?.refresh();
     flights?.refresh();
+    if (windowSource && resolvedAppId === 'so.tilo.shell' && html.includes('data-window-picture')) {
+      pictures ??= windowPictures(surface, pictureSource);
+    }
+    pictures?.refresh();
     if (!drawings && html.includes('w-drawing')) drawings = drawingGestures(surface, sendWebCmd);
     drawings?.refresh();
     if (!inView && html.includes('data-in-view')) inView = inViewReports(surface, sendWebCmd);
@@ -7721,18 +7734,33 @@ export function mountTilolangApp({
 
   function setReading(resource, value) {
     if (!engine || handle == null || disposed) return false;
+    const windows = resource === 'session:windows' && windowSource && resolvedAppId === 'so.tilo.shell';
+    if (windows) sources.clear();
     if (typeof engine.mod.web_set_reading !== 'function') return false;
     try {
       const json = typeof value === 'string' ? value : JSON.stringify(value);
       const res = JSON.parse(engine.mod.web_set_reading(handle, resource, json));
       if (!res?.ok) return false;
+      if (windows) {
+        const rows = JSON.parse(json)?.all;
+        for (const row of Array.isArray(rows) ? rows : []) {
+          if (!row?.key || row.preview !== 'live' || row.elsewhere !== false ||
+              !row.workspace_key || row.workspace_key !== client?.workspace) continue;
+          const source = windowSource(row.key);
+          if (source) sources.set(row.key, {workspace: row.workspace_key, source});
+        }
+      }
       if (typeof res.body === 'string' && res.body.length > 0) {
         applyWebBody(res.body);
       }
       return true;
     } catch (err) {
+      if (windows) sources.clear();
       console.error(`tilolang-web set_reading ${resource} failed:`, err);
       return false;
+    } finally {
+      // Permission can change even if the shell rendered identical HTML.
+      if (windows) pictures?.refresh();
     }
   }
 
@@ -7796,6 +7824,8 @@ export function mountTilolangApp({
       for (const panel of panels.values()) panel.dispose();
       panels.clear();
       flights?.dispose();
+      pictures?.dispose();
+      sources.clear();
       dock?.dispose();
       canvases?.dispose();
       drawings?.dispose();

@@ -1521,6 +1521,22 @@ fn minimizing_the_front_window_reveals_the_recent_app_and_updates_dock_descripti
 }
 
 #[test]
+fn switcher_uses_window_keys_as_picture_sources_only() {
+    let files = files_json(&app_files());
+    let app = open(
+        &files,
+        "apps/tl/shell",
+        r#"{"scenario":"the switcher, two windows","width":1280,"height":800}"#,
+    );
+    let body = app["body"].as_str().expect("shell page");
+    for key in ["w1", "w9"] {
+        assert!(body.contains(&format!(r#"data-window-picture="{key}""#)));
+        assert!(!body.contains(&format!(">{key}</div>")));
+    }
+    assert!(tilolang_web::web_close_app(handle(&app)));
+}
+
+#[test]
 fn minimize_lands_on_its_restore_tile_and_releases_the_frame() {
     for (width, height) in [(1280, 800), (390, 844), (320, 640)] {
         minimize_and_restore(width, height);

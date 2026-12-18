@@ -8086,3 +8086,54 @@ test('a list tells the rows on screen once a frame, and nothing for rows added a
     kept: 5050 * 20,
   });
 });
+
+test('dock and switcher share a local layout picture and clear on revocation without a rerender', async t => {
+  const tab = await fixture(t, `
+    export default function init() {}
+    export function web_open_app() {
+      const picture = '<canvas data-window-picture="note" width="320" height="200"></canvas>';
+      return JSON.stringify({ok:true, handle:1, body:'<div>'+picture+'</div><span>'+picture+'</span>'});
+    }
+    export function web_set_reading() { return JSON.stringify({ok:true}); }
+    export function web_close_app() {}
+  `);
+  await tab.evaluate(`(async () => {
+    const {mountTilolangApp} = await import('/shell/tilolang-view.mjs');
+    const source = document.body.appendChild(document.createElement('section'));
+    source.style.cssText = 'width:320px;height:200px;--tilo-ground:white;--tilo-text:black';
+    source.innerHTML = '<div style="display:contents"><p>Notes</p></div><input value="private">';
+    await new Promise(onReady => window.pane = mountTilolangApp({
+      container:document.body, appDir:'apps/tl/shell', appId:'so.tilo.shell', onReady,
+      client:{workspace:'home',onChanges(){return ()=>{}}},
+      windowSource:key => key === 'note' ? source : null,
+    }));
+    const canvases = [...pane.surface.querySelectorAll('canvas')];
+    window.pixels = () => canvases.map(c => c.toDataURL());
+    window.blank = pixels()[0];
+    // Canvas pixels change without a DOM mutation.
+    window.painted = (previous = blank) => new Promise(resolve => {
+      const start = performance.now();
+      function inspect() {
+        if (pixels().every(value => value !== previous && value !== blank)) resolve(true);
+        else if (performance.now() - start > 3000) resolve(false);
+        else requestAnimationFrame(inspect);
+      }
+      inspect();
+    });
+    window.authorize = override => pane.setReading('session:windows', {all:[
+      {key:'note',workspace_key:'home',preview:'live',elsewhere:false,...override}
+    ]});
+    window.change = () => source.querySelector('p').textContent += ' and reminders';
+    authorize();
+  })()`);
+  assert.equal(await tab.evaluate('painted()'), true);
+  assert.equal(await tab.evaluate('new Set(pixels()).size'), 1);
+  await tab.evaluate('window.before = pixels()[0]; change()');
+  assert.equal(await tab.evaluate('painted(before)'), true);
+  for (const denied of [{preview:'withheld'}, {elsewhere:true}, {workspace_key:'away'}, {key:'unknown'}]) {
+    assert.equal(await tab.evaluate(`authorize(${JSON.stringify(denied)}) && pixels().every(value => value === blank)`), true);
+    await tab.evaluate('authorize()');
+    assert.equal(await tab.evaluate('painted()'), true);
+  }
+  assert.equal(await tab.evaluate('pane.dispose(); pixels().every(value => value === blank)'), true);
+});

@@ -5413,6 +5413,13 @@ button.w-quote-lines:hover .w-quote-body { color: inherit; }
     transition-duration: var(--tilo-fade);
   }
 }
+.w-window-preview, .w-window-picture {
+  position: absolute; inset: 0; width: 100%; height: 100%;
+  pointer-events: none; border-radius: inherit;
+}
+.w-dock-miniature > .w-window-picture {
+  inset: 17% 5%; width: 90%; height: 66%; border-radius: 3%;
+}
 /* Restore targets follow the same wave as the other tiles. Keep a full
    button over the miniature and badge it with the application's own art. */
 .w-magnify.tiled[data-landing] {
