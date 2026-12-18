@@ -9,6 +9,10 @@ use tilo_ui_base::widget::DrawChild;
 use ui::widget::arrange::{Align, Row};
 use vello::kurbo::{Rect, RoundedRect, Stroke};
 
+#[tilo_ui_base::component::not_a_component(
+    layout,
+    "the `row` grouping a submitting `ui.RichInput` with its `ui.Button` actions"
+)]
 pub struct ComposerRow {
     row: Row,
     focus: Thumb,

@@ -4408,6 +4408,30 @@ fn a_rich_composer_repeats_sends_with_enter_and_ctrl_enter_and_keeps_draft_on_fa
 
     // 1. Type first prompt and submit with Enter.
     harness.type_text("What can you do?");
+
+    // The draft and Send share one inset surface, even when a focused draft changes width.
+    for (size, theme) in [
+        ((360, 640), ui::Theme::dark()),
+        ((1280, 800), ui::Theme::light()),
+    ] {
+        harness.set_theme(theme);
+        harness.resize(size).expect("the composer lays out");
+        harness.relayout();
+        let rects = widget_rects(drawn_window(&mut harness).body.as_ref());
+        let (row, draft, send) = (rects["page"], rects["field"], rects["send"]);
+        assert!(
+            row.x0 < draft.x0
+                && draft.width() > 0.0
+                && draft.x1 < send.x0
+                && send.width() > 0.0
+                && send.x1 < row.x1,
+            "the draft and Send fit inside the composer at {size:?}: {rects:?}"
+        );
+        assert_eq!(
+            shown_value(&harness, "Field").as_deref(),
+            Some("What can you do?")
+        );
+    }
     press(&mut harness, &[], "Enter");
     let first = told(&mut app);
     let mut acked = first
