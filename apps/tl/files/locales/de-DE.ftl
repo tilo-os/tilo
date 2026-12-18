@@ -1697,3 +1697,36 @@ d-2iqjwbud = Vorschau der Auswahl
     .w-select-an-item = Eintrag auswählen
     .w-choose-a-file-or-folder-to = Wähle eine Datei oder einen Ordner für die Vorschau.
     .w-files-is-starting = Dateien startet…
+
+d-6ogqblzn = Tabellenvorschau
+    .doc = Vollständige Datensätze vom Anfang einer CSV- oder TSV-Datei, zusammen mit der Auswahl gespeichert.
+    .noun = { $count ->
+        [one] Tabellenvorschau
+       *[other] Tabellenvorschauen
+    }
+
+d-jbue3lpy = Spalten
+
+d-p4vzai5t = Zeilen
+
+d-rsborvdz = Zellen
+
+d-6ogqblzn-filter-columns = Spalten
+
+d-6ogqblzn-filter-rows = Zeilen
+
+d-sazvea75 = Vorschauzelle
+    .noun = { $count ->
+        [one] Vorschauzelle
+       *[other] Vorschauzellen
+    }
+
+d-pzfjiyva = Adresse
+
+d-xncyebdd = Text
+
+d-rnfvbleb = Tabelle
+
+d-rb1nrssu-filter-table = Tabelle
+
+d-cbal66il = Tabellenausschnitt

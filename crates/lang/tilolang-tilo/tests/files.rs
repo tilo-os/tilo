@@ -134,6 +134,15 @@ impl FilesHost for Disk {
         std::fs::read(self.resolve(path)).map_err(|error| error.to_string())
     }
 
+    fn read_prefix(&self, path: &str, limit: u64) -> Result<Vec<u8>, String> {
+        use std::io::Read;
+        let mut bytes = Vec::new();
+        std::fs::File::open(self.resolve(path))
+            .and_then(|file| file.take(limit).read_to_end(&mut bytes))
+            .map_err(|error| error.to_string())?;
+        Ok(bytes)
+    }
+
     fn watch(&self, _path: &str, run: &str) -> Result<String, String> {
         Ok(format!("watch-{run}"))
     }
@@ -2027,6 +2036,54 @@ fn a_quick_copy_never_flashes_a_transfer_row_but_a_failed_one_says_why() {
         "a quick failure says why: {:?}",
         shown(&mut window)
     );
+}
+
+#[test]
+fn a_large_table_previews_complete_records_and_leaves_with_the_selection() {
+    let app = Files::new();
+    let home = &app.disk.home;
+    write(
+        home,
+        "Field/inlet.csv",
+        &format!(
+            "Time,Place\r\n12:00,\"Pier, east\"\r\n13:00,{}",
+            "x".repeat(1_100_000)
+        ),
+    );
+    write(home, "Field/tide.txt", "High tide");
+    app.call("arrive", vec![app.root_value()]);
+    app.call("go", vec![app.root_value(), Files::text("~/Field")]);
+    app.call(
+        "show",
+        vec![app.root_value(), Files::text("~/Field/inlet.csv")],
+    );
+    // Keep the separate canvas preview mounted while the Files selection changes.
+    let mut canvas = app
+        .host
+        .runtime()
+        .open_view(&me(), "2iqjwbud", vec![app.root_value()])
+        .expect("the selection preview opens");
+    assert_eq!(nodes_of(&mut canvas, "ui.Sheet").len(), 1);
+    let grids = nodes_of(&mut app.window(), "ui.Sheet");
+    let grid = grids.first().expect("the inspector shows a grid");
+    assert!(matches!(
+        grid.props.get("editable"),
+        Some(Value::Bool(false))
+    ));
+    assert!(matches!(grid.props.get("rows"), Some(Value::Int(2))));
+    assert!(
+        matches!(grid.props.get("cells"), Some(Value::List(cells)) if cells.iter().any(|cell|
+        matches!(cell, Value::Enum(c) if c.fields.values().any(|v| matches!(v, Value::Text(t) if t == "Pier, east")))))
+    );
+    app.call(
+        "show",
+        vec![app.root_value(), Files::text("~/Field/tide.txt")],
+    );
+    canvas.poll_patches().expect("the linked preview updates");
+    assert!(nodes_of(&mut canvas, "ui.Sheet").is_empty());
+    assert!(has(&mut canvas, "High tide"));
+    assert!(nodes_of(&mut app.window(), "ui.Sheet").is_empty());
+    assert!(has(&mut app.window(), "High tide"));
 }
 
 #[test]

@@ -214,6 +214,18 @@ type FileFacts {
     container: Text = ""
 }
 
+/// Complete records from the start of a delimited file, stored with the selection.
+type TableSample {
+    columns: Int
+    rows: Int
+    cells: List<SampleCell>
+}
+
+type SampleCell {
+    address: Text
+    text: Text
+}
+
 /// What a transfer asks of the device: the entries at `paths` put into `folder`, and what to do
 /// with a name the folder already holds: `skip`, `replace`, or empty to keep both.
 type TransferAsk {
@@ -375,6 +387,7 @@ type Session (readers: author) {
     preview: Option<File> = .none
     previewed: Text = ""
     words: Text = ""
+    table: Option<TableSample> = .none
     /// What the chosen file's own header says it is, as the device read it.
     facts: Option<FileFacts> = .none
     /// The entries the person chose, by their paths, the entry the inspector shows last among
@@ -745,6 +758,8 @@ action enter_folder(f: Files, to: Text, carrying: Bool = false) uses files, time
     s.preview = .none
     s.previewed = ""
     s.words = ""
+    s.facts = .none
+    s.table = .none
     read_listing(f, to)
     if to == "recent" { check_recent(f) }
 }
@@ -2593,6 +2608,7 @@ action inspect(f: Files, path: Text) uses files {
     s.preview = .none
     s.words = ""
     s.facts = .none
+    s.table = .none
     let found = match entry_of(path) {
         .ok(entry) => entry,
         .err(_) => .none,
@@ -2605,6 +2621,22 @@ action inspect(f: Files, path: Text) uses files {
             // The inspector shows what the workspace's reading lists of it; its bytes are the
             // app's that opens it.
             return
+        }
+        // Read through the same grant as File.read, even for a very large table.
+        // Keep the first complete records as literal cells. No formula is run.
+        if is_table(e.name) {
+            match File.table_preview(e.path) {
+                .ok(json_text) => match json.decode<TableSample>(json_text) {
+                    .ok(sample) => {
+                        if sample.rows > 0 {
+                            s.table = .some(sample)
+                            return
+                        }
+                    }
+                    .err(_) => {}
+                },
+                .err(_) => {}
+            }
         }
         match engine.call("facts", e.path) {
             .ok(text) => match json.decode<FileFacts>(text) {
@@ -2973,7 +3005,11 @@ fn stem_of(name: Text) -> Text {
     if ext == "" { name } else { name.slice(0, name.len() - ext.len()) }
 }
 
-/// Whether `name` is a text file's.
+fn is_table(name: Text) -> Bool {
+    let ext = extension(name)
+    ext == "csv" or ext == "tsv" or ext == "tab"
+}
+
 fn is_text(name: Text) -> Bool {
     let ext = extension(name)
     [
@@ -2981,7 +3017,7 @@ fn is_text(name: Text) -> Bool {
         ext == "md",
         ext == "json",
         ext == "toml",
-        ext == "csv",
+        is_table(name),
         ext == "tl",
         ext == "rs",
         ext == "ftl",
@@ -3111,6 +3147,8 @@ fn kind_of(e: Entry) -> Text {
         "Folder"
     } else if is_picture(e.name) {
         "Image"
+    } else if is_table(e.name) {
+        extension(e.name).upper()
     } else if is_text(e.name) {
         "Text"
     } else if extension(e.name) == "" { "File" } else { extension(e.name).upper() + " file" }
@@ -3243,7 +3281,11 @@ view selection_preview(f: Files) {
                 }
                 let thumbnail = picture_url(s, e)
                 ui.Swapped(shown: e.path, fill) {
-                    if s.previewed == e.path and s.preview != .none {
+                    if s.previewed == e.path and s.table != .none {
+                        if let sample = s.table {
+                            table_excerpt(sample, e)
+                        }
+                    } else if s.previewed == e.path and s.preview != .none {
                         if let picture = s.preview {
                             ui.Image(src: picture.url, alt: e.name, fit: .contain, fill)
                         }
@@ -4933,11 +4975,31 @@ view trash_bar(f: Files, s: Session) {
     }
 }
 
+view table_excerpt(sample: TableSample, e: Entry) {
+    ui.Sheet(
+        name: .some(e.name),
+        columns: sample.columns,
+        rows: sample.rows,
+        column_width: .some(94.0),
+        row_height: .some(28.0),
+        sizes: [],
+        cells: sample.cells.map(c -> .cell(cell: c.address, text: c.text)),
+        editable: false,
+        fill,
+    )
+}
+
 /// The inspector and column browser show the same excerpt. A current
 /// thumbnail can stand in while the full preview is being read.
 view file_excerpt(s: Session, e: Entry) {
     let thumbnail = picture_url(s, e)
-    if s.previewed == e.path and s.preview != .none {
+    if s.previewed == e.path and s.table != .none {
+        if let sample = s.table {
+            layers(aspect: 1.2) {
+                table_excerpt(sample, e)
+            }
+        }
+    } else if s.previewed == e.path and s.preview != .none {
         if let picture = s.preview {
             ui.Image(src: picture.url, alt: e.name, fit: .contain, aspect: 3 / 2)
         }
