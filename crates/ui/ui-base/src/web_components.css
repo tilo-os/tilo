@@ -2625,7 +2625,21 @@ button.w-change-mark {
 .w-toolbar-spacer { flex: 1 1 auto; min-width: 6px; }
 
 /* ── PropertyList & Facts ── */
-.w-props, .w-facts { margin: 0; display: flex; flex-direction: column; gap: 6px; }
+.w-facts {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  margin: 0;
+  padding: 0;
+  color: var(--tilo-text-dim);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  & > li { display: inline-flex; align-items: center; gap: 5px; min-width: 0; overflow-wrap: anywhere; }
+  & .tilo-glyph { width: 15px; height: 15px; flex: none; }
+  & span + span { color: var(--tilo-text); }
+}
+.w-props { margin: 0; display: flex; flex-direction: column; gap: 6px; }
 .w-props { container: properties / inline-size; width: 100%; min-width: 0; }
 .w-prop-row {
   overflow-wrap: anywhere;

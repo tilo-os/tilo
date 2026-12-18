@@ -1436,12 +1436,28 @@ impl WebWindow {
                             .map(str::to_owned)
                     })
                     .unwrap_or_default();
-                let _ = write!(
-                    out,
-                    "<div class=\"w-prop-row\"><dt>{}</dt><dd>{}</dd></div>",
-                    escape(label),
-                    escape(&value)
-                );
+                if name == "Fact" {
+                    out.push_str("<li>");
+                    if let Some(icon) = node
+                        .props
+                        .get("icon")
+                        .and_then(wire_text)
+                        .and_then(tilo_ui_base::icons::Icon::from_name)
+                    {
+                        out.push_str(&tilo_ui_base::icons::glyph_svg(icon));
+                    }
+                    if !label.is_empty() {
+                        let _ = write!(out, "<span>{}</span> ", escape(label));
+                    }
+                    let _ = write!(out, "<span>{}</span></li>", escape(&value));
+                } else {
+                    let _ = write!(
+                        out,
+                        "<div class=\"w-prop-row\"><dt>{}</dt><dd>{}</dd></div>",
+                        escape(label),
+                        escape(&value)
+                    );
+                }
             }
             "BoardList" => {
                 let title = node.props.get("title").and_then(wire_text).unwrap_or("");
@@ -2523,6 +2539,20 @@ impl Source for WebNodeSource<'_> {
 
     fn prop(&mut self, name: &str) -> Option<Prop> {
         let ty = &self.desc.prop(name)?.ty;
+        // A detail pushed over the library is a page even when its view
+        // is also usable on its own. Embedded navigation stays independent.
+        if name == "can_go_back"
+            && self.level == Level::Detail
+            && self.window.detail_target != self.window.root_target
+            && self
+                .window
+                .detail
+                .as_ref()
+                .and_then(window_navigation)
+                .is_some_and(|nav| std::ptr::eq(nav, self.node))
+        {
+            return Some(Prop::Bool(true));
+        }
         let val = self.node.props.get(name)?;
         if (*ty == Type::Text || matches!(ty, Type::Option(inner) if **inner == Type::Text))
             && !matches!(val, WireVal::Opt(None))

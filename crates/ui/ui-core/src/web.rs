@@ -1232,7 +1232,7 @@ impl WebRender for Skeleton {
 
 impl WebRender for Facts {
     fn render_web(_props: FactsProps, ctx: &mut WebRenderCtx<'_>, out: &mut String) {
-        out.push_str("<dl class=\"w-facts\"");
+        out.push_str("<ul class=\"w-facts\"");
         ctx.write_key_attr(out);
         out.push('>');
         if ctx.has_part("facts") {
@@ -1240,7 +1240,7 @@ impl WebRender for Facts {
         } else {
             ctx.render_default_children(out);
         }
-        out.push_str("</dl>");
+        out.push_str("</ul>");
     }
 }
 

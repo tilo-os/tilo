@@ -1085,13 +1085,35 @@ function composePageHeaders(root) {
       seen.add(scope);
     }
     if (!header.matches('.has-sidebar > .w-nav-columns > .w-nav-main > .w-nav-head')) continue;
-    const toggle = header.querySelector(':scope > .w-nav-head-lead > .w-sidebar-toggle:only-child');
-    const actions = header.querySelector(':scope > .w-nav-actions > .w-overflow-menu:only-child > .w-menu-popup');
-    if (!toggle || !actions || header.childElementCount !== 2) continue;
     const inner = header.parentElement.querySelector(':scope > .w-nav-content > .w-nav-shell:not(.has-sidebar,.has-overview) > .w-nav-columns > .w-nav-main > .w-nav-head');
     const lead = inner?.querySelector(':scope > .w-nav-head-lead');
     const menu = inner?.querySelector(':scope > .w-nav-actions > .w-overflow-menu > .w-menu-popup');
-    if (!lead || !menu) continue;
+    if (!lead || !menu || header.childElementCount !== 2) continue;
+    const parent = header.querySelector(':scope > .w-nav-head-lead');
+    const toggle = parent?.querySelector(':scope > .w-sidebar-toggle');
+    const back = lead.querySelector(':scope > [data-a="back"]');
+    const actions = toolbar?.querySelector(':scope > .w-overflow-menu > .w-menu-popup');
+    if (!toggle || !actions) continue;
+    // A pushed detail replaces the library title. Keep the drawer and
+    // search reachable, and let the detail own the single action menu.
+    if (back && !header.closest('.has-overview')) {
+      if (parent.querySelector(':scope > :not(.w-sidebar-toggle,.w-nav-title)') ||
+          toolbar.querySelector(':scope > :not(.w-overflow-menu,button[data-a="search"])')) continue;
+      const title = lead.querySelector(':scope > .w-nav-title');
+      const heading = inner.parentElement.querySelector(':scope > .w-nav-content .w-text.role-title');
+      const destination = parent.querySelector(':scope > .w-nav-title')?.textContent;
+      if (destination && title && heading?.textContent === title.textContent && back.querySelector('span')) {
+        back.querySelector('span').textContent = destination;
+        back.setAttribute('aria-label', destination);
+        title.remove();
+      } else {
+        back.classList.add('icon-only');
+        back.querySelector('span')?.remove();
+      }
+      if (!inner.querySelector('button[data-a="search"]')) {
+        for (const button of search) menu.parentElement.before(button);
+      }
+    } else if (parent.childElementCount !== 1 || toolbar.childElementCount !== 1) continue;
     toggle.setAttribute('data-outer-nav','');
     lead.prepend(toggle);
     const divider = root.ownerDocument.createElement('div');

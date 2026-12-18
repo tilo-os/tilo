@@ -4714,3 +4714,34 @@ test('a split drag follows the workspace and cancels when a pane closes', async 
   assert.deepEqual(await tab.evaluate('ops.map(([h,c])=>[h,c.sourceHandle,c.source,c.key,c.event])'),
     [[2,1,'song','queue','drop']]);
 });
+
+test('an opened playlist has one header with Back, search and both menus', async t => {
+  const menu = name => `<details class="w-overflow-menu"><summary>More</summary>
+    <div class="w-menu-popup"><button data-ev="press" data-k="${name}">${name}</button></div></details>`;
+  const body = `<div class="w-nav-shell has-sidebar"><div class="w-nav-columns"><main class="w-nav-main">
+    <header class="w-nav-head"><div class="w-nav-head-lead"><button class="w-sidebar-toggle"></button>
+      <h1 class="w-nav-title">Mixtapes</h1></div><div class="w-nav-actions">
+      <button data-a="search"></button>${menu('Source')}</div></header>
+    <div class="w-nav-content"><div class="w-nav-shell"><div class="w-nav-columns"><main class="w-nav-main">
+      <header class="w-nav-head"><div class="w-nav-head-lead"><button data-a="back"><span>Back</span></button>
+        <h1 class="w-nav-title">Sunday</h1></div><div class="w-nav-actions">${menu('Cover')}</div></header>
+      <div class="w-nav-content"><h2 class="w-text role-title">Sunday</h2></div>
+    </main></div></div></div></main></div></div>`;
+  const tab = await fixture(t, `
+    export default function init() {}
+    export function web_open_app(){return JSON.stringify({ok:true,handle:1,body:${JSON.stringify(body)}})}
+    export function web_act(_, raw){window.action=JSON.parse(raw).kind;return web_open_app()}
+    export function web_close_app(){}
+  `);
+  const state = await tab.evaluate(`(async()=>{
+    const {mountTilolangApp}=await import('/shell/tilolang-view.mjs');
+    await new Promise(onReady=>mountTilolangApp({container:document.body,appDir:'apps/tl/music',
+      appId:'so.tilo.music',client:{onChanges(){return ()=>{};}},onReady}));
+    document.querySelector('[data-a="back"]').click();
+    const head = document.querySelector('.w-nav-head');
+    return [window.action,document.querySelectorAll('.w-nav-head').length,
+      head.querySelector('[data-a="back"]').textContent,!!head.querySelector('[data-a="search"]'),
+      [...head.querySelectorAll('.w-menu-popup button')].map(b=>b.textContent)];
+  })()`);
+  assert.deepEqual(state,['back',1,'Mixtapes',true,['Cover','Source']]);
+});
