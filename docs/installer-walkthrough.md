@@ -119,6 +119,13 @@ From a terminal you can also run
 "/Applications/Tilo Imager.app/Contents/MacOS/tilo-imager" --hardware-report hardware.json
 ```
 
+To check availability before preparing a drive, choose **Open Imager report**
+in the [install finder](https://tilo.so/docs/install/?mode=os). Your browser
+reads the JSON file locally. If it recognizes the model, it shows the
+matching guidance. For a ThinkPad 21N1, check your order details if the
+finder asks which display you have. A catalogue match alone cannot verify
+that a particular image will boot.
+
 On the preparing computer, choose **On another computer** in guided setup.
 Choose **Import hardware report…** and select the file. If you don’t have
 a report, choose **Enter manually** and use the other computer’s system

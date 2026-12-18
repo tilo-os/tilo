@@ -29,6 +29,11 @@ one place that says which combinations are qualified for public release.
 Choose Imager for the computer preparing the drive. Choose the system image
 for the computer that will boot it. These can be different computers.
 
+If you already have Imager on the destination computer, choose **Save
+hardware report…** on its first screen. In the [install finder](https://tilo.so/docs/install/?mode=os),
+choose **Open Imager report** to look up the model locally. The file stays on
+your device. You can also search by model without making a report.
+
 - **Snapdragon X Elite**. In Windows, open **System Information** and check
   **System Model**. Development images exist for the Yoga Slim 7x (83ED),
   ThinkPad T14s Gen 6 (21N1) and Dell XPS 13 (9345). The T14s has separate
