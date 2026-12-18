@@ -2727,6 +2727,34 @@ test('a press during a dock sweep keeps the same target until release', async t 
   }
 });
 
+test('a dock face moving under the pointer carries its caption on the same frame', async t => {
+  const tab = await dockFixture(t);
+  for (const vertical of [false, true]) {
+    const point = await tab.evaluate(`(() => {
+      const row = document.querySelectorAll('.w-drag-run')[+${vertical}];
+      const box = row.children[2].getBoundingClientRect();
+      return {x:box.x + box.width/2, y:box.y + box.height/2};
+    })()`);
+    await tab.send('Input.dispatchMouseEvent', {type:'mouseMoved', ...point});
+    await settledDock(tab, vertical);
+    await tab.waitFor("document.querySelector('.w-dock-label')?.textContent === 'App 2'");
+    const drift = await tab.evaluate(`(async () => {
+      const row = document.querySelectorAll('.w-drag-run')[+${vertical}];
+      const box = row.children[0].getBoundingClientRect();
+      // A fast sweep through padding reaches the lane before a boundary
+      // event for the growing button. Check the very next painted frame.
+      row.dispatchEvent(new PointerEvent('pointermove', {bubbles:true, pointerType:'mouse',
+        clientX:box.x + box.width/2, clientY:box.y + box.height/2}));
+      await new Promise(requestAnimationFrame);
+      const label = document.querySelector('.w-dock-label');
+      const a = label.getBoundingClientRect();
+      const b = [...row.querySelectorAll('button')].find(el=>el.ariaLabel === label.textContent).getBoundingClientRect();
+      return Math.abs(${vertical} ? a.y + a.height/2 - b.y - b.height/2 : a.x + a.width/2 - b.x - b.width/2);
+    })()`);
+    assert.ok(drift < 1, 'dock caption drift in pixels: ' + drift);
+  }
+});
+
 test('dock hover follows distance on both axes without moving its layout or swallowing the press', async t => {
   const tab = await dockFixture(t);
   for (const vertical of [false, true]) {

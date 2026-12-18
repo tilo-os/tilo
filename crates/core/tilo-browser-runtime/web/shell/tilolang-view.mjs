@@ -2934,6 +2934,9 @@ function dockMotion(surface) {
   }
   function showHint() {
     hintFrame = null;
+    renderHint();
+  }
+  function renderHint(item, offset) {
     if (!target || !surface.contains(target)) return hideHint();
     const label = target.getAttribute('aria-label');
     const body = target.closest('.w-chrome-body');
@@ -2953,7 +2956,7 @@ function dockMotion(surface) {
     if (caption.textContent !== label) caption.textContent = label;
     if (!hint.isConnected) surface.parentElement.appendChild(hint);
     metrics = null;
-    placeHint();
+    placeHint(item, offset);
   }
   function offerHint(event) {
     // A jump can land on a tile's padding just before its face grows
@@ -3336,10 +3339,19 @@ function dockMotion(surface) {
       const covers = item => Math.abs(axis - item.center - offset - item.advance) <= item.extent * (1 + item.lift) / 2;
       if (!covers(tracked)) {
         const next = items.find(covers);
-        if (next?.button) offerHint({target:next.button});
+        if (next?.button) {
+          offerHint({target:next.button});
+          if (target === next.button) tracked = next;
+        }
       }
     }
-    if (hint.isConnected && !hintFrame) placeHint(tracked, offset);
+    // A moving face can claim the pointer during this very frame. Commit
+    // its name and anchor together before writing the new transforms.
+    if (hint.isConnected && tracked && hintFrame) {
+      win.cancelAnimationFrame(hintFrame);
+      hintFrame = null;
+      renderHint(tracked, offset);
+    } else if (hint.isConnected && !hintFrame) placeHint(tracked, offset);
     geometry.wave = {room, offset, extraSpace};
     applyWave(false);
     if (strength !== goal || moving) schedule();
