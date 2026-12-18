@@ -7,6 +7,7 @@ use std::sync::Arc;
 use tilo_fs::fs::QuickFS;
 use tilo_fs::hydration::{FileKeys, Hydrator};
 use tilo_fs::tree_sync::TreeSync;
+use tilo_workspace_service::files::WrittenPushes;
 
 /// How the tree is shown.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
@@ -63,7 +64,7 @@ pub(crate) struct Parts<'a> {
     /// What the workspace takes of the writes made through it.
     pub(crate) admission: Arc<tilo_fs::admission::FileAdmission>,
     /// Told the content of each version written through it, which goes to the workspace's host.
-    pub(crate) written: Arc<tilo_fs::WrittenContent>,
+    pub(crate) written: Arc<WrittenPushes>,
     /// Where its availability, staged writes and unsaved bytes are kept.
     pub(crate) state: &'a Path,
 }
@@ -75,13 +76,20 @@ pub(crate) fn pushed_to_host(
     workspaces: &tilo_workspace_service::workspaces::Workspaces,
     workspace: tilo_server_protocol::WorkspaceId,
     store: &Arc<tilo_fs::ContentStore>,
-) -> Arc<tilo_fs::WrittenContent> {
-    let pushes =
-        tilo_workspace_service::files::WrittenPushes::start(workspaces.clone(), workspace, {
-            let store = Arc::clone(store);
-            Arc::new(move |version| store.local_now(version).map(|bytes| bytes.to_vec()))
-        });
-    Arc::new(move |file, version| pushes.wrote(file, version))
+) -> Arc<WrittenPushes> {
+    Arc::new(WrittenPushes::start(workspaces.clone(), workspace, {
+        let store = Arc::clone(store);
+        Arc::new(move |version| store.local_now(version).map(|bytes| bytes.to_vec()))
+    }))
+}
+
+/// Reserve before changing a name's contents. Only an installed version may
+/// enter the folder's manifest reader and be offered to the host.
+pub(crate) fn with_pushes(fs: QuickFS, pushes: &Arc<WrittenPushes>) -> QuickFS {
+    let preparing = Arc::clone(pushes);
+    let written = Arc::clone(pushes);
+    fs.with_content_reservation(move |version| preparing.prepare(version))
+        .with_written_content(Arc::new(move |file, version| written.wrote(file, version)))
 }
 
 /// The filesystem over the replica's namespace, with history, files on demand, staged writes
@@ -102,9 +110,9 @@ pub(crate) fn filesystem(parts: &Parts<'_>) -> std::io::Result<QuickFS> {
         .with_actor(parts.actor)
         .with_writers(Arc::clone(&parts.writers))
         .with_admission(Arc::clone(&parts.admission))
-        .with_written_content(Arc::clone(&parts.written))
         .with_pinned_hydration()
         .with_change_journal(parts.replica.journal());
+    let fs = with_pushes(fs, &parts.written);
     // Both recoveries block on this device's store to finish. A task of the app's
     // current-thread runtime cannot block that runtime's one thread, so they run on a thread of
     // theirs while the caller waits, as a FUSE worker or the daemon's own start would run them.

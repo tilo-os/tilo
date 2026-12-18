@@ -212,6 +212,14 @@ impl Drop for NamespaceGuard<'_> {
 /// ([`QuickFS::with_written_content`]).
 pub type WrittenContent = dyn Fn(u64, Hash) + Send + Sync;
 
+type ReserveContent = dyn Fn(Hash) -> io::Result<()> + Send + Sync;
+
+/// The bytes were stored, but this version must not be installed or retried
+/// as an accepted save, even by the last release of its handle.
+#[derive(Debug, thiserror::Error)]
+#[error("the pending transfer could not be reserved: {0}")]
+struct ReservationFailed(#[source] io::Error);
+
 /// What a commit of a stage read of its file as it began, under the hold of the namespace that
 /// found the file still there: the version it replaces, whose chunk tier the new one keeps, and
 /// where the file is.
@@ -758,6 +766,7 @@ pub struct QuickFS {
     writers: Option<Arc<crate::writer::WriterResolver>>,
     /// Whether the workspace takes a file action from that writer ([`crate::admission`]).
     admission: Option<Arc<crate::admission::FileAdmission>>,
+    prepare_content: Option<Arc<ReserveContent>>,
     /// Told the content of each version written here, once it is the file's
     /// ([`Self::with_written_content`]).
     written: Option<Arc<WrittenContent>>,
@@ -838,6 +847,7 @@ impl QuickFS {
             actor: None,
             writers: None,
             admission: None,
+            prepare_content: None,
             written: None,
             durability_hook: std::sync::OnceLock::new(),
             journal: None,
@@ -1098,6 +1108,7 @@ impl QuickFS {
         let mut states = self.buffer_states();
         let state = states.entry(ino).or_default();
         if seeded {
+            state.failure = None;
             state.base_hash = base;
         }
         state.generation = state.generation.wrapping_add(1);
@@ -1110,7 +1121,8 @@ impl QuickFS {
     /// returned, the stage stays (reads keep seeing it) and the bytes are staged in the
     /// unsaved store, and the next flush, fsync or close retries. [`PersistIntent::Sync`]
     /// only guarantees durability, so a database that syncs every transaction produces
-    /// one version per close; without an unsaved store it commits like `Close`.
+    /// one version per close. Without an unsaved store or with a required transfer
+    /// reservation it commits like `Close`.
     ///
     /// Ranges nobody wrote are read from the committed content first, outside the stage
     /// lock; the commit then runs under this inode's stage lock only.
@@ -1118,7 +1130,13 @@ impl QuickFS {
         let lock = self.commit_lock_for(ino);
         let _serialised = lock.lock_recover();
         let Some(staged) = self.stage(ino) else {
-            return Ok(());
+            // A refused stage is gone, but every close of the handle must
+            // still report that failure until a new write starts a stage.
+            return self
+                .buffer_states()
+                .get(&ino)
+                .and_then(|state| state.failure)
+                .map_or(Ok(()), Err);
         };
         let settled = |state: &BufferState| match intent {
             PersistIntent::Close => state.is_committed(),
@@ -1157,7 +1175,10 @@ impl QuickFS {
         }
         #[cfg(test)]
         self.pause_commit(ino);
+        // A folder requiring a reservation must make it on fsync too. Its
+        // unsaved store would otherwise replay a version later refused at close.
         if workspace.is_none()
+            && self.prepare_content.is_none()
             && intent == PersistIntent::Sync
             && let Some(store) = &self.unsaved
         {
@@ -1189,32 +1210,52 @@ impl QuickFS {
                 self.clear_unsaved(ino);
                 Ok(())
             }
-            Err(errno) => {
-                self.buffer_states().entry(ino).or_default().failure = Some(errno);
-                let detail = crate::errno::error(errno).to_string();
-                match self.unsaved.as_ref().filter(|_| workspace.is_none()) {
-                    Some(store) => match self.stage_unsaved(
-                        store,
-                        ino,
-                        &mut guard,
-                        state.base_hash,
-                        Some(detail.clone()),
-                    ) {
-                        Ok(()) => eprintln!(
-                            "commit of inode {ino} failed ({detail}); bytes kept in memory and staged in {}",
-                            store.dir().display()
-                        ),
-                        Err(error) => eprintln!(
-                            "commit of inode {ino} failed ({detail}); bytes kept in memory only, staging failed: {error}"
-                        ),
-                    },
-                    None => {
-                        eprintln!("commit of inode {ino} failed ({detail}); bytes kept in memory");
-                    }
+            Err(error) => Err(self.failed_commit(ino, &mut guard, state.base_hash, &error)),
+        }
+    }
+
+    fn failed_commit(
+        &self,
+        ino: u64,
+        guard: &mut WriteStage,
+        base_hash: Option<Hash>,
+        error: &io::Error,
+    ) -> i32 {
+        let errno = commit_errno(error);
+        self.buffer_states().entry(ino).or_default().failure = Some(errno);
+        if error
+            .get_ref()
+            .is_some_and(<dyn std::error::Error + Send + Sync>::is::<ReservationFailed>)
+        {
+            // The old version stays installed. A waiting writer has to
+            // start over it, never over the rejected bytes. Do not put
+            // this save into the automatic unsaved-write replay.
+            guard.retire();
+            self.buffers().remove(&ino);
+            return errno;
+        }
+        let detail = crate::errno::error(errno).to_string();
+        match self
+            .unsaved
+            .as_ref()
+            .filter(|_| guard.workspace().is_none())
+        {
+            Some(store) => {
+                match self.stage_unsaved(store, ino, guard, base_hash, Some(detail.clone())) {
+                    Ok(()) => eprintln!(
+                        "commit of inode {ino} failed ({detail}); bytes kept in memory and staged in {}",
+                        store.dir().display()
+                    ),
+                    Err(error) => eprintln!(
+                        "commit of inode {ino} failed ({detail}); bytes kept in memory only, staging failed: {error}"
+                    ),
                 }
-                Err(errno)
+            }
+            None => {
+                eprintln!("commit of inode {ino} failed ({detail}); bytes kept in memory");
             }
         }
+        errno
     }
 
     #[cfg(test)]
@@ -1965,28 +2006,20 @@ impl QuickFS {
         stage: &mut WriteStage,
         adopt: bool,
         base: &Committing<'_>,
-    ) -> Result<Option<Hash>, i32> {
+    ) -> io::Result<Option<Hash>> {
         let tracing = crate::hydration::tracing_writes();
         let began = std::time::Instant::now();
         let workspace = stage.workspace();
-        let source = stage
-            .commit_source(adopt)
-            .map_err(|error| commit_errno(&error))?;
+        let source = stage.commit_source(adopt)?;
         let (stored, adopted) = self
             .store_version_blocking(source, base.previous, workspace)
-            .map_err(|error| {
-                eprintln!("storing a version of inode {ino} failed: {error}");
-                commit_errno(&error)
-            })?;
+            .inspect_err(|error| eprintln!("storing a version of inode {ino} failed: {error}"))?;
         let stored_at = began.elapsed();
         if adopted {
             stage.retire();
         }
         self.install_version(ino, stored, now_ms(), None, workspace)
-            .map_err(|error| {
-                eprintln!("commit of inode {ino} failed: {error}");
-                commit_errno(&error)
-            })?;
+            .inspect_err(|error| eprintln!("commit of inode {ino} failed: {error}"))?;
         if tracing {
             eprintln!(
                 "commit of inode {ino}: its bytes in {stored_at:?}, its name in {:?}",
@@ -2246,6 +2279,24 @@ impl QuickFS {
     pub fn with_admission(mut self, admission: Arc<crate::admission::FileAdmission>) -> Self {
         self.admission = Some(admission);
         self
+    }
+
+    /// Reserve a stored version before changing the namespace. The callback
+    /// must not publish the version or reenter the namespace.
+    #[must_use]
+    pub fn with_content_reservation(
+        mut self,
+        prepare: impl Fn(Hash) -> io::Result<()> + Send + Sync + 'static,
+    ) -> Self {
+        self.prepare_content = Some(Arc::new(prepare));
+        self
+    }
+
+    fn reserve_content(&self, content: Option<Hash>) -> io::Result<()> {
+        if let (Some(prepare), Some(hash)) = (&self.prepare_content, content) {
+            prepare(hash).map_err(|error| io::Error::other(ReservationFailed(error)))?;
+        }
+        Ok(())
     }
 
     /// Tell `written` every version written through this filesystem, by its file and content, the
@@ -3936,6 +3987,7 @@ impl QuickFS {
                 .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX));
             let stamp = mtime_ms.max(current_ms);
             let document_id = ns.document_id_for(ino);
+            self.reserve_content(hash)?;
             if let Some(fence) = fence
                 && let Some(record) = document_id
                 && !ns.put_version_fence(record, hash.map(|h| *h.as_bytes()), byte_len, fence)
@@ -3987,6 +4039,8 @@ impl QuickFS {
         let name: &[u8] = name.as_ref();
         let byte_len = if content.is_some() { byte_len } else { 0 };
 
+        self.reserve_content(content)
+            .map_err(|error| crate::errno::code(&error))?;
         let mut namespace = self.ns();
         let ino = namespace
             .create_file(parent, name, content.as_ref(), byte_len, observed_at_ms)

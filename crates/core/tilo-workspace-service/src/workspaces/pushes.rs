@@ -36,6 +36,9 @@ use tilo_server_protocol::WorkspaceId;
 
 use super::Workspaces;
 
+#[cfg(all(feature = "files", not(target_arch = "wasm32")))]
+mod files;
+
 /// How long a push goes unanswered before it is pushed again: the host answers
 /// a whole content at once, and a piece lost on the way leaves it waiting.
 const PUSH_PATIENCE_MS: u64 = 30_000;
@@ -46,6 +49,8 @@ const PUSH_LOOK_EVERY: Duration = Duration::from_secs(5);
 /// records name.
 #[derive(Default)]
 pub(super) struct Pushes {
+    #[cfg(all(feature = "files", not(target_arch = "wasm32")))]
+    files: std::sync::Mutex<BTreeMap<WorkspaceId, Option<files::Log>>>,
     state: std::sync::Mutex<Pushed>,
     /// Woken as a push is answered or let go.
     moved: tokio::sync::Notify,
@@ -171,6 +176,9 @@ async fn send_frames(
 
 #[derive(Default)]
 struct Pushed {
+    unverified: BTreeSet<String>,
+    /// Versions whose folder stopped before handing their blobs to the sender.
+    versions: BTreeMap<String, BTreeSet<String>>,
     /// Content pushed and not answered yet, by workspace and hash: its app,
     /// and when it was last pushed.
     going: BTreeMap<String, BTreeMap<String, Going>>,
@@ -190,6 +198,8 @@ struct Pushed {
 }
 
 struct Going {
+    /// A recovered transfer must pass current tree and permission checks again.
+    recovered: bool,
     app: String,
     /// The host it goes to.
     host: [u8; 32],
@@ -209,18 +219,34 @@ impl Workspaces {
     /// pieces share frames, so a folder of small files goes as a few frames
     /// rather than one for each file.
     pub fn push_contents(&self, workspace: &str, app: &str, hashes: &[String]) {
+        self.submit_contents(workspace, app, hashes);
+    }
+
+    /// A folder retains its queued version unless the service could take the blobs.
+    pub(crate) fn submit_contents(&self, workspace: &str, app: &str, hashes: &[String]) -> bool {
         let Some(host) = WorkspaceId::parse(workspace)
             .filter(|id| self.member_link(*id).is_some())
             .and_then(|id| self.member_material(id))
             .map(|material| material.hint.host.device_public_key)
         else {
-            return;
+            return false;
         };
+        #[cfg(all(feature = "files", not(target_arch = "wasm32")))]
+        let _log = (app == fs_protocol::tree::FILES_APP).then(|| {
+            let added: Vec<_> = hashes.iter().map(String::as_str).collect();
+            self.file_log(workspace, Some((files::PUSH, &added)))
+        });
+        #[cfg(all(feature = "files", not(target_arch = "wasm32")))]
+        if app == fs_protocol::tree::FILES_APP && !self.transfers_verified(workspace) {
+            self.going_moved(workspace);
+            return false;
+        }
         let contents = hashes
             .iter()
             .map(|hash| (app.to_owned(), hash.clone()))
             .collect();
         self.push_to(workspace, host, contents);
+        true
     }
 
     /// Push `contents` of `workspace`, each by its app and hash, to the host
@@ -232,12 +258,25 @@ impl Workspaces {
         if contents.is_empty() {
             return;
         }
-        let contents: Vec<(String, String)> = contents
+        let mut contents: Vec<(String, String)> = contents
             .into_iter()
             .map(|(app, hash)| (app, hash.to_ascii_lowercase()))
             .collect();
         let now = tilo_clock::unix_now_ms();
         let mut state = self.inner.content.pushes.state.lock_recover();
+        // A replica reopening its store offers local blobs again. An offer is
+        // neither the host's answer nor evidence the current tree names the blob.
+        // Keep such a retry on the path that checks the tree and permission.
+        if let Some(going) = state.going.get(workspace) {
+            contents.retain(|(app, hash)| {
+                !going.get(hash).is_some_and(|pending| {
+                    pending.recovered && pending.host == host && pending.app == *app
+                })
+            });
+        }
+        if contents.is_empty() {
+            return;
+        }
         for (app, hash) in &contents {
             state
                 .pushing_apps
@@ -245,6 +284,7 @@ impl Workspaces {
             state.going.entry(workspace.to_owned()).or_default().insert(
                 hash.clone(),
                 Going {
+                    recovered: false,
                     app: app.clone(),
                     host,
                     pushed_ms: now,
@@ -515,7 +555,8 @@ impl Workspaces {
                     going
                         .iter_mut()
                         .filter(|(_, going)| {
-                            all || now.saturating_sub(going.pushed_ms) >= PUSH_PATIENCE_MS
+                            !going.recovered
+                                && (all || now.saturating_sub(going.pushed_ms) >= PUSH_PATIENCE_MS)
                         })
                         .map(|(hash, going)| {
                             going.pushed_ms = now;
@@ -539,6 +580,8 @@ impl Workspaces {
     /// restarted reaches this one as often as this one reaches it), and what went unanswered
     /// past its patience.
     pub(super) fn keep_pushing(&self, workspace: &str, link: &tilo_peer_state::direct::DirectSync) {
+        #[cfg(all(feature = "files", not(target_arch = "wasm32")))]
+        drop(self.file_log(workspace, None));
         let mut linked = link.content_linked();
         let workspaces = self.downgrade();
         let workspace = workspace.to_owned();
@@ -565,6 +608,8 @@ impl Workspaces {
                     return;
                 };
                 workspaces.push_again(&workspace, all);
+                #[cfg(all(feature = "files", not(target_arch = "wasm32")))]
+                workspaces.resume_files(&workspace, all).await;
             }
         });
         self.track_workspace_task(&tracked_name, handle.abort_handle());
@@ -579,6 +624,8 @@ impl Workspaces {
     /// [`Self::content_pushed`] for each of `hashes`, which one answer named:
     /// what is still going is told once for all of them.
     pub(super) fn contents_pushed(&self, workspace: &str, hashes: &[&str]) {
+        #[cfg(all(feature = "files", not(target_arch = "wasm32")))]
+        let _log = self.file_log(workspace, Some((files::DONE, hashes)));
         let answered = self
             .inner
             .content
@@ -604,6 +651,8 @@ impl Workspaces {
     /// a limit its owners set: it goes no more, and the refusal the host
     /// recorded in the workspace says why. Whether it was this device's push.
     pub(super) fn push_refused(&self, workspace: &str, hash: &str) -> bool {
+        #[cfg(all(feature = "files", not(target_arch = "wasm32")))]
+        let _log = self.file_log(workspace, Some((files::DONE, &[hash])));
         let refused = self
             .inner
             .content
@@ -754,11 +803,30 @@ impl Workspaces {
         going.saturating_add(unpushed)
     }
 
+    /// Until a pending transfer log can be read, the service cannot know that every
+    /// push has completed. Keep this separate from an observed number of missing blobs.
+    #[cfg(all(feature = "files", not(target_arch = "wasm32")))]
+    pub(crate) fn transfers_verified(&self, workspace: &str) -> bool {
+        !self
+            .inner
+            .content
+            .pushes
+            .state
+            .lock_recover()
+            .unverified
+            .contains(workspace)
+    }
+
     /// The contents of `workspace` pushed and not answered yet, and the versions its folders
     /// wrote and have not handed to the pushes yet ([`Self::content_going`]).
     pub(super) fn going_counts(&self, workspace: &str) -> (usize, usize) {
         let state = self.inner.content.pushes.state.lock_recover();
-        let going = state.going.get(workspace).map_or(0, BTreeMap::len);
+        let going = state
+            .going
+            .get(workspace)
+            .map_or(0, BTreeMap::len)
+            .saturating_add(state.versions.get(workspace).map_or(0, BTreeSet::len))
+            .saturating_add(usize::from(state.unverified.contains(workspace)));
         let unpushed: usize = state
             .unpushed
             .get(workspace)

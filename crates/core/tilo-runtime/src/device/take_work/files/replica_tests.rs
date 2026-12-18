@@ -18,6 +18,7 @@ use std::{
 use tilo_test_env::SpawnUnderEnvLock as _;
 use tilo_user_identity::{DeviceCapabilities, DeviceCert, RevocationList, sign_device_cert};
 use tilo_workspace_join::Role;
+use tilo_workspace_service::content::{ContentScope, ContentShelf};
 use tilo_workspace_service::workspaces::IssueInvitationRequest;
 
 const TEST: &str = "device::take_work::files::replica::tests::\
@@ -58,7 +59,15 @@ fn join(device: &Daemon, invitation: &str) -> String {
     })
     .unwrap();
     if let Some(replicas) = device.replicas() {
-        let _ = crate::device::services::hold_files(replicas, &name, workspace);
+        // The normal hold_files wrapper logs the error with the workspace id and returns None.
+        // Keep the underlying OS error here without printing workspace or device identifiers.
+        if let Err(error) = replicas.hold(&workspace.to_string(), &name) {
+            eprintln!(
+                "holding the folder failed: {:?}, errno {:?}",
+                error.kind(),
+                error.raw_os_error()
+            );
+        }
     }
     workspace.to_string()
 }
@@ -151,27 +160,24 @@ async fn invitation(
 fn wait_for_file(path: &Path, bytes: &[u8], what: &str, log: &Path) {
     let started = std::time::Instant::now();
     let bound = tilo_test_env::hang_bound().saturating_sub(WAIT_LEAD);
-    let arrived = loop {
-        if std::fs::read(path).is_ok_and(|held| held == bytes) {
-            break true;
+    loop {
+        let held = std::fs::read(path);
+        if held.as_ref().is_ok_and(|held| held == bytes) {
+            return;
         }
-        if started.elapsed() > bound {
-            break false;
-        }
+        assert!(
+            started.elapsed() <= bound,
+            "{what}: {} expected {} bytes, read {:?}\nthe person's device:\n{}\n{}",
+            path.display(),
+            bytes.len(),
+            held.map(|held| held.len()),
+            std::fs::read_to_string(log).unwrap_or_default(),
+            std::fs::read_to_string(log.with_extension("err")).unwrap_or_default(),
+        );
         std::thread::sleep(Duration::from_millis(100));
-    };
-    assert!(
-        arrived,
-        "{what}: {} holds {:?} bytes\nthe person's device:\n{}\n{}",
-        path.display(),
-        std::fs::read(path).ok().map(|held| held.len()),
-        std::fs::read_to_string(log).unwrap_or_default(),
-        std::fs::read_to_string(log.with_extension("err")).unwrap_or_default(),
-    );
+    }
 }
 
-/// Wait until the server's blobs under `dir` take `bytes` together, failing
-/// with how much they take.
 /// What the files under `dir` take, every directory below it included.
 fn bytes_under(dir: &Path) -> u64 {
     std::fs::read_dir(dir)
@@ -187,6 +193,7 @@ fn bytes_under(dir: &Path) -> u64 {
         .unwrap_or_default()
 }
 
+/// Wait until the server's blobs under `dir` take `bytes` together.
 fn wait_for_kept(dir: &Path, bytes: u64, what: &str) {
     let started = std::time::Instant::now();
     let bound = tilo_test_env::hang_bound().saturating_sub(WAIT_LEAD);
@@ -372,15 +379,88 @@ fn keep_logs() {
         .try_init();
 }
 
+/// Leave out identifiers, the absolute folder path and free-form refusal messages.
+fn folder_status(device: &Daemon, workspace: &str) -> String {
+    let Some(s) = device.joined_files_status(workspace) else {
+        return "unavailable".to_owned();
+    };
+    format!(
+        "{:?}, opened={}, sent={}, durable={}, host lacks={:?}, files={}, bytes={}, local={}, refused={}",
+        s.state,
+        s.opened,
+        s.sent,
+        s.durable,
+        s.host_lacks,
+        s.files,
+        s.bytes,
+        s.local_bytes,
+        s.refused_for_good.is_some()
+    )
+}
+
+/// Report only changes while the parent waits for this device to show the files.
+fn report_folder(device: &Daemon, workspace: &str, profile: &Path) -> ! {
+    let expected = isolated_home(profile.parent().unwrap())
+        .join("Tilo")
+        .join(WORKSPACE_NAME);
+    let mut last = None;
+    loop {
+        let at = device.joined_files_folder(workspace);
+        assert!(
+            at.as_ref().is_none_or(|folder| folder == &expected),
+            "the joined folder is not Tilo/Project"
+        );
+        let report = format!(
+            "folder held={}, expected path={}, mounted={}, sync={}",
+            at.is_some(),
+            at.as_ref() == Some(&expected),
+            at.as_deref().is_some_and(tilo_fs::fuse_session::is_mounted),
+            folder_status(device, workspace),
+        );
+        if last.as_ref() != Some(&report) {
+            eprintln!("{report}");
+            last = Some(report);
+        }
+        std::thread::sleep(Duration::from_secs(1));
+    }
+}
+
 /// In the helper process the test starts: join the workspace and hold its files until the test
 /// stops this process.
 fn join_as_the_device_that_joins_last(invitation: &std::ffi::OsStr) {
     let profile = isolated_root(KEPT_TEST).unwrap();
     let device = Daemon::start_reporting(&profile, &mut |_| {}).unwrap();
-    join(&device, invitation.to_str().unwrap());
-    loop {
-        std::thread::sleep(Duration::from_secs(1));
-    }
+    let workspace = join(&device, invitation.to_str().unwrap());
+    report_folder(&device, &workspace, &profile)
+}
+
+fn hosted_project(
+    scenario: &Path,
+) -> (crate::device::keep::server::KeptServer, String, DeviceCert) {
+    // The server hosts the workspace; its operator's shell owns it.
+    let operator = SigningKey::from_bytes(&[51; 32]);
+    let shell = certificate(
+        &operator,
+        &SigningKey::from_bytes(&[53; 32]),
+        DeviceCapabilities::primary(),
+    );
+    let state = scenario.join("server");
+    let server = run(server(&state, &operator));
+    let workspaces = server.workspaces().unwrap();
+    let workspace = run(async {
+        let created = workspaces.create(WORKSPACE_NAME).await?;
+        workspaces
+            .enter(
+                &created.workspace,
+                (&shell, &SigningKey::from_bytes(&[53; 32])),
+            )
+            .await
+            .map_err(|error| error.to_string())?;
+        Ok::<_, String>(created.workspace)
+    })
+    .unwrap();
+
+    (server, workspace, shell)
 }
 
 /// The files a server keeps reach a device that joins after the member that
@@ -409,29 +489,7 @@ fn a_file_the_server_kept_reaches_a_device_that_joins_after_its_writer_left() {
     let (_, member_device) =
         tilo_identity::trusted_device::current(&member.workspace().unwrap()).unwrap();
 
-    // The server hosts the workspace; its operator's shell owns it.
-    let operator = SigningKey::from_bytes(&[51; 32]);
-    let shell = certificate(
-        &operator,
-        &SigningKey::from_bytes(&[53; 32]),
-        DeviceCapabilities::primary(),
-    );
-    let state = scenario.join("server");
-    let server = run(server(&state, &operator));
-    let workspaces = server.workspaces().unwrap();
-    let workspace = run(async {
-        let created = workspaces.create(WORKSPACE_NAME).await?;
-        workspaces
-            .enter(
-                &created.workspace,
-                (&shell, &SigningKey::from_bytes(&[53; 32])),
-            )
-            .await
-            .map_err(|error| error.to_string())?;
-        Ok::<_, String>(created.workspace)
-    })
-    .unwrap();
-
+    let (server, workspace, shell) = hosted_project(&scenario);
     // The member joins and holds the workspace's files at a folder.
     let issued = run(invitation(
         &server,
@@ -448,6 +506,7 @@ fn a_file_the_server_kept_reaches_a_device_that_joins_after_its_writer_left() {
 
     // A command in the workspace's VM writes into the member's folder: a file
     // kept as loose blobs, and one large enough to be kept as chunks.
+    assert!(tilo_fs::fuse_session::is_mounted(&member_folder));
     let report = content(11, 300_000);
     let build = content(12, 3 * 1024 * 1024);
     std::fs::create_dir_all(member_folder.join("out")).unwrap();
@@ -456,15 +515,16 @@ fn a_file_the_server_kept_reaches_a_device_that_joins_after_its_writer_left() {
 
     // The server keeps the content of both while the member that wrote them is
     // still here: the member leaves entirely before anything reads them again.
-    let kept = state
-        .join("state")
-        .join(crate::device::keep::content::DIRECTORY)
-        .join(&workspace);
-    let written = u64::try_from(report.len() + build.len()).unwrap();
-    wait_for_kept(
-        &kept,
-        written,
-        "the content of the files the member wrote, on the server",
+    let expected = [
+        (Path::new("report.txt"), report.as_slice()),
+        (Path::new("out/build.bin"), build.as_slice()),
+    ];
+    wait_until_kept(
+        &server,
+        &workspace,
+        &expected,
+        std::time::Instant::now(),
+        &|| folder_status(&member, &workspace),
     );
     drop(member);
 
@@ -502,6 +562,7 @@ fn a_file_the_server_kept_reaches_a_device_that_joins_after_its_writer_left() {
         &log,
     );
 
+    assert!(tilo_fs::fuse_session::is_mounted(&joiner_folder));
     let _ = later.kill();
     let _ = later.wait();
     run(server.shutdown());
@@ -909,10 +970,8 @@ fn serve_as_member(invitation: &std::ffi::OsStr) -> ! {
         .try_init();
     let profile = isolated_root(WIPED_TEST).unwrap();
     let device = Daemon::start_reporting(&profile, &mut |_| {}).unwrap();
-    join(&device, invitation.to_str().unwrap());
-    loop {
-        std::thread::sleep(Duration::from_secs(1));
-    }
+    let workspace = join(&device, invitation.to_str().unwrap());
+    report_folder(&device, &workspace, &profile)
 }
 
 /// Writes small files across folders under `folder`, and a file large enough
@@ -945,18 +1004,25 @@ fn wait_for_files(
 ) {
     let bound = tilo_test_env::hang_bound().saturating_sub(WAIT_LEAD);
     loop {
-        let missing: Vec<&Path> = files
+        let mounted = tilo_fs::fuse_session::is_mounted(folder);
+        let missing: Vec<_> = files
             .iter()
-            .filter(|(path, bytes)| std::fs::read(path).ok().as_ref() != Some(bytes))
-            .map(|(path, _)| path.as_path())
+            .filter_map(|(path, bytes)| {
+                let held = std::fs::read(path);
+                (!held.as_ref().is_ok_and(|held| held == bytes)).then(|| {
+                    (
+                        path.strip_prefix(folder).unwrap(),
+                        held.map(|held| held.len()),
+                    )
+                })
+            })
             .collect();
-        if missing.is_empty() {
+        if mounted && missing.is_empty() {
             return;
         }
         assert!(
             started.elapsed() <= bound,
-            "{} of the {} files the workspace holds are not in the wiped member's folder, {:?} \
-             among them; the folder holds {} bytes\nthe member:\n{}",
+            "{} of the {} files differ, first path and read result {:?}, mounted={mounted}, folder bytes={}\nthe member:\n{}",
             missing.len(),
             files.len(),
             missing.first(),
@@ -967,41 +1033,225 @@ fn wait_for_files(
     }
 }
 
-/// Wait until the server keeps every file written on the member: all their
-/// bytes, a member's hold on each, and nothing of them still arriving.
+/// Only the host's own disk, with no route to ask another device for missing content.
+struct HostedFiles(std::sync::Arc<tilo_content::WorkspaceStores>);
+
+impl ContentShelf for HostedFiles {
+    fn read(&self, scope: &ContentScope, hash: &str) -> Option<Vec<u8>> {
+        if scope.app != fs_protocol::tree::FILES_APP {
+            return None;
+        }
+        self.0.get(&scope.workspace).ok()?.read(hash)
+    }
+
+    fn keep(&self, _: &ContentScope, _: &str, _: &[u8]) -> Result<(), String> {
+        Err("the retention check is read only".to_owned())
+    }
+}
+
+/// A content push can finish before the tree that names it. Read every path from the
+/// server's own tree and every referenced blob from its own store before losing the writer.
 fn wait_until_kept(
     server: &crate::device::keep::server::Server,
     workspace: &str,
-    kept: &Path,
-    written_files: &[(PathBuf, Vec<u8>)],
+    expected: &[(&Path, &[u8])],
     started: std::time::Instant,
     said: &dyn Fn() -> String,
 ) {
-    let written = written_files
+    use tilo_workspace_service::workspaces::RecordRead;
+    let written = expected
         .iter()
         .map(|(_, bytes)| u64::try_from(bytes.len()).unwrap())
         .fold(0, u64::saturating_add);
-    // Sealing and manifests add bytes: the bytes alone may add up while a few
-    // small files are still on the member alone, which the wipe would lose.
     let workspaces = server.workspaces().unwrap();
+    let stores = server.content();
+    let kept = stores.dir().join(workspace);
+    let store = stores.get(workspace).unwrap();
+    let id = collab_types::WorkspaceId::parse(workspace).unwrap();
+    let local = tilo_workspace_service::files::OpenedFiles::new(
+        workspaces.clone(),
+        std::sync::Arc::new(HostedFiles(stores)),
+    );
     let bound = tilo_test_env::hang_bound().saturating_sub(WAIT_LEAD);
     loop {
         let held = workspaces.content_held(workspace);
-        if bytes_under(kept) >= written && held.held >= written_files.len() && held.going == 0 {
-            break;
+        let bytes = bytes_under(&kept);
+        let result = if bytes >= written && held.held >= expected.len() && held.going == 0 {
+            read_tree(|record| {
+                match run(workspaces.resource_document_after(
+                    workspace,
+                    fs_protocol::tree::FILES_APP,
+                    record,
+                    &[],
+                )) {
+                    Ok(RecordRead::Kept(Some(saved))) => Ok(saved.into_bytes()),
+                    Ok(RecordRead::Kept(None)) => Err("no tree record visible on the host"),
+                    Ok(RecordRead::Arriving) => Err("a tree record is still arriving"),
+                    Err(_) => Err("the host could not read a tree record"),
+                }
+            })
+            .map_err(String::from)
+            .and_then(|tree| {
+                referenced_files(&tree, &store, expected, &|hash| {
+                    local.content(id, hash).ok()
+                })
+            })
+        } else {
+            Err("content is still arriving".to_owned())
+        };
+        if result.is_ok() {
+            return;
         }
         assert!(
             started.elapsed() <= bound,
-            "the server keeps {} of the {written} bytes written on the member, holding {} of \
-             the {} files with {} still arriving:\n{}",
-            bytes_under(kept),
+            "server: {result:?}, {bytes} of {written} bytes, {} addresses held, {} arriving, {} files expected\n{}",
             held.held,
-            written_files.len(),
             held.going,
+            expected.len(),
             said(),
         );
         std::thread::sleep(Duration::from_millis(100));
     }
+}
+
+fn referenced_files(
+    tree: &fs_protocol::tree::Tree,
+    store: &tilo_content::ContentStore,
+    expected: &[(&Path, &[u8])],
+    open: &dyn Fn(&str) -> Option<Vec<u8>>,
+) -> Result<(), String> {
+    let files = fs_protocol::tree::live_files(tree);
+    for &(path, bytes) in expected {
+        let size = u64::try_from(bytes.len()).unwrap();
+        let name = path.display();
+        let file = files
+            .iter()
+            .find(|file| Path::new(&file.path) == path)
+            .ok_or_else(|| format!("the tree lacks {name}"))?;
+        if file.node.size != size {
+            return Err(format!(
+                "{name} has size {}, expected {size}",
+                file.node.size
+            ));
+        }
+        let hash = file
+            .node
+            .hash
+            .as_deref()
+            .ok_or_else(|| format!("no address for {name}"))?;
+        let stored = store
+            .read(hash)
+            .ok_or_else(|| format!("no readable content for {name}"))?;
+        if fs_content::begins_manifest(&stored) {
+            let manifest = fs_content::Manifest::decode(&stored)
+                .map_err(|_| format!("invalid manifest for {name}"))?;
+            if manifest.total_len() != size {
+                return Err(format!(
+                    "{name} manifest size {}, expected {size}",
+                    manifest.total_len()
+                ));
+            }
+            for (index, chunk) in manifest.chunks().iter().enumerate() {
+                let needed = manifest.stored_len(chunk);
+                let actual = store
+                    .read(&hex::encode(chunk.hash))
+                    .map(|part| u64::try_from(part.len()).unwrap());
+                if actual != Some(needed) {
+                    return Err(format!(
+                        "{name} chunk {index} expected {needed} bytes, found {actual:?}"
+                    ));
+                }
+            }
+        }
+        let read = open(hash).ok_or_else(|| format!("cannot open {name} on the host"))?;
+        if read != bytes {
+            return Err(format!(
+                "{name} content differs, expected {size} bytes, found {}",
+                read.len()
+            ));
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn stored_bytes_do_not_establish_that_the_tree_and_its_content_arrived() {
+    use fs_protocol::tree::{Placing, ROOT_ID, Tree, place};
+    let dir = tempfile::tempdir().unwrap();
+    let store = tilo_content::ContentStore::in_dir(dir.path());
+    let bytes = content(12, 3 * 1024 * 1024);
+    let size = u64::try_from(bytes.len()).unwrap();
+    let path = Path::new("out/build.bin");
+    let expected = [(path, bytes.as_slice())];
+    let check = |tree: &Tree, store: &tilo_content::ContentStore, files: &[(&Path, &[u8])]| {
+        referenced_files(tree, store, files, &|address| {
+            fs_content::whole(store.read(address)?, size, |hash| {
+                store.read(&hex::encode(hash))
+            })
+        })
+    };
+    // Even the whole file sitting in the store does not supply its missing name or chunks.
+    let raw = store.put_public(&bytes).unwrap();
+    assert!(bytes_under(dir.path()) >= size);
+    let mut tree = Tree::default();
+    assert!(check(&tree, &store, &expected).is_err());
+
+    let (manifest, _) = fs_content::build(&bytes, None);
+    let address = store.put_public(&manifest.encode()).unwrap();
+    let mut doc = automerge::AutoCommit::new();
+    let out = place(
+        (&mut doc, 1),
+        &mut tree,
+        ROOT_ID,
+        "out",
+        Placing::Folder,
+        (1, "writer"),
+    )
+    .unwrap();
+    place(
+        (&mut doc, 1),
+        &mut tree,
+        &out.id,
+        "build.bin",
+        Placing::File {
+            hash: &address,
+            size,
+        },
+        (2, "writer"),
+    )
+    .unwrap();
+    let saved = doc.save();
+    let tree = Tree::of_document(&saved).unwrap();
+    assert!(manifest.chunks().len() > 1);
+    for (index, chunk) in manifest.chunks().iter().enumerate() {
+        let range = manifest.chunk_range(index).unwrap();
+        let piece =
+            &bytes[usize::try_from(range.start).unwrap()..usize::try_from(range.end).unwrap()];
+        if index == manifest.chunks().len().saturating_sub(1) {
+            let missing = check(&tree, &store, &expected).unwrap_err();
+            assert!(missing.contains(&format!("chunk {index} ")));
+        }
+        assert_eq!(store.put_public(piece).unwrap(), hex::encode(chunk.hash));
+    }
+    drop(store);
+    let store = tilo_content::ContentStore::in_dir(dir.path());
+    check(&tree, &store, &expected).unwrap();
+    assert!(check(&tree, &store, &[(Path::new("build.bin"), &bytes)]).is_err());
+    let wrong = content(13, bytes.len());
+    assert!(check(&tree, &store, &[(path, &wrong)]).is_err());
+    let mut tree = tree;
+    let node = tree
+        .nodes
+        .values_mut()
+        .find(|node| node.hash.is_some())
+        .unwrap();
+    node.hash = Some(raw);
+    check(&tree, &store, &expected).unwrap();
+    assert!(check(&tree, &store, &[(path, &wrong)]).is_err());
+    let whole = fs_content::whole(store.read(&address).unwrap(), size, |hash| {
+        store.read(&hex::encode(hash))
+    });
+    assert_eq!(whole.as_ref(), Some(&bytes));
 }
 
 /// A member whose disk was wiped, a VM host that moved to a new disk with its
@@ -1080,13 +1330,11 @@ fn a_member_whose_disk_was_wiped_gets_the_workspaces_files_back() {
 
     // A tree of files written on the member reaches the server whole.
     let written_files = write_tree(&folder);
-    let kept = state
-        .join("state")
-        .join(crate::device::keep::content::DIRECTORY)
-        .join(&workspace);
-    wait_until_kept(&server, &workspace, &kept, &written_files, started, &|| {
-        said("first")
-    });
+    let expected: Vec<_> = written_files
+        .iter()
+        .map(|(path, bytes)| (path.strip_prefix(&folder).unwrap(), bytes.as_slice()))
+        .collect();
+    wait_until_kept(&server, &workspace, &expected, started, &|| said("first"));
     let _ = first.kill();
     let _ = first.wait();
     eprintln!("the server kept the tree after {:?}", started.elapsed());
@@ -1107,20 +1355,29 @@ fn a_member_whose_disk_was_wiped_gets_the_workspaces_files_back() {
 /// lists: `None` until it keeps the tree's record.
 fn kept_tree(daemon: &Daemon) -> Option<fs_protocol::tree::Tree> {
     let workspace = collab_types::WorkspaceId::parse(&daemon.workspace().ok()?)?;
-    let read = |record: &str| {
+    read_tree(|record| {
         daemon
             .serving()
             .test_kept_document(workspace, tilo_fs::tree_sync::FILES_APP, record)
-            .ok()
+            .map_err(|_| "the daemon could not read a tree record")
+    })
+    .ok()
+}
+
+fn read_tree(
+    read: impl Fn(&str) -> Result<Vec<u8>, &'static str>,
+) -> Result<fs_protocol::tree::Tree, &'static str> {
+    let load = |record: &str| {
+        automerge::AutoCommit::load(&read(record)?).map_err(|_| "invalid tree record")
     };
-    let index = read(&fs_protocol::tree::document_id())?;
-    let listed = fs_protocol::tree::listed_chunks(&automerge::AutoCommit::load(&index).ok()?);
-    let chunks: Vec<Vec<u8>> = listed
-        .into_iter()
-        .filter(|chunk| *chunk != 0)
-        .filter_map(|chunk| read(&fs_protocol::tree::chunk_document_id(chunk)))
-        .collect();
-    fs_protocol::tree::Tree::of_records(Some(&index), chunks.iter().map(Vec::as_slice)).ok()
+    let index = load(&fs_protocol::tree::document_id())?;
+    let mut chunks = fs_protocol::TreeChunks::default();
+    chunks.read_index(&index);
+    for chunk in chunks.listed() {
+        let record = fs_protocol::tree::chunk_record(&index, chunk);
+        chunks.read_chunk(chunk, &load(&record)?);
+    }
+    Ok(chunks.tree())
 }
 
 /// Wait until `daemon`'s workspace keeps, in its Files tree, a file of `size` bytes with its
@@ -1185,4 +1442,808 @@ fn a_computer_with_no_login_keeps_its_files_in_the_workspace_founded_on_it() {
         &profile.join("none.log"),
     );
     drop(daemon);
+}
+
+/// Delay outbound reads until the next service opens the same store. Local writes still
+/// go through the normal Files shelf. This makes shutdown before a host answer deterministic.
+struct BeforeRestart(tilo_workspace_service::files::StoreShelf);
+
+impl ContentShelf for BeforeRestart {
+    fn read(&self, _: &ContentScope, _: &str) -> Option<Vec<u8>> {
+        None
+    }
+    fn keep(&self, scope: &ContentScope, hash: &str, bytes: &[u8]) -> Result<(), String> {
+        self.0.keep(scope, hash, bytes)
+    }
+}
+
+/// Use the same content offers and workspace change as a file write, with the
+/// multi-part representation a Files folder hands to its workspace.
+fn offer_build(
+    copies: &tilo_workspace_service::workspaces::Workspaces,
+    route: &tilo_workspace_service::content::RouteContent,
+    id: collab_types::WorkspaceId,
+    bytes: &[u8],
+) -> (String, usize) {
+    use tilo_workspace_service::content::CrdtRoute;
+    let scope = CrdtRoute::app(fs_protocol::tree::FILES_APP, id.to_string());
+    write_build(copies, id, bytes, false, |hash, bytes| {
+        route.offer(&scope, hash, bytes).unwrap();
+    })
+}
+
+fn write_build(
+    copies: &tilo_workspace_service::workspaces::Workspaces,
+    id: collab_types::WorkspaceId,
+    bytes: &[u8],
+    replace: bool,
+    keep: impl Fn(&str, &[u8]),
+) -> (String, usize) {
+    let (manifest, _) = fs_content::build(bytes, None);
+    assert!(manifest.chunks().len() > 1);
+    for (index, chunk) in manifest.chunks().iter().enumerate() {
+        let range = manifest.chunk_range(index).unwrap();
+        let part =
+            &bytes[usize::try_from(range.start).unwrap()..usize::try_from(range.end).unwrap()];
+        keep(&hex::encode(chunk.hash), part);
+    }
+    let encoded = manifest.encode();
+    let address = tilo_content::hash_bytes(&encoded);
+    keep(&address, &encoded);
+    tilo_rt::part()
+        .handle()
+        .block_on(copies.puts().change(id, None, &mut |tree| {
+            tree.write_file(
+                "out",
+                "build.bin",
+                (&address, manifest.total_len()),
+                replace,
+                tilo_clock::unix_now_ms(),
+            )
+            .map(|_| serde_json::Value::Null)
+        }))
+        .unwrap();
+    (address, manifest.chunks().len())
+}
+
+fn caught_up(
+    copies: &tilo_workspace_service::workspaces::Workspaces,
+    id: collab_types::WorkspaceId,
+) {
+    let mut progress = copies.member_caught_up(id).unwrap();
+    run(async {
+        progress.wait_for(|ready| *ready).await.unwrap();
+    });
+}
+
+#[test]
+fn a_restarted_writer_waits_for_the_host_to_keep_its_files() {
+    use crate::device::workspaces::ServiceWorkspaces;
+    use std::sync::Arc;
+    use tilo_workspace_service::files::{Paths, StoreShelf};
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let (server, workspace, shell) = hosted_project(root);
+    let address = tilo_server_client::ServerAddress::at(server.node_addr());
+    let (key, cert) = tilo_workspace_service::workspaces::fixtures::laptop(76);
+    let start = || {
+        run(ServiceWorkspaces::open_for_test(
+            &root.join("writer"),
+            &key,
+            &cert,
+            &address,
+        ))
+        .unwrap()
+    };
+    let disk = || Arc::new(run(tilo_fs::ContentStore::open(&root.join("content"))).unwrap());
+    let bytes = content(12, 3 * 1024 * 1024);
+    let discarded = content(11, 300_000);
+    let removed = tilo_content::hash_bytes(&discarded);
+    let kept = server.content().get(&workspace).unwrap();
+    let path = "out/build.bin";
+    let writer = start();
+    let join = run(invitation(
+        &server,
+        &workspace,
+        &shell,
+        Some(cert.user_public_key),
+        1,
+    ));
+    let id = run(writer.copies().join_member(&join)).unwrap();
+    caught_up(writer.copies(), id);
+    let store = disk();
+    let route = crate::device::content::record_content_on(
+        &writer,
+        Arc::new(BeforeRestart(StoreShelf(Arc::clone(&store)))),
+    );
+    let (hash, chunks) = offer_build(writer.copies(), &route, id, &bytes);
+    let paths = Paths::new(
+        writer.copies().clone(),
+        Some(route),
+        tilo_rt::part().handle().clone(),
+    );
+    paths.write(&workspace, "gone", &discarded, false).unwrap();
+    paths.trash(&workspace, "gone").unwrap();
+    assert_eq!(
+        writer.copies().content_going(&workspace),
+        chunks.saturating_add(2)
+    );
+    drop(paths);
+    run(writer.shutdown());
+    drop(writer);
+    run(store.shutdown()).unwrap();
+    drop(store);
+    assert!(kept.read(&hash).is_none());
+
+    let writer = start();
+    let store = disk();
+    check_reopened_build(&store, &hash, &bytes);
+    assert!(writer.copies().content_going(&workspace) > 0);
+    let route = crate::device::content::record_content_on(
+        &writer,
+        Arc::new(StoreShelf(Arc::clone(&store))),
+    );
+    // The replica may still have read a blob just before the file was trashed.
+    // Re-offering it cannot promote an unanswered retry to a new live write.
+    let scope = tilo_workspace_service::content::CrdtRoute::app(
+        fs_protocol::tree::FILES_APP,
+        workspace.clone(),
+    );
+    route.offer(&scope, &removed, &discarded).unwrap();
+    let sync = run(tilo_workspace_service::files::start(
+        writer.copies(),
+        id,
+        &root.join("tree"),
+        cert.device_public_key,
+        Some(Arc::clone(&store)),
+        Some(route),
+    ))
+    .unwrap();
+    let started = std::time::Instant::now();
+    wait_for_confirmed_sync(&sync, &kept, &hash, &bytes, started);
+    drop(sync);
+    run(writer.shutdown());
+    drop(writer);
+    run(store.shutdown()).unwrap();
+    drop(store);
+    wait_until_kept(
+        &server,
+        &workspace,
+        &[(Path::new(path), &bytes)],
+        started,
+        &String::new,
+    );
+    assert!(kept.read(&removed).is_none());
+    check_finished_transfer(&start, &workspace, &disk);
+    read_after_restart(&server, &workspace, &shell, root, path, &bytes);
+    run(server.shutdown());
+}
+
+fn check_reopened_build(store: &tilo_fs::ContentStore, hash: &str, bytes: &[u8]) {
+    let root_bytes = store.local_now(hash.parse().unwrap()).unwrap();
+    let whole = fs_content::whole(
+        root_bytes.to_vec(),
+        u64::try_from(bytes.len()).unwrap(),
+        |part| {
+            store
+                .local_now(iroh_blobs::Hash::from(*part))
+                .map(|bytes| bytes.to_vec())
+        },
+    );
+    assert!(
+        whole.is_some_and(|read| read == bytes),
+        "the reopened file differs"
+    );
+}
+
+fn check_finished_transfer(
+    start: &dyn Fn() -> std::sync::Arc<crate::device::workspaces::ServiceWorkspaces>,
+    workspace: &str,
+    disk: &dyn Fn() -> std::sync::Arc<tilo_fs::ContentStore>,
+) {
+    use std::sync::Arc;
+    use tilo_workspace_service::files::{Paths, StoreShelf};
+    let writer = start();
+    assert_eq!(writer.copies().content_going(workspace), 0);
+    let log = writer
+        .copies()
+        .dir()
+        .join(format!("{workspace}.files-pending"));
+    // The log was readable on open, but the next atomic update cannot replace a
+    // directory. Restoring the previous valid file must not hide an accepted edit.
+    let id = collab_types::WorkspaceId::parse(workspace).unwrap();
+    caught_up(writer.copies(), id);
+    let store = disk();
+    let route = crate::device::content::record_content_on(
+        &writer,
+        Arc::new(BeforeRestart(StoreShelf(Arc::clone(&store)))),
+    );
+    let paths = Paths::new(
+        writer.copies().clone(),
+        Some(route),
+        tilo_rt::part().handle().clone(),
+    );
+    let previous = log.with_extension("previous");
+    std::fs::rename(&log, &previous).unwrap();
+    std::fs::create_dir(&log).unwrap();
+    let edit = paths.write(workspace, "out/build.bin", b"unrecorded replacement", true);
+    std::fs::remove_dir(&log).unwrap();
+    std::fs::rename(previous, &log).unwrap();
+    assert!(edit.unwrap_err().contains("pending transfer"));
+    assert!(writer.copies().content_going(workspace) > 0);
+    drop(paths);
+    run(writer.shutdown());
+    drop(writer);
+    run(store.shutdown()).unwrap();
+    drop(store);
+    let reopened = start();
+    caught_up(reopened.copies(), id);
+    assert_eq!(reopened.copies().content_going(workspace), 0);
+    let store = disk();
+    let route = crate::device::content::record_content_on(
+        &reopened,
+        Arc::new(StoreShelf(Arc::clone(&store))),
+    );
+    let paths = Paths::new(
+        reopened.copies().clone(),
+        Some(route),
+        tilo_rt::part().handle().clone(),
+    );
+    let previous = content(12, 3 * 1024 * 1024);
+    assert!(
+        paths
+            .read(workspace, "out/build.bin")
+            .unwrap()
+            .eq(&previous)
+    );
+    drop(paths);
+    run(reopened.shutdown());
+    drop(reopened);
+    run(store.shutdown()).unwrap();
+    drop(store);
+    // The header of a different or damaged log cannot certify completion.
+    let cleared = std::fs::read(&log).unwrap();
+    assert_eq!(cleared.len(), 40);
+    let mut wrong = cleared.clone();
+    *wrong.first_mut().unwrap() ^= 1;
+    std::fs::write(&log, &wrong).unwrap();
+    let mismatched = start();
+    assert!(mismatched.copies().content_going(workspace) > 0);
+    run(mismatched.shutdown());
+    drop(mismatched);
+    assert_eq!(std::fs::read(&log).unwrap(), wrong);
+    std::fs::write(&log, cleared).unwrap();
+    // A torn transfer log must not be mistaken for an acknowledgement of every push.
+    std::fs::OpenOptions::new()
+        .write(true)
+        .open(&log)
+        .unwrap()
+        .set_len(7)
+        .unwrap();
+    let interrupted = start();
+    assert!(interrupted.copies().content_going(workspace) > 0);
+    run(interrupted.shutdown());
+    drop(interrupted);
+}
+
+fn read_after_restart(
+    server: &crate::device::keep::server::Server,
+    workspace: &str,
+    shell: &DeviceCert,
+    root: &Path,
+    path: &str,
+    bytes: &[u8],
+) {
+    use crate::device::workspaces::ServiceWorkspaces;
+    use std::sync::Arc;
+    use tilo_workspace_service::files::{Paths, StoreShelf};
+    let id = collab_types::WorkspaceId::parse(workspace).unwrap();
+    let reader = run(ServiceWorkspaces::test_of_person());
+    let offer = run(invitation(server, workspace, shell, None, 2));
+    assert_eq!(run(reader.0.copies().join_member(&offer)).unwrap(), id);
+    caught_up(reader.0.copies(), id);
+    let local = Arc::new(run(tilo_fs::ContentStore::open(&root.join("reader"))).unwrap());
+    let route = crate::device::content::record_content_on(
+        &reader.0,
+        Arc::new(StoreShelf(Arc::clone(&local))),
+    );
+    let paths = Paths::new(
+        reader.0.copies().clone(),
+        Some(route),
+        tilo_rt::part().handle().clone(),
+    );
+    assert_eq!(paths.stat(workspace, path).unwrap().unwrap().path, path);
+    let read = paths.read(workspace, path).unwrap();
+    assert!(
+        read.as_slice().eq(bytes),
+        "the reader received different bytes"
+    );
+    assert!(paths.stat(workspace, "gone").unwrap().is_none());
+    drop(paths);
+    run(reader.0.shutdown());
+    run(local.shutdown()).unwrap();
+}
+
+fn wait_for_confirmed_sync(
+    sync: &tilo_fs::tree_sync::TreeSync,
+    kept: &tilo_content::ContentStore,
+    hash: &str,
+    bytes: &[u8],
+    started: std::time::Instant,
+) {
+    loop {
+        let status = sync.status();
+        if status.state == tilo_fs::tree_sync::FolderState::InSync {
+            assert_eq!(status.host_lacks, Some(0));
+            assert!(
+                kept.read(hash)
+                    .and_then(|manifest| fs_content::whole(
+                        manifest,
+                        u64::try_from(bytes.len()).unwrap(),
+                        |part| kept.read(&hex::encode(part))
+                    ))
+                    .as_deref()
+                    == Some(bytes),
+                "InSync before the host kept the file"
+            );
+            break;
+        }
+        assert!(
+            started.elapsed() < tilo_test_env::hang_bound().saturating_sub(WAIT_LEAD),
+            "waiting for the host: {:?}, missing {:?}, files {}, manifest present {}",
+            status.state,
+            status.host_lacks,
+            status.files,
+            kept.read(hash).is_some()
+        );
+        std::thread::sleep(Duration::from_millis(25));
+    }
+}
+
+/// The production folder adapter has not yet read its first manifest. A newer save
+/// of that file and a different file both need to survive losing the adapter.
+#[test]
+fn dropping_a_folder_with_a_blocked_read_preserves_the_latest_versions() {
+    use crate::device::workspaces::ServiceWorkspaces;
+    use std::sync::Arc;
+    use tilo_workspace_service::files::StoreShelf;
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let (server, workspace, shell) = hosted_project(root);
+    let address = tilo_server_client::ServerAddress::at(server.node_addr());
+    let (key, cert) = tilo_workspace_service::workspaces::fixtures::laptop(79);
+    let start = || {
+        run(ServiceWorkspaces::open_for_test(
+            &root.join("writer"),
+            &key,
+            &cert,
+            &address,
+        ))
+        .unwrap()
+    };
+    let disk = || Arc::new(run(tilo_fs::ContentStore::open(&root.join("content"))).unwrap());
+    let writer = start();
+    let join = run(invitation(
+        &server,
+        &workspace,
+        &shell,
+        Some(cert.user_public_key),
+        1,
+    ));
+    let id = run(writer.copies().join_member(&join)).unwrap();
+    caught_up(writer.copies(), id);
+    let store = disk();
+    let build = content(73, 3 * 1024 * 1024);
+    let other = content(74, 300_000);
+    let old = content(72, 300_000);
+    let kept = server.content().get(&workspace).unwrap();
+    let hash = block_folder_reader(&writer, id, &store, &old, &build, &other, &kept);
+    assert!(writer.copies().content_going(&workspace) >= 2);
+    run(writer.shutdown());
+    drop(writer);
+    run(store.shutdown()).unwrap();
+    drop(store);
+    assert!(kept.read(&tilo_content::hash_bytes(&other)).is_none());
+    let writer = start();
+    let store = disk();
+    check_reopened_build(&store, &hash, &build);
+    assert!(writer.copies().content_going(&workspace) >= 2);
+    let route = crate::device::content::record_content_on(
+        &writer,
+        Arc::new(StoreShelf(Arc::clone(&store))),
+    );
+    let sync = run(tilo_workspace_service::files::start(
+        writer.copies(),
+        id,
+        &root.join("tree"),
+        cert.device_public_key,
+        Some(Arc::clone(&store)),
+        Some(route),
+    ))
+    .unwrap();
+    let started = std::time::Instant::now();
+    wait_for_confirmed_sync(&sync, &kept, &hash, &build, started);
+    assert!(
+        kept.read(&tilo_content::hash_bytes(&other))
+            .is_some_and(|bytes| bytes == other)
+    );
+    assert!(kept.read(&tilo_content::hash_bytes(&old)).is_none());
+    drop(sync);
+    run(writer.shutdown());
+    drop(writer);
+    run(store.shutdown()).unwrap();
+    drop(store);
+    wait_until_kept(
+        &server,
+        &workspace,
+        &[
+            (Path::new("out/build.bin"), &build),
+            (Path::new("report.txt"), &other),
+        ],
+        started,
+        &String::new,
+    );
+    read_after_restart(&server, &workspace, &shell, root, "out/build.bin", &build);
+    run(server.shutdown());
+}
+
+fn block_folder_reader(
+    writer: &std::sync::Arc<crate::device::workspaces::ServiceWorkspaces>,
+    id: collab_types::WorkspaceId,
+    store: &std::sync::Arc<tilo_fs::ContentStore>,
+    old: &[u8],
+    build: &[u8],
+    other: &[u8],
+    kept: &tilo_content::ContentStore,
+) -> String {
+    use std::sync::{Arc, Mutex, mpsc};
+    use tilo_workspace_service::files::{StoreShelf, WrittenPushes};
+    let copies = writer.copies();
+    let workspace = id.to_string();
+    let shelf = Arc::new(StoreShelf(Arc::clone(store)));
+    let route = crate::device::content::record_content_on(writer, shelf.clone());
+    let (began, reading) = mpsc::channel();
+    let (finish, blocked) = mpsc::channel();
+    let blocked = Mutex::new(blocked);
+    let source = Arc::clone(store);
+    let folder = WrittenPushes::start(
+        copies.clone(),
+        id,
+        Arc::new(move |version| {
+            began.send(()).unwrap();
+            blocked.lock().unwrap().recv().unwrap();
+            source.local_now(version).map(|bytes| bytes.to_vec())
+        }),
+    );
+    let scope = ContentScope {
+        workspace,
+        app: fs_protocol::tree::FILES_APP.to_owned(),
+    };
+    let write = |directory: &str, name: &str, bytes: &[u8], inode| {
+        let hash = tilo_content::hash_bytes(bytes);
+        shelf.keep(&scope, &hash, bytes).unwrap();
+        tilo_rt::part()
+            .handle()
+            .block_on(copies.puts().change(id, None, &mut |tree| {
+                tree.write_file(
+                    directory,
+                    name,
+                    (&hash, u64::try_from(bytes.len()).unwrap()),
+                    false,
+                    tilo_clock::unix_now_ms(),
+                )
+                .map(|_| serde_json::Value::Null)
+            }))
+            .unwrap();
+        folder.wrote(inode, iroh_blobs::Hash::new(bytes));
+    };
+    write("out", "build.bin", old, 1);
+    reading.recv_timeout(Duration::from_secs(10)).unwrap();
+    let (address, _) = write_build(copies, id, build, true, |hash, bytes| {
+        shelf.keep(&scope, hash, bytes).unwrap();
+    });
+    folder.wrote(1, address.parse().unwrap());
+    write("", "report.txt", other, 2);
+    // The replica's other keeper can offer the manifest while its chunks still
+    // wait. Even a genuine host answer for that address must leave the rest due.
+    let manifest = store.local_now(address.parse().unwrap()).unwrap();
+    route
+        .offer(
+            &tilo_workspace_service::content::CrdtRoute::app(
+                fs_protocol::tree::FILES_APP,
+                id.to_string(),
+            ),
+            &address,
+            &manifest,
+        )
+        .unwrap();
+    let started = std::time::Instant::now();
+    while copies
+        .going_now(&scope.workspace)
+        .any(std::slice::from_ref(&address))
+    {
+        assert!(started.elapsed() < Duration::from_secs(15));
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert!(
+        kept.read(&address)
+            .is_some_and(|bytes| bytes.as_slice() == manifest.as_ref())
+    );
+    drop(folder);
+    finish.send(()).unwrap();
+    address
+}
+
+/// The folder installed the version before notifying the service. Unlike a
+/// failed typed write, a failed handoff cannot undo that publication.
+#[test]
+fn a_failed_version_log_stays_pending_on_restart() {
+    use crate::device::workspaces::ServiceWorkspaces;
+    use std::sync::Arc;
+    use tilo_workspace_service::files::StoreShelf;
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let (server, workspace, shell) = hosted_project(root);
+    let endpoint = tilo_server_client::ServerAddress::at(server.node_addr());
+    let (key, cert) = tilo_workspace_service::workspaces::fixtures::laptop(79);
+    let start = || {
+        run(ServiceWorkspaces::open_for_test(
+            &root.join("writer"),
+            &key,
+            &cert,
+            &endpoint,
+        ))
+        .unwrap()
+    };
+    let disk = || Arc::new(run(tilo_fs::ContentStore::open(&root.join("content"))).unwrap());
+    let writer = start();
+    let join = run(invitation(
+        &server,
+        &workspace,
+        &shell,
+        Some(cert.user_public_key),
+        1,
+    ));
+    let id = run(writer.copies().join_member(&join)).unwrap();
+    caught_up(writer.copies(), id);
+    let store = disk();
+    let build = content(73, 3 * 1024 * 1024);
+
+    let copies = writer.copies();
+    let local = Arc::new(StoreShelf(Arc::clone(&store)));
+    let scope = ContentScope {
+        workspace: workspace.clone(),
+        app: fs_protocol::tree::FILES_APP.to_owned(),
+    };
+    let (manifest, _) = write_build(copies, id, &build, false, |hash, bytes| {
+        local.keep(&scope, hash, bytes).unwrap();
+    });
+    let log = copies.dir().join(format!("{workspace}.files-pending"));
+    assert!(!log.exists());
+    std::fs::create_dir(&log).unwrap();
+    let folder =
+        tilo_workspace_service::files::WrittenPushes::start(copies.clone(), id, Arc::new(|_| None));
+    folder.wrote(1, manifest.parse().unwrap());
+    assert!(copies.content_going(&workspace) > 0);
+    drop(folder);
+    run(writer.shutdown());
+    drop(writer);
+    drop(local);
+    run(store.shutdown()).unwrap();
+    drop(store);
+    std::fs::remove_dir(&log).unwrap();
+    let writer = start();
+    caught_up(writer.copies(), id);
+    let store = disk();
+    check_reopened_build(&store, &manifest, &build);
+    let kept = server.content().get(&workspace).unwrap();
+    assert!(kept.read(&manifest).is_none());
+    let pending = writer.copies().content_going(&workspace);
+    assert!(pending > 0, "restart forgot the accepted version");
+    let route = crate::device::content::record_content_on(
+        &writer,
+        Arc::new(StoreShelf(Arc::clone(&store))),
+    );
+    let sync = run(tilo_workspace_service::files::start(
+        writer.copies(),
+        id,
+        &root.join("tree"),
+        cert.device_public_key,
+        Some(Arc::clone(&store)),
+        Some(route),
+    ))
+    .unwrap();
+    let started = std::time::Instant::now();
+    wait_for_confirmed_sync(&sync, &kept, &manifest, &build, started);
+    drop(sync);
+    run(writer.shutdown());
+    drop(writer);
+    run(store.shutdown()).unwrap();
+    drop(store);
+    wait_until_kept(
+        &server,
+        &workspace,
+        &[(Path::new("out/build.bin"), &build)],
+        started,
+        &String::new,
+    );
+    read_after_restart(&server, &workspace, &shell, root, "out/build.bin", &build);
+    run(server.shutdown());
+}
+
+/// The local save path a folder uses after staging. A failed reservation
+/// must not replace a previously published version, even across a restart.
+#[test]
+fn a_folder_refuses_an_unrecordable_save_before_installing_it() {
+    use crate::device::peer::mount;
+    use crate::device::workspaces::ServiceWorkspaces;
+    use std::sync::Arc;
+    use tilo_workspace_service::files::StoreShelf;
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let (server, workspace, shell) = hosted_project(root);
+    let endpoint = tilo_server_client::ServerAddress::at(server.node_addr());
+    let (key, cert) = tilo_workspace_service::workspaces::fixtures::laptop(79);
+    let start = || {
+        run(ServiceWorkspaces::open_for_test(
+            &root.join("writer"),
+            &key,
+            &cert,
+            &endpoint,
+        ))
+        .unwrap()
+    };
+    let writer = start();
+    let join = run(invitation(
+        &server,
+        &workspace,
+        &shell,
+        Some(cert.user_public_key),
+        1,
+    ));
+    let id = run(writer.copies().join_member(&join)).unwrap();
+    caught_up(writer.copies(), id);
+    let store = Arc::new(run(tilo_fs::ContentStore::open(&root.join("content"))).unwrap());
+    let route = crate::device::content::record_content_on(
+        &writer,
+        Arc::new(StoreShelf(Arc::clone(&store))),
+    );
+    let sync = run(tilo_workspace_service::files::start(
+        writer.copies(),
+        id,
+        &root.join("tree"),
+        cert.device_public_key,
+        Some(Arc::clone(&store)),
+        Some(route),
+    ))
+    .unwrap();
+    let fs = {
+        let _entered = tilo_rt::part().handle().enter();
+        let hydrator = Arc::new(tilo_fs::Hydrator::new(Arc::clone(&store)));
+        let fs = tilo_fs::QuickFS::over(Arc::clone(&sync.namespace), hydrator)
+            .with_change_journal(sync.journal())
+            .with_write_stage_dir(root.join("stage"))
+            .with_unsaved_store(
+                tilo_fs::unsaved::UnsavedStore::open(root.join("unsaved")).unwrap(),
+            );
+        mount::with_pushes(fs, &mount::pushed_to_host(writer.copies(), id, &store))
+    };
+    let path = Path::new("saved.bin");
+    let previous = content(81, 300_000);
+    let refused = content(82, 3 * 1024 * 1024);
+    let started = std::time::Instant::now();
+    let handle = commit_folder_save(&fs, &previous);
+    let verify = || {
+        wait_until_kept(
+            &server,
+            &workspace,
+            &[(path, &previous)],
+            started,
+            &String::new,
+        );
+    };
+    verify();
+    assert_eq!(
+        run(writer
+            .copies()
+            .content_delivered(&workspace, Duration::from_secs(20))),
+        0
+    );
+    let log = writer
+        .copies()
+        .dir()
+        .join(format!("{workspace}.files-pending"));
+    refuse_folder_saves(&fs, &log, path, handle, &refused);
+    assert_no_replay(root);
+    assert!(
+        fs.read_path(path).unwrap().eq(&previous),
+        "the refused save changed the previously published bytes"
+    );
+    drop(fs);
+    drop(sync);
+    run(writer.shutdown());
+    drop(writer);
+    run(store.shutdown()).unwrap();
+    drop(store);
+    let reopened = start();
+    caught_up(reopened.copies(), id);
+    assert_eq!(reopened.copies().content_going(&workspace), 0);
+    run(reopened.shutdown());
+    drop(reopened);
+    check_not_offered(&server.content().get(&workspace).unwrap(), &refused);
+    verify();
+    read_after_restart(&server, &workspace, &shell, root, "saved.bin", &previous);
+    run(server.shutdown());
+}
+
+fn check_not_offered(kept: &tilo_content::ContentStore, refused: &[u8]) {
+    let (manifest, _) = fs_content::build(refused, None);
+    assert!(
+        kept.read(&tilo_content::hash_bytes(&manifest.encode()))
+            .is_none()
+    );
+    assert!(kept.read(&tilo_content::hash_bytes(refused)).is_none());
+    for chunk in manifest.chunks() {
+        assert!(kept.read(&hex::encode(chunk.hash)).is_none());
+    }
+}
+
+fn commit_folder_save(fs: &tilo_fs::QuickFS, bytes: &[u8]) -> (u64, u64) {
+    let pid = std::process::id();
+    let (file, handle) = fs
+        .create_request(
+            pid,
+            tilo_fs::ROOT_INO,
+            b"saved.bin",
+            0o600,
+            libc::O_WRONLY | libc::O_CREAT,
+        )
+        .unwrap();
+    let ino = file.ino.0;
+    assert_eq!(
+        fs.write_request(ino, handle, 0, bytes).unwrap() as usize,
+        bytes.len()
+    );
+    fs.flush_request(pid, ino).unwrap();
+    (ino, handle)
+}
+
+fn assert_no_replay(root: &Path) {
+    let store = tilo_fs::unsaved::UnsavedStore::open(root.join("unsaved")).unwrap();
+    let (unsaved, errors) = store.load_all();
+    assert!(unsaved.is_empty() && errors.is_empty());
+}
+
+fn refuse_folder_saves(
+    fs: &tilo_fs::QuickFS,
+    log: &Path,
+    path: &Path,
+    (ino, handle): (u64, u64),
+    refused: &[u8],
+) {
+    let saved = log.with_extension("previous");
+    let installed = log.with_extension("files-pending-installed");
+    std::fs::rename(log, &saved).unwrap();
+    std::fs::create_dir(log).unwrap();
+    std::fs::create_dir(&installed).unwrap();
+    // The write only stages bytes. The close must say the commit failed, and
+    // neither release nor shutdown may publish the refused stage.
+    assert_eq!(
+        fs.write_request(ino, handle, 0, refused).unwrap() as usize,
+        refused.len()
+    );
+    assert_eq!(fs.flush_request(std::process::id(), ino), Err(libc::EIO));
+    assert_eq!(fs.release_request(ino, handle), Err(libc::EIO));
+    fs.persist_all_buffers();
+    let new = Path::new("never-created.bin");
+    for target in [path, new] {
+        assert_eq!(
+            fs.apply_local_file(target, refused, tilo_clock::unix_now_ms()),
+            Err(libc::EIO)
+        );
+    }
+    assert_eq!(fs.read_path(new), Err(libc::ENOENT));
+    std::fs::remove_dir(log).unwrap();
+    std::fs::remove_dir(installed).unwrap();
+    std::fs::rename(saved, log).unwrap();
 }

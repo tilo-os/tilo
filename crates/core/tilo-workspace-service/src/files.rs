@@ -290,7 +290,9 @@ impl tilo_fs::tree_sync::TreePeer for Copy {
     }
 
     fn pending(&self) -> usize {
-        self.unserved.load(Ordering::Relaxed)
+        self.unserved
+            .load(Ordering::Relaxed)
+            .saturating_add(usize::from(!self.workspaces.transfers_verified(&self.name)))
     }
 
     fn reask_content(&self) {
@@ -306,7 +308,9 @@ impl tilo_fs::tree_sync::TreePeer for Copy {
     }
 
     fn host_lacks(&self) -> Option<u32> {
-        *self.lacks.lock_recover()
+        self.workspaces
+            .transfers_verified(&self.name)
+            .then(|| self.read_host_lacks())
     }
 
     /// The person the workspace's copy here knows this device as.

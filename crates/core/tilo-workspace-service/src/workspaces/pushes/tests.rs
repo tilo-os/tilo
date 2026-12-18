@@ -181,6 +181,7 @@ fn a_push_still_going_is_not_released_by_a_record_that_names_it_no_more() {
     let going = BTreeMap::from([(
         going_hash.clone(),
         Going {
+            recovered: false,
             app: PHOTOS.to_owned(),
             host: [0; 32],
             pushed_ms: 0,

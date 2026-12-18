@@ -39,6 +39,9 @@ struct Shared {
     /// A save adds to these and nothing else, so it never waits while the pushes look at every
     /// file going under the files' lock.
     written: Mutex<Vec<(u64, Hash)>>,
+    /// The newest version for each inode still in this adapter's care. None after
+    /// drop. Never held across the manifest read, which can wait for another process.
+    queued: Mutex<Option<BTreeMap<u64, Hash>>>,
     wrote: Notify,
     workspaces: Workspaces,
     workspace: String,
@@ -47,7 +50,55 @@ struct Shared {
     unpushed: Arc<AtomicUsize>,
 }
 
+type ReadVersion = (u64, Hash, Option<Vec<String>>);
+
 impl Shared {
+    /// Serialize the handoff with a newer save and drop. The batch of blobs must
+    /// be counted and durable before the original manifests can be forgotten.
+    fn submit(&self, read: Vec<ReadVersion>) -> Option<Vec<(u64, Vec<String>)>> {
+        let mut queued = self.queued.lock_recover();
+        let waiting = queued.as_mut()?;
+        let mut pushed = Vec::new();
+        let mut handed = Vec::new();
+        let mut missing = Vec::new();
+        for (file, version, content) in read {
+            if waiting.get(&file) != Some(&version) {
+                pushed.push((file, Vec::new()));
+                continue;
+            }
+            waiting.remove(&file);
+            if let Some(content) = content {
+                handed.push(version.to_hex());
+                pushed.push((file, content));
+            } else {
+                missing.push(version.to_hex());
+                pushed.push((file, Vec::new()));
+            }
+        }
+        if !missing.is_empty() {
+            self.workspaces
+                .detach_versions(&self.workspace, missing.into_iter());
+        }
+        let content: Vec<_> = pushed
+            .iter()
+            .flat_map(|(_, content)| content.iter().cloned())
+            .collect();
+        if !content.is_empty() {
+            if self
+                .workspaces
+                .submit_contents(&self.workspace, FILES_APP, &content)
+            {
+                let handed: Vec<_> = handed.iter().map(String::as_str).collect();
+                self.workspaces.handed_versions(&self.workspace, &handed);
+            } else {
+                self.workspaces
+                    .detach_versions(&self.workspace, handed.into_iter());
+            }
+        }
+        drop(queued);
+        Some(pushed)
+    }
+
     /// Change the files, the versions written since taken in first, counting again what is not
     /// pushed yet under their lock and the written versions' lock, so two changes and a save
     /// count in the order they were made. Whether the count started or stopped being none, to
@@ -168,6 +219,7 @@ impl WrittenPushes {
         let shared = Arc::new(Shared {
             files: Mutex::default(),
             written: Mutex::default(),
+            queued: Mutex::new(Some(BTreeMap::new())),
             wrote: Notify::new(),
             workspaces: workspaces.clone(),
             workspace: workspace.to_string(),
@@ -183,6 +235,26 @@ impl WrittenPushes {
         Self { shared }
     }
 
+    /// Reserve the transfer before installing a locally stored version. This
+    /// does not start a push. Only [`Self::wrote`] follows publication.
+    ///
+    /// # Errors
+    /// The workspace is no longer held or its pending transfers could not be
+    /// recorded. The caller must leave the previous version installed.
+    pub fn prepare(&self, version: Hash) -> std::io::Result<()> {
+        if self
+            .shared
+            .workspaces
+            .reserve_version(&self.shared.workspace, &version.to_hex())
+        {
+            Ok(())
+        } else {
+            Err(std::io::Error::other(
+                "could not record the pending Files transfer",
+            ))
+        }
+    }
+
     /// `file` (its inode) now holds `version`.
     ///
     /// A folder copied in writes thousands of versions while the pushes take in the first: each
@@ -190,7 +262,21 @@ impl WrittenPushes {
     /// pushes take in every version noted at once, so only the first since they last did wakes
     /// them.
     pub fn wrote(&self, file: u64, version: Hash) {
+        let mut queued = self.shared.queued.lock_recover();
+        let Some(waiting) = queued.as_mut() else {
+            return;
+        };
+        let copies = &self.shared.workspaces;
+        let workspace = &self.shared.workspace;
+        copies.queue_version(workspace, &version.to_hex());
+        if let Some(old) = waiting.insert(file, version)
+            && old != version
+            && !waiting.values().any(|other| *other == old)
+        {
+            copies.handed_versions(workspace, &[&old.to_hex()]);
+        }
         let (moved, first) = self.shared.wrote(file, version);
+        drop(queued);
         self.shared.tell(moved);
         if first {
             self.shared.wrote.notify_one();
@@ -199,8 +285,15 @@ impl WrittenPushes {
 }
 
 impl Drop for WrittenPushes {
-    /// What was not pushed is pushed no more, and no longer counted as going.
+    /// Hand the count to the service before the adapter disappears. A manifest
+    /// read already in progress cannot publish an old version after this point.
     fn drop(&mut self) {
+        let queued = self.shared.queued.lock_recover().take().unwrap_or_default();
+        self.shared.workspaces.detach_versions(
+            &self.shared.workspace,
+            queued.into_values().map(|hash| hash.to_hex()),
+        );
+        self.shared.wrote.notify_one();
         let unpushed = self.shared.unpushed.swap(0, Ordering::AcqRel);
         self.shared.tell(unpushed > 0);
     }
@@ -229,26 +322,21 @@ async fn push(shared: Weak<Shared>, workspaces: Workspaces, workspace: Workspace
             continue;
         }
         drop(moved);
-        let (copies, kept, at) = (workspaces.clone(), Arc::clone(&kept), name.clone());
-        // A version's manifest is read from the disk, or from the Files daemon that wrote it: on
-        // a thread of its own.
-        let pushed = tokio::task::spawn_blocking(move || {
+        let kept = Arc::clone(&kept);
+        let queue = Arc::clone(&held);
+        let submitted = tokio::task::spawn_blocking(move || {
             let _pushes = tracing::trace_span!("pushes.due").entered();
-            let pushed: Vec<(u64, Vec<String>)> = due
+            let read = due
                 .into_iter()
-                .map(|(file, version)| (file, version_content(&at, &*kept, version)))
+                .map(|(file, version)| (file, version, version_content(&*kept, version)))
                 .collect();
-            // Every version due goes together: a checkout's thousands of small files share
-            // frames on the way.
-            let content: Vec<String> = pushed
-                .iter()
-                .flat_map(|(_, content)| content.iter().cloned())
-                .collect();
-            copies.push_contents(&at, FILES_APP, &content);
-            pushed
+            queue.submit(read)
         })
         .await
         .unwrap_or_else(|error| std::panic::resume_unwind(error.into_panic()));
+        let Some(pushed) = submitted else {
+            return;
+        };
         // Handed to the pushes, which count what it is made of as going until the host keeps it.
         let ((), moved_unpushed) = held.change(|files| {
             for (file, content) in pushed {
@@ -263,29 +351,25 @@ async fn push(shared: Weak<Shared>, workspaces: Workspaces, workspace: Workspace
 /// hash: its manifest and every chunk it lists, which go to the device serving the workspace,
 /// each until that device keeps it ([`Workspaces::push_contents`]).
 fn version_content(
-    workspace: &str,
     kept: &(dyn Fn(Hash) -> Option<Vec<u8>> + Send + Sync),
     version: Hash,
-) -> Vec<String> {
-    let manifest_hash = version.to_hex();
-    let mut pushed = vec![manifest_hash];
-    let Some(manifest) = kept(version) else {
-        return pushed;
-    };
-    let manifest = match tilo_fs::content::Manifest::decode(&manifest) {
-        Ok(manifest) => manifest,
-        Err(error) => {
-            tracing::error!(%workspace, %version, %error, "a version this device wrote names no manifest, so its bytes stay here");
-            return pushed;
-        }
-    };
+) -> Option<Vec<String>> {
+    let bytes = kept(version)?;
+    if Hash::new(&bytes) != version {
+        return None;
+    }
+    let mut pushed = vec![version.to_hex()];
+    if !tilo_fs::content::begins_manifest(&bytes) {
+        return Some(pushed);
+    }
+    let manifest = tilo_fs::content::Manifest::decode(&bytes).ok()?;
     pushed.extend(
         manifest
             .chunks()
             .iter()
             .map(|chunk| Hash::from(chunk.hash).to_hex()),
     );
-    pushed
+    Some(pushed)
 }
 
 #[cfg(test)]

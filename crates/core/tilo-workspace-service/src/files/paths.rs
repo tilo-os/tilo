@@ -400,6 +400,11 @@ impl Paths {
         let size = u64::try_from(bytes.len()).unwrap_or(u64::MAX);
         let content = self.content()?;
         content.offer(&CrdtRoute::app(FILES_APP, workspace), &hash, bytes)?;
+        // An offer stores the bytes locally and records the transfer synchronously.
+        // Do not publish a new version if the service could not record what it owes.
+        if !self.workspaces.transfers_verified(workspace) {
+            return Err("Could not save the file’s pending transfer on this device.".to_owned());
+        }
         self.change(id, |tree| {
             admits(FilesItems {
                 writes: Some(&[super::opened::written::at_path(tree, &path)]),
