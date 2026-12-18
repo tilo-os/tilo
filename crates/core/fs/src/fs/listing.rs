@@ -17,7 +17,7 @@ use tilo_lock::MutexRecover as _;
 use super::{QuickFS, child_path};
 
 // Share the names on cache hits. A page can finish after the cache is replaced.
-type Listing = Arc<Vec<(u64, FileType, fs_protocol::FileNameV1)>>;
+pub(super) type Listing = Arc<Vec<(u64, FileType, fs_protocol::FileNameV1)>>;
 
 /// A directory listing as the mount's identity sees it, with the revisions it was taken at:
 /// the folder, the ACL, and the tree.

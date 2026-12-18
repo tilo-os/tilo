@@ -1329,7 +1329,7 @@ impl QuickFS {
         dir: u64,
         fh: u64,
         offset: u64,
-    ) -> Result<Arc<Vec<(u64, FileType, fs_protocol::FileNameV1)>>, i32> {
+    ) -> Result<super::listing::Listing, i32> {
         self.answers_apps(caller.uid())?;
         if !self.ino_in_view(dir) {
             return Err(ENOENT);

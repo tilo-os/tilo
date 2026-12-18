@@ -642,7 +642,7 @@ pub struct FilesItems<'a> {
 /// whether the caller may still make it, given the items it writes and reads ([`FilesItems`]).
 /// Answered with the nodes of what it reads that the caller may not read: the change reads
 /// those as missing. A refusal is in words the caller reads.
-pub type FilesConfirm<'a> = dyn Fn(FilesItems<'_>) -> Result<Vec<String>, String> + 'a;
+pub type FilesConfirm<'a> = dyn Fn(FilesItems<'_>) -> Result<Vec<String>, String> + Sync + 'a;
 
 /// What an agent asking to put files under no key of its own is told: every device that takes
 /// the files checks who asked against the call's signature, so an agent's put is the call it

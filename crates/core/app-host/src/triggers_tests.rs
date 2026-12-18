@@ -456,13 +456,13 @@ async fn a_file_its_saver_cannot_see_is_no_change_of_a_folder_shortcut() {
     .await
     .expect("the shared folder is in the tree");
     let mine = tree_node(&puts, id, "Inbox/mine").await;
-    let [records, ..] = tilo_workspace_service::files::access::nodes(&workspace);
+    let [_, listing, _] = tilo_workspace_service::files::access::nodes(&workspace);
     for command in [
         WorkspaceMembershipCommand::Grant {
             grant: Grant::new(
                 "no-files",
                 Grantee::person(saver.clone()),
-                records,
+                listing,
                 tilo_action_types::KindSet::READ,
                 Answer::Deny,
                 owner_person.clone(),
@@ -609,11 +609,11 @@ async fn shared_alone(
     use tilo_action_policy::{Answer, Grant, Grantee};
 
     let owner_person = Grantee::person(hex::encode(owner.user_public_key));
-    let [records, ..] = tilo_workspace_service::files::access::nodes(workspace);
+    let [_, listing, _] = tilo_workspace_service::files::access::nodes(workspace);
     let mut commands = vec![Grant::new(
         "no-files",
         Grantee::person(saver.to_owned()),
-        records,
+        listing,
         tilo_action_types::KindSet::READ,
         Answer::Deny,
         owner_person.clone(),

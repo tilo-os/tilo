@@ -2551,11 +2551,7 @@ impl QuickFS {
 
     /// The entries of a listing through the handle `fh` that the app it was opened as may
     /// read, the folder's own and its parent's kept: all of them for a listing no app opened.
-    fn listed_for(
-        &self,
-        fh: u64,
-        entries: Arc<Vec<(u64, FileType, fs_protocol::FileNameV1)>>,
-    ) -> Arc<Vec<(u64, FileType, fs_protocol::FileNameV1)>> {
+    fn listed_for(&self, fh: u64, entries: listing::Listing) -> listing::Listing {
         let Some(app) = self.app_listings.lock_recover().get(&fh).cloned() else {
             return entries;
         };
@@ -2592,20 +2588,10 @@ impl QuickFS {
         }
     }
 
-    /// Whether the workspace admits the file action `verb` on `ino` by `invoker` (the person
-    /// at this device when `None`). Admitted without an admission attached.
-    fn admit_as(
-        &self,
-        invoker: Option<&tilo_actions::ActionInvoker>,
-        ino: Option<u64>,
-        verb: &str,
-    ) -> Result<(), i32> {
-        let parent = ino.and_then(|ino| self.ns().parent_ino(ino));
-        self.admit_within(invoker, (ino, parent), verb)
-    }
-
-    /// [`Self::admit_as`] for the node `ino` (none for one not made yet) in the folder `parent`:
-    /// decided with the folders it is in, as a Deny on one of them holds it off.
+    /// Whether the workspace admits the file action `verb` for the node `ino` (none for one not
+    /// made yet) in the folder `parent` by `invoker` (the person at this device when `None`):
+    /// decided with the folders it is in, as a Deny on one of them holds it off. Admitted
+    /// without an admission attached.
     fn admit_within(
         &self,
         invoker: Option<&tilo_actions::ActionInvoker>,

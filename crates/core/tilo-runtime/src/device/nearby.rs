@@ -873,7 +873,7 @@ impl Inner {
             // it lands in refuses it there, as it refuses anything else they write into it.
             let caller = Caller::local_person(hex::encode(held.workspaces.copies().device_person()))
                 .in_workspace(&workspace);
-            let kept_out = std::cell::Cell::new(false);
+            let kept_out = std::sync::atomic::AtomicBool::new(false);
             let admits = |items: tilo_broker_core::services::FilesItems<'_>| {
                 let kept = tilo_server_protocol::WorkspaceId::parse(&workspace)
                     .and_then(|id| held.workspaces.workspace(id))
@@ -890,7 +890,7 @@ impl Inner {
                 ) {
                     return Ok(Vec::new());
                 }
-                kept_out.set(true);
+                kept_out.store(true, Ordering::Relaxed);
                 Err(crate::i18n::t_args(
                     "files-keep-kept-out",
                     &[("folder", folder.clone().into())],
@@ -910,7 +910,9 @@ impl Inner {
                         return Ok(());
                     }
                     // Another name lands in the same folder: refused all the same.
-                    Err(reason) if kept_out.get() => return Err(ReadError::Failed(reason)),
+                    Err(reason) if kept_out.load(Ordering::Relaxed) => {
+                        return Err(ReadError::Failed(reason));
+                    }
                     Err(reason) if tried < 99 => {
                         tried = tried.saturating_add(1);
                         tracing::debug!(%reason, "a received file's name is taken");
