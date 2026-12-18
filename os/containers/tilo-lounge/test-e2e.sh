@@ -6,8 +6,8 @@
 # The site every flow meets is the web entry image's, not a server beside it,
 # and the API is the API server. They start once; then every flow runs at the
 # same time against them, each as people of its own (a fresh browser profile
-# per person, so a fresh root, device and membership), never a stack of its
-# own. A flow that hangs is stopped at its own limit and named.
+# per person, so a fresh root, device and membership). The invitation-only
+# flows start their own servers. Each flow has its own time limit.
 #
 # Each flow drives a headless Chromium of its own, not a context of one
 # shared browser: every page here draws through WebGPU in software, and a
@@ -78,11 +78,23 @@ tilo_sh=$repo/os/containers/tilo-sh
 # hangs is stopped with everything it started.
 if [[ ${1:-} == --flow ]]; then
   flow=$2 out=$E2E_WORK/$2
+  case $flow in
+    wait-list)
+      # A second Lounge, whose entry takes people by invitation: the one
+      # deployment setting the stack above cannot have at once, on addresses
+      # of its own (direct-lounge.sh, LOUNGE_PORT_BASE).
+      exec bash "$lounge_dir/test-wait-list.sh" "$E2E_BUNDLE" "$out" ;;
+    onboarding)
+      # A whole tilo.sh of its own, on addresses of its own: the stack's entry
+      # takes people by invitation, so it cannot be the one above.
+      ONBOARDING_PORT_BASE=25100 exec bash "$lounge_dir/test-onboarding.sh" "$E2E_BUNDLE" "$out" ;;
+  esac
   site_origin=$E2E_SITE server_origin=$E2E_SERVER workspace=$E2E_WORKSPACE stack=$E2E_STACK
   case $flow in
     directory)
       page=$(curl -fsS --max-time 5 -X POST "$server_origin/peer/v1/directory") \
         || { echo 'FAIL: the directory did not answer'; exit 1; }
+      printf '%s\n' "$page" > "$out/listing.json"
       E2E_PAGE=$page python3 -c '
 import json, os, sys
 workspace = sys.argv[1]
@@ -109,15 +121,6 @@ print("ok: the directory lists the Lounge, joined at its entry as an editor")
     agent-setup|setup-resume)
       exec node "$integration/$flow.mjs" "$site_origin" "$server_origin" "$TILO_CLI_BIN" "$out" ;;
     signin|visa|entry|passkey) exec bash "$tilo_sh/check.sh" --flow "$flow" ;;
-    wait-list)
-      # A second Lounge, whose entry takes people by invitation: the one
-      # deployment setting the stack above cannot have at once, on addresses
-      # of its own (direct-lounge.sh, LOUNGE_PORT_BASE).
-      exec bash "$lounge_dir/test-wait-list.sh" "$E2E_BUNDLE" "$out" ;;
-    onboarding)
-      # A whole tilo.sh of its own, on addresses of its own: the stack's entry
-      # takes people by invitation, so it cannot be the one above.
-      ONBOARDING_PORT_BASE=25100 exec bash "$lounge_dir/test-onboarding.sh" "$E2E_BUNDLE" "$out" ;;
   esac
   exit 2
 fi
@@ -151,81 +154,84 @@ limit=${E2E_FLOW_SECONDS:-$((40 * TILO_STEP_SECONDS))}
 
 rm -rf "$work"
 mkdir -p "$work"
-# Every flow's directory is there even in a run narrowed to some flows
-# (E2E_FLOWS): what a flow the run left out found is one line saying so, so the
-# check's declared outputs are all found whatever it ran.
-for flow in "${all[@]}"; do
+for flow in "${asked[@]}"; do
   mkdir -p "$work/$flow"
-  wants "$flow" || echo "not run: E2E_FLOWS=${asked[*]}" > "$work/$flow/not-run.log"
 done
 began=$SECONDS
 phase_at=$SECONDS
 timing() { printf 'TIMING %s seconds=%s total=%s\n' "$1" "$((SECONDS - phase_at))" "$((SECONDS - began))"; phase_at=$SECONDS; }
 
-# -- the stack, once ---------------------------------------------------------
-# The one stack every flow runs against: production's entrypoints and
-# environment over this checkout's programs (stack.sh up), from what t built,
-# so it compiles nothing. Its site is the web entry image's, its state is this
-# run's.
-export TILO_SH_STATE=${TILO_SH_STATE:-$work/state}
-# The pages here are people arriving at the Lounge's own page, so the
-# deployment opens none of its apps in front of it.
-export TILO_SH_HOME_APP=
-# The stack runs no VM host here: what a workspace's own VM adds is
-# tilo-sh-local-vm's, on a node with KVM.
-export TILO_SH_VM_HOST=${TILO_SH_VM_HOST:-0}
-# The site's /releases: the command the flows run, packed as a release packs
-# it, so the stack serves a release without this check waiting on the
-# release's own statically linked build (cli-x86_64's).
-release=$work/release
-mkdir -p "$release"
-bash "$repo/tools/ci/publish/cli-release.sh" pack "$tilo_bin" "$release/tilo-linux-x86_64.tar.gz"
-export TILO_SH_CLI_DIR=$release TILO_SH_TILO_BIN=$tilo_bin
-trap 'bash "$tilo_sh/stack.sh" down || true' EXIT
-# Its flows' people arrive as strangers and enter the Lounge as guests: the
-# entry open to anyone, not production's, which takes people by invitation.
-# The wait-list and onboarding flows set their own.
-export TILO_SH_ADMISSION=${TILO_SH_ADMISSION:-open}
-bash "$tilo_sh/stack.sh" up --fresh
-# Sourced after it is up, for its addresses and its helpers (find_tilo,
-# sdk_python): the site, the server and the entry every flow meets, and the one
-# tilo command they run.
-# shellcheck source=../tilo-sh/stack.sh
-. "$tilo_sh/stack.sh"
-workspace=$(cat "$state/server/lounge/workspace-id")
-log=$state/logs/server.log
-bash "$tilo_sh/stack.sh" status || true
-timing 'phase=the stack up'
+# Only the open-entry flows share a deployment. The invitation-only flows
+# start their own servers, even when selected on their own.
+export E2E_WORK=$work E2E_BUNDLE=$bundle
+shared=false
+for flow in "${asked[@]}"; do
+  case $flow in
+    wait-list|onboarding) ;;
+    *) shared=true ;;
+  esac
+done
+if $shared; then
+  export TILO_SH_STATE=${TILO_SH_STATE:-$work/state}
+  # The pages here are people arriving at the Lounge's own page, so the
+  # deployment opens none of its apps in front of it.
+  export TILO_SH_HOME_APP=
+  # The stack runs no VM host here: what a workspace's own VM adds is
+  # tilo-sh-local-vm's, on a node with KVM.
+  export TILO_SH_VM_HOST=${TILO_SH_VM_HOST:-0}
+  # The site's /releases: the command the flows run, packed as a release packs
+  # it, so the stack serves a release without this check waiting on the
+  # release's own statically linked build (cli-x86_64's).
+  release=$work/release
+  mkdir -p "$release"
+  bash "$repo/tools/ci/publish/cli-release.sh" pack "$tilo_bin" "$release/tilo-linux-x86_64.tar.gz"
+  export TILO_SH_CLI_DIR=$release TILO_SH_TILO_BIN=$tilo_bin
+  trap 'bash "$tilo_sh/stack.sh" down || true' EXIT
+  # Its flows' people arrive as strangers and enter the Lounge as guests: the
+  # entry open to anyone, not production's, which takes people by invitation.
+  # The wait-list and onboarding flows set their own.
+  export TILO_SH_ADMISSION=${TILO_SH_ADMISSION:-open}
+  bash "$tilo_sh/stack.sh" up --fresh
+  # Sourced after it is up, for its addresses and its helpers (find_tilo,
+  # sdk_python): the site, the server and the entry every flow meets, and the one
+  # tilo command they run.
+  # shellcheck source=../tilo-sh/stack.sh
+  . "$tilo_sh/stack.sh"
+  workspace=$(cat "$state/server/lounge/workspace-id")
+  log=$state/logs/server.log
+  bash "$tilo_sh/stack.sh" status || true
+  timing 'phase=the stack up'
 
-# Every device a flow starts (the `tilo` command's, and the daemon beside it)
-# is given the apps a device image carries: the store it reads them from, the
-# runtimes they execute, and the key they and the packages are trusted by. A
-# page of the person's own workspace is served by it, so it needs what a
-# computer has — nothing here is special to any app. The layer is the one the
-# Lounge's context carries, which the stack's server was started on.
-device=$work/device
-mkdir -p "$device/data" "$device/bin"
-install -m 0755 "$lounge/bin/app" "$device/bin/app"
-TILO_INSTALL=$device/bin/app TILO_RUNTIME_BUNDLE_DIR=$lounge/runtimes \
-  sh "$lounge_dir/install-apps.sh" "$lounge/packages" "$device/apps" \
-  || { echo "FAIL: could not install the apps a flow's device runs" >&2; exit 1; }
-ln -sfn "$lounge/runtimes" "$device/data/tilo-runtime"
-# A daemon names its data directory itself, from its runtime profile
-# (`crates/core/tilo-runtime/src/profile.rs`): this account's daemon keeps its profile
-# under its home, and looks for a bundle in <profile>/data beside it.
-daemon_profile=$HOME/.local/state/tilo/runtime
-mkdir -p "$daemon_profile/data"
-ln -sfn "$lounge/runtimes" "$daemon_profile/data/tilo-runtime"
+  # Every device a flow starts (the `tilo` command's, and the daemon beside it)
+  # is given the apps a device image carries: the store it reads them from, the
+  # runtimes they execute, and the key they and the packages are trusted by. A
+  # page of the person's own workspace is served by it, so it needs what a
+  # computer has — nothing here is special to any app. The layer is the one the
+  # Lounge's context carries, which the stack's server was started on.
+  device=$work/device
+  mkdir -p "$device/data" "$device/bin"
+  install -m 0755 "$lounge/bin/app" "$device/bin/app"
+  TILO_INSTALL=$device/bin/app TILO_RUNTIME_BUNDLE_DIR=$lounge/runtimes \
+    sh "$lounge_dir/install-apps.sh" "$lounge/packages" "$device/apps" \
+    || { echo "FAIL: could not install the apps a flow's device runs" >&2; exit 1; }
+  ln -sfn "$lounge/runtimes" "$device/data/tilo-runtime"
+  # A daemon names its data directory itself, from its runtime profile
+  # (`crates/core/tilo-runtime/src/profile.rs`): this account's daemon keeps its profile
+  # under its home, and looks for a bundle in <profile>/data beside it.
+  daemon_profile=$HOME/.local/state/tilo/runtime
+  mkdir -p "$daemon_profile/data"
+  ln -sfn "$lounge/runtimes" "$daemon_profile/data/tilo-runtime"
 
-# The host's own listener, which a page dials over WebTransport and pins by its
-# certificate (tools/web/chrome.mjs): the browsers the flows open are pinned to the
-# certificate this stack serves there, and to no other.
-export TILO_WEB_PIN_CERTIFICATES="https://127.0.0.1:$server_web_port"
+  # The host's own listener, which a page dials over WebTransport and pins by its
+  # certificate (tools/web/chrome.mjs): the browsers the flows open are pinned to the
+  # certificate this stack serves there, and to no other.
+  export TILO_WEB_PIN_CERTIFICATES="https://127.0.0.1:$server_web_port"
 
-export E2E_WORK=$work E2E_BUNDLE=$bundle E2E_SITE=$site_origin E2E_SERVER=$server_origin E2E_WORKSPACE=$workspace \
-  E2E_STACK=$tilo_sh/stack.sh E2E_API_URL=$api_origin TILO_CLI_BIN=$tilo_bin \
-  TILO_APPS_DATA_DIR=$device/apps XDG_DATA_HOME=$device/data \
-  TILO_LAUNCHER_TRUSTED_PUBLISHERS_FILE=$lounge/runtime-publishers.txt
+  export E2E_SITE=$site_origin E2E_SERVER=$server_origin E2E_WORKSPACE=$workspace \
+    E2E_STACK=$tilo_sh/stack.sh E2E_API_URL=$api_origin TILO_CLI_BIN=$tilo_bin \
+    TILO_APPS_DATA_DIR=$device/apps XDG_DATA_HOME=$device/data \
+    TILO_LAUNCHER_TRUSTED_PUBLISHERS_FILE=$lounge/runtime-publishers.txt
+fi
 
 # What each of the stack's services complained about while it ran: each error
 # and warning it logged, without its time, with how often. A failing check
@@ -326,7 +332,7 @@ await_flow() {
   fi
 }
 
-verify_records_read
+if $shared; then verify_records_read; fi
 
 # The startup identity first, in its own flow: the visa run reads the key its
 # page approved.
@@ -364,7 +370,7 @@ timing "phase=every flow side by side (${parallel[*]})"
 
 # What the services complained about while the flows ran, on every run,
 # passing or not.
-service_complaints
+if $shared; then service_complaints; fi
 printf 'TIMING phase=end seconds=%s total=%s\n' 0 "$((SECONDS - began))"
 if ((${#failed[@]})); then
   echo "FAIL: ${failed[*]}"

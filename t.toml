@@ -10133,13 +10133,9 @@ setup = { run = "dnf install -y --setopt=install_weak_deps=False python3-httpx p
 env = { TILO_SERVER_BIN = "/target/publish/lounge-check/binaries/tilo-runtime", TILO_FONTS_DIR = "/target/publish/lounge/fonts", TILO_CRYPTO_BIN = "/target/publish/lounge/check-tools/tilo-crypto", TILO_CLI_BIN = "/target/publish/lounge-check/cli/tilo", TILO_SH_PROGRAMS = "/target/publish/tilo-sh/bin", TILO_SH_LOUNGE = "/target/publish/tilo-sh/lounge", TILO_SH_SITE = "/target/publish/web-entry-dev/context", TILO_SH_CADDY = "/target/publish/tilo-sh-caddy/caddy", TILO_SH_STATE = "/target/e2e/state", TILO_SH_FRESH = "1", TILO_SH_VM_HOST = "0", TILO_OWNED_BROWSER_MAX_CONCURRENT = "0", TILO_OWNED_BROWSER_MAX_LIFETIME_SECS = "0" }
 requires = ["arch=x86_64"]
 isolation = "nested"
-# What it found, not what it ran: each flow's pages, reports and consoles, and each of the stack's
-# own logs; the site it served is the web entry's laid-out context again. The directory flow
-# reads one answer of the server's and keeps no file of its own, so it names no folder here.
-outputs = ["/target/e2e/*.log", "/target/e2e/state/logs/*.log", "/target/e2e/signin/**", "/target/e2e/boot/**", "/target/e2e/agent-setup/**", "/target/e2e/setup-resume/**", "/target/e2e/visa/**", "/target/e2e/entry/**", "/target/e2e/passkey/**", "/target/e2e/wait-list/**", "/target/e2e/onboarding/**"]
-# What a failure keeps of why: every service's log, which says which of them did not answer, and
-# what the flow itself found: its report, pages and consoles, and the logs of a stack of its own.
-evidence = ["/target/e2e/state/logs/**", "/target/e2e/{flow}/**"]
+# The flow owns its report. Only open-entry flows start the shared stack.
+outputs = ["/target/e2e/*.log", "/target/e2e/{flow}/**"]
+evidence = ["/target/e2e/*.log", "/target/e2e/state/logs/**", "/target/e2e/{flow}/**"]
 timeout_secs = 1800
 [check.matrix]
 # test-e2e.sh's flows, as its `all` names them.
