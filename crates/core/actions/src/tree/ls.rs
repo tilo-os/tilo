@@ -123,6 +123,27 @@ pub struct Walked {
     pub restarted: bool,
 }
 
+impl Walked {
+    fn action(
+        mut listing: Listing,
+        on: (String, String),
+        action: &ActionDescriptor,
+        forms: Option<&dyn Forms>,
+    ) -> Self {
+        listing.actions = vec![action_row(action)];
+        let declared = Declared::of(action, forms, &on.0);
+        Self {
+            listing: Ok(listing),
+            on: Some(on),
+            declared: vec![declared.clone()],
+            page: Some(declared),
+            unread: None,
+            unopened: false,
+            restarted: false,
+        }
+    }
+}
+
 /// An action as its app declares it, with how a program in this task calls it: what the words
 /// about it are made from, and nothing about the answer type.
 #[derive(Clone)]
@@ -426,6 +447,15 @@ impl<P: ActionProvider + Sync + Clone + Send + 'static> Walk<P> {
         // What this page lists up to: how far an app's own page is read for it.
         let end = offset.saturating_add(limit);
         let parsed = Address::parse(path)?;
+        // A workspace folder change runs without starting a Files window. Describe
+        // the same target a call without a device names, under this caller's grants.
+        if parsed.segments.len() == 1
+            && let Some(action) = parsed.action.as_deref()
+            && crate::remote::DEVICE_FILES_VERBS.contains(&action)
+            && let Some(target) = self.folder_target(&parsed, action, &serde_json::Map::new())
+        {
+            return self.folder_change(&parsed, target, forms).await;
+        }
         let types = forms.map(|forms| forms as &dyn TypeNames);
         // A page read on from one before it lists what the app's path named when that page
         // was read, by the resolution kept for the directory revision its cursor names: the
@@ -480,21 +510,17 @@ impl<P: ActionProvider + Sync + Clone + Send + 'static> Walk<P> {
                 }
                 Err(error) => return Err(error.into()),
             };
-            return Ok(Walked {
-                listing: Ok(Listing {
+            return Ok(Walked::action(
+                Listing {
                     path: named_at,
                     kind: Some(kind_of(&resolved)),
-                    actions: vec![action_row(&found)],
                     unread: UnreadService::all(&resolved.unread),
                     ..Listing::default()
-                }),
-                declared: vec![Declared::of(&found, forms, &listed_app)],
-                page: Some(Declared::of(&found, forms, &listed_app)),
-                on: Some((listed_app, resolved.provider.clone())),
-                unread: None,
-                unopened: false,
-                restarted: false,
-            });
+                },
+                (listed_app, resolved.provider.clone()),
+                &found,
+                forms,
+            ));
         }
         // What the resource holds, read as far as this page reaches: a directory read stops at
         // its bound, and a listing paging past it reads on, so every resource is reachable and
@@ -1168,6 +1194,91 @@ impl<P: ActionProvider + Sync + Clone + Send + 'static> Walk<P> {
             Err(note) if note.is_note() => Ok(Err(note.to_string())),
             Err(other) => Err(other),
         }
+    }
+
+    /// Ask the caller's catalogue for the precise folder offer. Naming a provider
+    /// directly would ask the device service instead of the broker's filtered rows.
+    async fn folder_change(
+        &self,
+        parsed: &Address,
+        target: crate::remote::RemoteActionTarget,
+        forms: Option<&dyn Forms>,
+    ) -> Result<Walked, Unresolved> {
+        let app = super::FILES_APP;
+        let page = self
+            .ask(CatalogueQuery {
+                app_id: Some(app.to_owned()),
+                target: Some(target.address.clone()),
+                ..CatalogueQuery::default()
+            })
+            .await?;
+        if let Some(reason) = page.unavailable {
+            return Err(Unresolved::Unavailable(reason));
+        }
+        if !page.exhausted
+            || !page.next_cursor.is_empty()
+            || page.stale_cursor
+            || page.budget_exhausted
+        {
+            return Err(Unresolved::CannotListNow);
+        }
+        let visible = page.providers.iter().any(|source| {
+            source.workspace == self.workspace()
+                && source.app_id == app
+                && source.provider == target.provider
+                && source.browsable
+        });
+        let mut offers = page.rows.into_iter().filter_map(|row| {
+            let offered = row.action?;
+            (visible
+                && row.provider == target.provider
+                && row.app_id == app
+                && offered.address == target.address
+                && offered.resource_kind == crate::remote::DEVICE_FILES_FOLDER)
+                .then_some(offered)
+        });
+        let path = app_of(parsed).to_lowercase();
+        let Some(offered) = offers.next() else {
+            let action = target.address.action;
+            return Err(Unresolved::NoAction {
+                app_id: app.to_owned(),
+                said: format!("{path} has no action {action}"),
+                action,
+            });
+        };
+        if offers.next().is_some() {
+            return Err(Unresolved::CannotListNow);
+        }
+        let mut action = not_allowed(offered)?;
+        // A typed listing cannot show why an action cannot run. Refuse before
+        // declaring a call, keeping the permission and private-view errors above.
+        if let crate::Availability::Unavailable { code, reason } = action.contract.availability {
+            let error = crate::api::ApiError::Unavailable { code, reason };
+            return Err(Unresolved::Unavailable(format!(
+                "{}: {error}",
+                error.code()
+            )));
+        }
+        // This selector belongs to the path, not the workspace provider. The CLI
+        // binds named arguments using this page before dispatch chooses the target.
+        // An older service with no declared parameters still takes arbitrary names.
+        if !action.params.is_empty() && !action.params.iter().any(|p| p.name == "device") {
+            action.params.push(ActionParam::optional(
+                "device",
+                crate::ParamType::Text,
+                "Name a computer to act on its disk instead of the workspace folder",
+            ));
+        }
+        Ok(Walked::action(
+            Listing {
+                path,
+                kind: Some(app.to_owned()),
+                ..Listing::default()
+            },
+            (app.to_owned(), target.provider),
+            &action,
+            forms,
+        ))
     }
 
     /// What a listing of the workspace's folder lists: its files and folders by their paths (a

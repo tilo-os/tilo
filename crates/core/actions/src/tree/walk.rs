@@ -2932,13 +2932,13 @@ mod tests {
     const CHAT: &str = "so.tilo.chat";
     const CHAT_EMOJI: &str = "chat.emoji";
 
-    fn chat_action(resource: &str, action: &str) -> crate::ActionDescriptor {
+    fn resource_action(kind: &str, resource: &str, action: &str) -> crate::ActionDescriptor {
         crate::ActionDescriptor {
             did: None,
             state: crate::ActionState::default(),
             semantic_identity: None,
             address: crate::ActionAddress::new(resource, action),
-            resource_kind: "chat.Resource".into(),
+            resource_kind: kind.into(),
             resource_label: resource.into(),
             action_label: action.into(),
             keywords: Vec::new(),
@@ -2951,6 +2951,109 @@ mod tests {
             params: Vec::new(),
             view: None,
         }
+    }
+
+    #[tokio::test]
+    async fn a_folder_change_is_described_only_from_the_callers_exact_offer() {
+        use crate::remote::{
+            CatalogueRow, DEVICE_FILES_FOLDER, DEVICE_FILES_PROVIDER, TestProvider,
+        };
+
+        let provider = DEVICE_FILES_PROVIDER;
+        let folder = DEVICE_FILES_FOLDER;
+        let mut write = resource_action(folder, folder, "write-file");
+        write.params.push(crate::ActionParam::required(
+            "name",
+            crate::ParamType::Text,
+            "Name",
+        ));
+        let mut page = CataloguePage {
+            providers: vec![CatalogueProvider {
+                provider: provider.into(),
+                app_id: FILES_APP.into(),
+                workspace: "acme".into(),
+                browsable: true,
+                ..CatalogueProvider::default()
+            }],
+            rows: vec![CatalogueRow::for_action(provider, FILES_APP, write.clone())],
+            exhausted: true,
+            ..CataloguePage::default()
+        };
+        let describe = |path: &'static str, reply: Result<CataloguePage, ActionCallError>| async move {
+            let service = Arc::new(TestProvider::new().with_catalogue(move |_, query| {
+                assert!(query.provider.is_none());
+                assert_eq!(query.app_id.as_deref(), Some(FILES_APP));
+                assert_eq!(
+                    query.target,
+                    Some(crate::ActionAddress::new(folder, "write-file"))
+                );
+                reply.clone()
+            }));
+            let walk = Walk::new(Tree::new(
+                service.clone(),
+                Caller::authenticated([1; 32], [2; 32]),
+                "acme".into(),
+                Arc::new(NoPause),
+            ));
+            let result = walk
+                .ls(
+                    LsAsk {
+                        path: Some(path),
+                        ..LsAsk::default()
+                    },
+                    std::future::ready(None::<PlainForms>),
+                )
+                .await;
+            assert!(
+                service.asked().is_empty(),
+                "describing a write must not launch or invoke"
+            );
+            result
+        };
+        let path = "files#write-file";
+        for alias in [
+            path,
+            "File_Explorer#write-file",
+            "so.tilo.file-explorer#write-file",
+        ] {
+            let shown = describe(alias, Ok(page.clone())).await.unwrap();
+            let listing = shown.listing.unwrap();
+            assert_eq!(listing.actions.len(), 1);
+            assert_eq!(listing.actions[0].id, "write-file");
+            assert_eq!(listing.actions[0].params[0].name, "name");
+            assert!(listing.actions[0].params[0].required);
+        }
+        assert!(matches!(
+            describe(path, Err(ActionCallError::NotPermitted)).await,
+            Err(Unresolved::Asked(ActionCallError::NotPermitted))
+        ));
+        page.stale_cursor = true;
+        assert!(matches!(
+            describe(path, Ok(page.clone())).await,
+            Err(Unresolved::CannotListNow)
+        ));
+        page.stale_cursor = false;
+        for (code, reason) in [("offline", "Device offline"), ("busy", "Wait: in use")] {
+            write.contract.availability = crate::Availability::Unavailable {
+                code: code.into(),
+                reason: reason.into(),
+            };
+            page.rows[0].action = Some(write.clone());
+            let Err(Unresolved::Unavailable(why)) = describe(path, Ok(page.clone())).await else {
+                panic!("an unavailable offer must not declare a call");
+            };
+            assert_eq!(why, format!("action_unavailable: {code}: {reason}"));
+        }
+        write.contract.availability = crate::Availability::not_allowed(None);
+        page.rows[0].action = Some(write);
+        assert!(
+            matches!(describe(path, Ok(page.clone())).await, Err(why) if why.to_string().starts_with("not_permitted:"))
+        );
+        page.rows[0].provider = "other".into();
+        assert!(matches!(
+            describe(path, Ok(page)).await,
+            Err(Unresolved::NoAction { .. })
+        ));
     }
 
     impl ActionProvider for Chat {
@@ -2979,7 +3082,7 @@ mod tests {
                 crate::remote::CatalogueRow::for_action(
                     provider.clone(),
                     CHAT,
-                    chat_action(resource, action),
+                    resource_action("chat.Resource", resource, action),
                 )
             };
             let parent = query.parent_resource.clone().unwrap_or_default();

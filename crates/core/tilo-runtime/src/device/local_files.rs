@@ -142,11 +142,13 @@ impl LocalFiles {
                 ),
             ]
         } else {
-            Vec::new()
+            Self::change_params(action)
         };
         let label = crate::i18n::t(&format!("device-files-{action}"));
         let description = if action == wire::OPEN {
             "Put a file, or files, into the workspace's own folder"
+        } else if action == tree::WRITE_FILE {
+            "Write a file, creating missing folders. Supply exactly one of text or content."
         } else {
             "Change the workspace's own folder by a path in it"
         };
@@ -173,6 +175,78 @@ impl LocalFiles {
             input: InputSpec::None,
             params,
             view: None,
+        }
+    }
+
+    /// The path arguments of the workspace tree's changes. An omitted folder is the root.
+    fn change_params(action: &str) -> Vec<tilo_actions::ActionParam> {
+        use tilo_actions::{
+            ActionParam as Param,
+            ParamType::{Array, Boolean, Text},
+        };
+        let folder = Param::optional("folder", Text, "Folder path from the workspace root");
+        let name = Param::required("name", Text, "New name within the folder");
+        let entry = Param::required("entry", Text, "Name of the entry in the folder");
+        let entries = Param::required("entries", Array, "Entry names or paths in the folder");
+        let to = Param::required("to", Text, "Destination folder path");
+        match action {
+            tree::WRITE_FILE => vec![
+                folder,
+                name,
+                Param::optional(
+                    "text",
+                    Text,
+                    "File text up to 256 KiB, unless content is given",
+                ),
+                Param::optional("content", Text, "A tilo.content: reference instead of text"),
+                Param::optional(
+                    "replace",
+                    Boolean,
+                    "Replace an existing file. Defaults to false.",
+                ),
+            ],
+            "new-folder" => vec![Param::optional("parent", Text, "Parent folder path"), name],
+            "rename" => vec![folder, entry, name],
+            "move" | "copy-into" => {
+                let mut params = vec![
+                    Param::optional("from", Text, "Source folder path"),
+                    entries,
+                    to,
+                ];
+                if action == "move" {
+                    params.push(Param::optional(
+                        "create",
+                        Boolean,
+                        "Create missing destination folders. Defaults to true.",
+                    ));
+                }
+                params
+            }
+            "trash" => vec![folder, entries],
+            "restore" => vec![Param::required("entries", Array, "Trash entry IDs")],
+            "purge" => vec![
+                Param::optional(
+                    "entries",
+                    Array,
+                    "Trash entry IDs, required unless all is true",
+                ),
+                Param::optional("all", Boolean, "Permanently delete all trash entries"),
+            ],
+            "compress" => vec![
+                folder,
+                entries,
+                Param::required("name", Text, "Archive name ending in .zip or .tar.zst"),
+            ],
+            "extract" => vec![folder, entry, to],
+            tree::UNDO => vec![
+                Param::optional(
+                    "step",
+                    Text,
+                    "History step to undo, unless invocation is given",
+                ),
+                Param::optional("invocation", Text, "Call to undo instead of a history step"),
+            ],
+            _ => Vec::new(),
         }
     }
 
