@@ -1090,3 +1090,86 @@ fn ods_invalid_declarations_reject_either_part_before_workbook_changes() {
         }
     }
 }
+
+#[test]
+fn ods_cell_cdata_keeps_literal_text_in_order() {
+    let (content, styles) = visibility_parts(HIDE, "", CHILD, "Local");
+    let content = content
+        .replace("Apples", "<![CDATA[税 <1> &amp;]]>")
+        .replace(
+            "Rates",
+            "A&amp;<![CDATA[B\r\nC]]><text:span><![CDATA[<D>]]></text:span>E",
+        );
+    let bytes = styled_ods(content.as_bytes(), styles.as_bytes());
+    let wb = imp(&OdsCodec, &bytes);
+    for package in [bytes, OdsCodec.export(&wb).unwrap()] {
+        let parsed = OdsCodec::parse(&package).unwrap();
+        assert_eq!(parsed.sheets[0].cells[0].1.value, "税 <1> &amp;");
+        assert_eq!(parsed.sheets[1].cells[0].1.value, "A&B\nC<D>E");
+        assert!(parsed.sheets[1].hidden);
+    }
+}
+
+#[test]
+fn ods_foreign_cell_attributes_cannot_shadow_values_or_formulas() {
+    let (content, styles) = visibility_parts(HIDE, "", CHILD, "Local");
+    let content = content.replace("office:version", r#"xmlns:o="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:of="urn:oasis:names:tc:opendocument:xmlns:of:1.2" office:version"#);
+    for attrs in [
+        r#"x:value="99" x:formula="of:=99" o:value="7" t:formula="of:=3+4""#,
+        r#"o:value="7" t:formula="of:=3+4" x:value="99" x:formula="of:=99""#,
+    ] {
+        let content = content.replace(r#"office:value-type="string"><text:p>Rates</text:p>"#, &format!(r#"{attrs} o:value-type="float">"#))
+            .replace(r#"office:value-type="string"><text:p>Apples"#, r#"x:value-type="float" x:value="1" x:string-value="discard" x:formula="of:=1" office:value-type="string"><text:p>Apples"#);
+        let bytes = styled_ods(content.as_bytes(), styles.as_bytes());
+        let wb = imp(&OdsCodec, &bytes);
+        for package in [bytes, OdsCodec.export(&wb).unwrap()] {
+            let parsed = OdsCodec::parse(&package).unwrap();
+            let cell = &parsed.sheets[1].cells[0].1;
+            assert_eq!(cell.value, "7");
+            assert_eq!(cell.formula.as_deref(), Some("of:=3+4"));
+            assert_eq!(parsed.sheets[0].cells[0].1, CellInput::text("Apples"));
+        }
+    }
+}
+
+#[test]
+fn ods_typed_attributes_use_the_office_namespace() {
+    let (content, styles) = visibility_parts(HIDE, "", CHILD, "Local");
+    let content = content.replace("<table:table-column/>", r#"<table:table-column t:number-columns-repeated="4"/>"#)
+        .replace(r#"<table:table-cell office:value-type="string"><text:p>Rates</text:p></table:table-cell>"#,
+            r#"<table:table-cell x:number-columns-repeated="4" office:value-type="boolean" x:boolean-value="false" office:boolean-value="true"/>
+            <table:table-cell office:value-type="date" x:date-value="invalid" office:date-value="2024-02-29"/>
+            <table:table-cell office:value-type="time" x:time-value="invalid" office:time-value="PT1H"/>
+            <table:table-cell office:value-type="string" x:string-value="wrong" office:string-value="right"/>"#);
+    let bytes = styled_ods(content.as_bytes(), styles.as_bytes());
+    let parsed = OdsCodec::parse(&bytes).unwrap();
+    let values: Vec<_> = parsed.sheets[1]
+        .cells
+        .iter()
+        .map(|(addr, cell)| (addr.as_str(), cell.value.as_str()))
+        .collect();
+    assert_eq!(
+        values,
+        [
+            ("A1", "true"),
+            ("B1", "2024-02-29"),
+            ("C1", "PT1H"),
+            ("D1", "right")
+        ]
+    );
+}
+
+#[test]
+fn ods_foreign_paragraphs_never_supply_cell_text() {
+    let (content, styles) = visibility_parts(HIDE, "", CHILD, "Local");
+    let content = content.replace(
+        "<text:p>Apples</text:p>",
+        r#"<x:p><![CDATA[foreign]]></x:p><p:p xmlns:p="urn:oasis:names:tc:opendocument:xmlns:text:1.0"><![CDATA[été & 李]]></p:p><x:p>foreign</x:p>"#,
+    );
+    let bytes = styled_ods(content.as_bytes(), styles.as_bytes());
+    let wb = imp(&OdsCodec, &bytes);
+    for package in [bytes, OdsCodec.export(&wb).unwrap()] {
+        let parsed = OdsCodec::parse(&package).unwrap();
+        assert_eq!(parsed.sheets[0].cells[0].1, CellInput::text("été & 李"));
+    }
+}

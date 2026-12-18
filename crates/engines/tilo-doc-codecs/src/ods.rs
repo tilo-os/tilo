@@ -4,9 +4,7 @@
 //! hardened `ZipPackage` reader.
 
 use crate::format::CodecError;
-use crate::sheet_common::{
-    ParsedSheet, ParsedWorkbook, SheetProvider, attr_local, end_local_name, local_name,
-};
+use crate::sheet_common::{ParsedSheet, ParsedWorkbook, SheetProvider, end_local_name, local_name};
 use crate::xml_escape::escape_attr_quotes;
 use quick_xml::events::attributes::Attributes;
 use quick_xml::events::{BytesStart, Event};
@@ -154,6 +152,7 @@ pub fn common_styles_part(office_styles: &str) -> Vec<u8> {
 
 const OFFICE: Namespace<'static> = Namespace(b"urn:oasis:names:tc:opendocument:xmlns:office:1.0");
 const STYLE: Namespace<'static> = Namespace(b"urn:oasis:names:tc:opendocument:xmlns:style:1.0");
+const TEXT: Namespace<'static> = Namespace(b"urn:oasis:names:tc:opendocument:xmlns:text:1.0");
 const TABLE: Namespace<'static> = Namespace(b"urn:oasis:names:tc:opendocument:xmlns:table:1.0");
 
 type Xml<'a> = NsReader<&'a [u8]>;
@@ -600,7 +599,7 @@ fn parse_content(
                 row = 0;
             }
             Event::Start(e) if local_name(&e) == b"table-row" => {
-                row_repeat = attr_local(&e, b"number-rows-repeated")
+                row_repeat = attr(&reader, &e, TABLE, b"number-rows-repeated")?
                     .and_then(|v| v.parse::<u32>().ok())
                     .unwrap_or(1)
                     .max(1);
@@ -642,19 +641,21 @@ fn parse_content(
                 }
                 cur = OdsCell::default();
             }
-            Event::Start(e) if local_name(&e) == b"p" => {
+            Event::Start(e) if element(&reader, &e, TEXT, b"p") => {
                 if !cur.text.is_empty() {
                     cur.text.push('\n');
                 }
                 in_text_p = true;
             }
-            Event::End(e) if end_local_name(&e) == b"p" => {
-                let _ = &e;
+            Event::End(e)
+                if end_local_name(&e) == b"p"
+                    && reader.resolver().resolve_element(e.name()).0 == Bound(TEXT) =>
+            {
                 in_text_p = false;
             }
             Event::Empty(e) if in_text_p => match local_name(&e) {
                 b"s" => {
-                    let count = attr_local(&e, b"c")
+                    let count = attr(&reader, &e, TEXT, b"c")?
                         .and_then(|c| c.parse::<usize>().ok())
                         .unwrap_or(1)
                         .max(1)
@@ -672,6 +673,12 @@ fn parse_content(
                         .map_err(|e| CodecError::Parse(format!("cell text: {e}")))?;
                     cur.text.push_str(&txt);
                 }
+            }
+            Event::CData(t) if in_text_p => {
+                let literal = t
+                    .xml10_content()
+                    .map_err(|e| CodecError::Parse(format!("cell CDATA: {e}")))?;
+                cur.text.push_str(&literal);
             }
             Event::GeneralRef(r) if in_text_p => {
                 cur.text.extend(crate::resolve_general_ref(&r));
@@ -742,19 +749,24 @@ struct OdsCell {
 }
 
 fn read_cell_attrs(reader: &Xml, e: &BytesStart, col: u32) -> Result<OdsCell, CodecError> {
-    let repeat = attr_local(e, b"number-columns-repeated")
+    let repeat = attr(reader, e, TABLE, b"number-columns-repeated")?
         .and_then(|v| v.parse::<u32>().ok())
         .unwrap_or(1)
         .max(1);
     Ok(OdsCell {
         col,
         repeat,
-        value_type: attr_local(e, b"value-type").unwrap_or_default(),
-        office_value: attr_local(e, b"value"),
-        bool_value: attr_local(e, b"boolean-value"),
-        date_value: attr_local(e, b"date-value").or_else(|| attr_local(e, b"time-value")),
-        string_value: attr_local(e, b"string-value"),
-        formula: attr_local(e, b"formula").filter(|f| !f.is_empty()),
+        value_type: attr(reader, e, OFFICE, b"value-type")?.unwrap_or_default(),
+        office_value: attr(reader, e, OFFICE, b"value")?,
+        bool_value: attr(reader, e, OFFICE, b"boolean-value")?,
+        date_value: attr(reader, e, OFFICE, b"date-value")?.or(attr(
+            reader,
+            e,
+            OFFICE,
+            b"time-value",
+        )?),
+        string_value: attr(reader, e, OFFICE, b"string-value")?,
+        formula: attr(reader, e, TABLE, b"formula")?.filter(|f| !f.is_empty()),
         style: attr(reader, e, TABLE, b"style-name")?.filter(|s| !s.is_empty()),
         text: String::new(),
     })
