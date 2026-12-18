@@ -68,14 +68,13 @@ fn press_slide(window: &mut Window, number: &str) {
     settle(window);
 }
 
-/// The bound editor the properties stand in: the notes editor, beside the slide at a wide
-/// window's trailing side.
+/// The speaker notes editor stands below the stage. It follows the current slide.
 fn click_the_notes(window: &mut Window) {
     let at = accessible(window)
         .into_iter()
         .filter(|node| node.role == tilo_ui_base::a11y::Role::MultilineTextInput)
         .filter_map(|node| node.bounds)
-        .filter(|bounds| bounds.x0 > 900.0 && bounds.y1 > bounds.y0)
+        .filter(|bounds| bounds.y1 > bounds.y0 && bounds.x1 > bounds.x0)
         .max_by(|a, b| a.y0.total_cmp(&b.y0))
         .unwrap_or_else(|| {
             let names: Vec<(String, Option<tilo_ui_base::a11y::Role>)> = accessible(window)
@@ -151,7 +150,7 @@ fn typing_after_choosing_a_slide_does_not_land_in_its_notes() {
 
     // Another slide is chosen in the rail: the notes editor turns to its notes and lets the
     // keyboard go, so what is typed next reaches no slide's notes.
-    press_slide(&mut window, "2");
+    press_slide(&mut window, "1");
     window.harness.type_text("lost");
     settle(&mut window);
     let outline = deck_outline(&window);

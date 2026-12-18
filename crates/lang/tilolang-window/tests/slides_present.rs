@@ -102,7 +102,8 @@ fn a_slide_change_while_presenting_cross_fades_between_the_two_pages() {
         "the stage shows one slide and has swapped nothing"
     );
 
-    press(&mut window, "Next");
+    // Adding a slide selects it, so the presentation starts on slide two.
+    press(&mut window, "Previous");
     assert_eq!(
         pages_in_the_stage(window.harness.root_widget()),
         Some(2),

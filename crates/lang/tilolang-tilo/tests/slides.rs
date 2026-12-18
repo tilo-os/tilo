@@ -1231,10 +1231,10 @@ mod cases {
             assert_eq!(
                 notes_editors(&view),
                 1,
-                "a wide window keeps the notes in the inspector alone"
+                "a wide window binds the notes once below the slide"
             );
-            // The compact width is the shell's own: just under its boundary the notes stand under
-            // the slide too, and just over it they are the inspector's alone.
+            // The compact width is the shell's own: keep editing notes under
+            // the slide as the inspector becomes a drawer and back again.
             assert!(
                 view.set_space("", Space::from_rem(29.0, 40.0)),
                 "the window narrowed to under the shell's compact width"
@@ -1260,7 +1260,7 @@ mod cases {
             assert_eq!(
                 notes_editors(&view),
                 1,
-                "over it the inspector's notes serve alone"
+                "widening the window keeps a single notes editor"
             );
         }
 

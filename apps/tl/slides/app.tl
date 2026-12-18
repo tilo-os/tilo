@@ -1513,7 +1513,7 @@ view deck(d: Deck) {
     state typed: Text = ""
     state overview: Bool = false
     state help: Bool = false
-    state properties: Bool = false
+    state properties: Bool = true
     // The rail of slides: shown beside the slide, and a drawer over it in a narrow window.
     state rail_open: Bool = true
     // A narrow window opens on the slide whole: the rail and the properties are drawers over it
@@ -1588,7 +1588,19 @@ view deck(d: Deck) {
                                     ],
                                 )
                             }
-                            if d.slides.len() > 0 {
+                            if let slide = shown {
+                                ui.Button("Add slide", icon: .plus, key: "Ctrl+N") {
+                                    on press: {
+                                        let made = add_slide(d, after: .some(slide))
+                                        set(current, made.id())
+                                            .then(
+                                                set(chosen, "none"),
+                                            )
+                                            .then(
+                                                set(editing, false),
+                                            )
+                                    }
+                                }
                                 ui.Button("Duplicate slide", icon: .copy, key: "Ctrl+D") {
                                     on press: duplicate_current_slide(d, current)
                                 }
@@ -1667,9 +1679,7 @@ view deck(d: Deck) {
                                         foot: {
                                             stack(gap: .tight, padding: .related) {
                                                 insert_tools(s, chosen, editing)
-                                                if not space.compact {
-                                                    presenter_notes_pane(s)
-                                                }
+                                                presenter_notes_pane(s)
                                             }
                                         }
                                     }
@@ -1680,13 +1690,16 @@ view deck(d: Deck) {
                                         icon: .monitor,
                                         action: "Add slide",
                                     ) {
-                                        on act: add_slide(d)
-                                            .then(
-                                                set(current, ""),
-                                            )
-                                            .then(
-                                                set(chosen, "none"),
-                                            )
+                                        on act: {
+                                            let made = add_slide(d)
+                                            set(current, made.id())
+                                                .then(
+                                                    set(chosen, "none"),
+                                                )
+                                                .then(
+                                                    set(editing, false),
+                                                )
+                                        }
                                     }
                                 }
                             }
@@ -1779,9 +1792,10 @@ view box_page(e: Element) {
 }
 
 /// The rail: the slides as small live pictures of themselves, a press opening one, and its place
-/// among the others changed by the buttons beside it.
+/// among the others changed by dragging or through the row menu.
 view slide_rail(d: Deck, current: State<Text>, chosen: State<Text>) {
-    ui.VirtualList(fill, chosen_values: [current]) {
+    let selected = current_slide(d, current)?.id() ?? ""
+    ui.VirtualList(fill, chosen_values: [selected]) {
         on select(picked: Slide): set(current, picked.id()).then(set(chosen, "none"))
         on reorder(ids: List<Text>): reorder_slides(d, ids)
         for s in d.slides {
@@ -1810,9 +1824,13 @@ view slide_rail(d: Deck, current: State<Text>, chosen: State<Text>) {
                         on choose: delete_slide(d, s)
                     }
                 }
-                row(gap: .related, align: .center) {
-                    stack(gap: .tight, align: .center) {
-                        ui.Text("{index + 1}", role: .caption, secondary: true, numeric: true)
+                row(gap: .related, padding: .related, align: .center) {
+                    stack(gap: .tight, align: .center, max: 2.5rem) {
+                        if selected == s.id() {
+                            ui.Badge("{index + 1}", tone: .info)
+                        } else {
+                            ui.Text("{index + 1}", role: .caption, secondary: true, numeric: true)
+                        }
                         if s.skipped {
                             ui.Icon(.eye_off, size: .small, secondary: true)
                         } else if s.transition != .none {
@@ -1839,23 +1857,6 @@ view slide_rail(d: Deck, current: State<Text>, chosen: State<Text>) {
                                 }
                             }
                         }
-                    }
-                    ui.Button("Move the slide up", icon: .arrow_up, icon_only: true, role: .plain) {
-                        on press: move_slide(d, s, (index - 1).max(0))
-                    }
-                    ui.Button(
-                        "Move the slide down",
-                        icon: .arrow_down,
-                        icon_only: true,
-                        role: .plain,
-                    ) {
-                        on press: move_slide(d, s, (index + 1).min(d.slides.len() - 1))
-                    }
-                    ui.Button("Duplicate", icon: .copy, icon_only: true, role: .plain) {
-                        on press: duplicate_slide(d, s)
-                    }
-                    ui.Button("Delete", icon: .trash, icon_only: true, role: .plain) {
-                        on press: delete_slide(d, s)
                     }
                 }
             }
@@ -2233,8 +2234,6 @@ view inspector(d: Deck, s: Slide, chosen: State<Text>) {
                 }
             }
         }
-        ui.Text("Speaker notes", role: .caption, secondary: true)
-        ui.BlockEditor(bind: s.notes, placeholder: "Add speaker notes")
         ui.Text("Deck", role: .caption, secondary: true)
         ui.TextInput(bind: d.title, placeholder: "Presentation title")
         row(gap: .tight, wrap: true) {
@@ -2577,7 +2576,10 @@ view presenter_view(d: Deck, shown: Option<Slide>, current: State<Text>, typed: 
                         role: .subheading,
                         numeric: true,
                     )
-                    slide_picture(d, s, "Current")
+                    // The speaker watches the same transition as the audience.
+                    layers(fill, aspect: 16.0 / 9.0) {
+                        slide_on_screen(d, shown, "")
+                    }
                     ui.Text("Speaker notes", role: .subheading)
                     scroll(fill) {
                         if s.notes.is_empty() {
