@@ -3584,29 +3584,22 @@ impl QuickFS {
     /// extension ahead of it in natural order, as far ahead as the run of in-order opens
     /// earns, then files opened together with it before.
     ///
-    /// Every co-access partner passes the same read check an open does, so prediction never
-    /// fetches content the mount's identity may not see.
-    #[allow(
-        clippy::significant_drop_tightening,
-        reason = "the namespace guard protects one ACL-filtered sibling snapshot used for prediction"
-    )]
+    /// Both siblings and co-access partners must still be readable when selected.
     fn predictive_candidates(&self, ino: u64) -> Vec<(Hash, u64)> {
-        let (parent, current_name) = {
-            let mut ns = self.ns();
-            let parent = ns.parent_ino(ino);
-            let name = parent
-                .and_then(|parent| ns.readdir(parent))
-                .and_then(|entries| {
-                    entries
-                        .into_iter()
-                        .find(|entry| entry.0 == ino)
-                        .map(|entry| entry.2)
-                });
-            (parent, name)
-        };
-        let (Some(parent), Some(current_name)) = (parent, current_name) else {
+        let Some(parent) = self.ns_read().parent_ino(ino) else {
             return Vec::new();
         };
+        // Take the name and its siblings from the same current view. Reading the raw folder
+        // just for the name would walk every child's record again on every open.
+        let Some(entries) = self.visible_entries(parent) else {
+            return Vec::new();
+        };
+        let Some((_, _, current_name)) = entries.iter().find(|(entry, _, _)| *entry == ino) else {
+            return Vec::new();
+        };
+        if self.check_access(ino, Access::Read).is_err() {
+            return Vec::new();
+        }
         let extension_of = |name: &[u8]| {
             std::path::Path::new(&*crate::node::host_name(name))
                 .extension()
@@ -3614,12 +3607,6 @@ impl QuickFS {
                 .map(str::to_ascii_lowercase)
         };
         let extension = extension_of(current_name.as_bytes());
-        let Some(entries) = self.visible_entries(parent) else {
-            return Vec::new();
-        };
-        if !entries.iter().any(|(entry, _, _)| *entry == ino) {
-            return Vec::new();
-        }
         let mut siblings: Vec<_> = entries
             .iter()
             .filter(|(entry, kind, name)| {
@@ -3643,22 +3630,19 @@ impl QuickFS {
         if changed && let Some(kept) = &self.kept_history {
             kept.changed();
         }
-        let together: Vec<u64> = prediction
-            .together
-            .into_iter()
-            .filter(|partner| self.check_access(*partner, Access::Read).is_ok())
-            .collect();
-        let ns = self.ns();
         prediction
             .siblings
             .into_iter()
-            .chain(together)
+            .chain(prediction.together)
             .filter_map(|candidate| {
-                let attr = ns.getattr(candidate)?;
-                if attr.kind != FileType::RegularFile {
+                // A grant can expire without changing the listing's revision. Check the
+                // current path from the same inode view that supplies the content hash.
+                let view = self.inode_view(candidate, false)?;
+                if view.attr.kind != FileType::RegularFile {
                     return None;
                 }
-                Some((ns.hash_for(candidate)?, attr.size))
+                self.check_view_access(&view, Access::Read).ok()?;
+                Some((view.hash?, view.attr.size))
             })
             .collect()
     }

@@ -134,7 +134,7 @@ impl RemoteFolder {
         self.fs.kept_history.as_deref().unwrap()
     }
 
-    fn with_acl(self, acl: crate::acl::WorkspaceAcl, identity: crate::acl::IdentityKey) -> Self {
+    fn with_acl(self, acl: impl Into<AclHandle>, identity: crate::acl::IdentityKey) -> Self {
         Self {
             fs: self.fs.with_acl(acl, identity),
             ..self
@@ -256,6 +256,105 @@ fn predicts(folder: &RemoteFolder, from: usize, to: usize) -> bool {
         .predictive_candidates(ino)
         .iter()
         .any(|(candidate, _)| *candidate == hash)
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn prediction_follows_renames_and_deletions_even_during_a_listing() {
+    let folder = RemoteFolder::with_files(&[
+        ("scans", "page-1.pdf".into()),
+        ("scans", "page-2.pdf".into()),
+        ("scans", "page-2.png".into()),
+    ])
+    .await;
+    let (dir, first) = folder.open_of(0);
+    let listing = folder.fs.listing_page(dir, 0).unwrap();
+    assert!(predicts(&folder, 0, 1));
+    folder
+        .fs
+        .rename_named(dir, "page-1.pdf", dir, "page-1.PNG")
+        .unwrap();
+    // A later listing page still uses the original names. An open needs the new ones.
+    assert!(Arc::ptr_eq(
+        &listing,
+        &folder.fs.listing_page(dir, 1).unwrap()
+    ));
+    assert!(predicts(&folder, 0, 2));
+    assert!(!predicts(&folder, 0, 1));
+    folder.fs.delete_named(dir, b"page-2.png", false).unwrap();
+    assert!(folder.fs.predictive_candidates(first).is_empty());
+    folder.close();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn moving_a_listed_parent_out_of_view_stops_prediction() {
+    const ME: [u8; 32] = [0x75; 32];
+    let folder = RemoteFolder::with_files(&page_names(2)).await;
+    let owner = QuickFS::over(
+        Arc::clone(&folder.fs.namespace),
+        Arc::clone(&folder.fs.hydrator),
+    );
+    let mut view = crate::acl::WorkspaceAcl::new();
+    view.grant_read(ME, "/scans");
+    let folder = folder.with_acl(view, ME);
+    assert!(predicts(&folder, 0, 1));
+    owner
+        .rename_named(ROOT_INO, "scans", ROOT_INO, "archive")
+        .unwrap();
+    let first = folder.files[0].0;
+    assert_eq!(folder.fs.check_access(first, Access::Read), Err(ENOENT));
+    assert!(folder.fs.predictive_candidates(first).is_empty());
+    folder.close();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_cached_file_is_only_predicted_while_readable() {
+    use tilo_action_policy::Grantee;
+    use tilo_capabilities::{Access as CapAccess, CapOverride, Scope};
+
+    const ME: [u8; 32] = [0x76; 32];
+    let page = |n| {
+        CapOverride::grant(
+            Grantee::person(hex::encode(ME)),
+            Scope::FsPath(format!("/var/workspace/scans/page-{n}.pdf")),
+            CapAccess::Read,
+        )
+    };
+    let grants = [
+        page(1),
+        page(2).lasting(tilo_action_types::Lifetime::Until(20_000)),
+        page(3),
+    ];
+    let acl = AclHandle::new(
+        crate::acl::WorkspaceAcl::from_capabilities(ME, &grants, &[], None)
+            .checking_at(Arc::new(std::sync::atomic::AtomicU64::new(10))),
+    );
+    let folder = RemoteFolder::with_files(&page_names(3))
+        .await
+        .with_acl(&acl, ME);
+    assert!(predicts(&folder, 0, 1));
+    // Time can remove access without replacing the listing's policy.
+    acl.checking_at(21);
+    assert_eq!(
+        folder.fs.check_access(folder.files[1].0, Access::Read),
+        Err(ENOENT)
+    );
+    assert!(!predicts(&folder, 0, 1), "the sibling's read grant expired");
+    assert!(
+        !predicts(&folder, 1, 2),
+        "the opened file is outside the view"
+    );
+    folder.open_and_read_first_byte(0).await;
+    folder.settle().await;
+    assert!(!folder.is_local(1).await);
+    assert!(folder.is_local(2).await);
+    acl.replace(crate::acl::WorkspaceAcl::new());
+    assert!(
+        folder
+            .fs
+            .predictive_candidates(folder.files[0].0)
+            .is_empty()
+    );
+    folder.close();
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
