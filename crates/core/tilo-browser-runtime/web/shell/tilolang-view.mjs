@@ -5761,6 +5761,24 @@ export function mountTilolangApp({
   // Outlines arrive in display order. Keep disclosure local to this pane
   // and keyed by resource, including folds nested inside a closed branch.
   const folds = new WeakMap();
+  // Nav branches are nested DOM groups. Use the stable destination,
+  // not the row index, as live jobs can move or finish between patches.
+  function navBranch(toggle, flip = false) {
+    const row = toggle.parentElement;
+    const item = row.querySelector('.w-nav-item[data-nav-key]');
+    const tree = row.closest('.w-nav-section, .w-nav-list, .w-nav-sidebar') || surface;
+    const key = item?.dataset.navKey;
+    if (!key) return;
+    const closed = folds.get(tree);
+    if (flip) {
+      if (closed) {
+        if (!closed.delete(key)) closed.add(key);
+      } else folds.set(tree, new Set([key]));
+    }
+    toggle.setAttribute('aria-expanded', String(!folds.get(tree)?.has(key)));
+    const title = item.querySelector('.w-nav-item-label')?.textContent;
+    if (title) toggle.setAttribute('aria-label', title);
+  }
   function showBranches(tree, closed) {
     let hiddenBelow = Infinity;
     for (const row of tree.children) {
@@ -5867,6 +5885,9 @@ export function mountTilolangApp({
           if (control.value !== text) control.value = text;
         } else noteDraft = null;
       }
+    }
+    if (html.includes('data-tree-toggle')) {
+      for (const toggle of surface.querySelectorAll('[data-tree-toggle]')) navBranch(toggle);
     }
     if (html.includes('w-tree-node')) {
       for (const tree of surface.querySelectorAll('.w-tree')) {
@@ -6116,6 +6137,12 @@ export function mountTilolangApp({
   surface.addEventListener('click', ev => {
     const heading = ev.target.closest?.('.w-list-group[open] > summary');
     if (heading) revealOverviewRow(heading);
+    const navToggle = ev.target.closest?.('[data-tree-toggle]');
+    if (navToggle) {
+      ev.stopPropagation();
+      navBranch(navToggle, true);
+      return;
+    }
     const branch = ev.target.closest?.('.w-tree-fold')?.parentElement;
     if (branch) {
       ev.stopPropagation();

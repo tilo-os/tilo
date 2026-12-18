@@ -884,7 +884,7 @@ html, body {
   padding-block: 5px;
 }
 .w-nav-disclosure summary:hover { color: var(--tilo-text); }
-.w-nav-section:has(> .w-nav-sec-title > .w-nav-disclosure:not([open])) > .w-nav-item { display: none; }
+.w-nav-section:has(> .w-nav-sec-title > .w-nav-disclosure:not([open])) > :not(.w-nav-sec-title) { display: none; }
 .w-nav-sec-title .w-overflow-menu > summary { width: 26px; height: 26px; }
 .w-nav-sec-title .w-overflow-menu[open] > .w-menu-popup {
   max-height: min(280px, 40vh); overflow-y: auto; font-size: 14px;
@@ -5834,13 +5834,34 @@ button.w-quote-lines:hover .w-quote-body { color: inherit; }
 .w-menu-sep { height: 1px; margin: 4px 6px; background: var(--tilo-border); border: 0; }
 
 .w-nav-tree-group { display: flex; flex-direction: column; min-width: 0; }
-.w-nav-tree-row { display: flex; align-items: center; gap: 2px; min-width: 0; }
+/* Indent rows, never the whole group. A deep branch must still leave
+   space for a useful label and the trailing menu on a narrow sidebar. */
+.w-nav-tree-group {
+  --branch-toggle: 26px;
+  @media (pointer: coarse) { --branch-toggle: 44px; }
+}
+.w-nav-tree-row {
+  display: flex; align-items: center; gap: 2px; min-width: 0;
+  margin-inline-start: min(48px, calc(var(--tree-depth, 0) * 12px));
+}
+.w-nav-tree-children > .tree-child:not(.w-nav-tree-group) {
+  margin-inline-start: calc(var(--branch-toggle) + 2px + min(48px, var(--tree-depth, 1) * 12px));
+  width: auto;
+}
+.w-nav-tree-children .w-nav-item-text > .w-nav-item-label {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-height: 1.35;
+}
 .w-nav-tree-row > .w-nav-item-wrap,
 .w-nav-tree-row > .w-nav-item { flex: 1 1 auto; min-width: 0; }
 .w-nav-tree-toggle {
   flex: 0 0 auto;
-  width: 20px;
-  height: 20px;
+  width: var(--branch-toggle);
+  height: var(--branch-toggle);
   padding: 0;
   border: 0;
   border-radius: 5px;
@@ -5853,6 +5874,21 @@ button.w-quote-lines:hover .w-quote-body { color: inherit; }
 }
 .w-nav-tree-toggle:hover { background: var(--tilo-hover); color: var(--tilo-text); }
 .w-nav-tree-children { display: flex; flex-direction: column; min-width: 0; }
+
+.w-nav-tree-row:has(> .w-nav-tree-toggle[aria-expanded="false"]) + .w-nav-tree-children {
+  display: none;
+}
+.w-nav-tree-toggle[aria-expanded="false"] > svg {
+  rotate: -90deg;
+  &:dir(rtl) { rotate: 90deg; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .w-nav-tree-toggle > svg { transition: rotate var(--tilo-move, 160ms) var(--tilo-settle, ease-out); }
+  .w-nav-tree-children {
+    transition: opacity var(--tilo-fade, 120ms) ease-out, translate var(--tilo-move, 160ms) var(--tilo-settle, ease-out);
+    @starting-style { opacity: 0; translate: 0 -4px; }
+  }
+}
 
 .w-day-sep {
   display: flex;

@@ -4865,6 +4865,47 @@ async function assistantReadingFixture(t) {
   return {css, tab};
 }
 
+test('navigation branches keep independent folds through live updates and section toggles', async t => {
+  const {css, tab} = await assistantReadingFixture(t);
+  await tab.send('Emulation.setTouchEmulationEnabled', {enabled:true});
+  await tab.send('Emulation.setEmulatedMedia', {features:[{name:'prefers-reduced-motion', value:'reduce'}]});
+  const result = await tab.evaluate(`(async()=>{
+    const {mountTilolangApp}=await import('/shell/tilolang-view.mjs');
+    document.head.appendChild(document.createElement('style')).textContent = ${JSON.stringify(css)};
+    let app;
+    await new Promise(onReady=>app=mountTilolangApp({container:document.body,appDir:'apps/tl/assistant',
+      appId:'so.tilo.assistant',client:{onChanges(){return ()=>{};}},onReady}));
+    const group = (name, level, content) => '<div class="w-nav-tree-group" style="--tree-depth:'+level+'">' +
+      '<div class="w-nav-tree-row"><button class="w-nav-tree-toggle" data-tree-toggle="1" aria-expanded="true"></button>' +
+      '<button class="w-nav-item" data-nav-key="'+name+'"><span class="w-nav-item-label">'+name+'</span></button></div>' +
+      '<div class="w-nav-tree-children">'+content+'</div></div>';
+    const show = name => app.setReading('jobs','<div class="w-nav-section" style="width:260px">' +
+      '<div class="w-nav-sec-title"><details class="w-nav-disclosure" open><summary>Chats</summary></details></div>' +
+      group('Chat',0,group('Proofs',1,'<button class="w-nav-item tree-child" style="--tree-depth:2">'+name+'</button>')) +
+      '<div class="w-nav-item-wrap"><button class="w-nav-item">Archive</button></div></div>');
+    try {
+      show('Working');
+      const [outer, inner] = app.surface.querySelectorAll('[data-tree-toggle]');
+      const leaf = () => app.surface.querySelector('.tree-child');
+      const visible = el => el.offsetHeight > 0;
+      const hit = inner.offsetWidth >= 44 && inner.getAttribute('aria-label') === 'Proofs';
+      const indented = leaf().getBoundingClientRect().left > inner.getBoundingClientRect().left;
+      inner.click();
+      outer.click();
+      show('Done');
+      const closed = !visible(inner) && !visible(leaf());
+      outer.click();
+      const nested = visible(inner) && !visible(leaf());
+      inner.click();
+      const updated = visible(leaf()) && leaf().textContent === 'Done' && !leaf().getAnimations().length;
+      app.surface.querySelector('summary').click();
+      const section = !visible(outer) && !visible(app.surface.querySelector('.w-nav-item-wrap'));
+      return {hit,indented,closed,nested,updated,section};
+    } finally { app.dispose(); }
+  })()`);
+  assert.deepEqual(result, {hit:true,indented:true,closed:true,nested:true,updated:true,section:true});
+});
+
 test('a reply opens for typing and a live patch leaves focus in the subject', async t => {
   const {tab} = await assistantReadingFixture(t);
   const result = await tab.evaluate(`(async()=>{
