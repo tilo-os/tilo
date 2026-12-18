@@ -4923,12 +4923,18 @@ test('short touch panes keep wrapped Assistant starters clear of the draft in bo
       ).join('') + '</div></div></div></div>' +
       '<div class="w-docked-foot" style="height:134px"><textarea class="w-input w-rich-input"></textarea></div></div></main>';
     const main = document.querySelector('main'), field = main.querySelector('textarea');
+    main.style.setProperty('--tilo-accent', '#4671dc');
+    main.style.setProperty('--tilo-accent-ink', '#81a8ff');
     field.focus();
     return [[320,411],[568,271]].map(([width,height]) => {
       main.style.width = width + 'px';
       main.style.height = height + 'px';
       const pane = main.querySelector('.w-docked-content');
-      return document.activeElement === field && pane.scrollHeight <= pane.clientHeight &&
+      const review = main.querySelector('button.plain');
+      const ink = 'rgb(129, 168, 255)';
+      return getComputedStyle(review.querySelector('svg')).color === ink &&
+        getComputedStyle(review, '::after').color === ink &&
+        document.activeElement === field && pane.scrollHeight <= pane.clientHeight &&
         [...main.querySelectorAll('button')].every(button => {
           const r = button.getBoundingClientRect();
           return r.height >= 44 && r.bottom <= field.getBoundingClientRect().top &&

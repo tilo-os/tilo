@@ -362,7 +362,7 @@ pub fn theme_css(theme: &Theme) -> String {
         rgba(crate::chrome::panel_border(theme)),
     );
     format!(
-        ":root{{color-scheme:{look};{motion_props}{menu_props}--tilo-hover:{};--tilo-press:{};--tilo-selected:{};--tilo-selected-hover:{};--tilo-selection-tint:{};--tilo-base:{};--tilo-ground:{};--tilo-sidebar:{};--tilo-inspector:{};--tilo-content-edge:{};--tilo-raised:{};--tilo-overlay:{};--tilo-text:{};--tilo-text-dim:{};--tilo-text-tertiary:{};--tilo-border:{};--tilo-focus:{};--tilo-accent:{};--tilo-accent-hover:{};--tilo-accent-pressed:{};--tilo-on-accent:{};--tilo-radius:{:.1}px;--tilo-control-radius:{}px;--tilo-item-radius:{}px;{type_roles}}}",
+        ":root{{color-scheme:{look};{motion_props}{menu_props}--tilo-hover:{};--tilo-press:{};--tilo-selected:{};--tilo-selected-hover:{};--tilo-selection-tint:{};--tilo-base:{};--tilo-ground:{};--tilo-sidebar:{};--tilo-inspector:{};--tilo-content-edge:{};--tilo-raised:{};--tilo-overlay:{};--tilo-text:{};--tilo-text-dim:{};--tilo-text-tertiary:{};--tilo-border:{};--tilo-focus:{};--tilo-accent:{};--tilo-accent-ink:{};--tilo-accent-hover:{};--tilo-accent-pressed:{};--tilo-on-accent:{};--tilo-radius:{:.1}px;--tilo-control-radius:{}px;--tilo-item-radius:{}px;{type_roles}}}",
         tint(content, true, false),
         tint(content, false, true),
         rgba(colors.intent.selection),
@@ -381,6 +381,7 @@ pub fn theme_css(theme: &Theme) -> String {
         rgba(theme.border_standard),
         rgba(theme.border_focus),
         rgba(colors.intent.accent),
+        rgba(colors.intent.accent_ink),
         rgba(colors.intent.accent_hover),
         rgba(colors.intent.accent_pressed),
         rgba(colors.intent.on_accent),

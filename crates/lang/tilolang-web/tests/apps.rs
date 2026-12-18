@@ -1029,7 +1029,7 @@ fn unified_web_renderer_opens_real_apps_through_ui_registry() {
             body.len()
         );
         assert!(
-            css.contains("--tilo-accent"),
+            css.contains("--tilo-accent:") && css.contains("--tilo-accent-ink:"),
             "{root}: missing theme tokens in css"
         );
         let h = u32::try_from(answer["handle"].as_u64().expect("handle")).expect("u32 handle");
