@@ -25,6 +25,9 @@ import sys
 import tomllib
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from rust_source import blank_test_items, code_only  # noqa: E402
+
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -95,6 +98,62 @@ def window_tree_reaches_adapter(source: str) -> bool:
     return bool(
         re.search(r"let\s+mut\s+update\s*=\s*app\.build_a11y_tree_update\(scale\);", body)
         and re.search(r"tilo_ui_base::accesskit_bridge::native_tree_update\(update\)\s*$", body)
+    )
+
+
+def follows(source: str, function: str, *steps: str, result: str = "") -> bool:
+    """Require the connected steps in one production body, independent of rustfmt layout."""
+    def compact(text: str) -> str:
+        return re.sub(r",(?=[)}])", "", "".join(text.split()))
+
+    body = compact(function_body(blank_test_items(code_only(source)), function) or "")
+    for step in steps:
+        _, found, body = body.partition(compact(step))
+        if not found:
+            return False
+    return body.endswith(compact(result))
+
+
+def sends_window_edits(source: str) -> bool:
+    """The controls and published resources have separate histories, then travel together."""
+    return follows(
+        source, "send_accessibility_tree",
+        "let (mut tree, publishes) = self.build_a11y_controls(self.accessibility.export_scale);",
+        "if publishes {",
+        "let (nodes, holds) = tilo_ui_base::accesskit_bridge::resource_nodes(&self.collect_declared_resources());",
+        "published = changed_since(&mut told, nodes); top = holds;",
+        "publish_beside(&mut tree, (Vec::new(), top.clone()));",
+        "let mut nodes = changed_since(&mut self.floating.accessibility_nodes, "
+        "std::mem::take(&mut tree.nodes)); nodes.append(&mut published);",
+        "let said = Some((name.clone(), tree.focus));",
+        result="tree.nodes = nodes; client.send("
+        "&crate::floating_surface::FloatingSurfaceClientMessage::AccessibilityTree { tree, name, instance })",
+    ) and follows(
+        source, "changed_since",
+        "if before.get(&id) != Some(&node) { changed.push((id, node.clone())); }",
+        result="told.insert(id, node); } changed",
+    )
+
+
+def exports_window_edits(source: str) -> bool:
+    """Only successive frames on the same connection share nodes. Publish the reachable tree."""
+    return follows(
+        source, "set",
+        "let before = self.windows.remove(&instance);",
+        "let tree = match before { Some(window) if window.connection == connection "
+        "=> changed(window.tree, tree), _ => tree };",
+        result="self.windows.insert(instance, AppWindow { name, tree, connection, revision }); modal",
+    ) and follows(
+        source, "changed",
+        "before.nodes.into_iter().collect(); nodes.extend(update.nodes);",
+        "root.into_iter().collect();",
+        "while let Some(id) = open.pop() { if let Some(node) = nodes.remove(&id) {",
+        "open.extend(node.children().iter().rev()); reached.push((id, node));",
+        result="TreeUpdate { nodes: reached, tree: update.tree.or(before.tree), ..update }",
+    ) and follows(
+        source, "publish_apps",
+        "let mut tree = window.tree.clone();",
+        "exported.adapter.update_if_active(|| tree);",
     )
 
 
@@ -191,11 +250,7 @@ def audit(root: Path = ROOT) -> list[str]:
     window_targets = (
         root / "crates/ui/ui-app/src/app/window_targets.rs"
     ).read_text(encoding="utf-8")
-    send_tree = function_body(window_targets, "send_accessibility_tree") or ""
-    if not (
-        re.search(r"build_a11y_tree_update\(scale\)", send_tree)
-        and "AccessibilityTree" in send_tree
-    ):
+    if not sends_window_edits(window_targets):
         errors.append(
             "crates/ui/ui-app/src/app/window_targets.rs: the window does not send "
             "its accessibility tree to the session over its shell-ui connection"
@@ -203,7 +258,7 @@ def audit(root: Path = ROOT) -> list[str]:
     floating = (root / "crates/ui/ui-app/src/app/floating.rs").read_text(
         encoding="utf-8"
     )
-    if not re.search(r"self\.send_accessibility_tree\(client, instance\)", floating):
+    if not follows(floating, "send_pending_floating_requests", "self.send_accessibility_tree(client, instance)?;"):
         errors.append(
             "crates/ui/ui-app/src/app/floating.rs: the window never sends its "
             "accessibility tree on its shell-ui connection"
@@ -232,7 +287,8 @@ def audit(root: Path = ROOT) -> list[str]:
     if not (
         "pub(crate) struct WindowExports" in session_a11y
         and "accesskit_unix::Adapter::new" in session_a11y
-        and "push_action" in session_a11y
+        and follows(session_a11y, "answer", "exports.push_action(instance, request);")
+        and exports_window_edits(session_a11y)
     ):
         errors.append(
             "crates/desktop/session/src/a11y.rs: the session does not publish app "
@@ -242,7 +298,12 @@ def audit(root: Path = ROOT) -> list[str]:
         encoding="utf-8"
     )
     if not (
-        "FloatingSurfaceClientMessage::AccessibilityTree" in session_tabs
+        follows(
+            session_tabs, "answer",
+            "FloatingSurfaceClientMessage::AccessibilityTree { tree, name: window, .. } => {",
+            "let attributed = own.or_else(|| speaks_for.filter(|named| instance == Some(*named)));",
+            "match attributed { Some(tab) => { let modal = self.windows.set(tab, connection, window, tree);",
+        )
         and "deliver_accessibility_now" in session_tabs
     ):
         errors.append(

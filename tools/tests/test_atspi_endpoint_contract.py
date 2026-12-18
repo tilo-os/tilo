@@ -64,7 +64,8 @@ class AtspiEndpointContractTests(unittest.TestCase):
             self.assertEqual(contract.external_client_errors(root), [
                 "os/dev/vm.sh: the VM harness does not deliver the external AT-SPI client into the guest"])
 
-    def audit_update(self, update, *, source="crates/ui/ui-app/src/app.rs", cargo='accesskit_winit = "0.34.0"'):
+    def audit_update(self, update, *, source="crates/ui/ui-app/src/app.rs",
+                     cargo='accesskit_winit = "0.34.0"', change=None):
         # Every graph this contract reads needs the tree's serde wire: the Linux
         # endpoint is the session, and the window sends its tree to it.
         if "accesskit = " not in cargo:
@@ -112,11 +113,45 @@ class AtspiEndpointContractTests(unittest.TestCase):
                 "os/Containerfile",
             ):
                 files[name] = (repository / name).read_text(encoding="utf-8")
+            if change:
+                path, original, replacement = change
+                self.assertEqual(files[path].count(original), 1)
+                files[path] = files[path].replace(original, replacement)
             for name, source in files.items():
                 path = root / name
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_text(source, encoding="utf-8")
             return contract.audit(root)
+
+    def test_a_window_edit_must_reach_the_same_connections_export(self):
+        sender = "crates/ui/ui-app/src/app/window_targets.rs"
+        pump = "crates/ui/ui-app/src/app/floating.rs"
+        tabs = "crates/desktop/session/src/app_tabs.rs"
+        session = "crates/desktop/session/src/a11y.rs"
+        self.assertEqual(self.audit_update(self.NATIVE_UPDATE), [])
+        for path, original, replacement in (
+            (pump, "self.send_accessibility_tree(client, instance)?;",
+             "// self.send_accessibility_tree(client, instance)?;"),
+            (sender, "self.build_a11y_controls(self.accessibility.export_scale)",
+             "unrelated() /* self.build_a11y_controls(self.accessibility.export_scale) */"),
+            (sender, "changed.push((id, node.clone()));", "drop(node.clone());"),
+            (sender, "nodes.append(&mut published);", "drop(published);"),
+            (sender, "let said = Some((name.clone(), tree.focus));", "let said = None;"),
+            (sender, "tree.nodes = nodes;", "tree.nodes.clear();"),
+            (sender, "tree,\n                name,\n                instance,",
+             "tree: unrelated(), name, instance,"),
+            (tabs, "self.windows.set(tab, connection, window, tree)", "false"),
+            (session, "window.connection == connection", "true"),
+            (session, "changed(window.tree, tree)", "tree"),
+            (session, "nodes.extend(update.nodes);", "/* nodes.extend(update.nodes); */"),
+            (session, "nodes: reached,", "nodes: Vec::new(),"),
+            (session, "exported.adapter.update_if_active(|| tree);",
+             "exported.adapter.update_if_active(|| unrelated());"),
+        ):
+            with self.subTest(path=path, removed=original):
+                errors = self.audit_update(self.NATIVE_UPDATE, change=(path, original, replacement))
+                self.assertEqual(len(errors), 1, errors)
+                self.assertTrue(errors[0].startswith(path + ":"), errors)
 
     def test_atspi_endpoint_contract_requires_a_default_connected_native_update_path(self):
         with self.subTest(phase='native update reaches adapter with both rustfmt shapes'):

@@ -912,6 +912,67 @@ mod tests {
         );
     }
 
+    /// A real field edit travels on shell-ui as a partial update. The session still exposes
+    /// the untouched button alongside the focused field and its new value.
+    #[test]
+    fn an_edit_reaches_the_sessions_window_tree_over_shell_ui() {
+        use std::io::{BufRead as _, BufReader};
+        use std::os::unix::net::UnixStream;
+        use ui::floating_surface::{FloatingSurfaceClientMessage, FloatingSurfaceServiceClient};
+        use ui::widget::{Button, Column, TextInput};
+
+        let input = TextInput::new(vec![tilo_ui_base::presence::PathSegment::Field(
+            "title".into(),
+        )])
+        .with_id("title")
+        .with_accessible_name("Title");
+        let mut driver = ui::headless::harness(
+            Column::new()
+                .push(Box::new(ui::testing::OwnedText::new("title", input)))
+                .push(Box::new(Button::new("save", "Save"))),
+        );
+        let (app, session) = UnixStream::pair().expect("a shell-ui pair");
+        let client = FloatingSurfaceServiceClient::from_stream(app).expect("a shell-ui client");
+        driver.app_mut().test_floating_service_connection(client);
+        driver.app_mut().test_pump_floating_service();
+        driver.click_named("title").expect("the title field");
+        driver.type_text("Milk");
+        driver.app_mut().test_pump_floating_service();
+        drop(driver);
+
+        let mut exports = WindowExports::default();
+        let mut edited = false;
+        for line in BufReader::new(session).lines() {
+            let frame = serde_json::from_str(&line.expect("a frame")).expect("a shell-ui message");
+            if let FloatingSurfaceClientMessage::AccessibilityTree { tree, name, .. } = frame {
+                if tree.nodes.iter().any(|(id, node)| {
+                    *id == tree.focus
+                        && node.role() == Role::TextInput
+                        && node.value() == Some("Milk")
+                }) {
+                    assert!(
+                        !tree
+                            .nodes
+                            .iter()
+                            .any(|(_, node)| node.label() == Some("Save"))
+                    );
+                    edited = true;
+                }
+                exports.set(4, 9, name, tree);
+            }
+        }
+        assert!(edited, "the focused edit itself crossed the connection");
+        let tree = &exports.windows.get(&4).expect("a published window").tree;
+        assert!(tree.nodes.iter().any(|(id, node)| {
+            *id == tree.focus && node.label() == Some("Title") && node.value() == Some("Milk")
+        }));
+        assert!(
+            tree.nodes
+                .iter()
+                .any(|(_, node)| node.label() == Some("Save"))
+        );
+    }
+
     /// Every callback the adapter makes from its own thread leaves its request for the loop and
     /// wakes it: an idle desktop answers assistive technology without waiting for the next
     /// unrelated input.
