@@ -2198,8 +2198,8 @@ view composer_bar(
     let skills = chat.conversations.skills.filter(s -> s.name.trim() != "")
     // Keep the draft in the transcript's reading column even before the
     // first message mounts a list. Sending must not move the controls.
-    stack(align: .center) {
-        stack(gap: .tight, align: .stretch, max: 40rem) {
+    row(distribute: .center) {
+        stack(gap: .tight, align: .stretch, max: 40rem, fill) {
             if let r = active_reply {
                 std.reply_banner(r, cancel: set(replying, .none))
             }
