@@ -100,6 +100,7 @@ pub struct Button {
     primary_on_hover: bool,
     toggled: Option<bool>,
     shortcut: Option<tilo_ui_base::platform::Shortcut>,
+    header_action: bool,
     /// The width `measure` settled on, pinned onto the node so a stretching
     /// parent cannot widen an intrinsic button.
     measured_width: Option<f32>,
@@ -246,6 +247,7 @@ impl Button {
             menu_open: false,
             shows_choice: false,
             shortcut: None,
+            header_action: false,
             measured_width: None,
             control_size: ControlSize::Regular,
             metrics: FaceMetrics::stock(ControlSize::Regular),
@@ -353,7 +355,26 @@ impl Button {
     }
 
     pub fn declared_key(&self) -> Option<tilo_ui_base::platform::Shortcut> {
-        self.shortcut.clone()
+        self.action_shortcut().cloned()
+    }
+
+    fn action_shortcut(&self) -> Option<&tilo_ui_base::platform::Shortcut> {
+        self.shortcut
+            .as_ref()
+            .or_else(|| self.compact_presentation.as_ref()?.3.as_ref())
+    }
+
+    /// Headers keep shortcuts in tooltips and the overflow menu. Reserve
+    /// the face for the command name even when the header has ample room.
+    pub fn use_header_presentation(&mut self) {
+        if !self.header_action {
+            self.header_action = true;
+            if self.shortcut.is_some() {
+                self.measured_width = None;
+                self.layout_dirty = true;
+                self.dirty = true;
+            }
+        }
     }
 
     /// Why it cannot be pressed now, where that says more than its label.
@@ -2551,7 +2572,7 @@ impl Button {
             // key still works, including on a phone with an attached keyboard.
             self.shortcut
                 .as_ref()
-                .filter(|_| self.interaction.supports_hover())
+                .filter(|_| !self.header_action && self.interaction.supports_hover())
                 .map(shortcut_text),
         )
     }
@@ -3326,6 +3347,20 @@ impl Widget for Button {
     }
 
     fn tooltip(&self) -> Option<std::borrow::Cow<'_, str>> {
+        if self.header_action
+            && let Some(key) = self.action_shortcut()
+        {
+            let title = self
+                .tooltip
+                .as_deref()
+                .or(self.accessible_name.as_deref())
+                .unwrap_or(&self.label);
+            return Some(std::borrow::Cow::Owned(format!(
+                "{} ({})",
+                localized_label(title),
+                shortcut_text(key)
+            )));
+        }
         self.tooltip.as_deref().map(std::borrow::Cow::Borrowed)
     }
 

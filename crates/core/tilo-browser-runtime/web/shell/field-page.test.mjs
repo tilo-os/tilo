@@ -5200,6 +5200,40 @@ test('a split drag follows the workspace and cancels when a pane closes', async 
     [[2,1,'song','queue','drop']]);
 });
 
+test('a channel keeps both activity reviews in one layout when the workspace drawer opens', async t => {
+  const review = key => `<div class="w-menu-wrap w-catch-up">
+    <button class="w-change-mark" data-a="menu_toggle" data-k="${key}">${key}</button></div>`;
+  const header = (lead, key) => `<header class="w-nav-head"><div class="w-nav-head-lead">${lead}</div>
+    <div class="w-nav-actions">${review(key)}<details class="w-overflow-menu"><summary>More</summary>
+    <div class="w-menu-popup"><button>${key} actions</button></div></details></div></header>`;
+  const body = `<div class="w-nav-shell has-sidebar"><div class="w-nav-columns">
+    <aside class="w-nav-sidebar"><div class="w-nav-pane-body">Channels</div></aside>
+    <main class="w-nav-main">${header('<button data-a="toggle_sidebar" class="w-sidebar-toggle">Channels</button>', 'Workspace')}
+    <div class="w-nav-content"><div class="w-nav-shell"><div class="w-nav-columns"><main class="w-nav-main">
+      ${header('<button data-a="back" aria-label="Back"><span>Back</span></button><h1 class="w-nav-title">Design</h1>', 'Channel')}
+      <div class="w-nav-content">Messages</div>
+    </main></div></div></div></main></div></div>`;
+  const tab = await fixture(t, `
+    export default function init() {}
+    export function web_open_app(){return JSON.stringify({ok:true,handle:1,body:${JSON.stringify(body)}})}
+    export function web_act(_, raw){const {kind,key}=JSON.parse(raw);window.commands.push([kind,key]);return web_open_app()}
+    export function web_close_app(){}
+  `);
+  await tab.send('Emulation.setDeviceMetricsOverride',{width:390,height:844,deviceScaleFactor:1,mobile:false});
+  const result = await tab.evaluate(`(async()=>{
+    const {mountTilolangApp}=await import('/shell/tilolang-view.mjs');
+    window.commands=[];
+    await new Promise(onReady=>mountTilolangApp({container:document.body,appDir:'apps/tl/chat',
+      appId:'so.tilo.chat',client:{onChanges(){return ()=>{};}},onReady}));
+    document.querySelector('.w-nav-head .w-change-mark').click();
+    document.querySelector('.w-sidebar-toggle').click();
+    document.querySelector('.w-nav-sidebar .w-change-mark').click();
+    return [document.querySelectorAll('.w-nav-head').length,document.querySelector('.has-sidebar').dataset.drawerOpen,
+      window.commands,[...document.querySelectorAll('.w-menu-popup button')].map(b=>b.textContent)];
+  })()`);
+  assert.deepEqual(result,[1,'true',[['menu_toggle','Channel'],['menu_toggle','Workspace']],['Channel actions','Workspace actions']]);
+});
+
 test('an opened playlist has one header with Back, search and both menus', async t => {
   const menu = name => `<details class="w-overflow-menu"><summary>More</summary>
     <div class="w-menu-popup"><button data-ev="press" data-k="${name}">${name}</button></div></details>`;

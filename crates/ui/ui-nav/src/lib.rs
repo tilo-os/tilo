@@ -376,6 +376,11 @@ impl Header {
                 }
             }
         }
+        for action in &mut actions {
+            if let Some(button) = button_of_mut(action.as_mut()) {
+                button.use_header_presentation();
+            }
+        }
         self.actions = actions;
     }
 }

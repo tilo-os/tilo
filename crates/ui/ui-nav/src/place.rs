@@ -225,11 +225,14 @@ fn place_header(
         if let Some(index) = index_of(Part::Action(column, i)) {
             let widget = ctx.widget(index);
             let strip = widget.and_then(super::hosted_toolbar).is_some();
+            let activity = widget.is_some_and(super::change_mark);
             let control = widget.is_some_and(|action| {
-                (super::button_of(action).is_none() || super::change_mark(action))
-                    && !super::link_action(action)
+                (super::button_of(action).is_none() || activity) && !super::link_action(action)
             });
             let (w, h) = measure(ctx, index, Some(avail))?;
+            // A change can quote a whole message. Match the web catch-up
+            // control and preserve its full label in the tooltip and review.
+            let w = if activity { w.min(216.0) } else { w };
             // A row weighs an action it has no face for by nothing: one measured before its
             // label's metrics arrive answers nothing, and folding it on that width is a press
             // no person can make and no reader can name. Such an action stands as the row's

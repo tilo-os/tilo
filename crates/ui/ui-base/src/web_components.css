@@ -1711,6 +1711,22 @@ button.w-change-mark {
 }
 .w-change-label { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .w-catch-up > .w-change-mark { max-width: 216px; }
+.w-nav-sidebar > .w-catch-up {
+  flex: none;
+  margin: 6px 8px 0;
+  & > .w-change-mark {
+    max-width: 100%;
+    justify-content: flex-start;
+    & .w-change-label { display: block; }
+  }
+  & > .w-popover-body {
+    inset: calc(100% + 4px) 0 auto;
+    min-width: 0;
+    max-height: min(360px, 60dvh);
+    overscroll-behavior: contain;
+    & > * { flex-shrink: 0; }
+  }
+}
 :is(.w-nav-head, .w-nav-pane-head):has(.w-catch-up.open) {
   position: relative;
   z-index: 60;
@@ -3629,9 +3645,7 @@ button.w-quote-lines:hover .w-quote-body { color: inherit; }
 /* Size shortcuts to the header itself, including a narrow app inside
    a wide desktop. Keep the command name available to assistive tech. */
 .w-nav-head { container: nav-head / inline-size; }
-@container nav-head (width < 460px) {
-  .w-nav-actions > .w-btn > .w-kbd { display: none; }
-}
+.w-nav-actions > .w-btn > .w-kbd { display: none; }
 @container nav-head (width < 320px) {
   .w-nav-actions > .w-btn.primary:has(> .tilo-glyph) {
     width: 44px; padding-inline: 0;

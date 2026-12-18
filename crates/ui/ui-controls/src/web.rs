@@ -157,14 +157,16 @@ impl WebRender for Button {
         {
             let _ = write!(out, " aria-label=\"{}\"", escape(name));
         }
-        if let Some(desc) = props
+        let shortcut = props.key.as_deref().filter(|s| !s.trim().is_empty());
+        let description = props
             .description
             .as_deref()
-            .filter(|s| !s.trim().is_empty())
-        {
-            let _ = write!(out, " title=\"{}\"", escape(desc));
-        } else if props.icon_only && !props.label.is_empty() {
-            let _ = write!(out, " title=\"{}\"", escape(&props.label));
+            .filter(|s| !s.trim().is_empty());
+        let title = description.or(a11y_label).unwrap_or(&props.label);
+        if let Some(key) = shortcut {
+            let _ = write!(out, " title=\"{} ({})\"", escape(title), escape(key));
+        } else if (description.is_some() || props.icon_only) && !title.is_empty() {
+            let _ = write!(out, " title=\"{}\"", escape(title));
         }
         live_attr(props.live, out);
         out.push('>');
@@ -203,7 +205,7 @@ impl WebRender for Button {
             let _ = write!(out, "<span class=\"{dot_cls}\"></span>");
         }
         if !props.icon_only
-            && let Some(shortcut) = props.key.as_deref().filter(|s| !s.trim().is_empty())
+            && let Some(shortcut) = shortcut
         {
             let _ = write!(out, "<kbd class=\"w-kbd\">{}</kbd>", escape(shortcut));
         }

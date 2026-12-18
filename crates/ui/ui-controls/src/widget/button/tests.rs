@@ -974,6 +974,38 @@ tilo_test_env::scenario! {
 }
 
 #[test]
+fn a_header_keeps_the_shortcut_available_as_its_button_folds() {
+    use tilo_ui_base::interaction::InteractionEnvironment;
+    use tilo_ui_base::platform::Shortcut;
+    let mut text = TextRenderer::new();
+    let key = Shortcut::from("Ctrl+Shift+T");
+    let mut button = Button::new("threads", "Threads")
+        .with_icon(tilo_ui_base::icons::Icon::MessageSquare)
+        .shortcut_hint(key.clone());
+    button.set_interaction_environment(InteractionEnvironment::POINTER);
+    let inline = button.intrinsic_width(&mut text);
+    button.use_header_presentation();
+    let labelled = button.intrinsic_width(&mut text);
+    assert!(labelled < inline);
+    let expected = format!("Threads ({})", shortcut_text(&key));
+    for compact in [false, true, false] {
+        button.set_compact_toolbar_presentation(compact);
+        assert_eq!(button.declared_key().as_ref(), Some(&key));
+        assert_eq!(Widget::tooltip(&button).as_deref(), Some(expected.as_str()));
+        assert_eq!(
+            Widget::accessibility(&button).unwrap().name.as_deref(),
+            Some("Threads")
+        );
+        let width = button.intrinsic_width(&mut text);
+        if compact {
+            assert!(width < labelled);
+        } else {
+            assert_eq!(width.to_bits(), labelled.to_bits());
+        }
+    }
+}
+
+#[test]
 fn a_view_declared_key_shows_as_the_buttons_shortcut_hint() {
     use super::component::ButtonProps;
     use tilo_ui_base::component::Described;

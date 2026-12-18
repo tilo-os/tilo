@@ -1138,11 +1138,16 @@ function composePageHeaders(root) {
     const back = lead.querySelector(':scope > [data-a="back"]');
     const actions = toolbar?.querySelector(':scope > .w-overflow-menu > .w-menu-popup');
     if (!toggle || !actions) continue;
+    // Keep workspace activity with its navigation. Each review needs its
+    // own popover anchor, including when the detail has activity too.
+    const activity = toolbar.querySelector(':scope > .w-catch-up');
+    const places = header.parentElement.parentElement.querySelector(':scope > .w-nav-sidebar > .w-nav-pane-body');
+    if (activity && !places) continue;
     // A pushed detail replaces the library title. Keep the drawer and
     // search reachable, and let the detail own the single action menu.
     if (back && !header.closest('.has-overview')) {
       if (parent.querySelector(':scope > :not(.w-sidebar-toggle,.w-nav-title)') ||
-          toolbar.querySelector(':scope > :not(.w-overflow-menu,button[data-a="search"])')) continue;
+          toolbar.querySelector(':scope > :not(.w-overflow-menu,.w-catch-up,button[data-a="search"])')) continue;
       const title = lead.querySelector(':scope > .w-nav-title');
       const heading = inner.parentElement.querySelector(':scope > .w-nav-content .w-text.role-title');
       const destination = parent.querySelector(':scope > .w-nav-title')?.textContent;
@@ -1157,7 +1162,8 @@ function composePageHeaders(root) {
       if (!inner.querySelector('button[data-a="search"]')) {
         for (const button of search) menu.parentElement.before(button);
       }
-    } else if (parent.childElementCount !== 1 || toolbar.childElementCount !== 1) continue;
+    } else if (parent.childElementCount !== 1 || toolbar.childElementCount !== (activity ? 2 : 1)) continue;
+    if (activity) places.before(activity);
     toggle.setAttribute('data-outer-nav','');
     lead.prepend(toggle);
     const divider = root.ownerDocument.createElement('div');
