@@ -590,9 +590,9 @@ test('a direct question follows its signed result without consuming later input'
     let draft = '';
     function draw(pressed = []) {
       return JSON.stringify({ok:true, handle:1, pressed,
-        body:'<div><textarea class="w-rich-input" data-submit="1" data-a="edit" data-k="ask"'
+        body:'<div class="w-docked-foot"><textarea class="w-rich-input" data-submit="1" data-a="edit" data-k="ask"'
           + ' data-record="root-assistant">' + draft + '</textarea>'
-          + '<button class="primary" data-record="root-assistant" data-k="send" data-ev="press">Send</button></div>'});
+          + '<button class="w-btn plain icon-only" data-icon="send" data-record="root-assistant" data-k="send" data-ev="press" aria-label="Send"><svg class="tilo-glyph"></svg></button></div>'});
     }
     export function web_open_app() { return draw(); }
     export function web_close_app() {}
@@ -629,6 +629,8 @@ test('a direct question follows its signed result without consuming later input'
     });
   })()`);
   await tab.waitFor('!!document.querySelector("textarea")');
+  const css = readFileSync(new URL('../../../../ui/ui-base/src/web_components.css', import.meta.url), 'utf8');
+  await tab.evaluate(`document.head.appendChild(document.createElement('style')).textContent = ${JSON.stringify(css)};true`);
   await tab.evaluate('window.field = document.querySelector("textarea"); field.focus()');
   const type = text => tab.send('Input.insertText', {text});
   const enter = async () => {
@@ -638,11 +640,20 @@ test('a direct question follows its signed result without consuming later input'
   await type('First');
   await enter();
   await tab.waitFor('sent.length === 1');
+  assert.deepEqual(await tab.evaluate(`(async () => {
+    const button = field.parentElement.querySelector('button[data-icon=send]');
+    // CSS animation completion doesn't mutate the document. Wait only
+    // for the finite delay, leaving the progress ring running.
+    await Promise.all(button.getAnimations({subtree:true})
+      .filter(a => Number.isFinite(a.effect.getComputedTiming().endTime)).map(a => a.finished));
+    return [field.ariaBusy, getComputedStyle(button.firstElementChild).visibility,
+      getComputedStyle(button, '::after').visibility];
+  })()`), ['true', 'hidden', 'visible']);
   await enter();
   await tab.evaluate('other.focus()');
   await type('Elsewhere');
   await tab.evaluate('settle(true)');
-  await tab.waitFor('field.value === ""');
+  await tab.waitFor('field.value === "" && !field.ariaBusy');
   assert.deepEqual(await tab.evaluate('[sent, other.value, other === document.activeElement]'),
     [[['so.tilo.chat', 'write_to', 'First']], 'Elsewhere', true]);
 
@@ -652,6 +663,7 @@ test('a direct question follows its signed result without consuming later input'
   await tab.waitFor('sent.length === 2');
   await tab.evaluate('field.select()');
   await type('Next');
+  assert.equal(await tab.evaluate('field.ariaBusy'), null);
   await tab.evaluate('settle(true); window.existing = true');
   await enter();
   await tab.waitFor('sent.length === 3 && !field.value');
@@ -660,7 +672,7 @@ test('a direct question follows its signed result without consuming later input'
   ]);
   await tab.evaluate('settle(false)');
   await tab.waitFor('notices.length === 1');
-  assert.equal(await tab.evaluate('field.value'), 'Next');
+  assert.deepEqual(await tab.evaluate('[field.value, field.ariaBusy]'), ['Next', null]);
   await tab.evaluate('peer.resourceScope = undefined');
   await enter();
   assert.deepEqual(await tab.evaluate('[field.value, sent.length, notices.length]'), ['Next', 3, 2]);

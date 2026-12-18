@@ -428,6 +428,8 @@ function morphNode(existing, next, activeEl, preserveInputValue) {
   );
   for (const attr of existing.getAttributeNames()) {
     if (attr === 'open' && keepOpen) continue;
+    if (attr === 'aria-busy' && existing.matches('textarea.w-rich-input[data-submit]') &&
+        existing.dataset.record === next.dataset.record && existing.dataset.k === next.dataset.k) continue;
     if (attr === 'disabled' && existing.classList.contains('w-tool-page')) continue;
     if ((attr === 'data-paged' || attr === 'data-slots') && existing.classList.contains('document-tools')) continue;
     if (attr === 'data-show' && existing.classList.contains('w-history-jump')) continue;
@@ -3304,6 +3306,7 @@ export function mountTilolangApp({
     const {field, record, key, text} = draft;
     if (pendingQuestions.get(field) !== draft) return;
     pendingQuestions.delete(field);
+    field.removeAttribute('aria-busy');
     if (!sameSession(draft) || !surface.contains(field)
         || field.dataset.k !== key || field.dataset.record !== record
         || field.value !== (sent ? text : '')) return;
@@ -3328,7 +3331,9 @@ export function mountTilolangApp({
     const field = row && row.querySelector(assistant
       ? ':scope > textarea.w-rich-input[data-submit][data-record][data-a="edit"]:not([data-field])'
       : ':scope > textarea.w-rich-input[data-submit][data-field]');
-    const button = field && row.querySelector(':scope > button.primary[data-record]');
+    const button = field && row.querySelector(assistant
+      ? ':scope > button:is(.primary,[data-icon="send"])[data-record]'
+      : ':scope > button.primary[data-record]');
     if (!button || (control !== field && control !== button)) {
       sendWebCmd(cmd, {submitted});
       return;
@@ -4505,6 +4510,7 @@ export function mountTilolangApp({
               && (p.action === 'write_to' || p.action === 'send_with_files')
               && question.text && p.argument?.body === question.text) {
             pendingQuestions.set(question.field, question);
+            question.field.setAttribute('aria-busy', 'true');
             p._question = question;
           }
         }
@@ -5304,7 +5310,7 @@ export function mountTilolangApp({
   surface.addEventListener('input', ev => {
     const el = boundEditor(ev.target);
     if (el !== ev.target) el.value = proseText(ev.target);
-    pendingQuestions.delete(el);
+    if (pendingQuestions.delete(el)) el.removeAttribute('aria-busy');
     if (el?.matches?.(recordEditor)) lastEditorKey = el.dataset.k;
     if (el?.tagName === 'TEXTAREA' && (el.hasAttribute?.('data-autogrow') || el.closest?.('.w-docked-foot'))) {
       autogrowTextarea(el);

@@ -421,6 +421,30 @@ html, body {
     scale: .8;
   }
 }
+/* Give slow workspace sends a visible acknowledgement without moving the
+   draft, hiding Stop or flashing a spinner for a local round trip. */
+.w-docked-foot textarea.w-rich-input[aria-busy="true"] ~ .w-btn.icon-only[data-icon="send"] {
+  cursor: progress;
+  position: relative;
+  & > .tilo-glyph { visibility: hidden; animation: send-glyph 140ms; }
+  &::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    margin: auto;
+    width: 14px;
+    height: 14px;
+    border: 2px solid color-mix(in srgb, currentColor 28%, transparent);
+    border-top-color: currentColor;
+    border-radius: 50%;
+    animation: send-wait 140ms;
+    @media (prefers-reduced-motion: no-preference) {
+      animation: send-wait 140ms, w-spin .8s linear infinite;
+    }
+  }
+}
+@keyframes send-glyph { from, to { visibility: visible; } }
+@keyframes send-wait { from, to { visibility: hidden; } }
 .w-docked-foot textarea.w-rich-input::placeholder {
   color: var(--tilo-text-dim);
   opacity: 1;
