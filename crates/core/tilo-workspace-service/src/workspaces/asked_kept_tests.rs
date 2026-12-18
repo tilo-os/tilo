@@ -49,6 +49,9 @@ async fn question(
     workspace: &str,
     expected: collab_types::ContentRetention,
 ) -> tilo_actions::remote::asked::KeptAsk {
+    use automerge::{ROOT, ReadDoc as _};
+    use tilo_actions::remote::WORKSPACE_INVOCATIONS_PROVIDER;
+
     let device = workspaces.device_cert();
     let request = asked_request();
     let at = workspaces
@@ -73,16 +76,35 @@ async fn question(
             &ed25519_dalek::Signature::from_slice(&hex::decode(signature).unwrap()).unwrap(),
         )
         .unwrap();
+    // Marks from another device can arrive after the question. Follow the stored
+    // question's change hash to its envelope, independently of author and arrival order.
+    let bytes = workspaces
+        .resource_document(
+            workspace,
+            WORKSPACE_INVOCATIONS_PROVIDER,
+            super::asked_kept::RECORD,
+        )
+        .await
+        .unwrap()
+        .unwrap();
+    let doc = automerge::AutoCommit::load(&bytes).unwrap();
+    let (_, calls) = doc.get(ROOT, "calls").unwrap().unwrap();
+    let (_, op) = doc.get(&calls, &ask.at.record).unwrap().unwrap();
+    let change = doc.hash_for_opid(&op).unwrap();
     let history = workspaces
         .state(workspace)
         .await
         .unwrap()
         .publication()
         .sealed_history(
-            tilo_actions::remote::WORKSPACE_INVOCATIONS_PROVIDER,
+            WORKSPACE_INVOCATIONS_PROVIDER,
             &super::asked_kept::asked_document(),
         );
-    let write = history.last().unwrap();
+    let write = history
+        .iter()
+        .rev()
+        .find(|write| write.claims.iter().any(|claim| claim.change == change.0))
+        .expect("a signed envelope for this question");
     collab_types::crypto::verify_op(write).unwrap();
     assert_eq!(write.author.as_bytes(), &device.device_public_key);
     assert_eq!(write.encryption.unwrap().retention(), Some(expected));
