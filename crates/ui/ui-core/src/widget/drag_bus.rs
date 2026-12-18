@@ -42,8 +42,16 @@ struct Offered {
     landed: bool,
 }
 
+// Local artwork travels with the gesture, never in the payload a recipient
+// gets or the information shared with another device.
+pub(super) type PreviewTiles = std::sync::Arc<[tilo_ui_base::icons::Icon]>;
+struct Active {
+    flight: InFlight,
+    tiles: Option<PreviewTiles>,
+}
+
 thread_local! {
-    static IN_FLIGHT: RefCell<Option<InFlight>> = const { RefCell::new(None) };
+    static IN_FLIGHT: RefCell<Option<Active>> = const { RefCell::new(None) };
     static LANDED: RefCell<Option<Landed>> = const { RefCell::new(None) };
     static CARRIED_AWAY: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     static REVISION: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
@@ -111,23 +119,50 @@ pub fn carry_payload(
     pointer: Point,
     rect: Rect,
 ) {
-    publish(InFlight {
-        source: source.clone(),
-        payload,
-        label,
-        pointer,
-        runs: vec![(source, rect)],
-    });
+    carry_with_tiles(source, payload, label, pointer, rect, None);
+}
+
+pub(super) fn carry_with_tiles(
+    source: String,
+    payload: tilo_ui_base::dnd::DragPayload,
+    label: String,
+    pointer: Point,
+    rect: Rect,
+    tiles: Option<PreviewTiles>,
+) {
+    publish_with_tiles(
+        InFlight {
+            source: source.clone(),
+            payload,
+            label,
+            pointer,
+            runs: vec![(source, rect)],
+        },
+        tiles,
+    );
 }
 
 /// `run` lifted an item: everything else in the window may take it now.
-pub fn publish(mut in_flight: InFlight) {
+pub fn publish(in_flight: InFlight) {
+    publish_with_tiles(in_flight, None);
+}
+
+pub(super) fn preview_tiles() -> Option<PreviewTiles> {
+    IN_FLIGHT.with(|slot| slot.borrow().as_ref()?.tiles.clone())
+}
+
+fn publish_with_tiles(mut in_flight: InFlight, tiles: Option<PreviewTiles>) {
     let origin = origin();
     in_flight.pointer += origin;
     for run in &mut in_flight.runs {
         run.1 = run.1 + origin;
     }
-    IN_FLIGHT.with(|slot| *slot.borrow_mut() = Some(in_flight));
+    IN_FLIGHT.with(|slot| {
+        *slot.borrow_mut() = Some(Active {
+            flight: in_flight,
+            tiles,
+        })
+    });
     changed();
 }
 
@@ -137,7 +172,10 @@ pub fn moved(pointer: Point, run: (String, Rect)) {
     let origin = origin();
     let (pointer, run) = (pointer + origin, (run.0, run.1 + origin));
     IN_FLIGHT.with(|slot| {
-        if let Some(in_flight) = slot.borrow_mut().as_mut() {
+        if let Some(Active {
+            flight: in_flight, ..
+        }) = slot.borrow_mut().as_mut()
+        {
             in_flight.pointer = pointer;
             match in_flight.runs.iter_mut().find(|(key, _)| *key == run.0) {
                 Some(entry) => entry.1 = run.1,
@@ -152,7 +190,8 @@ pub fn moved(pointer: Point, run: (String, Rect)) {
 #[must_use]
 pub fn current() -> Option<InFlight> {
     let origin = origin();
-    let mut in_flight = IN_FLIGHT.with(|slot| slot.borrow().clone())?;
+    let mut in_flight =
+        IN_FLIGHT.with(|slot| slot.borrow().as_ref().map(|active| active.flight.clone()))?;
     in_flight.pointer -= origin;
     for run in &mut in_flight.runs {
         run.1 = run.1 - origin;
@@ -182,8 +221,8 @@ pub fn carried_to(pointer: Point) {
     let moved = IN_FLIGHT.with(|slot| {
         let mut slot = slot.borrow_mut();
         match slot.as_mut() {
-            Some(in_flight) => {
-                in_flight.pointer = pointer;
+            Some(active) => {
+                active.flight.pointer = pointer;
                 true
             }
             None => false,
@@ -204,11 +243,15 @@ pub fn let_go_here() -> bool {
         return false;
     }
     let landed = IN_FLIGHT.with(|slot| {
-        slot.borrow_mut().take().map(|in_flight| Landed {
-            source: in_flight.source,
-            payload: in_flight.payload,
-            pointer: in_flight.pointer,
-        })
+        slot.borrow_mut().take().map(
+            |Active {
+                 flight: in_flight, ..
+             }| Landed {
+                source: in_flight.source,
+                payload: in_flight.payload,
+                pointer: in_flight.pointer,
+            },
+        )
     });
     let Some(landed) = landed else {
         return false;

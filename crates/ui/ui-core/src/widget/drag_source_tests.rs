@@ -583,3 +583,70 @@ fn a_handle_activates_once_only_for_a_stationary_click() {
     laid.drag((at.x, at.y), (at.x, at.y));
     assert_eq!(queue.take().len(), 1);
 }
+
+#[test]
+fn a_dock_handle_paints_its_tiles_only_on_the_matching_guide_and_drops_once() {
+    use crate::widget::{DropTarget, DropTargetProps};
+    use tilo_ui_base::component::{Described, Event, Intent};
+    use tilo_ui_base::draw::DrawCtx;
+    use tilo_ui_base::presence::PresenceCtx;
+    use tilo_ui_base::text_render::TextRenderer;
+    use vello::kurbo::Affine;
+
+    let source = DragSource::from_props(
+        "handle",
+        DragSourceProps {
+            content: Some(Box::new(Spacer::fixed(40.0))),
+            resource: "dock".into(),
+            handle: true,
+            preview_tiles: vec!["notebook".into(), "mail".into()],
+            ..Default::default()
+        },
+    );
+    let mut held = Laid::of(source, 300.0, 400.0);
+    let queue = tilo_ui_base::Intents::default();
+    let mut lane = Laid::of(
+        DropTarget::from_props(
+            "lane",
+            DropTargetProps {
+                fill_height: true,
+                guide_for: vec!["dock".into()],
+                drop: Event::View(Intent::new(&queue, "lane", "drop")),
+                ..Default::default()
+            },
+        ),
+        84.0,
+        400.0,
+    );
+    let mut theme = tilo_ui_base::Theme::light();
+    theme.reduce_motion = true;
+    let mut text = TextRenderer::new();
+    let mut overlay = |lane: &mut Laid| {
+        lane.update();
+        let mut scene = vello::Scene::new();
+        let presence = PresenceCtx::empty();
+        let mut ctx = DrawCtx::new(
+            &mut scene,
+            Affine::IDENTITY,
+            &mut text,
+            &theme,
+            presence.draw_env(),
+        );
+        lane.widget.draw(&mut ctx);
+        lane.widget.draw_overlay(&mut ctx);
+        scene.encoding().draw_tags.len()
+    };
+    let rest = overlay(&mut lane);
+    let from = held.source_centre();
+    held.press_and_travel((from.x, from.y), (120.0, 160.0));
+    let rail = overlay(&mut lane);
+    assert!(rail > rest);
+    held.send(&tilo_ui_base::synthetic_input::cursor_moved(40.0, 160.0));
+    assert!(overlay(&mut lane) > rail + 2);
+    assert!(queue.take().is_empty());
+    held.release();
+    assert_eq!(overlay(&mut lane), rest);
+    lane.update();
+    assert_eq!(queue.take().len(), 1);
+    assert!(drag_bus::preview_tiles().is_none());
+}

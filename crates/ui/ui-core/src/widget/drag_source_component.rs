@@ -30,6 +30,9 @@ pub struct DragSourceProps {
     pub files: Vec<String>,
     /// A dedicated grip. A finger drag moves the resource immediately instead of scrolling the surrounding view.
     pub handle: bool,
+    /// App icon names in display order for the preview in an edge guide.
+    #[component(data)]
+    pub preview_tiles: Vec<String>,
     /// What it draws.
     #[component(part(default))]
     pub content: Option<Element>,
@@ -37,6 +40,20 @@ pub struct DragSourceProps {
     /// it. Reported so a source that wraps something inert still says what happened.
     #[component(event(press))]
     pub activate: Event,
+}
+
+fn tiles(names: &[String]) -> Option<super::super::drag_bus::PreviewTiles> {
+    if names.is_empty() {
+        return None;
+    }
+    // Only a screenful of icons can be visible in a guide.
+    Some(
+        names
+            .iter()
+            .take(128)
+            .filter_map(|name| tilo_ui_base::icons::Icon::from_name(name))
+            .collect(),
+    )
 }
 
 impl Described for DragSource {
@@ -48,6 +65,7 @@ impl Described for DragSource {
             title,
             files,
             handle,
+            preview_tiles,
             content,
             activate,
         } = props;
@@ -64,6 +82,7 @@ impl Described for DragSource {
         )
         .with_files(files.into_iter().map(std::path::PathBuf::from).collect());
         source.handle = handle;
+        source.preview_tiles = tiles(&preview_tiles);
         source.activate = activate;
         source
     }
@@ -74,10 +93,12 @@ impl Described for DragSource {
             title,
             files,
             handle,
+            preview_tiles,
             content,
             activate,
         } = props;
         self.handle = handle;
+        self.preview_tiles = tiles(&preview_tiles);
         self.activate = activate;
         self.set_content(
             content,

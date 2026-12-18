@@ -78,7 +78,12 @@ action dock_drop(s: Shell, held: host.Resource, edge: Edge) (label: "Move to edg
 
 /// Press a handle to select the element or drag it directly to another edge.
 view editor_handle(s: Shell, element: Text, address: Text, title: Text) {
-    ui.DragSource(address, title: title, handle: true) {
+    let tiles = if element == "dock" and s.dock_look == .tiles {
+        s.dock_items.filter(item -> item.pinned or s.dock_running).map(item -> item.icon)
+    } else if let dock = s.docks.find(d -> d.id() == element and d.look == .tiles) {
+        dock.items.map(item -> item.icon)
+    } else { [] }
+    ui.DragSource(address, title: title, handle: true, preview_tiles: tiles) {
         on activate: edit_desktop(s, element)
         if space.compact {
             row(min: 44dp, padding: .sibling, align: .center, distribute: .center) {

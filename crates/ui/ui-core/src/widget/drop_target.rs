@@ -117,6 +117,7 @@ pub struct DropTarget {
     guide_for: Vec<String>,
     guide_end: bool,
     guiding: bool,
+    preview: Option<super::drag_bus::PreviewTiles>,
     /// Keep the last insertion still while its ink fades away.
     last_over: Point,
     /// A spring can finish between frames. Repaint its endpoint once.
@@ -171,6 +172,7 @@ impl DropTarget {
             guide_for: Vec::new(),
             guide_end: false,
             guiding: false,
+            preview: None,
             last_over: Point::ZERO,
             painted: (0, 0),
             #[cfg(test)]
@@ -480,6 +482,11 @@ impl Decorator for DropTarget {
             self.last_over = pointer;
             label
         });
+        // Keep the last artwork through the closing animation. An unrelated
+        // offer can never supply a preview to this guide.
+        if guiding && over.is_some() {
+            self.preview = super::drag_bus::preview_tiles();
+        }
         if over != self.hovered {
             self.hovered = over;
             // A drag that has just come over the target rests on it from now: the moment it has
@@ -705,7 +712,26 @@ impl Decorator for DropTarget {
         let vertical = target.height() > target.width();
         let long = target.width().max(target.height());
         let short = target.width().min(target.height());
-        let reach = long.min(128.0) + (long - long.min(128.0)) * expansion;
+        if expansion == 0.0 && self.hovered.is_none() {
+            self.preview = None;
+        }
+        let icons = self.preview.as_deref().unwrap_or_default();
+        let count = icons
+            .len()
+            .min(tilo_ui_base::num::usize_of_f64((long / 28.0).floor()));
+        let pitch = if count == 0 {
+            0.0
+        } else {
+            short
+                .min(58.0)
+                .min(long / tilo_ui_base::num::f64_of_usize(count))
+        };
+        let open = if count == 0 {
+            long
+        } else {
+            pitch * tilo_ui_base::num::f64_of_usize(count)
+        };
+        let reach = long.min(128.0) + (open - long.min(128.0)) * expansion;
         let thickness = (line * 2.0).min(short);
         let depth = thickness + (short - thickness) * expansion;
         let size = if vertical {
@@ -723,15 +749,62 @@ impl Decorator for DropTarget {
         } else {
             centre.y += sign * travel;
         }
+        let corner = if count == 0 {
+            radius
+        } else {
+            radius.max(depth * 0.25)
+        };
         let rail = RoundedRect::from_rect(
             Rect::from_center_size(centre, size),
-            radius.min(depth / 2.0),
+            corner.min(depth / 2.0),
         );
         let amount = tilo_ui_base::num::f32_of_f64(expansion);
+        if count > 0 && expansion > 0.0 {
+            let opacity = alpha * amount;
+            scene.push_layer(
+                vello::peniko::Fill::NonZero,
+                vello::peniko::BlendMode::default(),
+                opacity,
+                transform,
+                &rail,
+            );
+            scene.fill(
+                vello::peniko::Fill::NonZero,
+                transform,
+                theme.tokens.colors.surfaces.overlay,
+                None,
+                &rail,
+            );
+            // The shared tile surface already provides its optical inset.
+            let side = pitch.min(depth);
+            for (index, icon) in icons.iter().take(count).enumerate() {
+                let offset = (tilo_ui_base::num::f64_of_usize(index) + 0.5) * pitch - open / 2.0;
+                let point = if vertical {
+                    centre + (0.0, offset)
+                } else {
+                    centre + (offset, 0.0)
+                };
+                let tile = Rect::from_center_size(point, (side, side));
+                tilo_ui_base::icons::tile::background(
+                    scene,
+                    transform,
+                    tile,
+                    theme,
+                    icon.name(),
+                    0.0,
+                );
+                let mark = tile.inflate(-side * 0.125, -side * 0.125);
+                if !tilo_ui_base::icons::tile::paint(scene, transform, mark, *icon) {
+                    icon.draw(scene, transform, mark, theme.tokens.colors.text_primary);
+                }
+            }
+            scene.pop_layer();
+        }
+        let tint = if count == 0 { 0.74 } else { 0.9 };
         scene.fill(
             vello::peniko::Fill::NonZero,
             transform,
-            colors.drop_line.with_alpha(alpha * (0.9 - 0.74 * amount)),
+            colors.drop_line.with_alpha(alpha * (0.9 - tint * amount)),
             None,
             &rail,
         );

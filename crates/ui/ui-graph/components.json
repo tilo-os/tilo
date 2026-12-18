@@ -1104,6 +1104,14 @@
           "name": "handle",
           "doc": "A dedicated grip. A finger drag moves the resource immediately instead of scrolling the surrounding view.",
           "type": "bool"
+        },
+        {
+          "name": "preview_tiles",
+          "doc": "App icon names in display order for the preview in an edge guide.",
+          "type": {
+            "list": "text"
+          },
+          "data": true
         }
       ],
       "parts": [

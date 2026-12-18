@@ -79,6 +79,7 @@ pub struct DragSource {
     key: String,
     rect: Rect,
     handle: bool,
+    preview_tiles: Option<super::drag_bus::PreviewTiles>,
     lift: Option<Lift>,
     activate: tilo_ui_base::component::Event,
     /// Where the pointer last was, in this widget's logical coordinates.
@@ -106,6 +107,7 @@ impl DragSource {
             key: key.into(),
             rect: Rect::ZERO,
             handle: false,
+            preview_tiles: None,
             lift: None,
             activate: tilo_ui_base::component::Event::None,
             cursor: Point::ZERO,
@@ -229,12 +231,13 @@ impl DragSource {
             return;
         }
         self.dirty = true;
-        crate::widget::drag_bus::carry_payload(
+        super::drag_bus::carry_with_tiles(
             self.key.clone(),
             self.payload(),
             self.title.clone(),
             point,
             self.rect,
+            self.preview_tiles.clone(),
         );
     }
 
