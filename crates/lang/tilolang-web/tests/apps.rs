@@ -1504,6 +1504,12 @@ fn minimizing_the_front_window_reveals_the_recent_app_and_updates_dock_descripti
     let initial = body(&app);
     assert!(initial.contains(r#"data-keep="p1""#));
     assert!(initial.contains(r#"aria-description="Switch to Lentil soup""#));
+    let mail = initial
+        .split('<')
+        .find(|tag| tag.starts_with("button ") && tag.contains(r#"data-icon="mail""#))
+        .expect("Mail shortcut");
+    assert!(mail.contains(r#"data-unread="3""#));
+    assert!(mail.contains(r#"aria-label="Mail, 3 new""#));
     let minimize = initial
         .split('<')
         .find(|tag| tag.starts_with("button ") && tag.contains(r#"aria-label="Minimize""#))

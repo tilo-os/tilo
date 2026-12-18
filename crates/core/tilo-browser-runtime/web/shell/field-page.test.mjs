@@ -2507,6 +2507,50 @@ test('a fixed taskbar keeps counters inside the band and touch targets clear of 
   }
 });
 
+test('new dock mail pulses once on the held shortcut without moving its hit target', async t => {
+  const tab = await dockFixture(t);
+  const point = await tab.evaluate(`(async () => {
+    const {morphChildren} = await import('/shell/tilolang-view.mjs');
+    const tile = document.querySelector('.w-magnify');
+    tile.setAttribute('data-fixed','');
+    window.mail = tile.querySelector('button');
+    window.unread = count => {
+      const next = tile.cloneNode(true);
+      const face = next.querySelector('button');
+      face.dataset.unread = count;
+      face.setAttribute('aria-label', 'Mail, ' + count + ' new');
+      face.innerHTML = '<span class="w-badge tone-accent">' + (count > 99 ? '99+' : count) + '</span>';
+      morphChildren(tile, next, document.activeElement, false);
+      return mail.querySelector('.w-badge');
+    };
+    window.pulses = badge => badge.getAnimations().filter(a => a.constructor === Animation);
+    const first = unread(100);
+    await Promise.all(first.getAnimations().map(a => a.finished));
+    const r = mail.getBoundingClientRect();
+    return {x:r.x+r.width/2, y:r.y+r.height/2};
+  })()`);
+  await tab.send('Input.dispatchMouseEvent',{type:'mousePressed',button:'left',buttons:1,clickCount:1,...point});
+  const feedback = await tab.evaluate(`(async () => {
+    const before = mail.getBoundingClientRect();
+    const rest = mail.querySelector('.w-badge').getBoundingClientRect().width;
+    const badge = unread(101);
+    const pulse = pulses(badge)[0];
+    pulse.pause();
+    pulse.currentTime = pulse.effect.getTiming().duration / 2;
+    const lifted = badge.getBoundingClientRect().width;
+    const burst = unread(104) === badge && pulses(badge).length === 1;
+    const still = mail.matches(':active') && mail.getBoundingClientRect().x === before.x &&
+      mail.getBoundingClientRect().width === before.width;
+    const read = unread(99);
+    return [burst,still,read.textContent,lifted > rest,pulses(read).length];
+  })()`);
+  assert.deepEqual(feedback,[true,true,'99',true,0]);
+  await tab.send('Emulation.setEmulatedMedia',{features:[{name:'prefers-reduced-motion',value:'reduce'}]});
+  await tab.waitFor("matchMedia('(prefers-reduced-motion: reduce)').matches && !pulses(mail.querySelector('.w-badge')).length", {timeout:3000});
+  assert.equal(await tab.evaluate("pulses(unread(105)).length"),0);
+  await tab.send('Input.dispatchMouseEvent',{type:'mouseReleased',button:'left',buttons:0,clickCount:1,...point});
+});
+
 test('dock marks stay outside the buttons and animate a change of focus in place', async t => {
   const tab = await dockFixture(t);
   const clearance = await tab.evaluate(`(() => {

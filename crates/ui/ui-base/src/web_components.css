@@ -5411,6 +5411,12 @@ button.w-quote-lines:hover .w-quote-body { color: inherit; }
   .w-magnify.tiled::before, .w-magnify .w-btn > * {
     transition: scale var(--tilo-move) var(--tilo-settle), translate var(--tilo-move) var(--tilo-settle);
   }
+  /* Follow the pressed corner while keeping the counter legible at every zoom. */
+  .w-magnify.tiled > .w-btn.tile:active:enabled > :is(.w-badge,.w-dot) {
+    translate: -1.5px 1.5px;
+    transition-duration: var(--tilo-fade);
+    &:dir(rtl) { translate: 1.5px 1.5px; }
+  }
   .w-magnify.tiled:has(.w-btn:active:enabled)::before,
   .w-magnify .w-btn:active:enabled > :is(.tile-mark, .tilo-glyph) {
     scale: .91;

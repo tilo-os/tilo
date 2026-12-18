@@ -95,6 +95,31 @@ fn render_faces(faces: &[tilo_ui_base::component::Person], out: &mut String) {
 
 // ── Button ──────────────────────────────────────────────────────────────────
 
+fn button_badge(props: &ButtonProps, out: &mut String) {
+    if let Some(count) = props.count
+        && count > 0
+    {
+        let badge_cls = if props.alert {
+            "w-badge tone-warning"
+        } else {
+            "w-badge tone-accent"
+        };
+        let display = if count > 99 {
+            "99+".to_owned()
+        } else {
+            count.to_string()
+        };
+        let _ = write!(out, "<span class=\"{badge_cls}\">{display}</span>");
+    } else if props.dot {
+        let dot_cls = if props.alert {
+            "w-dot tone-warning"
+        } else {
+            "w-dot tone-accent"
+        };
+        let _ = write!(out, "<span class=\"{dot_cls}\"></span>");
+    }
+}
+
 impl WebRender for Button {
     fn render_web(props: ButtonProps, ctx: &mut WebRenderCtx<'_>, out: &mut String) {
         let role = if props.role == Some(ButtonRole::Key) {
@@ -137,6 +162,18 @@ impl WebRender for Button {
             && let Some(icon) = props.icon
         {
             let _ = write!(out, " data-icon=\"{}\"", icon.name());
+        }
+        // Compare the live count even while both faces read 99+.
+        if props.role == Some(ButtonRole::Tile) && props.icon_only {
+            if let Some(count) = props.count.filter(|count| *count > 0) {
+                let _ = write!(out, " data-unread=\"{count}\"");
+            } else if props.dot {
+                out.push_str(if props.alert {
+                    " data-unread=\"alert\""
+                } else {
+                    " data-unread=\"dot\""
+                });
+            }
         }
         if let Some(weight) = fill_weight(ctx) {
             let _ = write!(out, " style=\"--button-fill:{weight}\" data-fill");
@@ -189,28 +226,7 @@ impl WebRender for Button {
         if !props.icon_only && props.faces.is_empty() && !props.label.is_empty() {
             let _ = write!(out, "<span>{}</span>", escape(&props.label));
         }
-        if let Some(count) = props.count
-            && count > 0
-        {
-            let badge_cls = if props.alert {
-                "w-badge tone-warning"
-            } else {
-                "w-badge tone-accent"
-            };
-            let display = if count > 99 {
-                "99+".to_owned()
-            } else {
-                count.to_string()
-            };
-            let _ = write!(out, "<span class=\"{badge_cls}\">{display}</span>");
-        } else if props.dot {
-            let dot_cls = if props.alert {
-                "w-dot tone-warning"
-            } else {
-                "w-dot tone-accent"
-            };
-            let _ = write!(out, "<span class=\"{dot_cls}\"></span>");
-        }
+        button_badge(&props, out);
         if !props.icon_only
             && let Some(shortcut) = shortcut
         {

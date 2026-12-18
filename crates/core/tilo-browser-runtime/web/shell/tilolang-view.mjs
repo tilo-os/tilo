@@ -416,6 +416,36 @@ function revealSwap(node, next) {
   };
 }
 
+// A new count belongs to the corner of the live button. Keep a burst
+// to one pulse and leave launch travel and the magnifier's transform alone.
+const badgePulses = new WeakMap();
+function updateBadge(button, before, after) {
+  const previous = badgePulses.get(button);
+  const arrived = after && (!before || after === 'alert' || Number(after) > (Number(before) || 0));
+  if (!arrived) {
+    previous?.cancel();
+    return;
+  }
+  const doc = button.ownerDocument;
+  if (doc.hidden || previous?.playState === 'running' || previous?.playState === 'paused') return;
+  const badge = button.querySelector(':scope > .w-badge, :scope > .w-dot');
+  if (!badge?.animate) return;
+  const reduced = doc.defaultView.matchMedia('(prefers-reduced-motion: reduce)');
+  if (reduced.matches) return;
+  const pulse = badge.animate([
+    {scale:'1', easing:'cubic-bezier(.2,.7,.3,1)'},
+    {scale:'1.06', offset:.3, easing:'ease-in-out'},
+    {scale:'1'},
+  ], {duration:300, composite:'add'});
+  badgePulses.set(button, pulse);
+  const cancel = () => pulse.cancel();
+  reduced.addEventListener('change', cancel);
+  pulse.onfinish = pulse.oncancel = () => {
+    reduced.removeEventListener('change', cancel);
+    if (badgePulses.get(button) === pulse) badgePulses.delete(button);
+  };
+}
+
 function morphNode(existing, next, activeEl, preserveInputValue) {
   if (existing.nodeType === 3 || existing.nodeType === 8) {
     if (existing.nodeValue !== next.nodeValue) existing.nodeValue = next.nodeValue;
@@ -459,6 +489,9 @@ function morphNode(existing, next, activeEl, preserveInputValue) {
   const isFocusedInput = activeEl === existing && (
     existing.tagName === 'INPUT' || existing.tagName === 'TEXTAREA' || existing.tagName === 'SELECT'
   );
+  const changedBadge = existing.tagName === 'BUTTON' && existing.dataset.unread !== next.dataset.unread &&
+    existing.dataset.icon === next.dataset.icon;
+  const priorCount = changedBadge && existing.dataset.unread;
   const previousFormat = existing.dataset?.richFormat;
   const nextNames = new Set(next.getAttributeNames());
   // The reader owns a native disclosure across streaming patches. When
@@ -554,6 +587,7 @@ function morphNode(existing, next, activeEl, preserveInputValue) {
   const selected = existing.classList.contains('w-seg-group') && existing.querySelector(':scope > .w-seg.active');
   morphChildren(existing, next, activeEl, preserveInputValue);
   if (selected) moveSelection(existing, selected);
+  if (changedBadge) updateBadge(existing, priorCount, existing.dataset.unread);
 }
 
 // Use the same signed workspace action as desktop. A display name does not bind a recipient.
