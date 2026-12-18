@@ -3049,6 +3049,9 @@ test('the Music package clip keeps playing through updates and releases its URL 
       constructor(url) {
         super(url);
         window.track = this;
+        // Keep the real decoder and clock on the silent sink. Raising volume
+        // must still change Audio.volume, even on a worker without speakers.
+        this.muted = true;
         // Exercise playhead motion between the browser's coarse time updates.
         this.addEventListener('timeupdate', e => {
           if (!window.resumed) e.stopImmediatePropagation();
