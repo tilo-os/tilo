@@ -28,7 +28,10 @@ This starts with the same pinned kernel source and ARM64 configuration.
 The [Apple fragment](../kernel/config-fragments/apple-16k.config) selects
 16 KiB pages and adds `.apple16k` to the kernel release so modules stay
 separate. The test boots the packaged kernel in QEMU, checks the page size
-from userspace and exercises module signature enforcement. The output
+from userspace and exercises module signature enforcement. It also stages
+the M1 Mac mini profile against that RPM and resolves the drivers requested
+for the initramfs. This checks packaging. Only a Mac can test the hardware.
+The output
 `target/kernel-apple-16k/image.oci.tar` contains an RPM repository.
 Do not flash it to a disk.
 

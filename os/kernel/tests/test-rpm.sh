@@ -24,4 +24,25 @@ test -n "$(modinfo -F signer "${loopback_modules[0]}")"
 test -s "$tmp/stage/usr/share/licenses/tilo-kernel-core/v4l2loopback-COPYING"
 tar -czf "$tmp/stage.tar.gz" -C "$tmp/stage" .
 bash "$script_dir/boot-smoke.sh" "$tmp/stage.tar.gz" "$release" "$out"
+if [[ -n ${TILO_TEST_PROFILE:-} ]]; then
+    # Match the image's merged /usr layout. Keep the emulated boot above
+    # independent of the board drivers, which QEMU cannot exercise.
+    root=$tmp/stage
+    mv "$root/lib" "$root/usr/lib"
+    ln -s usr/lib "$root/lib"
+    mkdir "$tmp/firmware" "$tmp/modprobe.d"
+    python3 "$script_dir/../../dev/prepare-hardware-profile.py" \
+        --profile "$TILO_TEST_PROFILE" --root "$root" --kernel-version "$release" \
+        --firmware-dir "$tmp/firmware" --target-update-ref registry.tilo.so/tilo/tilo:profile-test
+    depmod -b "$root" "$release"
+    add_drivers=
+    # Read the dracut input produced by the image builder.
+    # shellcheck source=/dev/null
+    source "$root/etc/dracut.conf.d/41-tilo-hardware.conf"
+    read -ra drivers <<< "$add_drivers"
+    for driver in "${drivers[@]}"; do
+        modprobe -C "$tmp/modprobe.d" -d "$root" -S "$release" --show-depends "$driver"
+    done
+    echo "TILO_KERNEL_PROFILE_OK profile=$TILO_TEST_PROFILE modular=${#drivers[@]}"
+fi
 sha256sum "$rpm_file" > "$out/rpm.sha256"

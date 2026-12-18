@@ -5759,7 +5759,7 @@ default = false
 name = "kernel-apple-16k-boot"
 egress = { to = ["0.0.0.0/0", "::/0"] }
 run = "bash tools/ci/publish/kernel-acceptance.sh aarch64 /target/kernel-apple-16k"
-env = { TILO_TEST_PAGE_SIZE = "16384" }
+env = { TILO_TEST_PAGE_SIZE = "16384", TILO_TEST_PROFILE = "apple-j274" }
 needs = ["kernel-apple-16k-build"]
 requires = ["arch=aarch64", "disk-100g"]
 isolation = "vm"
