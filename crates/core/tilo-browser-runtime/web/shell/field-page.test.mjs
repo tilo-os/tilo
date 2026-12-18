@@ -3463,7 +3463,12 @@ test('crowded docks keep both ends reachable when magnified on every edge', asyn
     const key = side ? 'ArrowDown' : 'ArrowRight';
     await tab.send('Input.dispatchKeyEvent',{type:'keyDown',key,code:key,windowsVirtualKeyCode:side?40:39});
     await tab.waitFor("document.querySelector('.w-dock-label')?.textContent === 'App 1'");
-    await tab.evaluate(`window.offsets = []; strip.addEventListener('scroll', () => offsets.push(at()))`);
+    await tab.evaluate(`window.offsets = []; strip.addEventListener('scroll', () => offsets.push(at()));
+      window.slotReads = 0;
+      for (const slot of strip.querySelectorAll('.w-layer')) {
+        const rect = slot.getBoundingClientRect;
+        slot.getBoundingClientRect = function() { slotReads++; return rect.call(this); };
+      }`);
     const wheel = () => tab.send('Input.dispatchMouseEvent', {type:'mouseWheel',x:start.x,y:start.y,deltaX:0,deltaY:100});
     await wheel();
     await wheel();
@@ -3471,6 +3476,15 @@ test('crowded docks keep both ends reachable when magnified on every edge', asyn
     assert.ok(await tab.evaluate('offsets.some(x=>x>0 && x<200)'), edge);
     assert.deepEqual(await tab.evaluate(`[document.activeElement.textContent,
       document.querySelector('.w-dock-label')?.textContent === 'App 1']`), ['1',false], edge);
+    // After the fling the name and largest face must follow the pointer,
+    // even though the keyboard target is still at the start of the strip.
+    await tab.waitFor(`(() => {
+      const hit = document.elementFromPoint(${start.x}, ${start.y})?.closest('button');
+      if (!hit || document.querySelector('.w-dock-label')?.textContent !== hit.getAttribute('aria-label')) return false;
+      const size = hit.getBoundingClientRect().width;
+      return size > 46 && [...strip.querySelectorAll('button')].every(b => b.getBoundingClientRect().width <= size);
+    })()`);
+    assert.ok(await tab.evaluate('slotReads <= strip.querySelectorAll(".w-layer").length + offsets.length * 2'), edge + ': remeasured the whole dock while scrolling');
     await tab.send('Emulation.setEmulatedMedia', {features:[{name:'prefers-reduced-motion',value:'reduce'}]});
     await tab.evaluate('offsets.length = 0');
     await wheel();

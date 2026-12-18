@@ -3155,7 +3155,10 @@ function dockMotion(surface) {
   // Scrolling a document (including follow-end during a streamed reply)
   // doesn't move the dock. Keep its label and cached anchors intact.
   surface.addEventListener('scroll', event => {
-    if (run && event.target.contains(run)) invalidate();
+    if (run && event.target === run && geometry && !geometry.stale) {
+      geometry.scrolled = true;
+      if (pointer) schedule();
+    } else if (run && event.target.contains(run)) invalidate();
     if (!target || !event.target.contains(target)) return;
     if (keyboard && target === surface.ownerDocument.activeElement) {
       hintFrame ??= win.requestAnimationFrame(showHint);
@@ -3173,7 +3176,7 @@ function dockMotion(surface) {
   let run = null, pointer, frame, pressed, fixed = false;
   let geometry, lastTime, axis, strength = 0, velocity = 0, leaving = false;
   // The wave transforms the children. The resting layers never move with it.
-  // Remeasure only when layout, scroll or a shell update changes their anchors.
+  // Remeasure only when layout or a shell update changes their anchors.
   const observer = new win.ResizeObserver(invalidate);
   function schedule() {
     if (frame || pressed != null) return;
@@ -3183,6 +3186,17 @@ function dockMotion(surface) {
   function invalidate() {
     if (geometry) geometry.stale = true;
     if (run && pointer && !fixed) schedule();
+  }
+  // Scrolling the strip translates all resting slots equally. Read one
+  // anchor in viewport pixels so zoom, RTL and fractional scroll offsets
+  // use the same coordinates as the pointer.
+  function followStrip() {
+    const {items, vertical} = geometry;
+    const first = items[0];
+    const rect = first.layer.getBoundingClientRect();
+    const delta = (vertical ? rect.top + rect.height / 2 : rect.left + rect.width / 2) - first.center;
+    for (const item of items) item.center += delta;
+    geometry.scrolled = false;
   }
   function resetWave() {
     if (frame) win.cancelAnimationFrame(frame);
@@ -3319,6 +3333,7 @@ function dockMotion(surface) {
     frame = null;
     if (!surface.contains(run) || reduced.matches) return stop();
     if (!geometry || geometry.stale) geometry = measure();
+    else if (geometry.scrolled) followStrip();
     if (!geometry) return stop();
     const {vertical, items, start, end, stretch, slack, size, duration} = geometry;
     // One time-based response for the shelf, grip, running marks and icons.
