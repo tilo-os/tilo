@@ -6302,8 +6302,8 @@ test('Assistant keeps message actions clear of both authors when a mouse pane na
   const result = await tab.evaluate(`(() => {
     document.head.appendChild(document.createElement('style')).textContent = ${JSON.stringify(css)};
     document.body.innerHTML = '<div data-tl-app="so.tilo.assistant"><div class="w-vlist" data-page-column>' +
-      ['Ada','Assistant','Assistant'].map((name, i) =>
-        (i === 2 ? '<div class="w-list-item w-msg grouped" data-agent="1">' +
+      ['Ada','Assistant','Assistant','Ada'].map((name, i) =>
+        (i >= 2 ? '<div class="w-list-item w-msg grouped"' + (i === 2 ? ' data-agent="1"' : '') + '>' +
           '<time class="w-msg-time grouped-time">11:59 PM</time><button class="w-btn icon-only w-msg-more">…</button>' :
           '<div class="w-list-item w-msg"' + (i ? ' data-agent="1"' : '') + '>' +
           '<div class="w-msg-head"><span class="w-msg-avatar">A</span>' +
@@ -6325,9 +6325,20 @@ test('Assistant keeps message actions clear of both authors when a mouse pane na
     const compact = [...list.children].every(row =>
       row.querySelector('.w-msg-more').offsetWidth >= 44 && !row.querySelector('.w-hover-toolbar').offsetHeight &&
       row.querySelector('time').getBoundingClientRect().bottom <= row.querySelector('.w-reading').getBoundingClientRect().top);
-    return {mouse:matchMedia('(hover:hover)').matches, clear, compact};
+    const aligned = ['ltr', 'rtl'].every(dir => {
+      list.dir = dir;
+      const [prompt, answer, continuation, followup] = [...list.querySelectorAll('.w-reading')]
+        .map(el => el.getBoundingClientRect());
+      return answer.width === continuation.width && prompt.left === followup.left &&
+        [...list.querySelectorAll('.grouped-time')].every(time => {
+          const stamp = time.getBoundingClientRect();
+          const menu = time.parentElement.querySelector('.w-msg-more').getBoundingClientRect();
+          return stamp.right <= menu.left || stamp.left >= menu.right;
+        });
+    });
+    return {mouse:matchMedia('(hover:hover)').matches, clear, compact, aligned};
   })()`);
-  assert.deepEqual(result, {mouse:true, clear:true, compact:true});
+  assert.deepEqual(result, {mouse:true, clear:true, compact:true, aligned:true});
 });
 
 test('activity details follow the reader, trailing actions and explicit app toggles independently', async t => {

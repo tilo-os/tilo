@@ -3086,7 +3086,13 @@ button.w-change-mark {
     width: auto;
     opacity: 1;
   }
-  & > .w-msg.grouped:not([data-agent]) > .grouped-time { align-self: flex-end; }
+  /* A continuation has its own time row. Reserve room for the menu
+     here only, so replies keep the same measure on narrow screens. */
+  & > .w-msg.grouped:has(> .w-msg-more) { padding-inline-end: 0; }
+  & > .w-msg.grouped:not([data-agent]) > .grouped-time {
+    align-self: flex-end;
+    margin-inline-end: 40px;
+  }
   & .w-msg-more { inset-inline-end: -6px; top: -4px; }
   /* Line up step descriptions with the disclosure labels, including
      the active step while completed work is collapsed. */
@@ -3171,6 +3177,7 @@ button.w-change-mark {
     @media (hover: hover) {
       & > .w-msg:has(> .w-hover-toolbar) > .w-msg-head { max-width: 40%; }
       & > .w-msg:not([data-agent]) > .w-msg-head { align-self: flex-end; }
+      & > .w-msg.grouped:not([data-agent]) > .grouped-time { margin-inline-end: 0; }
       & > .w-msg > .w-hover-toolbar:not(:popover-open) { inset-inline: auto 0; max-width: 60%; }
       & > .w-msg:not([data-agent]) > .w-hover-toolbar:not(:popover-open) { inset-inline: 0 auto; }
     }
@@ -3180,7 +3187,6 @@ button.w-change-mark {
     @supports selector(:popover-open) {
       & .w-msg-head:has(> .w-msg-more) { padding-inline-end: 40px; }
       & .w-msg-more { display: inline-flex; }
-      & > .w-msg.grouped:has(> .w-msg-more) { padding-inline-end: 40px; min-height: 44px; }
       & > .w-msg:has(> .w-msg-head > .w-msg-more, > .w-msg-more) > .w-hover-toolbar:not(:popover-open) { display: none; }
     }
   }
