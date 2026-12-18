@@ -262,6 +262,7 @@ async function closeWorkspacePage(tab, size, press, open) {
   await open();
   await press('named("Alle Arbeitsbereiche")');
   await leave();
+  assert.ok(await tab.evaluate('document.activeElement === workspaceButton() && !menu()'), 'back on the layers button');
 
   for (const compact of [false, true]) {
     if (compact) {

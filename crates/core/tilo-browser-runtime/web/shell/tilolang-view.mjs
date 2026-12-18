@@ -5416,7 +5416,7 @@ export function mountTilolangApp({
     };
     if (!railMenu) {
       const events = new AbortController();
-      railMenu = {menu, events};
+      railMenu = {menu, trigger, events};
       const {signal} = events;
       const dismissOutside = ev => {
         if (!wrap.contains(ev.target)) sendWebCmd({kind:'menu_close'});
@@ -6279,6 +6279,13 @@ export function mountTilolangApp({
       const res = JSON.parse(engine.mod.web_act(handle, JSON.stringify(cmd)));
       if (res.ok) {
         const pressed = Array.isArray(res.pressed) ? res.pressed : [];
+        // The menu row disappears before the shell records where to return.
+        // Hand focus back only while this rail menu still owns it.
+        if (railMenu && cmd.kind === 'fire' && pressed.length === 1 && pressed[0].argument?.surface === 'workspaces'
+            && normalizeActionName(pressed[0].action) === 'show-surface' && doc.hasFocus()
+            && railMenu.menu.contains(doc.activeElement) && doc.activeElement.dataset.k === cmd.key) {
+          railMenu.trigger.focus({preventScroll:true});
+        }
         if (gesture && pressed.length === 1) {
           const [call] = pressed;
           // A cross-app copy goes to this browser, inside the click.
