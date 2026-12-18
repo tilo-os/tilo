@@ -107,6 +107,48 @@ test('only an explicit Browser submission can start or retry a frame and offer i
   assert.deepEqual(requests, ['/one.html', '/one.html', '/two.html', '/one.html', '/one.html', '/two.html']);
 });
 
+async function press(tab, key) {
+  const windowsVirtualKeyCode = key === 'Tab' ? 9 : 13;
+  for (const type of ['keyDown', 'keyUp']) {
+    await tab.send('Input.dispatchKeyEvent', {type, key, code:key, windowsVirtualKeyCode,
+      text:type === 'keyDown' && key === 'Enter' ? '\r' : ''});
+  }
+}
+
+test('the folded Browser link names the starting address and has its own keyboard action', async t => {
+  const {tab} = await fixture(t);
+  const start = 'https://garden.example/seed?plot=2#beans';
+  await tab.evaluate(`(async () => {
+    const {prepareBrowserPage} = await import('/shell/browser-page.mjs');
+    const root = document.querySelector('main');
+    const tpl = document.createElement('template');
+    tpl.innerHTML = '<details class="w-disclosure"><summary>Seite leer?' +
+      '<span data-stop-prop="true"><a target="_blank" rel="noopener noreferrer">Im Browser öffnen</a></span>' +
+      '</summary><dl><div class="w-prop-row"><dt>Ausgangsadresse</dt><dd></dd></div></dl></details>' +
+      '<div class="w-webview"><iframe class="w-webview-frame" sandbox></iframe></div>';
+    const start = ${JSON.stringify(start)};
+    tpl.content.querySelector('dd').textContent = start;
+    tpl.content.querySelector('a').href = start;
+    tpl.content.querySelector('iframe').src = start;
+    prepareBrowserPage(root, tpl.content, start);
+    // Keep the frame inert and observe activation without leaving the fixture.
+    root.append(tpl.content.querySelector('details'));
+    window.actions = [];
+    root.querySelector('a').addEventListener('click', event => {
+      event.preventDefault();
+      actions.push([event.isTrusted, event.currentTarget.href]);
+    });
+    root.querySelector('summary').focus();
+  })()`);
+  await press(tab, 'Tab');
+  assert.deepEqual(await tab.evaluate(`[document.activeElement.tagName, document.activeElement.ariaLabel,
+    document.querySelector('details').open, actions]`), ['A', 'Im Browser öffnen (Ausgangsadresse)', false, []]);
+  await press(tab, 'Enter');
+  assert.deepEqual(await tab.evaluate(`[document.querySelector('details').open, actions]`), [false, [[true, start]]]);
+  await press(tab, 'Tab');
+  assert.ok(await tab.evaluate(`!document.querySelector('details').contains(document.activeElement)`));
+});
+
 test('Browser keeps the page visible and the starting address reachable in a short pane', async t => {
   const {tab, requests, site} = await fixture(t);
   const css = readFileSync(new URL('../../../../ui/ui-base/src/web_components.css', import.meta.url), 'utf8');
@@ -144,12 +186,6 @@ test('Browser keeps the page visible and the starting address reachable in a sho
       scroll:[help.scrollTop, help.clientHeight, help.scrollHeight], actions,
     });
   })()`);
-  const press = async (key, windowsVirtualKeyCode) => {
-    for (const type of ['keyDown', 'keyUp']) {
-      await tab.send('Input.dispatchKeyEvent', {type, key, code:key, windowsVirtualKeyCode,
-        text:type === 'keyDown' && key === 'Enter' ? '\r' : ''});
-    }
-  };
   const checkOpen = (state, motion) => {
     const detail = motion + ' ' + JSON.stringify(state);
     assert.ok(state.open, detail);
@@ -162,8 +198,8 @@ test('Browser keeps the page visible and the starting address reachable in a sho
     await tab.send('Emulation.setEmulatedMedia', {features:[{name:'prefers-reduced-motion', value:motion}]});
     await tab.evaluate('document.querySelector("summary").focus()');
     // Tab can arrive before the first frame of the opening transition.
-    await press('Enter', 13);
-    await press('Tab', 9);
+    await press(tab, 'Enter');
+    await press(tab, 'Tab');
     checkOpen(await tab.evaluate('recovery()'), motion);
     // Chromium can omit ::details-content transitions from getAnimations().
     // Observe the fade itself, without moving focus or scrolling again.
@@ -177,18 +213,18 @@ test('Browser keeps the page visible and the starting address reachable in a sho
     assert.equal(painted.opacity, '1', motion);
     checkOpen(painted, motion);
     assert.deepEqual(painted.actions, expected);
-    await press('Enter', 13);
+    await press(tab, 'Enter');
     expected.push([true, site + '/one.html']);
     assert.deepEqual(await tab.evaluate('recovery().actions'), expected);
 
     // Close, then interrupt another opening. A closed disclosure must not
     // keep the copy control reachable or send a second action.
     await tab.evaluate('document.querySelector("summary").focus()');
-    await press('Enter', 13);
+    await press(tab, 'Enter');
     assert.equal(await tab.evaluate('recovery().open'), false);
-    await press('Enter', 13);
+    await press(tab, 'Enter');
     assert.equal(await tab.evaluate('recovery().open'), true);
-    await press('Enter', 13);
+    await press(tab, 'Enter');
     const closed = await tab.evaluate('recovery()');
     assert.equal(closed.open, false);
     assert.equal(closed.active, 'SUMMARY');

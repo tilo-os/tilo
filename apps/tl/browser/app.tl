@@ -4538,25 +4538,41 @@ view page_body(
 ) {
     let why = if p.retry_address == "" { failed } else { p.load_error }
     if start != "" {
+        let external = start.starts_with("https://")
+        // The frame keeps at least half the pane, even when help is open.
+        let short = space.height < 14.0
         ui.DisclosureRow(
-            "Page blank?",
-            secondary: "Links don’t update the address bar.",
+            if short and external { "Start address" } else { "Page blank?" },
+            secondary: if short {
+                ""
+            } else if external {
+                "Starting address"
+            } else { "Links don’t update the address bar." },
             dense: true,
         ) {
-            ui.Scroll(
-                label: "If copying is blocked, select the starting address and copy it manually.",
-            ) {
-                stack(gap: .tight) {
-                    ui.Text(
-                        "Some sites won’t open inside another page. Copy the starting address to open it elsewhere. Use your browser’s Back and Forward buttons to revisit links.",
-                        role: .caption,
-                        secondary: true,
+            trailing: {
+                if external {
+                    ui.Link(
+                        start,
+                        label: if short and space.compact {
+                            "Open externally"
+                        } else { "Open in browser" },
                     )
-                    if start.starts_with("https://") {
-                        ui.Link(start, label: "Open starting address in a new browser tab")
-                    }
-                    ui.PropertyList {
-                        ui.Property("Starting address", start, copyable: true)
+                }
+            }
+            body: {
+                ui.Scroll(
+                    label: "If copying is blocked, select the starting address and copy it manually.",
+                ) {
+                    stack(gap: .tight) {
+                        ui.Text(
+                            "Some sites won’t open inside another page. Open the starting address in a new browser tab or copy it below. Links don’t update the address bar. Use your browser’s Back and Forward buttons to revisit links.",
+                            role: .caption,
+                            secondary: true,
+                        )
+                        ui.PropertyList {
+                            ui.Property("Starting address", start, copyable: true)
+                        }
                     }
                 }
             }

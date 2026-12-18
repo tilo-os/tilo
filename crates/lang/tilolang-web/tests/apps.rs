@@ -2236,14 +2236,23 @@ fn browser_offers_recovery_only_for_the_locally_submitted_starting_address() {
     assert!(shown.contains(r#"aria-label="Starting address""#));
     assert!(shown.contains("Page blank?"));
     assert!(shown.contains(&format!(r#"data-copy-text="{start}""#)));
-    let link = shown
+    // The address and Copy can stay folded. Following the submitted address
+    // in the outer browser must not require opening the disclosure first.
+    let header = shown
+        .split("<summary")
+        .filter_map(|s| s.split_once("</summary>"))
+        .find(|(summary, _)| summary.contains("Page blank?"))
+        .expect("recovery while the help is folded")
+        .0;
+    let link = header
         .split("<a ")
         .filter_map(|s| s.split_once('>'))
         .find(|(attrs, _)| attrs.contains(&format!(r#"href="{start}""#)))
-        .expect("explicit link to the starting address")
+        .expect("visible link to the starting address")
         .0;
     assert!(link.contains(r#"target="_blank""#));
     assert!(link.contains(r#"rel="noopener noreferrer""#));
+    assert_eq!(shown.matches(&format!(r#"href="{start}""#)).count(), 1);
     let next = "http://garden.example/beans";
     let draft = edit(next);
     assert!(draft.contains(r#"aria-label="Address and search""#));

@@ -22,6 +22,10 @@ function startingAddress(frame, url) {
     help.remove();
     return;
   }
+  // Name the starting address even when a screen reader lists the link
+  // apart from its summary. Use the localized property name, never the URL.
+  const label = help.querySelector('.w-prop-row dt')?.textContent;
+  if (label && link?.closest('summary')) link.ariaLabel = `${link.textContent} (${label})`;
   // The tabs and address bar can leave a much shorter pane than the viewport.
   // Bound the whole disclosure, including its summary, to half that pane.
   Object.assign(help.style, {maxBlockSize: '50%', overflowY: 'auto'});
