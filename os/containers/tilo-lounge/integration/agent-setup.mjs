@@ -425,7 +425,7 @@ mark('the agent logged in and the tab is in the person\'s own workspace');
 const doing = 'Looking at the apps';
 // One outstanding request per process. Read complete JSON-RPC lines and ignore
 // notifications. Presence can only follow a successful initialization.
-async function connectAgent(name) {
+async function connectAgent(name, {decline = false} = {}) {
   const child = spawn(tiloBin, ['mcp'], {env, stdio: ['pipe', 'pipe', 'ignore']});
   const replies = createInterface({input: child.stdout});
   const lines = replies[Symbol.asyncIterator]();
@@ -446,6 +446,10 @@ async function connectAgent(name) {
         if (done) throw failure ?? new Error('MCP connection closed before the reply');
         const reply = JSON.parse(value);
         if (reply.id !== id) continue;
+        if (decline && method === 'initialize') {
+          if (!reply.result && reply.error?.message?.includes("You didn't allow this")) return;
+          throw new Error('expected an explicit refusal of the declined process');
+        }
         if (reply.error) throw new Error(reply.error.message);
         if (reply.result?.isError) throw new Error('tool failed');
         if (!reply.result) throw new Error('empty MCP reply');
@@ -470,8 +474,13 @@ async function connectAgent(name) {
   await until(first, `document.querySelector('#tilo-sign-in[data-agent="waiting"]')?.innerText.includes('Allow once')`,
     `the browser asking whether to allow ${name}`);
   if (await canCapture(first)) writeFileSync(join(out, `${name}-request.png`), await first.screenshot());
-  await click(first, 'tilo-sign-in-allow');
+  await click(first, decline ? 'tilo-sign-in-deny' : 'tilo-sign-in-allow');
   await initialized;
+  if (decline) {
+    child.stdin.end();
+    mark('the declined agent was refused before initialization');
+    return;
+  }
   send({method: 'notifications/initialized'});
   mark(`${name} initialized`);
   return {
@@ -484,6 +493,7 @@ async function connectAgent(name) {
   };
 }
 
+await connectAgent('declined', {decline: true});
 const mcp = await connectAgent('check');
 const beside = `(() => { const row = (${peopleOf}).find(person => person.label?.includes(${JSON.stringify(agentName)})); return !!row && JSON.stringify(row).includes(${JSON.stringify(doing)}); })()`;
 // Observe even a short-lived activity while the call is in flight.

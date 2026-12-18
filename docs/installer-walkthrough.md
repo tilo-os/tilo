@@ -389,17 +389,14 @@ only a salted password hash into a private, atomic first-boot seed. It also
 restores the normal greeter, removes installer-only sudo/SSH state, and safely
 copies eligible NetworkManager profiles.
 
-When installation completes, remove the USB drive and reboot. The signed UKI
-shows the Tilo splash directly—routine boot chatter stays on the serial journal,
+When installation completes, remove the USB drive if you used one, then reboot.
+The signed UKI shows the Tilo splash directly—routine boot chatter stays on the serial journal,
 and fatal errors still replace the splash. Select Tilo from
 the firmware menu if it is not already first. Unlock the disk, sign in with the
 new account, and finish the desktop's onboarding. Choices already completed in
-the Imager or installer are applied without asking again. First login creates
-or imports the local collaboration identity, offers an encrypted portable
-identity backup, and then presents a short, skippable tour of search and
-overview, the Workspace → Strip → Window group model, and deliberate
-collaboration. Signed Tilo updates are checked after first boot when online; the
-installer never silently swaps the offline image for a network download.
+the Imager or installer are applied without asking again. The installer keeps
+the offline image you chose. Once you’re online after first boot, Tilo checks
+for signed updates.
 
 For dual boot, reboot once into the other operating system too. A BitLocker
 recovery prompt is possible after the firmware change. Confirm both operating
@@ -408,3 +405,40 @@ systems boot before deleting backups or recovery media.
 For a Windows-direct install that used a one-time `BootNext`, Tilo can be
 added to the persistent firmware picker after its first healthy boot while
 Windows remains the default.
+
+### Pick up where you left off
+
+If you've used Tilo on another device or at tilo.sh, choose **Use my existing
+Tilo identity**. Bring it over from a device you still use or restore an
+encrypted identity backup. Check that you see the workspace you expect before
+you copy files into it. Each workspace has its own members and permissions.
+
+On your first device, choose **Create a new identity**. Save the encrypted
+backup somewhere you can reach if you lose this computer. If you skip this
+step, you can return to **Devices** later.
+
+On **Make Tilo yours**, choose what you want to do first.
+
+- **Bring your things over** lets you review sources and choose what to copy.
+  If Tilo found your old system, the option names it. Check the destination
+  workspace and who has access before importing personal files.
+- **Connect your accounts** keeps mail, calendars or cloud storage available
+  through the workspace. You can skip any account.
+- **Get help from Assistant** lets you choose a model or ask for a setup
+  checklist. Try asking how to add another computer.
+
+You can also choose **Continue to desktop** and return to these tasks later.
+The optional desktop tour shows how to find apps, arrange windows and share
+a workspace.
+
+### When you set up Tilo through an agent in a browser
+
+Keep the tab you used for setup open when you start the agent. Pairing the
+computer and giving a program permission to act are separate steps. The setup
+tab listens for requests from that computer for ten minutes. Check the computer
+and program names. Choose **Allow once** for the process you just started, or
+**Decline** if you don't recognize it. Starting another process can prompt you
+again.
+
+A browser sign-in asks to add a device to your identity. Only approve it if
+you just started signing in on that browser.
