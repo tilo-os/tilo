@@ -151,13 +151,22 @@ async function railMenus(tab, url) {
       'a new Browser tab');
   }
   await closeWorkspacePage(tab, size, press, open);
-  await tab.evaluate(`(() => {
-    const input = panel().querySelector('input');
-    input.focus();
-    input.value = location.origin + '/blank.html';
-  })()`);
+  // Replace the draft through the same field that received the first edit.
+  // Assigning .value would leave the last user edit as “Unsent address”.
+  await press('panel().querySelector("input")');
+  await key(tab, 'a', 2);
+  const target = new URL('/blank.html', url).href;
+  await tab.send('Input.insertText', {text: target});
+  assert.equal(await tab.evaluate('document.activeElement === address && address.value'), target);
   await key(tab, 'Enter');
   await until(tab, '!!panel().querySelector("iframe[sandbox][src]")', 'the embedded page');
+  assert.ok(await tab.evaluate(`(() => {
+    const tabs = document.querySelectorAll('.w-window-tab [role=tab]');
+    const pages = document.querySelectorAll('.w-window-panel iframe[sandbox][src]');
+    return tabs.length === 5 && tabs[4].ariaSelected === 'true' &&
+      tabs[4].getAttribute('aria-controls') === panel().id &&
+      pages.length === 1 && panel().contains(pages[0]) && pages[0].src === location.origin + '/blank.html';
+  })()`), 'only the selected fifth tab opens the submitted local page');
   await open();
   assert.ok(await tab.evaluate(`menu().innerText.includes('Neuer Arbeitsbereich')`));
   await tab.evaluate('window.first = document.activeElement');
