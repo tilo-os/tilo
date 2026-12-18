@@ -3149,12 +3149,13 @@ view folder_contents(f: Files) {
         if workspace_place(s.here) {
             every 1s: sync_tree(f, s.here)
         }
-        stack(gap: .related, padding: .section, fill) {
-            row(gap: .related, align: .center) {
+        // The list supplies its own column gutters, including the space above its first row.
+        stack(gap: .none, fill) {
+            row(gap: .related, align: .center, padding: .tight) {
                 ui.Button("Up", icon: .arrow_up, icon_only: true, role: .plain) {
                     on press: up(f)
                 }
-                ui.Text(name_of(s.here), role: .heading, lines: 1, fill)
+                ui.Text(name_of(s.here), role: .heading, path: true, lines: 1, truncate, fill)
                 if let target = resource(f.id()) {
                     // The layout takes selection_preview’s stable id from app.ids.
                     ui.Button("Preview", icon: .columns_2, icon_only: space.compact, role: .plain) {
@@ -3162,11 +3163,15 @@ view folder_contents(f: Files) {
                     }
                 }
             }
-            if naming != "" {
-                naming_row(f, s, naming, name)
-            }
-            if s.opening != "" {
-                openers_row(f, s)
+            if naming != "" or s.opening != "" {
+                stack(gap: .related, padding: .section) {
+                    if naming != "" {
+                        naming_row(f, s, naming, name)
+                    }
+                    if s.opening != "" {
+                        openers_row(f, s)
+                    }
+                }
             }
             if s.here == "recent" {
                 recent_files(f, s)
@@ -3181,11 +3186,17 @@ view folder_contents(f: Files) {
                     message: workspace_folder(s.here).error,
                     action: "Try again",
                     error: true,
+                    inline: true,
                 ) {
                     on act: refresh(f)
                 }
             } else if entries.is_empty() {
-                ui.EmptyState("This folder is empty", icon: .folder, action: "Refresh") {
+                ui.EmptyState(
+                    "This folder is empty",
+                    icon: .folder,
+                    action: "Refresh",
+                    inline: true,
+                ) {
                     on act: refresh(f)
                 }
             } else {
@@ -3209,8 +3220,27 @@ view selection_preview(f: Files) {
         if let e = rows.find(row -> row.path == active) {
             stack(gap: .section, padding: .section, fill) {
                 row(gap: .related, align: .center) {
-                    ui.Text(e.name, path: true, role: .heading, lines: 1, fill)
-                    ui.Button("Open", icon: .external_link, role: .plain) {
+                    ui.Icon(
+                        if e.folder { .folder } else { .file },
+                        file_name: if not e.folder { e.name },
+                        size: .large,
+                        accent: true,
+                    )
+                    stack(gap: .tight, fill) {
+                        ui.Text(e.name, path: true, role: .heading, lines: 1, truncate)
+                        row(gap: .related, align: .center) {
+                            ui.Text(kind_of(e), role: .caption, secondary: true, lines: 1, truncate)
+                            if not e.folder {
+                                ui.Text(std.size(e.size, false), role: .caption, secondary: true)
+                            }
+                        }
+                    }
+                    ui.Button(
+                        "Open",
+                        icon: .external_link,
+                        role: .plain,
+                        icon_only: space.compact,
+                    ) {
                         on press: if e.folder { go(f, e.path) } else { open_entry(f, e.path) }
                     }
                 }
@@ -3232,18 +3262,13 @@ view selection_preview(f: Files) {
                         }
                     }
                 }
-                row(gap: .related, align: .center) {
-                    ui.Text(kind_of(e), role: .caption, secondary: true)
-                    if not e.folder {
-                        ui.Text(std.size(e.size, false), role: .caption, secondary: true)
-                    }
-                }
             }
         } else {
             ui.EmptyState(
                 "Select an item",
                 icon: .columns_2,
                 message: "Choose a file or folder to preview it here.",
+                inline: true,
             )
         }
     } else {
