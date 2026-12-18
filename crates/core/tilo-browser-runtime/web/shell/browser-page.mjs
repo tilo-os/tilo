@@ -3,24 +3,73 @@
 // patch can preserve a live frame in place, never reconstruct it from markup.
 const retained = new WeakMap();
 
+// The Browser puts its starting address immediately before its web view.
+// The address can be many screens long. Keep its copy button beside the
+// visible lines and leave room for the page even with the disclosure open.
+function startingAddress(frame, url) {
+  const view = frame.parentElement;
+  const items = [...(view?.parentNode?.children ?? [])];
+  const help = items[items.indexOf(view) - 1];
+  if (!help?.matches('details.w-disclosure')) return;
+  const copy = help.querySelector('[data-copy-text]');
+  // A property can be plain text. Its link still belongs to this submission.
+  const value = help.querySelector('.w-prop-row dd');
+  const address = copy?.dataset.copyText ?? value?.textContent;
+  const link = help.querySelector('a[href]');
+  const safeLink = !link || (url?.startsWith('https://') && link.getAttribute('href') === url
+    && link.target === '_blank' && link.relList.contains('noopener') && link.relList.contains('noreferrer'));
+  if (!url || address !== url || !safeLink) {
+    help.remove();
+    return;
+  }
+  const region = (copy ?? value)?.closest('.w-scroll');
+  if (region) {
+    region.style.maxBlockSize = '45dvh';
+    // The app supplies localized manual-copy guidance for this address.
+    if (copy && region.ariaLabel) copy.dataset.copyFailure = region.ariaLabel;
+  }
+  if (value) Object.assign(value.style, {
+    maxBlockSize: '4lh', overflowY: 'auto', textAlign: 'start', userSelect: 'all',
+  });
+  return help;
+}
+
 export function prepareBrowserPage(surface, fragment, submitted) {
   const current = surface.querySelector('.w-webview > iframe.w-webview-frame');
   for (const frame of fragment.querySelectorAll('iframe')) {
     const url = frame.getAttribute('src');
-    if (submitted && url === submitted && /^https?:\/\//.test(url)
-        && frame.matches('.w-webview > iframe.w-webview-frame') && frame.hasAttribute('sandbox')) {
+    const help = startingAddress(frame, url);
+    const same = url && current?.isConnected && current.getAttribute('src') === url
+      && current.parentElement.dataset.k === frame.parentElement?.dataset.k
+      && current.closest('[data-record]')?.dataset.record === frame.closest('[data-record]')?.dataset.record
+      && current.getAttribute('sandbox') === frame.getAttribute('sandbox');
+    const requested = submitted && url === submitted && /^https?:\/\//.test(url)
+      && frame.matches('.w-webview > iframe.w-webview-frame') && frame.hasAttribute('sandbox');
+    if ((requested || help) && !URL.canParse(url)) {
+      // The browser can explain a malformed host or port before navigation,
+      // in its own language. Keep that feedback across unrelated redraws.
+      const check = surface.ownerDocument.createElement('input');
+      check.type = 'url';
+      check.value = url;
+      help?.remove();
+      frame.parentElement.setAttribute('role', 'alert');
+      frame.replaceWith(check.validationMessage);
+      continue;
+    }
+    if (requested) {
       submitted = null;
+      // Following a link doesn't change src. Explicitly submitting the start
+      // again should navigate there even though the DOM patch sees no change.
+      if (same) current.setAttribute('src', url);
       continue;
     }
     // Templates are inert. Strip the source before inserting or cloning any
     // subtree, even when the incoming frame appears to match the current one.
     frame.removeAttribute('src');
-    if (url && current?.isConnected && current.getAttribute('src') === url
-        && current.parentElement.dataset.k === frame.parentElement?.dataset.k
-        && current.closest('[data-record]')?.dataset.record === frame.closest('[data-record]')?.dataset.record
-        && current.getAttribute('sandbox') === frame.getAttribute('sandbox')) {
+    if (same) {
       retained.set(frame, current);
     } else {
+      help?.remove();
       frame.remove();
     }
   }

@@ -1,20 +1,29 @@
 import assert from 'node:assert/strict';
 import {mkdtempSync, rmSync, writeFileSync} from 'node:fs';
+import {createServer} from 'node:http';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import test from 'node:test';
 import {fileURLToPath} from 'node:url';
 import {launch, serve} from '../../../../../tools/web/chrome.mjs';
 
-test('a Browser patch can retain a frame but cannot revive or redirect it', async t => {
+test('only an explicit Browser submission can start or retry a frame and offer its address', async t => {
   const root = mkdtempSync(join(tmpdir(), 'tilo-page-'));
   writeFileSync(join(root, 'index.html'), '<!doctype html><main data-tl-dir="apps/tl/browser"></main>');
-  writeFileSync(join(root, 'one.html'), '<a href="two.html">Seeds</a>');
-  writeFileSync(join(root, 'two.html'), '<h1>Peas and beans</h1>');
   const server = await serve(root, {also: [fileURLToPath(new URL('../', import.meta.url))]});
+  // Watch the other origin itself. A frame's load event also fires for a denial.
+  const requests = [];
+  const site = createServer((request, response) => {
+    requests.push(request.url);
+    if (request.url === '/two.html') response.setHeader('Content-Security-Policy', "frame-ancestors 'none'");
+    response.writeHead(200, {'Content-Type': 'text/html', 'Cache-Control': 'no-store'});
+    response.end('<h1>Peas and beans</h1>');
+  });
+  await new Promise(resolve => site.listen(0, '127.0.0.1', resolve));
   let browser;
   t.after(async () => {
     await browser?.close();
+    await new Promise(resolve => site.close(resolve));
     await server.close();
     rmSync(root, {recursive:true, force:true});
   });
@@ -22,28 +31,48 @@ test('a Browser patch can retain a frame but cannot revive or redirect it', asyn
   const tab = await browser.tab();
   await tab.navigate(server.url + '/index.html');
   await tab.waitFor('!!document.querySelector("main")');
-  const requests = [];
-  browser.on(({method, params}) => {
-    if (method === 'Network.requestWillBeSent' && params.type === 'Document') {
-      const url = new URL(params.request.url);
-      if (url.origin === server.url) requests.push(url.pathname);
-    }
-  });
-  await tab.send('Network.enable');
   const result = await tab.evaluate(`(async () => {
     const {prepareBrowserPage} = await import('/shell/browser-page.mjs');
     const {morphChildren} = await import('/shell/tilolang-view.mjs');
     const root = document.querySelector('main');
-    const a = location.origin + '/one.html', b = location.origin + '/two.html';
+    const site = 'http://127.0.0.1:${site.address().port}';
+    const a = site + '/one.html', b = site + '/two.html';
+    // Older property lists show the value without a copy button. Check inert
+    // markup so neither the native link nor the frame can contact a site.
+    const start = 'https://garden.example/seed';
+    function plain(submitted, shown = start, href = start, rel = 'noopener noreferrer') {
+      const tpl = document.createElement('template');
+      tpl.innerHTML = '<details class="w-disclosure"><a target="_blank">Open</a>' +
+        '<dl><div class="w-prop-row"><dt>Address</dt><dd></dd></div></dl></details> ' +
+        '<div class="w-webview"><iframe class="w-webview-frame" sandbox></iframe></div>';
+      tpl.content.querySelector('dd').textContent = shown;
+      const link = tpl.content.querySelector('a');
+      link.href = href;
+      link.rel = rel;
+      tpl.content.querySelector('iframe').src = start;
+      prepareBrowserPage(root, tpl.content, submitted);
+      return tpl.content;
+    }
+    const manual = plain(start);
+    if (!manual.querySelector('details a[href]') || manual.querySelector('[data-copy-text]') ||
+        manual.querySelector('dd').textContent !== start) return 'manual address';
+    if (plain(null).querySelector('details,iframe') || plain(start, b).querySelector('details') ||
+        plain(start, start, b).querySelector('details') ||
+        plain(start, start, start, 'noopener').querySelector('details')) return 'stale or unsafe plain address';
     function render(url, submitted = null, record = 'first') {
       const tpl = document.createElement('template');
       if (url) {
-        tpl.innerHTML = '<div class="w-webview" data-k="page"><iframe class="w-webview-frame" sandbox></iframe></div>';
-        tpl.content.firstChild.dataset.record = record;
+        tpl.innerHTML = '<details class="w-disclosure"><summary>Page blank?</summary><button data-copy-text></button></details>' +
+          '<div class="w-webview" data-k="page"><iframe class="w-webview-frame" sandbox></iframe></div>';
+        tpl.content.querySelector('.w-webview').dataset.record = record;
+        tpl.content.querySelector('button').dataset.copyText = url;
         tpl.content.querySelector('iframe').src = url;
       }
       prepareBrowserPage(root, tpl.content, submitted);
       morphChildren(root, tpl.content);
+      if (root.querySelector('[data-copy-text]')?.dataset.copyText !== root.querySelector('iframe[src]')?.src) {
+        throw Error('Recovery outlived its submission');
+      }
       return root.querySelector('iframe[src]');
     }
     async function submit(url) {
@@ -52,8 +81,12 @@ test('a Browser patch can retain a frame but cannot revive or redirect it', asyn
       await new Promise(resolve => frame.addEventListener('load', resolve, {once:true}));
       return frame;
     }
+    if (render(a) || render('https://[', 'https://[')) return 'unsubmitted or malformed address';
+    render('https://[');
+    if (!root.querySelector('[role=alert]')?.textContent.trim()) return 'missing address feedback';
     const first = await submit(a);
     if (render(a) !== first) return 'unrelated render';
+    await submit(a);
     if (render(b) || render(a)) return 'A to B to A';
     await submit(b);
     if (render(a) || render(b)) return 'B to A to B';
@@ -64,7 +97,7 @@ test('a Browser patch can retain a frame but cannot revive or redirect it', asyn
     if (render(b, a)) return 'different address';
     await submit(b);
     return 'passed';
-  })()`);
+  })()`, {timeout: 10000});
   assert.equal(result, 'passed');
-  assert.deepEqual(requests, ['/one.html', '/two.html', '/one.html', '/one.html', '/two.html']);
+  assert.deepEqual(requests, ['/one.html', '/one.html', '/two.html', '/one.html', '/one.html', '/two.html']);
 });
