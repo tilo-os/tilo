@@ -294,7 +294,7 @@ const steps = tab => tab.evaluate(`document.getElementById('first-screen-steps')
 // The agent's computer, as agent-setup.mjs makes it: its own home, where the
 // agent keeps its MCP configuration, and the daemon the check's sandbox has no
 // user service manager to start.
-const computer = name => agentComputer({home: join(out, `computer-${name}`), tiloBin,
+const computer = name => agentComputer({home: join(process.env.TILO_SH_STATE, `computer-${name}`), tiloBin,
   log: join(out, `daemon-${name}.log`)});
 // `tilo login TICKET --agent Reviewer` on that computer, then what its words ask
 // of the agent: Tilo's server added to the agent's own configuration and

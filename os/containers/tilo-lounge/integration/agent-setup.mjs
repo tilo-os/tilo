@@ -127,7 +127,9 @@ const until = async (tab, expression, what, timeout = stepLimit(3)) => {
 
 // The computer the agent runs on: its own home, and the MCP configuration the
 // agent keeps there.
-const computer = join(out, 'computer');
+// A device holds its identity in its profile. Keep it on the local
+// filesystem with the stack, outside the exported evidence.
+const computer = join(process.env.TILO_SH_STATE, 'agent-computer');
 mkdirSync(join(computer, 'bin'), {recursive: true});
 const agentName = 'Reviewer';
 // The tool the agent runs in, as `tilo login` finds it: its own command adds Tilo's MCP server,
