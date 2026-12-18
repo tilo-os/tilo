@@ -23,7 +23,7 @@ impl TextInput {
         });
         // A list's empty add action sits directly on the list. Once engaged,
         // it wears the regular field edge without changing its hit area.
-        if self.entry
+        if (self.entry || !self.begin_event.is_none())
             && self.placeholder_icon.is_some()
             && self.shows_placeholder()
             && !self.multiline

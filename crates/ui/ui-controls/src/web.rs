@@ -403,7 +403,7 @@ impl WebRender for TextInput {
             let hint = props
                 .placeholder_icon
                 .filter(|_| props.placeholder.as_deref().is_some_and(|s| !s.is_empty()));
-            if hint.is_some() && props.entry {
+            if hint.is_some() && (props.entry || ctx.has_event("begin")) {
                 cls.push_str(" entry");
             }
             if hint.is_some() {
