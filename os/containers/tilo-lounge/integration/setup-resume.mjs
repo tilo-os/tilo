@@ -423,7 +423,7 @@ mark('case 3: the tab opened');
 await tab.navigate(site);
 frame = await firstFrame(tab, 'case 3: the reopened page, from navigation to its first frame');
 check(frame.step === 'waiting' && frame.prompt === promptB, '3. reopened while the agent installs: waiting, same prompt', JSON.stringify(frame));
-const loggedIn = await until(tab, `(document.getElementById('first-screen-steps')?.innerText ?? '').includes('logged in as you') || document.documentElement.dataset.firstScreen === 'connected'`, stepLimit(3));
+const loggedIn = await until(tab, `(document.getElementById('first-screen-steps')?.innerText ?? '').includes('signed in') || document.documentElement.dataset.firstScreen === 'connected'`, stepLimit(3));
 mark('case 3: the agent logged in');
 check(loggedIn, '3. the reopened tab approved the agent, which logged in', await pageText(tab));
 shot(tab, 'resume-3-agent-installing');
@@ -473,7 +473,7 @@ const agentC = login(codeOf(promptC), computer('two'));
 // loaded machine that login outlasts the steps of this flow's pacing: past the
 // usual wait, the agent's own end is the clock, then one step for the screen
 // to draw what the host said. A screen that never says it fails still.
-const LOGGED_IN = `(document.getElementById('first-screen-steps')?.innerText ?? '').includes('logged in as you')`;
+const LOGGED_IN = `(document.getElementById('first-screen-steps')?.innerText ?? '').includes('signed in')`;
 check(await until(tab, LOGGED_IN, stepLimit(3)) || await agentC.then(() => until(tab, LOGGED_IN, stepLimit(1)), () => null),
   '6. the agent logged in', await pageText(tab));
 await close(tab);
@@ -486,7 +486,7 @@ await tab.navigate(site);
 frame = await firstFrame(tab, 'case 6: the reopened page, from navigation to its first frame');
 check(['waiting', 'connected'].includes(frame.step), '6. reopened: the setup it was at, at the first frame', JSON.stringify(frame));
 const said = await until(tab, `document.documentElement.dataset.firstScreen === 'connected' && document.getElementById('first-screen-connected').textContent`, stepLimit(2));
-check(said === 'Reviewer is in your workspace', '6. reopened: "Reviewer is in your workspace"', said ?? await pageText(tab));
+check(said === 'Your workspace is ready', '6. reopened: "Your workspace is ready"', said ?? await pageText(tab));
 shot(tab, 'resume-6-agent-done-while-closed');
 check(await until(tab, OWN_WORKSPACE, stepLimit(3)),
   '6. reopened: the own workspace opens', JSON.stringify(await where(tab)));
@@ -539,7 +539,7 @@ const agentE = login(codeOf(offerE), computer('four'));
 report.admittedBeforeQuickAgent = await tab.evaluate(`!!localStorage.getItem('tilo-host-memberships')`);
 console.log(`9. tilo login started ${report.admittedBeforeQuickAgent ? 'after' : 'before'} the Lounge let the tab in`);
 await click(tab, 'first-screen-agent');
-check(await until(tab, `(document.getElementById('first-screen-steps')?.innerText ?? '').includes('logged in as you') || document.documentElement.dataset.firstScreen === 'connected'`, stepLimit(3)),
+check(await until(tab, `(document.getElementById('first-screen-steps')?.innerText ?? '').includes('signed in') || document.documentElement.dataset.firstScreen === 'connected'`, stepLimit(3)),
   '9. an agent that logs in at once is approved', await pageText(tab));
 const ranE = await agentE;
 mark('case 9: tilo login finished');

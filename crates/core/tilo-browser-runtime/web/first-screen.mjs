@@ -231,16 +231,16 @@ export function stepLines(polled, mode = 'setup') {
   done('Tilo is installed');
   const failed = steps.has('failed') && !steps.has('entered');
   if (!steps.has('logged-in')) {
-    return [...lines, failed ? {text: `${agent} could not log in as you`, failed: true} : {text: `${agent} is logging in as you…`}];
+    return [...lines, failed ? {text: `${agent} could not sign in`, failed: true} : {text: `${agent} is signing in…`}];
   }
-  done(`${agent} logged in as you`);
+  done(`${agent} signed in`);
   // Each line the host lists is one the computer reported: the tools are
   // said to be added only when it confirmed them, which an agent that adds
   // them itself confirms in its own time.
   if (steps.has('tools-added')) done(`Tilo’s tools are added to ${agent}`);
   // Nor is a restart the computer asked for a restart that happened.
   if (steps.has('entered')) {
-    done(`${agent} is in your workspace`);
+    done('Workspace connected');
     return lines;
   }
   // `tilo login` reports a failure once it logged in only when entering the
@@ -513,12 +513,12 @@ export function createFirstScreen({view: drawn, clipboard, storage = null, now =
       note: `Still opening: ${host} is slow to answer.`}), OPEN_SLOW_MS);
     openOwn();
   };
-  // The agent is in (or this tab is signed in): said for a moment, then the
-  // screen leaves.
+  // Entering confirms the workspace connection. The agent may still need
+  // permission when it opens its first tool connection.
   const connect = (mode, agent) => {
     if (connectedShown || closed) return;
     connectedShown = true;
-    const heading = mode === 'sign-in' ? 'You’re signed in' : `${agent || 'Your agent'} is in your workspace`;
+    const heading = mode === 'sign-in' ? 'You’re signed in' : 'Your workspace is ready';
     view.connected({mode, agent, heading});
     if (mode === 'sign-in') {
       // Signing in loads the page anew through the pairing link, once the

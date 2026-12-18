@@ -123,7 +123,7 @@ for (const [width, height, mobile] of [[390, 844, true], [1280, 800, false]]) {
     await sleep(300);
     if (shots) writeFileSync(`${shots}/first-screen-${name}-copied.png`, await tab.screenshot());
     await tab.evaluate(`globalThis.polled = {resolved: true, expired: false, agent: 'Claude Code', steps: ['resolved', 'logged-in']}`);
-    await tab.waitFor(`document.getElementById('first-screen-steps').textContent.includes('Claude Code logged in as you')`, {timeout: 5000});
+    await tab.waitFor(`document.getElementById('first-screen-steps').textContent.includes('Claude Code signed in')`, {timeout: 5000});
     await sleep(300);
     if (shots) writeFileSync(`${shots}/first-screen-${name}-waiting.png`, await tab.screenshot());
 
@@ -135,7 +135,7 @@ for (const [width, height, mobile] of [[390, 844, true], [1280, 800, false]]) {
       problem: document.getElementById('first-screen-problem').textContent, retry: getComputedStyle(document.getElementById('first-screen-retry')).display !== 'none',
       spinning: !!document.querySelector('#first-screen-steps li.now')})`);
     check(failedShown.step === 'failed: Claude Code could not enter your workspace', `${name}: a failure shows the step the agent stopped at (${failedShown.step})`);
-    check(failedShown.problem.startsWith('Logged in, but entering'), `${name}: and the agent's reason (${failedShown.problem})`);
+    check(failedShown.problem.includes('the host could not be reached'), `${name}: and the agent's reason (${failedShown.problem})`);
     check(failedShown.retry && !failedShown.spinning, `${name}: with a new prompt to try again, and nothing claimed under way`);
     await sleep(300);
     if (shots) writeFileSync(`${shots}/first-screen-${name}-agent-failed.png`, await tab.screenshot());
@@ -143,8 +143,8 @@ for (const [width, height, mobile] of [[390, 844, true], [1280, 800, false]]) {
     await tab.evaluate(`globalThis.polled = {resolved: true, expired: false, agent: 'Claude Code', steps: ['resolved', 'logged-in', 'tools-added', 'entered']}`);
     await tab.waitFor(`document.documentElement.dataset.firstScreen === 'connected'`, {timeout: 5000});
     await sleep(500);
-    check(await tab.evaluate(`document.getElementById('first-screen-connected').textContent === 'Claude Code is in your workspace'`),
-      `${name}: the screen says the agent is in the workspace`);
+    check(await tab.evaluate(`document.getElementById('first-screen-connected').textContent === 'Your workspace is ready'`),
+      `${name}: the screen says the workspace is ready`);
     if (shots) writeFileSync(`${shots}/first-screen-${name}-connected.png`, await tab.screenshot());
     // It stays, saying it opens the person's workspace, until the page can
     // (no runtime here: the page is let in nowhere), then leaves.

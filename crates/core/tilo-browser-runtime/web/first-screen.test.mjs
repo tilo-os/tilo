@@ -97,17 +97,17 @@ test('each step reads in plain words: done ones checked, the one under way last'
   assert.deepEqual(texts(null), ['· Waiting for your agent']);
   assert.deepEqual(texts({resolved: false}), ['· Waiting for your agent']);
   const agent = 'Claude Code';
-  assert.deepEqual(texts({resolved: true, steps: ['resolved']}), ['✓ Tilo is installed', '… Your agent is logging in as you…']);
+  assert.deepEqual(texts({resolved: true, steps: ['resolved']}), ['✓ Tilo is installed', '… Your agent is signing in…']);
   assert.deepEqual(texts({resolved: true, agent, steps: ['resolved', 'logged-in']}),
-    ['✓ Tilo is installed', '✓ Claude Code logged in as you', '… Adding Tilo’s tools to Claude Code…']);
+    ['✓ Tilo is installed', '✓ Claude Code signed in', '… Adding Tilo’s tools to Claude Code…']);
   assert.deepEqual(texts({resolved: true, agent, steps: ['resolved', 'logged-in', 'tools-added', 'restart']}).slice(-2),
     ['✓ Tilo’s tools are added to Claude Code', '! Restart Claude Code, then it continues']);
   // A restart the agent was asked for is not one that happened: the screen
   // claims only the steps the CLI reported.
   assert.deepEqual(texts({resolved: true, agent, steps: ['resolved', 'logged-in', 'tools-added', 'restart', 'entered']}).slice(-2),
-    ['✓ Tilo’s tools are added to Claude Code', '✓ Claude Code is in your workspace']);
+    ['✓ Tilo’s tools are added to Claude Code', '✓ Workspace connected']);
   assert.deepEqual(texts({resolved: true, agent, steps: ['resolved', 'logged-in', 'entered']}).slice(-2),
-    ['✓ Claude Code logged in as you', '✓ Claude Code is in your workspace'],
+    ['✓ Claude Code signed in', '✓ Workspace connected'],
     'tools are never said to be added when the CLI did not confirm them');
   const signIn = polled => stepLines(polled, 'sign-in').map(({text}) => text);
   assert.deepEqual(signIn({resolved: false}), ['Waiting for your agent']);
@@ -222,7 +222,7 @@ test('a code shown and never copied is kept at once, and the steps say what the 
   assert.deepEqual(last('waiting'), ['waiting', 'setup', {text: setupPrompt(CODE), copied: false, handed: true, agent: 'Claude Code'}],
     'the agent got the code without a copy here, and the screen says which agent');
   assert.equal(names().includes('problem'), false, 'nothing says a copy failed');
-  assert.deepEqual(last('steps')[1].map(({text}) => text).slice(0, 2), ['Tilo is installed', 'Claude Code logged in as you']);
+  assert.deepEqual(last('steps')[1].map(({text}) => text).slice(0, 2), ['Tilo is installed', 'Claude Code signed in']);
 });
 
 test('a code handed over without a copy is kept that way after a reload', async () => {
@@ -528,7 +528,7 @@ test('each step the agent reports shows live, then the screen leaves for the wor
   Object.assign(code.polled, {resolved: true, agent: 'Claude Code', steps: ['resolved', 'logged-in']});
   await tick();
   assert.deepEqual(last('left'), ['left', null], 'the countdown goes once the code is used');
-  assert.deepEqual(last('steps')[1].map(({text}) => text), ['Tilo is installed', 'Claude Code logged in as you', 'Adding Tilo’s tools to Claude Code…']);
+  assert.deepEqual(last('steps')[1].map(({text}) => text), ['Tilo is installed', 'Claude Code signed in', 'Adding Tilo’s tools to Claude Code…']);
   state.clock = 700_000;
   code.polled.steps.push('tools-added', 'restart');
   await tick();
@@ -536,12 +536,12 @@ test('each step the agent reports shows live, then the screen leaves for the wor
   assert.deepEqual(last('steps')[1].at(-1), {text: 'Restart Claude Code, then it continues', act: true});
   code.polled.steps.push('entered');
   await tick();
-  assert.deepEqual(last('connected'), ['connected', {mode: 'setup', agent: 'Claude Code', heading: 'Claude Code is in your workspace'}]);
+  assert.deepEqual(last('connected'), ['connected', {mode: 'setup', agent: 'Claude Code', heading: 'Your workspace is ready'}]);
   assert.equal(readSetup({getItem: key => stored.get(key)}).step, 'connected', 'kept: a reload says so too');
   assert.equal(state.ticks, null);
   const leave = [...state.timers.values()].find(timer => timer.ms === CONNECTED_MS);
   leave.run();
-  assert.deepEqual(last('opening'), ['opening', {heading: 'Claude Code is in your workspace'}], 'it says it opens the workspace');
+  assert.deepEqual(last('opening'), ['opening', {heading: 'Your workspace is ready'}], 'it says it opens the workspace');
   await settle();
   assert.equal(names().at(-1), 'close');
   assert.equal(opened, 1, 'the person’s own workspace opens');
@@ -560,7 +560,7 @@ test('a failure the computer reports is said, and the tab keeps following', asyn
   Object.assign(code.polled, {resolved: true, steps: ['resolved', 'failed'], detail: 'Claude Code is not on this computer.'});
   await tick();
   assert.deepEqual(last('agentFailed'), ['agentFailed', 'Claude Code is not on this computer.'], 'the agent’s reason');
-  assert.deepEqual(last('steps')[1].at(-1), {text: 'Your agent could not log in as you', failed: true}, 'the step it stopped at, not under way');
+  assert.deepEqual(last('steps')[1].at(-1), {text: 'Your agent could not sign in', failed: true}, 'the step it stopped at, not under way');
   assert.ok(state.ticks, 'still followed: the agent may try again');
 });
 
@@ -971,12 +971,12 @@ test('a reload mid-way shows the step that was kept at once, then follows the sa
   await first.tick();
   assert.equal(first.kept().step, 'waiting');
   assert.deepEqual(first.kept().polled.steps, ['resolved', 'logged-in'], 'what the agent did is kept');
-  assert.deepEqual(readShown({getItem: key => stored.get(key)}).lines.map(({text}) => text).slice(0, 2), ['Tilo is installed', 'Claude Code logged in as you'],
+  assert.deepEqual(readShown({getItem: key => stored.get(key)}).lines.map(({text}) => text).slice(0, 2), ['Tilo is installed', 'Claude Code signed in'],
     'and what the screen drew, for the next first paint');
   // Loaded again: the page has no codes to offer yet.
   const again = fixture({stored});
   assert.deepEqual(again.last('waiting'), ['waiting', 'setup', {text: setupPrompt(CODE), copied: true, manual: false}], 'the same step, before the host answers');
-  assert.deepEqual(again.last('steps')[1].map(({text}) => text).slice(0, 2), ['Tilo is installed', 'Claude Code logged in as you']);
+  assert.deepEqual(again.last('steps')[1].map(({text}) => text).slice(0, 2), ['Tilo is installed', 'Claude Code signed in']);
   assert.deepEqual(again.last('net'), ['net', 'Checking with tilo.sh…'], 'and that it is checking');
   const made = maker(fakeCode({code: NEXT}));
   again.screen.offerSetup(made.make, resumer(code));
@@ -987,7 +987,7 @@ test('a reload mid-way shows the step that was kept at once, then follows the sa
   // The agent finished while nobody looked: the screen says so, and leaves.
   code.polled.steps.push('tools-added', 'restart', 'entered');
   await again.tick();
-  assert.equal(again.last('connected')[1].heading, 'Claude Code is in your workspace');
+  assert.equal(again.last('connected')[1].heading, 'Your workspace is ready');
 });
 
 test('the agent finishing while the tab was closed is said on reopening, and the workspace opens', async () => {
@@ -1001,7 +1001,7 @@ test('the agent finishing while the tab was closed is said on reopening, and the
   back.screen.whenDone(() => { opened += 1; });
   back.screen.offerSetup(maker(fakeCode({code: NEXT})).make, resumer(code));
   await settle();
-  assert.equal(back.last('connected')[1].heading, 'Claude Code is in your workspace');
+  assert.equal(back.last('connected')[1].heading, 'Your workspace is ready');
   [...back.state.timers.values()].find(timer => timer.ms === CONNECTED_MS).run();
   await settle();
   assert.equal(opened, 1);
@@ -1052,7 +1052,7 @@ test('offline, then online: said, kept following, picked up at once', async () =
   screen.online();
   await settle();
   assert.deepEqual(last('net'), ['net', null]);
-  assert.equal(last('steps')[1][1].text, 'Claude Code logged in as you');
+  assert.equal(last('steps')[1][1].text, 'Claude Code signed in');
 });
 
 test('a slow host and a quiet agent are each said, with the reason, while the tab keeps following', async () => {
@@ -1122,7 +1122,7 @@ test('a second tab follows the first: the same prompt on the start, the same cod
   assert.deepEqual(b.last('waiting')[2].text, setupPrompt(CODE), 'copied in one tab, the other follows the same code');
   Object.assign(code.polled, {resolved: true, agent: 'Claude Code', steps: ['resolved', 'logged-in']});
   await b.tick();
-  assert.equal(b.last('steps')[1][1].text, 'Claude Code logged in as you');
+  assert.equal(b.last('steps')[1][1].text, 'Claude Code signed in');
   a.screen.back();
   b.screen.sync();
   assert.equal(b.names().includes('start'), true, 'back in one is back in both');
@@ -1237,7 +1237,7 @@ test('reloaded on the start, the kept prompt shows and copies before the page ca
   await settle();
   Object.assign(code.polled, {resolved: true, agent: 'Claude Code', steps: ['resolved', 'logged-in']});
   await tick();
-  assert.equal(last('steps')[1][1].text, 'Claude Code logged in as you', 'followed once the page can');
+  assert.equal(last('steps')[1][1].text, 'Claude Code signed in', 'followed once the page can');
 });
 
 test('reloaded on the start, the kept prompt is kept again, and works before anyone copies it', async () => {
@@ -1252,7 +1252,7 @@ test('reloaded on the start, the kept prompt is kept again, and works before any
   await fire(SHOWN_FOLLOW_MS);
   assert.deepEqual(last('waiting'), ['waiting', 'setup', {text: setupPrompt(CODE), copied: false, handed: true, agent: 'Claude Code'}],
     'the screen says what the agent is doing, and makes no claim of a copy');
-  assert.equal(last('steps')[1][1].text, 'Claude Code logged in as you');
+  assert.equal(last('steps')[1][1].text, 'Claude Code signed in');
 });
 
 test('reloaded on the start, the kept prompt stays when the page can follow codes again: no new code is made', async () => {
@@ -1447,7 +1447,7 @@ async function shownCodeIsKept(t, kept, {expire = false} = {}) {
   Object.assign(shown.polled, {resolved: true, agent: 'Claude Code', steps: ['resolved', 'logged-in']});
   await fire(SHOWN_FOLLOW_MS);
   assert.equal(last('waiting')?.[2]?.text, setupPrompt(shown.code), `${t}: the screen waits for the agent`);
-  assert.equal(last('steps')[1][1].text, 'Claude Code logged in as you', `${t}: and shows its steps`);
+  assert.equal(last('steps')[1][1].text, 'Claude Code signed in', `${t}: and shows its steps`);
   assert.equal(readSetup({getItem: key => stored.get(key) ?? null}).step, 'waiting', `${t}: kept as under way`);
   assert.equal(copied.length, expire ? 1 : 0, `${t}: nothing copied but what the person copied`);
 }

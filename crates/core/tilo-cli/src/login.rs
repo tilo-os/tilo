@@ -29,12 +29,6 @@ pub(crate) use tilo_api::daemon::enter::{LOGIN_ENDED, NOT_LOGGED_IN, debug_why, 
 use tilo_api::daemon::enter::{choose_workspace, enter_said};
 pub use tilo_device_identity::login::{Device, Place, served_device_key};
 
-/// What Tilo's tools let the agent do, as it tells the person.
-const WHAT_TILO_DOES: &str = "you are in their Tilo workspace as them, where they see you by \
-     name with what you do: tilo_ls lists its apps and documents, tilo_read reads one, \
-     tilo_do runs their actions, and tilo_do with path terminal#run runs a shell command \
-     there, all of which History keeps as your run";
-
 /// Whether a person's certificate names this computer's device key: it is one of their devices,
 /// read without the key, so the process stays dumpable.
 pub fn logged_in() -> bool {
@@ -237,15 +231,14 @@ pub fn login_at_server(host: &str) -> Result<ExitCode> {
     Ok(ExitCode::SUCCESS)
 }
 
-/// What the agent does once Tilo's tools are in: the one visible thing that
-/// tells the person, in their own tab, that it is there.
+/// The same first task after automatic setup and after a manual configuration check.
 pub(crate) fn first_act(agent: &Agent) -> String {
     format!(
-        "Start with the tilo_ls tool, which lists what is in their workspace, then do \
-         one visible thing so they see you working: \
-         tilo_do with {{\"path\": \"notes#open\"}}, then tilo_do with \
-         {{\"path\": \"notes#new-note\", \"args\": {{\"title\": \"Hello from {}\"}}}}. Their tab \
-         shows the note as you write it.",
+        "Call tilo_ls to see what’s available. If Tilo asks for approval, wait for the person \
+         to decide. Respect a refusal. You work as their agent {}, with your own permissions. \
+         They can see your actions in History. Start with what they asked you to do. If they \
+         haven’t given you a task, offer help bringing over files, connecting an account or \
+         setting up a workspace. Wait for their choice before making changes.",
         agent.name
     )
 }
@@ -292,17 +285,7 @@ fn next_steps(agent: &Agent, tilo: &Path, http: Option<&str>, added: bool) -> St
          conversation kept."
             .to_owned(),
     );
-    steps.push(format!(
-        "Call the tilo_ls tool to see what is in their workspace, and tell them what you can do \
-         in Tilo: {WHAT_TILO_DOES}."
-    ));
-    steps.push(format!(
-        "Then do one visible thing so they see you working: tilo_do with \
-         {{\"path\": \"notes#open\"}}, then tilo_do with \
-         {{\"path\": \"notes#new-note\", \"args\": {{\"title\": \"Hello from {}\"}}}}. Their tab \
-         shows the note as you write it.",
-        agent.name
-    ));
+    steps.push(first_act(agent));
     let numbered: Vec<String> = steps
         .iter()
         .enumerate()
@@ -1043,12 +1026,8 @@ mod tests {
                 "{next}"
             );
             assert!(steps[3].contains("restart you"), "{next}");
-            assert!(steps[4].starts_with("4. Call the tilo_ls tool"), "{next}");
-            assert!(
-                steps[5].contains("\"path\": \"notes#open\"")
-                    && steps[5].contains("\"title\": \"Hello from Reviewer\""),
-                "the agent does one thing the person sees: {next}"
-            );
+            assert!(steps[4].contains("tilo_ls"), "{next}");
+            assert!(!next.contains("notes#new-note"), "setup leaves the workspace alone");
             // A workspace no HTTP server reaches (one on a company's own server, joined over
             // iroh) is offered the stdio server alone.
             let elsewhere = next_steps(&other, tilo, None, false);
@@ -1062,13 +1041,10 @@ mod tests {
         }
 
         phase the_check_tells_the_agent_what_it_does_first;
-        // What the agent's own check says once the server is in: the one visible
-        // thing it does for the person.
         {
             let said = first_act(&agent::named("Scout"));
-            assert!(said.starts_with("Start with the tilo_ls tool"), "{said}");
-            assert!(said.contains("notes#new-note"), "{said}");
-            assert!(said.contains("Hello from Scout"), "{said}");
+            assert!(said.contains("tilo_ls") && said.contains("Scout"), "{said}");
+            assert!(!said.contains("notes#new-note"), "{said}");
         }
     }
 }

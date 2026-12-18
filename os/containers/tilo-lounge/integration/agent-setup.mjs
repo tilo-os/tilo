@@ -446,8 +446,8 @@ report.person = signedUp;
 
 // A second agent on the same computer (another window of the same agent, say) starts
 // its own `tilo mcp` while the first stays connected: both are the one device
-// `tilo login` made, and neither cuts the other off. It does what the login's
-// words tell it to, and the person's tab shows the note it writes.
+// `tilo login` made, and neither cuts the other off. The person asks the second agent
+// to write a note and sees it in their tab.
 const otherAgent = spawn(tiloBin, ['mcp'], {env, stdio: ['pipe', 'pipe', 'pipe']});
 const secondAnswers = new Map();
 let secondOut = '';
@@ -479,7 +479,6 @@ const call = async (name, args) => {
 await ask('initialize', {protocolVersion: '2025-06-18', capabilities: {}, clientInfo: {name: 'check-second', version: '1'}});
 otherAgent.stdin.write(`${JSON.stringify({jsonrpc: '2.0', method: 'notifications/initialized'})}\n`);
 const noteTitle = 'Hello from the second agent';
-// What `tilo login` tells every agent to do first, as it says it.
 await call('tilo_do', {path: 'notes#open'});
 await call('tilo_do', {path: 'notes#new-note', args: {title: noteTitle}});
 // The first agent still acts after the second did: it lists the notes, the
