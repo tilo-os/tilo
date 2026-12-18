@@ -2011,12 +2011,20 @@ fn layers_of(meta: &tilolang::PackageMeta, root: Option<&str>) -> Vec<Option<Str
         return vec![Some(name.to_owned())];
     }
     let mut layers: Vec<Option<String>> = vec![None];
+    // The unnamed capture opens the launcher window. A package can give that window
+    // a different root and keep its first root for a whole display (Shell Settings
+    // and the desktop). Stage the latter directly so it gets no outer window bar.
+    let window_root = meta
+        .window
+        .as_ref()
+        .map(|w| &w.root)
+        .or_else(|| meta.roots.first());
     // Every other root the package declares, by the name `--root` takes: a named root's own, and
     // the type's name for a root with none.
     let others: BTreeSet<&str> = meta
         .named_roots
         .iter()
-        .filter(|r| !r.device && meta.roots.first() != Some(&r.ty))
+        .filter(|r| !r.device && window_root != Some(&r.ty))
         .map(|r| r.name.as_str())
         .collect();
     for ty in &meta.roots {
@@ -2028,10 +2036,8 @@ fn layers_of(meta: &tilolang::PackageMeta, root: Option<&str>) -> Vec<Option<Str
         let Some(declared) = meta.types.iter().find(|t| &t.id == ty) else {
             continue;
         };
-        if meta.named_roots.iter().any(|r| &r.ty == ty) || meta.roots.first() == Some(ty) {
-            // Already laid out: the first root is the
-            // window's own, and a named root has its name
-            // below.
+        if meta.named_roots.iter().any(|r| &r.ty == ty) || window_root == Some(ty) {
+            // The window is already included and named roots follow below.
             continue;
         }
         layers.push(Some(declared.name.clone()));
