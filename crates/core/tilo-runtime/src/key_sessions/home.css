@@ -1,4 +1,3 @@
-/* Use the whole surface for launching until the desktop replaces its empty root. */
 .tilo-home-canvas {
     display: grid;
     grid-template-columns: minmax(240px, 300px) minmax(0, 1fr);
@@ -11,8 +10,15 @@
 @media (max-width: 720px) {
     .tilo-home-canvas { grid-template-columns: 1fr; grid-template-rows: 40dvh 1fr; }
 }
-.tilo-home-canvas:has(> main > .tilo-view:empty) { grid-template: 1fr / 1fr; }
-.tilo-home-canvas-view:has(> .tilo-view:empty) { display: none; }
+/* An empty shell duplicates the launcher. Keep Desktop available through
+   its link and give live windows and permission prompts their own pane. */
+.tilo-home-canvas:has(> main > .tilo-view:empty),
+.tilo-home-canvas:has(> main [data-w="EmptyState"]):not(:has(
+    > main :is(.tilo-window-page, [data-w="FloatingPanel"], [role="dialog"], [role="alertdialog"], [data-surface="floating"])
+)) {
+    grid-template: 1fr / 1fr;
+    > main { display: none; }
+}
 
 .tilo-view.tilo-home {
     height: 100%;
@@ -60,6 +66,10 @@
     grid-template-columns: repeat(auto-fill, minmax(min(100%, 184px), 1fr));
     gap: 4px;
 }
+.tilo-home-apps + .tilo-home-apps {
+    border-top: 1px solid var(--tilo-border);
+    padding-top: 16px;
+}
 .tilo-home-app { font-weight: 500; overflow-wrap: anywhere; }
 .tilo-home-app .tilo-glyph { color: var(--tilo-accent-ink); }
 .tilo-people { grid-column: 1 / -1; align-self: start; min-width: 0; }
@@ -81,6 +91,6 @@
 @container (min-width: 740px) {
     .tilo-launcher { grid-template-columns: minmax(0, 1fr) 200px; gap: 28px; }
     .tilo-home .tilo-home-search { grid-area: 2 / 1; }
-    .tilo-people { grid-area: 2 / 2 / span 2; padding: 12px 0; }
+    .tilo-people { grid-area: 2 / 2 / span 3; padding: 12px 0; }
     .tilo-home-apps { grid-column: 1; }
 }

@@ -1661,15 +1661,39 @@ fn openable(
     Ok(apps)
 }
 
-/// The apps `caller` may open in the workspace, as `(title, page name)`, by title.
-fn apps(dispatch: &SessionHost, caller: &Caller) -> Result<Vec<(String, String)>, PageRefusal> {
-    let mut apps: Vec<(String, String)> = Vec::new();
+/// Launchers for first-use tasks come from the same permitted catalogue as
+/// everything else. Match whole ids so a similarly named app cannot take a shortcut.
+const FIRST_APPS: &[&str] = &[
+    "so.tilo.file-explorer",
+    "so.tilo.assistant",
+    "so.tilo.notes",
+    "so.tilo.migrate",
+    "so.tilo.connected-accounts",
+    "so.tilo.settings",
+];
+
+#[derive(Ord, PartialOrd, Eq, PartialEq)]
+struct LauncherApp {
+    title: String,
+    name: String,
+    rank: usize,
+}
+
+fn apps(dispatch: &SessionHost, caller: &Caller) -> Result<Vec<LauncherApp>, PageRefusal> {
+    let mut apps: Vec<LauncherApp> = Vec::new();
     for (app_id, title) in openable(dispatch, caller)? {
         let name = page_app_name(&app_id);
-        if name.is_empty() || apps.iter().any(|(_, known)| known == name) {
+        if name.is_empty() || apps.iter().any(|known| known.name == name) {
             continue;
         }
-        apps.push((title.unwrap_or_else(|| field_title(name)), name.to_owned()));
+        apps.push(LauncherApp {
+            rank: FIRST_APPS
+                .iter()
+                .position(|id| *id == app_id)
+                .unwrap_or(FIRST_APPS.len()),
+            title: title.unwrap_or_else(|| field_title(name)),
+            name: name.to_owned(),
+        });
     }
     apps.sort();
     Ok(apps)
@@ -1698,9 +1722,14 @@ impl Inner {
         dispatch: &SessionHost,
         caller: &Caller,
     ) -> Result<Side, PageRefusal> {
-        let apps = apps(dispatch, caller)?;
+        let mut apps = apps(dispatch, caller)?;
+        apps.sort_by_key(|app| app.rank);
         let mut after = String::from("<ul class=\"tilo-home-apps\">");
-        for (title, name) in &apps {
+        let first = apps.partition_point(|app| app.rank < FIRST_APPS.len());
+        for (index, LauncherApp { title, name, .. }) in apps.iter().enumerate() {
+            if index == first && first > 0 {
+                after.push_str("</ul><ul class=\"tilo-home-apps\">");
+            }
             let _ = write!(
                 after,
                 "<li><a class=\"tilo-home-app\" href=\"/w/{workspace_id}/{name}\">{icon}\
@@ -2235,10 +2264,10 @@ impl Search {
         // of them.
         match apps(&self.dispatch, &self.caller) {
             Ok(apps) => {
-                for (title, name) in apps.into_iter().filter(|(title, name)| {
+                for LauncherApp { title, name, .. } in apps.into_iter().filter(|app| {
                     query.is_empty()
-                        || title.to_lowercase().contains(&query)
-                        || name.contains(&query)
+                        || app.title.to_lowercase().contains(&query)
+                        || app.name.contains(&query)
                 }) {
                     let id = self.next_id();
                     self.rows.push(SearchRow {

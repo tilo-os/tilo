@@ -715,7 +715,7 @@ try {
   said.push({name: 'stranger-second-tab', tab: second});
   // The same workspace on a narrow screen in the other appearance.
   await second.send('Emulation.setDeviceMetricsOverride', {...shellMetrics, width: 320, height: 568});
-  await second.send('Emulation.setEmulatedMedia', {features: [{name: 'prefers-color-scheme', value: 'light'}]});
+  await second.send('Emulation.setEmulatedMedia', {features: [{name: 'prefers-color-scheme', value: 'dark'}]});
   await second.navigate(site);
   await until(second, `['done', 'stopped'].includes(document.documentElement.dataset.arrival)`,
     'a second tab of the person arriving', stepLimit(8));

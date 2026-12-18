@@ -1520,8 +1520,6 @@ function start() {
         element(step.remove.id)?.remove();
       }
     }
-    // The desktop replaces the empty root after the launcher has appeared.
-    if (patches.some(step => step.replace?.id === 0)) resized();
     reconcile();
     focusAsked();
     follow();
@@ -1607,10 +1605,10 @@ function start() {
   // browser's window changes size.
   let sized = null;
   let sizing = null;
+  let pane = null;
   const resized = () => {
     // The desktop shares the page with the launcher. Its pane has zero
     // size until it draws, so defer its first resize until then.
-    const pane = page.querySelector(':scope > .tilo-home-canvas > main');
     const width = pane ? pane.clientWidth : page.clientWidth || innerWidth;
     const height = pane ? pane.clientHeight : page.clientHeight || innerHeight;
     const said = `${width}x${height}`;
@@ -1618,6 +1616,8 @@ function start() {
     sized = said;
     ask({act: {id: 0, target: null, action: {resize: {width, height}}}});
   };
+  // Opening the first window changes the split without resizing the browser.
+  const paneSize = new ResizeObserver(resized);
   addEventListener('resize', () => {
     clearTimeout(sizing);
     sizing = setTimeout(resized, 150);
@@ -1655,6 +1655,9 @@ function start() {
     focusAsked();
     typingBack(held);
     sized = null;
+    paneSize.disconnect();
+    pane = page.querySelector(':scope > .tilo-home-canvas > main');
+    if (pane) paneSize.observe(pane);
     resized();
     paintCallTiles();
     // Shown again under a field being typed in: its text is sent from here,
