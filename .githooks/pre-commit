@@ -80,6 +80,8 @@ note() { printf '  %s\n' "$*" >&2; }
 # tilolang crates are another compiler, and the tree builds its own.
 kept_tilolang() {
   local dir
+  # session-cli ships a Linux x86_64 executable. Other hosts need their own compiler.
+  [ "$(uname -s)" = Linux ] && [ "$(uname -m)" = x86_64 ] || return 1
   [ -x "$root/dist/dev/kept-builds.sh" ] || return 1
   command -v t >/dev/null 2>&1 || return 1
   dir=${XDG_CACHE_HOME:-$HOME/.cache}/tilo/kept-builds/session-cli

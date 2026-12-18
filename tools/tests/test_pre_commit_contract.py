@@ -194,7 +194,7 @@ class PreCommitTilolangCompilerTests(unittest.TestCase):
                                 "fi\n" + build)
 
     def run_hook(self):
-        environment = dict(os.environ)
+        environment = dict(os.environ, XDG_CACHE_HOME=str(self.root / "cache"))
         environment["PATH"] = f"{self.cargo.parent}:{environment['PATH']}"
         return subprocess.run(["bash", str(self.root / ".githooks/pre-commit")],
                               cwd=self.root, capture_output=True, text=True,
@@ -209,6 +209,41 @@ class PreCommitTilolangCompilerTests(unittest.TestCase):
         package.parent.mkdir(parents=True)
         package.write_text('app so.tilo.thing "Thing"\n', encoding="utf-8")
         self.git("add", "--", "apps/tl/thing")
+
+    def offer_kept_compiler(self, system, machine):
+        self.script(self.cargo.parent / "uname",
+                    f'case "$1" in -s) echo {system};; -m) echo {machine};; *) exit 1;; esac\n')
+        self.script(self.cargo.parent / "t", "exit 1\n")
+        helper = self.root / "dist/dev/kept-builds.sh"
+        helper.parent.mkdir(parents=True)
+        self.script(helper, """set -eu
+[ "$*" = "fetch --index session-cli $4" ]
+[ "$TILO_KEPT_WAIT" = 60 ]
+touch fetched
+dir="$4/target/session-pieces/cli"
+mkdir -p "$dir"
+printf '#!/bin/sh\\ntouch "%s/used-kept"\\n' "$PWD" > "$dir/tilolang"
+chmod +x "$dir/tilolang"
+""")
+
+    def test_linux_x86_64_reuses_the_kept_compiler(self):
+        self.offer_kept_compiler("Linux", "x86_64")
+        self.cargo_saying("exit 1\n")
+        self.stage_package()
+        result = self.commit_staged()
+        self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+        self.assertTrue((self.root / "used-kept").exists())
+        self.assertFalse(self.marked.exists())
+
+    def test_linux_arm_does_not_fetch_an_x86_compiler_when_the_native_build_fails(self):
+        self.offer_kept_compiler("Linux", "aarch64")
+        self.cargo_saying("echo 'native compiler failed' >&2\nexit 1\n")
+        self.stage_package()
+        result = self.commit_staged()
+        self.assertNotEqual(0, result.returncode)
+        self.assertIn("native compiler failed", result.stderr)
+        self.assertFalse((self.root / "fetched").exists())
+        self.assertFalse(self.marked.exists())
 
     def test_a_build_that_fails_uses_no_binary_an_earlier_build_left_and_refuses(self):
         self.cargo_saying("printf '%s\\n' 'error: the build cannot run' >&2\nexit 1\n")
@@ -285,7 +320,8 @@ class PreCommitTilolangCompilerTests(unittest.TestCase):
         self.assertIn("couldn't write apps/tl/thing/fleet.json", result.stderr)
         self.assertIn("tilolang describe apps/tl/thing --fleet --write", result.stderr)
 
-    def test_the_binary_the_build_names_is_the_one_that_runs(self):
+    def test_darwin_uses_the_native_compiler_even_on_x86_64(self):
+        self.offer_kept_compiler("Darwin", "x86_64")
         fresh = self.root / "fresh/tilolang"
         fresh.parent.mkdir()
         self.script(fresh, f"touch '{self.root / 'fresh-marked'}'\n")
@@ -297,6 +333,7 @@ class PreCommitTilolangCompilerTests(unittest.TestCase):
         result = self.commit_staged()
         self.assertEqual(0, result.returncode, result.stdout + result.stderr)
         self.assertTrue((self.root / "fresh-marked").exists())
+        self.assertFalse((self.root / "fetched").exists())
         self.assertFalse(self.marked.exists())
 
     def stage_widget(self):
