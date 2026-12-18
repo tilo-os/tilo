@@ -1325,6 +1325,7 @@ mod tests {
             // Most windows open without a file, and a file handed over may have no name: each
             // crosses as it was sent, the fields after it read as theirs.
             let plain = InstanceRequest { open: None, ..opened.clone() };
+            let page = InstanceRequest { page: true, ..plain.clone() };
             let unnamed = InstanceRequest {
                 open: Some(OpenRequest::File(OpenedFile { hash: "cd".repeat(32), name: None })),
                 ..opened.clone()
@@ -1343,6 +1344,7 @@ mod tests {
                         Some(connection()),
                     ),
                 ),
+                (page, Some(connection()), (None, None, None, None)),
                 (plain.clone(), Some(connection()), (None, None, None, None)),
                 (
                     plain,

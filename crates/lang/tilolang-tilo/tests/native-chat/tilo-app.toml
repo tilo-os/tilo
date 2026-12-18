@@ -58,10 +58,10 @@ mode = "off"
 screencast = "via-host"
 
 [sandbox.services]
-collab = "optional@76"
-tilo-fs = "optional@76"
+collab = "optional@77"
+tilo-fs = "optional@77"
 # Conversation inference uses the launcher-authenticated gateway, never provider keys.
-model-gateway = "optional@76"
+model-gateway = "optional@77"
 
 [actions]
 query = true

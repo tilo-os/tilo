@@ -101,12 +101,12 @@ pub const MAX_PACKET: usize = 96 * 1024;
 /// higher version, and a side of another build answers the mismatch by name instead of reading
 /// the bytes as its own message. The messages' layout is pinned under this number
 /// (`tools/policy/stored_layouts.toml`, "process link"): a change to one fails until it is raised.
-pub const VERSION: u8 = 13;
+pub const VERSION: u8 = 14;
 
 /// The link version [`SPOKEN_SINCE_RUNTIME_INTERFACE`] is for: always [`VERSION`], which this
 /// build fails to compile without, so raising the link's version names the runtime interface
 /// version its apps start at in the same change.
-pub const SPOKEN_SINCE_VERSION: u8 = 13;
+pub const SPOKEN_SINCE_VERSION: u8 = 14;
 
 /// The first runtime interface version whose apps all speak link [`VERSION`]. An app runs on the
 /// tilolang runtime it was built with, and that runtime's process is the other side of this
@@ -118,9 +118,9 @@ pub const SPOKEN_SINCE_VERSION: u8 = 13;
 /// starting and never answering.
 ///
 /// Raising the link's version raises the runtime interface's version past the one it landed at
-/// and sets this to that new version: version 13 hands a clipboard connection to
-/// the bound window. Every app built from runtime interface 76 speaks it.
-pub const SPOKEN_SINCE_RUNTIME_INTERFACE: u32 = 76;
+/// and sets this to that new version: version 14 tells the process whether an instance
+/// shows a web page or a desktop window. Runtime interface 77 requires both peers to speak it.
+pub const SPOKEN_SINCE_RUNTIME_INTERFACE: u32 = 77;
 
 const _: () = assert!(
     SPOKEN_SINCE_VERSION == VERSION,
@@ -690,21 +690,17 @@ mod tests {
             let error = Message::receive(&b).unwrap_err();
             assert_eq!(error.kind(), io::ErrorKind::InvalidData);
             assert!(error.to_string().contains("no version"), "{error}");
-            // A build after this one speaks a version this one does not: both are named, so
-            // whoever reads it knows which side updates.
-            let mut newer = vec![0xFF, VERSION.saturating_add(1)];
-            newer.extend(postcard::to_stdvec(&Message::Plain("hello".into())).unwrap());
-            send_raw(a.as_fd(), &newer, &[]).unwrap();
-            let error = Message::receive(&b).unwrap_err();
-            assert_eq!(error.kind(), io::ErrorKind::InvalidData);
-            assert!(
-                error.to_string().contains(&format!("version {}", VERSION + 1)),
-                "it names the other side's version: {error}"
-            );
-            assert!(
-                error.to_string().contains(&format!("speaks {VERSION}")),
-                "it names this build's version: {error}"
-            );
+            // Reject both older and newer peers before interpreting their payloads. Version
+            // 13 peers disagree about whether an instance ends with the page flag.
+            for other in [13, VERSION.saturating_add(1)] {
+                let mut packet = vec![VERSIONED, other];
+                packet.extend_from_slice(&old);
+                send_raw(a.as_fd(), &packet, &[]).unwrap();
+                let error = Message::receive(&b).unwrap_err();
+                assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+                assert!(error.to_string().contains(&format!("version {other}")), "{error}");
+                assert!(error.to_string().contains(&format!("speaks {VERSION}")), "{error}");
+            }
         }
 
         phase a_message_its_check_refuses_is_refused;

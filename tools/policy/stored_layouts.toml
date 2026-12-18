@@ -949,3 +949,17 @@ types = [
   "tilo-collab-types/src/readers.rs:READER_GROUP_DOMAIN",
   "tilo-server-protocol/src/live.rs:live_artifact",
 ]
+
+[[layout]]
+format = "process link"
+version = 14
+digest = "8c34b9928a4dbc95"
+what = """ToProcess::Instance carries InstanceRequest.page so the Shell opens its desktop on a web page and its settings in a window. Version 13 peers disagree on the presence of that field. Runtime interface 77 requires both peers to speak process link 14."""
+types = [
+  "tilo-runtime-portal/src/process_link.rs:ToProcess",
+  "tilo-runtime-portal/src/process_link.rs:FromProcess",
+  "tilo-runtime-portal/src/device_processes.rs:ToDevice",
+  "tilo-runtime-portal/src/device_processes.rs:FromDevice",
+  "tilo-runtime-portal/src/origin_connector.rs:Ready",
+  "tilo-runtime-portal/src/origin_connector.rs:Attach",
+]
