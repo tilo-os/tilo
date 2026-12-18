@@ -76,6 +76,18 @@ fn autosave_is_silent_until_a_save_stalls() {
     );
 }
 
+#[test]
+fn a_confirmation_before_the_host_flush_cancels_the_queued_retry() {
+    init();
+    let mut surface = SaveStatusSurface::new();
+    let start = Instant::now();
+    surface.set(SaveState::Saving, start);
+    surface.advance(start + SAVE_STALL);
+    surface.set(SaveState::Saved, start + SAVE_STALL);
+    assert!(!surface.take_retry());
+    assert!(!surface.shows_unsaved());
+}
+
 /// A failed save is an error in the window's bar with "Try again" beside it.
 #[test]
 fn a_failed_save_stays_in_the_bar_with_try_again_until_a_save_succeeds() {

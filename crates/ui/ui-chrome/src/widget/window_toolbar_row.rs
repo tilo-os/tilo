@@ -793,7 +793,7 @@ impl ToolbarRow {
     }
 
     fn hit_part(&self, p: Point) -> Option<Part> {
-        if let Some(i) = self.strip.buttons().iter().position(|r| r.contains(p)) {
+        if let Some(i) = self.strip.hit_button(p) {
             return Some(Part::Notice(i));
         }
         self.part_at(p)

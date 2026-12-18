@@ -6691,14 +6691,15 @@ fn routine_saves_are_readable_without_a_visual_notice() {
     send(&mut app, &[ToUi::Save(wire::SaveStatus::Saving)]);
     drawn_window(&mut harness).receive();
     harness.relayout();
-    let status = node_named(&harness, "Saving…");
+    let saving = tilo_ui_base::i18n::widget_text("save-status-saving");
+    let status = node_named(&harness, &saving);
     assert_eq!(ui::window_toolbar::notice(), None);
 
     send(&mut app, &[ToUi::Save(wire::SaveStatus::Saved)]);
     drawn_window(&mut harness).receive();
     harness.relayout();
     assert_eq!(node_named(&harness, "Saved"), status);
-    assert!(harness.a11y_node_named("Saving…").is_none());
+    assert!(harness.a11y_node_named(&saving).is_none());
     assert_eq!(ui::window_toolbar::notice(), None);
 }
 
@@ -7083,6 +7084,8 @@ fn a_save_that_never_settles_stalls_into_the_bar_with_no_input_and_no_frame() {
     // still under way.
     with_monotonic_time(after(2), || harness.relayout());
     with_monotonic_time(after(3), || harness.relayout());
+    let saving = tilo_ui_base::i18n::widget_text("save-status-saving");
+    let status = node_named(&harness, &saving);
     let quiet = with_monotonic_time(after(3), || harness.frame_schedule());
     // The window asks the host's clock for a frame at the stall by itself, as any widget with a
     // deadline does; the app says nothing more.
@@ -7111,6 +7114,8 @@ fn a_save_that_never_settles_stalls_into_the_bar_with_no_input_and_no_frame() {
     });
     let shown = ui::window_toolbar::notice().expect("the stall stands in the bar");
     assert_eq!(shown.text, "Couldn't save yet. Retrying…");
+    assert_eq!(node_named(&harness, &shown.text), status);
+    assert!(harness.a11y_node_named(&saving).is_none());
     assert!(
         shown.actions.is_empty(),
         "the stall asks by itself before it asks the person"

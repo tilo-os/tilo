@@ -439,6 +439,7 @@ impl PartRow {
         // Leave a gutter outside the card as well as padding inside it.
         let across = (rect.width() - 4.0 * pad).clamp(0.0, NOTICE_STRIP_MAX_WIDTH);
         self.repaint |= self.row.measure_strip(theme, across, true);
+        let across = self.row.fitted_strip_width().min(across);
         let strip = self.row.strip_height();
         let foot = rect.y0 + window_height - pad;
         let x0 = rect.center().x - across / 2.0;
@@ -796,7 +797,11 @@ impl PartRow {
     }
 
     fn route_parts(&mut self, event: &WindowEvent, rect: Rect) -> bool {
-        let over = self.row.strip_rect().contains(self.pointer) || rect.contains(self.pointer);
+        let over = rect.contains(self.pointer)
+            || self
+                .row
+                .strip_band()
+                .is_some_and(|band| band.contains(self.pointer));
         match event {
             WindowEvent::CursorMoved { .. } if over => {
                 self.row.pointer_moved(self.pointer);
@@ -1275,6 +1280,46 @@ mod tests {
         notify(None);
         row.refresh_held_notice(&theme, bounds);
         assert!(row.toolbar_row().strip_notice().is_none());
+    }
+
+    #[test]
+    fn a_recovery_shrinks_to_a_centred_confirmation_and_releases_the_action() {
+        use tilo_ui::widget::toast::ToastKind;
+        use tilo_ui::window_toolbar::{ToolbarNotice, notify};
+        use tilo_ui_base::motion::{frame_now, pin_frame_at};
+
+        let mut row = PartRow::new();
+        let bounds = Rect::new(44.0, 18.0, 1084.0, 720.0);
+        let theme = Theme::dark();
+        let start = frame_now();
+        let _first = pin_frame_at(start);
+        notify(Some(
+            ToolbarNotice::new("Not saved", ToastKind::Error).action(ToolbarAction::new(
+                "retry",
+                "refresh",
+                "Try again",
+            )),
+        ));
+        row.refresh_held_notice(&theme, bounds);
+        let _moving = pin_frame_at(start + std::time::Duration::from_millis(30));
+        let (_, _, _, buttons) = row.toolbar_row().strip_notice().expect("retry available");
+        let retry = buttons.first().expect("retry button").center();
+        assert!(row.row.press(retry, false));
+        notify(Some(ToolbarNotice::new("Saved", ToastKind::Success)));
+        row.refresh_held_notice(&theme, bounds);
+        row.row.release(retry);
+        assert!(row.row.take_events().is_empty(), "no retry after recovery");
+        assert!(!row.row.press(retry, false), "the old retry target is gone");
+        let _rest = pin_frame_at(start + std::time::Duration::from_secs(1));
+        let strip = row.toolbar_row().strip_rect();
+        let (_, text, whole, buttons) = row.toolbar_row().strip_notice().expect("saved");
+        assert!(whole && buttons.is_empty());
+        assert!(strip.width() < bounds.width() / 4.0);
+        assert_eq!(strip.center().x, bounds.center().x);
+        assert!(strip.contains(text.center()));
+        notify(None);
+        row.refresh_held_notice(&theme, bounds);
+        assert!(row.row.strip_band().is_none());
     }
 
     #[test]

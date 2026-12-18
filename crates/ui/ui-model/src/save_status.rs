@@ -114,6 +114,9 @@ impl SaveStatusSurface {
         }
         let before = self.notice();
         let noticed = self.stage > Stage::Quiet;
+        // The store can answer between the stall timer and the next host
+        // flush. Never resubmit a change that has already settled.
+        self.retry = false;
         self.saving_since = (state == SaveState::Saving).then_some(now);
         self.stage = Stage::Quiet;
         self.unseen_since = None;
@@ -161,6 +164,7 @@ impl SaveStatusSurface {
             SaveState::Failed(_) => "save-status-failed",
             SaveState::Saving if self.failure.is_some() => "save-status-failed",
             SaveState::Saving if self.stage == Stage::NotSaved => "save-status-not-saved",
+            SaveState::Saving if self.stage == Stage::Retrying => "save-status-stalled",
             SaveState::Saving => "save-status-saving",
             SaveState::Saved => "save-status-saved",
         };
