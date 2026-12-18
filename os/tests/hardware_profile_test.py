@@ -38,6 +38,27 @@ QUIET_CRASH_RECORD = {"schema_version": 2, "system_firmware": [],
 
 
 class HardwareProfileTest(unittest.TestCase):
+    def test_mac_mini_requires_16k_before_staging_external_storage_drivers(self):
+        def stage():
+            prepare.prepare_profile("apple-j274", self.root, self.kver, self.firmware,
+                                    target_update_ref=TARGET_REF)
+
+        config = self.kernel / "config"
+        config.write_text("CONFIG_ARM64=y\nCONFIG_ARM64_4K_PAGES=y\n")
+        before = self.snapshot()
+        with self.assertRaisesRegex(ValueError, "requires a 16 KiB ARM64 kernel"):
+            stage()
+        self.assertEqual(before, self.snapshot())
+
+        config.write_text("CONFIG_ARM64=y\nCONFIG_ARM64_16K_PAGES=y\n")
+        for name in hardware_profile.load_definition("apple-j274")["boot_modules"]:
+            (self.kernel / "kernel" / f"{name}.ko.zst").write_bytes(b"module")
+        stage()
+        self.assertIsNone(json.loads((self.root / prepare.PROFILE_PATH).read_text())["devicetree"])
+        drivers = (self.root / prepare.DRACUT_PATH).read_text()
+        for name in ("apple-dart", "dwc3-apple", "usb-storage", "uas"):
+            self.assertIn(name, drivers)
+
     def test_lenovo_wifi_default_explicitly_disables_unsafe_wowlan(self):
         prepare.prepare_profile("lenovo-83ed", self.root, self.kver, self.firmware,
                                 target_update_ref=TARGET_REF)

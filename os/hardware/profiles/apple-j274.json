@@ -1,0 +1,52 @@
+{
+  "schema_version": 2,
+  "id": "apple-j274",
+  "architecture": "aarch64",
+  "devicetree": null,
+  "system_firmware": [],
+  "firmware_exclude": [
+    "nvidia-gpu-firmware",
+    "amd-gpu-firmware",
+    "intel-gpu-firmware",
+    "intel-audio-firmware",
+    "intel-npu-firmware",
+    "amd-ucode-firmware",
+    "mt7xxx-firmware",
+    "nxpwireless-firmware",
+    "tiwilink-firmware"
+  ],
+  "always_on": false,
+  "crash_record": {
+    "storage": "none",
+    "watchdog": "none",
+    "lockup": "none"
+  },
+  "boot_modules": [
+    "apple-dart",
+    "apple-mailbox",
+    "apple-rtkit",
+    "apple-sart",
+    "apple-tunable",
+    "pinctrl-apple-gpio",
+    "macsmc",
+    "gpio-macsmc",
+    "i2c-pasemi-platform",
+    "tps6598x",
+    "phy-apple-atc",
+    "dwc3-apple",
+    "dwc3",
+    "pcie-apple",
+    "xhci-pci",
+    "xhci-plat-hcd",
+    "xhci-hcd",
+    "sd_mod",
+    "uas",
+    "usb-storage",
+    "usbhid",
+    "hid-generic",
+    "hid-apple",
+    "simpledrm"
+  ],
+  "firmware": {},
+  "arm64_page_size_kib": 16
+}

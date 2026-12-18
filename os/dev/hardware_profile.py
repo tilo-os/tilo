@@ -15,7 +15,7 @@ ARCH_CONFIG = {"x86_64": "CONFIG_X86_64=y", "aarch64": "CONFIG_ARM64=y"}
 FIELDS = {"schema_version", "id", "architecture", "devicetree", "firmware"}
 FIELDS_V2 = FIELDS | {"system_firmware"}
 OPTIONAL_V2 = {"boot_modules", "always_on", "kernel_args", "wifi_wake_on_wlan", "internal_keyboards", "firmware_exclude", "crash_record",
-               "dmi", "hardening_defaults"}
+               "dmi", "hardening_defaults", "arm64_page_size_kib"}
 # A board whose firmware describes its devices (ACPI, as every x86-64 handheld
 # does) has no device tree for a model-bound quirk to match on. `dmi` names the
 # DMI system identity instead, so such a quirk stays confined to that model.
@@ -313,6 +313,10 @@ def validate_definition(data):
         raise ValueError("generic is reserved for the standard firmware boot path")
     if not isinstance(data["architecture"], str) or data["architecture"] not in ARCH_CONFIG:
         raise ValueError("unsupported hardware definition architecture")
+    if "arm64_page_size_kib" in data:
+        size = data["arm64_page_size_kib"]
+        if data["architecture"] != "aarch64" or type(size) is not int or size not in (4, 16, 64):
+            raise ValueError("ARM64 page size requires an aarch64 board and 4, 16 or 64 KiB")
     if data["devicetree"] is not None:
         dtb = relative_path(data["devicetree"])
         if data["architecture"] != "aarch64" or dtb.suffix != ".dtb":
@@ -574,6 +578,12 @@ def load_definition(name, directory=PROFILES_DIR):
     return definition
 
 
+def check_page_size(definition, config_lines):
+    size = definition.get("arm64_page_size_kib")
+    if size is not None and f"CONFIG_ARM64_{size}K_PAGES=y" not in config_lines:
+        raise ValueError(f"hardware profile requires a {size} KiB ARM64 kernel")
+
+
 def resolve_profile(root: Path, kver: str, architecture: str) -> Path | None:
     data = read_profile(root)
     if data is None:
@@ -583,6 +593,9 @@ def resolve_profile(root: Path, kver: str, architecture: str) -> Path | None:
     definition = read_definition(trusted_path(root, DEFINITION_PATH, regular=True))
     if architecture not in ARCH_CONFIG or data["architecture"] != architecture or definition["architecture"] != architecture:
         raise ValueError("hardware profile requires a matching native image architecture")
+    if "arm64_page_size_kib" in definition:
+        config = trusted_path(root, Path(f"usr/lib/modules/{kver}/config"), regular=True)
+        check_page_size(definition, config.read_text(encoding="utf-8").splitlines())
     # The reviewed definition is copied into the sealed rootfs. It binds the
     # model to this kernel's DTB without model-specific branches in the builder.
     if definition["devicetree"] is None:

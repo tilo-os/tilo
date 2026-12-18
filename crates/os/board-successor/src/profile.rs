@@ -27,7 +27,8 @@ const FIELDS: [&str; 5] = [
     "devicetree",
     "firmware",
 ];
-const OPTIONAL_V2: [&str; 9] = [
+const OPTIONAL_V2: [&str; 10] = [
+    "arm64_page_size_kib",
     "boot_modules",
     "always_on",
     "kernel_args",
@@ -425,6 +426,12 @@ pub fn validate_definition(data: Value) -> Result<Map<String, Value>> {
     let architecture = as_str(field("architecture")).filter(|a| ARCHITECTURES.contains(a));
     let architecture =
         architecture.ok_or_else(|| Error::value("unsupported hardware definition architecture"))?;
+    if let Some(size) = data.get("arm64_page_size_kib") {
+        require(
+            architecture == "aarch64" && matches!(size.as_u64(), Some(4 | 16 | 64)),
+            "ARM64 page size requires an aarch64 board and 4, 16 or 64 KiB",
+        )?;
+    }
     let devicetree = field("devicetree");
     if !devicetree.is_null() {
         relative_path(devicetree)?;
@@ -1081,6 +1088,15 @@ pub fn resolve_profile(root: &Root, kver: &str, architecture: &str) -> Result<Op
             && definition.get("architecture") == Some(&native),
         "hardware profile requires a matching native image architecture",
     )?;
+    if let Some(size) = definition.get("arm64_page_size_kib") {
+        let path = root.trusted_path(&format!("usr/lib/modules/{kver}/config"), true)?;
+        let config = fs::read_to_string(&path).map_err(|e| Error::os(&e, &path))?;
+        let expected = format!("CONFIG_ARM64_{size}K_PAGES=y");
+        require(
+            config.lines().any(|line| line == expected),
+            format!("hardware profile requires a {size} KiB ARM64 kernel"),
+        )?;
+    }
     // The reviewed definition is copied into the sealed rootfs. It binds the
     // model to this kernel's DTB without model-specific branches in the
     // builder.

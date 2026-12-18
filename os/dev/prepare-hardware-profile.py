@@ -16,7 +16,8 @@ import re
 import stat
 import struct
 from pathlib import Path
-from hardware_profile import ARCH_CONFIG, DEFINITION_PATH, PROFILES_DIR, load_definition, validate_target_imgref
+from hardware_profile import (ARCH_CONFIG, DEFINITION_PATH, PROFILES_DIR, check_page_size,
+                              load_definition, validate_target_imgref)
 
 
 FIRMWARE_PATH = Path("usr/lib/firmware")
@@ -140,7 +141,9 @@ def prepare_profile(profile: str, root: Path, kernel_version: str, firmware_dir:
 
     kernel = Path(f"usr/lib/modules/{kernel_version}")
     config = checked_path(root, kernel / "config", required=True)
-    if ARCH_CONFIG[architecture] not in config.read_text(encoding="utf-8").splitlines():
+    config_lines = config.read_text(encoding="utf-8").splitlines()
+    check_page_size(definition, config_lines)
+    if ARCH_CONFIG[architecture] not in config_lines:
         raise ValueError(f"hardware profile requires a matching {architecture} kernel configuration")
     dtb_relative = kernel / "dtb" / definition["devicetree"] if definition["devicetree"] else None
     dtb = None

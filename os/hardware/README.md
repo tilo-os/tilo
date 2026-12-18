@@ -11,6 +11,47 @@ of a vendor's laptops gets its own profile. See
 [Snapdragon X laptop generations](../../docs/snapdragon-x-laptop-generation.md)
 for the firmware identifiers and upstream dependencies to check.
 
+## Apple silicon development
+
+M1–M4 Macs have no qualified Tilo installer. The standard ARM64 kernel uses
+4 KiB pages. For Apple's [16 KiB I/O page size](https://asahilinux.org/docs/sw/broken-software/),
+build and boot the separate development kernel on an ARM64 worker.
+
+```sh
+t test kernel-apple-16k-boot
+printf "Run ID from t test? "
+read -r run_id
+t outputs --run "$run_id" kernel-apple-16k-build --to ../apple-build
+```
+
+This starts with the same pinned kernel source and ARM64 configuration.
+The [Apple fragment](../kernel/config-fragments/apple-16k.config) selects
+16 KiB pages and adds `.apple16k` to the kernel release so modules stay
+separate. The test boots the packaged kernel in QEMU, checks the page size
+from userspace and exercises module signature enforcement. The output
+`target/kernel-apple-16k/image.oci.tar` contains an RPM repository.
+Do not flash it to a disk.
+
+To assemble a local development image for the M1 Mac mini on an ARM64 build
+host, use a fresh target directory and the extracted kernel repository.
+
+```sh
+bash tools/ci/build-os.sh --target ../j274-build \
+  --kernel-ref ../apple-build/target/kernel-apple-16k board apple-j274
+```
+
+This uses local development trust. The repository has no release signature.
+The [J274 profile](profiles/apple-j274.json) requires 16 KiB pages at image
+preparation and when resolving the kernel for a subsequent boot image. It
+includes drivers for external USB storage and uses the firmware device tree.
+
+QEMU cannot validate a Mac's boot chain, display, input, storage or recovery.
+On hardware, [m1n1 and U-Boot](https://asahilinux.org/docs/alt/boot-process-guide/)
+pass a device tree populated for that machine. Preserve it by leaving the
+UKI's static device tree empty. Keep the paired system partition and its
+bootloader intact. Each model still needs firmware and driver validation
+and a real install and recovery test before it can be offered in Imager.
+
 ## Choosing an image
 
 Start with the exact model and board revision. For example, the Yoga Slim 7x

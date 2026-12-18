@@ -777,6 +777,26 @@ fn the_reader_tracks_the_shipped_module() {
 }
 
 #[test]
+fn firmware_described_mac_still_checks_the_successor_kernels_page_size() {
+    let image = Image::new();
+    image.board(&shipped("apple-j274"), "registry.tilo.so/tilo/tilo:latest");
+    image.set_profile("devicetree_sha256", Value::Null);
+    let config = "usr/lib/modules/7.2.7/config";
+    image.write(config, b"CONFIG_ARM64_4K_PAGES=y\n");
+    assert_eq!(
+        resolve_profile(&image.root, "7.2.7", "aarch64")
+            .unwrap_err()
+            .to_string(),
+        "hardware profile requires a 16 KiB ARM64 kernel"
+    );
+    image.write(config, b"CONFIG_ARM64_16K_PAGES=y\n");
+    assert_eq!(
+        resolve_profile(&image.root, "7.2.7", "aarch64").unwrap(),
+        None
+    );
+}
+
+#[test]
 fn the_profile_resolves_to_its_pinned_kernel_dtb() {
     // A flattened device tree header: magic, then the total size.
     let mut dtb = vec![0u8; 40];
