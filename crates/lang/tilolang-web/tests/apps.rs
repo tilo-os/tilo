@@ -391,6 +391,22 @@ fn files_offers_the_selected_items_location_for_copying() {
     let location = inspector.split_once("</dd>").expect("location value").0;
     assert!(location.contains(r#"data-copy-text="~/Field guide""#));
     assert_eq!(body.matches("data-copy-text=").count(), 1);
+    // The selection is on this device. Its parent in the breadcrumb must
+    // open Home, even when the workspace also has a folder called Field guide.
+    let home = body
+        .split_once(r#"<nav class="w-breadcrumb""#)
+        .expect("folder trail")
+        .1
+        .split_once("</nav>")
+        .unwrap()
+        .0
+        .split("<button ")
+        .find(|tag| tag.contains(">Home</button>"))
+        .expect("device home");
+    let changed = fire(handle(&answer), home);
+    let parent = changed["body"].as_str().expect("parent folder");
+    assert!(parent.contains(r#"aria-current="page">Home</span>"#));
+    assert!(!parent.contains("Where the tide turns"));
     tilolang_web::app_close(handle(&answer));
 }
 

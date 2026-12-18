@@ -3088,17 +3088,14 @@ type Crumb {
 
 /// The steps of `path` from the root to it, each a place the bar goes back to.
 fn crumbs(path: Text) -> List<Crumb> {
+    let step = Crumb(label: name_of(path), path: path)
     if path == "/" or path == "~" or path == "" {
-        []
+        [step]
     } else if not folder_place(path) {
-        []
+        [Crumb(label: "Files", path: home_place()), step]
     } else {
         let above = parent_of(path)
-        if above == "/" or above == path {
-            [Crumb(label: "Root", path: "/"), Crumb(label: name_of(path), path: path)]
-        } else {
-            [crumbs(above), [Crumb(label: name_of(path), path: path)]].flat_map(x -> x)
-        }
+        if above == path { [step] } else { [crumbs(above), [step]].flat_map(x -> x) }
     }
 }
 
@@ -3359,12 +3356,7 @@ view files(f: Files) {
                 }
             }
             actions: {
-                ui.Button(
-                    "New folder",
-                    icon: .folder_plus,
-                    icon_only: space.compact or wide,
-                    role: if space.compact or wide { .plain } else { .primary },
-                ) {
+                ui.Button("New folder", icon: .folder_plus, icon_only: true, role: .plain) {
                     on press: set(naming, "new").then(set(name, ""))
                 }
                 ui.MenuButton("New file", icon: .file_plus, icon_only: true) {
@@ -3825,25 +3817,55 @@ view path_bar(f: Files, s: Session, typing: State<Bool>, typed: State<Text>) {
             }
         }
     } else {
-        row(gap: .related, align: .center, padding: .related) {
+        row(gap: .tight, align: .center, padding: .tight) {
             ui.Button("Back", icon: .arrow_left, icon_only: true, role: .plain) {
                 on press: back(f)
             }
             ui.Button("Forward", icon: .arrow_right, icon_only: true, role: .plain) {
                 on press: forward(f)
             }
-            ui.Button("Up one folder", icon: .arrow_up, icon_only: true, role: .plain) {
-                on press: up(f)
-            }
-            stack(fill) {
-                ui.Breadcrumb(root_icon: .home) {
-                    on edit: set(typed, s.here).then(set(typing, true))
-                    ui.BreadcrumbSegment("Files") {
-                        on activate: go(f, home_place())
+            let trail = crumbs(s.here)
+            if space.width_class != .wide {
+                // The title already names this folder. Give its parent a direct
+                // target and keep longer trails available without squeezing the title.
+                if not at_top(f) {
+                    let above = if folder_place(s.here) { parent_of(s.here) } else { home_place() }
+                    let parent = name_of(above)
+                    let brief = parent.len() <= 8 and trail.len() <= 2
+                    ui.Button(
+                        if brief { parent } else { "Up one folder" },
+                        icon: .arrow_up,
+                        icon_only: not brief,
+                        role: .plain,
+                    ) {
+                        on press: up(f)
                     }
-                    for step in crumbs(s.here) {
-                        ui.BreadcrumbSegment(step.label) {
-                            on activate: go(f, step.path)
+                    if not brief {
+                        ui.MenuButton("Locations", icon: .folder, icon_only: true) {
+                            for step in trail.filter(c -> c.path != s.here) {
+                                ui.MenuItem(step.label, icon: .folder) {
+                                    on choose: go(f, step.path)
+                                }
+                            }
+                        }
+                    }
+                }
+                spacer()
+            } else {
+                ui.Button("Up one folder", icon: .arrow_up, icon_only: true, role: .plain) {
+                    on press: up(f)
+                }
+                stack(fill) {
+                    ui.Breadcrumb(
+                        root_icon: if s.here.starts_with("/") {
+                            .hard_drive
+                        } else if s.here.starts_with("~") { .home } else { .folder },
+                    ) {
+                        on edit: set(typed, s.here).then(set(typing, true))
+                        for step in trail {
+                            ui.BreadcrumbSegment(step.label) {
+                                on activate: go(f, step.path)
+                            }
                         }
                     }
                 }
@@ -4911,6 +4933,23 @@ view trash_bar(f: Files, s: Session) {
     }
 }
 
+/// The inspector and column browser show the same excerpt. A current
+/// thumbnail can stand in while the full preview is being read.
+view file_excerpt(s: Session, e: Entry) {
+    let thumbnail = picture_url(s, e)
+    if s.previewed == e.path and s.preview != .none {
+        if let picture = s.preview {
+            ui.Image(src: picture.url, alt: e.name, fit: .contain, aspect: 3 / 2)
+        }
+    } else if s.previewed == e.path and s.words != "" {
+        ui.Card {
+            ui.Text(s.words, lines: 8, truncate)
+        }
+    } else if thumbnail != "" {
+        ui.Image(src: thumbnail, alt: e.name, fit: .contain, aspect: 3 / 2)
+    }
+}
+
 /// Miller-style multi-column view: parent folder on the left, current folder in the center, and
 /// selected subfolder or file preview on the right.
 view entry_columns(
@@ -5022,12 +5061,8 @@ view entry_columns(
                             text(kind_of(e), role: .caption, secondary: true)
                             text(std.size(e.size, false), role: .caption, secondary: true)
                         }
-                        if s.previewed == e.path {
-                            if let picture = s.preview {
-                                ui.Image(src: picture.url, alt: e.name, fit: .contain)
-                            } else if s.words != "" {
-                                ui.Text(s.words, lines: 8)
-                            }
+                        ui.Swapped(shown: e.path) {
+                            file_excerpt(s, e)
                         }
                         ui.Button("Open", icon: .external_link, role: .primary, size: .small) {
                             on press: open_entry(f, e.path)
@@ -5138,13 +5173,7 @@ view inspected(f: Files, s: Session, picked: Option<Entry>, chosen_entries: List
                         )
                         ui.Text(e.name, path: true, role: .title, fill, lines: 4)
                     }
-                    if s.previewed == e.path {
-                        if let picture = s.preview {
-                            ui.Image(src: picture.url, alt: e.name, fit: .contain, aspect: 3 / 2)
-                        } else if s.words != "" {
-                            ui.Text(s.words, lines: 8)
-                        }
-                    }
+                    file_excerpt(s, e)
                 }
             }
             row(gap: .tight, align: .center, wrap: true) {

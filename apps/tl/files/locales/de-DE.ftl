@@ -1639,6 +1639,8 @@ d-rq2peb67 = Papierkorb-Leiste
     .w-restore = Wiederherstellen
     .w-empty-trash = Papierkorb leeren
 
+d-embjmlr6 = Dateiauszug
+
 d-5d6qdado = Geteilte Dateien
     .w-nothing-shared-with-you-yet = Noch nichts mit dir geteilt
     .w-files-and-folders-others-share-with = Dateien und Ordner, die andere mit dir teilen.
