@@ -231,12 +231,14 @@ pub(super) fn answer_of(value: &Value) -> Value {
                 {
                     answer.insert("resources".into(), Value::Array(resources.clone()));
                 }
-                // What it made, per item: its id and the address it is
-                // published under, beside the action's own answer.
-                if let Some(made) = output
-                    .get("value")
-                    .and_then(|value| value.get("made"))
-                    .filter(|made| !made.is_null())
+                // Only published items belong in ActionAnswer.made. An app's own
+                // result.made can instead be the folder paths Files created on the way.
+                if let Some(made) = output.get("value").and_then(|value| value.get("made"))
+                    && made.as_array().is_some_and(|items| {
+                        items
+                            .iter()
+                            .all(|item| item["id"].is_string() && item["address"].is_string())
+                    })
                 {
                     answer.insert("made".into(), made.clone());
                 }
@@ -496,6 +498,27 @@ pub(super) fn outcome(value: &Value) -> Reply {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_published_items_are_repeated_above_the_actions_result() {
+        use tilo_actions::tree::answers::{ActionAnswer, typed};
+
+        let published = json!([{"id":"a", "address":"tasks/a"}, {"id":"b", "address":"tasks/b"}]);
+        for made in [
+            json!(["Studio", "Studio/Sub"]),
+            json!([]),
+            published.clone(),
+        ] {
+            let result = json!({"made":made, "path":"Studio/Sub/one.txt"});
+            let answer = answer_of(&json!({
+                "update":{"state":"succeeded", "output":{"value":result}}
+            }));
+            let typed = typed::<ActionAnswer>(answer).unwrap();
+            assert_eq!(typed["status"], "ok");
+            assert_eq!(typed["result"], result);
+            assert_eq!(typed.get("made"), (made == published).then_some(&published));
+        }
+    }
 
     /// A removed device's call is answered with what to do about it: the one command that
     /// approves another key, beside the sentence the person reads.
