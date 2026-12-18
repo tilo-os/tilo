@@ -240,6 +240,7 @@ pub struct WindowFrame {
     /// view builds again each time the layout changes still moves rather than jumping.
     placed: tilo_ui_base::motion::Placed,
     flight: tilo_ui_base::motion::Flight,
+    fallback_control: Option<Point>,
     /// The keyboard edge changes immediately. Only the floating shadow eases.
     elevation: MotionValue<f32>,
     painted_elevation: f32,
@@ -586,6 +587,7 @@ impl Described for WindowFrame {
             bar: Rect::ZERO,
             pill: Rect::ZERO,
             flight: tilo_ui_base::motion::Flight::new(destination),
+            fallback_control: control_of(&control),
             elevation: MotionValue::new(f32::from(focused)),
             painted_elevation: f32::from(focused),
             lights: MotionValue::new(0.0),
@@ -680,7 +682,7 @@ impl Described for WindowFrame {
         self.leaving = props.leaving;
         self.departed = tilo_ui_base::widget::Press::of(props.departed);
         self.flight.bind(props.destination);
-        self.placed.set_control(control_of(&props.control));
+        self.fallback_control = control_of(&props.control);
         self.enabled = props.enabled;
         self.description = props.description;
         self.resizable = props.resizable;
@@ -1598,7 +1600,10 @@ impl Decorator for WindowFrame {
             return;
         }
         let now = tilo_ui_base::motion::frame_now();
-        self.placed.set_control(self.flight.centre());
+        // Resolve once after layout. A repeated shell reading can still
+        // carry the fallback centre while the dock has a measured tile.
+        self.placed
+            .set_control(self.flight.centre().or(self.fallback_control));
         self.placed.follow(
             rect,
             !self.leaving,
@@ -2977,6 +2982,7 @@ mod tests {
                 key: "w".to_owned(),
                 name: Some("A note".to_owned()),
                 leaving: true,
+                destination: Some("note".to_owned()),
                 control: vec![30, 700],
                 departed: Event::View(tilo_ui_base::component::Intent::new(
                     &queue, "w", "departed",
@@ -3051,10 +3057,24 @@ mod tests {
                 && (going.center() - control).hypot() < (rect.center() - control).hypot(),
             "it travels back toward the control it came out of: {going:?}"
         );
+        // A second minimize adds a tile and recentres the dock. Layout
+        // publishes the new target after the window was measured.
+        let deadline = frame.placed.settles_at();
+        let tile = tilo_ui_base::motion::Destination::new("note".to_owned());
+        let landing = Point::new(72.0, 700.0);
+        tile.place(&taffy, landing);
         let _ = drawn(&theme, &mut frame);
+        let redirected = frame.placed.pose(rect, mid).drawn_rect(rect);
+        assert!((redirected.center() - going.center()).hypot() < 0.1);
+        assert_eq!(deadline, frame.placed.settles_at());
         let _end = tilo_ui_base::motion::pin_frame_at(
             mid + tilo_process_services::time::Duration::from_secs(2),
         );
+        let end = frame
+            .placed
+            .pose(rect, tilo_ui_base::motion::frame_now())
+            .drawn_rect(rect);
+        assert!((end.center() - landing).hypot() < 0.1, "{end:?}");
         assert!(Widget::needs_animation_frame(frame.as_ref()));
         let mut damage = Vec::new();
         Widget::collect_damage(frame.as_ref(), &mut damage);

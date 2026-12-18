@@ -4,7 +4,7 @@
 //! view is built again whenever the layout changes (`shell.md` §7: motion stays in the Rust
 //! components, never in the view).
 
-use vello::kurbo::{Affine, Point, Rect};
+use vello::kurbo::{Affine, Point, Rect, Vec2};
 
 use super::named::WindowMotion;
 use super::pose::Pose;
@@ -31,6 +31,9 @@ pub struct Placed {
     /// the dock icon or the search row the person pressed. `None` for a surface that grows where it
     /// stands.
     control: Option<Point>,
+    /// Translation left to shed over the remaining share of this flight.
+    /// Reuse the presence clock so a moving dock cannot postpone a departure.
+    correction: Vec2,
     /// It takes its control from where the pointer was at its first placement: a window the person
     /// pressed for, which the pointer was on. Never for a surface a shortcut or an agent opened.
     pointer_control: bool,
@@ -48,6 +51,7 @@ impl Default for Placed {
             settled: false,
             motion: EffectiveMotion::default(),
             control: None,
+            correction: Vec2::ZERO,
             pointer_control: false,
             departing: false,
         }
@@ -96,8 +100,29 @@ impl Placed {
     /// [`Self::from_control`] for a surface told its control again (a shell's reading says where a
     /// window was asked for from): an empty answer keeps the control it has.
     pub fn set_control(&mut self, control: Option<Point>) {
-        if control.is_some() {
-            self.control = control;
+        let Some(next) = control else { return };
+        if self.control == control {
+            return;
+        }
+        if let Some(previous) = self.control.replace(next)
+            && self.settled
+            && !self.motion.reduced()
+        {
+            let p = self.progress(super::frame_now());
+            // Flying poses give the control (1 - p) of the centre. Cancel
+            // that displacement now and let it run out exactly at landing.
+            let remaining = self.remaining(p);
+            if remaining > 0.0 {
+                self.correction += (previous - next) * ((1.0 - p) / remaining);
+            }
+        }
+    }
+
+    fn remaining(&self, progress: f64) -> f64 {
+        if self.presence.is_open() {
+            1.0 - progress
+        } else {
+            progress
         }
     }
 
@@ -163,6 +188,18 @@ impl Placed {
             }
             return;
         }
+        if motion.reduced() {
+            self.correction = Vec2::ZERO;
+        } else if self.correction != Vec2::ZERO && open != self.presence.is_open() {
+            // A reversal keeps the offset already on screen. A fresh flight
+            // starts at rest with no correction from the preceding one.
+            let remaining = self.remaining(self.progress(now));
+            self.correction = if remaining < 1.0 {
+                self.correction * (remaining / (1.0 - remaining))
+            } else {
+                Vec2::ZERO
+            };
+        }
         self.presence.show(open, spec, motion, source, now);
         if (rect.x0 - self.target.x0).abs() > 0.5
             || (rect.y0 - self.target.y0).abs() > 0.5
@@ -220,7 +257,7 @@ impl Placed {
             None => WindowMotion::content_pose(progress, rest, self.motion),
         };
         let drawn = self.rect.get(now);
-        let offset = drawn.origin() - rest.origin();
+        let offset = drawn.origin() - rest.origin() + self.correction * self.remaining(progress);
         if offset.x.abs() < 0.05 && offset.y.abs() < 0.05 {
             return content;
         }
@@ -247,6 +284,7 @@ impl Placed {
         self.target = rect;
         self.rect.snap(rect);
         self.presence.snap(open);
+        self.correction = Vec2::ZERO;
     }
 
     /// The centre of where it is drawn at `now`, for a caller that anchors something to it.
@@ -294,6 +332,36 @@ mod tests {
 
     fn rect(x: f64) -> Rect {
         Rect::new(x, 0.0, x + 200.0, 120.0)
+    }
+
+    #[test]
+    fn reversing_a_redirected_departure_keeps_the_drawn_pose() {
+        let _frame = crate::motion::pin_frame();
+        let now = crate::motion::frame_now();
+        let place = rect(60.0);
+        let mut window = Placed::leaving().from_control(Some(Point::new(400., 720.)));
+        let motion = EffectiveMotion::default();
+        window.follow(place, false, motion, MotionSource::Pointer, now);
+        let mid = now + Duration::from_millis(80);
+        let _mid = crate::motion::pin_frame_at(mid);
+        let before = window.pose(place, mid);
+        assert!(before.is_visible() && !before.is_rest());
+        for target in [Point::new(360., 720.), Point::new(22., 300.)] {
+            window.set_control(Some(target));
+            let current = window.pose(place, mid);
+            assert!((current.opacity - before.opacity).abs() < 0.001);
+            for corner in [place.origin(), Point::new(place.x1, place.y1)] {
+                assert!((current.to_drawn(corner) - before.to_drawn(corner)).hypot() < 0.1);
+            }
+        }
+        window.follow(place, true, motion, MotionSource::Pointer, mid);
+        let returning = window.pose(place, mid);
+        assert!(
+            (returning.to_drawn(place.center()) - before.to_drawn(place.center())).hypot() < 0.1
+        );
+        let end = mid + Duration::from_secs(2);
+        let _end = crate::motion::pin_frame_at(end);
+        assert!(window.pose(place, end).is_rest());
     }
 
     tilo_test_env::scenario! {
