@@ -1849,11 +1849,8 @@ fn people_section(roster: &[Here], present: &[Present]) -> String {
 /// Keep an unnamed member recognisable without letting a public key crowd out their activity.
 fn person_label(name: &str) -> String {
     if name.len() == 64 && name.bytes().all(|b| b.is_ascii_hexdigit()) {
-        format!(
-            r#"<abbr title="{name}">{}…{}</abbr>"#,
-            &name[..6],
-            &name[58..]
-        )
+        let (_, suffix) = name.split_at(58);
+        format!(r#"<abbr title="{name}">{name:.6}…{suffix}</abbr>"#)
     } else {
         escape(name)
     }
