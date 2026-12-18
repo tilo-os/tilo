@@ -1668,6 +1668,8 @@ test('a dock and its editor preview the move, scroll at the edge and drop once',
 
 test('desktop handles only offer matching edges and commit once on release', async t => {
   const css = readFileSync(new URL('../../../../ui/ui-base/src/web_components.css', import.meta.url), 'utf8');
+  const tile = name => '<div class="w-magnify tiled"><button class="w-btn icon-only" data-k="' + name +
+    '"><svg class="tile-mark" aria-hidden="true"><title>' + name + '</title></svg></button></div>';
   const html = '<div class="w-layer" style="height:100%;width:100%">' +
     ['leading','trailing'].map((edge,i) =>
       '<div class="w-col" data-at="' + edge + '"><div class="w-col">' +
@@ -1676,7 +1678,9 @@ test('desktop handles only offer matching edges and commit once on release', asy
     ).join('') +
     '<div class="w-layer"><div class="w-chrome-body" data-edge="bottom">' +
     '<div class="w-drag-source" draggable="true" data-resource="dock" data-k="handle" data-title="Dock" ' +
-    'data-a="fire" data-ev="activate" style="width:100px;height:48px;margin:90px auto">Dock</div></div></div></div>';
+    'data-a="fire" data-ev="activate" style="width:100px;height:48px;margin:90px auto">Dock</div>' +
+    tile('Notes') + tile('Files') + '</div><div class="w-chrome-body rounded" data-edge="trailing">' +
+    tile('Mail') + '</div></div></div>';
   const tab = await fixture(t, `
     export default function init() { window.events = []; }
     export function web_open_app() {
@@ -1702,9 +1706,18 @@ test('desktop handles only offer matching edges and commit once on release', asy
     document.querySelectorAll('[data-available]').length,
     document.querySelector('[data-over]')?.dataset.k,events.length
   ])))`),[1,'trailing',0]);
+  const preview = () => tab.evaluate(`[...document.querySelectorAll('.w-edge-preview')].map(p =>
+    [p.dataset.edge, p.textContent, p.inert, !!p.querySelector('button,[data-k]')])`);
+  const swap = [['trailing','NotesFiles',true,false],['bottom','Mail',true,false]];
+  assert.deepEqual(await preview(), swap);
+  await mouse('mouseMoved',420,300);
+  await tab.evaluate('new Promise(r => requestAnimationFrame(() => r(true)))');
+  assert.deepEqual(await preview(), []);
+  await mouse('mouseMoved',770,270);
+  await tab.waitFor("!!document.querySelector('[data-previewing]')", {timeout:3000});
   await tab.send('Input.dispatchKeyEvent',{type:'keyDown',key:'Escape',code:'Escape'});
   await mouse('mouseReleased',770,270);
-  assert.equal(await tab.evaluate("events.length + document.querySelectorAll('[data-available],.w-edge-ghost').length"),0);
+  assert.equal(await tab.evaluate("events.length + document.querySelectorAll('[data-available],.w-edge-ghost,.w-edge-preview,[data-placing]').length"),0);
   await mouse('mousePressed',x,y);
   await mouse('mouseReleased',x,y);
   assert.equal(await tab.evaluate('events.shift()?.event'),'activate');
@@ -1714,10 +1727,17 @@ test('desktop handles only offer matching edges and commit once on release', asy
   await tab.send('Emulation.setDeviceMetricsOverride',{width:390,height:540,deviceScaleFactor:1,mobile:false});
   const grip = await tab.evaluate(`(() => {
     const source = document.querySelector('[data-edge-handle]');
-    source.parentElement.className = 'w-panel';
-    const head = document.createElement('div');
+    const panel = document.createElement('div');
+    panel.className = 'w-panel';
+    source.parentElement.before(panel);
+    const head = panel.appendChild(document.createElement('div'));
     head.className = 'w-panel-head';
-    source.parentElement.appendChild(head);
+    const left = document.querySelector('[data-k=leading]');
+    left.dataset.guideFor = JSON.stringify(['dock']);
+    const top = left.parentElement.parentElement.cloneNode(true);
+    top.dataset.at = 'top';
+    top.querySelector('[data-k]').dataset.k = 'top';
+    left.parentElement.parentElement.before(top);
     head.appendChild(source);
     source.style.cssText = 'margin:90px auto';
     const r = source.getBoundingClientRect();
@@ -1728,13 +1748,15 @@ test('desktop handles only offer matching edges and commit once on release', asy
   await touch('touchStart',start);
   await touch('touchMove',{x:360,y:270});
   await tab.waitFor("!!document.querySelector('[data-over]')");
+  assert.deepEqual(await preview(), swap);
   await touch('touchCancel');
-  assert.equal(await tab.evaluate("events.length + document.querySelectorAll('[data-available],.w-edge-ghost').length"),0);
+  assert.equal(await tab.evaluate("events.length + document.querySelectorAll('[data-available],.w-edge-ghost,.w-edge-preview,[data-placing]').length"),0);
   await touch('touchStart',start);
   await touch('touchMove',{x:360,y:270});
   await touch('touchEnd');
   assert.deepEqual(await tab.evaluate('events.map(e=>[e.event,e.key,e.source,e.value])'),
     [['drop','trailing','handle',[46,90]]]);
+  assert.deepEqual(await preview(), []);
   await tab.evaluate('pane.dispose()');
 });
 

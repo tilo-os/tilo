@@ -1516,12 +1516,90 @@ function edgeGestures(surface, send) {
   const reduced = win.matchMedia('(prefers-reduced-motion: reduce)');
   let positions = new Map();
   let held, frame, swallow = false;
+  // The compact inspector carries the grip separately. The only edge
+  // omitted from a dock's three legal destinations is its current one.
+  function dockFor(drag) {
+    const body = drag.source.closest('.w-chrome-body');
+    if (body) return body.querySelector('.w-magnify') ? body : null;
+    const edges = new Set(drag.targets.map(t => t.edge));
+    if (edges.size !== 3 || edges.has(undefined)) return null;
+    return drag.docks.find(dock => !edges.has(dock.dataset.edge));
+  }
+  function clearPreview(drag) {
+    drag.over?.lane.removeAttribute('data-previewing');
+    for (const {body, preview} of drag.previews) {
+      body.removeAttribute('data-placing');
+      preview.remove();
+    }
+    drag.previews.length = 0;
+    ghost.hidden = false;
+  }
+  function previewAt(body, edge) {
+    const side = edge === 'leading' || edge === 'trailing';
+    const bounds = held.bounds;
+    const top = edge === 'bottom' ? bounds.top : held.belowBar;
+    const span = side ? bounds.bottom - top : bounds.width;
+    const preview = doc.createElement('div');
+    preview.className = 'w-edge-preview';
+    preview.inert = true;
+    preview.setAttribute('aria-hidden','true');
+    preview.dataset.edge = edge;
+    const floating = body.classList.contains('rounded');
+    preview.classList.toggle('rounded', floating);
+    preview.toggleAttribute('data-glass', body.hasAttribute('data-glass'));
+    const inset = floating ? 10 : 0;
+    preview.style[side ? 'top' : 'left'] = (side ? top : bounds.left) + span / 2 + 'px';
+    preview.style[side ? 'maxHeight' : 'maxWidth'] = Math.max(0, span - inset * 2) + 'px';
+    if (!floating) preview.style[side ? 'height' : 'width'] = span + 'px';
+    const start = edge === 'leading' || edge === 'top';
+    const origin = side ? bounds.left : top;
+    const end = side ? bounds.right : bounds.bottom;
+    preview.style[side ? 'left' : 'top'] = (start ? origin + inset : end - inset) + 'px';
+    // Carry only passive artwork, never a second actionable toolbar or
+    // a copy of a window's content. Bound the work by the visible strip.
+    let used = 0;
+    for (const button of body.querySelectorAll('.w-magnify > button')) {
+      const tile = button.parentElement;
+      const size = button.offsetWidth * (Number(tile.style.zoom) || 1);
+      if (!size) continue;
+      const icon = doc.createElement('span');
+      icon.className = tile.classList.contains('tiled') ? 'w-icon app-tile' : 'w-icon';
+      icon.style.setProperty('--tile-size', size + 'px');
+      for (const name of ['--tile-0','--tile-1','--tile-2']) {
+        icon.style.setProperty(name, tile.style.getPropertyValue(name));
+      }
+      for (const mark of button.querySelectorAll(':scope > :is(.tile-mark,.tilo-glyph,.w-badge,.w-dot)')) {
+        icon.append(mark.cloneNode(true));
+      }
+      preview.append(icon);
+      used += size + 10;
+      if (used > span) break;
+    }
+    if (!preview.childElementCount) return;
+    held.previews.push({body,preview});
+  }
+  function previewDrop(next) {
+    clearPreview(held);
+    held.over = next;
+    if (!next?.edge || !held.dock) return;
+    const other = held.docks.find(body => body.dataset.edge === next.edge);
+    previewAt(held.dock, next.edge);
+    if (other) previewAt(other, held.dock.dataset.edge);
+    if (!held.previews.length) return;
+    ghost.hidden = true;
+    next.lane.setAttribute('data-previewing','');
+    for (const {body,preview} of held.previews) {
+      body.setAttribute('data-placing','');
+      surface.parentElement.append(preview);
+    }
+  }
   function reset() {
     win.cancelAnimationFrame(frame);
     frame = null;
     const drag = held;
     held = null;
     if (!drag) return;
+    clearPreview(drag);
     ghost.remove();
     drag.source.removeAttribute('data-moving');
     for (const {lane} of drag.targets) {
@@ -1538,7 +1616,7 @@ function edgeGestures(surface, send) {
     const {x,y,targets} = held;
     const next = locate(x,y);
     if (next !== held.over) {
-      held.over = next;
+      previewDrop(next);
       for (const target of targets) target.lane.toggleAttribute('data-over', target === next);
     }
     ghost.style.translate = Math.max(0, x + 12 > held.maxX ? x - held.width - 12 : x + 12) + 'px ' +
@@ -1551,9 +1629,10 @@ function edgeGestures(surface, send) {
     if (!source) return;
     const targets = [...surface.querySelectorAll('[data-guide-for]')]
       .filter(lane => JSON.parse(lane.dataset.guideFor).includes(source.dataset.resource))
-      .map(lane => ({lane, key:lane.dataset.k, box:lane.getBoundingClientRect()}));
+      .map(lane => ({lane, key:lane.dataset.k, box:lane.getBoundingClientRect(),
+        edge:lane.closest('[data-at]')?.dataset.at}));
     if (!targets.length) return;
-    held = {source, targets, key:source.dataset.k, id:e.pointerId, x:e.clientX, y:e.clientY};
+    held = {source, targets, previews:[], key:source.dataset.k, id:e.pointerId, x:e.clientX, y:e.clientY};
     source.setPointerCapture(e.pointerId);
   });
   on(surface, 'dragstart', e => {
@@ -1564,6 +1643,11 @@ function edgeGestures(surface, send) {
     if (!held.moving) {
       if (Math.hypot(e.clientX-held.x,e.clientY-held.y) < 5) return;
       held.moving = swallow = true;
+      held.docks = [...surface.querySelectorAll('.w-chrome-body:has(.w-magnify)')];
+      held.dock = dockFor(held);
+      held.bounds = surface.getBoundingClientRect();
+      const bar = surface.querySelector('.w-chrome-body[data-edge="top"]:not(:has(.w-magnify))');
+      held.belowBar = bar ? bar.getBoundingClientRect().bottom : held.bounds.top;
       held.source.setAttribute('data-moving','');
       for (const {lane} of held.targets) lane.setAttribute('data-available','');
       ghost.textContent = held.source.dataset.title;
@@ -1620,6 +1704,7 @@ function edgeGestures(surface, send) {
       positions = next;
       if (held && (!surface.contains(held.source) || held.source.dataset.k !== held.key ||
         !held.source.hasAttribute('data-edge-handle') ||
+        held.docks?.some(body => !surface.contains(body)) ||
         held.targets.some(t => !lanes.includes(t.lane) || t.key !== t.lane.dataset.k))) reset();
     },
     dispose() {
