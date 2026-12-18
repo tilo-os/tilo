@@ -4257,6 +4257,56 @@ test('streamed Assistant lines settle together and yield to the reader', async t
   }
 });
 
+test('opening a live Assistant result reveals its editor without losing the keyboard control', async t => {
+  const {css, tab} = await assistantReadingFixture(t);
+  for (const reduced of [false, true]) {
+    await tab.send('Emulation.setEmulatedMedia', {
+      features:[{name:'prefers-reduced-motion', value:reduced ? 'reduce' : 'no-preference'}],
+    });
+    const result = await tab.evaluate(`(async () => {
+      const {mountTilolangApp} = await import('/shell/tilolang-view.mjs');
+      const style = document.createElement('style');
+      style.textContent = ${JSON.stringify(css)};
+      document.head.append(style);
+      let app;
+      await new Promise(onReady => app = mountTilolangApp({container:document.body,
+        appDir:'apps/tl/assistant', appId:'so.tilo.assistant', client:{onChanges(){return ()=>{};}}, onReady}));
+      const frame = () => new Promise(done => requestAnimationFrame(done));
+      const render = open => app.setReading('thread',
+        '<div class="w-docked" style="height:320px;width:360px;flex:none"><div class="w-docked-content">' +
+        '<div class="w-vlist" data-page-column data-follow-end="true">' +
+        '<div class="w-list-item w-msg" data-k="a" style="min-height:600px">Earlier turns</div>' +
+        '<div class="w-list-item w-msg" data-agent data-k="b"><div class="w-col" style="gap:0">' +
+        '<div class="w-row"><div class="w-col"><div class="w-drag-source" data-resource="note" role="button">Plan</div></div>' +
+        '<button data-k="toggle" class="w-btn" data-icon="chevron-' + (open ? 'up' : 'down') + '">Details</button></div>' +
+        (open ? '<div class="w-col" style="height:380px;flex:none"><textarea>Title</textarea></div>' : '') +
+        '</div></div></div><div class="w-history-jump"><button data-jump="latest">Latest</button></div>' +
+        '</div></div>');
+      try {
+        render(false);
+        await frame(); await frame();
+        const pane = app.surface.querySelector('.w-docked-content');
+        const button = pane.querySelector('button');
+        const y = () => button.getBoundingClientRect().top - pane.getBoundingClientRect().top;
+        button.focus();
+        const before = y();
+        button.click();
+        render(true);
+        const immediate = y();
+        for (let i = 0; i < 60 && y() > 40; i++) await frame();
+        const revealed = y() >= 0 && y() <= 40 && button.getAttribute('aria-expanded') === 'true';
+        const focused = document.activeElement === button;
+        button.click();
+        render(false);
+        await frame(); await frame();
+        return {revealed, focused, moved:before - immediate > 50,
+          resumed:Math.abs(y() - before) <= 1 && button.getAttribute('aria-expanded') === 'false'};
+      } finally { app.dispose(); style.remove(); }
+    })()`);
+    assert.deepEqual(result, {revealed:true, focused:true, moved:reduced, resumed:true});
+  }
+});
+
 test('Assistant follows replies and a growing draft until the reader scrolls up', async t => {
   const {css, tab} = await assistantReadingFixture(t);
   for (const reduced of [false, true]) {

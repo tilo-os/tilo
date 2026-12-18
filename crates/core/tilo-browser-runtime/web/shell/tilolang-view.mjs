@@ -909,6 +909,12 @@ function composeHistory(root) {
     pane.replaceWith(history);
     history.append(pane, jump);
     pane.tabIndex = -1;
+    // The resource link and its disclosure are separate keyboard stops.
+    const toggles = '.w-msg[data-agent] .w-col:has(> .w-drag-source[data-resource]) + .w-btn:is([data-icon="chevron-down"],[data-icon="chevron-up"])';
+    for (const toggle of pane.querySelectorAll(toggles)) {
+      toggle.setAttribute('aria-expanded', String(toggle.dataset.icon === 'chevron-up'));
+      toggle.dataset.resultToggle = '';
+    }
     // A step's title names the work. Announce that text once, leaving
     // the rotating ring decorative even as the elapsed time updates.
     for (const title of pane.querySelectorAll('.w-msg[data-agent] .w-spinner.inline + .w-text.role-caption')) {
@@ -4512,10 +4518,30 @@ export function mountTilolangApp({
         let frame;
         const history = pane.parentElement?.matches('.w-conversation') ? pane.parentElement : list.parentElement;
         const jump = history.querySelector(':scope > .w-history-jump');
+        let opening;
         const refresh = () => {
           state.marker = list.querySelector(':scope > [data-unread]');
           state.earlier = Number(list.dataset.rowStart) > 0;
           state.later = Number(list.dataset.rowStart) + Number(list.dataset.rowCount) < Number(list.dataset.rowTotal);
+          if (opening && !list.contains(opening)) opening = null;
+          if (opening?.getAttribute('aria-expanded') === 'true') {
+            const header = opening.parentElement;
+            opening = null;
+            const editor = header.parentElement.querySelector(':scope > .w-row + .w-col');
+            if (editor) {
+              // A short split can be smaller than the app's editor. Reveal
+              // only the missing portion and keep its controls in reach.
+              stopGlide();
+              state.pinned = false;
+              showJump();
+              const view = pane.getBoundingClientRect();
+              const room = header.getBoundingClientRect().top - view.top - 8;
+              const missing = editor.getBoundingClientRect().bottom - view.bottom + 8;
+              const distance = Math.min(room, missing);
+              if (distance > 1) pane.scrollBy({top:distance, behavior:motion.matches ? 'smooth' : 'instant'});
+              else track();
+            }
+          }
           showJump();
         };
         const showJump = () => {
@@ -4561,7 +4587,7 @@ export function mountTilolangApp({
         // Native smooth scrolling keeps its original destination even if
         // more text arrives. Resume following only if we reached that point.
         let latestTop;
-        const cancelJump = () => { latestTop = undefined; };
+        const cancelJump = () => { latestTop = undefined; opening = null; };
         const finishJump = () => {
           const target = latestTop;
           cancelJump();
@@ -4603,6 +4629,7 @@ export function mountTilolangApp({
         // Opening history is a request to read here. Keep its heading in
         // place as the disclosure grows, even when motion is disabled.
         const readHere = event => {
+          opening = event.target.closest?.('[data-result-toggle][aria-expanded="false"]');
           const header = event.target.closest?.('.w-disclosure:not([open]) > summary');
           if (header && !event.target.closest('[data-stop-prop]')) state.pinned = false;
         };
