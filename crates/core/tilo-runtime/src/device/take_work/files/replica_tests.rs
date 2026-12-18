@@ -1134,9 +1134,10 @@ fn a_computer_with_no_login_keeps_its_files_in_the_workspace_founded_on_it() {
     let Some(profile) = isolated_root(FOUNDED_TEST) else {
         return;
     };
-    let folder = isolated_home(profile.parent().unwrap())
-        .join("Tilo")
-        .join("Home");
+    let folder = super::super::folder_in(
+        &isolated_home(profile.parent().unwrap()),
+        &crate::device::first_workspace::founded_name(),
+    );
     let written = content(77, 200_000);
     {
         let daemon = Daemon::start_reporting(&profile, &mut |_| {}).unwrap();
