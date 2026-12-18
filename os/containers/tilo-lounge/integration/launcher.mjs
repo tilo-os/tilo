@@ -240,7 +240,7 @@ async function closeWorkspacePage(tab, size, press, open) {
   await tab.evaluate(`window.address = panel().querySelector("input");
     window.named = name => [...rail.querySelectorAll('button')].find(button =>
       (button.ariaLabel || button.innerText.trim()) === name)`);
-  const leave = async (touch = false) => {
+  const leave = async (touch = false, escape = false) => {
     await until(tab, '!!named("Schließen") && !!address.closest("[inert]")', 'Workspaces covering the app');
     if (touch) {
       await tab.evaluate(`(() => {
@@ -255,7 +255,8 @@ async function closeWorkspacePage(tab, size, press, open) {
       return r.top >= 0 && r.bottom <= innerHeight && r.left >= 0 && r.right <= innerWidth &&
         button.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2));
     })()`), 'Close is visible and receives the press');
-    await press('named("Schließen")', touch);
+    if (escape) await key(tab, 'Escape');
+    else await press('named("Schließen")', touch);
     await until(tab, '!!workspaceButton() && !address.closest("[inert]")', 'the uncovered app');
     assert.ok(await tab.evaluate('panel().querySelector("input") === address && address.value === "Unsent address"'));
   };
@@ -264,9 +265,17 @@ async function closeWorkspacePage(tab, size, press, open) {
   await leave();
   assert.ok(await tab.evaluate('document.activeElement === workspaceButton() && !menu()'), 'back on the layers button');
 
-  for (const compact of [false, true]) {
+  for (const [width, height, escape] of [[1200, 800], [980, 260], [980, 260, true], [320, 240]]) {
+    await size(width, height);
+    const compact = width === 320;
+    if (width === 980 && !escape) {
+      // Scroll once. After Close the same button must be ready for the Escape round trip.
+      await until(tab, 'strip().scrollHeight > strip().clientHeight', 'the short desktop rail');
+      await tab.send('Input.dispatchMouseEvent', {type: 'mouseWheel', x: 24, y: 120, deltaY: 700, deltaX: 0});
+      await until(tab, 'strip().scrollTop > 0 && named("Suchen").getBoundingClientRect().bottom <= strip().clientHeight',
+        'Search in the scrolled rail');
+    }
     if (compact) {
-      await size(320, 240);
       await until(tab, 'strip()?.matches(".w-row")', 'the compact rail');
       await tab.send('Emulation.setTouchEmulationEnabled', {enabled: true, maxTouchPoints: 1});
       await press('named("Alle Apps")', true);
@@ -280,9 +289,15 @@ async function closeWorkspacePage(tab, size, press, open) {
       requestAnimationFrame(() => requestAnimationFrame(() => resolve(true)));
     })`);
     await press(row, compact);
-    await leave(compact);
+    await leave(compact, escape);
     const trigger = compact ? 'Alle Apps' : 'Suchen';
-    assert.ok(await tab.evaluate(`document.activeElement === named('${trigger}')`), 'the initiating launcher button');
+    assert.ok(await tab.evaluate(`(() => {
+      const button = named('${trigger}');
+      const r = button.getBoundingClientRect();
+      const bounds = strip().getBoundingClientRect();
+      return document.activeElement === button && r.top >= bounds.top && r.bottom <= bounds.bottom &&
+        button.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)) && !scrollX && !scrollY;
+    })()`), 'the initiating launcher button is focused and visible in the rail');
   }
   await tab.send('Emulation.setTouchEmulationEnabled', {enabled: false});
   await size(1200, 800);

@@ -1133,7 +1133,9 @@ export function mountWebShell({
           trigger = matches.find(button => button.dataset.k === trigger.dataset.k)
             ?? (matches.length === 1 ? matches[0] : null);
         }
-        trigger?.focus({preventScroll: true});
+        // A remounted rail starts at the top. Let focus reveal its button
+        // without moving an app when restoring a shortcut's original field.
+        trigger?.focus({preventScroll: !previous.rail});
       }
     }
   }
