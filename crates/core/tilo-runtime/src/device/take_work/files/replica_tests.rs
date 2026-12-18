@@ -819,21 +819,39 @@ const WIPED_TEST: &str = "device::take_work::files::replica::tests::\
 const MEMBER_INVITATION: &str = "TILO_REPLICA_TEST_MEMBER_INVITATION";
 
 /// The FUSE mounts still up under `root`: the member's folders, its own workspace's among them.
-fn mounts_under(root: &Path) -> Vec<String> {
-    let Ok(mounts) = std::fs::read_to_string("/proc/self/mounts") else {
-        return Vec::new();
-    };
-    let under = format!("{}/", root.to_string_lossy().replace(' ', "\\040"));
+fn mounts_under(root: &Path) -> Vec<PathBuf> {
+    let mounts = std::fs::read_to_string("/proc/self/mounts").unwrap();
+    member_mounts(&mounts, root)
+}
+
+fn member_mounts(mounts: &str, root: &Path) -> Vec<PathBuf> {
     mounts
         .lines()
         .filter_map(|line| {
-            let mut fields = line.split_whitespace();
+            let mut fields = line.split(' ');
             let _source = fields.next();
-            let point = fields.next()?;
+            let point = PathBuf::from(tilo_fs::fuse_session::unescape(fields.next()?));
             let kind = fields.next()?;
-            (point.starts_with(&under) && kind.starts_with("fuse")).then(|| point.to_owned())
+            (point != root && point.starts_with(root) && kind.starts_with("fuse")).then_some(point)
         })
         .collect()
+}
+
+#[test]
+fn the_members_mounts_include_its_own_folder_by_its_actual_name() {
+    let mounts = r"tilo /member/Tilo/Project fuse rw 0 0
+tilo /member/Tilo/Pat\040Lee fuse.tilo rw 0 0
+tilo /member/Tilo/Pat\134040Lee fuse rw 0 0
+tilo /member2/Tilo/Project fuse rw 0 0
+tmpfs /member/other tmpfs rw 0 0";
+    assert_eq!(
+        member_mounts(mounts, Path::new("/member")),
+        [
+            Path::new("/member/Tilo/Project"),
+            Path::new("/member/Tilo/Pat Lee"),
+            Path::new(r"/member/Tilo/Pat\040Lee"),
+        ]
+    );
 }
 
 /// A member killed the hard way leaves its folders mounted with no daemon behind them: an
@@ -842,8 +860,12 @@ fn mounts_under(root: &Path) -> Vec<String> {
 /// since a folder still mounted cannot be removed (ENOTCONN).
 fn unmount_as_a_restart(root: &Path) {
     for left in mounts_under(root) {
-        tilo_fs::fuse_session::clear_stale_mount(Path::new(&left))
-            .unwrap_or_else(|error| panic!("the stopped member's mount at {left} stays: {error}"));
+        tilo_fs::fuse_session::clear_stale_mount(&left).unwrap_or_else(|error| {
+            panic!(
+                "the stopped member's mount at {} stays: {error}",
+                left.display()
+            )
+        });
     }
     let left = mounts_under(root);
     assert!(

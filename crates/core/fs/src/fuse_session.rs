@@ -311,7 +311,8 @@ pub(crate) fn fuse_mounts(mountinfo: &str) -> impl Iterator<Item = (PathBuf, u32
 }
 
 /// A `/proc/self/mounts` field with its `\ooo` octal escapes decoded.
-fn unescape(field: &str) -> std::ffi::OsString {
+#[must_use]
+pub fn unescape(field: &str) -> std::ffi::OsString {
     use std::os::unix::ffi::OsStringExt as _;
     let mut out = Vec::with_capacity(field.len());
     let mut rest = field.as_bytes();
