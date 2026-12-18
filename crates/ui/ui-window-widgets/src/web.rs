@@ -168,11 +168,15 @@ impl WebRender for Magnify {
         if zoom == 0.0 {
             out.push_str(" data-fixed");
         }
-        if let Some(target) = props.destination.as_deref().filter(|s| !s.is_empty()) {
+        let destination = props.destination.as_deref().filter(|s| !s.is_empty());
+        if let Some(target) = destination {
             let _ = write!(out, r#" data-landing="{}""#, escape(target));
         }
         out.push('>');
         ctx.render_part("body", out);
+        if destination.is_some() && props.tile.is_some() {
+            out.push_str(r#"<span class="w-dock-miniature" aria-hidden="true"></span>"#);
+        }
         out.push_str("</div>");
     }
 }

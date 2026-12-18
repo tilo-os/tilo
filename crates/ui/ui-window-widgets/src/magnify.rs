@@ -647,7 +647,12 @@ impl Widget for Magnify {
         if let Some(target) = &self.destination
             && rect.area() > 0.0
         {
-            target.place(taffy, rect.center());
+            let landing = if self.tile.is_some() {
+                Miniature::new(rect).well
+            } else {
+                rect
+            };
+            target.place(taffy, landing.center());
         }
         let RunLayout {
             growth,

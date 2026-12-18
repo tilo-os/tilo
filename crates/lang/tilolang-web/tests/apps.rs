@@ -1552,6 +1552,7 @@ fn minimize_and_restore(width: u32, height: u32) {
         .0;
     assert!(!target.is_empty());
     assert!(body(&held).contains(&format!("data-landing=\"{target}\"")));
+    assert!(body(&held).contains(r#"<span class="w-dock-miniature" aria-hidden="true">"#));
     if width == 390 {
         for part in ["w-scroll", "w-magnify"] {
             assert!(

@@ -2821,21 +2821,28 @@ function canvasMotion(surface, send) {
   };
 }
 
+// The badge extends below the miniature. Reveal the full button, but fit
+// the window to the picture in both directions.
+function landingRect(tile, fallback) {
+  return tile.querySelector(':scope > .w-dock-miniature')?.getBoundingClientRect() ?? fallback ?? tile.getBoundingClientRect();
+}
+
 // A new restore button can be entirely outside a crowded dock. Move
 // only its strip and aim at the settled position, clear of the edge fade.
 // scrollIntoView would also move the desktop or the embedding page.
 function revealDockTile(tile, instant, shifts) {
   if (!tile) return;
   const rect = tile.getBoundingClientRect();
+  const landing = shifts ? landingRect(tile, rect) : rect;
   const lane = tile.closest('.w-chrome-body .w-scroll.strip');
-  if (!lane) return rect;
+  if (!lane) return landing;
   const across = lane.classList.contains('across');
   const span = across ? lane.clientWidth : lane.clientHeight;
   const range = (across ? lane.scrollWidth : lane.scrollHeight) - span;
-  if (!span || range <= 0) return rect;
+  if (!span || range <= 0) return landing;
   const bounds = lane.getBoundingClientRect();
   const scale = across ? bounds.width / lane.offsetWidth : bounds.height / lane.offsetHeight;
-  if (!scale) return rect;
+  if (!scale) return landing;
   const position = (across ? rect.left - bounds.left : rect.top - bounds.top) / scale;
   const length = (across ? rect.width : rect.height) / scale;
   const fade = Math.min(24, Math.max(0, (span - length) / 2));
@@ -2844,7 +2851,7 @@ function revealDockTile(tile, instant, shifts) {
   const min = across && lane.matches(':dir(rtl)') ? -range : 0;
   const to = Math.max(min, Math.min(min + range, at + delta));
   const shift = to - at;
-  if (Math.abs(shift) < .5) return rect;
+  if (Math.abs(shift) < .5) return landing;
   // Avoid a long tour of the launcher that outlasts the window flight.
   const smooth = !instant && Math.abs(shift) <= span;
   lane.scrollTo({[across ? 'left' : 'top']:to, behavior:smooth ? 'smooth' : 'instant'});
@@ -2852,8 +2859,8 @@ function revealDockTile(tile, instant, shifts) {
     if (!shifts.has(lane)) lane.addEventListener('scrollend', () => shifts.delete(lane), {once:true});
     shifts.set(lane, {to, across, scale});
   } else shifts?.delete(lane);
-  return {x:rect.x - (across ? shift * scale : 0), y:rect.y - (across ? 0 : shift * scale),
-    width:rect.width, height:rect.height};
+  return {x:landing.x - (across ? shift * scale : 0), y:landing.y - (across ? 0 : shift * scale),
+    width:landing.width, height:landing.height};
 }
 
 // Hover measures the resting slots even while the compositor slides their
@@ -2981,7 +2988,7 @@ function windowFlights(surface, send) {
       const restored = new Set([...next.querySelectorAll('[data-flight-from]')].map(el => el.dataset.flightFrom));
       for (const tile of tiles) {
         const id = tile.dataset.landing;
-        if (restored.has(id)) starts.set(id, {rect: tile.getBoundingClientRect(), opacity: 0, tile:true});
+        if (restored.has(id)) starts.set(id, {rect: landingRect(tile), opacity: 0, tile:true});
       }
       for (const [frame, flight] of active) {
         if (flight.animation && restored.has(flight.to)) starts.set(flight.to, sample(frame));
@@ -3154,7 +3161,7 @@ function windowFlights(surface, send) {
     for (const flight of moving) {
       const target = targets.get(flight.to);
       if (!target) continue;
-      const rect = target.getBoundingClientRect();
+      const rect = landingRect(target);
       if (!rect.width || !rect.height) continue;
       const lane = target.closest('.w-scroll.strip');
       const shift = shifts.get(lane);

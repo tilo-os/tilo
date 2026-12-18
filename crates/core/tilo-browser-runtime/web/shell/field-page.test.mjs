@@ -3016,6 +3016,9 @@ test('a minimized window restores from its app badge on every dock edge', async 
       lane.closest('.w-chrome-body').dataset.edge = '${edge}';
       const tile = lane.children[2].querySelector('.w-magnify');
       tile.dataset.landing = 'notes';
+      if (!tile.querySelector('.w-dock-miniature')) {
+        tile.insertAdjacentHTML('beforeend', '<span class="w-dock-miniature" aria-hidden="true"></span>');
+      }
       const button = tile.querySelector('button');
       button.setAttribute('aria-label', 'Restore Q3 plan');
       button.innerHTML = '<svg class="tile-mark" viewBox="0 0 24 24"><rect width="24" height="24"/></svg>';
@@ -4326,8 +4329,8 @@ test('minimize reveals a clipped destination before landing and respects later m
           const win = state === 'min' ? '<section inert data-flight-to="note" data-k="window" ' +
             'style="position:absolute;left:70px;top:40px;width:260px;height:180px"></section>' : '';
           const tiles = Array.from({length:8}, (_,i) =>
-            '<div class="w-magnify" style="flex:none;width:44px;height:44px" data-keep="' + i + '" ' +
-            (i === 6 ? 'data-landing="note"' : '') + '></div>').join('');
+            '<div class="w-magnify" style="position:relative;flex:none;width:44px;height:44px" data-keep="' + i + '" ' +
+            (i === 6 ? 'data-landing="note"><span class="w-dock-miniature" style="position:absolute;inset:3% 9% 28%"></span>' : '>') + '</div>').join('');
           pane.setReading('frame', win + '<div class="w-chrome-body" data-k="dock" dir="' + dir + '">' +
             '<div class="w-scroll ' + laneClass + '" data-keep="' + keep + '" style="display:flex;overflow:auto;' +
             'scrollbar-width:none;flex-direction:' + (vertical?'column':'row') + ';width:180px;height:180px">' +
@@ -4355,8 +4358,11 @@ test('minimize reveals a clipped destination before landing and respects later m
         const destination = rect(frame), bounds = rect(lane);
         const visible = tile.left >= bounds.left && tile.right <= bounds.right &&
           tile.top >= bounds.top && tile.bottom <= bounds.bottom;
-        const centered = !motion || (Math.abs(tile.x + tile.width/2 - destination.x - destination.width/2) < 1 &&
-          Math.abs(tile.y + tile.height/2 - destination.y - destination.height/2) < 1);
+        const well = () => rect(lane.querySelector('.w-dock-miniature'));
+        const fits = (box, target) => box.width <= target.width + 1 && box.height <= target.height + 1 &&
+          Math.abs(target.x + target.width/2 - box.x - box.width/2) < 1 &&
+          Math.abs(target.y + target.height/2 - box.y - box.height/2) < 1;
+        const centered = !motion || fits(destination, well());
         render('done', '0');
         const manual = dir === 'rtl' ? -37 : 37;
         lane.scrollTo(vertical ? 0 : manual, vertical ? manual : 0);
@@ -4365,9 +4371,21 @@ test('minimize reveals a clipped destination before landing and respects later m
         const stayed = at() === 37;
         render('activate', '7');
         for (let i=0; i<60 && at()<170; i++) await new Promise(requestAnimationFrame);
-        return [!!motion, visible, centered, stayed, at() >= 170];
+        const revealed = at() >= 170;
+        const origin = well();
+        pane.setReading('frame', '<section data-k="return" data-flight-from="note" ' +
+          'style="position:absolute;left:40px;top:25px;width:340px;height:193px"></section>');
+        const restored = pane.surface.querySelector('section');
+        const back = restored.getAnimations()[0];
+        if (back) {
+          back.pause();
+          back.currentTime = 0;
+          if (!fits(rect(restored), origin)) throw Error('Restore missed its miniature');
+          back.finish();
+        }
+        return [!!motion, visible, centered, stayed, revealed, !!back];
       })()`);
-      assert.deepEqual(result, [!reduced,true,true,true,true], orientation);
+      assert.deepEqual(result, [!reduced,true,true,true,true,!reduced], orientation);
     }
   }
   await tab.evaluate('pane.dispose()');

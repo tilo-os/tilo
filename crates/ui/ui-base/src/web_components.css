@@ -5371,7 +5371,10 @@ button.w-quote-lines:hover .w-quote-body { color: inherit; }
   background: none;
   /* Match Miniature's centre at (73%, 80%). The normal button has
      asymmetric insets on each edge, so use the tile for both layers. */
-  &::before { inset: 61% 8% 1% 54%; }
+  &::before {
+    inset: 61% 8% 1% 54%;
+    box-shadow: inset 0 1px rgb(255 255 255 / 40%), 0 0 0 1px var(--tilo-raised), 0 2px 4px rgb(0 0 0 / 22%);
+  }
   & > .w-btn.tile {
     position: static;
     background: transparent;
@@ -5383,31 +5386,33 @@ button.w-quote-lines:hover .w-quote-body { color: inherit; }
     }
     & > .tilo-glyph { color: white; }
   }
-  &::after {
-    content: ""; position: absolute; pointer-events: none; z-index: -2;
+  & > .w-dock-miniature {
+    --paper: color-mix(in srgb, var(--tile-1) 12%, var(--tilo-raised));
+    --ink: color-mix(in srgb, var(--tilo-text-dim) 38%, var(--tilo-ground));
+    position: absolute; pointer-events: none; z-index: -2;
     inset: 3% 9% 28%; border-radius: 13% / 15%;
     background:
       radial-gradient(circle at 13% 8%, var(--tilo-text-dim) 2%, transparent 3%),
       radial-gradient(circle at 22% 8%, var(--tilo-text-dim) 2%, transparent 3%),
       radial-gradient(circle at 31% 8%, var(--tilo-text-dim) 2%, transparent 3%),
-      linear-gradient(var(--tilo-border) 0 0) 24% 32% / 49% 7% no-repeat,
-      linear-gradient(var(--tilo-border) 0 0) 35% 51% / 65% 7% no-repeat,
-      linear-gradient(var(--tilo-border) 0 0) 19% 70% / 35% 7% no-repeat,
+      linear-gradient(var(--tile-1) 0 0) 24% 32% / 49% 7% no-repeat,
+      linear-gradient(var(--ink) 0 0) 35% 51% / 65% 7% no-repeat,
+      linear-gradient(var(--ink) 0 0) 19% 70% / 35% 7% no-repeat,
       linear-gradient(var(--tilo-ground) 0 0) center / 90% 66% no-repeat,
-      var(--tilo-raised);
+      var(--paper);
     border: 1px solid var(--tilo-border);
     box-shadow: 0 1px 3px rgb(0 0 0 / 18%);
     @media (prefers-reduced-motion: no-preference) {
       transition: border-color var(--tilo-fade, 120ms), box-shadow var(--tilo-fade, 120ms);
     }
   }
-  &:is(:hover,:focus-within)::after {
+  &:is(:hover,:focus-within) > .w-dock-miniature {
     border-color: var(--tilo-accent-ink, var(--tilo-accent));
     box-shadow: 0 2px 6px rgb(0 0 0 / 22%);
   }
   @media (forced-colors: active) {
-    &::before { border: 1px solid ButtonText; }
-    &:is(:hover,:focus-within)::after { border-color: Highlight; }
+    &::before, & > .w-dock-miniature { border: 1px solid ButtonText; }
+    &:is(:hover,:focus-within) > .w-dock-miniature { border-color: Highlight; }
   }
 }
 /* Keep the running indicator with its icon. Neither moves the rest box
