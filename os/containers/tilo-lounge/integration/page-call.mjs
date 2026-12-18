@@ -18,7 +18,7 @@ import {mkdirSync, writeFileSync} from 'node:fs';
 import {join} from 'node:path';
 import {launch, pinnedCertificates, servedCertificate, sleep, stepLimit} from '../../../../tools/web/chrome.mjs';
 import {click, find, until} from './shell.mjs';
-import {confirmRecoveryWords, machine} from './waits.mjs';
+import {machine} from './waits.mjs';
 
 const [site, server, workspace, out] = process.argv.slice(2);
 if (!site || !server || !workspace || !out) {
@@ -59,8 +59,8 @@ const typeText = async (tab, text) => {
 };
 
 /** The browser arrives at the site and is handed the workspace's page, as the
- * entry does for a person who has not been here: the card's Join is pressed,
- * the 24 recovery words are kept, and the page shows the workspace. */
+ * entry does for a person who has not been here: the card's Join is pressed and
+ * the page shows the workspace. */
 const arrive = async (browser, who) => {
   const tab = await browser.tab();
   tabs.push(tab);
@@ -72,9 +72,6 @@ const arrive = async (browser, who) => {
   let state = 'waiting';
   await tab.navigate(site);
   for (let i = 0; i < 960; i++) {
-    // The person is founded on the way in: their 24 words are shown once and hold
-    // the page until kept, so the card is confirmed as it comes.
-    await confirmRecoveryWords(tab);
     state = await tab.evaluate(`(() => {
       if (location.pathname.startsWith('/w/')) return 'handed';
       const arrival = document.documentElement.dataset.arrival;

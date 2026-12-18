@@ -19,7 +19,7 @@
 # usage: test-onboarding.sh BUNDLE WORK
 # BUNDLE is the web desktop bundle the stack's site serves
 # (tools/ci/publish/web-entry-bundle.sh). WORK keeps what it found: every
-# page's screenshots and console, the report, the mails the entry sent, and the
+# page's screenshots and console, the report and the
 # stack's logs. Needs node, chromium, curl, bwrap and the stack's environment:
 # TILO_SH_PROGRAMS, TILO_SH_LOUNGE, TILO_SH_SITE, TILO_SH_CADDY and
 # TILO_SH_CLI_DIR naming what t built, and TILO_CLI_BIN the tilo command an
@@ -38,7 +38,10 @@ rm -rf "$out"
 mkdir -p "$out"
 # The stack's state and its addresses: this run's own, beside every other
 # stack on the machine (the e2e check runs its own on TILO_SH_PORT_BASE).
-export TILO_SH_STATE=$out/state
+# Keep identities, the mail spool and the packed CLI outside the artifacts.
+scratch=$(mktemp -d)
+export TILO_SH_STATE=$scratch/state
+trap 'rm -rf -- "$scratch"' EXIT
 export TILO_SH_PORT_BASE=${ONBOARDING_PORT_BASE:-25100}
 export TILO_SH_ADMISSION=invite
 # The pages here are people arriving at the Lounge, so the deployment opens
@@ -50,12 +53,20 @@ export TILO_SH_BUNDLE=$bundle
 # was handed, unless the caller packed one already: the stack serves it as the
 # web entry image does, and nothing here waits on the release's own build.
 if [[ -z ${TILO_SH_CLI_DIR:-} ]]; then
-  export TILO_SH_CLI_DIR=$out/release
+  export TILO_SH_CLI_DIR=$scratch/release
   mkdir -p "$TILO_SH_CLI_DIR"
   bash "$repo/tools/ci/publish/cli-release.sh" pack "$tilo_bin" "$TILO_SH_CLI_DIR/tilo-linux-x86_64.tar.gz"
 fi
 export TILO_SH_TILO_BIN=$tilo_bin
-trap 'bash "$tilo_sh/stack.sh" down || true' EXIT
+finish_onboarding() {
+  bash "$tilo_sh/stack.sh" down || true
+  if [[ -d $TILO_SH_STATE/logs ]]; then
+    mkdir -p "$out/state"
+    cp -r "$TILO_SH_STATE/logs" "$out/state/"
+  fi
+  rm -rf -- "$scratch"
+}
+trap finish_onboarding EXIT
 bash "$tilo_sh/stack.sh" up --fresh || { echo 'FAIL: the stack did not come up' >&2; exit 1; }
 # Sourced after it is up, for its addresses: the site, the server, the entry and
 # the mail sink, all production's own.
@@ -65,6 +76,5 @@ bash "$tilo_sh/stack.sh" status || true
 
 node "$driver" "$site_origin" "$server_origin" "$out" "$tilo_bin" "$tilo_sh/stack.sh" \
   || { echo 'FAIL: a stranger did not get from the wait list to a workspace of their own' >&2
-       echo '--- the mails the entry sent:' >&2; bash "$tilo_sh/stack.sh" mail >&2 || true
        exit 1; }
 echo 'ok: a stranger came from the wait list to a workspace of their own, with their agent and a passkey, and a second workspace beside it'

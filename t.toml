@@ -10130,7 +10130,7 @@ setup = { run = "dnf install -y --setopt=install_weak_deps=False python3-httpx p
 # Its browsers are bounded by the job, as onboarding's (below), never the supervisor's two-browser
 # share of a developer's machine, which held every flow but two waiting for a browser against its
 # own time limit.
-env = { TILO_SERVER_BIN = "/target/publish/lounge-check/binaries/tilo-runtime", TILO_FONTS_DIR = "/target/publish/lounge/fonts", TILO_CRYPTO_BIN = "/target/publish/lounge/check-tools/tilo-crypto", TILO_CLI_BIN = "/target/publish/lounge-check/cli/tilo", TILO_SH_PROGRAMS = "/target/publish/tilo-sh/bin", TILO_SH_LOUNGE = "/target/publish/tilo-sh/lounge", TILO_SH_SITE = "/target/publish/web-entry-dev/context", TILO_SH_CADDY = "/target/publish/tilo-sh-caddy/caddy", TILO_SH_STATE = "/target/e2e/state", TILO_SH_FRESH = "1", TILO_SH_VM_HOST = "0", TILO_OWNED_BROWSER_MAX_CONCURRENT = "0", TILO_OWNED_BROWSER_MAX_LIFETIME_SECS = "0" }
+env = { TILO_SERVER_BIN = "/target/publish/lounge-check/binaries/tilo-runtime", TILO_FONTS_DIR = "/target/publish/lounge/fonts", TILO_CRYPTO_BIN = "/target/publish/lounge/check-tools/tilo-crypto", TILO_CLI_BIN = "/target/publish/lounge-check/cli/tilo", TILO_SH_PROGRAMS = "/target/publish/tilo-sh/bin", TILO_SH_LOUNGE = "/target/publish/tilo-sh/lounge", TILO_SH_SITE = "/target/publish/web-entry-dev/context", TILO_SH_CADDY = "/target/publish/tilo-sh-caddy/caddy", TILO_SH_FRESH = "1", TILO_SH_VM_HOST = "0", TILO_OWNED_BROWSER_MAX_CONCURRENT = "0", TILO_OWNED_BROWSER_MAX_LIFETIME_SECS = "0" }
 requires = ["arch=x86_64"]
 isolation = "nested"
 # The flow owns its report. Only open-entry flows start the shared stack.
@@ -10140,13 +10140,21 @@ timeout_secs = 1800
 [check.matrix]
 # test-e2e.sh's flows, as its `all` names them.
 flow = ["signin", "directory", "boot", "agent-setup", "setup-resume", "visa", "entry", "passkey", "wait-list", "onboarding"]
+# These flows start sandboxed apps from the image's root-owned system store.
+# A nested user namespace cannot represent both host root and the stack user.
+[[check.matrix.set]]
+when = { flow = "boot" }
+isolation = "vm"
+[[check.matrix.set]]
+when = { flow = "onboarding" }
+isolation = "vm"
 
 # A stranger's way into tilo.sh, end to end, on a whole stack of its own, brought up the way
 # production's manifests bring it up (test-onboarding.sh, one flow of the e2e check's): the wait
 # list and its confirmation mail, the invitation an owner sends from the workspace's wait list, the
 # workspace the link lands them in with the agent setup, the passkey that brings them back on a
 # browser that forgot the site, a second workspace they make, and a visitor with no invitation who
-# still cannot get in. Nested, because the stack's services are sandboxed with bwrap (stack.sh).
+# still cannot get in. Use the same system store and sandbox as the onboarding flow above.
 # Its browsers are as bounded as the flow is, not as a developer's machine is: three people's pages
 # are open at once here (the operator's, the stranger's, and the browser that signs in), where the
 # supervisor's two-browser bound and ten-minute lifetime (tools/web/owned_browser.py) are one agent's
@@ -10162,7 +10170,7 @@ needs = ["lounge-check-cli", "web-entry-dev-bundle", "tilo-sh-binaries", "tilo-s
 setup = { run = "dnf install -y --setopt=install_weak_deps=False python3-httpx openssl && dnf clean all", egress = { to = ["0.0.0.0/0", "::/0"] } }
 env = { TILO_CLI_BIN = "/target/publish/lounge-check/cli/tilo", TILO_SH_PROGRAMS = "/target/publish/tilo-sh/bin", TILO_SH_LOUNGE = "/target/publish/tilo-sh/lounge", TILO_SH_SITE = "/target/publish/web-entry-dev/context", TILO_SH_CADDY = "/target/publish/tilo-sh-caddy/caddy", TILO_SH_STATE = "/target/onboarding/state", TILO_SH_FRESH = "1", TILO_SH_VM_HOST = "0", TILO_OWNED_BROWSER_MAX_CONCURRENT = "0", TILO_OWNED_BROWSER_MAX_LIFETIME_SECS = "0" }
 requires = ["arch=x86_64"]
-isolation = "nested"
+isolation = "vm"
 outputs = ["/target/onboarding/**"]
 evidence = ["/target/onboarding/state/logs/**"]
 timeout_secs = 1800

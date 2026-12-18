@@ -58,7 +58,7 @@
 # BUNDLE is the web entry bundle the wait list's Lounge serves
 # (tools/ci/publish/web-entry-bundle.sh); the stack's site is
 # TILO_SH_SITE's. WORK keeps what each flow found under WORK/<flow>/ and its
-# output in WORK/<flow>.log, and the stack's state in WORK/state. FLOW names
+# output in WORK/<flow>.log, and the stack's logs in WORK/state/logs. FLOW names
 # the flows to run (default: all; E2E_FLOWS, space separated, too); `visa`
 # brings `signin` with it. Needs node,
 # chromium, curl, bwrap, the stack's environment (TILO_SH_PROGRAMS,
@@ -172,7 +172,13 @@ for flow in "${asked[@]}"; do
   esac
 done
 if $shared; then
-  export TILO_SH_STATE=${TILO_SH_STATE:-$work/state}
+  # A daemon profile needs local filesystem permissions. In a VM the output
+  # directory is a shared mount. Keep only the logs there.
+  scratch_state=
+  if [[ -z ${TILO_SH_STATE:-} ]]; then
+    scratch_state=$(mktemp -d)
+    export TILO_SH_STATE=$scratch_state
+  fi
   # The pages here are people arriving at the Lounge's own page, so the
   # deployment opens none of its apps in front of it.
   export TILO_SH_HOME_APP=
@@ -186,7 +192,15 @@ if $shared; then
   mkdir -p "$release"
   bash "$repo/tools/ci/publish/cli-release.sh" pack "$tilo_bin" "$release/tilo-linux-x86_64.tar.gz"
   export TILO_SH_CLI_DIR=$release TILO_SH_TILO_BIN=$tilo_bin
-  trap 'bash "$tilo_sh/stack.sh" down || true' EXIT
+  finish_shared_stack() {
+    bash "$tilo_sh/stack.sh" down || true
+    if [[ -n $scratch_state ]]; then
+      mkdir -p "$work/state"
+      cp -r "$scratch_state/logs" "$work/state/" || true
+      rm -rf -- "$scratch_state"
+    fi
+  }
+  trap finish_shared_stack EXIT
   # Its flows' people arrive as strangers and enter the Lounge as guests: the
   # entry open to anyone, not production's, which takes people by invitation.
   # The wait-list and onboarding flows set their own.
