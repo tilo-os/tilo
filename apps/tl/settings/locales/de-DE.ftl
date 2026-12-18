@@ -135,7 +135,12 @@ d-e4sjras5-let_go = Losgelassen
 d-vfi4twig = Pane
     .doc = Der Bereich im Vordergrund, bei seinem eigenen Namen: Eine Suchzeile, ein Agent oder die eigene Seitenleiste setzt ihn, und das Fenster zeigt diesen Bereich.
 
-d-tkjqifhj = Show a settings page
+d-fdnsjnz3 = Einstellungsseite auswählen
+    .doc = Die Seitenleiste wählt eine Seite im aktuellen Einstellungsfenster aus.
+
+d-fdnsjnz3-page = Seite
+
+d-tkjqifhj = Einstellungsseite anzeigen
     .doc = Den Bereich zeigen, den eine Suchseite nennt, wie die eigene Zeile der Suche ihn von außerhalb des Fensters ausführt.
 
 d-tkjqifhj-page = Seite

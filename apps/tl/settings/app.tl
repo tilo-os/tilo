@@ -109,194 +109,197 @@ view settings_window(s: Settings) {
                             if is_browser { "All settings" } else { "This device" },
                             icon: .arrow_left,
                         ) {
-                            on select: set(selected_device, "").then(open_pane("appearance"))
+                            on select: set(selected_device, "").then(select_pane(s, "appearance"))
                         }
                     }
                     ui.NavSection("Connectivity") {
                         ui.NavItem("network", "Network", icon: .wifi) {
-                            on select: open_pane("network")
+                            on select: select_pane(s, "network")
                         }
                         ui.NavItem("bluetooth", "Bluetooth", icon: .bluetooth) {
-                            on select: open_pane("bluetooth")
+                            on select: select_pane(s, "bluetooth")
                         }
                         ui.NavItem("usage", "Data usage", icon: .bar_chart) {
-                            on select: open_pane("usage")
+                            on select: select_pane(s, "usage")
                         }
                     }
                     ui.NavSection("Hardware & server") {
                         ui.NavItem("displays", "Displays", icon: .monitor) {
-                            on select: open_pane("displays")
+                            on select: select_pane(s, "displays")
                         }
                         ui.NavItem("sound", "Sound", icon: .speaker) {
-                            on select: open_pane("sound")
+                            on select: select_pane(s, "sound")
                         }
                         ui.NavItem("speakers", "Speakers", icon: .speaker) {
-                            on select: open_pane("speakers")
+                            on select: select_pane(s, "speakers")
                         }
                         ui.NavItem("power", "Power", icon: .battery) {
-                            on select: open_pane("power")
+                            on select: select_pane(s, "power")
                         }
                         ui.NavItem("drives", "Drives", icon: .hard_drive) {
-                            on select: open_pane("drives")
+                            on select: select_pane(s, "drives")
                         }
                         ui.NavItem("server", "Device server", icon: .server) {
-                            on select: open_pane("server")
+                            on select: select_pane(s, "server")
                         }
                         ui.NavItem("diagnostics", "Diagnostics", icon: .activity) {
-                            on select: open_pane("diagnostics")
+                            on select: select_pane(s, "diagnostics")
                         }
                         ui.NavItem("input", "Keyboard and pointing", icon: .keyboard) {
-                            on select: open_pane("input")
+                            on select: select_pane(s, "input")
                         }
                     }
                     ui.NavSection("System") {
                         ui.NavItem("users", "Users", icon: .user) {
-                            on select: open_pane("users").then(read_identities(s))
+                            on select: select_pane(s, "users").then(read_identities(s))
                         }
                         ui.NavItem("time", "Date and time", icon: .clock) {
-                            on select: open_pane("time")
+                            on select: select_pane(s, "time")
                         }
                         ui.NavItem("firmware", "Firmware", icon: .package) {
-                            on select: open_pane("firmware")
+                            on select: select_pane(s, "firmware")
                         }
                         ui.NavItem("compatibility", "Compatibility", icon: .puzzle) {
-                            on select: open_pane("compatibility")
+                            on select: select_pane(s, "compatibility")
                         }
                         ui.NavItem("disk_unlock", "Disk unlock", icon: .lock) {
-                            on select: open_pane("disk_unlock")
+                            on select: select_pane(s, "disk_unlock")
                         }
                         ui.NavItem("storage", "Storage", icon: .database) {
-                            on select: open_pane("storage")
+                            on select: select_pane(s, "storage")
                         }
                         ui.NavItem("updates", "Updates", icon: .download) {
-                            on select: open_pane("updates")
+                            on select: select_pane(s, "updates")
                         }
                         ui.NavItem("about", "About", icon: .info) {
-                            on select: open_pane("about")
+                            on select: select_pane(s, "about")
                         }
                     }
                 } else {
                     if not is_browser {
                         ui.NavSection("Connectivity") {
                             ui.NavItem("network", "Network", icon: .wifi) {
-                                on select: open_pane("network")
+                                on select: select_pane(s, "network")
                             }
                             ui.NavItem("bluetooth", "Bluetooth", icon: .bluetooth) {
-                                on select: open_pane("bluetooth")
+                                on select: select_pane(s, "bluetooth")
                             }
                             ui.NavItem("usage", "Data usage", icon: .bar_chart) {
-                                on select: open_pane("usage")
+                                on select: select_pane(s, "usage")
                             }
                         }
                         ui.NavSection("Devices") {
                             ui.NavItem("displays", "Displays", icon: .monitor) {
-                                on select: open_pane("displays")
+                                on select: select_pane(s, "displays")
                             }
                             ui.NavItem("sound", "Sound", icon: .speaker) {
-                                on select: open_pane("sound")
+                                on select: select_pane(s, "sound")
                             }
                             ui.NavItem("speakers", "Speakers", icon: .speaker) {
-                                on select: open_pane("speakers")
+                                on select: select_pane(s, "speakers")
                             }
                             ui.NavItem("power", "Power", icon: .battery) {
-                                on select: open_pane("power")
+                                on select: select_pane(s, "power")
                             }
                             // Printers, their queues and scanners have one place: Print Centre.
                             ui.NavItem("printers", "Printers", icon: .printer) {
                                 on select: session.open_app(app: "so.tilo.print-centre")
                             }
                             ui.NavItem("drives", "Drives", icon: .hard_drive) {
-                                on select: open_pane("drives")
+                                on select: select_pane(s, "drives")
                             }
                             ui.NavItem("server", "This device's server", icon: .server) {
-                                on select: open_pane("server")
+                                on select: select_pane(s, "server")
                             }
                             ui.NavItem("diagnostics", "Diagnostics", icon: .activity) {
-                                on select: open_pane("diagnostics")
+                                on select: select_pane(s, "diagnostics")
                             }
                             ui.NavItem("input", "Keyboard and pointing", icon: .keyboard) {
-                                on select: open_pane("input")
+                                on select: select_pane(s, "input")
                             }
                         }
                     }
                     ui.NavSection("Personal") {
                         ui.NavItem("appearance", "Appearance", icon: .palette) {
-                            on select: open_pane("appearance")
+                            on select: select_pane(s, "appearance")
                         }
                         ui.NavItem("themes", "Themes", icon: .palette) {
-                            on select: open_pane("themes")
+                            on select: select_pane(s, "themes")
                         }
                         ui.NavItem("shell", "Shell", icon: .app_window) {
-                            on select: open_pane("shell")
+                            on select: select_pane(s, "shell")
                         }
                         ui.NavItem("accessibility", "Accessibility", icon: .accessibility) {
-                            on select: open_pane("accessibility")
+                            on select: select_pane(s, "accessibility")
                         }
                         ui.NavItem("notifications", "Notifications", icon: .bell) {
-                            on select: open_pane("notifications")
+                            on select: select_pane(s, "notifications")
                         }
                         ui.NavItem("shortcuts", "Keyboard shortcuts", icon: .command) {
-                            on select: open_pane("shortcuts")
+                            on select: select_pane(s, "shortcuts")
                         }
                         ui.NavItem("region", "Region and formats", icon: .globe) {
                             // The page reads the languages the workspace offers when the person opens
                             // it, never from a clock: the read is another provider's action, which the
                             // person allows.
-                            on select: open_pane("region").then(read_language_offers())
+                            on select: select_pane(s, "region").then(read_language_offers())
                         }
                         ui.NavItem("spelling", "Spelling and text", icon: .spell_check) {
-                            on select: open_pane("spelling")
+                            on select: select_pane(s, "spelling")
                         }
                         ui.NavItem("default_apps", "Default apps", icon: .layout_grid) {
-                            on select: open_pane("default_apps")
+                            on select: select_pane(s, "default_apps")
                         }
                         if not is_browser {
                             ui.NavItem("time", "Date and time", icon: .clock) {
-                                on select: open_pane("time")
+                                on select: select_pane(s, "time")
                             }
                         }
                     }
                     ui.NavSection("Workspace") {
                         ui.NavItem("workspace", "People and access", icon: .users) {
-                            on select: open_pane("workspace")
+                            on select: select_pane(s, "workspace")
                         }
                         ui.NavItem("content", "Content limits", icon: .database) {
-                            on select: open_pane("content")
+                            on select: select_pane(s, "content")
                         }
                     }
                     ui.NavSection("Accounts and access") {
                         ui.NavItem("accounts", "Accounts", icon: .mail) {
-                            on select: open_pane("accounts")
+                            on select: select_pane(s, "accounts")
                         }
                         ui.NavItem("billing", "Billing", icon: .landmark) {
-                            on select: open_pane("billing")
+                            on select: select_pane(s, "billing")
                         }
                         ui.NavItem("users", "Users", icon: .user) {
                             // The pane reads the identities when the person opens it, never from a
                             // clock: the read is another provider's action, which the person allows.
-                            on select: open_pane("users").then(read_identities(s))
+                            on select: select_pane(s, "users").then(read_identities(s))
                         }
                         ui.NavItem("permissions", "Permissions", icon: .shield) {
-                            on select: open_pane("permissions")
+                            on select: select_pane(s, "permissions")
                         }
                         ui.NavItem("apps", "Apps", icon: .app_window) {
-                            on select: open_pane("apps").then(read_installed_apps())
+                            on select: select_pane(s, "apps").then(read_installed_apps())
                         }
                         ui.NavItem("agent_models", "Agent models", icon: .sparkles) {
-                            on select: open_pane("agent_models")
+                            on select: select_pane(s, "agent_models")
                         }
                         ui.NavItem("devices", "Devices and access", icon: .monitor_smartphone) {
-                            on select: open_pane("devices")
+                            on select: select_pane(s, "devices")
                         }
                         ui.NavItem("continuity", "Continuity", icon: .cloud) {
-                            on select: open_pane("continuity")
+                            on select: select_pane(s, "continuity")
                         }
                     }
                     if not remote_devices.is_empty() {
                         ui.NavSection("Your devices") {
                             for dev in remote_devices {
                                 ui.NavItem("device:{dev.id}", dev.label, icon: .monitor) {
-                                    on select: set(selected_device, dev.id).then(open_pane("about"))
+                                    on select: set(selected_device, dev.id)
+                                        .then(
+                                            select_pane(s, "about"),
+                                        )
                                 }
                             }
                         }
@@ -304,22 +307,22 @@ view settings_window(s: Settings) {
                     if not is_browser {
                         ui.NavSection("System") {
                             ui.NavItem("firmware", "Firmware", icon: .package) {
-                                on select: open_pane("firmware")
+                                on select: select_pane(s, "firmware")
                             }
                             ui.NavItem("compatibility", "Compatibility", icon: .puzzle) {
-                                on select: open_pane("compatibility")
+                                on select: select_pane(s, "compatibility")
                             }
                             ui.NavItem("disk_unlock", "Disk unlock", icon: .lock) {
-                                on select: open_pane("disk_unlock")
+                                on select: select_pane(s, "disk_unlock")
                             }
                             ui.NavItem("storage", "Storage", icon: .database) {
-                                on select: open_pane("storage")
+                                on select: select_pane(s, "storage")
                             }
                             ui.NavItem("updates", "Updates", icon: .download) {
-                                on select: open_pane("updates")
+                                on select: select_pane(s, "updates")
                             }
                             ui.NavItem("about", "About", icon: .info) {
-                                on select: open_pane("about")
+                                on select: select_pane(s, "about")
                             }
                         }
                     }
@@ -2975,13 +2978,18 @@ fn pane_of_setting(setting: Text) -> Text {
     } else if section == "sound" { "sound" } else { "appearance" }
 }
 
+/// The sidebar selects a page on the Settings record its window is showing.
+action select_pane(s: Settings, page: Text) (label: "Select a settings page") {
+    s.pane = pane_of_page(page)
+}
+
 /// Show the pane a search page names, as the search's own row runs it from outside the window. It
 /// answers the window's root, so a window that comes up for it shows the page it chose, and one
 /// already showing Settings is the window it shows it in. A caller that names no page opens the
 /// window on the one it starts on, so the command asks for nothing and its row says what it does.
 action open_pane(page: Text = "appearance") -> Settings (label: "Show a settings page") {
     let s = root Settings
-    s.pane = pane_of_page(page)
+    select_pane(s, page)
     s
 }
 
