@@ -1770,6 +1770,7 @@ impl Inner {
         people_section(
             &dispatch.here(caller).unwrap_or_default(),
             &self.present(&workspace_id.to_string()),
+            caller.acting().person_id(),
         )
     }
 }
@@ -1777,7 +1778,7 @@ impl Inner {
 /// The people section of a front page: every member of the roster a row, those the live
 /// presence says are here marked and saying what they are doing, and whoever is present but
 /// not on the roster after them.
-fn people_section(roster: &[Here], present: &[Present]) -> String {
+fn people_section(roster: &[Here], present: &[Present], viewer: Option<&str>) -> String {
     // A person on two of their devices, heard twice, is one here: each member, person or name
     // counts once.
     let mut identities: Vec<&str> = Vec::new();
@@ -1810,7 +1811,9 @@ fn people_section(roster: &[Here], present: &[Present]) -> String {
          <h2 class=\"tilo-people-count\">{count}</h2><ul class=\"tilo-people-list\">"
     );
     let mut rows: Vec<&Here> = roster.iter().collect();
-    rows.sort_by(|a, b| a.name.cmp(&b.name));
+    // Names are editable and can coincide. Only the roster identity marks the viewer.
+    let is_viewer = |member: &Here| member.kind == "person" && viewer == Some(member.who.as_str());
+    rows.sort_by_key(|member| (!is_viewer(member), &member.name));
     let mut drawn: Vec<&Present> = Vec::new();
     for member in rows {
         let shown = present.iter().find(|shown| is_here(member, shown));
@@ -1823,7 +1826,11 @@ fn people_section(roster: &[Here], present: &[Present]) -> String {
              <span class=\"tilo-person-kind\">{kind}</span>{what}</li>",
             present = if shown.is_some() { " data-present" } else { "" },
             name = person_label(&member.name),
-            kind = escape(&member.kind),
+            kind = if is_viewer(member) {
+                "You".to_owned()
+            } else {
+                escape(&member.kind)
+            },
             what = what_of(shown),
         );
     }
@@ -3571,7 +3578,7 @@ mod tests {
             // its own, or a name that holds the agent's would be read as the agent.
             said("Reviewer on job", None, None, false, "Reviewing"),
         ];
-        let html = people_section(&roster, &present);
+        let html = people_section(&roster, &present, None);
         assert!(html.contains(&format!("data-p=\"{PEOPLE}\"")), "{html}");
         assert!(
             html.contains("<h2 class=\"tilo-people-count\">2 here</h2>"),
@@ -3625,16 +3632,16 @@ mod tests {
         let reading = said("Bo", None, Some("bo-root"), false, "Reading");
         let mut side = Side {
             before: "<aside class=\"tilo-view tilo-home\">".to_owned(),
-            people: people_section(&roster, std::slice::from_ref(&reading)),
+            people: people_section(&roster, std::slice::from_ref(&reading), None),
             after: "</aside>".to_owned(),
         };
-        let same = people_section(&roster, std::slice::from_ref(&reading));
+        let same = people_section(&roster, std::slice::from_ref(&reading), None);
         assert!(
             people_patch(&mut side, same).is_none(),
             "a presence that did not move draws nothing again"
         );
         let writing = said("Bo", None, Some("bo-root"), false, "Writing");
-        let moved = people_section(&roster, std::slice::from_ref(&writing));
+        let moved = people_section(&roster, std::slice::from_ref(&writing), None);
         let patch = people_patch(&mut side, moved).expect("the activity moved: the page is told");
         match patch {
             PagePatch::Replace { id, html } => {
@@ -3726,6 +3733,9 @@ mod tests {
         let caller = Caller::local_person("bo-root").in_workspace(WORKSPACE);
         let workspace = WorkspaceId::parse(WORKSPACE).expect("a workspace id");
         let html = pages.0.people(workspace, &host, &caller);
+        assert!(html.contains(r#">Bo</span><span class="tilo-person-kind">You</span>"#));
+        let other = Caller::local_person("another-root").in_workspace(WORKSPACE);
+        assert!(!pages.0.people(workspace, &host, &other).contains(">You<"));
         assert!(
             html.contains(
                 "<li class=\"tilo-person\" data-present>\
