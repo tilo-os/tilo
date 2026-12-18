@@ -9,19 +9,33 @@ use ironcalc_base::Model;
 use ironcalc_base::expressions::token::Error;
 use ironcalc_base::types::{Cell, FormulaValue, SpillValue};
 
-use crate::model::{Addr, CellValue, FormulaError, a1_to_addr};
+use crate::model::{Addr, CellFormat, CellValue, FormulaError, a1_to_addr};
 
 /// Every cell of a workbook as Its sheets' inputs, by sheet.
 pub type Sheets<'a> = &'a [(String, HashMap<Addr, String>)];
 
-impl crate::Sheet {
-    /// This sheet's inputs by address.
-    pub(crate) fn inputs(&self) -> HashMap<Addr, String> {
-        self.cells
-            .iter()
-            .filter_map(|(reference, input)| Some((a1_to_addr(reference)?, input.clone())))
-            .collect()
-    }
+/// Keep the text marker when passing typed inputs to `IronCalc`. The sheet stores
+/// a quoted entry without its leading apostrophe, including literal formulas.
+pub fn inputs(book: &crate::Book) -> Vec<(String, HashMap<Addr, String>)> {
+    book.sheets
+        .iter()
+        .map(|sheet| {
+            let inputs = sheet
+                .cells
+                .iter()
+                .filter_map(|(reference, raw)| {
+                    let addr = a1_to_addr(reference)?;
+                    let input = if !raw.is_empty() && sheet.format(reference) == CellFormat::Text {
+                        format!("'{raw}")
+                    } else {
+                        raw.clone()
+                    };
+                    Some((addr, input))
+                })
+                .collect();
+            (sheet.name.clone(), inputs)
+        })
+        .collect()
 }
 
 /// What each cell of `sheet` computes, the sheet on its own.

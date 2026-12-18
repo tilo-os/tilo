@@ -20,9 +20,7 @@ use tilo_doc::{CellInput, CellType, CellView, SheetView, WorkbookSnapshot};
 use tilo_doc_codecs::xlsx::{CellStyle, cell_styles, date_style_refs, number_format_codes};
 use tilo_doc_codecs::{ParsedSheet, XlsxCodec};
 
-#[cfg(test)]
-use crate::model::CellValue;
-use crate::model::{CellFormat, format_number_general};
+use crate::model::{CellFormat, CellValue, parse_number};
 use tilo_formats::DateStyle;
 
 /// The most grid slots (rows plus the cells of every row, up to its last
@@ -39,6 +37,8 @@ pub const MAX_MATERIALIZED_SLOTS: usize = 1_000_000;
 #[derive(Clone, Debug, PartialEq)]
 pub struct ImportedCell {
     pub raw: String,
+    /// The stored value's type, including the cached result of a live formula.
+    pub cell_type: CellType,
     pub format: CellFormat,
     /// The cell's formula, `=`-prefixed (e.g. `=SUM(A1:A3)`), or `None` for a
     /// plain value. Written into / read back from the OOXML `<f>` element and
@@ -48,12 +48,59 @@ pub struct ImportedCell {
 }
 
 impl ImportedCell {
-    fn value(raw: String, format: CellFormat) -> Self {
+    pub(crate) fn value(raw: String, format: CellFormat) -> Self {
+        let (raw, cell_type) = if format == CellFormat::Text {
+            (raw, CellType::Text)
+        } else if let Some(number) = parse_number(raw.trim()) {
+            (number.to_string(), CellType::Number)
+        } else if format == CellFormat::Boolean
+            && (raw.eq_ignore_ascii_case("true") || raw.eq_ignore_ascii_case("false"))
+        {
+            (raw, CellType::Bool)
+        } else {
+            (raw, CellType::Text)
+        };
         Self {
             raw,
-            format,
+            cell_type,
+            format: if cell_type == CellType::Text {
+                CellFormat::Text
+            } else {
+                format
+            },
             formula: None,
             bold: false,
+        }
+    }
+
+    /// Keep a literal verbatim. Only a formula needs the calculator's result,
+    /// whose type and unformatted value must survive independently of its style.
+    pub(crate) fn for_export(
+        input: &str,
+        format: CellFormat,
+        computed: Option<&CellValue>,
+        bold: bool,
+    ) -> Self {
+        let formula = input.trim_start();
+        if format == CellFormat::Text || !formula.starts_with('=') {
+            return Self {
+                bold,
+                ..Self::value(input.to_owned(), format)
+            };
+        }
+        let (raw, cell_type) = match computed {
+            Some(CellValue::Number(n)) if n.is_finite() => (n.to_string(), CellType::Number),
+            Some(CellValue::Text(text)) => (text.clone(), CellType::Text),
+            Some(CellValue::Bool(b)) => (b.to_string(), CellType::Bool),
+            Some(CellValue::Error(error)) => (error.text().to_owned(), CellType::Error),
+            _ => (String::new(), CellType::Empty),
+        };
+        Self {
+            raw,
+            cell_type,
+            format,
+            formula: Some(formula.to_owned()),
+            bold,
         }
     }
 }
@@ -87,20 +134,12 @@ impl SheetTable {
             for c in 0..=max_c {
                 let addr = (c, r);
                 let cell = raw.get(&addr).map(|raw_s| {
-                    let f = fmt.get(&addr).copied().unwrap_or_default();
-                    let v = values.get(&addr).cloned().unwrap_or(CellValue::Empty);
-                    let is_formula = raw_s.starts_with('=');
-                    let stored_raw = match &v {
-                        CellValue::Number(n) => format_number_general(*n),
-                        _ if is_formula => v.to_plain_string(),
-                        _ => raw_s.clone(),
-                    };
-                    ImportedCell {
-                        raw: stored_raw,
-                        format: f,
-                        formula: is_formula.then(|| raw_s.clone()),
-                        bold: bold.contains(&addr),
-                    }
+                    ImportedCell::for_export(
+                        raw_s,
+                        fmt.get(&addr).copied().unwrap_or_default(),
+                        values.get(&addr),
+                        bold.contains(&addr),
+                    )
                 });
                 row.push(cell);
             }
@@ -240,45 +279,32 @@ fn imported_cell(
         .as_ref()
         .and_then(|style| style_formats.get(style))
         .copied();
-    let formula = input
-        .formula
-        .as_deref()
-        .filter(|f| !f.is_empty())
-        .map(normalize_read_formula);
-    let value = match input.cell_type {
-        CellType::Number => match input.value.trim().parse::<f64>() {
-            Ok(n) => Some(ImportedCell::value(
-                format_number_general(n),
-                styled.unwrap_or(CellFormat::General),
-            )),
-            Err(_) => (!input.value.is_empty())
-                .then(|| ImportedCell::value(input.value, CellFormat::Text)),
-        },
-        CellType::Text | CellType::Error => {
-            Some(ImportedCell::value(input.value, CellFormat::Text))
-        }
+    if let Some(formula) = input.formula.as_deref().filter(|f| !f.is_empty()) {
+        // A text result does not make the formula itself a literal text entry.
+        return Some(ImportedCell {
+            raw: input.value,
+            cell_type: input.cell_type,
+            format: styled.unwrap_or_default(),
+            formula: Some(normalize_read_formula(formula)),
+            bold: false,
+        });
+    }
+    if input.value.is_empty() {
+        return None;
+    }
+    let format = match input.cell_type {
+        CellType::Number => styled.unwrap_or_default(),
+        CellType::Text | CellType::Error => CellFormat::Text,
         CellType::Bool => {
             let truthy = input.value.eq_ignore_ascii_case("true") || input.value == "1";
-            Some(ImportedCell::value(
+            return Some(ImportedCell::value(
                 if truthy { "TRUE" } else { "FALSE" }.into(),
                 CellFormat::Boolean,
-            ))
+            ));
         }
-        CellType::Empty => None,
+        CellType::Empty => return None,
     };
-    match (value, formula) {
-        (Some(mut cell), Some(formula)) => {
-            cell.formula = Some(formula);
-            Some(cell)
-        }
-        (None, Some(formula)) => Some(ImportedCell {
-            raw: String::new(),
-            format: styled.unwrap_or(CellFormat::General),
-            formula: Some(formula),
-            bold: false,
-        }),
-        (value, None) => value,
-    }
+    Some(ImportedCell::value(input.value, format))
 }
 
 /// Normalize a formula string as stored in the file into our A1 form
@@ -341,22 +367,6 @@ fn strip_ods_bracket_refs(body: &str) -> String {
     out
 }
 
-/// The value half of an exported cell: a finite number keeps its numeric
-/// type, anything else is text; a formula's empty cached result stays empty.
-fn cached_value(raw: &str) -> (String, CellType) {
-    if raw.is_empty() {
-        (String::new(), CellType::Empty)
-    } else if let Some(n) = finite_number(raw) {
-        (n.to_string(), CellType::Number)
-    } else {
-        (raw.to_string(), CellType::Text)
-    }
-}
-
-fn finite_number(raw: &str) -> Option<f64> {
-    raw.parse::<f64>().ok().filter(|n| n.is_finite())
-}
-
 /// How an exported cell is written, shared by both package formats: the
 /// formula (in the target's own syntax, via `formula`), a number carrying
 /// `number_style` for its format, a boolean, or text. Formulas and numbers
@@ -369,41 +379,15 @@ pub(crate) fn export_cell(
     number_style: Option<String>,
     formula: impl Fn(&str) -> String,
 ) -> CellView {
-    let (value, cell_type, style, formula) = if let Some(f) = &cell.formula {
-        let (value, cell_type) = cached_value(&cell.raw);
-        (value, cell_type, number_style, Some(formula(f)))
-    } else if let Some(n) = finite_number(&cell.raw)
-        .filter(|_| number_style.is_some() || !matches!(cell.format, CellFormat::Text))
-    {
-        (n.to_string(), CellType::Number, number_style, None)
-    } else if matches!(cell.format, CellFormat::Boolean) {
-        let value = if cell.raw.eq_ignore_ascii_case("true") {
-            "true"
-        } else {
-            "false"
-        };
-        (
-            value.to_string(),
-            CellType::Bool,
-            number_style.filter(|_| cell.bold),
-            None,
-        )
-    } else {
-        (
-            cell.raw.clone(),
-            CellType::Text,
-            number_style.filter(|_| cell.bold),
-            None,
-        )
-    };
     CellView {
         reference: make_ref(col, row),
         col,
         row,
-        value,
-        cell_type,
-        formula,
-        style,
+        value: cell.raw.clone(),
+        cell_type: cell.cell_type,
+        formula: cell.formula.as_deref().map(formula),
+        style: number_style
+            .filter(|_| cell.bold || cell.formula.is_some() || cell.cell_type == CellType::Number),
     }
 }
 
@@ -510,6 +494,15 @@ fn excel_number_format(fmt: CellFormat) -> Option<&'static str> {
 mod tests {
     use super::*;
     use tilo_formats::Currency;
+
+    #[test]
+    fn a_malformed_numeric_cell_cannot_become_a_formula() {
+        let input = CellInput::number("=1+2");
+        let parsed = imported_cell(input, &BTreeMap::new()).unwrap();
+        assert_eq!(parsed.raw, "=1+2");
+        assert_eq!(parsed.format, CellFormat::Text);
+        assert!(parsed.formula.is_none());
+    }
 
     #[test]
     fn a_hidden_sheet_stays_hidden_through_an_xlsx() {

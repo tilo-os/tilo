@@ -111,12 +111,7 @@ mod tests {
     use std::io::Read;
 
     fn cell(raw: &str, format: CellFormat) -> ImportedCell {
-        ImportedCell {
-            raw: raw.into(),
-            format,
-            formula: None,
-            bold: false,
-        }
+        ImportedCell::value(raw.into(), format)
     }
 
     fn sample_table() -> SheetTable {
@@ -255,10 +250,8 @@ mod tests {
             let mut table = sample_table();
             table.name = "Budget <&> \"Q1\"".into();
             table.rows.push(vec![Some(ImportedCell {
-                raw: "12".into(),
-                format: CellFormat::General,
                 formula: Some("=SUM(A1:A2)".into()),
-                bold: false,
+                ..cell("12", CellFormat::General)
             })]);
             let xml = written_part(std::slice::from_ref(&table), "content.xml");
             assert!(xml.contains("office:spreadsheet"));

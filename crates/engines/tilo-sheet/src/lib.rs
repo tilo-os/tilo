@@ -85,6 +85,12 @@ pub struct Sheet {
 }
 
 impl Sheet {
+    fn format(&self, reference: &str) -> CellFormat {
+        self.formats
+            .get(reference)
+            .map_or(CellFormat::General, |code| CellFormat::from_str(code))
+    }
+
     /// The extent of the cells that hold anything: how many columns and rows a window shows at
     /// least, counting from the top left.
     #[must_use]
@@ -159,23 +165,12 @@ pub struct CellShown {
 /// Never for a well-formed book; a sheet whose name the engine refuses is left empty.
 pub fn values(book: &Book) -> Vec<ShownSheet> {
     let words = &book.words();
-    let inputs: Vec<(String, std::collections::HashMap<Addr, String>)> = book
-        .sheets
-        .iter()
-        .map(|sheet| (sheet.name.clone(), sheet.inputs()))
-        .collect();
+    let inputs = calc::inputs(book);
     book.sheets
         .iter()
         .zip(0usize..)
         .map(|(sheet, own)| {
             let computed = calc::evaluate(&inputs, own);
-            let formats: std::collections::HashMap<Addr, CellFormat> = sheet
-                .formats
-                .iter()
-                .filter_map(|(reference, code)| {
-                    Some((a1_to_addr(reference)?, CellFormat::from_str(code)))
-                })
-                .collect();
             let mut shown = ShownSheet {
                 name: sheet.name.clone(),
                 ..ShownSheet::default()
@@ -188,7 +183,7 @@ pub fn values(book: &Book) -> Vec<ShownSheet> {
                     continue;
                 };
                 let value = computed.get(&addr).cloned().unwrap_or(CellValue::Empty);
-                let format = formats.get(&addr).copied().unwrap_or(CellFormat::General);
+                let format = sheet.format(reference);
                 let kind = match &value {
                     CellValue::Empty => {
                         if raw.trim().is_empty() {
@@ -409,44 +404,31 @@ fn csv_of(book: &Book, separator: char) -> String {
 
 /// The sheets as the interchange codecs read them, with each formula kept as one.
 fn tables(book: &Book) -> Vec<xlsx::SheetTable> {
-    let shown = values(book);
+    let inputs = calc::inputs(book);
     book.sheets
         .iter()
-        .zip(shown)
-        .map(|(sheet, shown)| {
+        .enumerate()
+        .map(|(own, sheet)| {
+            let computed = calc::evaluate(&inputs, own);
+            let (columns, rows) = sheet.extent();
             let mut table = xlsx::SheetTable {
                 name: sheet.name.clone(),
                 hidden: sheet.hidden,
                 rows: Vec::new(),
             };
-            for row in 0..shown.rows {
+            for row in 0..rows {
                 let mut fields = Vec::new();
-                for column in 0..shown.columns {
+                for column in 0..columns {
                     let reference = addr_to_a1(column, row);
-                    let cell = sheet.cells.get(&reference);
-                    let format = sheet
-                        .formats
-                        .get(&reference)
-                        .map_or(CellFormat::General, |code| CellFormat::from_str(code));
-                    let value = shown.cells.get(&reference);
-                    fields.push(match (cell, value) {
-                        (Some(raw), Some(value)) => {
-                            let formula = raw.trim_start().starts_with('=').then(|| raw.clone());
-                            Some(xlsx::ImportedCell {
-                                raw: if formula.is_some() {
-                                    value.shown.clone()
-                                } else {
-                                    model::format_number_general(
-                                        raw.trim().parse::<f64>().unwrap_or(0.0),
-                                    )
-                                },
-                                format,
-                                formula,
-                                bold: sheet.bold.contains(&reference),
-                            })
-                        }
-                        _ => None,
-                    });
+                    let input = sheet.cells.get(&reference).filter(|raw| !raw.is_empty());
+                    fields.push(input.map(|raw| {
+                        xlsx::ImportedCell::for_export(
+                            raw,
+                            sheet.format(&reference),
+                            computed.get(&(column, row)),
+                            sheet.bold.contains(&reference),
+                        )
+                    }));
                 }
                 table.rows.push(fields);
             }
@@ -552,11 +534,7 @@ pub fn range_numbers(book: &Book, sheet: &str, range: &str) -> Vec<f64> {
     let Some((start, end)) = corners_of(range) else {
         return Vec::new();
     };
-    let inputs: Vec<(String, std::collections::HashMap<Addr, String>)> = book
-        .sheets
-        .iter()
-        .map(|sheet| (sheet.name.clone(), sheet.inputs()))
-        .collect();
+    let inputs = calc::inputs(book);
     let computed = calc::evaluate(&inputs, own);
     let column = if end.0 > start.0 { end.0 } else { start.0 };
     (start.1..=end.1)
@@ -646,5 +624,125 @@ mod tests {
         let bytes = export(&book, Format::Csv).unwrap();
         let text = String::from_utf8(bytes).unwrap();
         assert!(text.starts_with("a,b,3\n"), "{text}");
+    }
+
+    fn workbook_for_export() -> Book {
+        let mut sheet = Sheet {
+            name: "Budget".into(),
+            bold: vec!["B1".into()],
+            ..Sheet::default()
+        };
+        for (reference, entry) in [
+            ("A1", "Pêche & 李"),
+            ("B1", "'00123"),
+            ("C1", "'=1+2"),
+            ("D1", "TRUE"),
+            ("A2", "-0.125"),
+            ("B2", "2024-02-29"),
+            ("C2", "=A2*2"),
+            ("D2", "=\"007\""),
+        ] {
+            let (raw, format) = entry_of(entry, "USD");
+            sheet.cells.insert(reference.into(), raw);
+            sheet.formats.insert(reference.into(), format);
+        }
+        // Unformatted cells also arrive from table imports and set_cells.
+        sheet.cells.insert("A3".into(), "  apples  ".into());
+        sheet.cells.insert("B3".into(), "1e400".into());
+        sheet.cells.insert("C3".into(), String::new());
+        sheet.formats.insert("C3".into(), "number".into());
+        sheet.cells.insert("D3".into(), "42".into());
+        Book {
+            sheets: vec![sheet],
+            ..Book::default()
+        }
+    }
+
+    #[test]
+    fn workbook_files_keep_literal_cells_and_live_formulas() {
+        use tilo_doc::CellType;
+        use tilo_doc_codecs::{OdsCodec, XlsxCodec};
+
+        let book = workbook_for_export();
+        for (format, name) in [(Format::Ods, "test.ods"), (Format::Xlsx, "test.xlsx")] {
+            let bytes = export(&book, format).unwrap();
+            let parsed = if format == Format::Ods {
+                OdsCodec::parse(&bytes)
+            } else {
+                XlsxCodec::parse(&bytes)
+            }
+            .unwrap();
+            let cells: BTreeMap<_, _> = parsed.sheets[0]
+                .cells
+                .iter()
+                .map(|(r, c)| (r.as_str(), c))
+                .collect();
+            for (reference, kind, value) in [
+                ("A1", CellType::Text, "Pêche & 李"),
+                ("B1", CellType::Text, "00123"),
+                ("C1", CellType::Text, "=1+2"),
+                ("D1", CellType::Bool, "true"),
+                ("A2", CellType::Number, "-0.125"),
+                ("B2", CellType::Number, "45351"),
+                ("A3", CellType::Text, "  apples  "),
+                ("B3", CellType::Text, "1e400"),
+                ("D3", CellType::Number, "42"),
+            ] {
+                let cell = cells[reference];
+                assert_eq!(
+                    (cell.cell_type, cell.value.as_str()),
+                    (kind, value),
+                    "{name} {reference}"
+                );
+                assert!(cell.formula.is_none(), "{name} {reference}");
+            }
+            assert!(!cells.contains_key("C3"));
+            assert!(cells["B2"].style.is_some());
+            for (reference, kind, cached) in [
+                ("C2", CellType::Number, "-0.25"),
+                ("D2", CellType::Text, "007"),
+            ] {
+                let cell = cells[reference];
+                assert!(cell.formula.is_some(), "{name} {reference}");
+                assert_eq!(
+                    (cell.cell_type, cell.value.as_str()),
+                    (kind, cached),
+                    "{name} {reference}"
+                );
+            }
+
+            let mut reopened = Book {
+                sheets: import(&bytes, name, &notion::Words::default()).unwrap(),
+                ..Book::default()
+            };
+            let sheet = &mut reopened.sheets[0];
+            assert_eq!(sheet.cells["C2"], "=A2*2");
+            assert_eq!(sheet.cells["D2"], "=\"007\"");
+            sheet.cells.insert("A2".into(), "4".into());
+            let shown = values(&reopened);
+            let grid = &shown[0].cells;
+            assert_eq!(grid["B1"].shown, "00123");
+            assert_eq!(grid["C1"].shown, "=1+2");
+            assert_eq!(grid["C2"].shown, "8");
+            assert_eq!(grid["D2"].shown, "007");
+        }
+    }
+
+    #[test]
+    fn delimited_files_keep_displayed_text_and_formula_results() {
+        let book = workbook_for_export();
+        for (format, separator) in [(Format::Csv, ','), (Format::Tsv, '\t')] {
+            let bytes = export(&book, format).unwrap();
+            let text = std::str::from_utf8(&bytes).unwrap();
+            let mut rows = text.lines();
+            assert_eq!(
+                rows.next().unwrap().split(separator).collect::<Vec<_>>(),
+                ["Pêche & 李", "00123", "=1+2", "TRUE"]
+            );
+            assert_eq!(
+                rows.next().unwrap().split(separator).collect::<Vec<_>>(),
+                ["-0.125", "2024-02-29", "-0.25", "007"]
+            );
+        }
     }
 }
