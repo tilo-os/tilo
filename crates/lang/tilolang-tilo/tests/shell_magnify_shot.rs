@@ -1544,6 +1544,16 @@ fn changing_one_docks_size_leaves_the_other_at_its_chosen_size() {
     );
     let side = |shell: &StagedWindow| tiles(&shell.harness.targets(), false)[0];
     settle(&mut shell);
+    let done_top = |shell: &StagedWindow| {
+        shell
+            .accessible()
+            .into_iter()
+            .find(|node| node.name.as_deref() == Some("Done"))
+            .and_then(|node| node.bounds)
+            .expect("inspector Done")
+            .y0
+    };
+    let top = done_top(&shell);
     let main = dock(&shell)[0];
     let left = side(&shell);
     shell.harness.click_at(left.center().x, left.center().y);
@@ -1559,6 +1569,13 @@ fn changing_one_docks_size_leaves_the_other_at_its_chosen_size() {
     let out = captures();
     std::fs::create_dir_all(&out).expect("captures");
     shell.harness.render_png(&out.join("editor-side-size.png"));
+    assert_eq!(done_top(&shell), top);
+    shell.press("Items");
+    settle(&mut shell);
+    assert_eq!(done_top(&shell), top);
+    assert!(shell.shows("Remove dock"));
+    shell.press("Size");
+    settle(&mut shell);
 
     shell.harness.click_at(main.center().x, main.center().y);
     shell.exchange();

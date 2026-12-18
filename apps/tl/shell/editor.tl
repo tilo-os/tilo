@@ -426,12 +426,18 @@ view edit_panel(
     let both = s.dock_shown and s.dock_edge == opposite or s.docks.any(d -> d.edge == opposite)
     let shift = if stacked and not both { 116.0 } else { 0.0 }
     let available = if stacked and both { (viewport - 116.0).max(124.0) } else { viewport }
-    let page_height = if compact and dock_selected {
-        (available - 44.0).max(100.0)
-    } else { available }
+    let room = if compact and dock_selected { (available - 44.0).max(100.0) } else { available }
     let free = cases(Edge)
         .filter(edge -> edge != s.dock_edge and not s.docks.any(d -> d.edge == edge))
     let selected = s.docks.find(d -> d.id() == s.editing)
+    // Size the extra dock inspector for the longest of its three pages.
+    // Keep the tabs still when switching, and scroll long shortcut lists.
+    let page_height = if let d = selected {
+        let row = if compact { 72.0 } else { 58.0 }
+        let tools = if compact { 288.0 } else { 212.0 }
+        let items = row * (2.0 + d.items.count().to_float())
+        room.min(tools.max(items) * (space.rem / 14.0).max(1.0))
+    } else { room }
     // Keep a way back on screen while inspecting the dock at full size.
     // A dock removed during preview no longer has an inspector.
     if s.editing == "" {
@@ -610,6 +616,12 @@ view edit_panel(
                             }
                         }
                     }
+                }
+            }
+            // Keep the title aligned with the other inspectors. Only the
+            // floating surface needs to cover the workspace beneath it.
+            if room > page_height {
+                stack(height: (room - page_height) * 1dp) {
                 }
             }
             if shift > 0.0 and s.bar_edge == .bottom {
