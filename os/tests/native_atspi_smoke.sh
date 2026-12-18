@@ -5,9 +5,9 @@
 set -euo pipefail
 
 mode=${1:-}
-usage="usage: $0 {oobe|oobe-actions|oobe-copy-plain|oobe-copy-secret|oobe-nearby|oobe-nearby-done|oobe-ready|oobe-finish-focused|oobe-finished|oobe-text TEXT...|post-identity|clipboard-is TEXT|clipboard-keeps TEXT SECRET|copy-image|desktop|established|lock|auth|quick-settings}"
+usage="usage: $0 {oobe|oobe-actions|oobe-copy-plain|oobe-copy-secret|oobe-nearby|oobe-nearby-done|oobe-ready|oobe-finish-focused|oobe-finished|oobe-text TEXT...|post-identity|clipboard-is TEXT|clipboard-keeps TEXT SECRET|copy-image|desktop|established|keyboard-dismissed|lock|unlocked|auth|quick-settings}"
 case "$mode" in
-  oobe|oobe-actions|oobe-copy-plain|oobe-copy-secret|oobe-nearby|oobe-nearby-done|oobe-ready|oobe-finish-focused|oobe-finished|post-identity|copy-image|desktop|established|lock|auth|quick-settings) ;;
+  oobe|oobe-actions|oobe-copy-plain|oobe-copy-secret|oobe-nearby|oobe-nearby-done|oobe-ready|oobe-finish-focused|oobe-finished|post-identity|copy-image|desktop|established|keyboard-dismissed|lock|unlocked|auth|quick-settings) ;;
   oobe-text) (($# > 1)) || { echo "$usage" >&2; exit 2; } ;;
   clipboard-is) (($# == 2)) || { echo "$usage" >&2; exit 2; } ;;
   clipboard-keeps) (($# == 3)) || { echo "$usage" >&2; exit 2; } ;;
@@ -732,9 +732,17 @@ sys.stdout.buffer.write(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBB
       fi
     done
     ;;
+  keyboard-dismissed)
+    wait_for_absent "Search apps, windows, actions and files"
+    wait_for_absent "On-screen keyboard"
+    ;;
   lock)
-    wait_for_names "Tilo lock screen" "Password" "Type your password and press Enter"
+    wait_for_names "Lock screen" "Password"
     assert_password_role "Password"
+    ;;
+  unlocked)
+    wait_for_absent "Lock screen"
+    wait_for_names "Desktop shell" "Dock"
     ;;
   quick-settings)
     # The wired VM opens the panel from the connection in the top bar.

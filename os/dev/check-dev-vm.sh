@@ -41,10 +41,10 @@ for attempt in $(seq 1 60); do
   sleep 2
 done
 
-# CI reaches the VM as the dev login account, which is in wheel. Validate its
-# sudo once, then start the step as the daemon does.
+# CI reaches the VM as the dev login account, which is in wheel. Authenticate
+# the step itself. A non-interactive login may not cache sudo credentials.
 step='set -e; i=$(tr -d - < /proc/sys/kernel/random/uuid); d=/run/tilo/device-steps/$i; mkdir -p "$d"; echo "{}" > "$d/args.json"; systemctl start "tilo-device-status@$i.service"; cat "$d/result.json"; rm -rf "$d"'
-reply="$("$dev_dir/vm.sh" ssh "printf '%s\n' '$pass' | sudo -S -p '' -v && sudo -n sh -c '$step'")" || {
+reply="$("$dev_dir/vm.sh" ssh "printf '%s\n' '$pass' | sudo -S -p '' sh -c '$step'")" || {
   "$dev_dir/vm.sh" ssh 'systemctl --no-pager --failed; journalctl -b --no-pager -n 80' || true
   echo '::error::the status step did not answer' >&2
   exit 1

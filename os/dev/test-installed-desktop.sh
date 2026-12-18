@@ -574,9 +574,10 @@ fi
 wait "$touch_helper"
 cat "$touch_log"
 "$vm" keys esc
+"$vm" test native-atspi-smoke.sh keyboard-dismissed
 
 # Lock is the compositor's too: the Super+L route shows its protected password
-# field and instructions on the session bus. The chord comes from a virtual
+# field on the session bus. The chord comes from a virtual
 # keyboard plugged in for it, so a hot-plugged device's keys reach the
 # compositor as well.
 at 'the lock screen'
@@ -584,6 +585,7 @@ at 'the lock screen'
 "$vm" test native-atspi-smoke.sh lock
 "$vm" type "$TILO_PASS"
 "$vm" keys ret
+"$vm" test native-atspi-smoke.sh unlocked
 
 # What makes the disk a dev VM: its status step answers, on this
 # architecture, built on the image it names.
