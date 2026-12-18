@@ -1756,6 +1756,34 @@ view note_editor(n: Note) {
 /// Keep formatting in the window row as the note scrolls in either presentation.
 template view note_tools(n: Note, format_ask: State<Option<Text>>, asked: State<Int>) {
     ui.Toolbar {
+        ui.ToolbarButton("Text style", icon: .type, priority: 22) {
+            menu: {
+                ui.MenuItem("Body text", icon: .type) {
+                    on choose: set(asked, asked + 1).then(set(format_ask, "heading:0:{asked + 1}"))
+                }
+                ui.MenuItem("Heading 1", icon: .heading_1) {
+                    on choose: set(asked, asked + 1).then(set(format_ask, "heading:1:{asked + 1}"))
+                }
+                ui.MenuItem("Heading 2", icon: .heading_2) {
+                    on choose: set(asked, asked + 1).then(set(format_ask, "heading:2:{asked + 1}"))
+                }
+                ui.MenuSeparator()
+                ui.MenuItem("Quote", icon: .quote) {
+                    on choose: set(asked, asked + 1).then(set(format_ask, "quote:{asked + 1}"))
+                }
+                ui.MenuItem("Callout", icon: .sparkles) {
+                    on choose: set(asked, asked + 1).then(set(format_ask, "callout:{asked + 1}"))
+                }
+                ui.MenuItem("Code block", icon: .file_code) {
+                    on choose: set(asked, asked + 1).then(set(format_ask, "codeblock:{asked + 1}"))
+                }
+                ui.MenuSeparator()
+                ui.MenuItem("Divider", icon: .minus) {
+                    on choose: set(asked, asked + 1).then(set(format_ask, "divider:{asked + 1}"))
+                }
+            }
+        }
+        ui.ToolbarSeparator()
         ui.ToolbarButton("Bold", icon: .bold, key: "Ctrl+B", priority: 20) {
             on press: set(asked, asked + 1).then(set(format_ask, "bold:{asked + 1}"))
         }
@@ -1769,33 +1797,14 @@ template view note_tools(n: Note, format_ask: State<Option<Text>>, asked: State<
             on press: set(asked, asked + 1).then(set(format_ask, "code:{asked + 1}"))
         }
         ui.ToolbarSeparator()
-        ui.ToolbarButton("Heading 1", icon: .heading_1, priority: 16) {
-            on press: set(asked, asked + 1).then(set(format_ask, "heading:1:{asked + 1}"))
-        }
-        ui.ToolbarButton("Heading 2", icon: .heading_2, priority: 15) {
-            on press: set(asked, asked + 1).then(set(format_ask, "heading:2:{asked + 1}"))
+        ui.ToolbarButton("Checklist", icon: .circle_check, priority: 21) {
+            on press: set(asked, asked + 1).then(set(format_ask, "checklist:{asked + 1}"))
         }
         ui.ToolbarButton("Bulleted list", icon: .list, priority: 14) {
             on press: set(asked, asked + 1).then(set(format_ask, "bullets:{asked + 1}"))
         }
         ui.ToolbarButton("Numbered list", icon: .list_ordered, priority: 12) {
             on press: set(asked, asked + 1).then(set(format_ask, "numbers:{asked + 1}"))
-        }
-        ui.ToolbarSeparator()
-        ui.ToolbarButton("Checklist", icon: .circle_check, priority: 11) {
-            on press: set(asked, asked + 1).then(set(format_ask, "checklist:{asked + 1}"))
-        }
-        ui.ToolbarButton("Code block", icon: .file_code, priority: 10) {
-            on press: set(asked, asked + 1).then(set(format_ask, "codeblock:{asked + 1}"))
-        }
-        ui.ToolbarButton("Quote", icon: .quote, priority: 9) {
-            on press: set(asked, asked + 1).then(set(format_ask, "quote:{asked + 1}"))
-        }
-        ui.ToolbarButton("Callout", icon: .sparkles, priority: 8) {
-            on press: set(asked, asked + 1).then(set(format_ask, "callout:{asked + 1}"))
-        }
-        ui.ToolbarButton("Divider", icon: .minus, priority: 7) {
-            on press: set(asked, asked + 1).then(set(format_ask, "divider:{asked + 1}"))
         }
         ui.ToolbarSeparator()
         ui.ToolbarButton(

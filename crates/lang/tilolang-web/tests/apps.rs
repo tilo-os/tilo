@@ -412,6 +412,48 @@ fn files_offers_the_selected_items_location_for_copying() {
 }
 
 #[test]
+fn document_toolbar_menus_reach_their_choices() {
+    let files = files_json(&app_files());
+    for (app, scenario, title, choice) in [
+        ("notes", "a week of notes", "Text style", "Heading 1"),
+        ("word-processor", "a letter", "100%", "125%"),
+    ] {
+        let page = open(
+            &files,
+            &format!("apps/tl/{app}"),
+            &serde_json::json!({"scenario":scenario, "width":1280, "height":800}).to_string(),
+        );
+        let h = handle(&page);
+        let body = page["body"].as_str().expect("document");
+        let key = body
+            .split('<')
+            .find(|tag| {
+                tag.starts_with("button ") && tag.contains(&format!(r#"aria-label="{title}""#))
+            })
+            .and_then(|tag| tag.split_once(r#"data-menu-toggle=""#))
+            .and_then(|(_, key)| key.split('"').next())
+            .expect("document toolbar menu");
+        let cmd = serde_json::json!({"kind":"menu_toggle","key":key});
+        let opened: Json =
+            serde_json::from_str(&tilolang_web::web_act(h, &cmd.to_string())).expect("menu");
+        let item = opened["body"]
+            .as_str()
+            .expect("document with menu")
+            .split("<button ")
+            .filter_map(|part| part.split_once("</button>").map(|(button, _)| button))
+            .find(|tag| tag.contains(r#"role="menuitem""#) && tag.contains(&format!(">{choice}<")))
+            .expect("toolbar menu option");
+        let result = fire(h, item);
+        let changed = result["body"].as_str().expect("document after selection");
+        assert!(!changed.contains(&format!(r#"data-menu-for="{key}""#)));
+        if app == "word-processor" {
+            assert!(changed.contains(r#"aria-label="125%""#));
+        }
+        assert!(tilolang_web::web_close_app(h));
+    }
+}
+
+#[test]
 fn the_notebook_can_switch_from_a_document_to_its_pinned_collection() {
     let files = files_json(&app_files());
     let answer = open(&files, "apps/tl/notes", r#"{"scenario":"a week of notes"}"#);
