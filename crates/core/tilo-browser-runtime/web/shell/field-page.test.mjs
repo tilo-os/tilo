@@ -8143,3 +8143,55 @@ test('dock and switcher share a local layout picture and clear on revocation wit
   }
   assert.equal(await tab.evaluate('pane.dispose(); pixels().every(value => value === blank)'), true);
 });
+
+test('hosted readers can return to a moving reply above the draft and interrupt the trip', async t => {
+  const tab = await hostedConversationFixture(t);
+  for (const reduced of [false, true]) {
+    await tab.send('Emulation.setEmulatedMedia', {features:[
+      {name:'prefers-reduced-motion',value:reduced ? 'reduce' : 'no-preference'},
+    ]});
+    await tab.send('Emulation.setDeviceMetricsOverride', {
+      width:reduced ? 320 : 960,height:480,deviceScaleFactor:1,mobile:reduced,
+    });
+    const result = await tab.evaluate(`(async () => {
+      const {followConversations} = await import(window.hostedURL);
+      const page = document.body;
+      const update = window.updateConversation ??= followConversations(page);
+      const paint = () => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => done())));
+      page.innerHTML = '<div class="tilo-view"><section data-w="Docked">' +
+        '<main><div data-follow-end="true" style="height:3200px"></div></main>' +
+        '<footer style="height:60px"><textarea></textarea></footer>' +
+        '<button type="button" class="tilo-jump-latest" inert><svg class="tilo-glyph"></svg><span>Jump to latest</span></button>' +
+        '</section></div>';
+      const pane = page.querySelector('main'), jump = page.querySelector('button');
+      const draft = page.querySelector('textarea');
+      const atEnd = () => pane.scrollHeight - pane.clientHeight === pane.scrollTop;
+      update('/thread/' + innerWidth);
+      await paint();
+      const opened = atEnd() && jump.inert;
+      pane.scrollTop = 180;
+      await paint();
+      draft.parentElement.style.height = '122px';
+      await paint();
+      const box = jump.getBoundingClientRect();
+      const fits = !jump.inert && box.bottom <= draft.getBoundingClientRect().top &&
+        box.left >= 0 && box.right <= innerWidth && document.elementFromPoint(box.x+10,box.y+10).closest('button') === jump;
+      jump.focus();
+      jump.click();
+      const keyboard = document.activeElement === pane && jump.inert;
+      const instant = atEnd();
+      await paint();
+      pane.scrollTop = 143;
+      await paint();
+      const paused = pane.scrollTop === 143 && !jump.inert;
+      draft.focus();
+      jump.click();
+      pane.firstChild.style.height = '3264px';
+      update('/thread/' + innerWidth);
+      const start = performance.now();
+      while (!atEnd() && performance.now()-start < 1800) await paint();
+      return {opened,fits,keyboard,instant,paused,landed:atEnd() && jump.inert && document.activeElement === draft};
+    })()`);
+    assert.deepEqual(result, {opened:true,fits:true,keyboard:true,instant:reduced,paused:true,landed:true});
+  }
+});

@@ -22,10 +22,10 @@ html,body{margin:0;height:100%;background:var(--tilo-ground);}
 .tilo-view [data-w="Card"]{background:var(--tilo-raised);border-radius:var(--tilo-radius,8px);box-shadow:inset 0 0 0 1px var(--tilo-face-edge);}
 .tilo-view [data-w="Badge"]{display:inline-flex;align-items:center;justify-content:center;padding:1px 7px;min-height:20px;border-radius:999px;background:var(--tilo-raised);box-shadow:inset 0 0 0 1px var(--tilo-face-edge);font-size:var(--tilo-caption-size,12px);font-weight:500;line-height:1.2;color:var(--tilo-text-dim);white-space:nowrap;}
 .tilo-view [data-root]{width:100%!important;height:100%!important;max-width:none!important;max-height:none!important;}
-.tilo-view [data-w="Docked"]{display:flex!important;flex-direction:column!important;width:100%!important;height:100%!important;min-height:0!important;overflow:hidden!important;}
+.tilo-view [data-w="Docked"]{position:relative;display:flex!important;flex-direction:column!important;width:100%!important;height:100%!important;min-height:0!important;overflow:hidden!important;}
 .tilo-view :has(>[data-w="Docked"]){flex:1 1 0%!important;height:100%!important;min-height:0!important;}
 .tilo-view [data-w="Docked"]>:first-child{flex:1 1 0%!important;min-height:0!important;overflow-y:auto!important;overflow-x:hidden!important;}
-.tilo-view [data-w="Docked"]>:last-child:not(:first-child){flex:0 0 auto!important;position:relative!important;z-index:2!important;}
+.tilo-view [data-w="Docked"]>:last-child:not(:first-child,.tilo-jump-latest),.tilo-view [data-w="Docked"]>:has(+.tilo-jump-latest){flex:0 0 auto!important;position:relative!important;z-index:2!important;}
 .tilo-view [data-layer]{position:fixed;inset:0;pointer-events:none;}
 .tilo-view [data-layer]>*{pointer-events:auto;}
 .tilo-view h1,.tilo-view h2,.tilo-view h3,.tilo-view h4,.tilo-view h5,.tilo-view h6,.tilo-view p{margin:0;min-width:0;overflow-wrap:anywhere;}
@@ -278,3 +278,28 @@ textarea.tilo-field{padding:8px 12px;scrollbar-width:none;field-sizing:content;o
 .tilo-view input[type=range].tilo-slider:focus-visible::-webkit-slider-thumb{box-shadow:0 0 0 3px color-mix(in srgb,var(--tilo-focus) 35%,transparent);}
 .tilo-view [data-w="Toolbar"]>button[data-icon-only]{width:28px;min-width:28px;height:28px;min-height:28px;padding:0;}
 .tilo-view [data-layer]{z-index:100;}
+
+/* Keep the way back to the current reply within reach above a growing draft. */
+.tilo-view [data-w="Docked"] > button.tilo-jump-latest {
+  position:absolute;z-index:3;inset-inline-end:12px;translate:0 calc(-100% - 8px);
+  min-width:0;max-width:calc(100% - 24px);height:36px;padding-inline:14px;gap:8px;border-radius:999px;
+  color:var(--tilo-text);background:var(--tilo-floating-ground,var(--tilo-raised));
+  box-shadow:0 2px 8px rgb(0 0 0 / 12%),inset 0 0 0 1px var(--tilo-border,var(--tilo-face-edge));
+  font-size:var(--tilo-label-size,14px);font-weight:550;
+}
+.tilo-view button.tilo-jump-latest > span {overflow:hidden;text-overflow:ellipsis;}
+.tilo-view button.tilo-jump-latest[inert] {opacity:0;transform:translateY(5px);pointer-events:none;}
+.tilo-view button.tilo-jump-latest:focus-visible {outline:2px solid var(--tilo-focus);outline-offset:2px;}
+@media (pointer:coarse) {
+  .tilo-view [data-w="Docked"] > button.tilo-jump-latest {height:44px;}
+}
+@media (prefers-reduced-motion:no-preference) {
+  .tilo-view [data-w="Docked"] > button.tilo-jump-latest {
+    transition:opacity var(--tilo-fade,120ms),transform var(--tilo-move,180ms) var(--tilo-settle,ease-out);
+  }
+  @starting-style {
+    .tilo-view button.tilo-jump-latest {opacity:0;transform:translateY(5px);}
+  }
+  .tilo-view button.tilo-jump-latest:hover {transform:translateY(-2px);}
+  .tilo-view button.tilo-jump-latest:active {transform:translateY(1px);}
+}

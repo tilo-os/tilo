@@ -1131,6 +1131,23 @@ impl Page {
                 };
                 element.children.push(self.node(child, place, context));
             }
+            // Keep the way back outside the scrolling history. Its own stable
+            // number lets a streaming patch replace a row without replacing it.
+            if node.widget == "Docked" && node.children.first().is_some_and(follows_end) {
+                let jump = crate::widget::jump::Jump::Present;
+                let mut button = Element::new("button");
+                button.id = Some(self.id(&format!("{}#latest", node.path)));
+                button.attr("type", "button");
+                button.attr("class", "tilo-jump-latest");
+                button.flag("inert");
+                let _ = write!(
+                    button.own,
+                    "{}<span>{}</span>",
+                    tilo_ui_base::icons::glyph_svg(jump.icon()),
+                    escape(&jump.label()),
+                );
+                element.children.push(button);
+            }
             // A `ListRow` with trailing controls (e.g. Settings rows) reserves an anonymous
             // leading band slot for its natively-painted title and secondary copy; populate that
             // slot from the row's semantics so the label and description always show on web.
@@ -1862,6 +1879,10 @@ fn first_semantic_name(node: &Composed) -> Option<&str> {
         return Some(name);
     }
     node.children.iter().find_map(first_semantic_name)
+}
+
+fn follows_end(node: &Composed) -> bool {
+    node.follow_end || (node.widget != "Docked" && node.children.iter().any(follows_end))
 }
 
 /// Whether a node publishes something under it that acts where it stands.

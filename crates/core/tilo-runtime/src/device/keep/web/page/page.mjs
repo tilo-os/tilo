@@ -684,6 +684,35 @@ export function followConversations(page) {
   const live = new Map();
   const paneFor = list => list.closest('[data-w="Docked"] > :first-child') ?? list;
   const motion = matchMedia('(prefers-reduced-motion: no-preference)');
+  const updateJump = (pane, state) => {
+    const jump = pane.parentElement?.lastElementChild;
+    if (!jump?.matches('.tilo-jump-latest')) return;
+    const {position} = state;
+    if (jump.inert !== position.pinned) jump.inert = position.pinned;
+    if (!position.pinned) {
+      const edge = (pane.offsetTop + pane.clientHeight) + 'px';
+      if (jump.style.top !== edge) jump.style.top = edge;
+    }
+  };
+  page.addEventListener('mousedown', event => {
+    // Keep a draft's selection and the onscreen keyboard in place.
+    if (event.target.closest('.tilo-jump-latest')) event.preventDefault();
+  });
+  page.addEventListener('click', event => {
+    const jump = event.target.closest('.tilo-jump-latest');
+    if (!jump) return;
+    const pane = jump.parentElement.firstElementChild;
+    const state = live.get(pane);
+    if (!state) return;
+    if (document.activeElement === jump) {
+      if (!pane.hasAttribute('tabindex')) pane.tabIndex = -1;
+      pane.focus({preventScroll:true});
+    }
+    state.position.pinTop = pane.scrollTop;
+    state.position.pinned = true;
+    state.move.follow(state.position, pane.scrollHeight - pane.clientHeight, true, true);
+    updateJump(pane, state);
+  });
   const remember = pane => {
     const state = live.get(pane);
     if (!state || state.awaitingLayout || !pane.clientHeight) return;
@@ -692,7 +721,10 @@ export function followConversations(page) {
     if (position.pinned && Math.abs(position.pinTop - pane.scrollTop) <= 1) return;
     state.move.stop();
     position.pinTop = pane.scrollTop;
-    position.pinned = pane.scrollHeight - pane.clientHeight - position.pinTop <= 2;
+    const pinned = pane.scrollHeight - pane.clientHeight - position.pinTop <= 2;
+    if (pinned === position.pinned) return;
+    position.pinned = pinned;
+    updateJump(pane, state);
   };
   const pin = pane => {
     const state = live.get(pane);
@@ -702,6 +734,7 @@ export function followConversations(page) {
     const same = state.width === width && state.height === height;
     state.width = width;
     state.height = height;
+    updateJump(pane, state);
     // Back can rebuild a conversation behind the mobile list. The browser
     // ignores scrollTop until the pane participates in layout again.
     if (state.awaitingLayout) {
@@ -737,6 +770,7 @@ export function followConversations(page) {
         // A patch can grow the content of a fixed-height scroll region
         // without changing its own size.
         if (pane === list) pin(pane);
+        else updateJump(pane, previous);
         continue;
       }
       if (previous) resize.unobserve(previous.list);

@@ -598,3 +598,22 @@ fn a_widget_with_no_picture_shows_the_words_it_says() {
         "{html}"
     );
 }
+
+#[test]
+fn a_conversation_keeps_its_way_back_while_a_reply_changes() {
+    let mut chat = window("First line");
+    chat.root.widget = "Docked".to_owned();
+    let mut page = Page::new();
+    assert!(!page.render(&chat).contains("tilo-jump-latest"));
+    chat.root.children[0].follow_end = true;
+    let html = page.render(&chat);
+    assert!(html.contains("tilo-jump-latest"));
+    assert!(html.contains(&crate::widget::jump::Jump::Present.label()));
+    chat.root.children[0].semantics =
+        Some(AccessNode::new(Role::StaticText).with_value("More lines".to_owned()));
+    let patches = page.patch(&chat);
+    assert_eq!(patches.len(), 1);
+    let (_, changed) = replaced(&patches[0]);
+    assert!(changed.contains("More lines"));
+    assert!(!changed.contains("tilo-jump-latest"));
+}

@@ -34,15 +34,18 @@ export function replyMotion(pane, motion, interrupted) {
     }
     state.pinTop = pane.scrollTop;
   }
-  function follow(state, to, animate) {
+  function follow(state, to, animate, returning = false) {
     const from = pane.scrollTop;
     const height = pane.clientHeight;
     // Count only the new lines, excluding unfinished travel.
     const growth = to - (glide?.to ?? from);
-    if (animate && motion.matches && growth >= 0 && growth <= Math.min(240, height * 0.6) &&
-        to - from > 1 && to - from <= height && Math.abs(from - state.pinTop) <= 1) {
+    const small = growth >= 0 && growth <= Math.min(240, height * 0.6) && to - from <= height;
+    // A deliberate return may cross many screens. Keep its destination
+    // live when another line arrives during the trip.
+    if (animate && motion.matches && (small || returning || glide?.returning) &&
+        to - from > 1 && Math.abs(from - state.pinTop) <= 1) {
       if (glide) glide.to = to;
-      else glide = {state, position:from, velocity:0, to, time:win.performance.now(),
+      else glide = {state, returning, position:from, velocity:0, to, time:win.performance.now(),
         frame:win.requestAnimationFrame(advance)};
       return;
     }
