@@ -312,6 +312,19 @@ fn all_subs_of(roster: workspace.WorkspaceAgent, root: workspace.Agent) -> List<
         )
 }
 
+/// Surface pending decisions before running work and history. Only the
+/// navigation tree needs hierarchy order. Keep recent updates first within
+/// each group, including failures among the other finished jobs.
+fn work_order(subs: List<workspace.Agent>) -> List<workspace.Agent> {
+    subs
+        .sort_by(s -> s.sub?.since ?? s.created_at, desc)
+        .sort_by(
+            s -> if s.sub?.stands == .some(.needs_person) {
+                0
+            } else if s.sub?.stands == .some(.working) { 1 } else { 2 },
+        )
+}
+
 /// The direct conversation of the person looking with the assistant `who`, none before the first
 /// message.
 fn conversation_with(me: Actor, who: Actor) -> Option<chat.Direct> {
@@ -742,6 +755,8 @@ view workspace_view(a: Assistant, ag: workspace.Agent, who: Actor) {
                                     .hand
                                 } else if sub.stands == .failed {
                                     .triangle_alert
+                                } else if sub.stands == .stopped {
+                                    .square
                                 } else if sub.stands == .done { .circle_check } else { .bot },
                                 secondary: chat.standing(sub),
                                 parent: parent_key,
@@ -1122,6 +1137,9 @@ view workspace_inspector(
                         sub_badge(sub)
                     }
                     ui.Text(sub.job, role: .title)
+                    if sub.line.trim() != "" and sub.line != sub.job {
+                        ui.Text(sub.line, role: .caption, secondary: true)
+                    }
                     let model_label = if let m = sub_ag.model {
                         friendly_model_name("", m)
                     } else { active_model_display(ag) }
@@ -1177,7 +1195,7 @@ view workspace_inspector(
                             secondary: true,
                         )
                     } else {
-                        for s in subs.take(10) {
+                        for s in work_order(subs).take(10) {
                             if let sub = s.sub {
                                 ui.ListRow(
                                     sub.job,
@@ -1186,6 +1204,8 @@ view workspace_inspector(
                                         .hand
                                     } else if sub.stands == .failed {
                                         .triangle_alert
+                                    } else if sub.stands == .stopped {
+                                        .square
                                     } else if sub.stands == .done { .circle_check } else { .bot },
                                     selected: place == "/sub/{s.id}",
                                     dense: true,
@@ -1285,7 +1305,7 @@ view workspace_inspector(
                         }
                     }
                 }
-                if not subs.is_empty() {
+                if live_subs > 0 {
                     ui.Rule()
                     stack(gap: .tight) {
                         row(gap: .tight, align: .center) {
@@ -1303,7 +1323,7 @@ view workspace_inspector(
                                 on press: set(place, "/start-sub-agent")
                             }
                         }
-                        for s in subs.take(4) {
+                        for s in work_order(subs.filter(s -> is_sub_active(s))).take(4) {
                             if let sub = s.sub {
                                 ui.ListRow(
                                     sub.job,
@@ -1312,6 +1332,8 @@ view workspace_inspector(
                                         .hand
                                     } else if sub.stands == .failed {
                                         .triangle_alert
+                                    } else if sub.stands == .stopped {
+                                        .square
                                     } else if sub.stands == .done { .circle_check } else { .bot },
                                     selected: place == "/sub/{s.id}",
                                     dense: true,
@@ -1348,44 +1370,34 @@ view workspace_inspector(
 }
 
 /// Overview of all sub-agents started by the assistant: live status, current step, outputs,
-/// quick inspect/focus, stop, and spawn.
+/// and recent history. Older jobs remain accessible without mounting the entire archive.
 view sub_agents_panel(
     a: Assistant,
     ag: workspace.Agent,
     subs: List<workspace.Agent>,
     place: State<Text>,
 ) {
-    let active_count = subs.filter(s -> is_sub_active(s)).count()
-    let waiting_count = subs
-        .filter(
-            s -> match s.sub {
-                .some(sub) => sub.stands == .needs_person,
-                .none => false,
-            },
-        )
-        .count()
+    state history_limit: Int = 8
+    let ordered = work_order(subs)
+    let history_jobs = ordered.filter(s -> not is_sub_active(s))
+    let working = ordered.filter(s -> s.sub?.stands == .some(.working)).count()
+    let waiting = ordered.filter(s -> s.sub?.stands == .some(.needs_person)).count()
     ui.Scroll(fill_height: true) {
         stack(gap: .group, padding: .group, fill) {
-            row(gap: .related, align: .center, wrap: true) {
-                ui.Text("Sub-agents", role: .title)
-                if active_count > 0 {
-                    ui.Badge("{active_count} active", tone: .info)
-                }
-                if waiting_count > 0 {
-                    ui.Badge("{waiting_count} needs you", tone: .warning)
-                }
-                spacer()
-                if not subs.is_empty() {
-                    ui.Button("Start a sub-agent", icon: .plus, role: .primary, size: .small) {
+            if not subs.is_empty() {
+                row(gap: .related, align: .center, wrap: true) {
+                    if waiting > 0 {
+                        ui.Badge("Needs you · {waiting}", tone: .warning)
+                    }
+                    if working > 0 {
+                        ui.Badge("Working · {working}", tone: .info)
+                    }
+                    spacer()
+                    ui.Button("Start a sub-agent", icon: .plus, role: .primary) {
                         on press: set(place, "/start-sub-agent")
                     }
                 }
             }
-            ui.Text(
-                "Sub-agents work in parallel on focused jobs and inherit your workspace grants.",
-                role: .caption,
-                secondary: true,
-            )
             if ag.state == .paused {
                 row(gap: .related, align: .center, padding: .tight) {
                     ui.Badge("Paused", tone: .warning)
@@ -1411,9 +1423,24 @@ view sub_agents_panel(
                 }
             } else {
                 stack(gap: .related) {
-                    for s in subs {
+                    for s in ordered.filter(s -> is_sub_active(s)) {
                         if let sub = s.sub {
                             sub_agent_card(a, s, sub, place)
+                        }
+                    }
+                }
+                if not history_jobs.is_empty() {
+                    ui.Text("History", role: .label, secondary: true)
+                    stack(gap: .related) {
+                        for s in history_jobs.take(history_limit) {
+                            if let sub = s.sub {
+                                sub_agent_card(a, s, sub, place)
+                            }
+                        }
+                        if history_jobs.len() > history_limit {
+                            ui.Button("Show older jobs", icon: .chevron_down, role: .plain) {
+                                on press: set(history_limit, history_limit + 16)
+                            }
                         }
                     }
                 }
@@ -1451,35 +1478,41 @@ view produced_items(items: List<workspace.Produced>) {
     }
 }
 
-/// One sub-agent summary card with live status, role, current step, produced outputs, inspect, and
-/// stop controls.
+/// Open the conversation from the whole card. Keep Stop out of the primary tap target.
 view sub_agent_card(a: Assistant, s: workspace.Agent, sub: workspace.Sub, place: State<Text>) {
-    let active = sub.stands == .working or sub.stands == .needs_person
-    ui.Card(item: s, title: sub.job) {
-        stack(gap: .tight) {
-            row(gap: .tight, align: .center, wrap: true) {
-                sub_badge(sub)
-                ui.Text(s.name, role: .caption)
-                if sub.role.trim() != "" {
-                    ui.Badge(sub.role, tone: .neutral)
-                }
-                if sub.kind != "" {
-                    ui.Text(sub.kind, role: .caption, secondary: true)
-                }
-            }
-            if sub.line.trim() != "" {
-                ui.Text(sub.line, role: .caption, secondary: true)
-            }
-            produced_items(sub.produced)
-            row(gap: .tight, align: .center) {
-                ui.Button("Inspect", icon: .arrow_up_right, size: .small, role: .plain) {
-                    on press: set(place, "/sub/{s.id}")
-                }
-                if active {
-                    ui.Button("Stop", icon: .square, size: .small, role: .destructive) {
-                        on press: stop_sub_agent(a, agent_id: s.id)
+    ui.Card(item: s, accessible_name: sub.job) {
+        on activate: set(place, "/sub/{s.id}")
+        body: {
+            stack(gap: .related) {
+                row(gap: .related, align: .center) {
+                    if sub.stands == .working {
+                        ui.Spinner(label: "", beside: .caption)
+                    }
+                    sub_badge(sub)
+                    let byline = if sub.role.trim() != "" and sub.role != s.name {
+                        [s.name, sub.role].join(" · ")
+                    } else { s.name }
+                    ui.Text(byline, role: .caption, secondary: true, lines: 1, truncate, fill)
+                    if is_sub_active(s) {
+                        ui.MenuButton(
+                            "Job actions",
+                            icon: .ellipsis,
+                            role: .plain,
+                            icon_only: true,
+                        ) {
+                            ui.MenuItem("Stop sub-agent", icon: .square, destructive: true) {
+                                on choose: stop_sub_agent(a, agent_id: s.id)
+                            }
+                        }
+                    } else {
+                        ui.Icon(.chevron_right, size: .small)
                     }
                 }
+                ui.Text(sub.job, role: .subheading, lines: 3)
+                if sub.line.trim() != "" and sub.line != sub.job {
+                    ui.Text(sub.line, role: .body, secondary: sub.stands != .needs_person, lines: 3)
+                }
+                produced_items(sub.produced)
             }
         }
     }
@@ -1689,6 +1722,8 @@ view sub_agent_pane(
                                             .hand
                                         } else if ksub.stands == .failed {
                                             .triangle_alert
+                                        } else if ksub.stands == .stopped {
+                                            .square
                                         } else if ksub.stands == .done {
                                             .circle_check
                                         } else { .bot },

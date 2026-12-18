@@ -2479,7 +2479,9 @@ fn standing(sub: workspace.Sub) -> Text {
         "Working"
     } else if sub.stands == .needs_person {
         "Needs you"
-    } else if sub.line.trim() != "" { "Done: {sub.line}" } else { "Done" }
+    } else if sub.stands == .failed {
+        "Failed"
+    } else if sub.stands == .stopped { "Stopped" } else { "Done" }
 }
 
 /// What an agent has spent, in millionths of the currency, as a person reads it: two hundredths
@@ -2581,13 +2583,21 @@ view sub_agents(all: Conversations) {
                                     text(privacy, role: .caption, secondary: true)
                                     for s in subs {
                                         if let sub = s.sub {
-                                            ui.Card(item: s, title: sub.job) {
+                                            ui.Card(item: s, accessible_name: sub.job) {
                                                 ui.ListRow(
                                                     title: sub.job,
                                                     secondary: sub.role,
                                                     value: standing(sub),
                                                     icon: .users,
                                                 )
+                                                if sub.line.trim() != "" and sub.line != sub.job {
+                                                    ui.Text(
+                                                        sub.line,
+                                                        role: .caption,
+                                                        secondary: true,
+                                                        lines: 3,
+                                                    )
+                                                }
                                                 on activate: set(opened, s)
                                             }
                                         }
@@ -2616,6 +2626,9 @@ view sub_agent(s: workspace.Agent) {
                 text(sub.role, role: .caption, secondary: true)
             }
             ui.ListRow(title: s.name, value: standing(sub), icon: .users)
+            if sub.line.trim() != "" and sub.line != sub.job {
+                ui.Text(sub.line, role: .body)
+            }
             text(
                 "It cannot read the main chat. Its conversation is its own, under Direct messages.",
                 role: .caption,

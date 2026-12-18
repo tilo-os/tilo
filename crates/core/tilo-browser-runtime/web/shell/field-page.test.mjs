@@ -6269,7 +6269,9 @@ test('right-click opens a cursor-anchored context menu, autofocuses inline renam
         ? '<input class="w-input" data-k="rename-input" data-a="edit" value="Weekly plan" autofocus>'
         : '';
       return '<div class="w-nav-item-wrap" data-ctx-menu="thread-1">' +
-        '<button type="button" class="w-nav-item" data-k="thread-1">Weekly plan</button>' +
+        '<button type="button" class="w-nav-item" data-k="thread-1">' +
+        '<span class="w-nav-item-text"><span class="w-nav-item-label">Weekly plan</span>' +
+        '<span class="w-nav-item-sub">Waiting for the entire planning group to review</span></span></button>' +
         '<button type="button" class="w-nav-item-more" data-menu-toggle="thread-1" aria-label="More">…</button>' +
         popup + '</div>' + renameBox;
     }
@@ -6298,6 +6300,12 @@ test('right-click opens a cursor-anchored context menu, autofocuses inline renam
       });
     });
     const item = document.querySelector('[data-k="thread-1"]');
+    item.parentElement.style.width = '190px';
+    const label = item.querySelector('.w-nav-item-label');
+    const detail = item.querySelector('.w-nav-item-sub');
+    if (detail.getBoundingClientRect().top < label.getBoundingClientRect().bottom ||
+        detail.clientWidth === 0 || detail.scrollWidth <= detail.clientWidth ||
+        item.scrollWidth > item.clientWidth) throw Error('Status must fit below the title beside More');
     item.dispatchEvent(new MouseEvent('contextmenu', {bubbles:true, cancelable:true, clientX:140, clientY:90}));
     const popup = document.querySelector('.w-ctx-popup[data-menu-for="thread-1"]');
     const positioned = Boolean(popup) && parseInt(popup.style.left, 10) === 140 && parseInt(popup.style.top, 10) === 90;

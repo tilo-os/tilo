@@ -906,6 +906,101 @@ fn settings_switches_panes_repeatedly() {
     assert!(tilolang_web::app_close(h));
 }
 
+fn assistant_models(h: u32, configured: bool) -> String {
+    let reading = serde_json::json!({"providers": [{
+            "id":"test","name":"Test","enabled":true,"configured":configured,
+            "protocol":"open-ai-compatible","endpoint":"http://127.0.0.1:1/v1",
+            "signs_in":false,"models":[],"default_model":"test-model",
+            "account":null,"reasoning":null,"headers":[],
+        }],"defaultProvider":null,"assignments":[],"presets":[],"local":null});
+    let update: Json = serde_json::from_str(&tilolang_web::web_set_reading(
+        h,
+        "models",
+        &reading.to_string(),
+    ))
+    .expect("model update");
+    update
+        .get("body")
+        .and_then(Json::as_str)
+        .expect("setup step")
+        .to_owned()
+}
+
+#[test]
+fn assistant_surfaces_questions_before_busy_jobs_and_pages_older_results() {
+    use serde_json::json;
+    let files = files_json(&app_files());
+    let app = open(
+        &files,
+        "apps/tl/assistant",
+        r#"{"viewerId":"ada","viewerName":"Ada","width":390,"height":720}"#,
+    );
+    let h = handle(&app);
+    let supply = |key, reading: Json| {
+        let answer: Json =
+            serde_json::from_str(&tilolang_web::web_set_reading(h, key, &reading.to_string()))
+                .expect("reading");
+        assert_eq!(answer.get("ok"), Some(&Json::Bool(true)), "{answer}");
+    };
+    supply(
+        "workspace/members",
+        json!({"people":[
+            {"actor":{"member":{"person":"ada"}},"name":"Ada"},
+            {"actor":{"member":{"agent":{"id":"assistant","person":"ada"}}},"name":"Assistant"}
+        ]}),
+    );
+    let mut agents = vec![
+        json!({"id":"assistant","name":"Assistant","acts_for":"ada","state":"active","created_at":1}),
+    ];
+    let mut job = |title: &str, status: &str, line: &str| {
+        let time = agents.len() + 1;
+        agents.push(json!({"id":format!("a{time}"),"name":"Sam","acts_for":"ada","state":"active","created_at":time,
+            "sub":{"started_by":"assistant","job":title,"stands":status,"since":time,"line":line,"role":"Reviewer","kind":"subtask","depth":1,"notes":[],"produced":[]}}));
+    };
+    for i in 0..10 {
+        job(&format!("Review chapter {i}"), "done", "No changes");
+    }
+    job("Check links", "failed", "Source unavailable");
+    job("Compare layouts", "stopped", "Stopped by Ada");
+    job("Share the plan", "needs_person", "Include guests?");
+    job("Read the notes", "working", "Checking screenshots");
+    supply("workspace:tilo.workspace.agent", json!({"agents":agents}));
+    let home = assistant_models(h, true);
+    let nav = home
+        .split_once(r#"data-nav-key="/sub-agents""#)
+        .expect("sub-agents")
+        .1;
+    let opened = fire(h, nav.split_once('>').expect("nav button").0);
+    let body = opened.get("body").and_then(Json::as_str).expect("jobs");
+    let (_, cards) = body
+        .split_once("Include guests?")
+        .expect("question visible");
+    let (_, history) = cards
+        .split_once("Checking screenshots")
+        .expect("active job follows question");
+    assert!(history.contains(">Stopped<") && history.contains(">Failed<"));
+    assert!(!history.contains("Review chapter 0"));
+    let more = history
+        .split_once("Show older jobs")
+        .expect("more results")
+        .0
+        .rsplit_once("<button")
+        .expect("show more button")
+        .1;
+    let expanded = fire(h, more);
+    let page = expanded
+        .get("body")
+        .and_then(Json::as_str)
+        .expect("expanded jobs");
+    assert!(
+        page.split_once("Include guests?")
+            .expect("question remains visible")
+            .1
+            .contains("Review chapter 0")
+    );
+    assert!(tilolang_web::web_close_app(h));
+}
+
 #[test]
 fn assistant_setup_has_one_window_header_and_one_set_of_commands() {
     let files = files_json(&app_files());
@@ -916,24 +1011,9 @@ fn assistant_setup_has_one_window_header_and_one_set_of_commands() {
     assert_eq!(html.matches(r#"<header class="w-nav-head">"#).count(), 1);
     assert_eq!(html.matches(r#"class="w-overflow-menu""#).count(), 1);
     let h = handle(&assistant);
-    let models = |configured| {
-        let reading = serde_json::json!({"providers": [{
-            "id":"test","name":"Test","enabled":true,"configured":configured,
-            "protocol":"open-ai-compatible","endpoint":"http://127.0.0.1:1/v1",
-            "signs_in":false,"models":[],"default_model":"test-model",
-            "account":null,"reasoning":null,"headers":[],
-        }],"defaultProvider":null,"assignments":[],"presets":[],"local":null});
-        let update: Json = serde_json::from_str(&tilolang_web::web_set_reading(
-            h,
-            "models",
-            &reading.to_string(),
-        ))
-        .expect("model update");
-        update["body"].as_str().expect("setup step").to_owned()
-    };
-    let key = models(false);
+    let key = assistant_models(h, false);
     assert!(key.contains("Connect Test") && key.contains(r#"type="password""#));
-    let ready = models(true);
+    let ready = assistant_models(h, true);
     assert!(ready.contains("Your assistant is almost ready"));
     let settings = ready
         .split_once(">Models &amp; API keys</button>")

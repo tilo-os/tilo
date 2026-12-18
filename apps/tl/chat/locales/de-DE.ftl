@@ -1133,8 +1133,9 @@ d-ejjotbyg = Anrufstatus
 d-bacw3hcw = Stand
     .w-working = Arbeitet
     .w-needs-you = Braucht dich
-    .w-done = Fertig: { $line }
-    .w-done-2 = Fertig
+    .w-failed = Fehlgeschlagen
+    .w-stopped = Gestoppt
+    .w-done = Fertig
 
 d-kftueou2 = Verbrauchswörter
     .w-with-no-day-limit = { $spent } ohne Tageslimit
