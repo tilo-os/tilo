@@ -871,7 +871,12 @@ impl FilePicker {
     }
 
     pub fn click_cancel(&mut self) {
-        self.pending_outcome = Some(FilePickerOutcome::Cancelled);
+        self.finish(FilePickerOutcome::Cancelled);
+    }
+
+    fn finish(&mut self, outcome: FilePickerOutcome) {
+        self.crumbs.cancel_press();
+        self.pending_outcome = Some(outcome);
     }
 
     /// The existing file a Save is waiting to replace, while the picker asks whether to.
@@ -883,7 +888,7 @@ impl FilePicker {
     pub fn confirm_replace(&mut self) {
         if let Some(target) = self.replace_prompt.take() {
             self.hover_prompt = None;
-            self.pending_outcome = Some(FilePickerOutcome::Selected(vec![target]));
+            self.finish(FilePickerOutcome::Selected(vec![target]));
         }
     }
 
@@ -1357,6 +1362,8 @@ impl FilePicker {
         if labels == self.crumbs.segments() && targets == self.crumb_targets {
             return;
         }
+        // Even identically drawn Home segments can lead to different roots.
+        self.crumbs.cancel_press();
         let clicked = Rc::clone(&self.crumb_clicked);
         let edit = Rc::clone(&self.crumb_edit);
         let mut crumbs = Breadcrumb::new(labels)
@@ -1920,6 +1927,9 @@ impl FilePicker {
             on(PickerFocus::Search),
             on(PickerFocus::Location),
         );
+        if !location || self.location.is_some() || self.pending_outcome.is_some() {
+            self.crumbs.cancel_press();
+        }
         if self.filename.is_focused() != filename {
             Widget::set_focus(&mut self.filename, filename);
         }
@@ -2274,12 +2284,12 @@ impl FilePicker {
         match intent {
             Intent::Open(paths) => {
                 if (0..paths.len()).all(|i| real(i).is_file_inside()) {
-                    self.pending_outcome = Some(FilePickerOutcome::Selected(paths));
+                    self.finish(FilePickerOutcome::Selected(paths));
                 }
             }
             Intent::Directory(paths) => {
                 if (0..paths.len()).all(|i| real(i).is_folder_inside()) {
-                    self.pending_outcome = Some(FilePickerOutcome::Selected(paths));
+                    self.finish(FilePickerOutcome::Selected(paths));
                 }
             }
             Intent::SaveSelected(target) => self.save_to(target, real(0)),
@@ -2343,7 +2353,7 @@ impl FilePicker {
                 self.apply_layout_helper();
             }
             Kind::Nothing => {
-                self.pending_outcome = Some(FilePickerOutcome::Selected(vec![target]));
+                self.finish(FilePickerOutcome::Selected(vec![target]));
             }
         }
     }
@@ -2627,6 +2637,9 @@ impl Widget for FilePicker {
                 let p = ctx.logical(position);
                 self.on_cursor_moved(p, ctx);
             }
+            WindowEvent::CursorLeft { .. } | WindowEvent::Focused(false) => {
+                self.crumbs.handle_event(event, ctx);
+            }
             WindowEvent::MouseWheel { .. } => {
                 if self.list_rect().contains(self.last_cursor) {
                     self.table.handle_event(event, ctx);
@@ -2639,7 +2652,23 @@ impl Widget for FilePicker {
                 button: MouseButton::Left,
                 ..
             } => {
+                self.crumbs.cancel_press();
                 self.on_left_click(event, ctx);
+            }
+            // Finish this trail's own press even outside the bar. A different
+            // picker at the same bounds must never inherit the click.
+            WindowEvent::MouseInput {
+                state: ElementState::Released,
+                button: MouseButton::Left,
+                ..
+            } if self.crumbs.has_press() => {
+                self.crumbs.handle_event(event, ctx);
+                if let Some(index) = self.crumb_clicked.take()
+                    && let Some(target) = self.crumb_targets.get(index).cloned()
+                    && !target.as_os_str().is_empty()
+                {
+                    self.navigate_to(&target);
+                }
             }
             WindowEvent::MouseInput {
                 state: ElementState::Released,
@@ -3876,12 +3905,7 @@ impl FilePicker {
                 self.forward_to_fields(event, ctx);
             } else {
                 self.crumbs.handle_event(event, ctx);
-                if let Some(index) = self.crumb_clicked.take()
-                    && let Some(target) = self.crumb_targets.get(index).cloned()
-                    && !target.as_os_str().is_empty()
-                {
-                    self.navigate_to(&target);
-                } else if self.crumb_edit.take() {
+                if self.crumb_edit.take() {
                     self.edit_location();
                 }
             }

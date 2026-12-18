@@ -128,6 +128,18 @@ impl Breadcrumb {
         &self.segments
     }
 
+    /// Whether this instance took the window's current press. A host whose
+    /// trail cannot be replaced mid-click can route just that release here.
+    #[must_use]
+    pub fn has_press(&self) -> bool {
+        self.pointer.pressed().is_some()
+    }
+
+    /// End a click when the host dismisses the trail or changes its targets.
+    pub fn cancel_press(&mut self) {
+        self.pointer.cancel();
+    }
+
     /// `segments.len() - 1` for two or more segments, zero for a single
     /// segment. Exposed explicitly so a regression that paints a stray
     /// chevron for one-segment trails flips the suite red.
@@ -268,6 +280,12 @@ impl Breadcrumb {
             if tr.measure_style(label, None, &style).0 > spare {
                 label.clear();
             }
+        }
+        // A resize can put a different ancestor in the pressed slot.
+        if let Some(i) = self.pointer.pressed()
+            && self.visible_origin.get(i) != origin.get(i)
+        {
+            self.cancel_press();
         }
         self.cached_visible = labels;
         self.segment_rects = rects;
@@ -759,6 +777,35 @@ mod tests {
                 );
             }
 
+            fn collapsing_the_trail_cannot_redirect_a_press_to_another_ancestor() {
+                let received = Rc::new(RefCell::new(Vec::new()));
+                let told = received.clone();
+                let mut bc = Breadcrumb::new(
+                    (0..5).map(|i| format!("folder_{i}")).collect(),
+                )
+                .on_navigate(move |idx| told.borrow_mut().push(idx));
+                let mut tr = TextRenderer::new();
+                let theme = Theme::dark();
+                bc.rect = Rect::new(0.0, 0.0, 800.0, 24.0);
+                bc.apply_layout_helper(&theme, &mut tr);
+                let middle = bc.segment_rects[2].center();
+                dispatch(&mut bc, &cursor_at(middle));
+                dispatch(&mut bc, &mouse_press());
+
+                // The third visible slot now shows the parent instead of the grandparent.
+                let collapsed = [Some(0), None, Some(3), Some(4)];
+                bc.rect.x1 = bc.width_of(&collapsed, &theme, &mut tr);
+                bc.apply_layout_helper(&theme, &mut tr);
+                assert_eq!(bc.visible_origin, collapsed);
+                let parent = bc.segment_rects[2].center();
+                dispatch(&mut bc, &cursor_at(parent));
+                dispatch(&mut bc, &tilo_ui_base::synthetic_input::mouse_release());
+                assert!(received.borrow().is_empty());
+                dispatch(&mut bc, &mouse_press());
+                dispatch(&mut bc, &tilo_ui_base::synthetic_input::mouse_release());
+                assert_eq!(*received.borrow(), [3]);
+            }
+
             fn accessibility_reports_list_role_name_and_current_segment() {
                 use tilo_ui_base::a11y::Role;
                 let bc = Breadcrumb::new(vec![
@@ -784,6 +831,7 @@ mod tests {
 
             breadcrumb_clicking_middle_segment_calls_on_navigate_with_that_index();
             a_trail_that_changes_mid_press_goes_nowhere_on_the_release();
+            collapsing_the_trail_cannot_redirect_a_press_to_another_ancestor();
             accessibility_reports_list_role_name_and_current_segment();
             accessibility_empty_trail_has_no_value();
         }

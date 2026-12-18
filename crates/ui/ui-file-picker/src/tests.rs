@@ -8,7 +8,7 @@ fn cursor_at(p: Point) -> WindowEvent {
     tilo_ui_base::synthetic_input::cursor_moved(p.x, p.y)
 }
 
-use tilo_ui_base::synthetic_input::mouse_press;
+use tilo_ui_base::synthetic_input::{PointerAction, mouse_press, mouse_release};
 
 fn temp_tree() -> (tempfile::TempDir, PathBuf) {
     let dir = tempfile::tempdir().expect("tempdir");
@@ -462,9 +462,21 @@ tilo_test_env::scenario! {
             picker.set_rect(Rect::new(0.0, 0.0, 900.0, 620.0));
             paint(&mut picker);
             let (_, home) = picker.crumbs.segment_rects()[0];
+            let gamma = nested.join("gamma.txt");
+            assert!(picker.select_by_path(&gamma));
             feed(&mut picker, &cursor_at(home.center()));
             feed(&mut picker, &mouse_press());
+            assert_eq!(picker.current_dir(), nested, "a press alone stays here");
+            assert_eq!(picker.selected_paths(), [gamma]);
+            paint(&mut picker);
+            feed(&mut picker, &mouse_release());
             assert_eq!(picker.current_dir(), root, "a segment goes up to it");
+            assert!(picker.selected_paths().is_empty());
+            assert!(!picker.can_go_up());
+            let alpha = root.join("alpha.txt");
+            assert!(picker.select_by_path(&alpha));
+            feed(&mut picker, &mouse_release());
+            assert_eq!(picker.selected_paths(), [alpha], "the click is spent");
 
             Widget::set_focus(&mut picker, true);
             Dispatch::new()
@@ -486,6 +498,111 @@ tilo_test_env::scenario! {
             assert_eq!(picker.current_dir(), nested);
             feed(&mut picker, &key_named(NamedKey::Escape));
             assert!(picker.location.is_none() && picker.outcome().is_none());
+    }
+
+    phase a_trail_click_belongs_to_the_pressed_ancestor;
+    {
+        use winit::keyboard::NamedKey;
+        let (_g, root) = temp_tree();
+        let nested = root.join("nested");
+        let deep = nested.join("deep");
+        fs::create_dir(&deep).unwrap();
+        let mut picker = FilePicker::new("", &deep, vec![root.clone()])
+            .with_home(Some(root.clone()))
+            .settled();
+        picker.set_rect(Rect::new(0.0, 0.0, 900.0, 620.0));
+        paint(&mut picker);
+        assert_eq!(picker.crumbs.segments(), ["Home", "nested", "deep"]);
+        let segments = picker.crumbs.segment_rects();
+        let home = segments[0].1.center();
+        let parent = segments[1].1.center();
+        for elsewhere in [parent, picker.cancel_rect().center()] {
+            feed(&mut picker, &cursor_at(home));
+            feed(&mut picker, &mouse_press());
+            feed(&mut picker, &cursor_at(elsewhere));
+            feed(&mut picker, &mouse_release());
+            feed(&mut picker, &cursor_at(home));
+            feed(&mut picker, &mouse_release());
+            assert_eq!(picker.current_dir(), deep);
+            assert!(picker.outcome().is_none());
+        }
+        for cancel in [PointerAction::Leave, PointerAction::LoseFocus] {
+            feed(&mut picker, &cursor_at(home));
+            feed(&mut picker, &mouse_press());
+            feed(&mut picker, &cancel.event(1.0));
+            feed(&mut picker, &cursor_at(home));
+            feed(&mut picker, &mouse_release());
+            assert_eq!(picker.current_dir(), deep);
+        }
+
+        // Editing takes over the same bar. Returning to the trail cannot
+        // complete a press from before the editor opened.
+        feed(&mut picker, &mouse_press());
+        feed(&mut picker, &key_named(NamedKey::Enter));
+        assert!(picker.location.is_some());
+        feed(&mut picker, &key_named(NamedKey::Escape));
+        feed(&mut picker, &mouse_release());
+        assert_eq!(picker.current_dir(), deep);
+        assert!(picker.location.is_none() && picker.outcome().is_none());
+
+        feed(&mut picker, &cursor_at(parent));
+        feed(&mut picker, &mouse_press());
+        Widget::set_focus(&mut picker, false);
+        Widget::set_focus(&mut picker, true);
+        feed(&mut picker, &mouse_release());
+        assert_eq!(picker.current_dir(), deep);
+        feed(&mut picker, &mouse_press());
+        feed(&mut picker, &mouse_release());
+        assert_eq!(picker.current_dir(), nested);
+        assert!(picker.outcome().is_none());
+    }
+
+    phase a_new_picker_or_a_different_home_cannot_inherit_a_press;
+    {
+        let (_a, a) = temp_tree();
+        let (_b, b) = temp_tree();
+        let first = a.join("nested");
+        let next = b.join("nested");
+        let mut picker = FilePicker::new("", &first, vec![a.clone(), b.clone()])
+            .with_home(Some(a.clone()))
+            .settled();
+        let mut other = FilePicker::new("", &next, vec![b.clone()])
+            .with_home(Some(b.clone()))
+            .settled();
+        let sheet = Rect::new(0.0, 0.0, 900.0, 620.0);
+        for p in [&mut picker, &mut other] {
+            p.set_rect(sheet);
+            paint(p);
+        }
+        let home = picker.crumbs.segment_rects()[0].1;
+        assert_eq!(other.crumbs.segment_rects()[0].1, home);
+        feed(&mut picker, &cursor_at(home.center()));
+        feed(&mut picker, &mouse_press());
+        feed(&mut other, &cursor_at(home.center()));
+        feed(&mut other, &mouse_release());
+        assert_eq!(other.current_dir(), next);
+        assert_eq!(picker.current_dir(), first);
+
+        feed(&mut other, &mouse_press());
+        other.click_cancel();
+        assert_eq!(other.take_outcome(), Some(FilePickerOutcome::Cancelled));
+        feed(&mut other, &mouse_release());
+        assert_eq!(other.current_dir(), next);
+        assert!(other.outcome().is_none());
+
+        feed(&mut picker, &mouse_press());
+        picker.navigate_to(&next);
+        picker = picker.with_home(Some(b.clone())).settled();
+        paint(&mut picker);
+        assert_eq!(picker.crumbs.segments(), ["Home", "nested"]);
+        assert_eq!(picker.crumbs.segment_rects()[0].1, home);
+        feed(&mut picker, &cursor_at(home.center()));
+        feed(&mut picker, &mouse_release());
+        assert_eq!(picker.current_dir(), next);
+        feed(&mut picker, &mouse_press());
+        feed(&mut picker, &mouse_release());
+        assert_eq!(picker.current_dir(), b);
+        assert!(!picker.can_go_up());
     }
 }
 
@@ -1179,8 +1296,6 @@ tilo_test_env::scenario! {
         );
     }
 }
-
-use tilo_ui_base::synthetic_input::mouse_release;
 
 fn ctrl() -> winit::event::Modifiers {
     let mut s = winit::keyboard::ModifiersState::empty();
