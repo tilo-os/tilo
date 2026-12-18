@@ -2614,9 +2614,15 @@ function dockMotion(surface) {
     const fade = win.getComputedStyle(run).getPropertyValue('--tilo-fade').trim() || '130ms';
     const duration = parseFloat(fade) * (fade.endsWith('ms') ? 1 : 1000);
     const slack = items.reduce((sum, item) => sum + item.inset, 0);
+    const split = grip ? items.findIndex(item => !item.beforeGrip) : -1;
+    // For a divided shelf spend the gaps before expanding by more than
+    // one button. Otherwise every distant app travels a full slot as
+    // the peak passes from the pinned group to the running group.
+    const divider = split > 0 ? Math.min(items[split - 1].extent - items[split - 1].inset,
+      items[split].extent - items[split].inset) : Infinity;
     return {vertical, items, body, balance:geometry?.vertical === vertical ? geometry.balance : undefined,
       start: Math.max(0, start - 4), end: Math.max(0, end - 4),
-      stretch, slack, size: body?.[span], duration};
+      stretch, slack, divider, size: body?.[span], duration};
   }
   function paint(now) {
     frame = null;
@@ -2670,7 +2676,7 @@ function dockMotion(surface) {
     // empty inset around buttons before limiting growth. Never shrink a
     // button or take space from the grip or a live preview.
     const room = stretch && size && requested > 0;
-    const available = start + end;
+    const available = Math.min(start + end, geometry.divider);
     const squeeze = room && slack ? Math.min(1, Math.max(0, (requested - available) / slack)) : 0;
     const gain = room ? Math.min(1, (available + slack) / requested) : 1;
     let extraSpace = 0, before = 0, tracked;
@@ -2693,7 +2699,15 @@ function dockMotion(surface) {
     const balance = room && extraSpace > 0
       ? Math.min(start / extraSpace, Math.max(0.5, 1 - end / extraSpace))
       : geometry.balance;
-    const offset = -extraSpace * balance;
+    let offset = -extraSpace * balance;
+    // A divider between pinned and running apps can travel farther than
+    // half a slot. Keep it clear of both resting centres on a fast jump,
+    // spending only the space the floating shelf actually has.
+    if (room && Number.isFinite(geometry.divider)) {
+      const limit = geometry.divider * .4;
+      const gripShift = Math.max(-limit, Math.min(limit, offset + before));
+      offset = Math.max(-start, Math.min(end - extraSpace, gripShift - before));
+    }
     // The previous button can slide clear of the pointer before another
     // boundary event arrives. Transfer its label with the moving faces.
     if (tracked && pointer && !pointer.layer && hint.isConnected) {
@@ -2707,7 +2721,7 @@ function dockMotion(surface) {
     if (body) {
       body.style.setProperty('--grip-shift', (offset + before) + 'px');
       body.style.setProperty('--handle-shift', (room ? offset : 0) + 'px');
-      body.style.setProperty('--dock-offset', (room ? extraSpace * (0.5 - balance) : 0) + 'px');
+      body.style.setProperty('--dock-offset', (room ? extraSpace * .5 + offset : 0) + 'px');
       body.style.setProperty('--dock-stretch', room ? 1 + extraSpace / size : 1);
       run.toggleAttribute('data-wave-room', !!room);
     }
@@ -2838,13 +2852,38 @@ function dockMotion(surface) {
   surface.addEventListener('pointerdown', hold);
   win.addEventListener('pointerup', release, true);
   win.addEventListener('pointercancel', cancel, true);
-  // Use individual scale so the release composes with the pointer wave.
+  // The launch belongs to the artwork. Moving the button itself makes
+  // a second click miss and nudges the target of a restore in flight.
+  const launches = new Set();
+  function cancelLaunches() {
+    for (const motion of launches) motion.cancel();
+    launches.clear();
+  }
+  reduced.addEventListener('change', cancelLaunches);
   surface.addEventListener('click', event => {
     const tile = event.target.closest?.('.w-magnify.tiled > button:enabled')?.parentElement;
-    if (tile && !reduced.matches) {
-      tile.animate([{scale:'1'}, {scale:'1.06', offset:0.24}, {scale:'1'}],
-        {duration:240, easing:'ease-out'});
-    }
+    if (!tile || reduced.matches || tile.hasAttribute('data-landing')) return;
+    const edge = tile.closest('.w-chrome-body')?.dataset.edge;
+    if (!edge) return;
+    if (target?.parentElement === tile) hideHint();
+    // Repeated activation should never stack two kicks on the same icon.
+    for (const motion of launches) if (motion.effect.target === tile) return;
+    const travel = tile.hasAttribute('data-fixed') ? 2 : 4;
+    const sign = edge === 'top' || edge === 'leading' ? 1 : -1;
+    const side = edge === 'leading' || edge === 'trailing';
+    const peak = (sign * travel) + 'px';
+    const frames = [
+      {translate:'0px 0px', easing:'cubic-bezier(.22,.7,.42,1)'},
+      {translate:side ? peak + ' 0px' : '0px ' + peak, offset:.27, easing:'cubic-bezier(.45,0,.22,1)'},
+      {translate:'0px 0px'},
+    ];
+    const lift = (node, pseudoElement) => {
+      const motion = node.animate(frames, {duration:290, composite:'add', pseudoElement});
+      launches.add(motion);
+      motion.onfinish = motion.oncancel = () => launches.delete(motion);
+    };
+    lift(tile, '::before');
+    for (const part of tile.querySelectorAll(':scope > button > *')) lift(part);
   });
   surface.addEventListener('pointerover', event => {
     if (!pointer?.layer) move(event);
@@ -2879,6 +2918,8 @@ function dockMotion(surface) {
       win.removeEventListener('blur', hideHint);
       win.removeEventListener('resize', hideHint);
       reduced.removeEventListener('change', stop);
+      reduced.removeEventListener('change', cancelLaunches);
+      cancelLaunches();
       win.removeEventListener('blur', stop);
     },
   };

@@ -2205,6 +2205,65 @@ test('crossing the gap above the shelf keeps the next raised app reachable', asy
   await tab.evaluate('pane.dispose()');
 });
 
+test('dock activation lifts only the artwork toward the workspace on each edge', async t => {
+  const tab = await dockFixture(t);
+  for (const edge of ['bottom', 'top', 'leading', 'trailing']) {
+    const result = await tab.evaluate(`(async () => {
+      const side = ${edge === 'leading' || edge === 'trailing'};
+      const body = document.querySelectorAll('.w-chrome-body')[+side];
+      body.dataset.edge = '${edge}';
+      const button = body.querySelector('button');
+      button.innerHTML = '<span class="tile-mark">M</span><span class="w-badge">3</span>';
+      const mark = body.querySelector('[data-at]');
+      const position = el => el.getBoundingClientRect()[side ? 'x' : 'y'];
+      const parts = [button, mark, ...button.children];
+      const rest = parts.map(position);
+      button.click();
+      const motions = button.parentElement.getAnimations({subtree:true})
+        .filter(a => !(a instanceof CSSTransition));
+      for (const motion of motions) {
+        motion.pause();
+        motion.currentTime = motion.effect.getTiming().duration / 3;
+      }
+      const travel = parts.map((part, i) => position(part) - rest[i]);
+      for (const motion of motions) motion.finish();
+      await new Promise(requestAnimationFrame);
+      return [travel, parts.every((part, i) => position(part) === rest[i])];
+    })()`);
+    const [[hit, mark, ink, count], back] = result;
+    assert.equal(hit, 0, edge);
+    assert.equal(mark, 0, edge);
+    assert.ok(edge === 'top' || edge === 'leading' ? ink > 1 : ink < -1, edge);
+    assert.ok(Math.abs(count - ink) < .1 && back, edge);
+  }
+  await tab.send('Emulation.setEmulatedMedia', {features:[{name:'prefers-reduced-motion', value:'reduce'}]});
+  assert.equal(await tab.evaluate(`(() => {
+    const button = document.querySelector('.w-magnify button');
+    button.click();
+    return button.parentElement.getAnimations({subtree:true}).some(a => !(a instanceof CSSTransition));
+  })()`), false);
+});
+
+test('a dock divider stays clear of the first running app when jumping from a pinned app', async t => {
+  const tab = await dockFixture(t);
+  const [pinned, running] = await tab.evaluate(`(() => {
+    const lane = document.querySelector('.w-drag-run');
+    const grip = lane.querySelector('[data-drag-start]');
+    lane.children[4].before(grip);
+    lane.closest('.w-chrome-body').style.marginInline = 'auto';
+    return [1, 4].map(i => {
+      const rect = lane.querySelectorAll('button')[i].getBoundingClientRect();
+      return {x:rect.x + rect.width / 2, y:rect.y + rect.height / 2};
+    });
+  })()`);
+  for (const point of [pinned, running]) {
+    await tab.send('Input.dispatchMouseEvent', {type:'mouseMoved', ...point});
+    await settledDock(tab, false);
+    // Before and after the jump the original centre must activate the app.
+    assert.equal(await tab.evaluate(`document.elementFromPoint(${running.x},${running.y}).closest('button')?.getAttribute('aria-label')`), 'App 4');
+  }
+});
+
 test('a press during a dock sweep keeps the same target until release', async t => {
   const tab = await dockFixture(t);
   const mouse = (type, point, buttons) => tab.send('Input.dispatchMouseEvent',

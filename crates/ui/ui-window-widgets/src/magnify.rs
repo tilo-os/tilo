@@ -707,7 +707,14 @@ impl Widget for Magnify {
         } else {
             self.release.scale(now) - 1.0
         };
-        self.painted_compression = self.compression.get(now) - pulse;
+        // Spend most of the pulse on travel. A restore keeps the full
+        // scale pulse on its badge and leaves the preview stationary.
+        self.painted_compression = self.compression.get(now)
+            - if self.destination.is_some() {
+                pulse
+            } else {
+                pulse * 0.25
+            };
         if let Some(identity) = &self.tile
             && self.destination.is_some()
         {
@@ -767,7 +774,21 @@ impl Widget for Magnify {
             tilo_ui_base::icons::tile::reflection(
                 scene, transform, self.rect, theme, identity, outward, depth,
             );
-            let lift = outward * -offset;
+            // Use the existing release spring. A compact taskbar has less
+            // space than a floating dock. The reflection stays on the shelf.
+            let travel = if self.zoom > 0.0 { 1.5 } else { 0.75 };
+            let launch = if pulse > 0.0 {
+                let clearance = self.clip.map_or(9.0, |clip| match self.edge {
+                    ChromeEdge::Bottom => self.rect.y0 - clip.y0,
+                    ChromeEdge::Top => clip.y1 - self.rect.y1,
+                    ChromeEdge::Leading => clip.x1 - self.rect.x1,
+                    ChromeEdge::Trailing => self.rect.x0 - clip.x0,
+                });
+                (side * pulse * travel).min(clearance.clamp(0.0, 9.0))
+            } else {
+                0.0
+            };
+            let lift = outward * -(offset + launch);
             ink *= vello::kurbo::Affine::translate(lift)
                 * vello::kurbo::Affine::scale_about(1.0 - 0.12 * rise, self.rect.center());
             self.light_at = self.shoulder();

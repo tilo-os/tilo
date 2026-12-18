@@ -4238,6 +4238,8 @@ button.w-quote-lines:hover .w-quote-body { color: inherit; }
 .w-magnify.tiled > .w-btn.tile {
   width: 36px; height: 36px; border: 0;
 }
+/* A lifted mark must never steal a click from the workspace above it. */
+.w-magnify.tiled::before, .w-magnify.tiled > .w-btn.tile > * { pointer-events: none; }
 .w-magnify.tiled > .w-btn.tile:focus-visible {
   border-radius: 25%;
   outline-offset: 1px;
