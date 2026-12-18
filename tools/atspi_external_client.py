@@ -1193,7 +1193,8 @@ def settings_device_code(address: str) -> str:
             if "Sign in to Tilo" in names and "Sign in" in names:
                 raise CheckError("Settings shows the signed-out pane after setup") from error
             raise
-        confirm_shell_action(shell_client(address), settings, "Add a device")
+        # A press in Settings issues the ticket directly. Its visible Copy
+        # button appears only once the device has returned a code.
         click_in_app(address, bus, "Copy code", START_TIMEOUT_SECONDS)
         display = f"WAYLAND_DISPLAY=tilo-privileged-{shell_pid()}"
         deadline = time.monotonic() + START_TIMEOUT_SECONDS
