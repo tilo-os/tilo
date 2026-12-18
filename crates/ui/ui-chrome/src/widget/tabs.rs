@@ -2169,6 +2169,36 @@ impl TabBar {
         ))
     }
 
+    /// Where placing the bar put it and every part it draws from its layout: two placements that
+    /// agree draw alike.
+    fn placement(&self) -> impl PartialEq + use<> {
+        let pills = [
+            &self.tab_rects,
+            &self.close_rects,
+            &self.close_hit_rects,
+            &self.max_rects,
+            &self.search_rects,
+            &self.history_rects,
+            &self.mark_rects,
+        ]
+        .map(Vec::clone);
+        let toolbar = (
+            self.toolbar_row.parts().clone(),
+            self.toolbar_row.strip_rect(),
+        );
+        let chips = [self.history_action, self.new_tab_rect];
+        let state = (self.tabbed, self.layout_anim_started);
+        (
+            self.rect,
+            self.controls,
+            chips,
+            pills,
+            self.reveal_px.clone(),
+            toolbar,
+            state,
+        )
+    }
+
     fn settle_hover_intent(&mut self) {
         self.hover_intent.settle(tilo_process_services::time::now());
     }
@@ -3608,7 +3638,11 @@ impl Widget for TabBar {
     }
 
     fn apply_layout(&mut self, taffy: &TaffyTree<()>, node: NodeId, origin: Point) {
-        self.touch();
+        // A bar placed where it stood, every part of it too, draws as it drew: only a placement
+        // that moves something asks for a frame, so a window placed again to be read rests. The
+        // steps below mark the bar changed as every route of it does; a placement that moved
+        // nothing takes that back.
+        let (stood_at, drawn_as) = (self.placement(), self.paint_epoch);
         self.rect = tilo_ui_base::widget::layout_rect(taffy, node, origin);
         if self.layout_curves_in_flight() {
             tilo_ui_base::widget::note_layout_moved();
@@ -3813,6 +3847,11 @@ impl Widget for TabBar {
         if moved && !running && self.selection_move.is_some() && stood.len() == self.tabs.len() {
             self.prev_tab_rects_by_id = stood.into_iter().collect();
             self.layout_anim_started = Some(tilo_process_services::time::now());
+        }
+        if self.placement() == stood_at {
+            self.paint_epoch = drawn_as;
+        } else {
+            self.touch();
         }
     }
     /// An undrawn bar repaints, and so does one whose own state moved since it drew (every
@@ -6124,15 +6163,21 @@ mod tests {
     /// Reduce-motion is the interesting theme: it's the production path that lands the reveal
     /// on target in a single pass, so a test wanting settled geometry can have it without
     /// sleeping through the curve.
-    #[allow(
-        clippy::cast_possible_truncation,
-        reason = "test fixture dimensions are small literal px values"
-    )]
     pub(super) fn lay_out_at_width_with(
         b: &mut TabBar,
         width: f64,
         theme: &tilo_ui_base::theme::Theme,
     ) {
+        let (taffy, node) = solved_at_width(b, width, theme);
+        b.apply_layout(&taffy, node, Point::ZERO);
+    }
+
+    /// The layout a window group solves for `b` at `width`, not yet applied.
+    #[allow(
+        clippy::cast_possible_truncation,
+        reason = "test fixture dimensions are small literal px values"
+    )]
+    fn solved_at_width(b: &mut TabBar, width: f64, theme: &Theme) -> (TaffyTree<()>, NodeId) {
         use std::collections::HashMap;
         use taffy::{AvailableSpace, Style};
 
@@ -6160,7 +6205,51 @@ mod tests {
             )),
         )
         .unwrap();
-        b.apply_layout(&taffy, node, Point::ZERO);
+        (taffy, node)
+    }
+
+    /// A bar placed again where it stands keeps the drawing it holds, so a window placed again
+    /// only to be read comes to rest; a bar the window resizes or moves draws again.
+    #[test]
+    fn a_bar_draws_again_when_it_moves_and_only_then() {
+        let _settled = tilo_ui_base::motion::testing::settled();
+        let theme = tilo_ui_base::theme::Theme::dark().with_reduce_motion(true);
+        let mut b = bar();
+        b.set_window_controls(true);
+        let wide = solved_at_width(&mut b, 900.0, &theme);
+        let narrow = solved_at_width(&mut b, 600.0, &theme);
+        let mut tr = TextRenderer::new();
+        // The drawings placing the bar at `origin` asks for before it rests again.
+        let mut place = |b: &mut TabBar, (taffy, node): &(TaffyTree<()>, NodeId), origin| {
+            use tilo_ui_base::draw::DrawCtx;
+            b.apply_layout(taffy, *node, origin);
+            let drawn = b.fresh_draws;
+            for _ in 0..3 {
+                if b.needs_redraw() {
+                    let presence = tilo_ui_base::presence::PresenceCtx::default();
+                    let env = presence.draw_env();
+                    let scene = &mut Scene::new();
+                    b.draw(&mut DrawCtx::new(
+                        scene,
+                        Affine::IDENTITY,
+                        &mut tr,
+                        &theme,
+                        env,
+                    ));
+                }
+            }
+            assert!(!b.needs_redraw(), "a drawn bar at rest holds its drawing");
+            b.fresh_draws - drawn
+        };
+        // The first drawing measures the titles the next placement lays the pills out by.
+        place(&mut b, &wide, Point::ZERO);
+        place(&mut b, &wide, Point::ZERO);
+        let again = place(&mut b, &wide, Point::ZERO);
+        assert_eq!(again, 0, "a bar placed where it stood draws nothing new");
+        let resized = place(&mut b, &narrow, Point::ZERO);
+        assert!(resized > 0, "a resized bar draws again");
+        let moved = place(&mut b, &narrow, Point::new(0.0, 40.0));
+        assert!(moved > 0, "a moved bar draws again");
     }
 
     /// Aims at the pill's leading third so the cursor never lands on a chip,

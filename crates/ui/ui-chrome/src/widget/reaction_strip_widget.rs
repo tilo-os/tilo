@@ -373,9 +373,10 @@ impl Widget for ReactionStripWidget {
 
     fn apply_layout(&mut self, taffy: &TaffyTree<()>, node: NodeId, origin: Point) {
         let rect = tilo_ui_base::widget::layout_rect(taffy, node, origin);
-        self.place_again |= self.rect != rect;
+        let moved = self.rect != rect;
+        self.place_again |= moved;
+        self.dirty |= moved;
         self.rect = rect;
-        self.dirty = true;
     }
 
     fn layout_measured(&mut self) {

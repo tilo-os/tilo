@@ -423,8 +423,9 @@ impl Widget for ProgressBar {
     }
 
     fn apply_layout(&mut self, taffy: &TaffyTree<()>, node: NodeId, origin: Point) {
-        self.rect = tilo_ui_base::widget::layout_rect(taffy, node, origin);
-        self.dirty = true;
+        let rect = tilo_ui_base::widget::layout_rect(taffy, node, origin);
+        self.dirty |= rect != self.rect;
+        self.rect = rect;
     }
 
     fn draw(&mut self, ctx: &mut tilo_ui_base::draw::DrawCtx<'_>) {
