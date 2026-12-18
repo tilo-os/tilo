@@ -2033,6 +2033,24 @@ button.w-change-mark {
     font-size: 12px;
     font-variant-numeric: tabular-nums;
   }
+  /* Keep the count with its date, away from the column of task IDs.
+     The fold arrow and the check below it share a center line. */
+  &:has(> .w-list-item > .w-list-row > .w-row-check-target) > summary {
+    gap: 10px;
+    & > .w-list-group-head { flex: 0 1 auto; }
+    & > .w-group-count {
+      min-width: 18px;
+      padding-inline: 5px;
+      text-align: center;
+      border-radius: 12px;
+      background: var(--tilo-hover);
+      line-height: 18px;
+    }
+    @media (any-pointer: coarse) {
+      padding-inline-start: 14px;
+      & > .w-disclosure-chevron { margin-inline-end: 8px; }
+    }
+  }
   & > .w-list-item + .w-list-item { margin-block-start: 4px; }
   & .w-open-item {
     display: -webkit-box;
@@ -2537,6 +2555,41 @@ button.w-change-mark {
   .w-drag-source[role="button"]:hover > .w-list-row { background: var(--tilo-hover); }
 }
 .w-drag-source[role="button"]:active > .w-list-row { background: var(--tilo-selected); }
+/* Touching the gutter beside a check should toggle it. Borrow from
+   the row padding and gap without covering the neighboring title. */
+.w-row-check-target {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 28px;
+  height: 28px;
+  margin: -6px;
+  cursor: pointer;
+  @media (any-pointer: coarse) {
+    width: 44px;
+    height: 44px;
+    margin-block: -8px;
+    margin-inline: -10px -6px;
+    & > .w-row-check { width: 18px; height: 18px; }
+  }
+  @media (hover: hover) and (forced-colors: none) {
+    &:hover > .w-row-check {
+      border-color: var(--tilo-accent);
+      box-shadow: 0 0 0 4px color-mix(in srgb, var(--tilo-accent) 10%, transparent);
+    }
+  }
+  @media (prefers-reduced-motion: no-preference) and (forced-colors: none) {
+    & > .w-row-check {
+      transition: background-color var(--tilo-fade) ease, border-color var(--tilo-fade) ease,
+        box-shadow var(--tilo-fade) ease, scale var(--tilo-move) var(--tilo-settle);
+    }
+    &:active > .w-row-check { scale: .86; transition-duration: 70ms; }
+  }
+}
+@media (any-pointer: coarse) {
+  .w-list-row:has(> .w-row-check-target) { min-height: 44px; }
+  .w-list-row.dense:has(> .w-row-check-target) { padding-inline-start: 10px; }
+}
 .w-list-row .w-open-item {
   appearance: none; background: none; padding: 0; border: 0; font-family: inherit;
   text-align: start; cursor: pointer;

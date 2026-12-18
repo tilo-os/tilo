@@ -5482,6 +5482,47 @@ test('Calendar keeps busy weeks level and lets the keyboard explore dates before
   assert.deepEqual(result, {compact:true,hit:true,path:[15,14,14,20,13,12],wide:true});
 });
 
+test('checking a task by touch leaves the title and adjacent rows independent', async t => {
+  const css = readFileSync(new URL('../../../../ui/ui-base/src/web_components.css', import.meta.url), 'utf8');
+  const item = id => '<div class="w-list-item" data-resource="' + id + '" data-k="' + id + '">' +
+    '<div class="w-list-row"><label class="w-row-check-target" data-stop-prop="true">' +
+    '<input type="checkbox" class="w-row-check" data-ev="check" data-k="' + id + '" data-stop-prop="true"></label>' +
+    '<div class="w-row-main"><div class="w-row-title-line"><span class="w-row-title">' + id + '</span></div></div></div></div>';
+  const body = '<div class="w-nav-columns"><section class="w-nav-overview"><div class="w-vlist" data-k="list" data-opens-item>' +
+    '<h3 class="w-list-group-head">Today</h3>' + item('Milk') + item('Books') + '</div></section></div>';
+  const tab = await fixture(t, `
+    export default function init() { window.calls = []; }
+    export function web_open_app() { return JSON.stringify({ok:true,handle:1,body:${JSON.stringify(body)},css:${JSON.stringify(css)}}); }
+    export function web_act(_,raw) {
+      const cmd=JSON.parse(raw);
+      window.calls.push([cmd.event,cmd.row ?? cmd.key]);
+      return '{"ok":true}';
+    }
+    export function web_close_app() {}
+  `);
+  await tab.send('Emulation.setTouchEmulationEnabled',{enabled:true});
+  await tab.evaluate(`(async()=>{
+    const {mountTilolangApp} = await import('/shell/tilolang-view.mjs');
+    await new Promise(onReady=>mountTilolangApp({container:document.body,appDir:'apps/tl/tasks',
+      appId:'so.tilo.tasks',client:{onChanges(){return ()=>{};}},onReady}));
+  })()`);
+  const tap = async (selector, dx, dy) => {
+    const {x,y} = await tab.evaluate(`(()=>{
+      const r = document.querySelector('${selector}').getBoundingClientRect();
+      return {x:r.x+r.width/2,y:r.y+r.height/2};
+    })()`);
+    await tab.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x:x+dx,y:y+dy}]});
+    await tab.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
+  };
+  await tap('.w-row-check', -19, 18);
+  await tap('.w-row-check', 19, -18);
+  await tap('[data-resource=Books] .w-row-check', 0, -19);
+  await tap('.w-open-item', 0, 0);
+  assert.deepEqual(await tab.evaluate('window.calls'), [
+    ['check','Milk'], ['check','Milk'], ['check','Books'], ['opened','Milk'],
+  ]);
+});
+
 for (const motion of ['reduce','no-preference']) test('grouped task navigation follows live moves, skips folds and keeps the editor focused (' + motion + ')', async t => {
   const {css, tab} = await assistantReadingFixture(t);
   await tab.send('Emulation.setEmulatedMedia', {features:[{name:'prefers-reduced-motion',value:motion}]});
