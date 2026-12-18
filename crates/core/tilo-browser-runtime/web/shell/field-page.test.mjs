@@ -3579,6 +3579,16 @@ test('crowded docks keep both ends reachable when magnified on every edge', asyn
     await wheel();
     await tab.waitFor('offsets.includes(300)');
     assert.deepEqual(await tab.evaluate('offsets'), [300], edge);
+    await tab.send('Input.dispatchMouseEvent',{type:'mouseWheel',x:start.x,y:start.y,deltaX:-1,deltaY:60});
+    await tab.waitFor('at() === 360');
+    await tab.send('Input.dispatchMouseEvent',{type:'mouseWheel',x:start.x,y:start.y,deltaX:2,deltaY:-60});
+    await tab.waitFor('at() === 300');
+    const page = (key, code) => tab.send('Input.dispatchKeyEvent',{type:'keyDown',key,code:key,windowsVirtualKeyCode:code});
+    await page('PageDown',34);
+    const focused = await tab.evaluate('Number(document.activeElement.textContent)');
+    assert.ok(focused > 1 && focused < 19 && await tab.evaluate('hit('+focused+')'), edge);
+    await page('PageUp',33);
+    assert.deepEqual(await tab.evaluate('[document.activeElement.textContent,hit(1)]'), ['1',true], edge);
     await tab.send('Emulation.setEmulatedMedia', {features:[]});
     await tab.evaluate("strip.querySelector('button').focus()");
     await tab.send('Input.dispatchKeyEvent',{type:'keyDown',key:'End',code:'End',windowsVirtualKeyCode:35});

@@ -1366,14 +1366,26 @@ function navigateStrip(event, lane, shortcut, vertical = false, select = false) 
       event.altKey || event.metaKey) return;
   const direction = vertical ? {ArrowUp:-1, ArrowDown:1} : {ArrowLeft:-1, ArrowRight:1};
   const step = Object.hasOwn(direction, event.key) ? direction[event.key] : 0;
-  if (!step && event.key !== 'Home' && event.key !== 'End') return;
+  const page = event.key === 'PageDown' ? 1 : event.key === 'PageUp' ? -1 : 0;
+  let jump = 0;
+  if (page && lane.matches('.w-chrome-body .strip')) {
+    const span = vertical ? lane.clientHeight : lane.clientWidth;
+    const extent = vertical ? lane.scrollHeight : lane.scrollWidth;
+    if (extent > span) {
+      // Count resting slots, leaving one in common between pages.
+      const slot = event.target.closest('.w-layer');
+      const size = vertical ? slot?.offsetHeight : slot?.offsetWidth;
+      if (size) jump = page * Math.max(1, Math.floor(span / size) - 1);
+    }
+  }
+  if (!step && !jump && event.key !== 'Home' && event.key !== 'End') return;
   const buttons = [...lane.querySelectorAll(shortcut)].filter(b => b.matches(':enabled') && b.getClientRects().length);
   const index = buttons.indexOf(event.target);
   if (index < 0) return;
   const rtl = !vertical && lane.matches(':dir(rtl)');
   const next = event.key === 'Home' ? 0 : event.key === 'End' ? buttons.length - 1 :
     select ? (index + (rtl ? -step : step) + buttons.length) % buttons.length :
-    Math.max(0, Math.min(buttons.length - 1, index + (rtl ? -step : step)));
+    Math.max(0, Math.min(buttons.length - 1, index + jump + (rtl ? -step : step)));
   event.preventDefault();
   buttons[next].focus();
   if (select && !buttons[next].classList.contains('active')) buttons[next].click();
@@ -3326,7 +3338,8 @@ function dockMotion(surface) {
     const sign = !vertical && lane.matches(':dir(rtl)') ? -1 : 1;
     const at = sign * (vertical ? lane.scrollTop : lane.scrollLeft);
     const step = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? span : 1;
-    const delta = (vertical ? event.deltaY : event.deltaX * sign || event.deltaY) * step;
+    const horizontal = !vertical && Math.abs(event.deltaX) >= Math.abs(event.deltaY);
+    const delta = (horizontal ? event.deltaX * sign : event.deltaY) * step;
     if (!delta) return;
     // Preserve native trackpad momentum. Ease coarse wheel detents and
     // accumulate against their destination so a fast spin loses no steps.
@@ -3344,7 +3357,7 @@ function dockMotion(surface) {
     rolling = {lane, smooth, to, x:event.clientX, y:event.clientY};
     // Even in reduced motion a wheel step must land immediately. Native
     // vertical wheel scrolling can animate independently of the preference.
-    if (event.deltaX || (vertical && !detent)) return;
+    if (horizontal || (vertical && !detent)) return;
     lane.scrollTo({[vertical ? 'top' : 'left']:sign * to, behavior:smooth ? 'smooth' : 'instant'});
     event.preventDefault();
   }
@@ -6639,7 +6652,7 @@ export function mountTilolangApp({
     if (ev.defaultPrevented || ev.ctrlKey || ev.metaKey || ev.shiftKey) return;
     const strip = ev.target.closest?.('.w-scroll, .document-tools > .w-toolbar');
     if (dock && strip?.matches('.w-chrome-body .strip:has(.w-magnify)')) return dock.wheel(ev, strip);
-    if (ev.deltaX || !ev.deltaY) return;
+    if (Math.abs(ev.deltaX) >= Math.abs(ev.deltaY)) return;
     if (!strip?.matches('.strip.across, .w-toolbar') || strip.scrollWidth <= strip.clientWidth) return;
     const before = strip.scrollLeft;
     const step = ev.deltaMode === 1 ? 16 : ev.deltaMode === 2 ? strip.clientWidth : 1;
