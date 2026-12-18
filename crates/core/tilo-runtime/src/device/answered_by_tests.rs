@@ -306,3 +306,70 @@ fn the_persons_own_connection_answers_no_question() {
         &[unlock, certify, plain],
     ));
 }
+
+/// The Store reads the installed versions and registry offers through the
+/// broker. A launched app without a member's invocation cannot do either.
+#[test]
+fn a_member_can_list_apps_but_an_app_cannot() {
+    use tilo_actions::remote::{
+        RemoteActionMessage, WORKSPACE_GOVERNANCE_PROVIDER, workspace_governance_child,
+    };
+
+    let Some(root) = isolated_root(
+        "device::services::answered_by_tests::a_member_can_list_apps_but_an_app_cannot",
+    ) else {
+        return;
+    };
+    let running = crate::daemon::Running::start(&root).unwrap();
+    let daemon = running.services(tilo_test_env::hang_bound()).unwrap();
+    let workspace = daemon.workspace().unwrap();
+    let target = workspace_governance_child(&workspace, Some("apps"));
+    let named = workspace.clone();
+    let workspaces = Arc::clone(&daemon.workspaces);
+    let signed = crate::device::workspaces::block_on_owned(async move {
+        let person = hex::encode(workspaces.device_cert().user_public_key);
+        workspaces.admit_execution(&named, &person).await
+    })
+    .unwrap();
+    let broker = daemon.broker.app_action_broker().unwrap();
+    let provider = broker
+        .certified_local_action_provider(signed.caller(), signed.presentation(), true)
+        .unwrap();
+    for action in ["installed", "offers"] {
+        let request = || {
+            let mut request = call(WORKSPACE_GOVERNANCE_PROVIDER, &target, action);
+            request.argument = InvokeArgument::Json(serde_json::Map::new());
+            request.wait_ms = Some(10_000);
+            request
+        };
+        let answer = tilo_action_calls::serve(
+            &provider,
+            signed.caller(),
+            RemoteActionMessage::Invoke(request()),
+        )
+        .unwrap()
+        .wait()
+        .unwrap();
+        assert!(
+            matches!(
+                answer,
+                RemoteActionMessage::Receipt(InvocationReceipt {
+                    status: ReceiptStatus::Completed { .. },
+                    ..
+                })
+            ),
+            "{action}: {answer:?}"
+        );
+
+        let refused = the_apps_line(&daemon, &workspace, &request()).unwrap();
+        assert!(
+            matches!(
+                refused.status,
+                ReceiptStatus::Rejected {
+                    error: ActionCallError::UnknownAction
+                }
+            ),
+            "an app asking on its own for {action}: {refused:?}"
+        );
+    }
+}
