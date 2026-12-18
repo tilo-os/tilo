@@ -540,6 +540,46 @@ fn a_choice_is_one_the_question_offers() {
     );
 }
 
+/// A verb and plural can describe a call without identifying a grant. A stale
+/// "always" must leave the same question available for a one-time answer.
+#[test]
+fn an_agent_question_needs_both_kind_and_effect_to_offer_a_grant() {
+    for (kind, effect) in [
+        ("", None),
+        ("", Some(ActionKind::Outside)),
+        ("clocks.alarms", None),
+    ] {
+        let host = host();
+        let grants = Arc::new(Grants {
+            written: Mutex::default(),
+            refusal: None,
+        });
+        host.store.grants_through(grants.clone());
+        let question = AskedFacts {
+            kind: kind.into(),
+            effect,
+            ..facts()
+        };
+        let call = set_alarm();
+        let at = host
+            .records
+            .write_asked(WORKSPACE, &scout(), &call, &question)
+            .unwrap();
+        assert_eq!(
+            host.records.asked_of(&ADA)[0].offers,
+            vec![Offer::Approve, Offer::Decline]
+        );
+        refusal(resolve(&host, &at, &ada(), Offer::ApproveAndGrant, None));
+        assert!(host.dispatch.0.lock().unwrap().is_empty());
+        resolve(&host, &at, &ada(), Offer::Approve, None).unwrap();
+        assert!(grants.written.lock().unwrap().is_empty());
+        assert!(matches!(
+            host.dispatch.0.lock().unwrap().as_slice(),
+            [Handed::Readmit(_, request)] if request.invocation == call.invocation
+        ));
+    }
+}
+
 /// Approve and grant writes an ordinary grant first: the agent may set alarms in that
 /// workspace from now on, at the action's own kind, until revoked, given by Ada. A grant the
 /// host refuses leaves the question asked, nothing run.
@@ -603,6 +643,34 @@ fn approve_and_grant_writes_the_grant_then_approves() {
         "{handed:?}"
     );
     drop(handed);
+}
+
+/// Adding a device has its own grant scope even without an action effect.
+#[test]
+fn a_device_can_still_be_allowed_to_add_devices_for_a_day() {
+    let host = host();
+    let call = InvokeRequest::plain(
+        RemoteActionTarget {
+            provider: "tilo.device".into(),
+            address: ActionAddress::new("devices", "issue"),
+        },
+        serde_json::Map::new(),
+    );
+    let question = AskedFacts {
+        kind: tilo_actions::remote::asked::DEVICES_KIND.into(),
+        plural: Some("for 24 hours".into()),
+        ..AskedFacts::by(AskedBy::Device(Named {
+            id: hex::encode([3; 32]),
+            name: "Laptop".into(),
+        }))
+    };
+    host.records
+        .write_asked(WORKSPACE, &ada(), &call, &question)
+        .unwrap();
+    assert_eq!(
+        host.records.asked_of(&ADA)[0].offers,
+        vec![Offer::Approve, Offer::ApproveAndGrant, Offer::Decline]
+    );
 }
 
 /// A device's own question grants nothing.

@@ -1400,6 +1400,13 @@ impl Record {
         let target = &self.request.target;
         let app = app_of(target).to_owned();
         let facts = named(&self.facts, &target.address.action);
+        // A question can have words for "always" without naming a grant. Use the
+        // same scope as resolve, including the special grant for adding devices.
+        // The workspace still decides whether to accept the signed grant.
+        let mut offers = Offer::of(&self.facts);
+        offers.retain(|offer| {
+            *offer != Offer::ApproveAndGrant || grant_of(self, Answer::Allow).is_ok()
+        });
         Asked {
             record: self.at.clone(),
             workspace: self.at.workspace.clone(),
@@ -1408,7 +1415,7 @@ impl Record {
             app,
             asked_at_ms: self.asked_at_ms,
             pressed: self.pressed.clone(),
-            offers: Offer::of(&self.facts),
+            offers,
             facts,
         }
     }
