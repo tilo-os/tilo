@@ -177,6 +177,7 @@ d-t6uhjun5 = Arbeitsbereich
     .w-export-markdown = Als Markdown exportieren
     .w-assigned-work = Zugewiesene Aufgaben
     .w-ask-a-question = Frage stellen
+    .w-main-chat = Hauptchat
     .w-sub-agents = Unterassistenten
     .w-start-a-sub-agent = Unterassistenten starten
     .w-skills = Fähigkeiten

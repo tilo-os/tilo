@@ -488,6 +488,11 @@ view workspace_view(a: Assistant, ag: workspace.Agent, who: Actor) {
         .filter(t -> t.assignee == .some(who) and not tasks.closed(t.status))
         .count()
     let direct = conversation_with(invoker.principal(), who)
+    // The main conversation can span topics. Keep private message text out
+    // of navigation and reserve the invitation for the empty conversation.
+    let main_title = if let d = direct {
+        if d.messages.is_empty() { std.say("Ask a question") } else { std.say("Main chat") }
+    } else { std.say("Ask a question") }
     let all_threads: List<chat.Thread> = if let d = direct { d.threads } else { [] }
     let threads: List<chat.Thread> = all_threads
         .filter(t -> not t.archived)
@@ -521,7 +526,7 @@ view workspace_view(a: Assistant, ag: workspace.Agent, who: Actor) {
             }
         } else if let t = thread {
             t.name
-        } else if let t = archived_thread { t.name } else { std.say("Ask a question") },
+        } else if let t = archived_thread { t.name } else { main_title },
         sidebar_title: std.say("Assistant"),
     ) {
         actions: {
@@ -664,7 +669,7 @@ view workspace_view(a: Assistant, ag: workspace.Agent, who: Actor) {
                 ui.NavSection(std.say("Chats"), collapsible: true) {
                     ui.NavItem(
                         "/chat",
-                        std.say("Ask a question"),
+                        main_title,
                         icon: .sparkles,
                         secondary: if ag.state == .paused { std.say("Paused") } else { "" },
                     ) {
