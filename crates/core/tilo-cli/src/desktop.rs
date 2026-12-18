@@ -92,18 +92,8 @@ pub(crate) fn action_sockets(
     workspace: Option<&str>,
     path: &str,
 ) -> Vec<ControlSocket> {
-    if workspace.is_none()
-        && reach.key_file.is_none()
-        && !crate::hosted::on_account(path)
-        && !tilo_action_line::handed::was_handed()
-        && tilo_machine::named_daemon_native().is_none()
-        && tilo_device_identity::login::daemon::named_profile().is_none()
-    {
-        tilo_control::client::semantic_sockets(
-            std::env::var_os(tilo_control::TEST_CONTROL_ENV),
-            std::env::var_os("XDG_RUNTIME_DIR"),
-            None,
-        )
+    if workspace.is_none() && reach.key_file.is_none() && !crate::hosted::on_account(path) {
+        tilo_control::client::session_action_sockets(tilo_action_line::handed::was_handed())
     } else {
         Vec::new()
     }

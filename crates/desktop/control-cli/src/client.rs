@@ -115,6 +115,40 @@ pub fn semantic_sockets(
     }
 }
 
+/// Session routes for a local action with no explicit workspace or credentials.
+/// A process given a line or a separate daemon stays with that authority.
+#[must_use]
+pub fn session_action_sockets(handed: bool) -> Vec<ControlSocket> {
+    if handed
+        || tilo_machine::named_daemon_native().is_some()
+        || tilo_machine::named_daemon_profile().is_some()
+    {
+        return Vec::new();
+    }
+    semantic_sockets(
+        std::env::var_os(crate::TEST_CONTROL_ENV),
+        std::env::var_os("XDG_RUNTIME_DIR"),
+        None,
+    )
+}
+
+/// The workspace this connection's desktop catalogue identifies.
+///
+/// # Errors
+/// No active workspace, or the desktop answered for several.
+pub fn active_workspace(page: &tilo_actions::remote::CataloguePage) -> Result<&str, &'static str> {
+    let mut ids = page
+        .providers
+        .iter()
+        .map(|p| p.workspace.as_str())
+        .filter(|id| !id.is_empty());
+    let active = ids.next().ok_or("the desktop has no active workspace")?;
+    if ids.any(|id| id != active) {
+        return Err("the desktop reported more than one workspace; name one with -w");
+    }
+    Ok(active)
+}
+
 /// The sockets of this process's own environment: a development session it names, or the one
 /// started from the checkout it runs in ([`checkout_session`]), before any other.
 #[must_use]

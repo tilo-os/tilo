@@ -14,9 +14,9 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Map, Value};
 use tilo_actions::remote::{
-    APPLICATION_OPEN_ACTION, APPLICATION_RESOURCE_PREFIX, ActionCallError, CatalogueQuery,
-    CatalogueResource, CatalogueRow, InvokeArgument, InvokeRequest, MAX_CATALOGUE_PAGE,
-    ReceiptStatus, RemoteActionFrame, RemoteActionMessage, RemoteActionTarget,
+    APPLICATION_OPEN_ACTION, APPLICATION_RESOURCE_PREFIX, ActionCallError, CataloguePage,
+    CatalogueQuery, CatalogueResource, CatalogueRow, InvokeArgument, InvokeRequest,
+    MAX_CATALOGUE_PAGE, ReceiptStatus, RemoteActionFrame, RemoteActionMessage, RemoteActionTarget,
     application_open_target, provider_workspace,
 };
 use tilo_actions::tree::app_meant;
@@ -120,6 +120,25 @@ fn connect(sockets: &[ControlSocket]) -> Result<Desktop, String> {
     Desktop::connect(sockets).map_err(|why| unreachable_sentence(&why))
 }
 
+fn catalogue(
+    desktop: &mut Desktop,
+    query: CatalogueQuery,
+    spelling: &Spelling,
+) -> Result<CataloguePage, String> {
+    match ask(
+        desktop,
+        RemoteActionMessage::CatalogueRequest {
+            correlation: 1,
+            query,
+        },
+    )? {
+        RemoteActionMessage::CatalogueResponse { result, .. } => {
+            result.map_err(|error| refused(&error, spelling))
+        }
+        _ => Err("The desktop answered something else.".into()),
+    }
+}
+
 /// The actions the desktop offers that `filter` mentions: the first of its
 /// words narrows the listing the desktop answers, and each row then holds
 /// every word.
@@ -136,18 +155,7 @@ fn offered(desktop: &mut Desktop, filter: &str, spelling: &Spelling) -> Result<V
     };
     let mut rows = Vec::new();
     for _ in 0..LIST_PAGES {
-        let page = match ask(
-            desktop,
-            RemoteActionMessage::CatalogueRequest {
-                correlation: 1,
-                query: query.clone(),
-            },
-        )? {
-            RemoteActionMessage::CatalogueResponse { result, .. } => {
-                result.map_err(|error| refused(&error, spelling))?
-            }
-            _ => return Err("The desktop answered something else.".into()),
-        };
+        let page = catalogue(desktop, query.clone(), spelling)?;
         rows.extend(
             page.rows
                 .into_iter()
@@ -253,21 +261,36 @@ pub fn call_workspace(
 ) -> Result<Value, String> {
     let spelling = Spelling::standalone();
     let mut desktop = connect(sockets)?;
-    let at = format!("/{child}");
-    let row = offered(&mut desktop, child, &spelling)?
-        .into_iter()
-        .find(|row| {
-            // The workspace's own resource is `<kind>:<workspace>/<child>`.
-            let address = &row.action.address;
-            address.action == action
-                && address
-                    .resource
-                    .split_once(':')
-                    .is_some_and(|(_, rest)| rest.ends_with(&at))
-        })
-        .ok_or_else(|| format!("This desktop offers no workspace {child}#{action}."))?;
+    // A package registry or trust root must come from the active workspace,
+    // never a similarly named resource an app offers in search.
+    let page = catalogue(
+        &mut desktop,
+        CatalogueQuery {
+            max_results: 0,
+            ..CatalogueQuery::default()
+        },
+        &spelling,
+    )?;
+    let workspace = crate::client::active_workspace(&page)?;
+    let target = workspace_target(workspace, child, action);
     let args = args.as_object().cloned().unwrap_or_default();
-    invoke(&mut desktop, target(&row), args, (action, &spelling))
+    let mut answer = invoke(&mut desktop, target, args, (action, &spelling))?;
+    Ok(answer
+        .get_mut("result")
+        .map(Value::take)
+        .unwrap_or_default())
+}
+
+/// A workspace action at its published address, scoped to the selected workspace.
+#[must_use]
+pub fn workspace_target(workspace: &str, child: &str, action: &str) -> RemoteActionTarget {
+    RemoteActionTarget {
+        provider: tilo_actions::remote::WORKSPACE_GOVERNANCE_PROVIDER.to_owned(),
+        address: tilo_actions::ActionAddress::new(
+            tilo_actions::remote::workspace_governance_child(workspace, Some(child)),
+            action,
+        ),
+    }
 }
 
 /// What `row` invokes.

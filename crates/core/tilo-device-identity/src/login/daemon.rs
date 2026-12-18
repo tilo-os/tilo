@@ -124,12 +124,7 @@ pub fn sockets_here() -> Result<PathBuf, String> {
 /// computer's and names none apart.
 #[must_use]
 pub fn named_profile() -> Option<PathBuf> {
-    std::env::var_os(tilo_machine::DAEMON_PROFILE_VAR)
-        .filter(|profile| !profile.is_empty())
-        .map(PathBuf::from)
-        .filter(|profile| {
-            !tilo_machine::serves_the_computer(tilo_machine::system_daemon(), Some(profile))
-        })
+    tilo_machine::named_daemon_profile()
 }
 
 /// The state directory inside a profile named apart: the daemon serving that profile keeps its

@@ -4,12 +4,9 @@
 //! file it names is handed to the workspace first. So a change from a terminal is the same
 //! action, admitted the same way, as one from an agent or another device.
 //!
-//! The change is made in the workspace the person named ([`act_in`], [`WORKSPACE_ENV`]), over
-//! the daemon's action wire, which reaches every workspace this computer holds for them: a
-//! company's workspace is changed whatever stands with the computer's own. With none named it
-//! is made over the same wire in the workspace this account enters, the one `tilo do` acts in:
-//! the daemon admits that connection as the person themselves, where its MCP endpoint admits one
-//! as the person's agent, whose grants do not reach the workspace's apps.
+//! An app continues its existing call. An explicit workspace uses the daemon's
+//! action wire. Otherwise, like `tilo do`, ask the signed-in session in its
+//! active workspace, or the account's daemon when there is no desktop.
 
 use std::io::{BufRead as _, BufReader, Read as _, Write as _};
 use std::path::Path;
@@ -314,17 +311,14 @@ const ACCOUNT_WAIT: Duration = Duration::from_secs(30);
 /// named or else the one this account enters, and its MCP session for the daemon's own tools.
 pub struct Daemon {
     /// Where the daemon answers, and its MCP session there, once a call opened it.
-    socket: std::path::PathBuf,
+    socket: Option<std::path::PathBuf>,
     mcp: Option<(
         BufReader<tilo_files::native::socket::Stream>,
         tilo_files::native::socket::Stream,
     )>,
     id: u64,
     /// The action wire, in the workspace its changes are made in.
-    wire: Option<Wire>,
-    /// Whether the wire is the line this process's own app was handed, which its calls go over
-    /// without reaching a socket.
-    by_line: bool,
+    wire: Wire,
 }
 
 /// The bytes of a package file one `upload` piece carries.
@@ -332,7 +326,8 @@ const UPLOAD_PIECE: usize = 256 * 1024;
 
 impl Daemon {
     /// A connection to this computer's daemon: over the line the device handed this process when
-    /// it runs an app's own instances, else over its native endpoint.
+    /// it runs an app's own instances, the desktop for local actions, or the
+    /// native endpoint for an explicit destination or headless login.
     /// # Errors
     /// No daemon answers on this computer, or this process's app has no call its change continues.
     pub fn reach() -> Result<Self, String> {
@@ -346,21 +341,43 @@ impl Daemon {
                         .to_owned(),
                 );
             };
-            return Ok(Self::over_line(line.clone(), &asked));
+            return Ok(Self::actions(Wire::continuing(
+                line.clone(),
+                &asked.workspace,
+                asked.invocation,
+            )));
         }
-        let socket = tilo_machine::daemon_native()?;
-        Self::at(&socket)
+        if named().is_none()
+            && let Some(socket) =
+                tilo_control::client::session_action_sockets(tilo_action_line::handed::was_handed())
+                    .first()
+        {
+            // Ask on the same connection that will carry each step of the
+            // change. Neither a locked desktop nor a refusal is a reason to
+            // try a different endpoint.
+            let line = LineClient::connect(socket.path()).map_err(|error| error.to_string())?;
+            let page = waited(
+                line.query(
+                    &Caller::local_person(""),
+                    tilo_actions::remote::CatalogueQuery {
+                        max_results: 0,
+                        ..Default::default()
+                    },
+                ),
+                tilo_actions::tree::ANSWER_WAIT,
+            )?;
+            let workspace = tilo_control::client::active_workspace(&page)?;
+            return Ok(Self::actions(Wire::in_workspace(line, workspace)));
+        }
+        Self::at(&tilo_machine::daemon_native()?)
     }
 
-    /// A connection over the line this process was handed, its calls continuing `asked`: the one
-    /// way an app's own process reaches the device.
-    fn over_line(line: LineClient, asked: &tilo_action_line::Continues) -> Self {
+    fn actions(wire: Wire) -> Self {
         Self {
-            socket: std::path::PathBuf::new(),
+            socket: None,
             mcp: None,
             id: 0,
-            wire: Some(Wire::continuing(line, &asked.workspace, asked.invocation)),
-            by_line: true,
+            wire,
         }
     }
 
@@ -376,11 +393,8 @@ impl Daemon {
             None => entered(socket, &line)?,
         };
         Ok(Self {
-            socket: socket.to_owned(),
-            mcp: None,
-            id: 0,
-            wire: Some(Wire::in_workspace(line, &workspace)),
-            by_line: false,
+            socket: Some(socket.to_owned()),
+            ..Self::actions(Wire::in_workspace(line, &workspace))
         })
     }
 
@@ -405,10 +419,7 @@ impl Daemon {
     /// # Errors
     /// The workspace refused, or this computer is logged in to none.
     pub fn workspace(&mut self, path: &str, arguments: &Value) -> Result<Value, String> {
-        self.wire
-            .as_ref()
-            .ok_or("this connection holds no action wire")?
-            .workspace(path, arguments)
+        self.wire.workspace(path, arguments)
     }
 
     /// Hand the package `bytes` to the workspace in the pieces it takes: their BLAKE3, which
@@ -432,27 +443,24 @@ impl Daemon {
     /// # Errors
     /// The tool failed, or the daemon answered no MCP.
     pub fn call(&mut self, tool: &str, arguments: &Value) -> Result<Value, String> {
-        if self.by_line {
-            // An app's line carries actions, not the daemon's tools: `tilo_do` names a workspace
-            // action, which the line calls as the call the app's work continues.
+        let Some(socket) = &self.socket else {
+            // A session or app line only carries actions, never MCP tools.
             if tool != "tilo_do" {
-                return Err(format!(
-                    "`{tool}` is no action an app's own process asks the device for"
-                ));
+                return Err(format!("`{tool}` is unavailable on this action line"));
             }
             let path = arguments
                 .get("path")
                 .and_then(Value::as_str)
                 .ok_or_else(|| "`tilo_do` names no action".to_owned())?;
-            let args = arguments.get("args").cloned().unwrap_or(Value::Null);
-            let wire = self.wire.as_ref().ok_or("this process holds no line")?;
-            return wire.workspace(path, &args);
-        }
+            return self
+                .wire
+                .workspace(path, arguments.get("args").unwrap_or(&Value::Null));
+        };
         self.id = self.id.saturating_add(1);
         let request = json!({"jsonrpc": "2.0", "id": self.id, "method": "tools/call",
             "params": {"name": tool, "arguments": arguments}});
         if self.mcp.is_none() {
-            self.mcp = Some(Self::session(&self.socket)?);
+            self.mcp = Some(Self::session(socket)?);
         }
         let (reader, writer) = self.mcp.as_mut().ok_or("no MCP session")?;
         writeln!(writer, "{request}").map_err(|error| format!("the daemon: {error}"))?;
@@ -596,15 +604,7 @@ impl Wire {
             .strip_prefix("workspace/")
             .and_then(|path| path.rsplit_once('#'))
             .ok_or_else(|| format!("{path} names no action of a workspace"))?;
-        // A workspace's own actions are its governance provider's, each on the child of its tree
-        // the path names (`apps`, `apps/<app>`, `trust`).
-        let target = RemoteActionTarget {
-            provider: tilo_actions::remote::WORKSPACE_GOVERNANCE_PROVIDER.to_owned(),
-            address: ActionAddress::new(
-                tilo_actions::remote::workspace_governance_child(workspace, Some(resource)),
-                action,
-            ),
-        };
+        let target = tilo_control::front::workspace_target(workspace, resource, action);
         let arguments = match arguments {
             Value::Object(arguments) => arguments.clone(),
             Value::Null => Map::new(),

@@ -283,3 +283,48 @@ fn an_agents_refused_registry_read_says_it_was_refused() {
         assert!(!said.contains("no apps matched"), "{asked:?}: {said}");
     }
 }
+
+#[test]
+fn registry_changes_use_the_active_desktop_and_stop_if_it_is_unreachable() {
+    let (device, _anchor) = device_with_anchor();
+    let daemon = Daemon::start(device.apps.path());
+    let runtime = std::path::PathBuf::from(std::env::var_os("XDG_RUNTIME_DIR").unwrap());
+    let add = |socket: &Path| {
+        Command::new(tilo_test_env::package_binary!("app"))
+            .env("TILO_TEST_CONTROL", socket)
+            .env_remove("TILO_DAEMON_NATIVE")
+            .env_remove("TILO_RUNTIME_PROFILE")
+            .args([
+                "repo",
+                "add",
+                "mirror",
+                "https://mirror.example",
+                "--owner-key",
+                MIRROR_KEY,
+            ])
+            .output_locked()
+            .unwrap()
+    };
+    // The account daemon is reachable throughout. Losing the desktop must
+    // not give it a second chance to accept a change.
+    let refused = add(&runtime.join("missing.sock"));
+    assert!(!refused.status.success(), "{}", text(&refused));
+    assert!(daemon.calls().is_empty());
+    let socket = runtime.join("tilo").join(tilo_machine::DAEMON_NATIVE);
+    let added = add(&socket);
+    assert!(added.status.success(), "{}", text(&added));
+    // The Store must read the same rows the CLI just changed.
+    let rows = tilo_control::front::call_workspace(
+        &[tilo_control::client::ControlSocket::Named(socket)],
+        ("registries", "list"),
+        &serde_json::json!({}),
+    )
+    .unwrap();
+    assert!(
+        app_cli::config::registries_from_rows(&rows)
+            .unwrap()
+            .registries
+            .iter()
+            .any(|r| r.name == "mirror")
+    );
+}

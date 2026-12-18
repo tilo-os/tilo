@@ -41,6 +41,16 @@ pub const DAEMON_PROFILE_VAR: &str = "TILO_RUNTIME_PROFILE";
 /// the shell's programs as the app the shell is for (Terminal), never as their account.
 pub const DAEMON_NATIVE_VAR: &str = "TILO_DAEMON_NATIVE";
 
+/// A separate daemon profile selected by the caller, excluding the system
+/// profile inherited by programs in a Tilo OS login.
+#[must_use]
+pub fn named_daemon_profile() -> Option<std::path::PathBuf> {
+    std::env::var_os(DAEMON_PROFILE_VAR)
+        .filter(|profile| !profile.is_empty())
+        .map(std::path::PathBuf::from)
+        .filter(|profile| !serves_the_computer(system_daemon(), Some(profile)))
+}
+
 /// The endpoint [`DAEMON_NATIVE_VAR`] names, when it names an absolute path.
 #[must_use]
 pub fn named_daemon_native() -> Option<std::path::PathBuf> {

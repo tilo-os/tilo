@@ -245,6 +245,23 @@ fn wire_answer(state: &Arc<State>, line: &[u8]) -> Option<String> {
         WORKSPACE_GOVERNANCE_PROVIDER, workspace_governance_child,
     };
     let frame = tilo_actions::remote::RemoteActionFrame::decode(line).ok()?;
+    if let RemoteActionMessage::CatalogueRequest { correlation, .. } = &frame.message {
+        use tilo_actions::remote::{CataloguePage, CatalogueProvider};
+        state.calls.lock().expect("calls").push("catalogue".into());
+        return Some(tilo_action_line::frame_line(
+            RemoteActionMessage::CatalogueResponse {
+                correlation: *correlation,
+                result: Ok(CataloguePage {
+                    providers: vec![CatalogueProvider {
+                        provider: WORKSPACE_GOVERNANCE_PROVIDER.into(),
+                        workspace: OWN_WORKSPACE.into(),
+                        ..CatalogueProvider::default()
+                    }],
+                    ..CataloguePage::default()
+                }),
+            },
+        ));
+    }
     if let RemoteActionMessage::Invoke(request) = &frame.message
         && request.target.provider == WORKSPACE_GOVERNANCE_PROVIDER
         && let Some(child) = request

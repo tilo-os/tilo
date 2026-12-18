@@ -106,15 +106,7 @@ async fn open_action(reach: Reach<'_>, workspace: Option<&str>, path: &str) -> R
         .await
         .context("waiting for the desktop's workspaces")?
         .context("the desktop closed before answering")??;
-        let mut ids = page
-            .providers
-            .iter()
-            .map(|p| p.workspace.as_str())
-            .filter(|id| !id.is_empty());
-        let active = ids.next().context("the desktop has no active workspace")?;
-        if ids.any(|id| id != active) {
-            bail!("the desktop reported more than one workspace; name one with -w");
-        }
+        let active = tilo_control::client::active_workspace(&page).map_err(anyhow::Error::msg)?;
         return Ok(Calls::in_workspace(std::sync::Arc::new(line), active));
     }
     open(reach).await
