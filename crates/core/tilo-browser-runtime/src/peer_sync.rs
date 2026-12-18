@@ -37,9 +37,9 @@ struct Page {
     calling: Option<String>,
     /// The wave this page said last, so the same one said again is the same wave.
     waved: Option<u32>,
-    /// The action APIs this page asks the host's actions through, one per workspace: one session path,
+    /// The action APIs this page uses, one per workspace and destination device,
     /// shared by the page's Rust and its JavaScript.
-    apis: RefCell<HashMap<WorkspaceId, SessionActions>>,
+    apis: RefCell<HashMap<(WorkspaceId, [u8; 32]), SessionActions>>,
     /// Opens an API: the session's remote actions (their wire and the pump answering them) load
     /// with the peer's code, which registers the page, and not with the start module, which only
     /// asks for an API once a peer is in.
@@ -128,12 +128,22 @@ pub(crate) fn handles_of(user: &str) -> Vec<Link> {
 /// The action API to `workspace`'s host actions for `id`'s page, or `None` while its session has no
 /// host: one session path per workspace, whichever of the page's callers asks.
 pub(crate) fn actions_of(id: u32, workspace: WorkspaceId) -> Option<SessionActions> {
+    actions_to(id, workspace, None)
+}
+
+/// The same session addresses a particular device, or the host by default.
+pub(crate) fn actions_to(
+    id: u32,
+    workspace: WorkspaceId,
+    device: Option<[u8; 32]>,
+) -> Option<SessionActions> {
     PAGES.with_borrow(|pages| {
         let page = pages.get(&id)?;
+        let target = device.unwrap_or(page.host);
         let mut apis = page.apis.borrow_mut();
         Some(
-            apis.entry(workspace)
-                .or_insert_with(|| (page.open_api)(&page.handle, workspace, page.host))
+            apis.entry((workspace, target))
+                .or_insert_with(|| (page.open_api)(&page.handle, workspace, target))
                 .clone(),
         )
     })

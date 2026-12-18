@@ -1,0 +1,51 @@
+/* A device's question belongs to the page, outside the workspace's apps. */
+#tilo-sign-in {
+    position: fixed;
+    inset: auto 16px 16px;
+    z-index: 20;
+    box-sizing: border-box;
+    max-width: 420px;
+    max-height: calc(100dvh - 32px);
+    margin: auto;
+    overflow: auto;
+    overflow-wrap: anywhere;
+    flex-wrap: wrap;
+    gap: 10px;
+    padding: 20px;
+    border: 1px solid var(--tp-line);
+    border-radius: 16px;
+    color: var(--tp-ink);
+    background: var(--tp-well);
+    box-shadow: 0 8px 32px rgb(0 0 0 / .2);
+}
+#tilo-sign-in:not([hidden]) { display: flex; }
+#tilo-sign-in strong, #tilo-sign-in p { flex: 0 0 100%; margin: 0; line-height: 1.45; }
+#tilo-sign-in p { font-size: .94rem; margin-bottom: 8px; }
+#tilo-sign-in p:empty { display: none; }
+#tilo-sign-in button {
+    flex: 1 1 auto;
+    min-height: 44px;
+    padding: 8px 12px;
+    border-radius: 10px;
+    border: 1px solid var(--tp-edge);
+    font: inherit;
+    font-weight: 500;
+    background: transparent;
+    color: inherit;
+    cursor: pointer;
+}
+#tilo-sign-in button:hover { background: var(--tp-hover); }
+#tilo-sign-in #tilo-sign-in-allow {
+    background: var(--tp-primary);
+    color: var(--tp-primary-ink);
+    border-color: transparent;
+}
+#tilo-sign-in button:focus-visible { outline: 2px solid var(--tp-core); outline-offset: 3px; }
+@media (max-width: 480px) {
+    #tilo-sign-in {
+        inset: auto 0 0;
+        max-width: none;
+        border-radius: 18px 18px 0 0;
+        padding-bottom: max(20px, env(safe-area-inset-bottom));
+    }
+}

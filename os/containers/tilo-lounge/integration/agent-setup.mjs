@@ -465,7 +465,13 @@ async function connectAgent(name) {
       clearTimeout(timer);
     }
   };
-  await request('initialize', {protocolVersion: '2025-06-18', capabilities: {}, clientInfo: {name, version: '1'}});
+  const initialized = request('initialize', {protocolVersion: '2025-06-18', capabilities: {}, clientInfo: {name, version: '1'}});
+  // Each separate process needs its own yes. Never answer a sign-in here.
+  await until(first, `document.querySelector('#tilo-sign-in[data-agent="waiting"]')?.innerText.includes('Allow once')`,
+    `the browser asking whether to allow ${name}`);
+  if (await canCapture(first)) writeFileSync(join(out, `${name}-request.png`), await first.screenshot());
+  await click(first, 'tilo-sign-in-allow');
+  await initialized;
   send({method: 'notifications/initialized'});
   mark(`${name} initialized`);
   return {

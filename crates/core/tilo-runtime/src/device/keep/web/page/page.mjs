@@ -843,7 +843,7 @@ function start() {
   // browser's own call (web/voice-peer.mjs, web/voice.mjs). A step this browser cannot carry is
   // refused in its own words, never left unanswered.
   let callPeer = null;
-  let callDeviceKey = null;
+
   let callDriver = null;
   // What the call last said, and whose page this is: what the tiles it stands in wear.
   let callStatus = null;
@@ -895,32 +895,34 @@ function start() {
   globalThis.tiloCallStats = () => {
     try { return callPeer?.voice?.call?.stats?.() ?? null; } catch { return null; }
   };
-  const pageCalls = () => {
-    callsStarted ??= (async () => {
-      // The host's own routes are asked where the page and its membership are: the site the
-      // deployment serves it from, not the WebTransport listener's origin, which a browser
-      // reaches only as the link pins it.
+  // Calling, pairing and answering a program all use this browser's one
+  // certified session. connectPeer owns the profile key and releases it on abort.
+  let connecting = null;
+  let lifetime = null;
+  const certifiedPeer = () => {
+    if (connecting) return connecting;
+    lifetime = new AbortController();
+    const {signal} = lifetime;
+    connecting = (async () => {
       const origin = peer ?? config.link.origin;
       const {chosenDisplayName, keptMembership} = await siteModule('workspaces.mjs');
       const membership = keptMembership({host: {origin}});
-      if (!membership?.userPublicKey) throw new Error('this browser kept no membership here');
+      if (!membership?.userPublicKey) throw new Error('This browser kept no membership here.');
       const {connectPeer, identityProfile} = await siteModule('peer.mjs');
-      const {idbStorage, openDeviceKey} = await siteModule('device-key.mjs');
       const profile = identityProfile({userPublicKey: membership.userPublicKey}, origin);
-      callDeviceKey = await openDeviceKey({profile, storage: idbStorage()});
-      callPeer = await connectPeer({
-        origin,
-        // The page's own workspace: a browser kept in several of the host's workspaces carries
-        // the call of the one this page shows.
-        workspace: config.address.workspace,
-        userPublicKey: membership.userPublicKey,
-        profile,
-        deviceKey: callDeviceKey,
-        displayName: chosenDisplayName(membership.userPublicKey) ?? '',
-        live: true,
-        // The call goes on for a device this browser already certified: a page never pairs one.
-        requireExistingCertificate: true,
-      });
+      signal.throwIfAborted();
+      return connectPeer({origin, workspace: config.address.workspace,
+        userPublicKey: membership.userPublicKey, profile, signal, live: true,
+        displayName: chosenDisplayName(membership.userPublicKey) ?? '', requireExistingCertificate: true});
+    })().catch(error => {
+      if (!signal.aborted) connecting = null;
+      throw error;
+    });
+    return connecting;
+  };
+  const pageCalls = () => {
+    callsStarted ??= (async () => {
+      callPeer = await certifiedPeer();
       const {createPageCalls} = await siteModule('page-calls.mjs');
       const {drawPicture} = await siteModule('voice-video.mjs');
       callDriver = createPageCalls({
@@ -969,13 +971,10 @@ function start() {
     callDriver = null;
     callStatus = null;
     callMe = null;
-    callPeer?.dispose?.();
     callPeer = null;
-    callDeviceKey?.close?.();
-    callDeviceKey = null;
     callsStarted = null;
-    pairPeer?.dispose?.();
-    pairPeer = null;
+    lifetime?.abort();
+    connecting = null;
   };
   addEventListener('pagehide', closeCalls);
 
@@ -1238,23 +1237,6 @@ function start() {
     decline.focus();
     return {close: done};
   };
-  // This browser's certified peer, opened on demand: a pairing approval is
-  // signed through the wasm peer, as a call is carried through the one beside
-  // it. A page never pairs itself: this browser is already a device of its person.
-  let pairPeer = null;
-  const certifiedPeer = () => (pairPeer ??= (async () => {
-    const origin = peer ?? config.link.origin;
-    const {chosenDisplayName, keptMembership} = await siteModule('workspaces.mjs');
-    const membership = keptMembership({host: {origin}});
-    if (!membership?.userPublicKey) throw new Error('This browser kept no membership here to pair from.');
-    const {connectPeer, identityProfile} = await siteModule('peer.mjs');
-    const {idbStorage, openDeviceKey} = await siteModule('device-key.mjs');
-    const profile = identityProfile({userPublicKey: membership.userPublicKey}, origin);
-    const deviceKey = await openDeviceKey({profile, storage: idbStorage()});
-    return connectPeer({origin, workspace: config.address.workspace,
-      userPublicKey: membership.userPublicKey, profile, deviceKey,
-      displayName: chosenDisplayName(membership.userPublicKey) ?? '', requireExistingCertificate: true});
-  })().catch(error => { pairPeer = null; throw error; }));
   // Pair a new device: the link its browser opens is made on the person's
   // ticket actions by their root, which stays in this browser; only this page
   // answers the device that logs in with it (`deviceLinks`, identity-actions.mjs).
@@ -2091,59 +2073,91 @@ function start() {
     bar.id = 'tilo-sign-in';
     bar.hidden = true;
     bar.setAttribute('role', 'alertdialog');
-    bar.innerHTML = '<p></p><button type="button" id="tilo-sign-in-allow" data-sign-in-answer="allow">Sign in</button>'
-      + '<button type="button" id="tilo-sign-in-deny" data-sign-in-answer="deny">Not now</button>';
+    bar.setAttribute('aria-labelledby', 'tilo-request-title');
+    bar.setAttribute('aria-describedby', 'tilo-request-detail');
+    bar.innerHTML = '<strong id="tilo-request-title"></strong><p id="tilo-request-detail"></p>'
+      + '<button type="button" id="tilo-sign-in-deny" data-sign-in-answer="deny"></button>'
+      + '<button type="button" id="tilo-sign-in-allow" data-sign-in-answer="allow"></button>';
     bar.addEventListener('click', event => {
       const answer = event.target.closest('[data-sign-in-answer]');
-      if (!answer) return;
+      if (!event.isTrusted || !answer || answer.hidden || bar.hidden) return;
       event.preventDefault();
       answerSignInShown(answer.dataset.signInAnswer === 'allow');
     });
     document.body.append(bar);
     return bar;
   };
+  // One question at a time. Keep the controls tied to the question the
+  // person read, even when another read finishes during their answer.
   const showSignIn = request => {
+    if (signInAsked) return;
     signInAsked = request;
     const bar = signInBar();
-    bar.dataset.signIn = request.label;
-    bar.querySelector('p').textContent =
-      `Sign “${request.label}” in? It becomes one of your devices: ${request.capability}.`;
+    const agent = request.kind === 'agent';
+    if (agent) bar.dataset.agent = 'waiting';
+    else bar.dataset.signIn = request.label;
+    bar.querySelector('strong').textContent = agent ? `Agent on ${request.computer}` : `Sign “${request.label}” in?`;
+    bar.querySelector('p').textContent = agent ? request.words : `It becomes one of your devices: ${request.capability}.`;
+    bar.querySelector('[data-sign-in-answer="allow"]').textContent = agent ? 'Allow once' : 'Sign in';
+    bar.querySelector('[data-sign-in-answer="deny"]').textContent = agent ? 'Decline' : 'Not now';
     for (const button of bar.querySelectorAll('button')) button.hidden = false;
     bar.hidden = false;
   };
   const hideSignIn = () => {
     signInAsked = null;
-    const bar = document.getElementById('tilo-sign-in');
-    if (!bar) return;
+    const bar = signInBar();
     bar.hidden = true;
     delete bar.dataset.signIn;
+    delete bar.dataset.agent;
   };
   const answerSignInShown = async approved => {
     const request = signInAsked;
     if (!request) return;
-    signInsAnswered.add(request.digest);
-    const bar = document.getElementById('tilo-sign-in');
-    // The bar says how it ended in place of the answer, then goes.
-    for (const button of bar?.querySelectorAll('button') ?? []) button.hidden = true;
+    const bar = signInBar();
+    for (const button of bar.querySelectorAll('button')) button.hidden = true;
     try {
+      if (request.kind === 'agent') {
+        bar.dataset.agent = 'answering';
+        await (await certifiedPeer()).answerAgent(request.record, approved);
+        hideSignIn();
+        return;
+      }
       const id = await siteModule('identity.mjs');
       const host = await id.approvalHost(peer);
       await id.answerSignIn(host, personHeld, request, approved);
-      signInAsked = null;
-      if (bar) {
-        bar.querySelector('p').textContent = approved
-          ? `“${request.label}” is signed in.`
-          : `“${request.label}” was not signed in.`;
-        setTimeout(hideSignIn, 4000);
-      }
+      signInsAnswered.add(request.digest);
+      bar.querySelector('strong').textContent = approved
+        ? `“${request.label}” is signed in.` : `“${request.label}” was not signed in.`;
+      bar.querySelector('p').textContent = '';
+      setTimeout(hideSignIn, 4000);
     } catch (error) {
-      // Answered nowhere: the next look asks again.
-      signInsAnswered.delete(request.digest);
-      if (bar) {
-        for (const button of bar.querySelectorAll('button')) button.hidden = false;
-        bar.querySelector('p').textContent = 'That did not work. Try again.';
-      }
-      console.warn('sign-in: answering the waiting browser', error);
+      // Never let a second press answer a stale or changed question.
+      bar.querySelector('p').textContent = 'Could not confirm your answer. Checking again…';
+      setTimeout(hideSignIn, 2000);
+      console.warn('sign-in: answering a request', error);
+    }
+  };
+  // Only a setup this tab started opens a session to look for a program.
+  // The peer checks membership, the computer's signature and the read id.
+  const agentWatch = (() => {
+    try {
+      const watch = JSON.parse(sessionStorage.getItem('tilo-agent-setup-device'));
+      if (/^[a-f0-9]{64}$/.test(watch?.device) && watch.until > Date.now()) return watch;
+    } catch { /* This tab has no setup to follow. */ }
+    return null;
+  })();
+  let checkingAgent = false;
+  const lookForAgent = async () => {
+    if (document.hidden || signInAsked || checkingAgent) return;
+    checkingAgent = true;
+    try {
+      const question = await (await certifiedPeer()).pendingAgent(agentWatch.device);
+      if (question) showSignIn({...question, kind: 'agent'});
+    } catch (error) {
+      // The computer may still be joining the workspace.
+      if (error.name !== 'SecurityError') console.debug('agent setup:', error.message);
+    } finally {
+      checkingAgent = false;
     }
   };
   const lookForSignIns = async () => {
@@ -2151,7 +2165,6 @@ function start() {
     try {
       const id = await siteModule('identity.mjs');
       if (!personHeld) {
-        // Opening the person reads the runtime; a browser that keeps nobody stops here, cheaply.
         if (!(await id.keptIdentity().catch(() => null))?.rootPublicKey) { personAbsent = true; return; }
         personHeld = await id.browserIdentity({create: false}).catch(() => null);
         if (!personHeld) return;
@@ -2161,12 +2174,18 @@ function start() {
       const next = waiting.find(request => !signInsAnswered.has(request.digest));
       if (next) showSignIn(next);
     } catch (error) {
-      // The host not reached, its modules not in: the next look tries again.
       console.warn('sign-in: the browsers waiting', error);
     }
   };
   lookForSignIns();
   setInterval(lookForSignIns, 2000);
+  if (agentWatch) {
+    lookForAgent();
+    const follow = setInterval(() => {
+      if (Date.now() < agentWatch.until) lookForAgent();
+      else clearInterval(follow);
+    }, 2000);
+  }
 
   const connect = async () => {
     if (!globalThis.WebTransport) {

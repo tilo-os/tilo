@@ -1712,6 +1712,11 @@ async function connect({
      * handed the page. Resolves to the `Approved` JSON the host checks with `check_approval`
      * before it answers the computer. */
     approveAsked: (root, asked) => peer.approveAsked(root, asked),
+    pendingAgent: async device => {
+      const question = await peer.pendingAgent(workspace, device);
+      return question ? JSON.parse(question) : null;
+    },
+    answerAgent: (record, allow) => peer.answerAgent(record, allow),
     /** The workspaces the host governs (`workspaces.rs`): `list()`,
      * `create(name)`, `enter(workspace)`; needs no workspace. */
     workspaces: governed,

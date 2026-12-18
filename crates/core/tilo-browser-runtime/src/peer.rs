@@ -1249,6 +1249,8 @@ pub struct WasmPeer {
     signer: Arc<dyn DeviceSigner>,
     /// This tab's device certificate, signed by the person's root: the approver of a computer.
     own_cert: DeviceCert,
+    /// The verified admission this page can answer once.
+    agent_question: std::cell::Cell<Option<(WorkspaceId, [u8; 32], tilo_actions::InvocationId)>>,
     pub(crate) handle: Link,
     /// This page's device in its person's workspaces, over the same session: how it enters them.
     device: Device,
@@ -1368,6 +1370,43 @@ impl WasmPeer {
             .map_err(js_error)
     }
 
+    /// Only a device the workspace lists as this person's, reached through their session.
+    async fn agent_request(
+        &self,
+        workspace: WorkspaceId,
+        computer: [u8; 32],
+        request: tilo_actions::remote::InvokeRequest,
+    ) -> Result<Option<serde_json::Value>, JsError> {
+        use tilo_actions::remote::{Caller, ReceiptStatus};
+        self.revocation.ensure_active().map_err(js_error)?;
+        let person = hex::encode(self.own_cert.user_public_key);
+        let scope = workspace.to_string();
+        if self
+            .handle
+            .workspace_devices(&scope)
+            .get(&hex::encode(computer))
+            != Some(&person)
+        {
+            return Err(js_error(
+                "the computer has not joined this workspace as you",
+            ));
+        }
+        let api = crate::peer_sync::actions_to(self.id, workspace, Some(computer))
+            .ok_or_else(|| js_error("this page holds no session"))?;
+        let caller = Caller::local_person(person).in_workspace(&scope);
+        let receipt = api
+            .invoke(&caller, request)
+            .await
+            .ok_or_else(|| js_error("the computer did not answer"))?
+            .map_err(js_error)?;
+        match receipt.status {
+            ReceiptStatus::Completed { output } => Ok(output.value),
+            ReceiptStatus::Rejected { error } => Err(js_error(error)),
+            ReceiptStatus::Failed { error } => Err(js_error(error.message)),
+            _ => Err(js_error("the computer did not finish the request")),
+        }
+    }
+
     /// The person's workspaces as their own workspace's list record names them, joined with each
     /// workspace's membership, in the page's shape: so a page offers every workspace of theirs,
     /// not only the ones this browser's storage still remembers.
@@ -1386,6 +1425,65 @@ impl WasmPeer {
 
 #[wasm_bindgen]
 impl WasmPeer {
+    /// Read the next agent admission the person's computer can prove it is asking.
+    ///
+    /// # Errors
+    /// The computer could not be reached or its answer could not be verified.
+    #[wasm_bindgen(js_name = pendingAgent)]
+    pub async fn pending_agent(
+        &self,
+        workspace: &str,
+        device: &str,
+    ) -> Result<Option<String>, JsError> {
+        use tilo_server_protocol::agent_requests::{SignedQuestion, pending};
+        let computer = device_key(device)?;
+        let workspace = workspace_id(workspace)?;
+        let read = tilo_actions::remote::InvokeRequest::plain(pending(), serde_json::Map::new());
+        let id = read.invocation;
+        let Some(value) = self.agent_request(workspace, computer, read).await? else {
+            return Ok(None);
+        };
+        let question = serde_json::from_value::<SignedQuestion>(value)
+            .map_err(js_error)?
+            .verified(id, &computer)
+            .ok_or_else(|| js_error("unverified agent request"))?;
+        self.agent_question
+            .set(Some((workspace, computer, question.record)));
+        serde_json::to_string(&question).map(Some).map_err(js_error)
+    }
+
+    /// Answer exactly the question shown, once, through the normal resolve action.
+    ///
+    /// # Errors
+    /// The record changed, or the computer did not accept the answer.
+    #[wasm_bindgen(js_name = answerAgent)]
+    pub async fn answer_agent(&self, record: &str, allow: bool) -> Result<(), JsError> {
+        use tilo_actions::remote::{
+            InvokeRequest, RemoteActionTarget, WORKSPACE_INVOCATIONS_PROVIDER, asked,
+        };
+        let (workspace, computer, _) = self
+            .agent_question
+            .get()
+            .filter(|(_, _, id)| id.0.to_string() == record)
+            .ok_or_else(|| js_error("this request is no longer shown"))?;
+        self.agent_question.set(None);
+        let target = RemoteActionTarget {
+            provider: WORKSPACE_INVOCATIONS_PROVIDER.into(),
+            address: tilo_actions::ActionAddress::new(record, asked::RESOLVE),
+        };
+        let mut args = serde_json::Map::new();
+        args.insert(
+            "resolution".into(),
+            if allow { "approve" } else { "decline" }.into(),
+        );
+        if allow {
+            args.insert("choice".into(), 0.into());
+        }
+        self.agent_request(workspace, computer, InvokeRequest::plain(target, args))
+            .await?;
+        Ok(())
+    }
+
     /// Approve the computer that asked with a ticket this tab's host serves: sign the member
     /// certificate the host built for it with this tab's root (`root`), and sign the question with
     /// this tab's device key. Resolves to the [`Approved`] JSON the host checks with
@@ -1542,6 +1640,7 @@ impl WasmPeer {
             device_key,
             signer: kept_signer,
             own_cert: reporter_cert,
+            agent_question: std::cell::Cell::new(None),
             durable_events: handle.events_where(is_durable),
             live_events: handle.events_where(|event| is_live(event) && !is_window_event(event)),
             voice_events: handle.events_where(is_voice),
