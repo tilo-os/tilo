@@ -2266,6 +2266,12 @@ async function dockFixture(t, grip = '<div class="w-drawing" data-drag-start sty
     export function web_open_app() {
       return JSON.stringify({ok: true, handle: 1, body: ${JSON.stringify(run(false) + run(true))}});
     }
+    export function web_set_reading(handle, key, detail) {
+      const result = JSON.parse(web_open_app());
+      if (detail) result.body = result.body.replaceAll('aria-label="App 2" title="Launch"',
+        'aria-label="App 2" aria-description="' + detail + '" title="' + detail + '"');
+      return JSON.stringify(result);
+    }
     export function web_act(handle, raw) {
       const command = JSON.parse(raw);
       if (command.event === 'hover') {
@@ -2966,6 +2972,38 @@ test('a press during a dock sweep keeps the same target until release', async t 
     await mouse('mouseReleased', {x:2,y:2}, 0);
     assert.equal(new Set(await settledDock(tab, vertical)).size, 1);
     assert.deepEqual(await tab.evaluate('window.dockClicks'), []);
+  }
+});
+
+test('dock captions track the next window while focus stays on its app', async t => {
+  const tab = await dockFixture(t);
+  for (const side of [false,true]) {
+    const point = await tab.evaluate(`(()=>{
+      window.face = document.querySelectorAll('.w-drag-run')[+${side}].children[2].querySelector('button');
+      const r = face.getBoundingClientRect();
+      return {x:r.x+r.width/2,y:r.y+r.height/2};
+    })()`);
+    await tab.send('Input.dispatchMouseEvent',{type:'mouseMoved',...point});
+    await tab.waitFor("document.querySelector('.w-dock-label')?.textContent === 'App 2'");
+    await tab.evaluate("pane.setReading('windows','Switch to Release planning')");
+    await tab.waitFor("document.querySelector('.w-dock-label span + span')?.textContent === 'Switch to Release planning'");
+    await settledDock(tab,side);
+    const fit = await tab.evaluate(`(async()=>{
+      const detail = 'Switch to ' + '非常に長いタイトル'.repeat(22);
+      pane.setReading('windows',detail);
+      await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+      const caption = document.querySelector('.w-dock-label');
+      const r = caption.getBoundingClientRect(), icon = face.getBoundingClientRect();
+      return caption.firstElementChild.textContent==='App 2' && caption.lastElementChild.textContent===detail &&
+        face.getAttribute('aria-description')===detail && !face.title &&
+        r.left>=0 && r.top>=0 && r.right<=innerWidth && r.bottom<=innerHeight &&
+        (${side}? r.left>icon.right : r.bottom<icon.top);
+    })()`);
+    assert.ok(fit,side ? 'left dock' : 'bottom dock');
+    await tab.evaluate("pane.setReading('windows','')");
+    await tab.waitFor("document.querySelector('.w-dock-label')?.textContent === 'App 2'");
+    await tab.send('Input.dispatchMouseEvent',{type:'mouseMoved',x:2,y:2});
+    await tab.waitFor("!document.querySelector('.w-dock-label')");
   }
 });
 

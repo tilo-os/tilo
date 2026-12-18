@@ -20,6 +20,7 @@ fn minimized_here(a: Layout) -> List<LayoutPlace> {
 
 action minimize_window(s: Shell, key: Text) (label: "Minimize") {
     if let p = layout.places.find(p -> p.key == key) {
+        let was_front = front_place(layout) == key
         if not s.minimized.is_empty() {
             s.minimized.remove_where(
                 m -> m.place == key
@@ -27,14 +28,12 @@ action minimize_window(s: Shell, key: Text) (label: "Minimize") {
             )
         }
         s.minimized.insert(MinimizedWindow(place: key, resource: p.resource))
-        let here = strips_here(layout)
-        if let next = layout.places.find(
-                q -> q.key != key
-                    and not q.leaving
-                    and not is_minimized(q)
-                    and here.any(h -> h.placed and h.key == q.strip),
-            ) {
-            session.activate(place: the_place(next.key))
+        // The dock, the exposed frame and the session must agree before
+        // the next window reading. Minimizing a background frame leaves
+        // the keyboard where it is.
+        if was_front {
+            let next = front_place(layout)
+            if next != "" and next != key { session.activate(place: the_place(next)) }
         }
     }
 }
@@ -459,21 +458,30 @@ enum BarRoom {
 /// The strip in front: the one whose window has the keyboard on this device, else the first
 /// that has a place on the desktop.
 fn focused_strip(a: Layout) -> Option<LayoutStrip> {
-    let here = if shell.minimized.is_empty() {
-        strips_here(a)
-    } else {
-        strips_here(a).filter(h -> places_of(a, h.key).any(p -> not is_minimized(p)))
+    let here = strips_here(a).filter(h -> not h.leaving)
+    if shell.minimized.is_empty() {
+        return here.find(s -> s.key == a.front) ?? here.find(s -> s.placed)
     }
-    if let named = here.find(s -> s.key == a.front and not s.leaving) {
-        named
-    } else {
-        here.find(s -> s.placed and not s.leaving)
+    let visible = a.places.filter(p -> not p.leaving and not is_minimized(p))
+    if let named = here.find(s -> s.key == a.front and visible.any(p -> p.strip == s.key)) {
+        return .some(named)
     }
+    // Follow the same ordering as Alt+Tab. The layout can arrive before
+    // the device reading, so keep the first local frame as a fallback.
+    let placed = here.filter(s -> s.placed and visible.any(p -> p.strip == s.key))
+    for w in device.windows.all.filter(w -> not w.elsewhere).sort_by(w -> w.recency) {
+        if let p = visible.find(p -> p.key == w.key) {
+            if let strip = placed.find(s -> s.key == p.strip) {
+                return .some(strip)
+            }
+        }
+    }
+    placed.first()
 }
 
 /// The place in front of `s`: its active place, else the first one it holds.
 fn active_place(a: Layout, s: LayoutStrip) -> Option<LayoutPlace> {
-    let held = places_of(a, s.key).filter(p -> not is_minimized(p))
+    let held = places_of(a, s.key).filter(p -> not p.leaving and not is_minimized(p))
     if let chosen = held.find(p -> p.key == s.active) { chosen } else { held.first() }
 }
 

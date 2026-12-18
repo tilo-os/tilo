@@ -162,6 +162,13 @@ impl WebRender for Button {
             .description
             .as_deref()
             .filter(|s| !s.trim().is_empty());
+        // A custom hover label can temporarily suppress the browser title.
+        // Keep a distinct action description available to assistive technology.
+        if props.icon_only
+            && let Some(detail) = description.filter(|text| Some(*text) != a11y_label)
+        {
+            let _ = write!(out, " aria-description=\"{}\"", escape(detail));
+        }
         let title = description.or(a11y_label).unwrap_or(&props.label);
         if let Some(key) = shortcut {
             let _ = write!(out, " title=\"{} ({})\"", escape(title), escape(key));

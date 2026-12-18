@@ -7,7 +7,6 @@ scenario "the traditional desktop" {
     stage(device.notifications, device.Notifications(notices: [mia_mention()]))
     d.workspaces.insert(LayoutWorkspace(key: "home", name: "Home"))
     d.people.insert(LayoutPerson(key: "mia", name: "Mia Clayton"))
-    stage(device.windows, desktop_windows())
     let s = shell
     s.dock_items.insert(DockItem(key: "so.tilo.notes", title: "Notes", icon: "notebook"))
     s.dock_items.insert(DockItem(key: "so.tilo.mail", title: "Mail", icon: "mail", badge: 3))
@@ -90,4 +89,5 @@ scenario "the traditional desktop" {
         strip.active = "p1"
     }
     a.front = main
+    stage(device.windows, desktop_windows())
 }

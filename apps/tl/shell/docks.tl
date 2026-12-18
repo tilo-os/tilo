@@ -50,6 +50,12 @@ fn compact_shelf_scale(width: Float, count: Int, scale: Float) -> Float {
     scale.min(((room - 6.0) / 48.0).max(1.0))
 }
 
+/// Budget for the scaled tile and the gap between groups. Let the
+/// gaps go before a restore tile pushes a shortcut past the scroll edge.
+fn compact_shelf_tight(width: Float, count: Int, shown: Float) -> Bool {
+    width - 36.0 < count.to_float() * (50.0 * shown + 8.0)
+}
+
 /// Positive travel points into the screen. The handle stays on the outside edge
 /// while the tiles grow, so its own movement cannot feed back into the gesture.
 fn grip_position(edge: Edge, x: Float, y: Float) -> Float {
@@ -370,11 +376,10 @@ view dock_run(s: Shell, compact_width: Float, span: Float) {
         // A phone still gives every icon its full touch target. Spend spare
         // width on the preferred size before letting a long dock scroll.
         let fitting = compact_width > 0.0
-        // Spend the gaps before hiding a touch target below a scroll edge.
-        let tight = fitting and compact_width < 36.0 + count.to_float() * 54.0
         let shown = if fitting {
             compact_shelf_scale(compact_width, count, s.dock_scale)
         } else { preferred }
+        let tight = fitting and compact_shelf_tight(compact_width, count, shown)
         ui.Scroll(strip: true, across: true, keep: reveal) {
             row(
                 gap: if tight or caps { .none } else { .sibling },
@@ -651,9 +656,12 @@ view dock_tile(
                 icon_only: true,
                 role: if look == .tiles { .tile } else if focused { .primary } else { .plain },
                 toggled: focused and look != .tiles,
-                description: if focused and multiple and s.editing == "" {
+                description: if s.editing == ""
+                    and (not focused or multiple)
+                    and (destination?.title ?? "") != ""
+                    and destination?.title != .some(title) {
                     "Switch to {destination?.title ?? title}"
-                } else { title },
+                } else { name },
                 size: if size == .small {
                     .small
                 } else if size == .large { .large } else { .regular },
@@ -737,7 +745,11 @@ view extra_run(s: Shell, d: ExtraDock, compact_width: Float) {
         ui.Scroll(strip: true, across: not side, keep: if s.editing == "" { front } else { "" }) {
             ui.DragRun(
                 fill: 0,
-                gap: if d.look == .tiles { .tight } else { .sibling },
+                gap: if compact
+                    and not side
+                    and compact_shelf_tight(compact_width, saved.len(), shown) {
+                    .none
+                } else if d.look == .tiles { .tight } else { .sibling },
                 axis: if side { .vertical } else { .horizontal },
                 distribute: .center,
                 align: if d.edge == .left or d.edge == .top { .start } else { .end },

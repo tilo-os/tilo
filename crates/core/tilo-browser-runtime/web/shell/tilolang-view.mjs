@@ -2996,6 +2996,8 @@ function dockMotion(surface) {
   hint.className = 'w-dock-label';
   const caption = hint.appendChild(surface.ownerDocument.createElement('span'));
   caption.dir = 'auto';
+  const destination = surface.ownerDocument.createElement('span');
+  destination.dir = 'auto';
   hint.setAttribute('aria-hidden', 'true');
   const bounds = new win.ResizeObserver(([entry]) => {
     surface.style.setProperty('--dock-width', entry.contentRect.width + 'px');
@@ -3098,6 +3100,14 @@ function dockMotion(surface) {
     } else hint.style.removeProperty('--label-room');
     hint.dataset.edge = edge;
     if (caption.textContent !== label) caption.textContent = label;
+    // Restore tiles already include the document in their accessible name.
+    // The app tile can name the next window even with its native title hidden.
+    const detail = target.matches(shortcut) && !target.parentElement.hasAttribute('data-landing') &&
+      target.getAttribute('aria-description');
+    if (detail && detail !== label) {
+      if (destination.textContent !== detail) destination.textContent = detail;
+      if (!destination.parentElement) hint.append(destination);
+    } else destination.remove();
     if (!hint.isConnected) surface.parentElement.appendChild(hint);
     metrics = null;
     placeHint(item, offset);

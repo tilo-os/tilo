@@ -1372,6 +1372,43 @@ fn taskbar_highlights_only_the_front_app() {
 }
 
 #[test]
+fn minimizing_the_front_window_reveals_the_recent_app_and_updates_dock_descriptions() {
+    let files = files_json(&app_files());
+    // The two Notes places precede Chat in storage, but Chat was used more
+    // recently than the second note. On a compact display only one can show.
+    let app = open(
+        &files,
+        "apps/tl/shell",
+        r#"{"scenario":"the traditional desktop","width":390,"height":844}"#,
+    );
+    let h = handle(&app);
+    let body = |page: &Json| {
+        page.get("body")
+            .and_then(Json::as_str)
+            .expect("desktop")
+            .to_owned()
+    };
+    let initial = body(&app);
+    assert!(initial.contains(r#"data-keep="p1""#));
+    assert!(initial.contains(r#"aria-description="Switch to Lentil soup""#));
+    let minimize = initial
+        .split('<')
+        .find(|tag| tag.starts_with("button ") && tag.contains(r#"aria-label="Minimize""#))
+        .expect("front minimize button");
+    let next = body(&fire(h, minimize));
+    assert!(next.contains(r#"data-landing="p1""#));
+    assert!(next.contains(r#"data-keep="p3""#));
+    assert!(next.contains(r#"aria-description="Switch to Q3 plan""#));
+    let restore = next
+        .split('<')
+        .find(|tag| tag.starts_with("button ") && tag.contains(r#"aria-label="Restore Q3 plan"#))
+        .expect("restore the first note");
+    let back = body(&fire(h, restore));
+    assert!(back.contains(r#"data-keep="p1""#));
+    assert!(tilolang_web::web_close_app(h));
+}
+
+#[test]
 fn minimize_lands_on_its_restore_tile_and_releases_the_frame() {
     for (width, height) in [(1280, 800), (390, 844), (320, 640)] {
         minimize_and_restore(width, height);
@@ -1393,7 +1430,8 @@ fn minimize_and_restore(width: u32, height: u32) {
         .split('<')
         .find(|tag| tag.contains("w-drag-run") && tag.contains("data-reorder"))
         .expect("pinned apps");
-    assert_eq!(pins.contains("data-gapless"), width == 320);
+    // Six enlarged tiles also need to give up the gaps at 390 px to avoid clipping on hover.
+    assert_eq!(pins.contains("data-gapless"), matches!(width, 320 | 390));
     let minimize = body(&initial)
         .split('<')
         .find(|tag| {

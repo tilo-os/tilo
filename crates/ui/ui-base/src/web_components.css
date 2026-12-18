@@ -4892,6 +4892,18 @@ button.w-quote-lines:hover .w-quote-body { color: inherit; }
     display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3;
     overflow: hidden; overflow-wrap: anywhere; white-space: normal; text-wrap: balance; text-align: center;
   }
+  &:has(> span + span) {
+    padding: 7px 13px;
+    & > span:first-child { font-weight: 600; -webkit-line-clamp: 1; }
+    & > span + span {
+      margin-top: 1px;
+      color: var(--tilo-text-dim);
+      font-size: 12px;
+      font-weight: 400;
+      line-height: 16px;
+      -webkit-line-clamp: 2;
+    }
+  }
   --anchor: clamp(13px, var(--tip, 50%), 100% - 13px);
   transform-origin: var(--anchor) bottom;
   &[data-edge="top"] { transform-origin: var(--anchor) top; }
