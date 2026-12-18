@@ -557,6 +557,7 @@ class MachineFiles:
     #: Where the daemon serves document media, and the workspace it mounts.
     BLOB_SOCKET = Path("/run/tilo/fs-blobs.sock")
     WORKSPACE = Path("/var/workspace")
+    MOUNTS = Path("/proc/self/mounts")
     #: How long the machine may take to start its daemon: the session mints an identity first.
     START_WITHIN = 300.0
 
@@ -569,6 +570,8 @@ class MachineFiles:
         self.apps = apps
         self.tapps = list(tapps)
         self.account = real_apps.session_account()
+        if self.account is not None and self.account.pw_uid == 0:
+            raise Failed("the machine's workspace needs a non-root session account")
         self.proc: subprocess.Popen | None = None
         self.log = None
         self.thread: threading.Thread | None = None
@@ -635,6 +638,41 @@ class MachineFiles:
                 raise Failed(f"the session minted no identity at {certs}")
             time.sleep(0.1)
 
+    def mounted(self) -> bool:
+        """Find the machine's mount without asking it for attributes. It refuses root,
+        and a disconnected mount cannot answer even its owner. The fixed mount point
+        needs no octal escapes in the kernel's list."""
+        point = os.fsencode(self.WORKSPACE)
+        rows = (line.split() for line in self.MOUNTS.read_bytes().splitlines())
+        entries = [row for row in rows if len(row) >= 2 and row[1] == point]
+        if not entries:
+            return False
+        if (len(entries) != 1 or len(entries[0]) < 3 or entries[0][0] != b"quickfs"
+                or entries[0][2].split(b".", 1)[0] != b"fuse"):
+            raise Failed(f"unexpected mount at {self.WORKSPACE}")
+        return True
+
+    def directory_ready(self, folder: Path) -> bool:
+        """A folder in the mount is ready when the session account can see it there."""
+        if not self.mounted():
+            return False
+        probe = subprocess.run([*as_account(self.account), "test", "-d", str(folder)],
+                               capture_output=True, text=True, timeout=30)
+        if probe.returncode == 1 and not probe.stderr:
+            return False
+        if probe.returncode:
+            raise Failed(f"could not check {folder} as the session account: {probe.stderr.strip()}")
+        return True
+
+    def unmount(self) -> None:
+        if self.mounted():
+            detached = subprocess.run(
+                ["umount", "--lazy", "--no-canonicalize", "--", str(self.WORKSPACE)],
+                capture_output=True, text=True, timeout=30)
+            # The daemon also auto-unmounts on exit.
+            if self.mounted():
+                raise Failed(f"could not unmount {self.WORKSPACE}: {detached.stderr.strip()}")
+
     def _launch(self) -> None:
         logs = self.out / "logs"
         logs.mkdir(parents=True, exist_ok=True)
@@ -663,10 +701,7 @@ class MachineFiles:
                "RUST_LOG": os.environ.get("RUST_LOG", "warn,tilo_fs=info")}
         # What a daemon the walk before this one left behind: a mount that answers nothing
         # cannot be mounted over, and a socket with no server would pass for one.
-        if os.path.ismount(self.WORKSPACE):
-            with contextlib.suppress(OSError, subprocess.SubprocessError):
-                subprocess.run(["umount", "--lazy", str(self.WORKSPACE)],
-                               capture_output=True, timeout=30, check=False)
+        self.unmount()
         self.BLOB_SOCKET.unlink(missing_ok=True)
         self.log = (logs / "machine-files.log").open("w")
         self.proc = subprocess.Popen(argv, stdout=self.log, stderr=subprocess.STDOUT,
@@ -675,8 +710,9 @@ class MachineFiles:
         until("the machine's document media socket",
               lambda: self.BLOB_SOCKET.is_socket()
               or (self.proc.poll() is not None and self._died()), 120.0, 0.1)
-        until("the machine's workspace mount", lambda: os.path.ismount(self.WORKSPACE),
-              120.0, 0.1)
+        until("the machine's workspace mount",
+              lambda: (self.proc.poll() is not None and self._died())
+              or self.directory_ready(self.WORKSPACE), 120.0, 0.1)
 
     def _died(self):
         """The daemon ended, so the wait for its socket cannot be met: raise what it said."""
@@ -713,10 +749,11 @@ class MachineFiles:
         for marker in (self.PIDFILE, self.FAILED):
             with contextlib.suppress(OSError):
                 marker.unlink(missing_ok=True)
-        if os.path.ismount(self.WORKSPACE):
-            with contextlib.suppress(OSError, subprocess.SubprocessError):
-                subprocess.run(["umount", "--lazy", str(self.WORKSPACE)],
-                               capture_output=True, timeout=30, check=False)
+        try:
+            self.unmount()
+        except (Failed, OSError, subprocess.SubprocessError) as error:
+            # Finish stopping the other services and keep the walk's report.
+            print(f"==> workspace cleanup failed: {error}", file=sys.stderr)
         if self.log is not None:
             self.log.close()
             self.log = None
@@ -5068,10 +5105,15 @@ class Walk:
         files daemon serving that workspace has made it: the workspace in front is waited
         for until it is one this computer holds, as the shell shows one of its own until
         its daemon names the person's."""
+        account = self.session.account
+        if account is None or (account.pw_uid, account.pw_gid) != (
+                self.machine.account.pw_uid, self.machine.account.pw_gid):
+            raise Failed("the session account does not own the machine's workspace")
         workspace = until_value(
             "the workspace the session runs", lambda: held_workspace(self.session), 60)
         folder = self.machine.WORKSPACE / ".workspaces" / workspace
-        until(f"the workspace's folder {folder} in the mount", folder.is_dir, 120.0, 0.2)
+        until(f"the workspace's folder {folder} in the mount",
+              lambda: self.machine.directory_ready(folder), 120.0, 0.2)
         return folder
 
     def place(self, source: Path, name: str) -> Path:
@@ -5080,16 +5122,25 @@ class Walk:
         as the person's), and recorded as the path a step names."""
         destination = self.files() / name
         account = self.session.account
-        if account is None or source == destination:
+        if account is None:
             destination.parent.mkdir(parents=True, exist_ok=True)
             if source != destination:
                 shutil.copyfile(source, destination)
             return self.session.own(destination)
+        if source == destination:
+            raise Failed("a fixture must be prepared outside the workspace mount")
         run([*as_account(account), "install", "-d", "-m", "0755", "--",
              str(destination.parent)])
         run([*as_account(account), "install", "-m", "0644", "--", str(source),
              str(destination)])
         return destination
+
+    def placed_size(self, path: Path) -> int:
+        """Measure the placed file, including on a mount that refuses the harness."""
+        account = self.session.account
+        if account is None:
+            return path.stat().st_size
+        return int(run([*as_account(account), "stat", "-c", "%s", "--", str(path)]))
 
     def fixture(self, name: str) -> Path:
         """The scratch file a fixture is made in before [`place`](Self::place) writes it
@@ -5129,7 +5180,7 @@ class Walk:
         made = self.fixture(name)
         shutil.copyfile(WALKS / "fixtures" / source, made)
         path = self.place(made, name)
-        return {"file": str(path), "bytes": path.stat().st_size}
+        return {"file": str(path), "bytes": self.placed_size(path)}
 
     def op_clip(self, value) -> dict:
         """Make a short VP9/AAC video where a person's file chooser reaches it, so a walk
@@ -5196,7 +5247,7 @@ class Walk:
         if made is None:
             raise Failed("no gst-launch-1.0 or ffmpeg to make the walk's clip")
         path = self.place(made_path, name)
-        return {"file": str(path), "bytes": path.stat().st_size, "made_by": made}
+        return {"file": str(path), "bytes": self.placed_size(path), "made_by": made}
 
     def op_cards(self, value) -> dict:
         """Write a vCard file of `count` contacts where a person's file chooser reaches it:
@@ -5212,7 +5263,7 @@ class Walk:
             )
         made.write_text("".join(cards))
         path = self.place(made, name)
-        return {"file": str(path), "cards": count, "bytes": path.stat().st_size}
+        return {"file": str(path), "cards": count, "bytes": self.placed_size(path)}
 
     def op_tone(self, value) -> dict:
         """Write a song's fixture where a person's file chooser reaches it: a few seconds
@@ -5238,7 +5289,7 @@ class Walk:
             song.setframerate(rate)
             song.writeframes(bytes(frames))
         path = self.place(made, name)
-        return {"file": str(path), "bytes": path.stat().st_size}
+        return {"file": str(path), "bytes": self.placed_size(path)}
 
     def op_pdf(self, value) -> dict:
         """Write a PDF drawing `text` on each of its `pages` (one unless said) in
@@ -5249,7 +5300,7 @@ class Walk:
         made = self.fixture(name)
         made.write_bytes(pdf_with_pages(text, pages))
         path = self.place(made, name)
-        return {"file": str(path), "bytes": path.stat().st_size, "pages": pages}
+        return {"file": str(path), "bytes": self.placed_size(path), "pages": pages}
 
     def op_epub(self, value) -> dict:
         """Write a one-chapter EPUB where a person's files are: its title, author
@@ -5305,7 +5356,7 @@ class Walk:
                 )
                 book.writestr(f"OEBPS/c{index}.xhtml", page)
         path = self.place(made, name)
-        return {"file": str(path), "bytes": path.stat().st_size,
+        return {"file": str(path), "bytes": self.placed_size(path),
                 "chapters": len(chapters)}
 
     def op_package(self, value) -> dict:
@@ -5316,7 +5367,7 @@ class Walk:
         shown = value.get("as") if isinstance(value, dict) else None
         built = build_tapp(name, self.out / "build" / self.variant / "package", self.state)
         path = self.place(built, shown or f"{name}.tapp")
-        return {"file": str(path), "bytes": path.stat().st_size}
+        return {"file": str(path), "bytes": self.placed_size(path)}
 
     def chooser_question(self) -> dict | None:
         """The file chooser asking the person now, if one is: the call that
@@ -5380,8 +5431,14 @@ class Walk:
         the palette give through the same `resolve`. `{"name": ..}` names a
         fixture where the person's files are; `{"path": ..}` names a file
         anywhere the chooser reaches, such as a workspace's own tree."""
-        path = Path(value["path"]).resolve() if "path" in value \
-            else (self.files() / value["name"]).resolve()
+        path = Path(value["path"]) if "path" in value else self.files() / value["name"]
+        if self.session.account is not None:
+            # A chooser can also be saving a new file (Contacts and Slides).
+            # GNU realpath's default allows just the final component to be absent.
+            path = Path(run([*as_account(self.session.account), "realpath", "--",
+                             str(path)]).removesuffix("\n"))
+        else:
+            path = path.resolve()
         question = until_value("the file chooser to ask for a file",
                                self.chooser_question, 60)
         invocation = question.get("id") or ""

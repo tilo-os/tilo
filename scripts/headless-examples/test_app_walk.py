@@ -730,6 +730,170 @@ class TheMachinesFilesDaemonAcrossSignIns(unittest.TestCase):
             self.assertIsNone(machine.thread, "a second daemon is not started beside it")
 
 
+class TheMachinesWorkspace(unittest.TestCase):
+    """The guest harness is root. Exercise its boundary with a synthetic mount and
+    process runner, without changing accounts, starting a daemon or mounting anything."""
+
+    def setUp(self):
+        import tempfile
+        from types import SimpleNamespace
+        from unittest.mock import Mock, patch
+
+        self.state = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        account = SimpleNamespace(pw_uid=1027, pw_gid=1053)
+        with patch.dict(walk.os.environ, TILO_SESSION_USER="walker"), \
+                patch.object(walk.os, "geteuid", return_value=0), \
+                patch("pwd.getpwnam", return_value=account) as lookup:
+            machine = self.machine = walk.MachineFiles(self.state, self.state)
+            lookup.assert_called_once_with("walker")
+        machine.WORKSPACE = self.state / "workspace"
+        machine.MOUNTS = self.state / "mounts"
+        machine.PIDFILE = self.state / "pid"
+        machine.FAILED = self.state / "failed"
+        machine.BLOB_SOCKET = self.state / "socket"
+        self.entry = f"quickfs {machine.WORKSPACE} fuse rw,user_id=0,group_id=0 0 0\n"
+        machine.MOUNTS.write_text(self.entry)
+        self.folder = machine.WORKSPACE / ".workspaces" / "here"
+        self.folder.mkdir(parents=True)
+        session = Mock(account=account, state=self.state)
+        session.state_dump.return_value = {"workspace_tree": {"active": "here"},
+                                           "held_workspaces": [{"workspace": "here"}]}
+        self.driver = walk.Walk({"tl": {}}, "tl", self.state, self.state,
+                                session=session, machine=machine)
+        self.commands = self.enterContext(patch.object(walk.subprocess, "run"))
+        self.owner = ["setpriv", "--reuid=1027", "--regid=1053", "--init-groups", "--"]
+
+    def test_launch_probes_as_the_same_account_it_names_to_the_daemon(self):
+        from unittest.mock import Mock, patch
+        machine = self.machine
+        machine.MOUNTS.write_text("")
+
+        def serve(argv, **kwargs):
+            self.assertEqual(argv[argv.index("--native-owner") + 1], "1027:1053")
+            self.assertEqual(argv[argv.index("--mount-point") + 1], str(machine.WORKSPACE))
+            machine.MOUNTS.write_text(self.entry)
+            return Mock(pid=4710, poll=Mock(return_value=None))
+
+        self.commands.return_value = walk.subprocess.CompletedProcess([], 0, "", "")
+        with patch.object(walk.subprocess, "Popen", side_effect=serve), \
+                patch.object(Path, "is_socket", return_value=True):
+            machine._launch()
+        self.addCleanup(machine.log.close)
+        self.commands.assert_called_once()
+        self.assertEqual(self.commands.call_args.args[0],
+                         self.owner + ["test", "-d", str(machine.WORKSPACE)])
+
+    def test_only_the_owner_probes_the_mount_places_measures_and_chooses(self):
+        from unittest.mock import Mock, patch
+
+        machine = self.machine
+        # A plain stat from the harness is denied, even while the owner sees the folder.
+        original = Path.stat
+
+        def guarded(path, *args, **kwargs):
+            if path.is_relative_to(machine.WORKSPACE):
+                raise PermissionError("root denied")
+            return original(path, *args, **kwargs)
+
+        def owner_command(argv, **kwargs):
+            self.assertEqual(argv[:len(self.owner)], self.owner)
+            command = argv[len(self.owner):]
+            output = ""
+            if command[:2] == ["test", "-d"]:
+                self.assertIn(Path(command[-1]), (machine.WORKSPACE, self.folder))
+                original(Path(command[-1]))
+            elif command[0] == "install":
+                if "-d" not in command:
+                    Path(command[-1]).write_bytes(Path(command[-2]).read_bytes())
+            elif command[:-1] == ["stat", "-c", "%s", "--"]:
+                output = f"{original(Path(command[-1])).st_size}\n"
+            elif command[:-1] == ["realpath", "--"]:
+                original(Path(command[-1]).parent)
+                output = command[-1] + "\n"
+            else:
+                self.fail(f"unexpected workspace command {command}")
+            return walk.subprocess.CompletedProcess(argv, 0, output, "")
+
+        self.commands.side_effect = owner_command
+        self.enterContext(patch.object(Path, "stat", guarded))
+        with self.assertRaises(PermissionError):
+            self.folder.stat()
+        self.assertTrue(machine.directory_ready(machine.WORKSPACE))
+        placed = self.driver.op_pdf({"name": "a page.pdf"})
+        page = self.folder / "a page.pdf"
+        self.assertEqual(placed["bytes"], len(page.read_bytes()))
+        self.assertGreater(placed["bytes"], 0)
+        for choice, target in (({"name": page.name}, page), ({"path": "$FILES/" + page.name}, page),
+                               ({"name": "deck.pptx"}, self.folder / "deck.pptx")):
+            self.driver.chooser_question = Mock(side_effect=[{"id": "request"}, None])
+            self.driver.op({"choose": choice})
+            self.assertEqual(self.commands.call_args.args[0],
+                             self.owner + ["realpath", "--", str(target)])
+            self.driver.session.invoke.assert_called_once_with(
+                walk.INVOCATIONS_APP, "request", walk.ASKED_RESOLVE,
+                {"resolution": "approve", "files": [target.as_uri()]})
+            self.driver.session.invoke.reset_mock()
+        with self.assertRaises(PermissionError):
+            page.stat()
+
+    def test_no_root_owner_or_fallback_when_a_probe_is_denied(self):
+        from types import SimpleNamespace
+        from unittest.mock import patch
+        with patch.object(walk.real_apps, "session_account", return_value=SimpleNamespace(pw_uid=0)):
+            with self.assertRaisesRegex(walk.Failed, "non-root"):
+                walk.MachineFiles(self.state, self.state)
+        self.commands.return_value = walk.subprocess.CompletedProcess([], 1, "", "Permission denied")
+        with self.assertRaisesRegex(walk.Failed, "Permission denied"):
+            self.driver.files()
+        self.assertEqual(self.commands.call_count, 1)
+        self.assertEqual(self.commands.call_args.args[0], self.owner + ["test", "-d", str(self.folder)])
+        self.driver.session.account = None
+        with self.assertRaisesRegex(walk.Failed, "does not own"):
+            self.driver.files()
+        self.assertEqual(self.commands.call_count, 1)
+
+    def test_a_bare_folder_or_a_foreign_mount_cannot_pass_or_be_detached(self):
+        machine = self.machine
+        machine.MOUNTS.write_text(self.entry.replace("workspace ", "workspace-other "))
+        self.assertFalse(machine.directory_ready(self.folder))
+        machine.unmount()
+        for rows in (self.entry.replace("quickfs", "other"), self.entry.replace("fuse", "ext4"),
+                     self.entry * 2):
+            machine.MOUNTS.write_text(rows)
+            with self.assertRaisesRegex(walk.Failed, "unexpected mount"):
+                machine.unmount()
+        self.commands.assert_not_called()
+
+    def test_a_listed_mount_whose_owner_cannot_see_the_folder_is_not_ready(self):
+        self.commands.return_value = walk.subprocess.CompletedProcess([], 1, "", "")
+        self.assertFalse(self.machine.directory_ready(self.folder))
+        self.commands.assert_called_once()
+
+    def test_cleanup_finds_a_disconnected_mount_and_checks_it_went_away(self):
+        machine = self.machine
+        self.folder.rmdir()
+        self.folder.parent.rmdir()
+        machine.WORKSPACE.rmdir()
+        machine.PIDFILE.touch()
+        machine.FAILED.touch()
+        self.commands.return_value = walk.subprocess.CompletedProcess([], 1, "", "busy")
+        with self.assertRaisesRegex(walk.Failed, "busy"):
+            machine.unmount()
+        self.commands.reset_mock()
+
+        def detach(argv, **kwargs):
+            machine.MOUNTS.write_text("")
+            return walk.subprocess.CompletedProcess(argv, 0, "", "")
+
+        self.commands.side_effect = detach
+        machine.stop()
+        self.assertFalse(machine.PIDFILE.exists() or machine.FAILED.exists() or machine.mounted())
+        machine.stop()
+        self.commands.assert_called_once()
+        self.assertEqual(self.commands.call_args.args[0],
+                         ["umount", "--lazy", "--no-canonicalize", "--", str(machine.WORKSPACE)])
+
+
 class TheCataloguesAListing(unittest.TestCase):
     """A session's own catalogue is read once and reused: a later read asks the revision
     without its rows, and answers the rows already read while that revision holds. A step's
