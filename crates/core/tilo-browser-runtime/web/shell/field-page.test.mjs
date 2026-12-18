@@ -2557,6 +2557,68 @@ test('dock lift and return ease into motion equally at 60 and 120 Hz', async t =
   }
 });
 
+test('a fast crossing between docks lets both shelves move and reverse from the painted sizes', async t => {
+  const tab = await dockFixture(t);
+  const samples = await tab.evaluate(`(() => {
+    const lanes = [...document.querySelectorAll('.w-drag-run')];
+    const faces = lanes.map(lane => lane.children[2].querySelector('button'));
+    const request = window.requestAnimationFrame, cancel = window.cancelAnimationFrame;
+    const frames = new Map();
+    let id = 0, now = performance.now();
+    window.requestAnimationFrame = fn => { frames.set(++id,fn); return id; };
+    window.cancelAnimationFrame = key => frames.delete(key);
+    performance.now = () => now;
+    const read = () => [sizes(false)[2], sizes(true)[2]];
+    const tick = ms => {
+      now += ms;
+      const batch = [...frames.values()];
+      frames.clear();
+      for (const frame of batch) frame(now);
+      return read();
+    };
+    const cross = (from, to) => {
+      const box = to.parentElement.parentElement.getBoundingClientRect();
+      const point = {bubbles:true, pointerType:'mouse', clientX:box.x+box.width/2, clientY:box.y+box.height/2};
+      from?.dispatchEvent(new PointerEvent('pointerout',{...point,relatedTarget:to}));
+      to.dispatchEvent(new PointerEvent('pointerover',{...point,relatedTarget:from}));
+      return read();
+    };
+    try {
+      const [bottom, side] = faces;
+      const rest = cross(null, bottom);
+      const full = tick(250);
+      const entering = cross(bottom, side);
+      const midway = tick(22);
+      const reversing = cross(side, bottom);
+      let slotReads = 0;
+      for (const layer of lanes[0].querySelectorAll('.w-layer')) {
+        const rect = layer.getBoundingClientRect;
+        layer.getBoundingClientRect = function() { slotReads++; return rect.call(this); };
+      }
+      const returning = tick(16);
+      const settled = tick(250);
+      cross(bottom, side);
+      tick(18);
+      window.dispatchEvent(new Event('blur'));
+      return {rest, full, entering, midway, reversing, returning, settled, slotReads, blurred:read(), pending:frames.size};
+    } finally {
+      delete performance.now;
+      window.requestAnimationFrame = request;
+      window.cancelAnimationFrame = cancel;
+      pane.dispose();
+    }
+  })()`);
+  const {rest, full, entering, midway, reversing, returning, settled, blurred, pending} = samples;
+  assert.deepEqual(entering, full);
+  assert.ok(full[0] > midway[0] && midway[0] > rest[0] && midway[1] > rest[1]);
+  assert.deepEqual(reversing, midway);
+  assert.ok(returning[0] > midway[0] && returning[1] < midway[1]);
+  assert.deepEqual(settled, full);
+  assert.equal(samples.slotReads, 0);
+  assert.deepEqual(blurred, rest);
+  assert.equal(pending, 0);
+});
+
 test('a jump across the dock transfers lift directly and reverses without a flash in the middle', async t => {
   const tab = await dockFixture(t);
   for (const vertical of [false, true]) {

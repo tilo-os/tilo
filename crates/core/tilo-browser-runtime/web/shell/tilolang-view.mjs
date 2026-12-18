@@ -3227,7 +3227,7 @@ function dockMotion(surface) {
   }
   function hideHint() {
     crossing = null;
-    if (pointer) pointer.handoff = false;
+    if (active?.pointer) active.pointer.handoff = false;
     releaseTarget();
     if (hintFrame) win.cancelAnimationFrame(hintFrame);
     hintFrame = metrics = null;
@@ -3269,6 +3269,7 @@ function dockMotion(surface) {
       if (target.matches(dockGrip)) {
         const pick = near ? Math.max : Math.min;
         // The previous sibling can be the entire pinned group.
+        const geometry = active?.geometry;
         const gap = geometry?.grips.find(entry => entry.grip === target)?.gap;
         if (gap != null) {
           for (const index of [gap - 1, gap]) {
@@ -3369,6 +3370,7 @@ function dockMotion(surface) {
       delay = win.setTimeout(() => {
         // A lifted face can reach the pointer before the browser dispatches
         // pointerover. Check once when the gutter grace period expires.
+        const {run, pointer, fixed} = active ?? {};
         if (lane === run && pointer && !pointer.layer && !fixed && !keyboard) {
           const hit = surface.ownerDocument.elementFromPoint(pointer.x, pointer.y);
           if (hit && lane.contains(hit) && hit.closest(shortcut)) return offerHint({target:hit});
@@ -3389,7 +3391,7 @@ function dockMotion(surface) {
   // Transforming a tile can generate pointer boundary events even though the
   // mouse hasn't moved. Only real input takes over from keyboard navigation.
   surface.addEventListener('pointerover', event => {
-    if (!pointer?.layer) offerHint(event);
+    if (!active?.pointer?.layer) offerHint(event);
   });
   surface.addEventListener('focusin', event => {
     if (!event.target.matches?.(shortcut) || !event.target.matches(':focus-visible')) return;
@@ -3398,8 +3400,8 @@ function dockMotion(surface) {
   });
   surface.addEventListener('focusout', event => {
     exitHint(event);
-    if (pointer?.layer?.contains(event.target)) {
-      leave();
+    if (active?.pointer?.layer?.contains(event.target)) {
+      active.leave();
       resumeHover = true;
     }
   });
@@ -3435,7 +3437,7 @@ function dockMotion(surface) {
       return;
     }
     hideHint();
-    if (pointer?.layer) move(event);
+    if (active?.pointer?.layer) move(event);
     rolling = {lane, smooth, to, x:event.clientX, y:event.clientY};
     // Even in reduced motion a wheel step must land immediately. Native
     // vertical wheel scrolling can animate independently of the preference.
@@ -3459,10 +3461,7 @@ function dockMotion(surface) {
   // Scrolling a document (including follow-end during a streamed reply)
   // doesn't move the dock. Keep its label and cached anchors intact.
   surface.addEventListener('scroll', event => {
-    if (run && event.target === run && geometry && !geometry.stale) {
-      geometry.scrolled = true;
-      if (pointer) schedule();
-    } else if (run && event.target.contains(run)) invalidate();
+    for (const wave of waves.values()) wave.scroll(event.target);
     if (!target || !event.target.contains(target)) return;
     if (keyboard && target === surface.ownerDocument.activeElement) {
       hintFrame ??= win.requestAnimationFrame(showHint);
@@ -3477,296 +3476,371 @@ function dockMotion(surface) {
   });
   win.addEventListener('blur', hideHint);
   win.addEventListener('resize', hideHint);
-  let run = null, pointer, frame, pressed, fixed = false;
-  let geometry, lastTime, axis, strength = 0, velocity = 0, leaving = false;
-  // The wave transforms the children. The resting layers never move with it.
-  // Remeasure only when layout or a shell update changes their anchors.
-  const observer = new win.ResizeObserver(invalidate);
-  function schedule() {
-    if (frame || pressed != null) return;
-    lastTime ??= win.performance.now();
-    frame = win.requestAnimationFrame(paint);
-  }
-  function invalidate() {
-    if (geometry) geometry.stale = true;
-    if (run && pointer && !fixed) schedule();
-  }
-  // Scrolling the strip translates all resting slots equally. Read one
-  // anchor in viewport pixels so zoom, RTL and fractional scroll offsets
-  // use the same coordinates as the pointer.
-  function followStrip() {
-    const {items, vertical} = geometry;
-    const first = items[0];
-    const rect = first.layer.getBoundingClientRect();
-    const delta = (vertical ? rect.top + rect.height / 2 : rect.left + rect.width / 2) - first.center;
-    for (const item of items) item.center += delta;
-    geometry.scrolled = false;
-  }
-  function resetWave() {
-    if (frame) win.cancelAnimationFrame(frame);
-    observer.disconnect();
-    const body = run?.closest('.w-chrome-body');
-    if (run && !fixed) {
-      body?.style.removeProperty('--dock-bleed');
-      body?.style.removeProperty('--dock-stretch');
-      body?.style.removeProperty('--dock-offset');
-      for (const grip of run.querySelectorAll('.w-drawing[data-drag-start]')) grip.style.removeProperty('--grip-shift');
-      body?.style.removeProperty('--handle-shift');
-      run.removeAttribute('data-wave-room');
-      for (const layer of run.querySelectorAll('.w-layer:has(> .w-magnify)')) {
-        layer.style.removeProperty('--dock-light');
-        layer.style.removeProperty('--dock-lift');
-        layer.style.removeProperty('--dock-shift');
-      }
+  // Only the current dock owns input and the label. Keep a previous dock
+  // alive just until its return settles so a fast crossing or reversal
+  // never snaps the icons, divider or glass back to their resting sizes.
+  const waves = new Map();
+  let active = null;
+  function createWave(run) {
+    let pointer, frame, pressed, fixed = false;
+    let geometry, lastTime, axis, strength = 0, velocity = 0, leaving = false;
+    // The wave transforms the children. The resting layers never move with it.
+    // Remeasure only when layout or a shell update changes their anchors.
+    const observer = new win.ResizeObserver(invalidate);
+    function schedule() {
+      if (frame || pressed != null) return;
+      lastTime ??= win.performance.now();
+      frame = win.requestAnimationFrame(paint);
     }
-    strength = velocity = 0;
-    leaving = false;
-    axis = lastTime = geometry = frame = null;
-  }
-  function stop() {
-    resetWave();
-    run = pointer = pressed = null;
-    fixed = false;
-  }
-  function leave() {
-    if (!run || !strength) return stop();
-    pointer = null;
-    leaving = true;
-    schedule();
-  }
-  function measure() {
-    const tiles = run.querySelectorAll('.w-layer > .w-magnify');
-    if (!tiles.length) return null;
-    const vertical = tiles[0].classList.contains('vertical');
-    const span = vertical ? 'offsetHeight' : 'offsetWidth';
-    const items = Array.from(tiles, tile => {
-      const layer = tile.parentElement;
-      const rect = settlingSlots.get(layer) ?? layer.getBoundingClientRect();
-      const extent = vertical ? rect.height : rect.width;
-      const center = (vertical ? rect.top : rect.left) + extent / 2;
-      const grow = Number(tile.style.getPropertyValue('--grow'));
-      const button = tile.querySelector(':scope > button');
-      // The size slider zooms each tile, while offsetWidth/Height report
-      // its unzoomed size. Keep two pixels of breathing room per button.
-      const inset = button && grow && tile[span]
-        ? Math.max(0, extent * (1 - button[span] / tile[span]) - 2) : 0;
-      return {layer, button, rect, center, extent, grow, inset};
-    });
-    // A dock has either a divider or a resize handle at each end.
-    // Record the gap each one occupies in physical order, including RTL.
-    const reversed = items.length > 1 ? items[0].center > items.at(-1).center
-      : !vertical && win.getComputedStyle(run).direction === 'rtl';
-    if (reversed) items.reverse();
-    const grips = Array.from(run.querySelectorAll('.w-drawing[data-drag-start]'), grip => {
-      const after = reversed ? win.Node.DOCUMENT_POSITION_FOLLOWING : win.Node.DOCUMENT_POSITION_PRECEDING;
-      const index = items.findIndex(item => item.layer.compareDocumentPosition(grip) & after);
-      return {grip, gap:index < 0 ? items.length : index};
-    });
-    // Live app updates can invalidate the resting measurements mid-flight.
-    // Carry motion only for the same tiles still occupying the same slots.
-    if (geometry?.vertical === vertical) {
-      items.forEach((item, i) => {
-        const previous = geometry.items[i];
-        if (previous?.layer === item.layer) item.weight = previous.weight;
+    function invalidate() {
+      if (geometry) geometry.stale = true;
+      if (pointer && !fixed) schedule();
+    }
+    // Scrolling the strip translates all resting slots equally. Read one
+    // anchor in viewport pixels so zoom, RTL and fractional scroll offsets
+    // use the same coordinates as the pointer.
+    function followStrip() {
+      const {items, vertical} = geometry;
+      const first = items[0];
+      const rect = first.layer.getBoundingClientRect();
+      const delta = (vertical ? rect.top + rect.height / 2 : rect.left + rect.width / 2) - first.center;
+      for (const item of items) item.center += delta;
+      geometry.scrolled = false;
+    }
+    function resetWave() {
+      if (frame) win.cancelAnimationFrame(frame);
+      observer.disconnect();
+      const body = run.closest('.w-chrome-body');
+      if (!fixed) {
+        body?.style.removeProperty('--dock-bleed');
+        body?.style.removeProperty('--dock-stretch');
+        body?.style.removeProperty('--dock-offset');
+        for (const grip of run.querySelectorAll('.w-drawing[data-drag-start]')) grip.style.removeProperty('--grip-shift');
+        body?.style.removeProperty('--handle-shift');
+        run.removeAttribute('data-wave-room');
+        for (const layer of run.querySelectorAll('.w-layer:has(> .w-magnify)')) {
+          layer.style.removeProperty('--dock-light');
+          layer.style.removeProperty('--dock-lift');
+          layer.style.removeProperty('--dock-shift');
+        }
+      }
+      strength = velocity = 0;
+      leaving = false;
+      axis = lastTime = geometry = frame = null;
+    }
+    function stop() {
+      pointer = pressed = null;
+      resetWave();
+      waves.delete(run);
+      if (active === wave) active = null;
+    }
+    function leave() {
+      if (!strength) return stop();
+      pointer = null;
+      leaving = true;
+      schedule();
+    }
+    function measure() {
+      const tiles = run.querySelectorAll('.w-layer > .w-magnify');
+      if (!tiles.length) return null;
+      const vertical = tiles[0].classList.contains('vertical');
+      const span = vertical ? 'offsetHeight' : 'offsetWidth';
+      const items = Array.from(tiles, tile => {
+        const layer = tile.parentElement;
+        const rect = settlingSlots.get(layer) ?? layer.getBoundingClientRect();
+        const extent = vertical ? rect.height : rect.width;
+        const center = (vertical ? rect.top : rect.left) + extent / 2;
+        const grow = Number(tile.style.getPropertyValue('--grow'));
+        const button = tile.querySelector(':scope > button');
+        // The size slider zooms each tile, while offsetWidth/Height report
+        // its unzoomed size. Keep two pixels of breathing room per button.
+        const inset = button && grow && tile[span]
+          ? Math.max(0, extent * (1 - button[span] / tile[span]) - 2) : 0;
+        return {layer, button, rect, center, extent, grow, inset};
       });
-    }
-    const body = run.closest('.w-chrome-body');
-    const bounds = body?.getBoundingClientRect();
-    const hasHandle = !!body?.querySelector('[data-edge-handle]');
-    const band = vertical && body?.parentElement.matches('.w-layer > .w-col[data-at="center"]')
-      ? body.parentElement : surface;
-    const host = band.getBoundingClientRect();
-    const start = bounds ? (vertical ? bounds.top - host.top : bounds.left - host.left) : 0;
-    const end = bounds ? (vertical ? host.bottom - bounds.bottom : host.right - bounds.right) : 0;
-    const stretch = body?.classList.contains('rounded') && run.firstElementChild?.[span] <= run[span];
-    const fade = win.getComputedStyle(run).getPropertyValue('--tilo-fade').trim() || '130ms';
-    const duration = parseFloat(fade) * (fade.endsWith('ms') ? 1 : 1000);
-    const slack = items.reduce((sum, item) => sum + item.inset, 0);
-    // Allow for the peak and both shoulders once per layout. The glass
-    // underneath can then stay at a constant resolution throughout a sweep.
-    const bleed = stretch && body.hasAttribute('data-glass')
-      ? Math.ceil(items.reduce((peak,item) => Math.max(peak,item.extent * item.grow), 0) * 2.5) : 0;
-    const split = grips.find(g => g.gap > 0 && g.gap < items.length)?.gap;
-    // For a divided shelf spend the gaps before expanding by more than
-    // one button. Otherwise every distant app travels a full slot as
-    // the peak passes from the pinned group to the running group.
-    const divider = split > 0 ? Math.min(items[split - 1].extent - items[split - 1].inset,
-      items[split].extent - items[split].inset) : Infinity;
-    return {vertical, items, grips, split, body, hasHandle, balance:geometry?.vertical === vertical ? geometry.balance : undefined,
-      start: Math.max(0, start - 4), end: Math.max(0, end - 4),
-      stretch, slack, divider, bleed, size: body?.[span], duration};
-  }
-  // A shell patch replaces inline styles. Reapply a held wave without
-  // advancing it or remeasuring the handle under the pointer.
-  function applyWave(restore) {
-    const {body, size, vertical, items, wave:{room,offset,extraSpace}} = geometry;
-    if (body) {
-      for (const {grip, gap} of geometry.grips) {
-        const advance = items[gap]?.start ?? extraSpace;
-        grip.style.setProperty('--grip-shift', (offset + advance) + 'px');
+      // A dock has either a divider or a resize handle at each end.
+      // Record the gap each one occupies in physical order, including RTL.
+      const reversed = items.length > 1 ? items[0].center > items.at(-1).center
+        : !vertical && win.getComputedStyle(run).direction === 'rtl';
+      if (reversed) items.reverse();
+      const grips = Array.from(run.querySelectorAll('.w-drawing[data-drag-start]'), grip => {
+        const after = reversed ? win.Node.DOCUMENT_POSITION_FOLLOWING : win.Node.DOCUMENT_POSITION_PRECEDING;
+        const index = items.findIndex(item => item.layer.compareDocumentPosition(grip) & after);
+        return {grip, gap:index < 0 ? items.length : index};
+      });
+      // Live app updates can invalidate the resting measurements mid-flight.
+      // Carry motion only for the same tiles still occupying the same slots.
+      if (geometry?.vertical === vertical) {
+        items.forEach((item, i) => {
+          const previous = geometry.items[i];
+          if (previous?.layer === item.layer) item.weight = previous.weight;
+        });
       }
-      if (geometry.bleed) body.style.setProperty('--dock-bleed', geometry.bleed + 'px');
-      if (geometry.hasHandle) body.style.setProperty('--handle-shift', (room ? offset : 0) + 'px');
-      body.style.setProperty('--dock-offset', (room ? extraSpace * .5 + offset : 0) + 'px');
-      body.style.setProperty('--dock-stretch', room ? 1 + extraSpace / size : 1);
-      run.toggleAttribute('data-wave-room', !!room);
+      const body = run.closest('.w-chrome-body');
+      const bounds = body?.getBoundingClientRect();
+      const hasHandle = !!body?.querySelector('[data-edge-handle]');
+      const band = vertical && body?.parentElement.matches('.w-layer > .w-col[data-at="center"]')
+        ? body.parentElement : surface;
+      const host = band.getBoundingClientRect();
+      const start = bounds ? (vertical ? bounds.top - host.top : bounds.left - host.left) : 0;
+      const end = bounds ? (vertical ? host.bottom - bounds.bottom : host.right - bounds.right) : 0;
+      const stretch = body?.classList.contains('rounded') && run.firstElementChild?.[span] <= run[span];
+      const fade = win.getComputedStyle(run).getPropertyValue('--tilo-fade').trim() || '130ms';
+      const duration = parseFloat(fade) * (fade.endsWith('ms') ? 1 : 1000);
+      const slack = items.reduce((sum, item) => sum + item.inset, 0);
+      // Allow for the peak and both shoulders once per layout. The glass
+      // underneath can then stay at a constant resolution throughout a sweep.
+      const bleed = stretch && body.hasAttribute('data-glass')
+        ? Math.ceil(items.reduce((peak,item) => Math.max(peak,item.extent * item.grow), 0) * 2.5) : 0;
+      const split = grips.find(g => g.gap > 0 && g.gap < items.length)?.gap;
+      // For a divided shelf spend the gaps before expanding by more than
+      // one button. Otherwise every distant app travels a full slot as
+      // the peak passes from the pinned group to the running group.
+      const divider = split > 0 ? Math.min(items[split - 1].extent - items[split - 1].inset,
+        items[split].extent - items[split].inset) : Infinity;
+      return {vertical, items, grips, split, body, hasHandle, balance:geometry?.vertical === vertical ? geometry.balance : undefined,
+        start: Math.max(0, start - 4), end: Math.max(0, end - 4),
+        stretch, slack, divider, bleed, size: body?.[span], duration};
     }
-    for (const item of items) {
-      const {layer, lift, extent, advance, center, trackLight} = item;
-      const shift = offset + advance;
-      // Most icons in a long run only slide. Leave the resting face and
-      // its descendants alone when the pointer moves over a distant app.
-      if (restore || item.lastShift !== shift) {
-        const percent = extent ? shift / extent * 100 : 0;
-        layer.style.setProperty('--dock-shift', percent.toFixed(3) + '%');
-        item.lastShift = shift;
+    // A shell patch replaces inline styles. Reapply a held wave without
+    // advancing it or remeasuring the handle under the pointer.
+    function applyWave(restore) {
+      const {body, size, vertical, items, wave:{room,offset,extraSpace}} = geometry;
+      if (body) {
+        for (const {grip, gap} of geometry.grips) {
+          const advance = items[gap]?.start ?? extraSpace;
+          grip.style.setProperty('--grip-shift', (offset + advance) + 'px');
+        }
+        if (geometry.bleed) body.style.setProperty('--dock-bleed', geometry.bleed + 'px');
+        if (geometry.hasHandle) body.style.setProperty('--handle-shift', (room ? offset : 0) + 'px');
+        body.style.setProperty('--dock-offset', (room ? extraSpace * .5 + offset : 0) + 'px');
+        body.style.setProperty('--dock-stretch', room ? 1 + extraSpace / size : 1);
+        run.toggleAttribute('data-wave-room', !!room);
       }
-      if (restore || item.lastLift !== lift) {
-        layer.style.setProperty('--dock-lift', lift.toFixed(4));
-        item.lastLift = lift;
-      }
-      if (trackLight && lift > 0) {
-        const position = Math.max(-.5, Math.min(.5, (axis - center - shift) / (extent * (1 + lift))));
-        layer.style.setProperty('--dock-light', vertical
-          ? '16% ' + (38 + 56 * position).toFixed(1) + '%'
-          : (50 + 68 * position).toFixed(1) + '% 0%');
-      }
-    }
-  }
-  function paint(now) {
-    frame = null;
-    if (!surface.contains(run) || reduced.matches) return stop();
-    if (!geometry || geometry.stale) geometry = measure();
-    else if (geometry.scrolled) followStrip();
-    if (!geometry) return stop();
-    const {vertical, items, start, end, stretch, slack, size, duration} = geometry;
-    // One time-based response for the shelf, grip, running marks and icons.
-    // Tracking is faster than the initial lift. Reverse in place on re-entry.
-    // Input can arrive after the timestamp of the upcoming frame.
-    const dt = Math.max(1, now - lastTime);
-    lastTime = now;
-    const goal = leaving ? 0 : 1;
-    // Resolve focus against the resting layer on every layout change. Browser
-    // focus scrolling and live dock edits can both move it under the wave.
-    const aim = pointer?.layer ? items.find(item => item.layer === pointer.layer)?.center
-      : pointer ? (vertical ? pointer.y : pointer.x) : axis;
-    if (aim == null) return stop();
-    // Ease each face independently on the way to its new size.
-    // An End key or a fast reversal must never lift all the apps in between.
-    // Sample once per frame irrespective of the number of tiles.
-    const tracking = duration ? Math.exp(-dt * 9 / duration) : 0;
-    axis = aim;
-    // Solve one critically damped spring for the whole shelf. A reversal
-    // starts at the painted height without coasting away from the pointer.
-    // Integrate elapsed time exactly so faster displays see the same arc.
-    if (velocity * (goal - strength) < 0) velocity = 0;
-    if (duration && strength !== goal) {
-      const rate = 7 / duration;
-      const decay = Math.exp(-rate * dt);
-      const distance = strength - goal;
-      const slope = velocity + rate * distance;
-      strength = goal + (distance + slope * dt) * decay;
-      velocity = (velocity - rate * slope * dt) * decay;
-    }
-    if (!duration || Math.abs(strength - goal) < .003) {
-      strength = goal;
-      velocity = 0;
-    }
-    if (leaving && !strength) return stop();
-    let requested = 0, moving = false;
-    for (const item of items) {
-      // On exit shrink the wave that was actually painted. Continuing
-      // toward the last sample can lift a new tile after the hand has left.
-      if (leaving) {
-        item.trackLight = false;
-        item.weight ??= 0;
-        requested += item.extent * item.weight;
-        continue;
-      }
-      const distance = Math.abs(axis - item.center);
-      // Same compact, twice-differentiable curve as Magnify::target.
-      const t = item.extent ? Math.max(0, 1 - distance / (2.25 * item.extent)) : 0;
-      const wanted = item.grow * t ** 3 * (10 + t * (6 * t - 15));
-      // Keep the highlight in place while an outgoing face settles.
-      // A jump to a distant tile must not swing its light across the icon.
-      item.trackLight = wanted > 0;
-      const remaining = ((item.weight ?? wanted) - wanted) * tracking;
-      item.weight = Math.abs(remaining) < .0003 ? wanted : wanted + remaining;
-      if (item.weight !== wanted) moving = true;
-      requested += item.extent * item.weight;
-    }
-    // A shelf that fits at rest must still fit at full lift. Spend the
-    // empty inset around buttons before limiting growth. Never shrink a
-    // button or take space from the grip or a live preview.
-    const room = stretch && size && requested > 0;
-    const available = Math.min(start + end, geometry.divider);
-    const squeeze = room && slack ? Math.min(1, Math.max(0, (requested - available) / slack)) : 0;
-    const gain = room ? Math.min(1, (available + slack) / requested) : 1;
-    let extraSpace = 0, tracked;
-    for (const item of items) {
-      item.lift = item.weight * strength * gain;
-      const extra = item.extent * item.lift - strength * squeeze * item.inset;
-      item.start = extraSpace;
-      item.advance = extraSpace + extra / 2;
-      if (item.button === target) tracked = item;
-      extraSpace += extra;
-    }
-    // At either end grow inward so the first and last targets stay
-    // reachable in a scrolling lane. Keep the middle of the run centred.
-    const edge = item => Math.max(0, 1 - Math.abs(axis - item.center) / Math.max(1, item.extent));
-    const desired = leaving ? (geometry.balance ?? .5)
-      : (1 - edge(items[0]) + edge(items.at(-1))) / 2;
-    const drift = ((geometry.balance ?? desired) - desired) * tracking;
-    geometry.balance = Math.abs(drift) < .0003 ? desired : desired + drift;
-    if (!room && geometry.balance !== desired) moving = true;
-    const balance = room && extraSpace > 0
-      ? Math.min(start / extraSpace, Math.max(0.5, 1 - end / extraSpace))
-      : geometry.balance;
-    let offset = -extraSpace * balance;
-    // A divider between pinned and running apps can travel farther than
-    // half a slot. Keep it clear of both resting centres on a fast jump,
-    // spending only the space the floating shelf actually has.
-    if (room && Number.isFinite(geometry.divider)) {
-      const before = items[geometry.split].start;
-      const limit = geometry.divider * .4;
-      const gripShift = Math.max(-limit, Math.min(limit, offset + before));
-      offset = Math.max(-start, Math.min(end - extraSpace, gripShift - before));
-    }
-    // The previous button can slide clear of the pointer before another
-    // boundary event arrives. Transfer its label with the moving faces.
-    if (tracked && pointer && !pointer.layer && hint.isConnected) {
-      const covers = item => Math.abs(axis - item.center - offset - item.advance) <= item.extent * (1 + item.lift) / 2;
-      if (!covers(tracked)) {
-        const next = items.find(covers);
-        if (next?.button) {
-          offerHint({target:next.button});
-          if (target === next.button) tracked = next;
+      for (const item of items) {
+        const {layer, lift, extent, advance, center, trackLight} = item;
+        const shift = offset + advance;
+        // Most icons in a long run only slide. Leave the resting face and
+        // its descendants alone when the pointer moves over a distant app.
+        if (restore || item.lastShift !== shift) {
+          const percent = extent ? shift / extent * 100 : 0;
+          layer.style.setProperty('--dock-shift', percent.toFixed(3) + '%');
+          item.lastShift = shift;
+        }
+        if (restore || item.lastLift !== lift) {
+          layer.style.setProperty('--dock-lift', lift.toFixed(4));
+          item.lastLift = lift;
+        }
+        if (trackLight && lift > 0) {
+          const position = Math.max(-.5, Math.min(.5, (axis - center - shift) / (extent * (1 + lift))));
+          layer.style.setProperty('--dock-light', vertical
+            ? '16% ' + (38 + 56 * position).toFixed(1) + '%'
+            : (50 + 68 * position).toFixed(1) + '% 0%');
         }
       }
     }
-    // A moving face can claim the pointer during this very frame. Commit
-    // its name and anchor together before writing the new transforms.
-    if (hint.isConnected && tracked && hintFrame) {
-      win.cancelAnimationFrame(hintFrame);
-      hintFrame = null;
-      renderHint(tracked, offset);
-    } else if (hint.isConnected && !hintFrame) placeHint(tracked, offset);
-    geometry.wave = {room, offset, extraSpace};
-    applyWave(false);
-    if (strength !== goal || moving) schedule();
-    else {
-      lastTime = null;
-      // A jump or keyboard handoff can move a different app under a
-      // stationary pointer without another pointerover. Resolve once at
-      // rest, never on every frame, and respect a dismissed label.
-      if (pointer && !pointer.layer && (pointer.handoff || target)) {
-        pointer.handoff = false;
-        const hit = surface.ownerDocument.elementFromPoint(pointer.x, pointer.y);
-        if (hit && run.contains(hit)) offerHint({target:hit});
-        else hideHint();
+    function paint(now) {
+      frame = null;
+      if (!surface.contains(run) || reduced.matches) return stop();
+      if (!geometry || geometry.stale) geometry = measure();
+      else if (geometry.scrolled) followStrip();
+      if (!geometry) return stop();
+      const {vertical, items, start, end, stretch, slack, size, duration} = geometry;
+      // One time-based response for the shelf, grip, running marks and icons.
+      // Tracking is faster than the initial lift. Reverse in place on re-entry.
+      // Input can arrive after the timestamp of the upcoming frame.
+      const dt = Math.max(1, now - lastTime);
+      lastTime = now;
+      const goal = leaving ? 0 : 1;
+      // Resolve focus against the resting layer on every layout change. Browser
+      // focus scrolling and live dock edits can both move it under the wave.
+      const aim = pointer?.layer ? items.find(item => item.layer === pointer.layer)?.center
+        : pointer ? (vertical ? pointer.y : pointer.x) : axis;
+      if (aim == null) return stop();
+      // Ease each face independently on the way to its new size.
+      // An End key or a fast reversal must never lift all the apps in between.
+      // Sample once per frame irrespective of the number of tiles.
+      const tracking = duration ? Math.exp(-dt * 9 / duration) : 0;
+      axis = aim;
+      // Solve one critically damped spring for the whole shelf. A reversal
+      // starts at the painted height without coasting away from the pointer.
+      // Integrate elapsed time exactly so faster displays see the same arc.
+      if (velocity * (goal - strength) < 0) velocity = 0;
+      if (duration && strength !== goal) {
+        const rate = 7 / duration;
+        const decay = Math.exp(-rate * dt);
+        const distance = strength - goal;
+        const slope = velocity + rate * distance;
+        strength = goal + (distance + slope * dt) * decay;
+        velocity = (velocity - rate * slope * dt) * decay;
       }
-      if (hint.isConnected) hintFrame ??= win.requestAnimationFrame(showHint);
+      if (!duration || Math.abs(strength - goal) < .003) {
+        strength = goal;
+        velocity = 0;
+      }
+      if (leaving && !strength) return stop();
+      let requested = 0, moving = false;
+      for (const item of items) {
+        // On exit shrink the wave that was actually painted. Continuing
+        // toward the last sample can lift a new tile after the hand has left.
+        if (leaving) {
+          item.trackLight = false;
+          item.weight ??= 0;
+          requested += item.extent * item.weight;
+          continue;
+        }
+        const distance = Math.abs(axis - item.center);
+        // Same compact, twice-differentiable curve as Magnify::target.
+        const t = item.extent ? Math.max(0, 1 - distance / (2.25 * item.extent)) : 0;
+        const wanted = item.grow * t ** 3 * (10 + t * (6 * t - 15));
+        // Keep the highlight in place while an outgoing face settles.
+        // A jump to a distant tile must not swing its light across the icon.
+        item.trackLight = wanted > 0;
+        const remaining = ((item.weight ?? wanted) - wanted) * tracking;
+        item.weight = Math.abs(remaining) < .0003 ? wanted : wanted + remaining;
+        if (item.weight !== wanted) moving = true;
+        requested += item.extent * item.weight;
+      }
+      // A shelf that fits at rest must still fit at full lift. Spend the
+      // empty inset around buttons before limiting growth. Never shrink a
+      // button or take space from the grip or a live preview.
+      const room = stretch && size && requested > 0;
+      const available = Math.min(start + end, geometry.divider);
+      const squeeze = room && slack ? Math.min(1, Math.max(0, (requested - available) / slack)) : 0;
+      const gain = room ? Math.min(1, (available + slack) / requested) : 1;
+      let extraSpace = 0, tracked;
+      for (const item of items) {
+        item.lift = item.weight * strength * gain;
+        const extra = item.extent * item.lift - strength * squeeze * item.inset;
+        item.start = extraSpace;
+        item.advance = extraSpace + extra / 2;
+        if (item.button === target) tracked = item;
+        extraSpace += extra;
+      }
+      // At either end grow inward so the first and last targets stay
+      // reachable in a scrolling lane. Keep the middle of the run centred.
+      const edge = item => Math.max(0, 1 - Math.abs(axis - item.center) / Math.max(1, item.extent));
+      const desired = leaving ? (geometry.balance ?? .5)
+        : (1 - edge(items[0]) + edge(items.at(-1))) / 2;
+      const drift = ((geometry.balance ?? desired) - desired) * tracking;
+      geometry.balance = Math.abs(drift) < .0003 ? desired : desired + drift;
+      if (!room && geometry.balance !== desired) moving = true;
+      const balance = room && extraSpace > 0
+        ? Math.min(start / extraSpace, Math.max(0.5, 1 - end / extraSpace))
+        : geometry.balance;
+      let offset = -extraSpace * balance;
+      // A divider between pinned and running apps can travel farther than
+      // half a slot. Keep it clear of both resting centres on a fast jump,
+      // spending only the space the floating shelf actually has.
+      if (room && Number.isFinite(geometry.divider)) {
+        const before = items[geometry.split].start;
+        const limit = geometry.divider * .4;
+        const gripShift = Math.max(-limit, Math.min(limit, offset + before));
+        offset = Math.max(-start, Math.min(end - extraSpace, gripShift - before));
+      }
+      // The previous button can slide clear of the pointer before another
+      // boundary event arrives. Transfer its label with the moving faces.
+      if (tracked && pointer && !pointer.layer && hint.isConnected) {
+        const covers = item => Math.abs(axis - item.center - offset - item.advance) <= item.extent * (1 + item.lift) / 2;
+        if (!covers(tracked)) {
+          const next = items.find(covers);
+          if (next?.button) {
+            offerHint({target:next.button});
+            if (target === next.button) tracked = next;
+          }
+        }
+      }
+      // A moving face can claim the pointer during this very frame. Commit
+      // its name and anchor together before writing the new transforms.
+      if (active === wave && hint.isConnected && tracked && hintFrame) {
+        win.cancelAnimationFrame(hintFrame);
+        hintFrame = null;
+        renderHint(tracked, offset);
+      } else if (active === wave && hint.isConnected && !hintFrame) placeHint(tracked, offset);
+      geometry.wave = {room, offset, extraSpace};
+      applyWave(false);
+      if (strength !== goal || moving) schedule();
+      else {
+        lastTime = null;
+        // A jump or keyboard handoff can move a different app under a
+        // stationary pointer without another pointerover. Resolve once at
+        // rest, never on every frame, and respect a dismissed label.
+        if (pointer && !pointer.layer && (pointer.handoff || target)) {
+          pointer.handoff = false;
+          const hit = surface.ownerDocument.elementFromPoint(pointer.x, pointer.y);
+          if (hit && run.contains(hit)) offerHint({target:hit});
+          else hideHint();
+        }
+        if (hint.isConnected) hintFrame ??= win.requestAnimationFrame(showHint);
+      }
     }
+    function refreshLane() {
+      if (!surface.contains(run)) return stop();
+      const nowFixed = !run.querySelector('.w-magnify:not([data-fixed])');
+      if (nowFixed && leaving) return stop();
+      if (nowFixed && !fixed) resetWave();
+      fixed = nowFixed;
+      if (!fixed) {
+        if (geometry?.wave && (!pointer || pressed != null)) applyWave(true);
+        observer.observe(run);
+        observer.observe(surface);
+        if (run.firstElementChild) observer.observe(run.firstElementChild);
+        invalidate();
+      }
+    }
+    function scroll(node) {
+      if (node === run && geometry && !geometry.stale) {
+        geometry.scrolled = true;
+        if (pointer) schedule();
+      } else if (node.contains(run)) invalidate();
+    }
+    function track(event, fresh) {
+      if (event.target.closest?.('.w-drawing[data-drag-start]')) {
+        // Keep the grip under the hand until it leaves or returns to a tile.
+        if (frame) win.cancelAnimationFrame(frame);
+        frame = pointer = lastTime = null;
+        leaving = false;
+        if (fresh) refreshLane();
+        return;
+      }
+      // Crossing the thickness of a stationary dock changes the hit label
+      // but not the wave. Leave the settled transforms alone.
+      if (event.type === 'pointermove' && pointer && !pointer.layer && !frame &&
+          geometry && !geometry.stale && (geometry.vertical ? event.clientY : event.clientX) === axis) return;
+      pointer = event.type === 'focusin'
+        ? {layer:event.target.closest('.w-layer')}
+        : {x:event.clientX, y:event.clientY, handoff:pointer?.handoff};
+      leaving = false;
+      if (fresh) refreshLane();
+      else if (!fixed) schedule();
+    }
+    // The next frame can move a different icon under a stationary pointer.
+    // Hold the entire lane where it was hit. Keep native click cancellation
+    // and let the reorder gesture take over if the pointer actually moves.
+    function hold(event) {
+      if (fixed || event.button !== 0 || !event.isPrimary ||
+          !event.target.closest?.(shortcut) || !run.contains(event.target)) return;
+      pressed = event.pointerId;
+      if (frame) win.cancelAnimationFrame(frame);
+      frame = lastTime = null;
+    }
+    function release(event) {
+      if (pressed == null || pressed !== event.pointerId || event.button !== 0) return;
+      pressed = null;
+      if (!event.composedPath().includes(run)) leave();
+      else move(event);
+    }
+    const wave = {
+      run, track, leave, stop, refreshLane, scroll, hold, release,
+      get geometry() { return geometry; },
+      get pointer() { return pointer; },
+      get fixed() { return fixed; },
+      get pressed() { return pressed; },
+    };
+    return wave;
+  }
+  function stop() {
+    for (const wave of waves.values()) wave.stop();
   }
   // A live view can redraw for an unread count or a clock tick. Respect
   // manual scrolling until a different item becomes the requested one.
@@ -3794,68 +3868,32 @@ function dockMotion(surface) {
     if (hint.isConnected) hintFrame ??= win.requestAnimationFrame(showHint);
     // Recheck after a live editor change. Fixed taskbars need no geometry
     // reads or animation frame on pointer moves.
-    if (!run) return;
-    if (!surface.contains(run)) return stop();
-    const nowFixed = !run.querySelector('.w-magnify:not([data-fixed])');
-    if (nowFixed && !fixed) resetWave();
-    fixed = nowFixed;
-    if (!fixed) {
-      if (geometry?.wave && (!pointer || pressed != null)) applyWave(true);
-      observer.observe(run);
-      observer.observe(surface);
-      if (run.firstElementChild) observer.observe(run.firstElementChild);
-      invalidate();
-    }
+    for (const wave of waves.values()) wave.refreshLane();
   }
   function move(event) {
     if (event.target.closest?.('[data-sorting]')) return;
-    const next = laneOf(event.target);
-    if (event.target.closest?.('.w-drawing[data-drag-start]')) {
-      // The grip moves with the end of the wave. Keep that position
-      // under the hand until it leaves the lane or moves back to a tile.
-      if (next !== run) return stop();
-      if (frame) win.cancelAnimationFrame(frame);
-      frame = pointer = lastTime = null;
-      leaving = false;
-      return;
-    }
-    if (!next) return run && leave();
-    const entered = next !== run;
-    if (entered) {
-      stop();
-      if (!next.querySelector('.w-magnify')) return;
-      run = next;
-    }
     if (event.pointerType === 'touch' || reduced.matches) return stop();
-    // Crossing the thickness of a stationary dock changes the hit label
-    // but not the wave. Leave the settled transforms alone.
-    if (event.type === 'pointermove' && pointer && !pointer.layer && !frame &&
-        geometry && !geometry.stale && (geometry.vertical ? event.clientY : event.clientX) === axis) return;
-    pointer = event.type === 'focusin'
-      ? {layer:event.target.closest('.w-layer')}
-      : {x:event.clientX, y:event.clientY, handoff:pointer?.handoff};
-    leaving = false;
-    if (entered) refresh();
-    else if (!fixed) schedule();
+    const next = laneOf(event.target);
+    if (!next) return active?.leave();
+    if (next === active?.run) return active.track(event, false);
+    if (active?.pressed != null) return;
+    active?.leave();
+    // A returning lane still observes its anchors. Reuse them on reversal
+    // without synchronously measuring every tile after the last frame.
+    const returning = waves.get(next);
+    if (!returning && !next.querySelector('.w-magnify')) return;
+    active = returning ?? createWave(next);
+    if (!returning) waves.set(next, active);
+    active.track(event, !returning);
   }
-  // The next frame can move a different icon under a stationary pointer.
-  // Hold the entire lane where it was hit. Keep native click cancellation
-  // and let the reorder gesture take over if the pointer actually moves.
   function hold(event) {
-    if (!run || fixed || event.button !== 0 || !event.isPrimary ||
-        !event.target.closest?.(shortcut) || !run.contains(event.target)) return;
-    pressed = event.pointerId;
-    if (frame) win.cancelAnimationFrame(frame);
-    frame = lastTime = null;
+    active?.hold(event);
   }
   function release(event) {
-    if (pressed == null || pressed !== event.pointerId || event.button !== 0) return;
-    pressed = null;
-    if (!event.composedPath().includes(run)) leave();
-    else move(event);
+    active?.release(event);
   }
   function cancel(event) {
-    if (pressed === event.pointerId || event.composedPath().includes(surface)) stop();
+    if (active?.pressed === event.pointerId || event.composedPath().includes(surface)) stop();
   }
   surface.addEventListener('pointerdown', hold);
   win.addEventListener('pointerup', release, true);
@@ -3894,35 +3932,36 @@ function dockMotion(surface) {
     for (const part of tile.querySelectorAll(':scope > button > *')) lift(part);
   });
   surface.addEventListener('pointerover', event => {
-    if (!pointer?.layer) move(event);
+    if (!active?.pointer?.layer) move(event);
   });
   // Blur and reduced motion reset the wave without necessarily moving
   // the cursor off the button. Resume on actual input, even when there
   // is no new pointerover. A preference event can follow that input.
   function suspend(event) {
     if (event.type === 'blur' || reduced.matches) stop();
-    resumeHover = !run;
+    resumeHover = !active;
   }
   surface.addEventListener('pointermove', event => {
-    const resume = resumeHover && !pointer;
+    const resume = resumeHover && !active?.pointer;
     resumeHover = false;
-    if (resume || (!run && target && !reduced.matches && target.matches(shortcut))) {
+    if (resume || (!active && target && !reduced.matches && target.matches(shortcut))) {
       if (event.buttons || event.pointerType === 'touch') return;
       offerHint(event);
       return move(event);
     }
-    if (!run) return;
-    const handoff = pointer?.layer || pointer?.handoff;
-    if (pointer?.layer) {
+    if (!active) return;
+    const handoff = active?.pointer?.layer || active.pointer?.handoff;
+    if (active?.pointer?.layer) {
       hideHint();
       offerHint(event);
     }
     move(event);
+    const pointer = active?.pointer;
     if (handoff && pointer && !pointer.layer && !event.buttons && !target) pointer.handoff = true;
   });
   surface.addEventListener('pointerout', event => {
     if (crossing && !crossing.lane.contains(event.relatedTarget)) crossing = null;
-    if (run && !pointer?.layer && !run.contains(event.relatedTarget)) leave();
+    if (active && !active.pointer?.layer && !active.run.contains(event.relatedTarget)) active.leave();
   });
   reduced.addEventListener('change', suspend);
   win.addEventListener('blur', suspend);
