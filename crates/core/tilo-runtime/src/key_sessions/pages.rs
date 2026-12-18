@@ -1820,17 +1820,12 @@ fn people_section(roster: &[Here], present: &[Present], viewer: Option<&str>) ->
         if let Some(shown) = shown {
             drawn.push(shown);
         }
+        let (name, kind) = person_labels(member, is_viewer(member));
         let _ = write!(
             html,
             "<li class=\"tilo-person\"{present}><span class=\"tilo-person-name\">{name}</span>\
              <span class=\"tilo-person-kind\">{kind}</span>{what}</li>",
             present = if shown.is_some() { " data-present" } else { "" },
-            name = person_label(&member.name),
-            kind = if is_viewer(member) {
-                "You".to_owned()
-            } else {
-                escape(&member.kind)
-            },
             what = what_of(shown),
         );
     }
@@ -1853,14 +1848,22 @@ fn people_section(roster: &[Here], present: &[Present], viewer: Option<&str>) ->
     html
 }
 
-/// Keep an unnamed member recognisable without letting a public key crowd out their activity.
-fn person_label(name: &str) -> String {
-    if name.len() == 64 && name.bytes().all(|b| b.is_ascii_hexdigit()) {
+/// When the roster knows only a public key, lead with the relationship and
+/// keep the key alongside it so unnamed people remain distinguishable.
+fn person_labels(member: &Here, viewer: bool) -> (String, String) {
+    let name = &member.name;
+    if member.kind == "person"
+        && name == &member.who
+        && name.len() == 64
+        && name.bytes().all(|b| b.is_ascii_hexdigit())
+    {
         let (_, suffix) = name.split_at(58);
-        format!(r#"<abbr title="{name}">{name:.6}…{suffix}</abbr>"#)
-    } else {
-        escape(name)
+        let key = format!(r#"<abbr title="{name}">{name:.6}…{suffix}</abbr>"#);
+        let label = if viewer { "You" } else { "Member" };
+        return (label.to_owned(), key);
     }
+    let kind = if viewer { "You" } else { &member.kind };
+    (escape(name), escape(kind))
 }
 
 /// Whether the presence `shown` is the roster's `member`: a person by the root their devices
@@ -3551,6 +3554,21 @@ mod tests {
             agent,
             activity: Some(activity.to_owned()),
         }
+    }
+
+    #[test]
+    fn unnamed_people_keep_distinct_keys_beside_their_labels() {
+        let mine = "b".repeat(64);
+        let other = "a".repeat(64);
+        let roster = [
+            member(&other, &other, "person"),
+            member(&mine, &mine, "person"),
+        ];
+        let html = people_section(&roster, &[], Some(&mine));
+        let (_, after_me) = html.split_once(">You</span>").expect("viewer first");
+        let (me, them) = after_me.split_once(">Member</span>").expect("other member");
+        assert!(me.contains("bbbbbb…bbbbbb"));
+        assert!(them.contains("aaaaaa…aaaaaa"));
     }
 
     #[test]

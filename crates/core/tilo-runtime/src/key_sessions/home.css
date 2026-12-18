@@ -76,7 +76,7 @@
 .tilo-people-count { font-size: 1em; font-weight: 600; margin: 0 0 8px; }
 .tilo-person { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; padding: 5px 0; }
 .tilo-person-name, .tilo-person-what { overflow-wrap: anywhere; }
-.tilo-person-name abbr { text-decoration: none; font-family: var(--tilo-mono); font-size: .9em; }
+.tilo-person-kind abbr { text-decoration: none; font-family: var(--tilo-mono); }
 .tilo-person-kind, .tilo-person-what { font-size: .9em; color: var(--tilo-text-dim); }
 .tilo-person[data-present] .tilo-person-name::before {
     content: "";
