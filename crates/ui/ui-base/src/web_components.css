@@ -2087,6 +2087,12 @@ button.w-change-mark {
   flex: 1 1 0%;
   min-height: 0;
   min-width: 0;
+  /* At the live edge the transcript follows each new line itself. Native
+     anchoring would move it before the frame starts. Keep native anchoring
+     while the reader is looking back, including during pane reflow. */
+  &:has(> .w-history-jump:not([data-show~="latest"])) > .w-docked-content {
+    overflow-anchor: none;
+  }
   & > .w-history-jump {
     position: static;
     height: auto;

@@ -3896,6 +3896,66 @@ test('Assistant keeps the first draft focused as it settles below the reply', as
   }
 });
 
+test('streamed Assistant lines settle together and yield to the reader', async t => {
+  const {css, tab} = await assistantReadingFixture(t);
+  await tab.send('Emulation.setTouchEmulationEnabled', {enabled:true});
+  for (const reduced of [false, true]) {
+    await tab.send('Emulation.setEmulatedMedia', {
+      features:[{name:'prefers-reduced-motion',value:reduced ? 'reduce' : 'no-preference'}],
+    });
+    const result = await tab.evaluate(`(async () => {
+      const {mountTilolangApp} = await import('/shell/tilolang-view.mjs');
+      const style = document.createElement('style');
+      style.textContent = ${JSON.stringify(css)};
+      document.head.append(style);
+      let app;
+      await new Promise(onReady => {
+        app = mountTilolangApp({container:document.body, appDir:'apps/tl/assistant',
+          appId:'so.tilo.assistant', client:{onChanges(){return () => {}; }}, onReady});
+      });
+      try {
+        const write = n => app.setReading('thread',
+          '<div class="w-docked" style="width:340px;height:360px;flex:none">' +
+          '<div class="w-docked-content"><div class="w-vlist" data-page-column data-follow-end="true">' +
+          '<div class="w-msg" data-k="question" style="height:480px">Question</div>' +
+          '<div class="w-msg" data-agent="1" data-k="reply"><p style="line-height:24px">' +
+          'Line<br>'.repeat(n) + 'Writing</p></div></div><div class="w-history-jump">' +
+          '<button data-jump="latest" class="w-btn">Latest</button></div></div></div>');
+        const tick = () => new Promise(requestAnimationFrame);
+        write(2);
+        await tick(); await tick();
+        const pane = app.surface.querySelector('.w-docked-content');
+        const gap = () => pane.scrollHeight - pane.clientHeight - pane.scrollTop;
+        const start = pane.scrollTop;
+        write(4);
+        let intermediate = false;
+        for (let i = 0; i < 40; i++) {
+          await tick();
+          if (gap() <= 1) break;
+          if (pane.scrollTop > start) intermediate = true;
+        }
+        const landed = gap() <= 1 && pane.scrollTop > start;
+        write(5);
+        await tick(); await tick();
+        pane.scrollBy({top:-100,behavior:'instant'});
+        const reading = pane.scrollTop;
+        await tick();
+        write(6);
+        await tick(); await tick();
+        const held = pane.scrollTop === reading && !!app.surface.querySelector('[data-show~="latest"]');
+        pane.scrollTop = pane.scrollHeight;
+        await tick(); await tick();
+        write(7);
+        await tick(); await tick();
+        write(8);
+        for (let i = 0; i < 40 && gap() > 1; i++) await tick();
+        return {intermediate, landed, held, resumed:gap() <= 1};
+      } finally { app.dispose(); style.remove(); }
+    })()`);
+    assert.deepEqual(result, {intermediate:!reduced, landed:true, held:true, resumed:true});
+  }
+});
+
 test('Assistant follows replies and a growing draft until the reader scrolls up', async t => {
   const {css, tab} = await assistantReadingFixture(t);
   for (const reduced of [false, true]) {

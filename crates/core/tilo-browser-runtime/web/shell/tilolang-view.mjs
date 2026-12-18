@@ -4272,6 +4272,8 @@ export function mountTilolangApp({
             ? jump.offsetHeight : 0;
           state.pinned = !state.later &&
             (atPin || pane.scrollHeight - pane.clientHeight - pane.scrollTop <= released + 2);
+          if (!state.pinned) stopGlide();
+          else if (!atPin) state.pinTop = pane.scrollTop;
           showJump();
           if (!frame && !state.pinned && (state.earlier || state.later)) {
             frame = doc.defaultView.requestAnimationFrame(() => {
@@ -4328,18 +4330,59 @@ export function mountTilolangApp({
           const header = event.target.closest?.('.w-disclosure:not([open]) > summary');
           if (header && !event.target.closest('[data-stop-prop]')) state.pinned = false;
         };
-        const pin = () => {
-          if (state.pinned) {
-            pane.scrollTop = pane.scrollHeight;
-            state.pinTop = pane.scrollTop;
+        // The browser lays out streamed text one line at a time. Follow
+        // small advances of the same reply without queuing a scroll for
+        // each token. A new message, reflow or keyboard resize pins at once.
+        const win = doc.defaultView;
+        const motion = win.matchMedia('(prefers-reduced-motion: no-preference)');
+        let glide, previousReply, width, height;
+        function stopGlide() {
+          if (glide) win.cancelAnimationFrame(glide.frame);
+          glide = null;
+        }
+        function advance(now) {
+          if (!state.pinned || Math.abs(pane.scrollTop - state.pinTop) > 1) {
+            stopGlide();
+            track();
+            return;
           }
-          // Collapsing the history may bring the end back into view
-          // without moving scrollTop or emitting a scroll event.
-          else track();
+          const {from, to, start} = glide;
+          const t = motion.matches ? Math.max(0, Math.min(1, (now - start) / 135)) : 1;
+          pane.scrollTop = to - (to - from) * (1 - t) ** 3;
+          state.pinTop = pane.scrollTop;
+          if (t < 1 && to - state.pinTop > 0.5) glide.frame = win.requestAnimationFrame(advance);
+          else glide = null;
+        }
+        const pin = () => {
+          const reply = list.lastElementChild;
+          const w = pane.clientWidth, h = pane.clientHeight;
+          // Passing the unread marker can reveal its navigation row in
+          // the middle of a line advance. Include that space in the glide.
+          const rail = height > h && jump?.dataset.show === 'unread' && height - h === jump.offsetHeight;
+          const same = previousReply === reply && width === w && (height === h || rail);
+          previousReply = reply;
+          width = w;
+          height = h;
+          // Collapsing history can bring the end into view without a scroll.
+          if (!state.pinned) return track();
+          const to = pane.scrollHeight - h;
+          const from = pane.scrollTop;
+          if (same && motion.matches && reply?.matches('.w-msg[data-agent]') &&
+              to - from > 1 && to - from <= Math.min(96, h / 3) &&
+              Math.abs(from - state.pinTop) <= 1) {
+            if (glide?.to === to) return;
+            stopGlide();
+            glide = {from, to, start:win.performance.now(), frame:win.requestAnimationFrame(advance)};
+            return;
+          }
+          stopGlide();
+          if (to !== from) pane.scrollTop = to;
+          state.pinTop = pane.scrollTop;
         };
         const resize = new ResizeObserver(pin);
         state = {list, last, pinned: true, refresh, dispose() {
           resize.disconnect();
+          stopGlide();
           if (frame) doc.defaultView.cancelAnimationFrame(frame);
           jump?.removeEventListener('click', go);
           pane.removeEventListener('scroll', track);
