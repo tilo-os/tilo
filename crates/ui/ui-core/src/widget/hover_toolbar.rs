@@ -12,9 +12,10 @@ use tilo_ui_base::{motion::Presence, motion::Transient};
 use crate::widget::arrange::{Align, At, Layers, Row, Stack};
 use crate::widget::context_menu_area::focus_within;
 use tilo_ui_base::tokens::EffectiveMotion;
-use tilo_ui_base::widget::DrawChild;
+use tilo_ui_base::widget::{DrawChild, Tone};
 use tilo_ui_base::{tokens::MotionSource, tokens::Rhythm};
 use tilo_ui_base::{widget::Decorator, widget::Element, widget::EventCtx, widget::Widget};
+use tilo_ui_controls::widget::{Button, ButtonRole};
 
 /// Where a row's controls stand.
 #[derive(Clone, Copy)]
@@ -145,20 +146,42 @@ impl HoverToolbar {
     ) -> Self {
         let shown = Rc::new(Shown::default());
         let mut bar = Row::row().gap(Rhythm::Tight);
-        for control in controls {
+        let over_message = matches!(stands, Stands::Straddling);
+        for mut control in controls {
+            // The strip provides the shared edge. Preserve an explicit primary action,
+            // the danger ink of removal, and each button's own focus and toggle feedback.
+            if over_message
+                && let Some(button) = control
+                    .as_any_mut()
+                    .and_then(|any| any.downcast_mut::<Button>())
+                && button.glyph().is_some()
+                && !button.shrinks_to_icon()
+            {
+                match button.role_of() {
+                    ButtonRole::Secondary => button.set_role(ButtonRole::Plain),
+                    ButtonRole::Destructive => {
+                        button.set_role(ButtonRole::Plain);
+                        button.set_tone(Tone::Danger);
+                    }
+                    _ => {}
+                }
+            }
             bar = bar.push(control);
         }
         // Compact inline trailing controls sit directly inside the row without a floating card;
         // straddling and above-band toolbars sit on a floating surface over content.
         let surface: Element = match stands {
             Stands::Trailing | Stands::Corner => Box::new(bar.align(Align::Center)),
-            Stands::Straddling | Stands::Above(_) => Box::new(
+            Stands::Straddling => Box::new(bar.padding(Rhythm::Tight)),
+            Stands::Above(_) => Box::new(
                 crate::widget::Surface::new(crate::widget::SurfaceLevel::Floating, Box::new(bar))
                     .padded(Rhythm::Tight),
             ),
         };
         let face = ToolbarFace {
             bar: surface,
+            over_message,
+            shadow: None,
             shown: Rc::clone(&shown),
         };
         let layers = match stands {
@@ -299,8 +322,12 @@ impl HoverToolbar {
             } else {
                 MotionSource::Keyboard
             };
-            self.presence
-                .show(want, Transient::CONFIRMATION, self.motion, source, now);
+            let spec = if matches!(self.stands, Stands::Straddling) && !self.focused {
+                Transient::READOUT
+            } else {
+                Transient::CONFIRMATION
+            };
+            self.presence.show(want, spec, self.motion, source, now);
         }
         let openness = self.presence.progress(now);
         if (openness - self.shown.openness.get()).abs() > f64::EPSILON {
@@ -329,7 +356,15 @@ impl Decorator for HoverToolbar {
         match event {
             WindowEvent::CursorMoved { position, .. } => {
                 let at: Point = ctx.logical(position);
-                self.hovered = !self.touch && self.layers.get_rect().contains(at);
+                // The upper half straddles the preceding row. Keep it reachable
+                // after reveal without letting an invisible strip summon itself.
+                let on_strip = matches!(self.stands, Stands::Straddling)
+                    && self.is_shown()
+                    && self
+                        .layers
+                        .child_mut(1)
+                        .is_some_and(|face| face.get_rect().contains(at));
+                self.hovered = !self.touch && (self.layers.get_rect().contains(at) || on_strip);
             }
             WindowEvent::CursorLeft { .. } => self.hovered = false,
             WindowEvent::Touch(_) => {
@@ -388,6 +423,8 @@ impl Decorator for HoverToolbar {
 /// shown.
 struct ToolbarFace {
     bar: Element,
+    over_message: bool,
+    shadow: Option<tilo_ui_base::tokens::Shadow>,
     shown: Rc<Shown>,
 }
 
@@ -426,35 +463,48 @@ impl Decorator for ToolbarFace {
         self.bar.handle_event(event, ctx);
     }
 
+    fn paint_bounds(&self) -> Rect {
+        let rect = self.bar.get_rect();
+        let bounds = self.bar.paint_bounds();
+        self.shadow
+            .as_ref()
+            .and_then(|shadow| tilo_ui_base::surface::shadow_bounds(rect, shadow))
+            .map_or(bounds, |outer| bounds.union(outer))
+    }
+
     fn draw(&mut self, ctx: &mut tilo_ui_base::draw::DrawCtx<'_>) {
-        #[allow(
-            unused_variables,
-            unused_mut,
-            reason = "a draw binds only the parts it uses"
-        )]
-        let (scene, transform, text, theme, mut env) = ctx.parts();
+        let (scene, transform, text, theme, env) = ctx.parts();
         let openness = self.shown.openness.get();
         if openness <= 0.0 {
             return;
         }
-        if openness >= 1.0 {
-            self.bar.draw_child(scene, transform, text, theme, &env);
-            return;
+        // Messages float just above the text. Keep the shadow in the same
+        // opacity group as the icons so it never pops in on the last frame.
+        if self.over_message {
+            self.shadow = Some(theme.tokens.elevation.contact);
         }
-        let rect = self.bar.get_rect();
-        #[expect(
-            clippy::cast_possible_truncation,
-            reason = "an opacity between 0 and 1"
-        )]
-        scene.push_layer(
-            vello::peniko::Fill::NonZero,
-            vello::peniko::BlendMode::default(),
-            openness as f32,
-            transform,
-            &rect,
-        );
-        self.bar.draw_child(scene, transform, text, theme, &env);
-        scene.pop_layer();
+        if openness < 1.0 {
+            scene.push_layer(
+                vello::peniko::Fill::NonZero,
+                vello::peniko::BlendMode::default(),
+                tilo_ui_base::motion::unit_opacity(openness),
+                transform,
+                &Decorator::paint_bounds(self),
+            );
+        }
+        if let Some(shadow) = &self.shadow {
+            let rect = self.bar.get_rect();
+            let radius = f64::from(theme.tokens.radii.control + theme.tokens.spacing.rhythm.tight);
+            tilo_ui_base::surface::shadow(scene, transform, rect, radius, shadow);
+            tilo_ui_base::surface::panel(scene, transform, rect, radius, theme);
+            let inner = theme.on_ground(tilo_ui_base::chrome::panel_ground(theme));
+            self.bar.draw_child(scene, transform, text, &inner, &env);
+        } else {
+            self.bar.draw_child(scene, transform, text, theme, &env);
+        }
+        if openness < 1.0 {
+            scene.pop_layer();
+        }
     }
 
     fn needs_redraw(&self) -> bool {
@@ -464,7 +514,7 @@ impl Decorator for ToolbarFace {
 
     fn collect_damage(&self, regions: &mut Vec<Rect>) {
         if self.shown.changed.get() {
-            regions.push(self.bar.get_rect());
+            regions.push(Decorator::paint_bounds(self));
         } else if self.visible() {
             self.bar.collect_damage(regions);
         }

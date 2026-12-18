@@ -1,7 +1,6 @@
 use super::*;
 use crate::test_support::{Laid as BaseLaid, present_widget};
 use tilo_ui_base::theme::Theme;
-use tilo_ui_controls::widget::Button;
 
 fn drawn(bar: &mut HoverToolbar) {
     present_widget(bar, &Theme::dark());
@@ -53,6 +52,13 @@ tilo_test_env::scenario! {
             row.center().y,
         ));
         assert!(laid.is_shown());
+        let strip = Widget::children(&*laid)[1].get_rect();
+        assert!(strip.y0 < row.y0);
+        laid.send(&tilo_ui_base::synthetic_input::cursor_moved(
+            strip.center().x,
+            (strip.y0 + row.y0) / 2.0,
+        ));
+        assert!(laid.is_shown(), "the top half remains reachable above the message");
         laid.send(&tilo_ui_base::synthetic_input::cursor_moved(
             row.center().x,
             row.y1 + 40.0,
