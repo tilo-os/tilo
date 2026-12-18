@@ -2549,13 +2549,15 @@ function dockMotion(surface) {
   const shortcut = '.w-magnify > button.icon-only[aria-label]';
   const laneOf = node => node?.closest?.('.w-chrome-body .w-scroll:has(.w-magnify)')
     ?? node?.closest?.('.w-drag-run') ?? null;
-  let target, delay, restoreTitle, hintFrame, metrics, keyboard;
+  let target, delay, restoreTitle, hintFrame, metrics, keyboard, crossing;
+  const discover = 190;
   function releaseTarget() {
     win.clearTimeout(delay);
     if (target && restoreTitle && !target.hasAttribute('title')) target.title = restoreTitle;
     target = null;
   }
   function hideHint() {
+    crossing = null;
     if (pointer) pointer.handoff = false;
     releaseTarget();
     if (hintFrame) win.cancelAnimationFrame(hintFrame);
@@ -2653,7 +2655,9 @@ function dockMotion(surface) {
       if (hint.isConnected) win.clearTimeout(delay);
       return;
     }
-    const warm = hint.isConnected && laneOf(target) === laneOf(button);
+    const warm = (hint.isConnected && laneOf(target) === laneOf(button)) ||
+      (crossing && crossing.until > win.performance.now() && crossing.lane === laneOf(button));
+    crossing = null;
     if (warm) releaseTarget();
     else hideHint();
     keyboard = focus;
@@ -2662,7 +2666,7 @@ function dockMotion(surface) {
     if (restoreTitle) button.removeAttribute('title');
     if (warm && button.matches(dockGrip)) delay = win.setTimeout(showHint, gripDwell);
     else if (warm || focus) hintFrame ??= win.requestAnimationFrame(showHint);
-    else delay = win.setTimeout(showHint, 190);
+    else delay = win.setTimeout(showHint, discover);
   }
   function exitHint(event) {
     if (!target || target.contains(event.relatedTarget)) return;
@@ -2679,6 +2683,9 @@ function dockMotion(surface) {
           if (hit && lane.contains(hit) && hit.closest(shortcut)) return offerHint({target:hit});
         }
         hideHint();
+        // A slow pass across the divider can outlast the label. Drop the
+        // old name but don't charge another discovery delay for the next app.
+        crossing = {lane, until:win.performance.now() + discover};
       }, 90);
     } else hideHint();
   }
@@ -3162,6 +3169,7 @@ function dockMotion(surface) {
     if (handoff && pointer && !pointer.layer && !event.buttons && !target) pointer.handoff = true;
   });
   surface.addEventListener('pointerout', event => {
+    if (crossing && !crossing.lane.contains(event.relatedTarget)) crossing = null;
     if (run && !pointer?.layer && !run.contains(event.relatedTarget)) leave();
   });
   reduced.addEventListener('change', stop);

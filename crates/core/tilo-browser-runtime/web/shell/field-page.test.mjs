@@ -2409,6 +2409,22 @@ test('a dock handle keeps its hit area and label while hover updates the shell',
   assert.ok(await tab.evaluate(`document.querySelector('.w-dock-label').getBoundingClientRect().bottom <
     document.querySelectorAll('.w-magnify button')[4].getBoundingClientRect().top`));
   assert.deepEqual(await tab.evaluate('window.dockHovers'),[0]);
+  // Leave the handle slowly enough for its name to disappear in the
+  // gutter. The next shortcut should have its name on the first frame.
+  const name = await tab.evaluate(`(async () => {
+    const grip = document.querySelector('[data-hover]');
+    const lane = grip.parentElement;
+    const tile = lane.querySelectorAll('button')[4];
+    const label = document.querySelector('.w-dock-label');
+    grip.dispatchEvent(new PointerEvent('pointerout',{bubbles:true,relatedTarget:lane}));
+    await new Promise(resolve => setTimeout(resolve,120));
+    if (label.isConnected) return label.textContent;
+    const [clientX,clientY] = centre(tile);
+    tile.dispatchEvent(new PointerEvent('pointerover',{bubbles:true,relatedTarget:lane,clientX,clientY}));
+    await new Promise(requestAnimationFrame);
+    return document.querySelector('.w-dock-label')?.textContent;
+  })()`);
+  assert.equal(name,'App 4');
   await move(2,2);
   await settledDock(tab,false);
   assert.deepEqual(await tab.evaluate('window.dockHovers'),[0,null]);
