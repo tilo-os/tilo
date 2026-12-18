@@ -4559,7 +4559,13 @@ view result_row(item: host.Resource, results: List<host.Resource>, t: host.Invok
                 ui.DragSource(item.id(), title: title) {
                     on activate: session.open(item)
                     if opened {
-                        ui.ListRow("Open separately", icon: .external_link, dense: true)
+                        ui.ListRow(
+                            title,
+                            secondary: "Open separately",
+                            icon: .external_link,
+                            dense: true,
+                            wrap_title: true,
+                        )
                     } else if let r = preview {
                         show(r, row: true)
                     } else if let a = owner {

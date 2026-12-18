@@ -466,7 +466,7 @@ function morphNode(existing, next, activeEl, preserveInputValue) {
         existing.dataset.record === next.dataset.record && existing.dataset.k === next.dataset.k) continue;
     if (attr === 'disabled' && existing.classList.contains('w-tool-page')) continue;
     if ((attr === 'data-paged' || attr === 'data-slots') && existing.classList.contains('document-tools')) continue;
-    if (attr === 'data-show' && existing.classList.contains('w-history-jump')) continue;
+    if ((attr === 'data-show' || attr === 'data-step-visible') && existing.classList.contains('w-history-jump')) continue;
     if (attr === 'popover' && existing.matches('.w-msg > .w-hover-toolbar')) continue;
     if (attr === 'data-sidebar-collapsed' || attr === 'data-drawer-open' || attr === 'data-restoring') continue;
     if (attr === 'contenteditable' && existing.dataset?.a === 'edit') continue;
@@ -1017,6 +1017,7 @@ function composeHistory(root, assistant) {
           // a request arrives while the reader is about to return.
           jump.append(review);
         } else {
+          if (steps.length === 1) step.dataset.liveStep = '';
           const action = pane.ownerDocument.createElement('span');
           action.className = 'w-jump-action';
           action.textContent = latest.textContent.trim();
@@ -5035,7 +5036,23 @@ export function mountTilolangApp({
             {duration:glide ? 1300 : 900, easing:motion.matches ? 'ease-in' : 'steps(1, end)'});
           if (!glide) track();
         };
+        // Keep the localized jump action when the task itself is in sight.
+        // Observe the actual caption so scrolling needs no extra layout reads.
+        let caption, visibility;
         const refresh = () => {
+          const live = jump && list.lastElementChild?.querySelector('[data-live-step]');
+          if (caption !== live) {
+            visibility?.disconnect();
+            caption = live;
+            jump?.removeAttribute('data-step-visible');
+            if (caption) {
+              visibility ??= new IntersectionObserver((entries, observer) => {
+                const entry = entries.at(-1);
+                if (entry.target === caption) jump.toggleAttribute('data-step-visible', entry.intersectionRatio >= observer.thresholds[0]);
+              }, {root:pane, threshold:0.25});
+              visibility.observe(caption);
+            }
+          }
           prompts = rail && updatePrompts(list, rail);
           state.marker = list.querySelector(':scope > [data-unread]');
           const card = list.lastElementChild?.querySelector('[data-step-request]');
@@ -5290,6 +5307,8 @@ export function mountTilolangApp({
         state = {list, last, pinned: true, refresh, dispose() {
           activity = null;
           resize.disconnect();
+          visibility?.disconnect();
+          caption = null;
           arrival?.cancel();
           stopGlide();
           if (frame) doc.defaultView.cancelAnimationFrame(frame);

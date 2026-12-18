@@ -4789,9 +4789,17 @@ test('Assistant shows the current step on the way back to the live reply', async
       const done = document.activeElement === jump && jump.textContent === 'Zum Ende' && !jump.title;
       show('Old step', 12);
       const paged = !jump.textContent.includes('Old step');
-      show('Sending the update');
+      show('Sending the update', 2, '<div style="min-height:360px">Details</div>');
       await frame();
-      jump.querySelector('.w-current-step').click();
+      const caption = jump.querySelector('.w-current-step');
+      const summarized = caption.offsetWidth > 0;
+      pane.querySelector('.w-text.role-caption').scrollIntoView({block:'center'});
+      await frame(); await frame();
+      const once = summarized && !caption.offsetWidth && jump.querySelector('.w-jump-action').offsetWidth > 10;
+      pane.scrollTop = 120;
+      await frame(); await frame();
+      const restored = caption.offsetWidth > 0;
+      jump.click();
       await frame();
       const returned = !jump.offsetHeight && pane.scrollHeight - pane.scrollTop - pane.clientHeight <= 1;
       pane.scrollTop = 120;
@@ -4850,10 +4858,10 @@ test('Assistant shows the current step on the way back to the live reply', async
       show('');
       await frame();
       const resumed = pane.scrollHeight - pane.scrollTop - pane.clientHeight <= 1;
-      return {steady, fitted, current, done, paged, returned, separate, safe, cleared, framed, parallel, end, next, resumed};
+      return {once, restored, steady, fitted, current, done, paged, returned, separate, safe, cleared, framed, parallel, end, next, resumed};
     } finally { app.dispose(); }
   })()`);
-  assert.deepEqual(result, {steady:true, fitted:true, current:true, done:true, paged:true, returned:true,
+  assert.deepEqual(result, {once:true, restored:true, steady:true, fitted:true, current:true, done:true, paged:true, returned:true,
     separate:true, safe:true, cleared:true, framed:true, parallel:true, end:true, next:true, resumed:true});
 });
 

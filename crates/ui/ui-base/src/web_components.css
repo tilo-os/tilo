@@ -2363,6 +2363,10 @@ button.w-change-mark {
     }
   }
   & > .tilo-glyph { flex-shrink: 0; }
+  &[data-jump="latest"]:is([data-step-visible] > *) {
+    & > :is(.w-spinner-ring, .w-current-step) { display: none; }
+    & > .w-jump-action { position: static; width: auto; height: auto; clip-path: none; }
+  }
   &:hover { background: color-mix(in srgb, currentColor 14%, var(--tilo-ground)); }
 }
 /* The question is the useful part of a pending request. Reserve its own
@@ -2767,7 +2771,30 @@ button.w-change-mark {
     border: none;
     & > .w-list-row::after { display: none; }
   }
-  & > .w-btn { min-width: 40px; min-height: 40px; }
+  & > .w-btn {
+    position: relative;
+    min-width: 40px;
+    min-height: 40px;
+    &::before {
+      content: "";
+      position: absolute;
+      inset-inline-start: -3px;
+      inset-block: 24%;
+      width: 1px;
+      background: var(--tilo-border);
+      pointer-events: none;
+    }
+    &[data-icon="chevron-up"] {
+      color: var(--tilo-accent-ink, var(--tilo-accent));
+      background: color-mix(in srgb, var(--tilo-accent) 9%, transparent);
+    }
+    @media (prefers-reduced-motion: no-preference) {
+      /* The glyph itself changes direction on toggle. Start from the
+         previous orientation and turn the new one into place. */
+      &[data-icon="chevron-up"] > .tilo-glyph { rotate: 180deg; transform: rotate(180deg); }
+      & > .tilo-glyph { transition: rotate var(--tilo-move, 160ms) var(--tilo-settle, ease-out); rotate: 0deg; }
+    }
+  }
   @media (pointer: coarse) {
     & > .w-btn { min-width: 44px; min-height: 44px; }
   }
