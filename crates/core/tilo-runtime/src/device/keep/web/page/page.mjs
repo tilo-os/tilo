@@ -1520,6 +1520,8 @@ function start() {
         element(step.remove.id)?.remove();
       }
     }
+    // The desktop replaces the empty root after the launcher has appeared.
+    if (patches.some(step => step.replace?.id === 0)) resized();
     reconcile();
     focusAsked();
     follow();
@@ -1606,8 +1608,11 @@ function start() {
   let sized = null;
   let sizing = null;
   const resized = () => {
-    const width = Math.round(page.clientWidth || innerWidth);
-    const height = Math.round(page.clientHeight || innerHeight);
+    // The desktop shares the page with the launcher. Its pane has zero
+    // size until it draws, so defer its first resize until then.
+    const pane = page.querySelector(':scope > .tilo-home-canvas > main');
+    const width = pane ? pane.clientWidth : page.clientWidth || innerWidth;
+    const height = pane ? pane.clientHeight : page.clientHeight || innerHeight;
     const said = `${width}x${height}`;
     if (said === sized || !width || !height) return;
     sized = said;
