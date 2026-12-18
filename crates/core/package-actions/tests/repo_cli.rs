@@ -285,6 +285,51 @@ fn an_agents_refused_registry_read_says_it_was_refused() {
 }
 
 #[test]
+fn the_store_reads_the_calling_workspaces_registries() {
+    // An app owns its line for the lifetime of the process.
+    const CHILD: &str = "TILO_TEST_STORE_LINE";
+    if std::env::var_os(CHILD).is_some() {
+        tilo_action_line::keep_own(app_cli::device::line().unwrap());
+        assert!(app_cli::config::load_registries().is_err());
+        let sources = tilo_action_line::continues(
+            crate::daemon_fixture::OWN_WORKSPACE,
+            None,
+            app_cli::config::load_registries,
+        )
+        .unwrap();
+        assert!(sources.enabled().any(|r| r.owner_pubkey_hex == MIRROR_KEY));
+        return;
+    }
+    let (device, _anchor) = device_with_anchor();
+    let daemon = Daemon::start(device.apps.path());
+    let added = app(&[
+        "repo",
+        "add",
+        "mirror",
+        "https://mirror.example",
+        "--owner-key",
+        MIRROR_KEY,
+    ]);
+    assert!(added.status.success(), "{}", text(&added));
+    let child = Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "repo_cli::the_store_reads_the_calling_workspaces_registries",
+        ])
+        .env(CHILD, "1")
+        .env_remove("TILO_STORE_CONFIG_DIR")
+        .output_locked()
+        .unwrap();
+    assert!(child.status.success(), "{}", text(&child));
+    assert!(
+        daemon
+            .calls()
+            .iter()
+            .any(|s| s == "workspace/registries#list")
+    );
+}
+
+#[test]
 fn registry_changes_use_the_active_desktop_and_stop_if_it_is_unreachable() {
     let (device, _anchor) = device_with_anchor();
     let daemon = Daemon::start(device.apps.path());

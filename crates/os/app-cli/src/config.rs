@@ -223,9 +223,9 @@ pub fn cache_dir() -> Option<PathBuf> {
 /// offer, and an empty list offers nothing rather than trusting something
 /// nobody configured.
 ///
-/// A process acting in a workspace it names (`tilo -w <workspace> app …`) reads
-/// that workspace's registries, as `app repo list` does, rather than those of
-/// the computer's own workspace, which lists none. A reading the workspace
+/// A hosted app continues the call in its workspace. A process naming one
+/// (`tilo -w <workspace> app …`) reads that workspace's registries too.
+/// Both use the same action as `app repo list`. A reading the workspace
 /// refuses (an agent's, on a device the workspace does not let it change apps
 /// from) is said as a refusal: an empty list in its place would read as a
 /// workspace whose repositories offer nothing.
@@ -246,7 +246,7 @@ pub fn load_registries() -> Result<RegistriesFile, String> {
             .map_err(|error| error.to_string());
     }
     #[cfg(any(unix, windows))]
-    if crate::device::named().is_some() {
+    if tilo_action_line::own_line().is_some() || crate::device::named().is_some() {
         let value = crate::device::registries("registry.list", &serde_json::json!({}))
             .map_err(|refused| format!("the workspace refused reading them: {refused}"))?;
         return registries_from_rows(&value)

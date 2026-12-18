@@ -228,7 +228,7 @@ fn serve(stream: UnixStream, state: &Arc<State>) {
 
 /// The workspace this account enters (`account#who`): the one a change names when the person
 /// names none, which this daemon serves.
-const OWN_WORKSPACE: &str = "0b5e7f2c-3d41-4a8e-9c6f-1f2e3d4c5b6a";
+pub(crate) const OWN_WORKSPACE: &str = "0b5e7f2c-3d41-4a8e-9c6f-1f2e3d4c5b6a";
 
 /// What the workspace answers a call over the daemon's action wire in any other workspace
 /// (`app --workspace <id> …`) here: the refusal an agent's call gets on a device the workspace
