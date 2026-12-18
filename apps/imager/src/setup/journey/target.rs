@@ -90,6 +90,10 @@ fn select_profile(
         && ["XPS 13 9345", "Latitude 7455", "Inspiron 14 Plus 7441"]
             .iter()
             .any(|name| model.eq_ignore_ascii_case(name)))
+        || (vendor.eq_ignore_ascii_case("HP")
+            && ["OmniBook X 14-fe0", "HP OmniBook X 14-fe0xxx"]
+                .iter()
+                .any(|name| model.eq_ignore_ascii_case(name)))
         || (lenovo
             && (model.eq_ignore_ascii_case("21N1") || model.eq_ignore_ascii_case("Yoga Slim 7x")))
         || [model, variant, board, sku].iter().any(|s| {

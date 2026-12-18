@@ -22,8 +22,8 @@ pub(super) fn snapdragon_x_board(board: &str) -> Option<(&'static str, &'static 
     })
 }
 
-/// A Snapdragon laptop processor, including firmware that gives only the
-/// part number. A PC can also have a Snapdragon X65 modem or an X1 model name.
+/// A Snapdragon X processor or a board that requires its own boot files.
+/// A PC can also have a Snapdragon X65 modem or an X1 model name.
 #[must_use]
 pub fn names_snapdragon_x(text: &str) -> bool {
     let name = text.to_ascii_lowercase().replace("(r)", "");
@@ -35,6 +35,11 @@ pub fn names_snapdragon_x(text: &str) -> bool {
         .filter(|word| !word.is_empty())
         .peekable();
     while let Some(word) = words.next() {
+        // Some Windows reports repeat the SKU after an underscore.
+        // The family name alone (e.g. Vivobook S 15) also covers Intel PCs.
+        if matches!(word, "s5507qa" | "ux3407ra") {
+            return true;
+        }
         if word == "snapdragon" && matches!(words.peek(), Some(&"x" | &"x2")) {
             return true;
         }
