@@ -3114,7 +3114,7 @@ pub(crate) mod control_fixture_tests {
                 crate::widget::Button::new("coverage-missing-host", "Missing host action")
                     .on_action(missing_binding("tilo.host:search")),
             ));
-        let mut app = App::new_with_controlled_inputs(State::new(), Box::new(controls));
+        let mut app = testing::document_window(State::new(), Box::new(controls));
         layout(&mut app);
         let coverage = app.control_action_coverage();
         for (control, expected) in [
@@ -3130,5 +3130,12 @@ pub(crate) mod control_fixture_tests {
                 .unwrap_or_else(|| panic!("missing retained binding {control}"));
             assert_eq!(entry.status, expected, "binding {control}");
         }
+        let mut driver = crate::headless::Driver::showing(app, (900, 650));
+        driver.click_named("coverage-history").unwrap();
+        driver.relayout();
+        assert_eq!(
+            driver.app().window_history_control(),
+            Some(crate::history_api::HistoryControl::Open)
+        );
     }
 }

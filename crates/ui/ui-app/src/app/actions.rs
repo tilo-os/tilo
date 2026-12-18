@@ -367,8 +367,8 @@ impl App {
         resources: &[tilo_actions::ResourceSpec],
         bindings: Vec<tilo_ui_base::widget::ControlBindingMetadata>,
     ) -> Vec<ControlBindingCoverage> {
-        // Shared chrome invokes APIs served by this host, rather than by
-        // the app's resource provider. Audit those exact declarations too.
+        // The host takes Search directly in dispatch_outer_control_invocation.
+        // A History button needs its owner's validated action like any other.
         let host_resources = [crate::widget::search_request::search_resource()];
         let mut seen = std::collections::HashSet::new();
         bindings

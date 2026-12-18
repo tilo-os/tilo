@@ -223,7 +223,7 @@ fn an_app_in_its_own_process_is_searched_and_its_history_opened_from_the_window_
         socket: shell_side,
         pending: Vec::new(),
     };
-    let mut app = super::super::testing::app_with_root(
+    let mut app = super::super::testing::document_window(
         crate::State::new(),
         Box::new(Note {
             text: "Cat cat concat cat".into(),

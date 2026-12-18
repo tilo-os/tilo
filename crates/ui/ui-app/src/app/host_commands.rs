@@ -12,7 +12,7 @@ use tilo_ui_base::platform::HostShortcut;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct HostCommandsKey {
     undo: u64,
-    framework_history_open: bool,
+    history: Option<crate::history_api::HistoryControl>,
     palette: bool,
     focus: Option<taffy::NodeId>,
     local_history: Option<(bool, bool, bool)>,
@@ -160,18 +160,39 @@ impl App {
     /// The commands the host chrome presents. Recent changes are read from
     /// the document history, so only a History menu asks for them.
     pub fn host_commands(&mut self, with_recent_changes: bool) -> Vec<HostCommand> {
-        let declared = self.collect_declared_resources();
-        // The window offers the system Edit actions itself, unless what it shows already
-        // publishes them (an app window whose instance runs it elsewhere puts them on the surface
-        // it sends): one `tilo.host:edit` per window, and its menu shows Undo once.
-        let mut resources = if declared
-            .iter()
-            .any(|resource| resource.id.as_str() == EDIT_RESOURCE)
+        let mut resources = self.collect_declared_resources();
+        // Mounted windows can provide these actions themselves. Only supply
+        // the host's own commands when the app has not claimed that address.
+        if !resources.iter().any(|r| r.id.as_str() == EDIT_RESOURCE) {
+            resources.push(self.focused_edit_resource());
+        }
+        #[cfg(feature = "model")]
+        if self.search_presented
+            && !resources
+                .iter()
+                .any(|r| r.id.as_str() == crate::widget::search_request::SEARCH_RESOURCE)
         {
-            Vec::new()
-        } else {
-            vec![self.focused_edit_resource()]
-        };
+            resources.push(crate::widget::search_request::search_resource());
+        }
+        #[cfg(feature = "model")]
+        if resources
+            .iter()
+            .any(|r| r.id.as_str() == crate::history_api::HISTORY_RESOURCE)
+        {
+            // A declaration claims the address even if validation withdrew
+            // its handler. Offer only actions the local API can dispatch.
+            resources.retain(|r| r.id.as_str() != crate::history_api::HISTORY_RESOURCE);
+            resources.extend(
+                self.collect_local_resources()
+                    .into_iter()
+                    .filter(|r| r.id.as_str() == crate::history_api::HISTORY_RESOURCE),
+            );
+        } else if let Some(control) = self.window_history_control() {
+            resources.push(crate::history_api::history_resource(
+                true,
+                control.is_open(),
+            ));
+        }
         if self.palette_presented()
             && let Some(search) = resources.iter_mut().find(|resource| {
                 resource.id.as_str() == crate::widget::search_request::SEARCH_RESOURCE
@@ -185,7 +206,6 @@ impl App {
                 };
             }
         }
-        resources.extend(declared);
         let recent = if with_recent_changes {
             self.recent_changes()
         } else {
@@ -214,7 +234,7 @@ impl App {
     pub(crate) fn host_commands_key(&self) -> HostCommandsKey {
         HostCommandsKey {
             undo: self.document_history_revision(),
-            framework_history_open: self.history_open(),
+            history: self.window_history_control(),
             palette: self.palette_presented(),
             focus: self.focused_node,
             local_history: tilo_ui_base::widget::undo_access::local_undo_status(
@@ -232,6 +252,10 @@ impl App {
     /// Activate a host command through the same local API the palette and
     /// assistive technology enter. Returns whether the API accepted it.
     pub fn invoke_host_command(&mut self, invocation: &tilo_actions::ControlInvocation) -> bool {
+        #[cfg(feature = "model")]
+        if let Some(accepted) = self.invoke_window_command(invocation) {
+            return accepted;
+        }
         let argument = (!invocation.arguments.is_empty()).then(|| {
             format!(
                 "{}{}",
@@ -240,6 +264,77 @@ impl App {
             )
         });
         self.invoke_local_address(&invocation.address, argument.as_deref())
+    }
+
+    /// Local commands belong to this window. A resource the app publishes
+    /// itself and deferred native edits still enter normal action dispatch.
+    #[cfg(feature = "model")]
+    fn invoke_window_command(
+        &mut self,
+        invocation: &tilo_actions::ControlInvocation,
+    ) -> Option<bool> {
+        use crate::history_api::{HISTORY_RESOURCE, HistoryCommand};
+        use crate::widget::search_request::{SEARCH_RESOURCE, search_resource};
+        let address = &invocation.address;
+        if address.resource == HISTORY_RESOURCE && address.action == "open_at" {
+            // A menu may outlive its document. Check the named change in
+            // the current owner's history before handing it the action.
+            let entry = invocation
+                .arguments
+                .get("entry")
+                .and_then(serde_json::Value::as_str)
+                .and_then(crate::history_api::decode_entry);
+            if !entry.is_some_and(|id| self.history_rows().iter().any(|row| row.id == id)) {
+                return Some(false);
+            }
+        }
+        if !matches!(
+            address.resource.as_str(),
+            EDIT_RESOURCE | SEARCH_RESOURCE | HISTORY_RESOURCE
+        ) || self
+            .collect_declared_resources()
+            .iter()
+            .any(|r| r.id.as_str() == address.resource)
+        {
+            return None;
+        }
+        let encode = |resource| {
+            tilo_actions::api::encode_json(&[resource], address, &invocation.arguments).ok()
+        };
+        Some(match address.resource.as_str() {
+            EDIT_RESOURCE => {
+                if tilo_ui_base::widget::undo_access::local_undo_is_deferred(
+                    self.root_widget.as_ref(),
+                ) {
+                    return None;
+                }
+                encode(self.focused_edit_resource())
+                    .and_then(|op| serde_json::from_slice(&op.payload).ok())
+                    .is_some_and(|request| self.perform_undo_request(request))
+            }
+            SEARCH_RESOURCE => {
+                self.search_presented
+                    && !self.palette_presented()
+                    && self.root_widget.modal_capture().is_none()
+                    && encode(search_resource()).is_some()
+                    && self.take_search_invocation(invocation)
+            }
+            HISTORY_RESOURCE => {
+                let Some(control) = self.window_history_control() else {
+                    return Some(false);
+                };
+                let command = encode(crate::history_api::history_resource(
+                    true,
+                    control.is_open(),
+                ))
+                .and_then(|op| serde_json::from_slice(&op.payload).ok());
+                matches!(
+                    (command, control.is_open()),
+                    (Some(HistoryCommand::Hide), true) | (Some(HistoryCommand::Open), false)
+                ) && self.invoke_window_history_control(control).is_ok()
+            }
+            _ => return None,
+        })
     }
 
     /// The command a host shortcut stands for, invoked; `false` when it is
@@ -270,9 +365,28 @@ impl App {
         recent
     }
 
-    /// The rows whichever History serves this app lists, in causal order.
+    /// Only a document that serves the typed Open At operation can
+    /// expose recent changes. A delegated window's toggle tells us nothing
+    /// about the document of the process that owns it.
     #[cfg(feature = "model")]
     fn history_rows(&self) -> Vec<crate::widget::HistoryEntry> {
-        Vec::new()
+        use crate::history_api::{HISTORY_OPERATION, HISTORY_RESOURCE};
+        if self.window_history_control().is_none()
+            || tilo_ui_base::widget::component_walk::has_separate_document_owner(
+                self.root_widget.as_ref(),
+            )
+        {
+            return Vec::new();
+        }
+        let address = tilo_actions::ActionAddress::new(HISTORY_RESOURCE, "open_at");
+        let resources = self.collect_local_resources();
+        if tilo_actions::api::resolve(&resources, &address).is_some_and(|action| {
+            action.operation_type.as_deref() == Some(HISTORY_OPERATION)
+                && action.contract.availability.is_available()
+        }) {
+            crate::HistorySource::new().entries(&mut self.state.doc.clone())
+        } else {
+            Vec::new()
+        }
     }
 }

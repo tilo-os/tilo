@@ -2299,17 +2299,10 @@ impl Driver {
     pub fn native_app_audit(&self) -> NativeAppAudit {
         use std::collections::HashSet;
         use tilo_ui_base::widget::ControlBindingKind;
-        let mut resources = self.resources();
-        // Shared chrome invokes the host's own APIs rather than the app's: search, and History
-        // where the window serves one. A control bound to either is not stale.
-        resources.push(crate::widget::search_request::search_resource());
-        #[cfg(feature = "model")]
-        resources.push(crate::history_api::history_resource(false, false));
-        let bindings =
-            tilo_ui_base::widget::controls::control_action_bindings(self.app.root_widget.as_ref());
-        let inventoried_controls = bindings
+        let coverage = self.app.control_action_coverage();
+        let inventoried_controls = coverage
             .iter()
-            .map(|binding| binding.control_id.clone())
+            .map(|entry| entry.binding.control_id.clone())
             .collect::<HashSet<_>>();
         let application = crate::headless::collect_inspection(
             self.app.root_widget.as_ref(),
@@ -2319,23 +2312,21 @@ impl Driver {
         );
         let has_semantics = crate::headless::inspection_has_semantics(&application);
         let semantic_effect_controls = crate::headless::effect_control_ids(&application);
-        let mut issues = bindings
+        let mut issues = coverage
             .into_iter()
-            .filter_map(|binding| match binding.kind {
-                ControlBindingKind::Action(address) => {
-                    tilo_actions::api::resolve(&resources, &address)
-                        .is_none()
-                        .then(|| NativeAppIssue {
-                            control: binding.control_id,
-                            code: "stale-action-binding".into(),
-                            message: format!(
-                                "bound action {}/{} is absent from the live resource tree",
-                                address.resource, address.action
-                            ),
-                        })
-                }
-                ControlBindingKind::CollaborativeDocument(_)
-                | ControlBindingKind::SemanticAction(_) => None,
+            .filter(|entry| entry.status == super::ControlBindingStatus::StaleAddress)
+            .filter_map(|entry| {
+                let ControlBindingKind::Action(address) = entry.binding.kind else {
+                    return None;
+                };
+                Some(NativeAppIssue {
+                    control: entry.binding.control_id,
+                    code: "stale-action-binding".into(),
+                    message: format!(
+                        "bound action {}/{} is absent from the live resource tree",
+                        address.resource, address.action
+                    ),
+                })
             })
             .collect::<Vec<_>>();
         if !has_semantics && inventoried_controls.is_empty() {
