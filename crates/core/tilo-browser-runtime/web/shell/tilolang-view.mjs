@@ -1467,6 +1467,14 @@ function composePageHeaders(root) {
     if (!shell) continue;
     if (!shell.matches('.has-sidebar, .has-overview')) {
       const docHead = shell.querySelector(':scope > .w-nav-columns > .w-nav-main > .w-nav-head');
+      // A standalone detail such as a channel needs one title and
+      // one menu. Keep navigation, tabs and compound toolbars intact.
+      const title = docHead?.querySelector(':scope > .w-nav-head-lead:first-child > .w-nav-title:only-child');
+      if (title && docHead.matches(':has(> .w-nav-head-lead + .w-nav-actions:last-child > .w-overflow-menu:only-child)')) {
+        bar.classList.add('shares-detail');
+        docHead.classList.add('shares-detail');
+        if (bar.dataset.carries) title.parentElement.dataset.carries = bar.dataset.carries;
+      }
       if (docHead?.querySelector(':scope > .w-nav-head-lead:empty + .w-toolbar')) {
         bar.classList.add('shares-document');
         docHead.classList.add('shares-document');

@@ -2071,6 +2071,50 @@ test('desktop handles only offer matching edges and commit once on release', asy
   await tab.evaluate('pane.dispose()');
 });
 
+test('a channel title shares one draggable row with its menu and window controls', async t => {
+  const css = readFileSync(new URL('../../../../ui/ui-base/src/web_components.css', import.meta.url), 'utf8');
+  const body = '<section class="w-window-frame" style="height:300px;flex:none">' +
+    '<header class="w-window-bar" data-carries="channel"><span class="w-window-title">Design — Chat</span>' +
+    '<div class="w-row"><button class="w-btn icon-only">−</button><button class="w-btn icon-only">×</button></div></header>' +
+    '<div class="w-window-body"><div class="w-layer"><div class="w-nav-shell compact"><div class="w-nav-columns">' +
+    '<main class="w-nav-main"><header class="w-nav-head"><div class="w-nav-head-lead">' +
+    '<h1 class="w-nav-title">Design and engineering team announcements</h1></div>' +
+    '<div class="w-nav-actions"><details class="w-overflow-menu"><summary class="w-btn icon-only">…</summary></details>' +
+    '</div></header></main></div></div></div></div></section>';
+  const tab = await fixture(t, `
+    export default function init() {}
+    export function web_open_app() {
+      return JSON.stringify({ok:true, handle:1, css:${JSON.stringify(css)}, body:${JSON.stringify(body)}});
+    }
+    export function web_close_app() {}
+  `);
+  await tab.send('Emulation.setTouchEmulationEnabled',{enabled:true});
+  const failures = await tab.evaluate(`(async () => {
+    const {mountTilolangApp} = await import('/shell/tilolang-view.mjs');
+    await new Promise(onReady => window.pane = mountTilolangApp({container:document.body,
+      appDir:'apps/tl/shell',appId:'so.tilo.shell',onReady}));
+    const frame = pane.surface.querySelector('section');
+    const failed = [];
+    for (const leading of [true,false]) {
+      frame.classList.toggle('controls-leading',leading);
+      for (const width of [320,390,700]) {
+        frame.style.width = width + 'px';
+        const title = frame.querySelector('h1');
+        const r = title.getBoundingClientRect();
+        if (r.width < 60 || title.closest('[data-carries]')?.dataset.carries !== 'channel') failed.push('title');
+        for (const el of frame.querySelectorAll('button,summary')) {
+          const b = el.getBoundingClientRect();
+          if (r.top >= b.bottom || r.bottom <= b.top || (r.right > b.left && r.left < b.right) ||
+              !el.contains(document.elementFromPoint(b.x+b.width/2,b.y+b.height/2))) failed.push([width,leading,el.textContent]);
+        }
+      }
+    }
+    pane.dispose();
+    return failed;
+  })()`);
+  assert.deepEqual(failures,[]);
+});
+
 test('an overview shares its title row with window controls and leaves every action reachable', async t => {
   const css = readFileSync(new URL('../../../../ui/ui-base/src/web_components.css', import.meta.url), 'utf8');
   const buttons = ['Close','Minimize','Maximize','Menu'].map(label =>

@@ -1254,6 +1254,10 @@ html, body {
 .w-btn.icon-only { width: 32px; padding: 0; }
 .w-btn.icon-only.small { width: 26px; }
 .w-btn.icon-only.large { width: 38px; }
+/* Keep the notification count and bell inside the same press target. */
+.w-chrome-body .w-btn.icon-only:not(.tile):has(> .w-badge) {
+  width: max-content; gap: 4px; padding-inline: 4px;
+}
 .w-btn:is(.plain,.secondary):active:not(:disabled) { background: var(--tilo-pressed, var(--tilo-selected)); }
 .w-btn.tile { position: relative; border-radius: 25%; }
 .w-btn.tile :is(.w-badge, .w-dot) {
@@ -4326,7 +4330,11 @@ button.w-quote-lines:hover .w-quote-body { color: inherit; }
    window header. Reserve space on the first line only so tabs still span
    the entire pane. A window tab strip always keeps its own band. */
 @container app-window (width >= 320px) {
-  .w-window-bar.shares-overview {
+  .w-nav-head.shares-detail {
+    height: 52px; padding-inline: var(--window-insets); padding-block: 4px;
+    & > .w-nav-head-lead { flex: 1; align-self: stretch; }
+  }
+  .w-window-bar:is(.shares-overview, .shares-detail) {
     position: absolute; inset-block-start: 0; inset-inline-end: 0; z-index: 2;
     .controls-leading > & { inset-inline: 0 auto; }
     width: var(--window-controls); height: 52px; border: none; background: transparent;
