@@ -315,8 +315,14 @@ if [ "$mode" = runtime ]; then
   systemctl is-enabled --quiet fs-identity.path || die "fs-identity.path is not enabled"
   systemctl is-active --quiet fs.service || die "fs.service is not active"
   mountpoint -q /var/workspace || die "/var/workspace is not mounted"
-  systemctl is-active --quiet tilo-store-volume.service || die "tilo-store-volume.service is not active"
+  # The preparation must exit so a later sign-in can run it again.
+  [ "$(systemctl show -p Result --value tilo-store-volume.service)" = success ] \
+    || die "workspace store preparation failed"
   [ -r /run/tilo-store/fs.env ] || die "the store preparation announced no backend"
+  # A mounted FUSE daemon can still be serving nobody if it started before
+  # setup and never learned which account owns the workspace.
+  [ "$(stat -c %u /var/workspace)" = "$(id -u)" ] && ls -A /var/workspace >/dev/null \
+    || die "the signed-in account cannot open its workspace"
   fs_type="$(findmnt -n -o FSTYPE --target /var/workspace)"
   # The backend follows the store: a mounted, announced store volume means
   # the native tree is bound at /var/workspace (unless the daemon logged why the

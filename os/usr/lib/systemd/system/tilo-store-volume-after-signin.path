@@ -11,9 +11,8 @@ Documentation=file:///usr/libexec/tilo-store-volume
 # This watches both things a sign-in changes and re-runs the preparation, with
 # no timer and no polling:
 #
-#   * the record of the device's person — the daemon writes which account set
-#     the person up when that account makes or restores them, and `tilo device
-#     local-person` reads it (it is the answer that survives a later sign-out);
+#   * the daemon records sign-ins in sessions/<uid>.json. The helper asks
+#     tilo device local-person for the owner, including after sign-out.
 #   * an active session on the seat — the other answer the helper accepts, for
 #     a device that has no person yet.
 #
@@ -24,9 +23,9 @@ ConditionKernelCommandLine=!tilo.install
 ConditionPathExists=/dev/fuse
 
 [Path]
-# The system daemon's record of the accounts that are the device's person
-# (its profile's admission::PERSON_ACCOUNTS).
-PathChanged=/var/lib/tilo/state/accounts/person.json
+# admission::session_record is atomically replaced on each sign-in. Watch
+# its directory so this also works for accounts created after boot.
+PathChanged=/var/lib/tilo/state/sessions
 # logind's per-seat state: its ActiveSession is what the helper asks, so its
 # creation, every change to it and the seat record itself are a sign-in or a
 # sign-out. The directory is watched as well as the file, because logind

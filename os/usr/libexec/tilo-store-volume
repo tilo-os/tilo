@@ -388,7 +388,9 @@ publish_backend() {
   # daemon reads the file as it starts, so this does nothing.
   if [ "$held" != "$1" ] && "$SYSTEMCTL" is-active --quiet fs.service 2>/dev/null; then
     log "fs.service restarts onto the backend this preparation announced."
-    "$SYSTEMCTL" try-restart fs.service 2>/dev/null \
+    # fs.service starts after this unit. Waiting for its restart here would
+    # make each service wait for the other.
+    "$SYSTEMCTL" --no-block try-restart fs.service \
       || log "fs.service could not be restarted; it picks the backend up at the next boot."
   fi
 }

@@ -12,7 +12,8 @@ Before=fs.service
 
 [Service]
 Type=oneshot
-RemainAfterExit=yes
+# Return to inactive so the path unit can start us again after sign-in.
+# Preserve the backend selection for fs.service after the helper exits.
 # Root-only runtime directory for the backend arguments fs.service reads.
 # /run/tilo is writable by the session's group and must never be the source
 # of a root daemon's command line.

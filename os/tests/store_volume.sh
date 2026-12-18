@@ -269,7 +269,7 @@ printf 'TILO_FS_BACKEND_ARGS="--backend=fuse"\n' > "$r/run/fs.env" 2>/dev/null |
   mkdir -p "$r/run"; printf 'TILO_FS_BACKEND_ARGS="--backend=fuse"\n' > "$r/run/fs.env"; }
 if TILO_TEST_SYSTEMCTL_CALLS="$tmp/systemctl.calls" SYSTEMCTL_STUB="$tmp/systemctl-restart" ensure_env "$r" \
    && [ "$(cat "$r/run/fs.env")" = "$(fuse_for 1002:1002)" ] \
-   && grep -Fqx 'try-restart fs.service' "$tmp/systemctl.calls"; then
+   && grep -Fqx -- '--no-block try-restart fs.service' "$tmp/systemctl.calls"; then
   ok "a preparation re-run after the sign-in restarts fs.service onto what it announced"
 else
   bad "the sign-in's preparation did not hand its backend to the running daemon: $(cat "$r/log" 2>/dev/null)"
@@ -349,7 +349,8 @@ fi
 # person's account — no timer, no polling. The path unit watches that record
 # and starts the same preparation; enabled or it never fires.
 if [ -r "$signin_path" ] \
-   && exactly_once "$signin_path" 'PathChanged=/var/lib/tilo/state/accounts/person.json' \
+   && exactly_once "$signin_path" 'PathChanged=/var/lib/tilo/state/sessions' \
+   && ! grep -Eq '^RemainAfterExit=(yes|true|1)$' "$volume_unit" \
    && exactly_once "$signin_path" 'PathChanged=/run/systemd/seats' \
    && exactly_once "$signin_path" 'Unit=tilo-store-volume.service' \
    && exactly_once "$signin_path" 'ConditionKernelCommandLine=!tilo.install' \
