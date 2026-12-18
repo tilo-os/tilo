@@ -289,6 +289,28 @@ fn refusal(result: Result<(), ActionCallError>) -> String {
     }
 }
 
+/// The broker can complete an accepted call before anyone polls it. Its
+/// invocation still reaches the provider that owns its history.
+#[test]
+fn a_direct_completion_keeps_the_calls_execution_route() {
+    let workspace: Arc<Workspace> = Arc::default();
+    *workspace.takes_first.lock().unwrap() = Some(Vec::new());
+    let device = Device::start(&Arc::default(), &workspace);
+    let call = send_mail();
+    let receipt = device.send(&call).expect("taken");
+    assert!(matches!(receipt.status, ReceiptStatus::Accepted));
+    let invocation = call.invocation;
+    device.invocations.answered(InvocationState::new(
+        invocation,
+        InvocationUpdate::Succeeded {
+            invocation,
+            output: ActionOutput::default(),
+        },
+    ));
+    let (provider, _) = device.invocations.route_of(&scout(), &invocation).unwrap();
+    assert!(Arc::ptr_eq(&provider, &device.route().0));
+}
+
 /// A call the workspace took and that then stopped for Ada's yes, as an app's action finds it
 /// needs it as it runs, is kept as her question once Scout reads it, as one refused for it at
 /// once is; her approve runs it, once.

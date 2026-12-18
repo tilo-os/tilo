@@ -542,14 +542,14 @@ impl DeviceAsked {
     fn follow_taken(&self, followed: Followed) {
         let invocation = followed.call.invocation;
         let acting = followed.route.1.clone();
-        self.invocations.record(
-            &followed.caller,
-            &acting,
-            &followed.call,
-            Some(followed.run.workspace()),
-            self.route(&acting),
-        );
         self.followed.lock_recover().insert(invocation, followed);
+        let me = self.me.clone();
+        self.invocations
+            .follow_while_running(invocation, self.route(&acting), move || {
+                if let Some(me) = me.upgrade() {
+                    me.followed.lock_recover().remove(&invocation);
+                }
+            });
     }
 
     /// `id`, a call followed here, as it stands where it runs: kept as its person's question when

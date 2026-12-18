@@ -346,8 +346,16 @@ pub struct Invocations {
     past_the_lock: Option<PastTheLock>,
 }
 
+/// A status provider follows an accepted call until the provider running it
+/// answers directly. The latter still owns its history and retries.
+struct Following {
+    execution: Route,
+    finished: Box<dyn FnOnce() + Send>,
+}
+
 #[derive(Default)]
 struct Kept {
+    following: HashMap<InvocationId, Following>,
     /// Shutdown is final for this log. A late response must not reconnect
     /// it to a provider of the previous person.
     routes_closed: bool,
@@ -474,6 +482,7 @@ impl Invocations {
     pub fn close_routes(&self) {
         let mut kept = self.kept();
         kept.routes_closed = true;
+        let following = std::mem::take(&mut kept.following);
         let routes = kept
             .by_id
             .values_mut()
@@ -483,6 +492,9 @@ impl Invocations {
         // A provider's teardown may itself finish calls in this log.
         drop(kept);
         drop(routes);
+        for follow in following.into_values() {
+            (follow.finished)();
+        }
     }
 
     /// Where a read or a listing takes up the work it does past the device's lock: deciding
@@ -543,6 +555,35 @@ impl Invocations {
             }
         }
         (kept, sealed)
+    }
+
+    /// Follow an accepted call until the device answers it directly or records
+    /// a new route. A completion can race the initial acceptance.
+    pub fn follow_while_running(
+        &self,
+        id: InvocationId,
+        observer: Route,
+        finished: impl FnOnce() + Send + 'static,
+    ) {
+        let mut kept = self.kept();
+        if !kept.routes_closed
+            && !kept.following.contains_key(&id)
+            && let Some(entry) = kept.by_id.get_mut(&id)
+            && entry.ended_ms.is_none()
+            && let Some(route) = Arc::make_mut(entry).route.as_mut()
+        {
+            let execution = std::mem::replace(route, observer);
+            kept.following.insert(
+                id,
+                Following {
+                    execution,
+                    finished: Box::new(finished),
+                },
+            );
+        } else {
+            drop(kept);
+            finished();
+        }
     }
 
     /// Record that `caller` asked for `request` in `workspace`, running at `route`, as `asked`
@@ -746,6 +787,10 @@ impl Invocations {
         let Some(mut kept) = self.routing() else {
             return;
         };
+        // A new route supersedes the follow (for example, a pending approval).
+        if recorded.route.is_some() {
+            kept.following.remove(&id);
+        }
         if let Some(known) = kept.by_id.get_mut(&id) {
             let known = Arc::make_mut(known);
             // A run that waited for a device turns into the run once one takes it.
@@ -1122,10 +1167,21 @@ impl Invocations {
     pub fn answered(&self, state: InvocationState) {
         let id = state.invocation();
         let mut kept = self.kept();
+        let follow = if state.update.is_terminal() {
+            kept.following.remove(&id)
+        } else {
+            None
+        };
         let Some(recorded) = kept.by_id.get_mut(&id) else {
             return;
         };
         let recorded = Arc::make_mut(recorded);
+        // A terminal answer stops refreshes. Restore the execution route now,
+        // even when nobody ever polled the status provider.
+        let finished = follow.map(|follow| {
+            let observer = recorded.route.replace(follow.execution);
+            (observer, follow.finished)
+        });
         recorded.told = recorded.told.saturating_add(1);
         if !matches!(
             state.update,
@@ -1136,6 +1192,9 @@ impl Invocations {
         let secret = recorded.secret;
         let woken = heard(&mut kept, &id, Some(state), secret);
         drop(kept);
+        if let Some((_observer, finished)) = finished {
+            finished();
+        }
         for wake in woken {
             wake.wake();
         }
