@@ -1026,42 +1026,52 @@ fn assistant_surfaces_questions_before_busy_jobs_and_pages_older_results() {
             .1
             .contains("Review chapter 0")
     );
-    // Answer on the card, leave midway, then resume the same private
-    // draft from the conversation and send it back on the card.
+    answer_pending_job(h, page);
+    assert!(tilolang_web::web_close_app(h));
+}
+
+// Answer on the card, leave midway, then resume the same private
+// draft from the conversation and send it back on the card.
+fn answer_pending_job(h: u32, page: &str) {
     fn button<'a>(body: &'a str, needle: &str) -> &'a str {
         body.split("<button ")
             .filter_map(|part| part.split_once("</button>").map(|(tag, _)| tag))
             .find(|tag| tag.contains(needle))
-            .unwrap_or_else(|| panic!("missing button {needle}"))
+            .expect("job control")
     }
     let press = |body: &str, needle| {
-        fire(h, button(body, needle))["body"]
-            .as_str()
+        fire(h, button(body, needle))
+            .get("body")
+            .and_then(Json::as_str)
             .expect("updated jobs")
             .to_owned()
     };
     let writing = press(page, ">Reply<");
     let editor = writing
         .split_once("Include guests?")
-        .unwrap()
+        .expect("question")
         .1
         .split_once("<textarea ")
         .expect("quick reply")
         .1
         .split_once('>')
-        .unwrap()
+        .expect("end of field tag")
         .0;
     let key = editor
         .split_once("data-k=\"")
-        .unwrap()
+        .expect("reply key")
         .1
         .split_once('"')
-        .unwrap()
+        .expect("end of key")
         .0;
-    let edit = json!({"kind":"edit","key":key,"text":"Invited guests only."});
-    let edited: Json = serde_json::from_str(&tilolang_web::web_act(h, &edit.to_string())).unwrap();
+    let edit = serde_json::json!({"kind":"edit","key":key,"text":"Invited guests only."});
+    let edited: Json =
+        serde_json::from_str(&tilolang_web::web_act(h, &edit.to_string())).expect("edit response");
     let closed = press(
-        edited["body"].as_str().unwrap(),
+        edited
+            .get("body")
+            .and_then(Json::as_str)
+            .expect("edited reply"),
         r#"aria-label="Close reply""#,
     );
     let direct = press(&closed, r#"data-nav-key="/sub/a14""#);
@@ -1074,7 +1084,6 @@ fn assistant_surfaces_questions_before_busy_jobs_and_pages_older_results() {
     let posted = press(&sent, r#"data-nav-key="/sub/a14""#);
     assert_eq!(posted.matches("Invited guests only.").count(), 1);
     assert!(!posted.contains(">Invited guests only.</textarea>"));
-    assert!(tilolang_web::web_close_app(h));
 }
 
 #[test]
