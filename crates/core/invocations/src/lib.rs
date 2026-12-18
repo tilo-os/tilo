@@ -106,6 +106,10 @@ enum Visibility {
     Caller,
 }
 
+/// A provider took its part back, with or without a value to return.
+#[derive(Clone)]
+struct TakenBack(Option<serde_json::Value>);
+
 /// One invocation as the device recorded it.
 #[derive(Clone)]
 pub struct Recorded {
@@ -148,7 +152,7 @@ pub struct Recorded {
     /// What it changed was taken back, through its record's own history.
     pub undone: bool,
     /// Its own provider succeeded, even if another call it made still needs a retry.
-    own_taken: Option<Option<serde_json::Value>>,
+    own_taken: Option<TakenBack>,
     /// Its answer is a secret ([`tilo_actions::SECRET_ANSWER_TAG`]): the record keeps neither what it
     /// was asked with nor what it answered, only that it was answered.
     pub secret: bool,
@@ -1412,7 +1416,7 @@ impl Invocations {
         for (share, outcome) in outcomes {
             if let Ok(value) = outcome {
                 if let Some(row) = kept.by_id.get_mut(&share.invocation) {
-                    Arc::make_mut(row).own_taken = Some(value.clone());
+                    Arc::make_mut(row).own_taken = Some(TakenBack(value.clone()));
                 }
             } else if !matches!(outcome, Err(ActionCallError::Refused { reason }) if reason == NO_HISTORY)
             {
@@ -1605,7 +1609,7 @@ impl Invocations {
 /// it ran at and the resource it acted on, and the route it runs at.
 struct Share {
     invocation: InvocationId,
-    already_taken: Option<Option<serde_json::Value>>,
+    already_taken: Option<TakenBack>,
     at: String,
     resource: String,
     route: Route,
@@ -1620,7 +1624,7 @@ fn taken_in_turn(
     mut outcomes: Vec<Outcome>,
     done: impl FnOnce(Vec<Outcome>) + Send + 'static,
 ) {
-    while let Some(value) = shares
+    while let Some(TakenBack(value)) = shares
         .first_mut()
         .and_then(|share| share.already_taken.take())
     {

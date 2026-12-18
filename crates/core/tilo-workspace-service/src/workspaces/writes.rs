@@ -128,10 +128,7 @@ impl Workspaces {
                     &self.inner.host.surfaces,
                     app,
                     document,
-                    super::resources::Proposed::Raw {
-                        bytes: changes,
-                        snapshot,
-                    },
+                    super::resources::Proposed::Raw { changes, snapshot },
                 )?;
             }
             let app = routed.as_str();

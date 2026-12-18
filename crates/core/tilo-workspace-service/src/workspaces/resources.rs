@@ -5825,9 +5825,10 @@ fn routed_apps(
         .collect()
 }
 
+#[derive(Clone, Copy)]
 pub(super) enum Proposed<'a> {
     Batch(&'a [tilo_resource_store::Written]),
-    Raw { bytes: &'a [u8], snapshot: bool },
+    Raw { changes: &'a [u8], snapshot: bool },
 }
 
 /// The app a document is written under: `app` for an app's own document, and for a document of
@@ -5855,7 +5856,7 @@ pub(super) fn routed_app(
     }
     let routes = peer.apps_holding(document);
     let competing = routes.len() > 1;
-    if routes.is_empty() || (!competing && routes[0] == app) {
+    if !competing && routes.first().is_none_or(|route| route == app) {
         // Founding and ordinary own writes still pass the normal admission checks.
         return Ok(app.to_owned());
     }
@@ -5865,11 +5866,11 @@ pub(super) fn routed_app(
             .iter()
             .map(|write| write.change.clone())
             .collect::<Vec<_>>(),
-        Proposed::Raw { bytes, snapshot } if competing => {
+        Proposed::Raw { changes, snapshot } if competing => {
             if snapshot {
                 return Err(refusal.into());
             }
-            tilo_automerge_isolate::parse_changes(bytes).map_err(|error| error.to_string())?
+            tilo_automerge_isolate::parse_changes(changes).map_err(|error| error.to_string())?
         }
         Proposed::Raw { .. } => Vec::new(),
     };
@@ -5881,7 +5882,7 @@ pub(super) fn routed_app(
         } else {
             Ok(app.to_owned())
         };
-    };
+    }
     let kinds = if changes.is_empty() {
         None
     } else {
@@ -5923,7 +5924,7 @@ fn unique_history(
     let made: BTreeSet<_> = changes.iter().map(AmChange::hash).collect();
     let parents: Vec<_> = changes
         .iter()
-        .flat_map(|change| change.deps())
+        .flat_map(AmChange::deps)
         .filter(|hash| !made.contains(*hash))
         .copied()
         .collect();
