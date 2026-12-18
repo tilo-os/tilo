@@ -1641,6 +1641,64 @@ textarea.w-input { resize: vertical; min-height: 64px; }
 .w-faces { display: inline-flex; align-items: center; }
 .w-faces .w-face + .w-face { margin-left: -6px; border: 1.5px solid var(--tilo-ground); }
 
+/* Activity stays in the header while its review opens within the same pane. */
+.w-change-mark {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  max-width: 100%;
+  min-width: 0;
+  padding: 5px 8px;
+  border: 0;
+  border-radius: var(--tilo-control-radius, 8px);
+  background: transparent;
+  color: var(--tilo-text);
+  font: inherit;
+  font-size: 13px;
+  text-align: start;
+}
+button.w-change-mark {
+  cursor: pointer;
+  transition: background var(--tilo-fade, 120ms) ease;
+  &:hover, &[aria-expanded="true"] { background: var(--tilo-hover); }
+  &:focus-visible { outline: 2px solid var(--tilo-accent); outline-offset: 1px; }
+}
+.w-change-label { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.w-catch-up > .w-change-mark { max-width: 216px; }
+:is(.w-nav-head, .w-nav-pane-head):has(.w-catch-up.open) {
+  position: relative;
+  z-index: 60;
+  & .w-catch-up { position: static; }
+  & .w-catch-up > .w-popover-body {
+    inset: calc(100% + 4px) 8px auto auto;
+    width: min(336px, 100% - 16px);
+    min-width: 0;
+    box-sizing: border-box;
+    overscroll-behavior: contain;
+    white-space: normal;
+    text-align: start;
+    & > * { flex-shrink: 0; }
+  }
+}
+@container (width < 640px) {
+  .w-catch-up > .w-change-mark {
+    justify-content: center;
+    & .w-change-label, & .w-face:not(:first-child) { display: none; }
+  }
+}
+@media (pointer: coarse) {
+  button.w-change-mark { min-width: 44px; min-height: 44px; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .w-catch-up > .w-popover-body {
+    animation: catch-up-open var(--tilo-fade, 120ms) ease-out;
+    transform-origin: top right;
+  }
+}
+@keyframes catch-up-open {
+  from { opacity: 0; transform: translateY(-3px) scale(.985); }
+}
+
 /* ── Cards, Sections, Disclosures, ListRows ── */
 .w-card {
   display: flex;

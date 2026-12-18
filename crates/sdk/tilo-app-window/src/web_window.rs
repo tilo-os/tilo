@@ -3314,6 +3314,82 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_web_change_mark_opens_its_review_and_keeps_the_rows_action() {
+        use tilo_render_protocol::patch::{Actor, Event, ResourceRef};
+        crate::i18n::ensure();
+        let mut window = WebWindow::new((320, 568), Theme::dark());
+        let mut shell = Node::empty("ui.NavShell", "deck");
+        let mut actions = Node::empty("part", "deck-actions");
+        actions
+            .props
+            .insert("name".into(), WireVal::text("actions"));
+        let mut mark = Node::empty("ui.ChangeMark", "recent");
+        let mia = WireVal::Actor(Actor {
+            id: tilo_actions::MemberId::Person("mia".into()).into(),
+            name: "Mia & Co".into(),
+            picture: None,
+            hue: None,
+        });
+        mark.props.insert("by".into(), mia.clone());
+        mark.props.insert("window".into(), WireVal::Bool(true));
+        mark.props
+            .insert("said".into(), WireVal::text("moved it to Today"));
+        let mut content = Node::empty("part", "review");
+        content
+            .props
+            .insert("name".into(), WireVal::text("content"));
+        let mut row = Node::empty("ui.ChangeMark", "one");
+        row.props.insert("by".into(), mia);
+        row.props
+            .insert("said".into(), WireVal::text("updated <Plan>"));
+        row.events.insert("activate".into(), Event::default());
+        content.children.push(row);
+        mark.children.push(content);
+        actions.children.push(mark);
+        let mut primary = Node::empty("ui.Button", "new");
+        primary
+            .props
+            .insert("role".into(), WireVal::text("primary"));
+        primary.props.insert("label".into(), WireVal::text("New"));
+        actions.children.push(primary);
+        shell.children.push(actions);
+        window.apply(ToUi::Open {
+            level: Level::Root,
+            target: ResourceRef {
+                id: "deck".into(),
+                ty: "Deck".into(),
+            },
+            tree: shell,
+            front: None,
+            capture_protected: false,
+        });
+
+        let closed = window.render();
+        assert!(
+            closed.contains("Mia &amp; Co moved it to Today"),
+            "{closed}"
+        );
+        assert!(
+            closed.contains(r#"data-a="menu_toggle" data-k="recent""#),
+            "{closed}"
+        );
+        assert!(
+            !closed.contains("updated") && !closed.contains("w-overflow-menu"),
+            "{closed}"
+        );
+        window.open_menu("recent");
+        let open = window.render();
+        assert!(open.contains(r#"aria-expanded="true""#), "{open}");
+        assert!(open.contains("updated &lt;Plan&gt;"), "{open}");
+        assert!(
+            open.contains(r#"data-ev="activate" data-k="one""#),
+            "{open}"
+        );
+        window.close_menus();
+        assert_eq!(window.render(), closed);
+    }
+
+    #[test]
     fn calendar_and_history_days_are_never_overdue_and_literal_titles_stay_literal() {
         let list = Node::empty("ui.VirtualList", "days");
         let mut row = Node::empty("ui.ListItem", "entry");

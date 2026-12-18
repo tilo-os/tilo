@@ -285,7 +285,11 @@ fn header_actions(
                 || item.contains("role=\"tablist\"")
                 || item.contains("class=\"w-seg\"")
                 || (!compact && item.contains("icon-only"));
-            if is_inline_eligible && inline_items.len() < max_inline {
+            // The catch-up opens its own popover. Nesting it inside More
+            // would close its anchor as soon as its button is pressed.
+            if item.starts_with(r#"<div class="w-menu-wrap w-catch-up"#) {
+                out.push_str(item);
+            } else if is_inline_eligible && inline_items.len() < max_inline {
                 inline_items.push(item);
             } else {
                 overflow_items.push(item);

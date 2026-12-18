@@ -2212,8 +2212,75 @@ impl WebRender for ControlHints {
 }
 
 impl WebRender for ChangeMark {
-    fn render_web(_props: ChangeMarkProps, ctx: &mut WebRenderCtx<'_>, out: &mut String) {
-        ctx.render_default_children(out);
+    fn render_web(props: ChangeMarkProps, ctx: &mut WebRenderCtx<'_>, out: &mut String) {
+        let catch_up = props.window && ctx.has_part("content");
+        let (label, people) = if props.window {
+            let Some(pill) = props.label_and_faces() else {
+                return;
+            };
+            pill
+        } else {
+            let Some(mark) = props.row() else { return };
+            let label = if mark.said.is_empty() {
+                mark.spoken
+            } else {
+                mark.said
+            };
+            (label, vec![mark.by])
+        };
+        let label = escape(&label);
+        let open = catch_up && ctx.is_menu_open(ctx.key());
+        if catch_up {
+            let state = if open { " open" } else { "" };
+            let _ = write!(out, r#"<div class="w-menu-wrap w-catch-up{state}""#);
+            ctx.write_key_attr(out);
+            out.push('>');
+        }
+        let interactive = catch_up || ctx.has_event("activate");
+        out.push_str(if interactive {
+            r#"<button type="button""#
+        } else {
+            "<span"
+        });
+        let _ = write!(
+            out,
+            r#" class="w-change-mark" title="{label}" aria-label="{label}""#
+        );
+        if catch_up {
+            let _ = write!(
+                out,
+                r#" data-a="menu_toggle" data-k="{}" aria-haspopup="dialog" aria-expanded="{open}""#,
+                escape(ctx.key())
+            );
+        } else if interactive {
+            ctx.write_event_attrs("activate", out);
+        } else {
+            ctx.write_key_attr(out);
+        }
+        out.push_str(r#"><span class="w-faces" aria-hidden="true">"#);
+        for person in people.iter().take(3) {
+            let _ = write!(
+                out,
+                r#"<span class="w-face" style="background:var(--tilo-presence-{},var(--tilo-accent))">{}</span>"#,
+                person.hue.slot(),
+                escape(&initials(&person.name))
+            );
+        }
+        let _ = write!(out, r#"</span><span class="w-change-label">{label}</span>"#);
+        out.push_str(if interactive { "</button>" } else { "</span>" });
+        if open {
+            let title = tilo_ui_base::i18n::widget_format("change-catch-up", &[]);
+            let _ = write!(
+                out,
+                r#"<div class="w-popover-body" role="dialog" aria-label="{}" data-side="below" data-align="trailing">"#,
+                escape(&title)
+            );
+            ctx.render_part("content", out);
+            out.push_str("</div>");
+        }
+        if catch_up {
+            out.push_str("</div>");
+        }
     }
 }
 

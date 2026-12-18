@@ -173,7 +173,8 @@ impl ChangeMarkProps {
         Some(Box::new(pair))
     }
 
-    fn pill(&self, key: &str) -> Option<Button> {
+    /// The native pill and web header use the same people, ordering and localized count.
+    pub(crate) fn label_and_faces(&self) -> Option<(String, Vec<Person>)> {
         let by = self.by.clone()?;
         let by_all = self.by_all.clone();
         let noun = self.noun.clone();
@@ -182,7 +183,6 @@ impl ChangeMarkProps {
         let window = self.window;
         let added = self.added;
         let more = self.more;
-        let activate = self.activate.clone();
         let mut who: Vec<Person> = Vec::new();
         for person in by_all.into_iter().chain(std::iter::once(by)) {
             if !who.iter().any(|seen| seen.identity == person.identity) {
@@ -248,6 +248,12 @@ impl ChangeMarkProps {
                 .map_or_else(String::new, |person| person.name.clone());
             tilo_ui_base::i18n::widget_format("change-mark-who", &[("who", name.into())])
         };
+        Some((label, faces))
+    }
+
+    fn pill(&self, key: &str) -> Option<Button> {
+        let (label, faces) = self.label_and_faces()?;
+        let activate = self.activate.clone();
         let mut button = Button::new(key, &label)
             .role(tilo_ui_controls::widget::ButtonRole::Plain)
             .with_faces_of(faces)
