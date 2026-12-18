@@ -569,6 +569,7 @@ pub struct BlockEditor {
     content_sized: bool,
     /// The view asked for the keyboard in this editor, and it has not taken it yet.
     focus_asked: bool,
+    focus_prop: bool,
     /// The colour the words are painted in, where a view sets one (a slide's text box on its
     /// deck's ground); the theme's text ink unless said.
     ink: Option<vello::peniko::Color>,
@@ -932,6 +933,7 @@ impl BlockEditor {
             text_pad: 0.0,
             content_sized: false,
             focus_asked: false,
+            focus_prop: false,
 
             wrap_lines: false,
             compact_paragraph_spacing: false,
@@ -1170,7 +1172,14 @@ impl BlockEditor {
     pub fn from_markdown(md: &str) -> Self {
         let mut editor = Self::new();
         editor.blocks.clear();
-        let mut lines = md.split('\n').peekable();
+        // The writer separates paragraphs with two newlines. An empty
+        // opening paragraph is a place to type before a quote or signature.
+        let mut rest = md;
+        while let Some(after) = rest.strip_prefix("\n\n") {
+            editor.blocks.push(Block::paragraph(""));
+            rest = after;
+        }
+        let mut lines = rest.split('\n').peekable();
         while let Some(line) = lines.next() {
             if line.trim().is_empty() {
                 continue;
@@ -1241,6 +1250,19 @@ impl BlockEditor {
                 editor.blocks.push(Block::callout(kind, &body.join("\n")));
                 continue;
             }
+            if let Some(first) = line.strip_prefix("> ") {
+                let mut quote = first.to_owned();
+                while let Some(next) = lines.peek().and_then(|line| line.strip_prefix("> ")) {
+                    if CalloutKind::from_marker(next).is_some() {
+                        break;
+                    }
+                    quote.push('\n');
+                    quote.push_str(next);
+                    let _ = lines.next();
+                }
+                editor.blocks.push(Block::quote(&quote));
+                continue;
+            }
             // Checklist must be checked before bullet: `- [ ]` also
             // matches the bullet prefix `- `.
             let (indent, body) = parse_list_indent(line);
@@ -1301,7 +1323,7 @@ impl BlockEditor {
                 BlockKind::Paragraph | BlockKind::Table { .. } => out.push_str(b.text()),
                 BlockKind::Quote => {
                     out.push_str("> ");
-                    out.push_str(b.text());
+                    out.push_str(&b.text().replace('\n', "\n> "));
                 }
                 BlockKind::Callout(kind) => {
                     out.push_str("> ");

@@ -53,10 +53,15 @@ impl WebRender for BlockEditor {
             "<textarea class=\"w-block-editor\" rows=\"1\" data-autogrow=\"1\" data-a=\"edit\"",
         );
         ctx.write_key_attr(out);
+        if props.focus == Some(true) && !prose && props.read_only != Some(true) {
+            out.push_str(" autofocus");
+        }
+        // HTML consumes the first newline immediately inside a textarea.
         let _ = write!(
             out,
-            " placeholder=\"{}\">{}</textarea>",
+            " placeholder=\"{}\">{}{}</textarea>",
             escape(ph),
+            if text.starts_with('\n') { "\n" } else { "" },
             escape(&text)
         );
         if prose {

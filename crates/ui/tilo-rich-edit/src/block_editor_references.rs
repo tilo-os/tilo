@@ -670,7 +670,8 @@ impl Described for BlockEditor {
         editor.set_image_store(Some(ui::pictures::Pictures::window().store().clone()));
         editor.set_look(size, align.as_deref());
         editor.set_ink(colour.as_deref().and_then(ui::color::parse_hex));
-        if focus == Some(true) {
+        editor.focus_prop = focus == Some(true);
+        if editor.focus_prop {
             editor.request_focus();
         }
         if editing {
@@ -783,9 +784,11 @@ impl Described for BlockEditor {
         self.offer_slash(&slash, slash_image, slash_page);
         self.set_look(size, align.as_deref());
         self.set_ink(colour.as_deref().and_then(ui::color::parse_hex));
-        if focus == Some(true) {
+        // A live patch must not take the keyboard back from another field.
+        if focus == Some(true) && !self.focus_prop {
             self.request_focus();
         }
+        self.focus_prop = focus == Some(true);
         self.set_find_replace_enabled(!showing);
         if !showing {
             // The view that bound the document hears of each picture that goes into it.
@@ -2272,6 +2275,27 @@ mod tests {
                 editable.text_inset(&Theme::light()) > 0.0,
                 "a document keeps its inset"
             );
+        }
+
+        phase typing_in_a_reply_preserves_the_quoted_message;
+        {
+            let fired = tilo_ui_base::Intents::<Fired>::default();
+            let quoted = "\n\nOn Friday, Sam wrote:\n\n> Hello\n> \n> Are you coming?\n";
+            let value = tilo_ui_base::LocalState::new(quoted.to_owned());
+            let props = || BlockEditorProps {
+                markdown: bound(&fired, value.clone()),
+                focus: Some(true),
+                ..BlockEditorProps::default()
+            };
+            let mut editor = BlockEditor::from_props("b", props());
+            assert_eq!(editor.take_focus_request().as_deref(), Some("b"));
+            editor.set_focus(true);
+            type_keys(&mut editor, "Yes");
+            assert_eq!(editor.to_markdown(), format!("Yes{quoted}"));
+            assert_eq!(editor.blocks()[2].kind, crate::block_editor::BlockKind::Quote);
+            editor.set_focus(false);
+            assert!(editor.set_props(props()));
+            assert!(editor.take_focus_request().is_none());
         }
 
         phase a_value_from_elsewhere_shows_and_the_shown_markdown_follows_it;
