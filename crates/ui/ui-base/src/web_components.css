@@ -2170,6 +2170,67 @@ button.w-change-mark {
     & > [data-jump="latest"] .tilo-glyph { width: 16px; height: 16px; flex-basis: 16px; }
   }
 }
+/* The running step borrows the return button's space. Keep its localized
+   action name in the accessibility tree and leave unread navigation intact. */
+.w-conversation > .w-history-jump[data-show~="latest"] > .w-btn:has(.w-current-step) {
+  display: inline-flex;
+  min-width: 0;
+  color: var(--tilo-accent-ink, var(--tilo-accent));
+  background: color-mix(in srgb, currentColor 8%, var(--tilo-ground));
+  gap: 8px;
+  &[data-jump="review"] {
+    &::before {
+      content: "";
+      flex: none;
+      width: 7px;
+      height: 7px;
+      background: currentColor;
+      border-radius: 50%;
+    }
+  }
+  & > .w-jump-action {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    clip-path: inset(50%);
+    overflow: hidden;
+  }
+  & > .w-spinner-ring {
+    flex: none;
+    width: 14px;
+    height: 14px;
+    --tilo-value-track: color-mix(in srgb, currentColor 25%, transparent);
+    --tilo-value-fill: currentColor;
+  }
+  & > .w-current-step {
+    min-width: 0;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+    color: var(--tilo-text);
+    font-size: 13px;
+    font-weight: 500;
+    @media (pointer: coarse) {
+      display: -webkit-box;
+      -webkit-box-orient: vertical;
+      -webkit-line-clamp: 2;
+      line-height: 17px;
+      white-space: normal;
+      text-align: start;
+    }
+  }
+  & > .tilo-glyph { flex-shrink: 0; }
+  &:hover { background: color-mix(in srgb, currentColor 14%, var(--tilo-ground)); }
+}
+.w-conversation > .w-history-jump[data-show~="latest"]:has(.w-current-step)
+  > .w-btn:has(.tilo-glyph):not(:has(.w-current-step)) {
+  flex: none;
+  min-width: var(--jump-size);
+  font-size: 0;
+  gap: 0;
+  padding: 0;
+}
+[data-step-request]:focus-visible { outline: 2px solid var(--tilo-focus); outline-offset: 2px; }
 .w-history-jump > .w-btn:hover {
   background: color-mix(in srgb, var(--tilo-text) 5%, var(--tilo-ground));
 }

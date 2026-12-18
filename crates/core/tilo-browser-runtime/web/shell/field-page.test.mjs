@@ -4226,6 +4226,93 @@ test('a streaming reply copies its visible code once and only confirms successfu
     writes:[code,code,'return 42;','return 42;'], errors:['Fehler','Fehler']});
 });
 
+test('Assistant shows the current step on the way back to the live reply', async t => {
+  const {css, tab} = await assistantReadingFixture(t);
+  await tab.send('Emulation.setDeviceMetricsOverride', {width:320, height:568, deviceScaleFactor:1, mobile:false});
+  await tab.send('Emulation.setTouchEmulationEnabled', {enabled:true});
+  await tab.send('Emulation.setEmulatedMedia', {features:[{name:'prefers-reduced-motion', value:'reduce'}]});
+  const result = await tab.evaluate(`(async () => {
+    const {mountTilolangApp} = await import('/shell/tilolang-view.mjs');
+    document.head.appendChild(document.createElement('style')).textContent = ${JSON.stringify(css)};
+    let app;
+    await new Promise(onReady => {
+      app = mountTilolangApp({
+        container: document.body, appDir: 'apps/tl/assistant', appId: 'so.tilo.assistant',
+        client: {onChanges() { return () => {}; }}, onReady,
+      });
+    });
+    const frame = () => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)));
+    const show = (title, total = 2, request = '') => app.setReading('thread',
+      '<div class="w-docked" style="width:310px;height:530px;flex:none">' +
+      '<div class="w-docked-content"><div class="w-vlist" data-page-column data-follow-end="true" ' +
+      'data-row-start="0" data-row-count="2" data-row-total="' + total + '">' +
+      '<div class="w-day-sep" data-unread>Unread</div><div class="w-msg" style="min-height:920px">Earlier</div>' +
+      '<div class="w-msg" data-agent><div class="w-col"><div class="w-col"><div class="w-row">' +
+      (title ? '<span class="w-spinner inline"></span><span class="w-text role-caption fill">' +
+        title + '</span>' : 'Done') + '</div>' + request + '</div></div></div></div>' +
+      '<div class="w-history-jump"><button class="w-btn" data-jump="unread"><svg class="tilo-glyph"></svg>Ungelesen</button>' +
+      '<button class="w-btn" data-jump="latest"><svg class="tilo-glyph"></svg>Zum Ende</button></div></div>' +
+      '<div class="w-docked-foot"><textarea class="w-input" data-k="draft">Keep this</textarea></div></div>');
+    try {
+      show('Reading the calendar');
+      await frame();
+      const pane = app.surface.querySelector('.w-docked-content');
+      const draft = app.surface.querySelector('textarea');
+      const jump = app.surface.querySelector('[data-jump="latest"]');
+      draft.focus();
+      draft.setSelectionRange(2, 5);
+      pane.scrollTop = 120;
+      await frame();
+      const height = jump.offsetHeight;
+      const title = 'Checking the release date against the team calendar ' + 'x'.repeat(180);
+      show(title);
+      await frame();
+      const bounds = jump.getBoundingClientRect();
+      const steady = pane.scrollTop === 120 && document.activeElement === draft &&
+        draft.selectionStart === 2 && draft.selectionEnd === 5;
+      const fitted = height >= 44 && height === bounds.height && bounds.right <= 320 &&
+        bounds.bottom <= draft.getBoundingClientRect().top && jump.scrollWidth <= jump.clientWidth;
+      const current = jump.textContent.includes(title) && jump.textContent.includes('Zum Ende') &&
+        !jump.querySelector('[role=status]') && !jump.getAnimations({subtree:true}).length;
+      jump.focus();
+      show('');
+      await frame();
+      const done = document.activeElement === jump && jump.textContent === 'Zum Ende' && !jump.title;
+      show('Old step', 12);
+      const paged = !jump.textContent.includes('Old step');
+      show('Sending the update');
+      await frame();
+      jump.querySelector('.w-current-step').click();
+      await frame();
+      const returned = !jump.offsetHeight && pane.scrollHeight - pane.scrollTop - pane.clientHeight <= 1;
+      pane.scrollTop = 120;
+      await frame();
+      jump.focus();
+      show('Another running step', 2, '<section class="w-card"><header class="w-card-head">' +
+        '<h3 class="w-card-title">Freigabe erforderlich</h3></header>' +
+        '<div style="min-height:700px">Reason</div><button>Allow once</button></section>');
+      await frame();
+      const review = app.surface.querySelector('[data-jump=review]');
+      const card = pane.querySelector('.w-card');
+      let decided = false;
+      card.querySelector('button').onclick = () => { decided = true; };
+      const separate = review.textContent === 'Freigabe erforderlich' && review.offsetHeight >= 44 &&
+        app.surface.querySelector('[data-jump=unread]').offsetWidth >= 44 &&
+        review.getBoundingClientRect().right <= 320 && jump.offsetHeight >= 44 && jump.dataset.jump === 'latest' && document.activeElement === jump;
+      review.firstElementChild.click();
+      await frame();
+      const top = card.getBoundingClientRect().top - pane.getBoundingClientRect().top;
+      const safe = top >= 0 && top < 20 && document.activeElement === card && !decided;
+      show('');
+      await frame();
+      const cleared = !app.surface.querySelector('[data-jump=review]');
+      return {steady, fitted, current, done, paged, returned, separate, safe, cleared};
+    } finally { app.dispose(); }
+  })()`);
+  assert.deepEqual(result, {steady:true, fitted:true, current:true, done:true, paged:true, returned:true,
+    separate:true, safe:true, cleared:true});
+});
+
 test('Assistant keeps long activity accessible while reading earlier replies', async t => {
   const {css, tab} = await assistantReadingFixture(t);
   await tab.send('Emulation.setDeviceMetricsOverride', {width:800, height:760, deviceScaleFactor:1, mobile:false});

@@ -904,6 +904,46 @@ function composeHistory(root) {
   for (const jump of root.querySelectorAll('.w-vlist[data-follow-end] + .w-history-jump')) {
     const pane = jump.closest('.w-docked-content, .w-scroll, .w-nav-content');
     if (!pane?.matches('.w-docked > .w-docked-content')) continue;
+    // A reader can follow the current step without giving up their place.
+    // Only the last page knows what's running. Never copy action controls
+    // or add a second live region to the navigation row.
+    const list = jump.parentElement.querySelector(':scope > .w-vlist[data-follow-end]:has(+ .w-history-jump)');
+    const latest = jump.querySelector('[data-jump="latest"]');
+    const {rowStart, rowCount, rowTotal} = list.dataset;
+    if (latest && (!rowTotal || Number(rowStart) + Number(rowCount) >= Number(rowTotal))) {
+      const reply = list.lastElementChild;
+      const call = ':scope.w-msg[data-agent] > .w-col > .w-col > ';
+      const request = reply?.querySelector(call + '.w-card:not(.interactive) > .w-card-head > .w-card-title');
+      const step = request ?? reply?.querySelector(call + '.w-row > .w-spinner.inline + .w-text.role-caption.fill');
+      if (step?.textContent.trim()) {
+        const label = pane.ownerDocument.createElement('span');
+        label.className = 'w-current-step';
+        label.dir = 'auto';
+        label.textContent = step.textContent.trim();
+        if (request) {
+          const card = request.closest('.w-card');
+          card.dataset.stepRequest = '';
+          card.tabIndex = -1;
+          const review = pane.ownerDocument.createElement('button');
+          review.type = 'button';
+          review.className = 'w-btn';
+          review.dataset.jump = 'review';
+          review.append(label);
+          // Keep the existing keyboard target in its original slot when
+          // a request arrives while the reader is about to return.
+          jump.append(review);
+        } else {
+          const action = pane.ownerDocument.createElement('span');
+          action.className = 'w-jump-action';
+          action.textContent = latest.textContent.trim();
+          const ring = pane.ownerDocument.createElement('span');
+          ring.className = 'w-spinner-ring';
+          ring.setAttribute('aria-hidden', 'true');
+          latest.title = action.textContent + ' — ' + label.textContent;
+          latest.replaceChildren(action, ring, label, ...latest.querySelectorAll(':scope > .tilo-glyph'));
+        }
+      }
+    }
     const history = pane.ownerDocument.createElement('div');
     history.className = 'w-conversation';
     pane.replaceWith(history);
@@ -4639,6 +4679,17 @@ export function mountTilolangApp({
         };
         const go = event => {
           const action = event.target.closest('[data-jump]')?.dataset.jump;
+          // Reveal the reason before the choices, even if a request is
+          // taller than the pane. Never focus a decision button.
+          if (action === 'review' && jump.dataset.show?.split(' ').includes('latest')) {
+            const card = list.lastElementChild?.querySelector('[data-step-request]');
+            if (!card) return;
+            cancelJump();
+            card.focus({preventScroll:true});
+            const distance = card.getBoundingClientRect().top - pane.getBoundingClientRect().top - 12;
+            pane.scrollBy({top:distance, behavior:motion.matches ? 'smooth' : 'instant'});
+            return;
+          }
           if (!action || !jump.dataset.show?.split(' ').includes(action)) return;
           cancelJump();
           if (action === 'latest' && state.later) {

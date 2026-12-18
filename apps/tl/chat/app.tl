@@ -4676,7 +4676,7 @@ view step_approval(call_id: Text, s: host.Invoked) {
             and a.verb != ""
             and a.plural != .none
             and not a.destructive
-        ui.Card {
+        ui.Card(title: "Approval needed", icon: .hand) {
             if a.words != "" {
                 ui.Text(a.words, role: .subheading)
             }

@@ -2007,6 +2007,7 @@ fn waiting_step_approval_derives_decisions_from_host_offers_and_never_offers_bli
         )
         .unwrap();
     open.poll_patches().unwrap();
+    assert_shows(&mut open, "Approval needed");
     assert_shows(&mut open, "To read this month's numbers.");
     assert_shows(&mut open, "GET https://api.example.test/v1/balance");
     let vault_buttons = labels(&mut open);
