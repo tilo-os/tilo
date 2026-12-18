@@ -351,7 +351,10 @@ view desktop_editor(s: Shell, compact: Bool, room: Float, height_px: Float) {
     let trailing = current == .right or current != .left and s.docks.any(d -> d.edge == .right)
     let width = if compact { 288.0 } else { 364.0 }
     if compact and (leading or trailing) {
-        stack(at: if leading { .trailing } else { .leading }, padding: .group) {
+        stack(
+            at: if leading { .trailing } else { .leading },
+            padding: if room < 350.0 { .related } else { .group },
+        ) {
             edit_panel(s, compact, viewport, width.min((room - 114.0).max(216.0)))
         }
     } else if not wide {
@@ -382,9 +385,18 @@ view edit_panel(s: Shell, compact: Bool, viewport: Float, width: Float) {
     state previewing: Text = ""
     state dock_page: Int = 0
     let dock_selected = s.editing != "windows" and s.editing != "bar"
+    // The bar and a dock may occupy the same edge. Shift the inspector
+    // towards the free edge, or shorten the scrolling page if both are full.
+    let stacked = compact
+        and s.bar_shown
+        and (s.dock_shown and s.dock_edge == s.bar_edge or s.docks.any(d -> d.edge == s.bar_edge))
+    let opposite = if s.bar_edge == .top { Edge.bottom } else { Edge.top }
+    let both = s.dock_shown and s.dock_edge == opposite or s.docks.any(d -> d.edge == opposite)
+    let shift = if stacked and not both { 116.0 } else { 0.0 }
+    let available = if stacked and both { (viewport - 116.0).max(124.0) } else { viewport }
     let page_height = if compact and dock_selected {
-        (viewport - 44.0).max(100.0)
-    } else { viewport }
+        (available - 44.0).max(100.0)
+    } else { available }
     let free = cases(Edge)
         .filter(edge -> edge != s.dock_edge and not s.docks.any(d -> d.edge == edge))
     let selected = s.docks.find(d -> d.id() == s.editing)
@@ -404,7 +416,11 @@ view edit_panel(s: Shell, compact: Bool, viewport: Float, width: Float) {
             }
         }
     } else {
-        stack(max: 1dp * width, min: 1dp * width) {
+        stack(max: 1dp * width, min: 1dp * width, gap: .none) {
+            if shift > 0.0 and s.bar_edge == .top {
+                stack(height: shift * 1dp) {
+                }
+            }
             ui.FloatingPanel(width: width) {
                 header: {
                     row(gap: .tight, align: .center) {
@@ -545,6 +561,10 @@ view edit_panel(s: Shell, compact: Bool, viewport: Float, width: Float) {
                             }
                         }
                     }
+                }
+            }
+            if shift > 0.0 and s.bar_edge == .bottom {
+                stack(height: shift * 1dp) {
                 }
             }
         }
