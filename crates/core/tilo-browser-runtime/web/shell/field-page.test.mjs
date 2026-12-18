@@ -8350,10 +8350,34 @@ test('hosted Assistant keeps a live conversation and its draft while inspecting 
   await tab.evaluate("document.querySelector('#tilo-page a').click()");
   assert.equal(await tab.evaluate(`plan === document.querySelector('iframe').contentDocument.querySelector('textarea') &&
     plan.selectionStart === 2 && plan.selectionEnd === 9 && kept()`), true);
+  assert.equal(await tab.evaluate(`(() => {
+    const expand = document.querySelector('.expand-work');
+    expand.click();
+    return document.querySelector('#tilo-page').inert && !split.offsetWidth &&
+      document.querySelector('iframe').clientWidth === 1280 && expand.title === 'Show conversation';
+  })()`), true);
+  await tab.send('Input.dispatchKeyEvent',{type:'keyDown',key:'Escape',code:'Escape'});
+  await tab.waitFor("document.querySelector('#tilo-page').clientWidth === 640 && split.offsetWidth > 0");
   await size(390);
   await tab.waitFor("document.querySelector('#tilo-page').inert && document.querySelector('iframe').clientWidth === 390", {timeout:4000});
   assert.equal(await tab.evaluate(`document.querySelector('iframe').contentDocument.querySelector('textarea').value === 'Editing the plan' && kept()`), true);
   assert.equal(await tab.evaluate('split.getClientRects().length'), 0);
+  assert.equal(await tab.evaluate(`(() => {
+    const chat = document.querySelector('.show-chat'), work = document.querySelector('.show-work');
+    const page = document.querySelector('#tilo-page'), frame = document.querySelector('iframe');
+    chat.click();
+    reply();
+    const visible = !page.inert && frame.inert && chat.getAttribute('aria-pressed') === 'true' &&
+      document.elementFromPoint(150,200).closest('#tilo-page') === page &&
+      page.getBoundingClientRect().top === chat.parentElement.parentElement.getBoundingClientRect().bottom &&
+      page.querySelector('textarea').getBoundingClientRect().bottom <= innerHeight;
+    work.click();
+    const editing = page.inert && !frame.inert && plan === frame.contentDocument.querySelector('textarea') &&
+      plan.value === 'Editing the plan' && plan.selectionStart === 2 && plan.selectionEnd === 9;
+    chat.click();
+    page.querySelector('a').click();
+    return visible && editing && page.inert && !frame.inert && kept();
+  })()`), true);
   await size(1280);
   await tab.waitFor("document.querySelector('#tilo-page').clientWidth === 640 && split.offsetWidth > 0");
   await size(390);
@@ -8369,7 +8393,7 @@ test('hosted Assistant keeps a live conversation and its draft while inspecting 
   await tab.evaluate("document.querySelector('#tilo-page a').click()");
   await loaded();
   assert.equal(await tab.evaluate("document.querySelectorAll('iframe').length"), 1);
-  await tab.evaluate("document.querySelector('.tilo-result button').click()");
+  await tab.evaluate(`document.querySelector('.tilo-result [aria-label="Close preview"]').click()`);
   await tab.waitFor("!document.querySelector('iframe')", {timeout:4000});
   await tab.send('Emulation.setEmulatedMedia', {
     features:[{name:'prefers-reduced-motion',value:'reduce'}],
@@ -8379,7 +8403,7 @@ test('hosted Assistant keeps a live conversation and its draft while inspecting 
   assert.equal(await tab.evaluate(`(() => {
     const aside = document.querySelector('.tilo-result');
     const still = !aside.getAnimations().length && document.querySelectorAll('iframe').length === 1;
-    aside.querySelector('button').click();
+    aside.querySelector('[aria-label="Close preview"]').click();
     return still;
   })()`), true);
   await tab.waitFor("!document.querySelector('iframe')", {timeout:4000});

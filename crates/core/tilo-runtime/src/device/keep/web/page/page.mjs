@@ -695,7 +695,7 @@ export function resourceLinks(root, workspace) {
 export function conversationResults(page, address) {
   if (!['assistant', 'so.tilo.assistant'].includes(address.app) || self !== top) return null;
   const narrow = matchMedia('(max-width: 899px)');
-  let panel, opener, leaving, parentPath;
+  let panel, opener, leaving, parentPath, expanded, conversation;
   const divider = document.createElement('div');
   divider.className = 'tilo-result-divider';
   divider.setAttribute('role', 'separator');
@@ -719,9 +719,23 @@ export function conversationResults(page, address) {
       !['assistant', 'so.tilo.assistant', 'desktop'].includes(app) && !url.search;
   };
   const fit = () => {
-    split.layout(panel && !narrow.matches ? document.documentElement.clientWidth : 0);
-    page.inert = !!panel && narrow.matches;
-    if (page.inert && !panel.contains(document.activeElement)) panel.querySelector('button').focus();
+    const compact = narrow.matches;
+    const full = !compact && expanded;
+    const chat = compact && conversation;
+    split.layout(panel && !compact && !full ? document.documentElement.clientWidth : 0);
+    page.inert = !!panel && (full || (compact && !chat));
+    if (!panel) return;
+    panel.toggleAttribute('data-expanded', full);
+    panel.toggleAttribute('data-chat', chat);
+    panel.querySelector('iframe').inert = chat;
+    panel.querySelector('.show-chat').setAttribute('aria-pressed', String(chat));
+    panel.querySelector('.show-work').setAttribute('aria-pressed', String(!chat));
+    const expand = panel.querySelector('.expand-work');
+    expand.title = full ? 'Show conversation' : 'Expand preview';
+    expand.setAttribute('aria-label', expand.title);
+    if (page.inert && !panel.contains(document.activeElement)) {
+      panel.querySelector(compact ? '.show-work' : '.expand-work').focus({preventScroll:true});
+    }
   };
   const hide = (animate = true) => {
     leaving?.remove();
@@ -750,7 +764,10 @@ export function conversationResults(page, address) {
     if (!panel || event.defaultPrevented || event.isComposing || event.key !== 'Escape' ||
         event.target.closest?.('input,textarea,[contenteditable],[role=dialog],[role=menu]')) return;
     event.preventDefault();
-    history.back();
+    if (expanded && !narrow.matches) {
+      expanded = false;
+      fit();
+    } else history.back();
   };
   const show = ({href, label}) => {
     hide(false);
@@ -758,14 +775,25 @@ export function conversationResults(page, address) {
     panel = document.createElement('aside');
     panel.className = 'tilo-result';
     panel.setAttribute('aria-label', label);
+    expanded = conversation = false;
     panel.innerHTML = '<header><strong></strong>' +
+      '<div class="result-switch" role="group" aria-label="Show">' +
+      '<button type="button" class="show-chat">Assistant</button>' +
+      '<button type="button" class="show-work"><span></span></button></div>' +
+      '<button type="button" class="expand-work"><svg viewBox="0 0 24 24" aria-hidden="true">' +
+      '<path d="M9 4H4v5m11-5h5v5M4 15v5h5m11-5v5h-5"/><path d="M4 9h5V4m6 0v5h5M9 20v-5H4m11 5v-5h5"/></svg></button>' +
       '<a target="_blank" rel="noopener" aria-label="Open in new tab" title="Open in new tab">' +
       '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 4h6v6m0-6L10 14m0-9H6a2 2 0 0 0-2 2v11a2 2 0 0 0 2 2h11a2 2 0 0 0 2-2v-4"/></svg></a>' +
       '<button type="button" aria-label="Close preview" title="Close preview (Esc)">' +
       '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg></button></header>';
     panel.querySelector('strong').textContent = label;
     panel.querySelector('a').href = href;
-    const close = panel.querySelector('button');
+    const work = panel.querySelector('.show-work');
+    work.querySelector('span').textContent = work.title = label;
+    work.onclick = () => { expanded = conversation = false; fit(); };
+    panel.querySelector('.show-chat').onclick = () => { expanded = false; conversation = true; fit(); };
+    panel.querySelector('.expand-work').onclick = () => { conversation = false; expanded = !expanded; fit(); };
+    const close = panel.querySelector('header > button:last-child');
     close.addEventListener('click', () => history.back());
     const frame = document.createElement('iframe');
     frame.title = label;
@@ -781,7 +809,7 @@ export function conversationResults(page, address) {
     page.dataset.beside = '';
     window.addEventListener('resize', fit);
     fit();
-    close.focus({preventScroll:true});
+    if (!narrow.matches) close.focus({preventScroll:true});
   };
   window.addEventListener('keydown', escape);
   page.addEventListener('click', event => {
@@ -798,6 +826,8 @@ export function conversationResults(page, address) {
     // Following another reference to this same document should not
     // discard a selection or an edit still on its way to the device.
     if (panel && panel.querySelector('iframe').src === result.href) {
+      conversation = false;
+      fit();
       panel.querySelector('iframe').focus();
       return;
     }
