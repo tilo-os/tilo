@@ -681,6 +681,7 @@ impl Apps {
             app,
             pid = spare.pid,
             instance,
+            package_hash = %package.package_id,
             "a window was bound to the app"
         );
         Ok(None)

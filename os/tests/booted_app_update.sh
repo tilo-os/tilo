@@ -136,33 +136,48 @@ rollback_to_image() {
 # the client would wait for one indefinitely: bound each try, so the caller
 # retries once the desktop has reread the store.
 open_app() {
-  on "timeout 60 $ATSPI open '$1'" | tr -d '\r' | tail -1
+  local opened
+  opened="$(on "timeout 60 $ATSPI open '$1'" | tr -d '\r' | tail -1)" || return 1
+  # Only a hosted window can be closed through the shell. A spare process
+  # may have no identifiable PID, but its window still needs closing.
+  [[ $opened =~ ^:[0-9]+[.][0-9]+@/[a-zA-Z0-9_/]+[[:space:]][0-9]+$ ]] || return 1
+  printf '%s\n' "$opened"
 }
 
 # Open Settings through the palette and require that the launched process
 # runs `package`'s payload. The desktop rereads the store on change (and at
 # most 30 s later), so a launch of the previous copy is retried.
 expect_launch() {
-  expect_launch_of "$APP_NAME" "$1"
+  expect_launch_of "$APP_NAME" "$APP" "$1"
 }
 
-# expect_launch for the app the palette calls `name`.
+# A hosted window receives the signed module as a sealed descriptor. Its
+# process may predate the update. Read only bindings made during this open,
+# so an earlier launch of the same package cannot satisfy a rollback check.
 expect_launch_of() {
-  local name="$1" package="$2" deadline=$((SECONDS + 90)) opened pid ancestry
+  local name="$1" app_id="$2" package="$3" deadline=$((SECONDS + 90))
+  local log='$HOME/.local/state/tilo/session-logs/latest.log' offset opened bound
   while :; do
+    offset="$(on "wc -c < \"$log\"" | tr -d '[:space:]')"
+    [[ $offset =~ ^[0-9]+$ ]] || die "cannot read the session log before opening $name"
     opened="$(open_app "$name")"
-    pid="${opened##* }"
-    if [[ $pid =~ ^[0-9]+$ ]]; then
-      # The launcher binds the payload it was given; its path (named by the
-      # package id) is on the sandbox's command line or in its mounts.
-      ancestry="$(on "p=$pid; while [ \"\$p\" -gt 1 ]; do tr '\\0' ' ' < /proc/\$p/cmdline; echo; p=\$(awk '{print \$4}' /proc/\$p/stat); done; cat /proc/$pid/mountinfo" 2>/dev/null)"
-      on "kill $pid" >/dev/null 2>&1 || true
-      if grep -q "$package" <<<"$ancestry"; then
+    if [[ -n $opened ]]; then
+      bound="$(on "tail -c +$((offset + 1)) \"$log\"" | sed -E 's/\x1b\[[0-9;]*m//g' | tr -d '\r"' |
+        awk -v app="$app_id" '/a window was bound to the app/ {
+          id = hash = ""
+          for (i = 1; i <= NF; i++) {
+            if ($i ~ /^app=/) id = substr($i, 5)
+            if ($i ~ /^package_hash=/) hash = substr($i, 14)
+          }
+          if (id == app) print hash
+        }' | tail -1)"
+      on "$ATSPI close-window '${opened% *}'" || die "could not close $name"
+      if [[ -n $bound && $bound == "$package" ]]; then
         ok "$name launched from package $package"
         return
       fi
     fi
-    [ "$SECONDS" -lt "$deadline" ] || die "$name did not launch from package $package (last open: '$opened')"
+    [ "$SECONDS" -lt "$deadline" ] || die "$name expected package $package, last binding: ${bound:-none}, last open: '$opened'"
     sleep 5
   done
 }
@@ -181,7 +196,7 @@ for app in "Terminal so.tilo.terminal" "Files so.tilo.file-explorer"; do
   set -- $app
   package="$(on "app inspect $2" | tr -d '\r' | sed -n 's/^package-id *: tapp://p')"
   [ -n "$package" ] || die "app inspect $2 names no package id"
-  expect_launch_of "$1" "$package"
+  expect_launch_of "$1" "$2" "$package"
 done
 
 # --- 1. installed from the image ---------------------------------------------
@@ -271,10 +286,8 @@ rollback_to_image
 # through the app host; its sandbox keeps no list of its own.
 on "app repo add test '$url' --owner-key '$owner'" >/dev/null || die "app repo add test failed"
 on "app repo disable 'Tilo main'" >/dev/null || die "could not disable the main repository"
-opened="$(open_app "$STORE_NAME")"
+opened="$(open_app "$STORE_NAME")" || die "the App Store did not reopen"
 store_bus="${opened% *}"
-store_pid="${opened##* }"
-[[ $store_pid =~ ^[0-9]+$ ]] || die "the App Store did not reopen: '$opened'"
 on "$ATSPI click '$store_bus' 'Update all' --timeout 120" \
   || die "the App Store offered no Update all: $(on "$ATSPI names '$store_bus'" 2>&1 | head -60)"
 deadline=$((SECONDS + 180))
@@ -300,7 +313,7 @@ ok "the App Store shows $APP_NAME's description and version $NEWER"
 on "ls \$HOME/.local/share/tilo-workspaces/*/so.tilo.store/.config/tilo-store/registries.toml" >/dev/null 2>&1 \
   && die "the App Store keeps a repository list of its own in its sandbox"
 ok "the App Store used the repositories app repo edits, and kept no copy"
-on "kill $store_pid" >/dev/null 2>&1 || true
+on "$ATSPI close-window '$store_bus'" || die "could not close the App Store"
 expect_launch "$(running_package)"
 
 ok "$APP updated, launched and rolled back through the registry, the CLI and the App Store"

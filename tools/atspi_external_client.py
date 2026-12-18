@@ -818,7 +818,13 @@ def close_window(client: AtspiClient, pid: int) -> None:
     if client.root == ROOT_PATH:
         close_app(pid)
         return
+    close_hosted_window(client)
+
+
+def close_hosted_window(client: AtspiClient) -> None:
     # Hosted apps reuse spare processes. Their PIDs need not identify the window.
+    if client.root == ROOT_PATH:
+        raise CheckError("expected a hosted window (BUS@PATH)")
     shell, chrome = single_window_chrome(client)
     close_front(shell, chrome, {chrome.root})
 
@@ -1629,6 +1635,8 @@ def main() -> int:
         help="open an installed app in the session; print its window (BUS@PATH) and pid",
     )
     opener.add_argument("app_name")
+    closer = sub.add_parser("close-window", help="close the only hosted app through the shell")
+    closer.add_argument("bus")
     names = sub.add_parser("names", help="print every accessible name in an opened app's tree")
     names.add_argument("bus")
     clicker = sub.add_parser("click", help="click the node with this accessible name in an opened app")
@@ -1724,6 +1732,9 @@ def main() -> int:
         if args.command == "open":
             bus_name, pid = open_in_session(address, args.app_name)
             print(f"{bus_name} {pid}")
+            return 0
+        if args.command == "close-window":
+            close_hosted_window(AtspiClient(address, args.bus))
             return 0
         if args.command == "page":
             url = load_page(address, args.title)
