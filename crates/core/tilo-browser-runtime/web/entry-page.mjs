@@ -21,7 +21,7 @@ import {refusalCopy, entryLinkTarget, localeMessages, localeMessagesSoon, locali
 import {servedVersion} from './bundle-update.mjs';
 import {mountWaitList} from './wait-list.mjs';
 import {boot, grammar} from './entry.mjs';
-import {readEntry} from './entry.mjs';
+import {readEntry, serverPageUrl} from './entry.mjs';
 import {loadRuntime} from './host.mjs';
 import {connectPeer, forgetDeviceCertificate, httpsPost, identityProfile, inspectInvitation, invitedServer, joinWorkspace, openInvitation, profileDevice, withDeviceKey} from './peer.mjs';
 import {attachNativeHost, nativeHostPresent} from './native-host.mjs';
@@ -458,9 +458,15 @@ globalThis.addEventListener?.('pageshow', event => {
 });
 
 // A refusal or wait-list confirmation needs no desktop code. Import the
-// shell only once admission and any first-screen choice have finished.
+// shell only once admission and any first-screen choice have finished; in
+// server-as-peer mode, hand the browser to the server-rendered `/w/` page.
 async function openWorkspacePage(page) {
-  const {peer, route = null, entry = null} = page ?? {};
+  if (!page) return;
+  if (page.url && !nativeHostPresent()) {
+    globalThis.location.assign(page.url);
+    return;
+  }
+  const {peer, route = null, entry = null} = page;
   if (!peer || !globalThis.document?.body?.appendChild || !document.head?.appendChild) return;
   const {mountWebShell} = await import('./shell/host.mjs');
   mountWebShell({peer, route, entry, onShowRecoveryWords: () => showPersonalRecoveryWords({peer})});
@@ -593,10 +599,16 @@ export async function startEntryPage({mode}) {
     if (embed || !bareEntry() || !signedInByPasskey()) return false;
     void (async () => {
       const own = page.peer ? await askOwnWorkspace(page.peer) : null;
-      if (!own) return;
-      remembering(() => chooseWorkspace({origin: own.origin, workspace: own.id}));
-      rememberPageWorkspace({workspace: own.id, name: own.name});
-      await openWorkspacePage(page);
+      if (own) {
+        remembering(() => chooseWorkspace({origin: own.origin, workspace: own.id}));
+        rememberPageWorkspace({workspace: own.id, name: own.name});
+        const nextUrl = page.peerMode === 'server'
+          ? serverPageUrl({entry: page.entry, route: {mode: 'desktop', target: {scope: {kind: 'workspace', host: own.origin, workspace: own.id}}}})
+          : null;
+        await openWorkspacePage({...page, workspace: own.id, url: nextUrl ?? page.url});
+        return;
+      }
+      if (page.url) await openWorkspacePage(page);
     })();
     return true;
   }
@@ -633,6 +645,11 @@ export async function startEntryPage({mode}) {
         // workspace from now on rather than the site's home.
         remembering(() => chooseWorkspace({origin: own.origin, workspace: own.id}));
         rememberPageWorkspace({workspace: own.id, name: own.name});
+        const nextUrl = page.peerMode === 'server'
+          ? serverPageUrl({entry: page.entry, route: {mode: 'desktop', target: {scope: {kind: 'workspace', host: own.origin, workspace: own.id}}}})
+          : null;
+        await openWorkspacePage({...page, workspace: own.id, url: nextUrl ?? page.url});
+        return;
       }
       await openWorkspacePage(page);
     });
@@ -658,6 +675,51 @@ export async function startEntryPage({mode}) {
    * page entering a workspace, never its first screen. */
   const peerRuntime = async (...parts) => (runtime = await loadRuntime('peer', ...parts));
   const deps = {
+    embed,
+    nativeHost: nativeHostPresent(),
+    // Returning server-as-peer fast path: if this browser already joined a
+    // workspace hosted by this site, hand straight off to `/w/<workspace>`
+    // without loading WASM.
+    fastServerPage: ({entry, mode: entryMode}) => {
+      if (embed || nativeHostPresent() || entryMode !== 'desktop' || firstScreen || signedInByPasskey()) return null;
+      let skip = false;
+      try {
+        skip = sessionStorage.getItem('tilo-fast-server-skip') === '1';
+        if (skip) sessionStorage.removeItem('tilo-fast-server-skip');
+      } catch { /* no storage */ }
+      if (skip) return null;
+      const chosen = remembering(() => chosenWorkspace());
+      if (chosen?.workspace && chosen?.origin) {
+        const known = remembering(() => enteredWorkspaces())?.find(kept => sameEntry(kept, chosen));
+        if (known?.unavailable) return null;
+        const membership = remembering(() => keptMembership({host: {origin: chosen.origin}}));
+        if (!membership?.userPublicKey) return null;
+        const url = serverPageUrl({
+          entry,
+          route: {mode: entryMode, target: {scope: {kind: 'workspace', host: chosen.origin, workspace: chosen.workspace}}},
+        });
+        if (!url) return null;
+        if (known?.name) rememberPageWorkspace({workspace: chosen.workspace, name: known.name});
+        return {url, workspace: chosen.workspace};
+      }
+      if (!entry.home?.host?.origin) return null;
+      const membership = remembering(() => keptMembership(entry.home));
+      const workspace = entry.home.workspace ?? membership?.workspace ?? null;
+      if (!membership?.userPublicKey || !workspace) return null;
+      const url = serverPageUrl({
+        entry,
+        route: {
+          mode: entryMode,
+          target: {
+            scope: {kind: 'workspace', host: entry.home.host.origin, workspace},
+            ...(entry.home.app ? {app: entry.home.app} : {}),
+          },
+        },
+      });
+      if (!url) return null;
+      rememberPageWorkspace({workspace, name: entry.home.name ?? null});
+      return {url, workspace};
+    },
     loadRuntime: async () => {
       runtime = await loadRuntime();
       await ownAgain;

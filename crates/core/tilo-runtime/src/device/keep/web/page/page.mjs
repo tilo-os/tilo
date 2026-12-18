@@ -541,14 +541,31 @@ export function browserNotices({hidden, Notification: Kind, answer, focus}) {
 
 // ---- The page ----
 
+/** The browser-as-peer URL (`/?peer=browser#/w/<workspace>[/<app>/-/<show>]`)
+ * for `address` under `base`: used automatically when the server cannot render
+ * the workspace (`stored_copy`, no WebTransport) or when the person explicitly
+ * chooses to run the peer in their browser. */
+export function browserPeerUrl(address, {base = '/'} = {}) {
+  const root = typeof base === 'string' && base ? (base.endsWith('/') ? base : `${base}/`) : '/';
+  if (!address?.workspace) return `${root}?peer=browser`;
+  let hash = `#/w/${encodeURIComponent(address.workspace)}`;
+  if (address.app && address.app !== 'desktop') {
+    const appId = address.app.includes('.') ? address.app : `so.tilo.${address.app}`;
+    hash += `/${encodeURIComponent(appId)}`;
+    if (address.show) hash += `/-/${encodeURIComponent(address.show)}`;
+  }
+  return `${root}?peer=browser${hash}`;
+}
+
 /** Classify a page refusal or connection failure into user-facing copy,
  * actionable recovery steps, and copyable technical details. */
-export function describePageProblem(kind, {refusal = null, address = null, link = null, error = null, triedDevices = 0} = {}) {
+export function describePageProblem(kind, {refusal = null, address = null, link = null, error = null, triedDevices = 0, base = '/'} = {}) {
   const appName = address?.app ? address.app[0].toUpperCase() + address.app.slice(1) : 'This page';
-  const workspaceUrl = address?.workspace ? `/w/${encodeURIComponent(address.workspace)}` : '/';
+  const workspaceUrl = address?.workspace ? `/w/${encodeURIComponent(address.workspace)}` : base;
   const hasApp = Boolean(address?.app);
-  const homeAction = {label: 'Open Tilo', href: '/'};
+  const homeAction = {label: 'Open Tilo', href: base};
   const workspaceAction = hasApp ? {label: 'Open workspace', href: workspaceUrl} : null;
+  const browserPeerAction = address?.workspace ? {label: 'Open in browser', href: browserPeerUrl(address, {base})} : null;
   const retryAction = {label: 'Try again', action: 'retry'};
 
   const reasonKey = kind === 'server_refusal'
@@ -585,9 +602,9 @@ export function describePageProblem(kind, {refusal = null, address = null, link 
       };
     case 'stored_copy':
       return {
-        heading: 'This server can’t open this workspace as a web page',
-        body: 'This server holds an encrypted backup copy of the workspace and doesn’t have the keys to render it.',
-        actions: [{...homeAction, primary: true}],
+        heading: 'This workspace opens in your browser',
+        body: 'This server holds an encrypted backup copy of the workspace and doesn’t have the keys to render it. Open it directly in your browser instead.',
+        actions: browserPeerAction ? [{...browserPeerAction, primary: true}, homeAction] : [{...homeAction, primary: true}],
         details,
       };
     case 'elsewhere':
@@ -610,35 +627,35 @@ export function describePageProblem(kind, {refusal = null, address = null, link 
         body: serverDetail
           ? `The server couldn’t open this page: ${serverDetail}`
           : 'The server couldn’t open this page right now.',
-        actions: [{...retryAction, primary: true}, ...(workspaceAction ? [workspaceAction] : []), homeAction],
+        actions: [{...retryAction, primary: true}, ...(browserPeerAction ? [browserPeerAction] : []), ...(workspaceAction ? [workspaceAction] : []), homeAction],
         details,
       };
     case 'reopened_loop':
       return {
         heading: `${appName} took too long to respond`,
         body: 'The app restarted while opening this page and couldn’t finish loading.',
-        actions: [{...retryAction, primary: true}, ...(workspaceAction ? [workspaceAction] : []), homeAction],
+        actions: [{...retryAction, primary: true}, ...(browserPeerAction ? [browserPeerAction] : []), ...(workspaceAction ? [workspaceAction] : []), homeAction],
         details,
       };
     case 'no_webtransport':
       return {
         heading: 'This browser doesn’t support WebTransport',
-        body: 'Tilo pages connect over WebTransport. Open this link in a recent Chrome, Edge, or Firefox browser, or open Tilo directly.',
-        actions: [{...homeAction, primary: true}],
+        body: 'Server-rendered Tilo pages connect over WebTransport. Open this workspace in browser-as-peer mode, or use a recent Chrome, Edge, or Firefox.',
+        actions: browserPeerAction ? [{...browserPeerAction, primary: true}, homeAction] : [{...homeAction, primary: true}],
         details,
       };
     case 'no_link':
       return {
         heading: 'This server isn’t configured for web pages',
         body: 'The server didn’t provide a live WebTransport link for this page.',
-        actions: [{...retryAction, primary: true}, homeAction],
+        actions: [{...retryAction, primary: true}, ...(browserPeerAction ? [browserPeerAction] : []), homeAction],
         details,
       };
     case 'not_signed_in':
       return {
         heading: 'Sign in to open this page',
         body: 'This browser isn’t signed in to Tilo yet.',
-        actions: [{label: 'Sign in', href: '/', primary: true}, retryAction],
+        actions: [{label: 'Sign in', href: base, primary: true}, retryAction],
         details,
       };
     case 'connection_failed':
@@ -647,14 +664,14 @@ export function describePageProblem(kind, {refusal = null, address = null, link 
         body: error?.message
           ? `The connection to the server failed (${error.message}).`
           : 'The connection to the workspace server failed or timed out.',
-        actions: [{...retryAction, primary: true}, homeAction],
+        actions: [{...retryAction, primary: true}, ...(browserPeerAction ? [browserPeerAction] : []), homeAction],
         details,
       };
     default:
       return {
         heading: `Couldn’t open ${appName}`,
         body: serverDetail ?? 'This page isn’t available right now.',
-        actions: [{...retryAction, primary: true}, ...(workspaceAction ? [workspaceAction] : []), homeAction],
+        actions: [{...retryAction, primary: true}, ...(browserPeerAction ? [browserPeerAction] : []), ...(workspaceAction ? [workspaceAction] : []), homeAction],
         details,
       };
   }
@@ -932,6 +949,22 @@ function start() {
     const at = location.pathname.indexOf('/w/');
     return at < 0 ? '/' : location.pathname.slice(0, at + 1);
   };
+  const fallbackKey = `tilo-browser-peer-fallback:${config.address.workspace}`;
+  // Automatically hand over to browser-as-peer once when the server cannot
+  // render this workspace (store-only E2EE copy, or a browser without WebTransport).
+  const tryBrowserPeerFallback = reason => {
+    try {
+      if (sessionStorage.getItem(fallbackKey)) return false;
+      sessionStorage.setItem(fallbackKey, reason);
+    } catch { /* No storage: still allow one hand-off. */ }
+    location.replace(browserPeerUrl(config.address, {base: entryBase()}));
+    return true;
+  };
+  // Prevent the returning fast path on `/` from bouncing straight back here
+  // when this browser needs to re-authenticate.
+  const markFastServerSkip = () => {
+    try { sessionStorage.setItem('tilo-fast-server-skip', '1'); } catch { /* ignore */ }
+  };
   // What the page says of the browser's own actions: under the search bar,
   // where a person reads it.
   const sayOnPage = (words, state) => {
@@ -1000,8 +1033,11 @@ function start() {
         console.warn('pairing:', error);
       }).finally(() => { pair.disabled = false; });
     });
+    const inBrowser = pairButton('Open in browser', () => {
+      location.assign(browserPeerUrl(config.address, {base: entryBase()}));
+    });
     const close = pairButton('Close', () => card.remove());
-    card.append(heading, lead, connect, pair, close);
+    card.append(heading, lead, connect, pair, inBrowser, close);
     anchorCard(card);
   };
   // A pairing sheet, under the rows: what the person does with the link the
@@ -1624,6 +1660,7 @@ function start() {
     tellLook();
     // The page says it arrived, as the entry it came from did: what a tool
     // waits for is the same marker on either.
+    try { sessionStorage.removeItem(fallbackKey); } catch { /* ignore */ }
     document.documentElement.dataset.arrival = 'done';
     if (!performance.getEntriesByName('tilo-page-shown').length) performance.mark('tilo-page-shown');
   };
@@ -1672,12 +1709,14 @@ function start() {
       for (const act of again) ask({act});
     } else if (answer.patched) patch(answer.patched);
     else if (answer.refused) {
+      if (answer.refused === 'stored_copy' && tryBrowserPeerFallback('stored_copy')) return;
       // Why, for whoever looks into it: the reason is the server's word.
       page.dataset.refused = JSON.stringify(answer.refused);
       say('refused', describePageProblem('server_refusal', {
         refusal: answer.refused,
         address: config.address,
         link: config.link,
+        base: entryBase(),
       }));
     }
   };
@@ -1993,11 +2032,12 @@ function start() {
 
   const connect = async () => {
     if (!globalThis.WebTransport) {
-      say('refused', describePageProblem('no_webtransport', {address: config.address, link: config.link}));
+      if (tryBrowserPeerFallback('no_webtransport')) return;
+      say('refused', describePageProblem('no_webtransport', {address: config.address, link: config.link, base: entryBase()}));
       return;
     }
     if (!config.link) {
-      say('refused', describePageProblem('no_link', {address: config.address, link: config.link}));
+      say('refused', describePageProblem('no_link', {address: config.address, link: config.link, base: entryBase()}));
       return;
     }
     let devicesError = null;
@@ -2007,10 +2047,12 @@ function start() {
       return [];
     });
     if (!found.length) {
+      markFastServerSkip();
       say('refused', describePageProblem('not_signed_in', {
         address: config.address,
         link: config.link,
         error: devicesError,
+        base: entryBase(),
       }));
       return;
     }
@@ -2069,11 +2111,13 @@ function start() {
       if (page.dataset.refused) return;
     }
     if (!page.querySelector('[data-p]') && !page.dataset.refused) {
+      if (sawNotMember) markFastServerSkip();
       say('refused', describePageProblem(sawNotMember ? 'not_member' : 'connection_failed', {
         address: config.address,
         link: config.link,
         error: lastError,
         triedDevices,
+        base: entryBase(),
       }));
     }
   };

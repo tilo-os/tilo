@@ -136,6 +136,10 @@ entry TILO_WEB_HOME_HOST=h.example TILO_WEB_HOME_NAME=H "TILO_WEB_HOME_HOST_INFO
 entry TILO_WEB_HOME_HOST=h.example TILO_WEB_HOME_NAME=H "TILO_WEB_HOME_HOST_INFO=$info" TILO_WEB_HOME_ENTRY=http://workspaces.example/ \
   && fail "a home entry that is not https must refuse to start"
 entry TILO_WEB_ABOUT_COMMUNITY=javascript:x && fail "an About link that is not https must refuse to start"
+entry TILO_WEB_SERVER=http://server.example/w && fail "a server that is not an https address must refuse to start"
+entry TILO_WEB_SERVER=https://server.example/w && fail "a server that is not an address must refuse to start"
+entry TILO_WEB_PEER=invalid && fail "an unknown TILO_WEB_PEER must refuse to start"
+entry TILO_WEB_PEER=server && fail "TILO_WEB_PEER=server without a server must refuse to start"
 for bad in http://site.example https://site.example/path "https://a b"; do
   entry "TILO_WEB_EMBEDDER=$bad" && fail "an embedder that is not an https:// origin must refuse to start: $bad"
 done
@@ -257,13 +261,18 @@ csp=$(head_of / | grep '^content-security-policy:' || true)
   || fail "entry.json embedder: $(get /entry.json)"
 
 start TILO_WEB_HOME_HOST=workspaces.example TILO_WEB_HOME_NAME=Commons "TILO_WEB_HOME_HOST_INFO=$info" TILO_WEB_HOME_APP=so.tilo.chat
-expected='{"home":{"name":"Commons","host":{"origin":"https://workspaces.example","info":"'"$info_text"'"},"app":"so.tilo.chat"},"directory":"https://workspaces.example/directory"}'
+expected='{"home":{"name":"Commons","host":{"origin":"https://workspaces.example","info":"'"$info_text"'"},"app":"so.tilo.chat"},"directory":"https://workspaces.example/directory","peer":"server"}'
 [[ $(get /entry.json) == "$expected" ]] || fail "entry.json: $(get /entry.json)"
+
+# An operator can explicitly choose browser-as-peer even when a home host is set.
+start TILO_WEB_HOME_HOST=workspaces.example TILO_WEB_HOME_NAME=Commons "TILO_WEB_HOME_HOST_INFO=$info" TILO_WEB_PEER=browser
+expected='{"home":{"name":"Commons","host":{"origin":"https://workspaces.example","info":"'"$info_text"'"}},"directory":"https://workspaces.example/directory","peer":"browser"}'
+[[ $(get /entry.json) == "$expected" ]] || fail "entry.json with TILO_WEB_PEER=browser: $(get /entry.json)"
 
 # A workspace its host lists is joined through the entry the host lists it at.
 start TILO_WEB_HOME_HOST=workspaces.example TILO_WEB_HOME_NAME=Commons "TILO_WEB_HOME_HOST_INFO=$info" \
   TILO_WEB_HOME_ENTRY=https://server.example/peer/v1/directory/w1/
-expected='{"home":{"name":"Commons","host":{"origin":"https://workspaces.example","info":"'"$info_text"'"},"admission":"https://server.example/peer/v1/directory/w1/"},"directory":"https://workspaces.example/directory"}'
+expected='{"home":{"name":"Commons","host":{"origin":"https://workspaces.example","info":"'"$info_text"'"},"admission":"https://server.example/peer/v1/directory/w1/"},"directory":"https://workspaces.example/directory","peer":"server"}'
 [[ $(get /entry.json) == "$expected" ]] || fail "entry.json with an entry: $(get /entry.json)"
 grep -q '^cache-control: no-cache' <(head_of /entry.json) || fail "entry.json must revalidate"
 csp=$(head_of / | grep '^content-security-policy:' || true)
@@ -317,6 +326,39 @@ grep -q '^cache-control: no-cache' <(head_of /sign-in) || fail "the sign-in page
 form_action=$(head_of /sign-in | grep '^content-security-policy:.*form-action' || true)
 [[ $form_action == *"form-action https: http://localhost:* http://127.0.0.1:*"* ]] \
   || fail "the sign-in page must post only to the origins a sign-in link may name: ${form_action:-no form-action}"
+# A workspace's app as a web page (/w/…) is the server's to render, the one
+# the site's home workspace is hosted on. The server here is a stand-in on the
+# loopback that notes what it is asked; the site is started with a home host
+# and nothing else, so the server it asks is the one its entrypoint derives.
+asked_store=$scratch/server
+rm -rf "$asked_store" && mkdir -p "$asked_store"
+python3 -I - "$asked_store" 18082 <<'PY' &
+import http.server, pathlib, sys
+store, port = pathlib.Path(sys.argv[1]), int(sys.argv[2])
+
+class Server(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        with (store / "asked").open("a") as out:
+            out.write(f"{self.command} {self.path}\n")
+        body = b"the page the server renders"
+        self.send_response(200)
+        self.send_header("Content-Type", "text/html")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, *args):
+        pass
+
+http.server.ThreadingHTTPServer(("127.0.0.1", port), Server).serve_forever()
+PY
+server_pid=$!
+start TILO_WEB_HOME_HOST=127.0.0.1:18082 TILO_WEB_HOME_NAME=Lounge "TILO_WEB_HOME_HOST_INFO=$info"
+[[ $(get /w/abc/chat) == 'the page the server renders' ]] \
+  || fail "a workspace's page must be the server's to render"
+grep -q '^GET /w/abc/chat' "$asked_store/asked" \
+  || fail "the server under /w/ was not the one the site derived: $(cat "$asked_store/asked")"
+kill "$server_pid" 2>/dev/null || true
 grep -q '^cache-control: no-cache' <(head_of /) || fail "/ must revalidate"
 # Safari's home-screen icon sits beside the entry pages, as their links and
 # Safari's own unasked lookup expect.

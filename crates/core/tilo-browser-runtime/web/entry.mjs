@@ -21,8 +21,9 @@ import {nameSiteServer} from './site-host.mjs';
 import {listedWorkspaces, workspaceAt} from './workspaces.mjs';
 
 /** The entry this page is served under: `{base, home?, tickets?,
- * embedder?}`; `embedder` is the origin of the site that embeds the page, if
- * any. */
+ * embedder?, peer?}`; `embedder` is the origin of the site that embeds the
+ * page, if any, and `peer` (`'server'` | `'browser'`) is the site's default
+ * peer mode. */
 export async function readEntry({mode, location, fetch = globalThis.fetch}) {
   const base = new URL(mode === 'app' ? '../' : './', location.href);
   base.search = '';
@@ -36,9 +37,61 @@ export async function readEntry({mode, location, fetch = globalThis.fetch}) {
   }
   const home = typeof config.home?.host?.origin === 'string' ? config.home : null;
   const embedder = embedderOrigin(config.embedder);
+  const peer = config.peer === 'server' || config.peer === 'browser' ? config.peer : null;
   return {base: base.href, ...(home ? {home} : {}),
     ...(typeof config.tickets === 'string' ? {tickets: config.tickets} : {}),
-    ...(embedder ? {embedder} : {})};
+    ...(embedder ? {embedder} : {}),
+    ...(peer ? {peer} : {})};
+}
+
+/** Read query parameter `name` from `location` (tolerating mocks without `.search`). */
+function queryParam(location, name) {
+  if (typeof location?.search === 'string') return new URLSearchParams(location.search).get(name);
+  try {
+    return new URL(location?.href ?? '').searchParams.get(name);
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Which peer runs the workspace for this visit:
+ * - `'server'`: hand off to the server-rendered `/w/<workspace>[/<app>]` page
+ *   (zero WASM; browser authenticates and signs every action with its device key);
+ * - `'browser'`: run the peer in this browser tab (`mountWebShell`).
+ *
+ * Embeds and native web-view hosts always stay on the entry page (`'browser'`).
+ * `?peer=browser` and `?peer=server` override the site's `entry.json` default.
+ */
+export function resolvePeerMode({entry, location, embed = false, nativeHost = false} = {}) {
+  if (embed || nativeHost) return 'browser';
+  const requested = queryParam(location, 'peer');
+  if (requested === 'browser') return 'browser';
+  if (requested === 'server' && (entry?.peer === 'server' || entry?.peer === 'browser' || entry?.home)) {
+    return 'server';
+  }
+  return entry?.peer === 'server' ? 'server' : 'browser';
+}
+
+/**
+ * The server-rendered page URL (`/w/<workspace>[/<app>[/<resource>]]`) for
+ * `route` under `entry`, or `null` when `route` names no workspace hosted by
+ * this site (external servers stay on browser-as-peer).
+ */
+export function serverPageUrl({entry, route} = {}) {
+  const scope = route?.target?.scope;
+  if (!entry?.base || scope?.kind !== 'workspace' || !scope.workspace) return null;
+  const scopeHost = originOf(scope.host);
+  const siteOrigin = originOf(entry.base);
+  const homeOrigin = originOf(entry.home?.host?.origin);
+  if (scopeHost && scopeHost !== siteOrigin && scopeHost !== homeOrigin) return null;
+  const workspace = encodeURIComponent(scope.workspace);
+  const appSlug = route.target.app ? String(route.target.app).split('.').pop() : '';
+  const app = appSlug ? `/${encodeURIComponent(appSlug)}` : '';
+  const resource = typeof route.target.resource === 'string'
+    ? route.target.resource : route.target.resource?.id;
+  const show = app && resource ? `/${encodeURIComponent(resource)}` : '';
+  return `${entry.base}w/${workspace}${app}${show}`;
 }
 
 /** The embedding site's origin, when `value` is exactly an https origin. */
@@ -153,12 +206,36 @@ export async function boot({mode, window = globalThis, status, deps, onStep = ()
   const loading = status?.textContent ?? '';
   // A machine to set up, or an account to link, is not admission.
   const {install: _install, link: _link, ...secrets} = takeLinkSecrets(window);
-  // The runtime (most of the page's download) loads while the entry is read
-  // and the route chosen; admission waits for it, as the way in is its to say.
-  const loaded = deps.loadRuntime();
+  // Returning server-as-peer visits on a bare entry can hand straight off to
+  // `/w/<workspace>` once `entry.json` is read, without downloading WASM. For
+  // every other visit, start loading the runtime immediately in parallel with
+  // `entry.json`.
+  const mayFastServer = typeof deps.fastServerPage === 'function'
+    && Object.keys(secrets).length === 0
+    && bareEntry(window.location)
+    && !deps.embed
+    && !deps.nativeHost
+    && queryParam(window.location, 'peer') !== 'browser';
+  let loaded = mayFastServer ? null : deps.loadRuntime();
   const entry = await readEntry({mode, location: window.location, fetch: deps.fetch});
   // The server the site names with its home workspace: the page dials it as named.
   nameSiteServer(entry.home);
+  const peerMode = resolvePeerMode({
+    entry,
+    location: window.location,
+    embed: Boolean(deps.embed),
+    nativeHost: Boolean(deps.nativeHost),
+  });
+  if (mayFastServer && peerMode === 'server') {
+    const fast = deps.fastServerPage({entry, mode});
+    if (fast?.url) {
+      say(loading);
+      onStep('open');
+      window.location.replace(fast.url);
+      return null;
+    }
+  }
+  loaded ??= deps.loadRuntime();
   const linked = loaded.then(runtime => grammar(runtime, entry));
   // Awaited below; a failure is the first entry's to report.
   void linked.catch(() => {});
@@ -219,8 +296,13 @@ export async function boot({mode, window = globalThis, status, deps, onStep = ()
   }
   if (peer && route.target.scope.kind === 'workspace' && route.target.scope.workspace) {
     deps.onPageFirst?.(peer);
-    if (deps.holdFirstScreen?.({workspace: route.target.scope.workspace, entry, peer, route})) return null;
-    return {peer, route, entry};
+    const url = peerMode === 'server' ? serverPageUrl({entry, route}) : null;
+    if (deps.holdFirstScreen?.({url, workspace: route.target.scope.workspace, entry, peer, route, peerMode})) return null;
+    if (url) {
+      window.location.replace(url);
+      return null;
+    }
+    return {peer, route, entry, peerMode: 'browser'};
   }
   throw new Error('This link opens no workspace. Open one of your workspaces to use Tilo on the web.');
 }

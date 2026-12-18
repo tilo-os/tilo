@@ -4,7 +4,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {
-  ack2, answeredInNoCall, blake3, browserNotices, describePageProblem, hello, ownShellRecord,
+  ack2, answeredInNoCall, blake3, browserNotices, browserPeerUrl, describePageProblem, hello, ownShellRecord,
   ownWorkspace, parseExact, quietCall, serverNonce, signedAct, signedOwnRecord,
 } from './page.mjs';
 
@@ -259,6 +259,25 @@ test('every page refusal and connection failure yields a specific explanation, a
     const info = describePageProblem('server_refusal', {refusal, address, link});
     assert.ok(info.heading.length > 0 && info.body.length > 0 && info.actions.length > 0, refusal);
   }
+
+  assert.equal(
+    browserPeerUrl({workspace: 'w1', app: '', show: null}),
+    '/?peer=browser#/w/w1',
+  );
+  assert.equal(
+    browserPeerUrl({workspace: 'w1', app: 'assistant', show: 'thread-7'}, {base: '/open/'}),
+    '/open/?peer=browser#/w/w1/so.tilo.assistant/-/thread-7',
+  );
+
+  const stored = describePageProblem('server_refusal', {refusal: 'stored_copy', address, link});
+  assert.equal(stored.actions[0].label, 'Open in browser');
+  assert.equal(stored.actions[0].primary, true);
+  assert.equal(stored.actions[0].href, `/?peer=browser#/w/${address.workspace}/so.tilo.chat`);
+
+  const noWt = describePageProblem('no_webtransport', {address, link});
+  assert.equal(noWt.actions[0].label, 'Open in browser');
+  assert.equal(noWt.actions[0].primary, true);
+  assert.equal(noWt.actions[0].href, `/?peer=browser#/w/${address.workspace}/so.tilo.chat`);
 });
 
 test('a page in no call answers every step but a join itself, so no live peer opens for it', () => {

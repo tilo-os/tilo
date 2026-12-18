@@ -25,7 +25,9 @@ Usage: cargo web [OPTIONS]
 
 Options:
   --port PORT          loopback HTTP port (default: 24190; 0 picks a free port)
-  --host-origin URL    optional backend origin to publish in /entry.json
+  --host-origin URL    optional backend origin to publish in /entry.json and proxy /w/* to
+  --peer MODE          peer mode for /entry.json: server or browser
+                       (default: server when --host-origin is set, browser otherwise)
   --bundle DIR         serve an already-built web bundle instead of building
   --no-build           reuse the last bundle in target/tilo-local/web-bundle
   --release            build the optimised release bundle instead of quick dev
@@ -48,6 +50,7 @@ pub fn main(args: &[String]) -> Result<ExitCode, String> {
     let (mut release, mut no_build, mut check) = (false, false, false);
     let mut port: Option<u16> = None;
     let mut host_origin: Option<String> = None;
+    let mut peer_mode: Option<String> = None;
     let mut given = None;
     let mut args = args.iter();
     while let Some(arg) = args.next() {
@@ -71,6 +74,15 @@ pub fn main(args: &[String]) -> Result<ExitCode, String> {
                 let origin = args.next().ok_or("--host-origin needs a URL")?;
                 host_origin = Some(origin.trim_end_matches('/').to_owned());
             }
+            "--peer" => {
+                let mode = args.next().ok_or("--peer needs server or browser")?;
+                if mode != "server" && mode != "browser" {
+                    return Err(format!(
+                        "invalid --peer {mode} (expected server or browser)"
+                    ));
+                }
+                peer_mode = Some(mode.clone());
+            }
             "--no-build" => no_build = true,
             "--release" => release = true,
             "--check" => check = true,
@@ -81,6 +93,11 @@ pub fn main(args: &[String]) -> Result<ExitCode, String> {
             other => return Err(format!("unknown option {other} (cargo web --help)")),
         }
     }
+
+    if peer_mode.as_deref() == Some("server") && host_origin.is_none() {
+        return Err("--peer server requires --host-origin".into());
+    }
+    let effective_peer = peer_mode.or_else(|| host_origin.as_ref().map(|_| "server".to_owned()));
 
     let began = Instant::now();
     let bundle = match given {
@@ -126,6 +143,7 @@ pub fn main(args: &[String]) -> Result<ExitCode, String> {
                 &bundle,
                 &tilolang_web,
                 host_origin.as_deref(),
+                effective_peer.as_deref(),
                 &stop,
             );
         })
@@ -221,6 +239,7 @@ fn serve_loop(
     root: &Path,
     tilolang_web: &Path,
     host_origin: Option<&str>,
+    peer_mode: Option<&str>,
     stop: &AtomicBool,
 ) {
     for stream in listener.incoming().flatten() {
@@ -230,8 +249,15 @@ fn serve_loop(
         let root = root.to_path_buf();
         let tilolang_web = tilolang_web.to_path_buf();
         let host_origin = host_origin.map(str::to_owned);
+        let peer_mode = peer_mode.map(str::to_owned);
         std::thread::spawn(move || {
-            let _ = serve_one(stream, &root, &tilolang_web, host_origin.as_deref());
+            let _ = serve_one(
+                stream,
+                &root,
+                &tilolang_web,
+                host_origin.as_deref(),
+                peer_mode.as_deref(),
+            );
         });
     }
 }
@@ -241,6 +267,7 @@ fn serve_one(
     root: &Path,
     tilolang_web: &Path,
     host_origin: Option<&str>,
+    peer_mode: Option<&str>,
 ) -> std::io::Result<()> {
     let _ = stream.set_read_timeout(Some(Duration::from_secs(10)));
     let _ = stream.set_write_timeout(Some(Duration::from_secs(30)));
@@ -271,7 +298,7 @@ fn serve_one(
     }
     let path = raw_target.split('?').next().unwrap_or("/");
     if path == "/entry.json" {
-        let body = build_entry_json(host_origin);
+        let body = build_entry_json(host_origin, peer_mode);
         return write_response(
             &mut stream,
             200,
@@ -279,6 +306,11 @@ fn serve_one(
             body.as_bytes(),
             method == "HEAD",
         );
+    }
+    if path.starts_with("/w/")
+        && let Some(origin) = host_origin
+    {
+        return proxy_server_page(&mut stream, method, raw_target, origin);
     }
     let file = if let Some(rest) = path.strip_prefix("/tilolang-web/") {
         resolve_bundle_file(tilolang_web, rest)
@@ -315,15 +347,21 @@ fn serve_one(
     }
 }
 
-fn build_entry_json(host_origin: Option<&str>) -> String {
+fn build_entry_json(host_origin: Option<&str>, peer_mode: Option<&str>) -> String {
+    let peer_field = peer_mode
+        .map(|mode| format!(r#","peer":"{}""#, escape_json(mode)))
+        .unwrap_or_default();
     let Some(origin) = host_origin else {
-        return "{}".to_owned();
+        return match peer_mode {
+            Some(mode) => format!(r#"{{"peer":"{}"}}"#, escape_json(mode)),
+            None => "{}".to_owned(),
+        };
     };
     let origin = origin.trim_end_matches('/');
     if let Some((workspace, name, entry)) = discover_home_workspace(origin) {
         let admission = format!("{origin}/{}", entry.trim_start_matches('/'));
         return format!(
-            r#"{{"home":{{"workspace":"{}","name":"{}","admission":"{}","host":{{"origin":"{}"}}}}}}"#,
+            r#"{{"home":{{"workspace":"{}","name":"{}","admission":"{}","host":{{"origin":"{}"}}}}{peer_field}}}"#,
             escape_json(&workspace),
             escape_json(&name),
             escape_json(&admission),
@@ -331,9 +369,126 @@ fn build_entry_json(host_origin: Option<&str>) -> String {
         );
     }
     format!(
-        r#"{{"home":{{"name":"Local","host":{{"origin":"{}"}}}}}}"#,
+        r#"{{"home":{{"name":"Local","host":{{"origin":"{}"}}}}{peer_field}}}"#,
         escape_json(origin)
     )
+}
+
+/// Forward `GET`/`HEAD /w/*` to the local `--host-origin` server so server-as-peer pages
+/// render on the same origin as the entry page.
+fn proxy_server_page(
+    client: &mut TcpStream,
+    method: &str,
+    raw_target: &str,
+    origin: &str,
+) -> std::io::Result<()> {
+    let head_only = method == "HEAD";
+    if let Some(host_port) = origin.strip_prefix("http://") {
+        let Ok(mut upstream) = TcpStream::connect(host_port) else {
+            return write_response(
+                client,
+                502,
+                "text/plain; charset=utf-8",
+                b"upstream unreachable",
+                head_only,
+            );
+        };
+        let _ = upstream.set_read_timeout(Some(Duration::from_secs(10)));
+        let _ = upstream.set_write_timeout(Some(Duration::from_secs(10)));
+        let req = format!(
+            "{method} {raw_target} HTTP/1.1\r\nHost: {host_port}\r\nConnection: close\r\n\r\n"
+        );
+        if upstream.write_all(req.as_bytes()).is_err() {
+            return write_response(
+                client,
+                502,
+                "text/plain; charset=utf-8",
+                b"upstream write failed",
+                head_only,
+            );
+        }
+        let mut raw = Vec::new();
+        if upstream.read_to_end(&mut raw).is_err() {
+            return write_response(
+                client,
+                502,
+                "text/plain; charset=utf-8",
+                b"upstream read failed",
+                head_only,
+            );
+        }
+        client.write_all(&raw)?;
+        return client.flush();
+    }
+    let url = format!("{}{}", origin.trim_end_matches('/'), raw_target);
+    let mut cmd = Command::new("curl");
+    cmd.args([
+        "-sS",
+        "--max-time",
+        "10",
+        "-w",
+        "\n%{http_code}\n%{content_type}",
+    ]);
+    if head_only {
+        cmd.arg("-I");
+    }
+    cmd.arg(&url);
+    let Ok(output) = cmd.output() else {
+        return write_response(
+            client,
+            502,
+            "text/plain; charset=utf-8",
+            b"upstream proxy failed",
+            head_only,
+        );
+    };
+    if !output.status.success() {
+        return write_response(
+            client,
+            502,
+            "text/plain; charset=utf-8",
+            b"upstream unreachable",
+            head_only,
+        );
+    }
+    let raw = output.stdout;
+    let Some((rest, ctype_bytes)) = split_last_line(&raw) else {
+        return write_response(
+            client,
+            502,
+            "text/plain; charset=utf-8",
+            b"bad upstream response",
+            head_only,
+        );
+    };
+    let Some((body_bytes, code_bytes)) = split_last_line(rest) else {
+        return write_response(
+            client,
+            502,
+            "text/plain; charset=utf-8",
+            b"bad upstream response",
+            head_only,
+        );
+    };
+    let ctype = String::from_utf8_lossy(ctype_bytes).into_owned();
+    let code = std::str::from_utf8(code_bytes)
+        .ok()
+        .and_then(|s| s.parse::<u16>().ok())
+        .unwrap_or(502);
+    let body = if head_only { &[][..] } else { body_bytes };
+    let kind = if ctype.is_empty() {
+        "text/html; charset=utf-8"
+    } else {
+        &ctype
+    };
+    write_response(client, code, kind, body, head_only)
+}
+
+fn split_last_line(bytes: &[u8]) -> Option<(&[u8], &[u8])> {
+    let pos = bytes.iter().rposition(|&b| b == b'\n')?;
+    let head = bytes.get(..pos)?;
+    let tail = pos.checked_add(1).and_then(|start| bytes.get(start..))?;
+    Some((head, tail))
 }
 
 fn escape_json(s: &str) -> String {
@@ -484,6 +639,7 @@ fn write_response(
         200 => "OK",
         404 => "Not Found",
         405 => "Method Not Allowed",
+        502 => "Bad Gateway",
         _ => "Error",
     };
     write!(

@@ -1325,3 +1325,41 @@ test('personal recovery words: denied admission never mounts the shell, never sh
   ].join('\n');
   assert.ok(!leaked.includes('word01') && !leaked.includes('word24'), 'no recovery words leak on denied admission');
 });
+
+test('server-as-peer wiring: fastServerPage resolves remembered site workspaces, honours the reauth skip flag, and openWorkspacePage hands off to page.url', async () => {
+  const siteEntry = {base: 'https://web.example/', home: {name: 'Lounge', host: {origin: ORIGIN}, workspace: 'home-ws'}, peer: 'server'};
+  let fastResult = null;
+  const handedOff = await fixture({
+    captureShell: true,
+    local: {
+      'tilo-chosen-workspace': JSON.stringify({origin: ORIGIN, workspace: 'my-ws'}),
+      'tilo-host-memberships': JSON.stringify({[ORIGIN]: {origin: ORIGIN, workspace: 'my-ws', userPublicKey: USER}}),
+    },
+    remembered: [{origin: ORIGIN, workspace: 'my-ws', hostDevice: 'cd'.repeat(32), name: 'My Workspace'}],
+    boot: async ({deps}, page) => {
+      fastResult = deps.fastServerPage({entry: siteEntry, mode: 'desktop'});
+      return {...page, url: 'https://web.example/w/my-ws'};
+    },
+  });
+  assert.equal(handedOff.failure, null);
+  assert.deepEqual(fastResult, {url: 'https://web.example/w/my-ws', workspace: 'my-ws'});
+  assert.equal(handedOff.at(), 'https://web.example/w/my-ws', 'openWorkspacePage hands off to the server-rendered URL');
+  assert.equal(handedOff.shellMounts.length, 0, 'browser shell does not mount when handing off to /w/');
+
+  // One-shot skip flag (set by page.mjs on not_signed_in/not_member) prevents bounce loops.
+  let skippedResult = 'unset';
+  const skipped = await fixture({
+    local: {
+      'tilo-chosen-workspace': JSON.stringify({origin: ORIGIN, workspace: 'my-ws'}),
+      'tilo-host-memberships': JSON.stringify({[ORIGIN]: {origin: ORIGIN, workspace: 'my-ws', userPublicKey: USER}}),
+    },
+    session: {'tilo-fast-server-skip': '1'},
+    boot: async ({deps}) => {
+      skippedResult = deps.fastServerPage({entry: siteEntry, mode: 'desktop'});
+      return null;
+    },
+  });
+  assert.equal(skipped.failure, null);
+  assert.equal(skippedResult, null, 'skip flag bypasses fastServerPage once so admission can re-authenticate');
+  assert.equal(skipped.session.get('tilo-fast-server-skip'), undefined, 'skip flag is consumed');
+});

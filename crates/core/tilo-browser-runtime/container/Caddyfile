@@ -143,7 +143,18 @@
 		}
 	}
 
-	# Client-side tilolang-web WASM engine and bundled `.tl` app catalog.
+	# A workspace's app as a web page, /w/<workspace>/<app>[/<target>]: the
+	# deployment's server renders it (server-as-peer), at this site's own
+	# origin, so the page proves itself with the device this browser already
+	# keeps for the site.
+	handle /w/* {
+		reverse_proxy {$TILO_WEB_SERVER:127.0.0.1:9} {
+			header_up Host {upstream_hostport}
+		}
+	}
+
+	# Client-side tilolang-web WASM engine and bundled `.tl` app catalog
+	# (used in browser-as-peer mode, e.g. store-only E2EE workspaces or `?peer=browser`).
 	handle /tilolang-web/* {
 		encode zstd gzip
 		root * {$TILO_WEB_SITE:/srv/tilo-web}
