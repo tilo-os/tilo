@@ -5169,6 +5169,16 @@ export function mountTilolangApp({
           rail.removeAttribute(event.type === 'focusout' ? 'data-touch' : 'data-dismissed');
           centerPrompt();
         };
+        // Keep nearby context in motion, but never fly through screens
+        // of unrelated messages or ask for pages between two destinations.
+        const moveToTurn = (top, acrossPages = false) => {
+          arrival?.cancel();
+          const end = pane.scrollHeight - pane.clientHeight;
+          const travel = Math.abs(Math.max(0, Math.min(top, end)) - pane.scrollTop);
+          const smooth = !acrossPages && motion.matches && travel >= 1 && travel <= pane.clientHeight * 1.5;
+          pane.scrollTo({top, behavior:smooth ? 'smooth' : 'instant'});
+          return smooth;
+        };
         const readPrompt = event => {
           if (event.target.parentElement !== rail) return;
           if (event.type === 'keydown') {
@@ -5191,14 +5201,7 @@ export function mountTilolangApp({
           state.pinned = false;
           showJump();
           const distance = message.getBoundingClientRect().top - pane.getBoundingClientRect().top - 12;
-          // Don't fly through pages of unrelated replies. Keep nearby
-          // questions in context and mark the exact bubble on arrival,
-          // even when the end of the thread prevents top alignment.
-          const travel = Math.min(pane.scrollHeight - pane.clientHeight - pane.scrollTop,
-            Math.max(-pane.scrollTop, distance));
-          const glide = motion.matches && Math.abs(travel) >= 1 && Math.abs(travel) <= pane.clientHeight * 1.5;
-          pane.scrollBy({top:distance, behavior:glide ? 'smooth' : 'instant'});
-          arrival?.cancel();
+          const glide = moveToTurn(pane.scrollTop + distance);
           const mark = 'inset 0 0 0 2px color-mix(in srgb, var(--tilo-focus, Highlight) 55%, transparent)';
           arrival = message.querySelector(':scope > .w-reading').animate(
             [{boxShadow:mark}, {boxShadow:mark, offset:0.4}, {boxShadow:'none'}],
@@ -5324,12 +5327,13 @@ export function mountTilolangApp({
             cancelJump();
             card.focus({preventScroll:true});
             const distance = card.getBoundingClientRect().top - pane.getBoundingClientRect().top - 12;
-            pane.scrollBy({top:distance, behavior:motion.matches ? 'smooth' : 'instant'});
+            moveToTurn(pane.scrollTop + distance);
             return;
           }
           if (!action || !jump.dataset.show?.split(' ').includes(action)) return;
           cancelJump();
           if (action === 'latest' && state.later) {
+            arrival?.cancel();
             sendWebCmd({kind:'history', key:list.dataset.k, start:Number(list.dataset.rowTotal)});
             pane.scrollTop = pane.scrollHeight;
             track();
@@ -5343,18 +5347,18 @@ export function mountTilolangApp({
           const top = action === 'unread' && state.marker
             ? pane.scrollTop + state.marker.getBoundingClientRect().top - pane.getBoundingClientRect().top - 12
             : pane.scrollHeight;
-          const reduce = doc.defaultView.matchMedia('(prefers-reduced-motion: reduce)').matches;
-          // Avoid scrolling through virtual spacers and triggering extra page requests.
           if (action === 'latest') {
             followEnd = true;
             latestTop = pane.scrollHeight - pane.clientHeight;
           }
-          pane.scrollTo({top, behavior:reduce || acrossPages ? 'instant' : 'smooth'});
-          if (reduce) finishJump();
-          if (acrossPages) {
-            track();
-            if (!reduce) state.marker.animate([{opacity:0.35, transform:'translateY(-4px)'}, {opacity:1, transform:'none'}],
-              {duration:170, easing:'cubic-bezier(.2,.8,.2,1)'});
+          if (!moveToTurn(top, acrossPages)) {
+            if (action === 'latest') finishJump();
+            else {
+              track();
+              if (motion.matches && state.marker) arrival = state.marker.animate(
+                [{opacity:0.35, transform:'translateY(-4px)'}, {opacity:1, transform:'none'}],
+                {duration:170, easing:'cubic-bezier(.2,.8,.2,1)'});
+            }
           }
         };
         // A turn near the composer may open almost entirely below the

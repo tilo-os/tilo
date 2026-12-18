@@ -4965,9 +4965,10 @@ test('Assistant jumps directly across long threads and marks only the chosen que
     try {
       app.setReading('thread','<main class="w-nav-main"><div class="w-docked" style="width:960px;height:680px;flex:none">' +
         '<div class="w-docked-content"><div class="w-vlist" data-page-column data-follow-end="true">' +
-        Array.from({length:20},(_,i)=>'<div class="w-msg" data-mine="1"><article class="w-reading">Question '+i+'</article></div>' +
+        Array.from({length:20},(_,i)=>(i===4?'<div class="w-day-sep" data-unread>Unread</div>':'') +
+          '<div class="w-msg" data-mine="1"><article class="w-reading">Question '+i+'</article></div>' +
           '<div class="w-msg" data-agent="1" style="min-height:400px">Reply</div>').join('') +
-        '</div><div class="w-history-jump"><button data-jump="latest">Latest</button></div></div>' +
+        '</div><div class="w-history-jump"><button data-jump="unread">Unread</button><button data-jump="latest">Latest</button></div></div>' +
         '<div class="w-docked-foot"><textarea class="w-rich-input">Draft</textarea></div></div></main>');
       await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
       const pane = app.surface.querySelector('.w-docked-content');
@@ -4979,10 +4980,24 @@ test('Assistant jumps directly across long threads and marks only the chosen que
       prompts[1].click();
       const first = [at(1), marked()];
       prompts[16].click();
-      return [before > 3000, first, at(16), marked()];
+      const second = [at(16), marked()];
+      const find = selector => app.surface.querySelector(selector);
+      find('[data-jump=unread]').click();
+      const unread = Math.round(find('[data-unread]').getBoundingClientRect().top - pane.getBoundingClientRect().top);
+      const draft = find('textarea');
+      draft.focus({preventScroll:true});
+      draft.setSelectionRange(1,4);
+      find('[data-jump=latest]').click();
+      const gap = () => pane.scrollHeight - pane.clientHeight - pane.scrollTop;
+      const direct = gap() <= 1 && !marked().length;
+      pane.querySelector('.w-vlist').lastElementChild.style.minHeight = '550px';
+      await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+      const following = gap() <= 1 && document.activeElement === draft &&
+        draft.selectionStart === 1 && draft.selectionEnd === 4;
+      return [before > 3000, first, second, unread >= 8 && unread <= 12, direct, following];
     } finally { app.dispose(); }
   })()`);
-  assert.deepEqual(result,[true,[12,['Question 1']],12,['Question 16']]);
+  assert.deepEqual(result,[true,[12,['Question 1']],[12,['Question 16']],true,true,true]);
 });
 
 test('Assistant shows the current step on the way back to the live reply', async t => {
