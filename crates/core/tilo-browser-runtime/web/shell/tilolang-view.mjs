@@ -5758,12 +5758,26 @@ export function mountTilolangApp({
             track();
             return;
           }
-          const {from, to, start} = glide;
-          const t = motion.matches ? Math.max(0, Math.min(1, (now - start) / 135)) : 1;
-          pane.scrollTop = to - (to - from) * (1 - t) ** 3;
+          // Solve a critically damped spring at the display cadence. Keep
+          // fractional position and velocity (pixels per 24 ms) across
+          // chunks, even when the browser rounds scrollTop to a pixel.
+          const {position, velocity, to, time} = glide;
+          const dt = Math.max(0, now - time) / 24;
+          const decay = Math.exp(-dt);
+          const distance = to - position;
+          const change = (distance - velocity) * dt;
+          const remaining = (distance + change) * decay;
+          if (!motion.matches || remaining <= 0.5) {
+            pane.scrollTop = to;
+            glide = null;
+          } else {
+            glide.position = to - remaining;
+            glide.velocity = (velocity + change) * decay;
+            glide.time = now;
+            pane.scrollTop = glide.position;
+            glide.frame = win.requestAnimationFrame(advance);
+          }
           state.pinTop = pane.scrollTop;
-          if (t < 1 && to - state.pinTop > 0.5) glide.frame = win.requestAnimationFrame(advance);
-          else glide = null;
         }
         const pin = () => {
           const reply = list.lastElementChild;
@@ -5791,12 +5805,23 @@ export function mountTilolangApp({
             const top = from + request.getBoundingClientRect().top - pane.getBoundingClientRect().top;
             to = Math.min(to, Math.max(0, top - 12));
           }
+          // The reader can scroll up after the frame's scroll events but
+          // before this resize. Respect that movement even with motion off.
+          // A shorter reply clamping the offset to its new end stays pinned.
+          if (same && from < state.pinTop - 1 && to > from + 1) return track();
+          // Judge the incoming chunk by how much the target moved.
+          // Counting unfinished travel as new text makes a fast stream
+          // repeatedly cross the jump threshold and snap to the end.
+          const growth = to - (glide?.to ?? from);
           if (same && motion.matches && reply?.matches('.w-msg[data-agent]') &&
-              to - from > 1 && to - from <= Math.min(96, h / 3) &&
-              Math.abs(from - state.pinTop) <= 1) {
-            if (glide?.to === to) return;
-            stopGlide();
-            glide = {from, to, start:win.performance.now(), frame:win.requestAnimationFrame(advance)};
+              growth >= 0 && growth <= Math.min(240, h * 0.6) &&
+              to - from > 1 && to - from <= h && Math.abs(from - state.pinTop) <= 1) {
+            if (glide) {
+              glide.to = to;
+            } else {
+              glide = {position:from, velocity:0, to, time:win.performance.now(),
+                frame:win.requestAnimationFrame(advance)};
+            }
             return;
           }
           stopGlide();

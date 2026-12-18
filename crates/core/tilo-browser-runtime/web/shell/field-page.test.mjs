@@ -5216,9 +5216,17 @@ test('Assistant jumps directly across long threads and marks only the chosen que
       const gap = () => pane.scrollHeight - pane.clientHeight - pane.scrollTop;
       const direct = gap() <= 1 && !marked().length;
       pane.querySelector('.w-vlist').lastElementChild.style.minHeight = '550px';
-      await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
-      const following = gap() <= 1 && document.activeElement === draft &&
+      // Latest lands immediately. Growth after that follows the same
+      // motion as any other stream, keeping the selection throughout.
+      const selected = () => document.activeElement === draft &&
         draft.selectionStart === 1 && draft.selectionEnd === 4;
+      let following = selected();
+      for (let i = 0; i < 40 && gap() > 1; i++) {
+        const previous = gap();
+        await new Promise(requestAnimationFrame);
+        following &&= selected() && gap() <= previous;
+      }
+      following &&= gap() <= 1 && selected();
       return [before > 3000, first, second, unread >= 8 && unread <= 12, direct, following];
     } finally { app.dispose(); }
   })()`);
@@ -5623,10 +5631,52 @@ test('streamed Assistant lines settle together and yield to the reader', async t
         await tick(); await tick();
         write(8);
         for (let i = 0; i < 40 && gap() > 1; i++) await tick();
-        return {intermediate, landed, held, resumed:gap() <= 1};
+        const resumed = gap() <= 1;
+        // Keep real layout, scroll events and ResizeObserver delivery, but
+        // sample the same burst at two display rates even on a busy worker.
+        const request = window.requestAnimationFrame;
+        let now = performance.now(), lines = 8;
+        window.requestAnimationFrame = fn => request.call(window, () => fn(now));
+        performance.now = () => now;
+        const bursts = [];
+        try {
+          for (const hz of [60, 120]) {
+            const steps = [];
+            let previous = pane.scrollTop;
+            for (let i = 0; i < hz / 2; i++) {
+              // A line per frame followed by a single six-line chunk.
+              if (i < 12) write(++lines);
+              if (i === 12) write(lines += 6);
+              now += 1000 / hz;
+              await tick();
+              steps.push(pane.scrollTop - previous);
+              previous = pane.scrollTop;
+            }
+            bursts.push({hz, steps, gap:gap()});
+          }
+        } finally {
+          window.requestAnimationFrame = request;
+          delete performance.now;
+        }
+        // A scroll made during this frame is visible to ResizeObserver
+        // before the browser delivers its scroll event on the next one.
+        await tick();
+        write(++lines);
+        pane.scrollBy({top:-120, behavior:'instant'});
+        const chosen = pane.scrollTop;
+        await tick(); await tick();
+        return {intermediate, landed, held, resumed, bursts, stayed:pane.scrollTop === chosen};
       } finally { app.dispose(); style.remove(); }
     })()`);
-    assert.deepEqual(result, {intermediate:!reduced, landed:true, held:true, resumed:true});
+    const {bursts, ...reading} = result;
+    assert.deepEqual(reading, {intermediate:!reduced, landed:true, held:true, resumed:true, stayed:true});
+    for (const burst of bursts) {
+      assert.ok(Math.abs(burst.gap) <= 1, JSON.stringify(burst));
+      assert.ok(burst.steps.every(step => step >= 0), JSON.stringify(burst));
+      // No single-frame skip of even half the batch. Reduced motion
+      // should expose the new lines immediately instead.
+      assert.equal(Math.max(...burst.steps) >= 72, reduced, JSON.stringify(burst));
+    }
   }
 });
 
