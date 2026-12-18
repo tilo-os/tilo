@@ -147,6 +147,8 @@ pub struct Recorded {
     pub steps_under: Option<(uuid::Uuid, String)>,
     /// What it changed was taken back, through its record's own history.
     pub undone: bool,
+    /// Its own provider succeeded, even if another call it made still needs a retry.
+    own_taken: Option<Option<serde_json::Value>>,
     /// Its answer is a secret ([`tilo_actions::SECRET_ANSWER_TAG`]): the record keeps neither what it
     /// was asked with nor what it answered, only that it was answered.
     pub secret: bool,
@@ -777,6 +779,7 @@ impl Invocations {
             spend: None,
             steps_under: None,
             undone: false,
+            own_taken: None,
             secret,
             waiting_reason: None,
             executing_device: route.as_ref().and_then(|_| self.device.get().copied()),
@@ -1320,11 +1323,9 @@ impl Invocations {
         let records = Arc::clone(records);
         let shares = records.steps_of(&left);
         taken_in_turn(shares, Vec::new(), move |outcomes| {
-            complete.complete(settled(&outcomes).inspect(|_| {
-                for id in &left {
-                    records.mark_undone(id);
-                }
-            }));
+            let result = settled(&outcomes);
+            records.note_taken(&left, &outcomes, result.is_ok());
+            complete.complete(result);
         });
         answer
     }
@@ -1393,7 +1394,8 @@ impl Invocations {
             // One no device ran changed nothing to take back.
             .filter_map(|recorded| {
                 Some(Share {
-                    invocation: recorded.request.invocation.0.to_string(),
+                    invocation: recorded.request.invocation,
+                    already_taken: recorded.own_taken.clone(),
                     at: recorded.request.target.provider.clone(),
                     resource: recorded.request.target.address.resource.clone(),
                     route: recorded.route.clone()?,
@@ -1402,10 +1404,41 @@ impl Invocations {
             .collect()
     }
 
-    /// Note that what `id` changed was taken back.
-    fn mark_undone(&self, id: &InvocationId) {
-        if let Some(recorded) = self.kept().by_id.get_mut(id) {
-            Arc::make_mut(recorded).undone = true;
+    /// A refusal leaves that call and every run containing it outstanding.
+    /// Keep successful shares so a retry never undoes a provider's work twice.
+    fn note_taken(&self, roots: &[InvocationId], outcomes: &[Outcome], complete: bool) {
+        let mut kept = self.kept();
+        let mut pending = std::collections::HashSet::new();
+        for (share, outcome) in outcomes {
+            if let Ok(value) = outcome {
+                if let Some(row) = kept.by_id.get_mut(&share.invocation) {
+                    Arc::make_mut(row).own_taken = Some(value.clone());
+                }
+            } else if !matches!(outcome, Err(ActionCallError::Refused { reason }) if reason == NO_HISTORY)
+            {
+                let mut next = Some(share.invocation);
+                while let Some(id) = next {
+                    if !pending.insert(id) {
+                        break;
+                    }
+                    next = kept.by_id.get(&id).and_then(|row| row.request.on_behalf_of);
+                }
+            }
+        }
+        for (share, outcome) in outcomes {
+            if outcome.is_ok()
+                && !pending.contains(&share.invocation)
+                && let Some(row) = kept.by_id.get_mut(&share.invocation)
+            {
+                Arc::make_mut(row).undone = true;
+            }
+        }
+        if complete {
+            for id in roots {
+                if let Some(row) = kept.by_id.get_mut(id) {
+                    Arc::make_mut(row).undone = true;
+                }
+            }
         }
     }
 
@@ -1571,7 +1604,8 @@ impl Invocations {
 /// One call whose changes an invocation's take-back takes back: its invocation id, the provider
 /// it ran at and the resource it acted on, and the route it runs at.
 struct Share {
-    invocation: String,
+    invocation: InvocationId,
+    already_taken: Option<Option<serde_json::Value>>,
     at: String,
     resource: String,
     route: Route,
@@ -1586,6 +1620,12 @@ fn taken_in_turn(
     mut outcomes: Vec<Outcome>,
     done: impl FnOnce(Vec<Outcome>) + Send + 'static,
 ) {
+    while let Some(value) = shares
+        .first_mut()
+        .and_then(|share| share.already_taken.take())
+    {
+        outcomes.push((shares.remove(0), Ok(value)));
+    }
     if shares.is_empty() {
         done(outcomes);
         return;
@@ -1596,7 +1636,7 @@ fn taken_in_turn(
         root: None,
         near: Some(&share.resource),
     };
-    take_back_run(&share.route, &at, &share.invocation, None).then(move |taken| {
+    take_back_run(&share.route, &at, &share.invocation.0.to_string(), None).then(move |taken| {
         let taken = taken.unwrap_or_else(|| {
             Err(ActionCallError::Unavailable {
                 reason: "the record did not answer".into(),
@@ -1950,6 +1990,8 @@ mod tests {
     /// writes back through its own history `undo`.
     #[derive(Default)]
     struct Runs {
+        refuse: AtomicBool,
+        attempts: std::sync::atomic::AtomicUsize,
         stopped: AtomicBool,
         /// The writes still in effect, each by the invocation it was one of, oldest first.
         written: Mutex<Vec<(String, String)>>,
@@ -2014,6 +2056,10 @@ mod tests {
         ) -> Pending<Result<InvocationReceipt, ActionCallError>> {
             if request.target.address.action != UNDO {
                 return Pending::ready(Err(ActionCallError::UnknownAction));
+            }
+            self.attempts.fetch_add(1, Ordering::SeqCst);
+            if self.refuse.load(Ordering::SeqCst) {
+                return Pending::ready(Err(ActionCallError::NotPermitted));
             }
             let InvokeArgument::Json(arguments) = &request.argument else {
                 return Pending::ready(Err(ActionCallError::InvalidRequest {
@@ -2636,6 +2682,47 @@ mod tests {
     }
 
     #[test]
+    fn a_partial_undo_retries_only_the_refused_provider() {
+        let records = Arc::new(Invocations::default());
+        let asked = Caller::local_person("ada").in_new_execution();
+        let parent = request();
+        let mut child = request();
+        child.on_behalf_of = Some(parent.invocation);
+        let first = Arc::new(Runs::default());
+        let second = Arc::new(Runs::default());
+        for (call, provider) in [(&parent, &first), (&child, &second)] {
+            records.record(
+                &asked,
+                &asked,
+                call,
+                Some("w1"),
+                (provider.clone(), asked.clone()),
+            );
+            made(provider, &call.invocation, "one", "two");
+        }
+        let undo = || {
+            answered(
+                &records,
+                &asked,
+                &record_action(&parent.invocation, UNDO),
+                &|_, _| false,
+            )
+        };
+        first.refuse.store(true, Ordering::SeqCst);
+        assert!(undo().is_err());
+        assert!(!records.get(&asked, &parent.invocation).unwrap().undone);
+        assert!(records.get(&asked, &child.invocation).unwrap().undone);
+        assert_eq!(first.writes(&parent.invocation).len(), 2);
+        assert!(second.writes(&child.invocation).is_empty());
+        first.refuse.store(false, Ordering::SeqCst);
+        assert!(undo().is_ok());
+        assert!(first.writes(&parent.invocation).is_empty());
+        assert!(records.get(&asked, &parent.invocation).unwrap().undone);
+        assert_eq!(second.attempts.load(Ordering::SeqCst), 1);
+        assert!(undo().is_err());
+    }
+
+    #[test]
     fn someone_who_may_not_manage_the_run_is_refused_in_words() {
         let invocations = Arc::new(Invocations::default());
         let never = |_: &Caller, _: &Origin| false;
@@ -2923,6 +3010,7 @@ mod tests {
             spend: None,
             steps_under: None,
             undone: false,
+            own_taken: None,
             secret: false,
             waiting_reason: None,
             executing_device: None,
