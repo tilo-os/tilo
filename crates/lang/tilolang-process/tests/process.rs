@@ -4044,10 +4044,12 @@ fn a_hosted_window_agrees_with_every_other_host_on_the_shared_table() {
 
     let (compiled, actions) = compile_probe();
     let probe_bundle = Bundle::new(&compiled, []);
-    let (host, window, _sent, _inbox, _route) = running_app("ada", PROBE_APP, probe_bundle);
-    let mut harness = HostedAgreementHost { host, window };
-    settle(&mut harness.host, &mut harness.window);
-    assert_platform_agrees(&mut harness, &actions);
+    tilo_clock::testing::with_wall(tilolang_tilo::instance::testing::pinned_wall(), || {
+        let (host, window, _sent, _inbox, _route) = running_app("ada", PROBE_APP, probe_bundle);
+        let mut harness = HostedAgreementHost { host, window };
+        settle(&mut harness.host, &mut harness.window);
+        assert_platform_agrees(&mut harness, &actions);
+    });
 }
 
 /// A German person launching an English-only hosted app (`Spec::language = "de-DE"`): the window

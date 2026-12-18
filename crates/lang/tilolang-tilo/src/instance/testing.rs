@@ -352,41 +352,45 @@ where
         set_formats: F,
         set_person_language: L,
     ) -> Self {
-        let (app_end, mut window_end) = local::pair();
-        let mut instance = Instance::new(
-            Config {
-                app: PROBE_APP.to_owned(),
-                me: "ada".into(),
-                mode: Mode::Live,
-                device: None,
-                store: ResourceStore::in_memory(),
-                root: RootView::default(),
-                sink: Some(Box::new(crate::runtime::MemorySink::new())),
-                link_home: None,
-            },
-            Rc::clone(&platform),
-            Rc::new(crate::names::Installed),
-            Box::new(app_end),
-        );
-        instance.sync();
-        let host = instance
-            .host()
-            .unwrap_or_else(|| panic!("{name}: instance host"));
-        let _ = host
-            .root_of(PROBE_APP)
-            .unwrap_or_else(|error| panic!("{name}: probe root: {error}"));
-        instance.update();
-        let mut root = None;
-        take_root(&mut window_end, &mut root);
-        Self {
-            name,
-            platform,
-            instance,
-            window_end,
-            root,
-            set_formats,
-            set_person_language,
-        }
+        // The history index orders writes by their stamped moment. Create the
+        // root on the same clock as the edits in assert_platform_agrees.
+        tilo_clock::testing::with_wall(pinned_wall(), || {
+            let (app_end, mut window_end) = local::pair();
+            let mut instance = Instance::new(
+                Config {
+                    app: PROBE_APP.to_owned(),
+                    me: "ada".into(),
+                    mode: Mode::Live,
+                    device: None,
+                    store: ResourceStore::in_memory(),
+                    root: RootView::default(),
+                    sink: Some(Box::new(crate::runtime::MemorySink::new())),
+                    link_home: None,
+                },
+                Rc::clone(&platform),
+                Rc::new(crate::names::Installed),
+                Box::new(app_end),
+            );
+            instance.sync();
+            let host = instance
+                .host()
+                .unwrap_or_else(|| panic!("{name}: instance host"));
+            let _ = host
+                .root_of(PROBE_APP)
+                .unwrap_or_else(|error| panic!("{name}: probe root: {error}"));
+            instance.update();
+            let mut root = None;
+            take_root(&mut window_end, &mut root);
+            Self {
+                name,
+                platform,
+                instance,
+                window_end,
+                root,
+                set_formats,
+                set_person_language,
+            }
+        })
     }
 }
 
