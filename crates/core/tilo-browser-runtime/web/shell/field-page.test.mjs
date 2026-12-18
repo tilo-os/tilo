@@ -5123,3 +5123,45 @@ test('wrapped headings commit a single line and outline folds survive a task upd
   await tab.send('Input.dispatchKeyEvent', {type:'rawKeyDown',key:'ArrowRight'});
   assert.equal(await tab.evaluate("pane.surface.querySelector('[data-k=b]').getClientRects().length"), 1);
 });
+
+test('preview motion follows selection and leaves live updates and reduced motion alone', async t => {
+  const tab = await fixture(t, `
+    export default function init() {}
+    export function web_open_app() { return JSON.stringify({ok:true, handle:1, body:'<div></div>'}); }
+    export function web_set_reading(handle, key, body) { return JSON.stringify({ok:true, body}); }
+    export function web_close_app() {}
+  `);
+  const result = await tab.evaluate(`(async () => {
+    const {mountTilolangApp} = await import('/shell/tilolang-view.mjs');
+    let app;
+    await new Promise(onReady => { app = mountTilolangApp({container:document.body,
+      appDir:'apps/tl/files', appId:'so.tilo.file-explorer',onReady}); });
+    window.showFile = (path, text = path) => app.setReading('files',
+      '<div class="w-swapped" data-k="preview" data-swap="' + path + '" data-swap-ms="210">' +
+      '<div class="w-scroll" style="height:60px;overflow:auto"><div style="height:800px">' + text + '</div></div></div>');
+    showFile('a');
+    window.preview = app.surface.querySelector('.w-swapped');
+    showFile('b');
+    const quiet = !preview.getAnimations().length;
+    const pane = preview.firstElementChild;
+    pane.scrollTop = 170;
+    preview.click();
+    showFile('b', 'Updated text');
+    const held = pane.scrollTop === 170 && !preview.getAnimations().length;
+    showFile('c');
+    const first = preview.getAnimations()[0];
+    const reset = pane.scrollTop === 0 && first?.effect.getTiming().duration === 210;
+    showFile('c', 'More');
+    const continued = preview.getAnimations()[0] === first;
+    showFile('d');
+    return {quiet,held,reset,continued,interrupted:first?.playState === 'idle' &&
+      preview.getAnimations().length === 1 && preview.textContent === 'd'};
+  })()`);
+  assert.deepEqual(result, {quiet:true,held:true,reset:true,continued:true,interrupted:true});
+  await tab.send('Emulation.setEmulatedMedia', {features:[{name:'prefers-reduced-motion',value:'reduce'}]});
+  assert.equal(await tab.evaluate(`(() => {
+    preview.click();
+    showFile('e');
+    return preview.getAnimations().length === 0 && preview.textContent === 'e';
+  })()`), true);
+});

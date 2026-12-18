@@ -250,9 +250,22 @@ impl WebRender for Stage {
 }
 
 impl WebRender for Swapped {
-    fn render_web(_props: SwappedProps, ctx: &mut WebRenderCtx<'_>, out: &mut String) {
+    fn render_web(props: SwappedProps, ctx: &mut WebRenderCtx<'_>, out: &mut String) {
         out.push_str("<div class=\"w-swapped\"");
         ctx.write_key_attr(out);
+        if let Some(name) = props.name {
+            let _ = write!(out, r#" role="group" aria-label="{}""#, escape(&name));
+        }
+        if let Some(shown) = props.shown {
+            use tilo_ui_base::motion::{SWAP, Transient};
+            let motion = props.motion.unwrap_or_default().over(ctx.theme().motion());
+            let duration = Transient::enter_time(SWAP, motion).as_millis();
+            let _ = write!(
+                out,
+                r#" data-swap="{}" data-swap-ms="{duration}""#,
+                escape(&shown)
+            );
+        }
         out.push('>');
         ctx.render_part("body", out);
         out.push_str("</div>");

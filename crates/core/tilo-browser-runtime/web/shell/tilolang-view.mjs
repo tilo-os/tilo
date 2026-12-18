@@ -391,6 +391,28 @@ export function morphChildren(parent, nextParent, activeEl, preserveInputValue) 
   }
 }
 
+// Animate only a change of identity following input in this surface. Keep
+// one live subtree so editors, media and accessible controls are never doubled.
+const lastSwapInput = new WeakMap();
+const swaps = new WeakMap();
+function revealSwap(node, next) {
+  swaps.get(node)?.cancel();
+  swaps.delete(node);
+  const duration = Number(next.dataset.swapMs);
+  if (!duration || !node.animate) return;
+  let root = node;
+  while (root && !lastSwapInput.has(root)) root = root.parentElement;
+  const win = node.ownerDocument.defaultView;
+  if (!root || win.performance.now() - lastSwapInput.get(root) > 300 ||
+      win.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  const animation = node.animate([{opacity:0.48}, {opacity:1}],
+    {duration, easing:'cubic-bezier(.2,.75,.25,1)'});
+  swaps.set(node, animation);
+  animation.onfinish = animation.oncancel = () => {
+    if (swaps.get(node) === animation) swaps.delete(node);
+  };
+}
+
 function morphNode(existing, next, activeEl, preserveInputValue) {
   if (existing.nodeType === 3 || existing.nodeType === 8) {
     if (existing.nodeValue !== next.nodeValue) existing.nodeValue = next.nodeValue;
@@ -407,6 +429,14 @@ function morphNode(existing, next, activeEl, preserveInputValue) {
     return;
   }
 
+  if (next.hasAttribute('data-swap') && existing.hasAttribute('data-swap') &&
+      existing.dataset.swap !== next.dataset.swap) {
+    // A different preview starts at its beginning. Preserve the scroll
+    // position for updates to the same file and for embedded windows.
+    const preview = existing.firstElementChild;
+    if (preview?.classList.contains('w-scroll')) preview.scrollTop = preview.scrollLeft = 0;
+    revealSwap(existing, next);
+  }
   if (next.heldEditor === existing) return;
   // Keep brief feedback while unrelated parts of an answer stream in.
   if (existing.hasAttribute('data-copied') && next.matches('[data-copy-code],[data-copy-text]') &&
@@ -3597,6 +3627,10 @@ export function mountTilolangApp({
 
   const styleEl = doc.createElement('style');
   const surface = doc.createElement('div');
+  const noteSwapInput = () => lastSwapInput.set(surface, doc.defaultView.performance.now());
+  surface.addEventListener('pointerdown', noteSwapInput, true);
+  surface.addEventListener('keydown', noteSwapInput, true);
+  surface.addEventListener('click', noteSwapInput, true);
   let dock, runs, flights, canvases, drawings, edges, disposeDrops, dragPane, audio, tools;
   surface.style.cssText = 'flex:1;min-height:0;width:100%;height:100%;position:relative;display:flex;flex-direction:column;';
 

@@ -1631,6 +1631,7 @@ fn files_marks_the_previewed_row_and_formats_its_modification_time() {
     );
     let page = handle(&initial);
     let body = initial["body"].as_str().expect("Files");
+    assert!(body.contains(r#"data-swap="~/Field guide/Field notes.txt""#));
     assert!(body.contains(r#"<span class="w-path"><span>North inlet</span><span>.csv</span>"#));
     assert!(
         body.contains(r#"data-list-value="~/Field guide/Field notes.txt" aria-current="true""#)
