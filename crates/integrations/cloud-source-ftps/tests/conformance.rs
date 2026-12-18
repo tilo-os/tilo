@@ -71,29 +71,42 @@ impl FakeFtps {
             .expect("runtime");
         let root = tempfile::tempdir().expect("root");
         let certs = tempfile::tempdir().expect("certificates");
-        let port = free_port();
+        // Keep the socket bound so the first connection can queue even before
+        // the accept task runs. The plain FTP test must reach AUTH TLS.
+        let listener = TcpListener::bind(("127.0.0.1", 0)).expect("listener");
+        let port = listener.local_addr().expect("address").port();
+        listener
+            .set_nonblocking(true)
+            .expect("nonblocking listener");
         let passive = port.saturating_add(1)..=port.saturating_add(40);
         let root_path = root.path().to_owned();
-        let mut builder = ServerBuilder::new(Box::new(move || {
-            Filesystem::new(root_path.clone()).expect("filesystem")
-        }))
-        .authenticator(Arc::new(auth))
-        .passive_ports(passive);
+        let auth = Arc::new(auth);
+        let cert_path = certs.path().join("cert.pem");
+        let key_path = certs.path().join("key.pem");
         let mut certificate = Vec::new();
         if tls {
             let generated = rcgen::generate_simple_self_signed(vec!["localhost".to_owned()])
                 .expect("certificate");
             certificate = generated.cert.der().to_vec();
-            let cert_path = certs.path().join("cert.pem");
-            let key_path = certs.path().join("key.pem");
             std::fs::write(&cert_path, generated.cert.pem()).expect("certificate file");
             std::fs::write(&key_path, generated.signing_key.serialize_pem()).expect("key file");
-            builder = builder.ftps(cert_path, key_path);
         }
-        let server = builder.build().expect("server");
-        let address = format!("127.0.0.1:{port}");
         runtime.spawn(async move {
-            let _ = server.listen(address).await;
+            let listener = tokio::net::TcpListener::from_std(listener).expect("FTPS listener");
+            loop {
+                let (stream, _) = listener.accept().await.expect("FTPS connection");
+                let root = root_path.clone();
+                let mut builder = ServerBuilder::new(Box::new(move || {
+                    Filesystem::new(root.clone()).expect("filesystem")
+                }))
+                .authenticator(auth.clone())
+                .passive_ports(passive.clone());
+                if tls {
+                    builder = builder.ftps(cert_path.clone(), key_path.clone());
+                }
+                let server = builder.build().expect("server");
+                tokio::spawn(server.service(stream));
+            }
         });
         Self {
             port,
@@ -111,12 +124,6 @@ impl FakeFtps {
     fn config(&self) -> FtpsConfig {
         FtpsConfig::new(self.url())
     }
-}
-
-/// A port nothing is listening on, for the server to take.
-fn free_port() -> u16 {
-    let listener = TcpListener::bind(("127.0.0.1", 0)).expect("listener");
-    listener.local_addr().expect("address").port()
 }
 
 /// The certificate authorities a test trusts: the server's own certificate.
