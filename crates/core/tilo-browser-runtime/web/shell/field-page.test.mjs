@@ -3313,6 +3313,43 @@ test('long dock titles wrap clear of a magnified app on either side of a narrow 
   await tab.evaluate('pane.dispose()');
 });
 
+test('dock hover resumes inside the same icon after switching tabs or motion preferences', async t => {
+  const tab = await dockFixture(t);
+  const [x, y] = await tab.evaluate(`(() => {
+    const icon = document.querySelectorAll('.w-magnify button')[2];
+    const r = icon.getBoundingClientRect();
+    window.lifted = () => icon.getBoundingClientRect().width > r.width * 1.5 &&
+      document.querySelector('.w-dock-label')?.textContent === icon.getAttribute('aria-label');
+    window.flat = () => Math.abs(icon.getBoundingClientRect().width - r.width) < .1;
+    return [r.x + r.width / 2, r.y + r.height / 2];
+  })()`);
+  const move = dx => tab.send('Input.dispatchMouseEvent', {type:'mouseMoved', x:x+dx, y});
+  const motion = value => tab.send('Emulation.setEmulatedMedia', {
+    features:[{name:'prefers-reduced-motion', value}],
+  });
+  await move(0);
+  await tab.waitFor('lifted()');
+  const {result:{targetId}} = await tab.send('Target.createTarget', {url:'about:blank'});
+  try {
+    await tab.waitFor('!document.hasFocus() && flat() && !document.querySelector(".w-dock-label")');
+    await tab.send('Page.bringToFront');
+    await tab.waitFor('document.hasFocus()');
+    await move(1);
+    await tab.waitFor('lifted()');
+  } finally {
+    await tab.send('Target.closeTarget', {targetId});
+  }
+  await motion('reduce');
+  await tab.waitFor('flat()');
+  await move(2);
+  await tab.waitFor('flat() && document.querySelector(".w-dock-label")');
+  await motion('no-preference');
+  await tab.waitFor('!matchMedia("(prefers-reduced-motion: reduce)").matches');
+  await move(0);
+  await tab.waitFor('lifted()');
+  await tab.evaluate('pane.dispose()');
+});
+
 test('dock focus lifts the chosen icon under a stationary pointer and hands back on motion', async t => {
   const tab = await dockFixture(t);
   const key = (key, code) => tab.send('Input.dispatchKeyEvent', {type:'keyDown', key, code:key, windowsVirtualKeyCode:code});
@@ -3349,6 +3386,9 @@ test('dock focus lifts the chosen icon under a stationary pointer and hands back
   await tab.waitFor('raised(6)');
   await tab.evaluate('document.activeElement.blur()');
   await tab.waitFor("!document.querySelector('.w-layer[style*=dock-lift],.w-dock-label')");
+  // Focus left the shelf while the mouse was still inside the first tile.
+  await move(x+1,y);
+  await tab.waitFor('raised(0)');
   await tab.send('Emulation.setEmulatedMedia', {features:[{name:'prefers-reduced-motion',value:'reduce'}]});
   await tab.evaluate('buttons[0].focus()');
   await key('ArrowRight',39);

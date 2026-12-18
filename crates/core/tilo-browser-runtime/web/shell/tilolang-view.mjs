@@ -2923,6 +2923,7 @@ function dockMotion(surface) {
   const laneOf = node => node?.closest?.('.w-chrome-body .w-scroll:has(.w-magnify)')
     ?? node?.closest?.('.w-drag-run') ?? null;
   let target, delay, restoreTitle, hintFrame, metrics, keyboard, crossing;
+  let resumeHover = false;
   const discover = 190;
   function releaseTarget() {
     win.clearTimeout(delay);
@@ -3094,7 +3095,10 @@ function dockMotion(surface) {
   });
   surface.addEventListener('focusout', event => {
     exitHint(event);
-    if (pointer?.layer?.contains(event.target)) leave();
+    if (pointer?.layer?.contains(event.target)) {
+      leave();
+      resumeHover = true;
+    }
   });
   // A wheel takes over from keyboard focus even when the mouse hasn't
   // moved. Keep DOM focus, but never tether a label to an offscreen icon.
@@ -3573,7 +3577,21 @@ function dockMotion(surface) {
   surface.addEventListener('pointerover', event => {
     if (!pointer?.layer) move(event);
   });
+  // Blur and reduced motion reset the wave without necessarily moving
+  // the cursor off the button. Resume on actual input, even when there
+  // is no new pointerover. A preference event can follow that input.
+  function suspend(event) {
+    if (event.type === 'blur' || reduced.matches) stop();
+    resumeHover = !run;
+  }
   surface.addEventListener('pointermove', event => {
+    const resume = resumeHover && !pointer;
+    resumeHover = false;
+    if (resume || (!run && target && !reduced.matches && target.matches(shortcut))) {
+      if (event.buttons || event.pointerType === 'touch') return;
+      offerHint(event);
+      return move(event);
+    }
     if (!run) return;
     const handoff = pointer?.layer || pointer?.handoff;
     if (pointer?.layer) {
@@ -3587,8 +3605,8 @@ function dockMotion(surface) {
     if (crossing && !crossing.lane.contains(event.relatedTarget)) crossing = null;
     if (run && !pointer?.layer && !run.contains(event.relatedTarget)) leave();
   });
-  reduced.addEventListener('change', stop);
-  win.addEventListener('blur', stop);
+  reduced.addEventListener('change', suspend);
+  win.addEventListener('blur', suspend);
   return {
     refresh, wheel,
     rest() { interrupt(); stop(); hideHint(); },
@@ -3603,11 +3621,11 @@ function dockMotion(surface) {
       win.removeEventListener('pointercancel', cancel, true);
       win.removeEventListener('blur', hideHint);
       win.removeEventListener('resize', hideHint);
-      reduced.removeEventListener('change', stop);
+      reduced.removeEventListener('change', suspend);
       bounds.disconnect();
       reduced.removeEventListener('change', cancelLaunches);
       cancelLaunches();
-      win.removeEventListener('blur', stop);
+      win.removeEventListener('blur', suspend);
     },
   };
 }
