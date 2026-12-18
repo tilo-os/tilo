@@ -310,6 +310,19 @@ fn chat_jobs(
             }
         }
     }
+    // A result still belongs beside the running job that asked for it. Use only
+    // spare rows, so no finished child displaces work waiting for the person.
+    if shown.len() < 4 and not live.is_empty() {
+        let recent = subs
+            .filter(
+                child -> not is_sub_active(child)
+                    and live.any(parent -> child.sub?.started_by == .some(parent.id))
+                    and not shown.any(row -> row.id == child.id),
+            )
+            .sort_by(child -> child.sub?.since ?? child.created_at, desc)
+            .take(4 - shown.len())
+        shown = shown + recent
+    }
     shown
 }
 
@@ -411,12 +424,9 @@ view window(a: Assistant) {
 /// assignment made elsewhere and one made here have the same controls and history.
 view assigned_work(a: Assistant, ag: workspace.Agent, who: Actor) {
     on show(t: tasks.Task): open(t, view: tasks.task_page)
-    std.readable(of: tasks.tasks, message: "Assigned tasks could not be read") {
-        let assigned = tasks.tasks.items.filter(
-            t -> t.assignee == .some(who) and not tasks.closed(t.status),
-        )
-        ui.Docked {
-            foot: {
+    ui.Docked(fill: 1.0) {
+        foot: {
+            if unreadable(tasks.tasks) == .none {
                 stack {
                     if ag.state == .paused {
                         row(gap: .related, align: .center, padding: .tight) {
@@ -439,30 +449,39 @@ view assigned_work(a: Assistant, ag: workspace.Agent, who: Actor) {
                     }
                 }
             }
+        }
+        std.readable(of: tasks.tasks, message: "Assigned tasks could not be read") {
+            let assigned = tasks.tasks.items.filter(
+                t -> t.assignee == .some(who) and not tasks.closed(t.status),
+            )
             if ag.state != .paused and not tasks.tasks.items.any(t -> t.assignee == .some(who)) {
                 let title = std.say("Draft a Tilo setup checklist")
                 let plan = std.say(
                     "Show me how to back up my identity, check who can see imported files, connect accounts and add another device. Leave files and settings unchanged.",
                 )
-                ui.EmptyState(
-                    title,
-                    icon: .list_checks,
-                    message: plan,
-                    action: "Assign checklist in this workspace",
-                ) {
-                    on act: tasks.new_task(
-                        tasks.tasks,
-                        assignee: .some(who),
-                        title: title,
-                        notes: RichText(plan),
-                    )
+                ui.Scroll(fill_height: true) {
+                    ui.EmptyState(
+                        title,
+                        icon: .list_checks,
+                        message: plan,
+                        action: "Assign checklist in this workspace",
+                    ) {
+                        on act: tasks.new_task(
+                            tasks.tasks,
+                            assignee: .some(who),
+                            title: title,
+                            notes: RichText(plan),
+                        )
+                    }
                 }
             } else if assigned.is_empty() {
-                ui.EmptyState(
-                    "No open tasks",
-                    icon: .list_checks,
-                    message: "Assign a task below and {ag.name} will pick it up and track progress here.",
-                )
+                ui.Scroll(fill_height: true) {
+                    ui.EmptyState(
+                        "No open tasks",
+                        icon: .list_checks,
+                        message: "Assign a task below and {ag.name} will pick it up and track progress here.",
+                    )
+                }
             } else {
                 ui.VirtualList {
                     for t in assigned {
@@ -684,209 +703,51 @@ view workspace_view(a: Assistant, ag: workspace.Agent, who: Actor) {
             }
         }
         sidebar: {
-            ui.NavList(
-                selected: if place.starts_with("/thread/") and thread == .none
-                    or place.starts_with("/archived/") and archived_thread == .none {
-                    "/chat"
-                } else { place },
-            ) {
-                ui.NavSection(std.say("Chats"), collapsible: true) {
-                    ui.NavItem(
-                        "/chat",
-                        main_title,
-                        icon: .sparkles,
-                        secondary: if ag.state == .paused { std.say("Paused") } else { "" },
-                    ) {
-                        on select: set(renaming_thread, .none).then(set(place, "/chat"))
-                        menu: {
-                            ui.MenuItem(std.say("New chat"), icon: .plus) {
-                                on choose: {
-                                    let t = new_chat(a)
-                                    let path = "/thread/{t.id()}"
-                                    chat
-                                        .prepare_thread_draft(
-                                            chat.conversations,
-                                            t,
-                                        )
-                                        .then(
-                                            set(renaming_thread, .none),
-                                        )
-                                        .then(
-                                            set(place, path),
-                                        )
-                                }
-                            }
-                            if let d = direct {
-                                if not d.messages.is_empty() {
-                                    ui.MenuItem(std.say("Fork chat"), icon: .git_branch) {
-                                        on choose: {
-                                            let created = fork_chat(a)
-                                            let path = "/thread/{created.id()}"
-                                            chat
-                                                .prepare_thread_draft(
-                                                    chat.conversations,
-                                                    created,
-                                                )
-                                                .then(
-                                                    set(renaming_thread, .none),
-                                                )
-                                                .then(
-                                                    set(place, path),
-                                                )
-                                        }
-                                    }
-                                    ui.MenuItem(std.say("Export markdown"), icon: .download) {
-                                        on choose: chat.export_markdown(d)
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    for s in chat_jobs(subs, live_jobs, active_sub) {
-                        if let sub = s.sub {
-                            let key = "/sub/{s.id}"
-                            let parent_key = if sub.started_by == ag.id {
-                                "/chat"
-                            } else { "/sub/{sub.started_by}" }
+            ui.Docked(fill: 1.0) {
+                foot: {
+                    ui.NavList(selected: place) {
+                        ui.NavSection(std.say("Manage"), collapsible: true) {
                             ui.NavItem(
-                                key,
-                                sub.job,
-                                icon: if sub.stands == .needs_person {
-                                    .hand
-                                } else if sub.stands == .failed {
-                                    .triangle_alert
-                                } else if sub.stands == .stopped {
-                                    .square
-                                } else if sub.stands == .done { .circle_check } else { .bot },
-                                secondary: chat.standing(sub),
-                                parent: parent_key,
+                                "/sub-agents",
+                                std.say("Sub-agents"),
+                                icon: .users,
+                                count: live_jobs.len(),
                             ) {
-                                on select: chat
-                                    .prepare_agent_draft(
-                                        chat.conversations,
-                                        s.id,
-                                    )
+                                on select: set(renaming_thread, .none)
                                     .then(
-                                        set(renaming_thread, .none),
+                                        set(place, "/sub-agents"),
                                     )
-                                    .then(set(place, key))
-                                menu: {
-                                    if sub.stands == .working or sub.stands == .needs_person {
-                                        ui.MenuItem(
-                                            std.say("Stop sub-agent"),
-                                            icon: .square,
-                                            destructive: true,
-                                        ) {
-                                            on choose: workspace.stop_sub_agent(
-                                                workspace.agents,
-                                                agent: s.id,
-                                            )
-                                        }
-                                    }
-                                    ui.MenuItem(std.say("All sub-agents"), icon: .users) {
-                                        on choose: set(place, "/sub-agents")
-                                    }
-                                }
+                            }
+                            ui.NavItem("/models", std.say("Models & keys"), icon: .key) {
+                                on select: set(place, "/models")
+                            }
+                            ui.NavItem(
+                                "/skills",
+                                std.say("Skills"),
+                                icon: .book_open,
+                                count: skill_count,
+                            ) {
+                                on select: set(place, "/skills").then(set(selected_skill, .none))
+                            }
+                            ui.NavItem(
+                                "/supervision",
+                                std.say("Supervision"),
+                                icon: .shield,
+                                secondary: if ag.state == .paused {
+                                    std.say("Paused")
+                                } else { "" },
+                            ) {
+                                on select: set(place, "/supervision")
                             }
                         }
                     }
-                    for t in threads {
-                        let path = "/thread/{t.id()}"
-                        let t_working = active_turn(t.messages) != .none
-                        ui.NavItem(
-                            path,
-                            t.name,
-                            icon: .message_circle,
-                            item: t,
-                            secondary: if t_working { std.say("Working…") } else { "" },
-                        ) {
-                            on select: chat
-                                .prepare_thread_draft(
-                                    chat.conversations,
-                                    t,
-                                )
-                                .then(set(renaming_thread, .none))
-                                .then(set(place, path))
-                            menu: {
-                                ui.MenuItem(std.say("Rename chat"), icon: .pencil) {
-                                    on choose: chat
-                                        .prepare_thread_draft(
-                                            chat.conversations,
-                                            t,
-                                        )
-                                        .then(
-                                            set(rename_draft, t.name),
-                                        )
-                                        .then(
-                                            set(renaming_thread, .some(t)),
-                                        )
-                                        .then(
-                                            set(place, path),
-                                        )
-                                }
-                                if let d = direct {
-                                    ui.MenuItem(std.say("Fork chat"), icon: .git_branch) {
-                                        on choose: {
-                                            let created = fork_chat(a, thread: .some(t))
-                                            let path = "/thread/{created.id()}"
-                                            chat
-                                                .prepare_thread_draft(
-                                                    chat.conversations,
-                                                    created,
-                                                )
-                                                .then(
-                                                    set(renaming_thread, .none),
-                                                )
-                                                .then(
-                                                    set(place, path),
-                                                )
-                                        }
-                                    }
-                                }
-                                if not t.messages.is_empty() {
-                                    ui.MenuItem(std.say("Export markdown"), icon: .download) {
-                                        on choose: chat.export_markdown(t)
-                                    }
-                                }
-                                ui.MenuSeparator()
-                                ui.MenuItem(std.say("Archive chat"), icon: .archive) {
-                                    on choose: chat
-                                        .archive_thread(
-                                            t,
-                                            archived: true,
-                                        )
-                                        .then(
-                                            set(renaming_thread, .none),
-                                        )
-                                        .then(
-                                            set(place, if place == path { "/chat" } else { place }),
-                                        )
-                                }
-                                if let d = direct {
-                                    ui.MenuItem(
-                                        std.say("Delete chat"),
-                                        icon: .trash_2,
-                                        destructive: true,
-                                    ) {
-                                        on choose: chat
-                                            .delete_thread(
-                                                d,
-                                                t,
-                                            )
-                                            .then(
-                                                set(renaming_thread, .none),
-                                            )
-                                            .then(
-                                                set(
-                                                    place,
-                                                    if place == path { "/chat" } else { place },
-                                                ),
-                                            )
-                                    }
-                                }
-                            }
-                        }
-                    }
+                }
+                ui.NavList(
+                    selected: if place.starts_with("/thread/") and thread == .none
+                        or place.starts_with("/archived/") and archived_thread == .none {
+                        "/chat"
+                    } else { place },
+                ) {
                     ui.NavItem("/new-chat", std.say("New chat"), icon: .plus) {
                         on select: {
                             let t = new_chat(a)
@@ -900,39 +761,150 @@ view workspace_view(a: Assistant, ag: workspace.Agent, who: Actor) {
                                 .then(set(place, path))
                         }
                     }
-                }
-                if not archived_threads.is_empty() {
                     ui.NavItem(
-                        "/toggle-archived",
-                        if show_archived {
-                            std.say("Hide archived")
-                        } else {
-                            std.say("Archived ({archived_threads.count()})")
-                        },
-                        icon: .archive,
+                        "/work",
+                        std.say("Assigned work"),
+                        icon: .list_checks,
+                        count: open_tasks,
                     ) {
-                        on select: set(show_archived, not show_archived)
+                        on select: set(place, "/work")
                     }
-                    if show_archived {
-                        for t in archived_threads {
-                            let path = "/archived/{t.id()}"
-                            ui.NavItem(path, t.name, icon: .archive, item: t) {
-                                on select: set(renaming_thread, .none).then(set(place, path))
-                                menu: {
-                                    ui.MenuItem(std.say("Restore chat"), icon: .rotate_ccw) {
-                                        on choose: chat
-                                            .archive_thread(
+                    ui.NavSection(std.say("Chats"), collapsible: true) {
+                        ui.NavItem(
+                            "/chat",
+                            main_title,
+                            icon: .sparkles,
+                            secondary: if ag.state == .paused { std.say("Paused") } else { "" },
+                        ) {
+                            on select: set(renaming_thread, .none).then(set(place, "/chat"))
+                            menu: {
+                                ui.MenuItem(std.say("New chat"), icon: .plus) {
+                                    on choose: {
+                                        let t = new_chat(a)
+                                        let path = "/thread/{t.id()}"
+                                        chat
+                                            .prepare_thread_draft(
+                                                chat.conversations,
                                                 t,
-                                                archived: false,
                                             )
                                             .then(
-                                                chat.prepare_thread_draft(chat.conversations, t),
+                                                set(renaming_thread, .none),
                                             )
                                             .then(
-                                                set(show_archived, false),
+                                                set(place, path),
+                                            )
+                                    }
+                                }
+                                if let d = direct {
+                                    if not d.messages.is_empty() {
+                                        ui.MenuItem(std.say("Fork chat"), icon: .git_branch) {
+                                            on choose: {
+                                                let created = fork_chat(a)
+                                                let path = "/thread/{created.id()}"
+                                                chat
+                                                    .prepare_thread_draft(
+                                                        chat.conversations,
+                                                        created,
+                                                    )
+                                                    .then(
+                                                        set(renaming_thread, .none),
+                                                    )
+                                                    .then(
+                                                        set(place, path),
+                                                    )
+                                            }
+                                        }
+                                        ui.MenuItem(std.say("Export markdown"), icon: .download) {
+                                            on choose: chat.export_markdown(d)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        for s in chat_jobs(subs, live_jobs, active_sub) {
+                            if let sub = s.sub {
+                                let key = "/sub/{s.id}"
+                                let parent_key = if sub.started_by == ag.id {
+                                    "/chat"
+                                } else { "/sub/{sub.started_by}" }
+                                ui.NavItem(
+                                    key,
+                                    sub.job,
+                                    icon: if sub.stands == .needs_person {
+                                        .hand
+                                    } else if sub.stands == .failed {
+                                        .triangle_alert
+                                    } else if sub.stands == .stopped {
+                                        .square
+                                    } else if sub.stands == .done { .circle_check } else { .bot },
+                                    secondary: chat.standing(sub),
+                                    parent: parent_key,
+                                ) {
+                                    on select: chat
+                                        .prepare_agent_draft(
+                                            chat.conversations,
+                                            s.id,
+                                        )
+                                        .then(
+                                            set(renaming_thread, .none),
+                                        )
+                                        .then(
+                                            set(place, key),
+                                        )
+                                    menu: {
+                                        if sub.stands == .working or sub.stands == .needs_person {
+                                            ui.MenuItem(
+                                                std.say("Stop sub-agent"),
+                                                icon: .square,
+                                                destructive: true,
+                                            ) {
+                                                on choose: workspace.stop_sub_agent(
+                                                    workspace.agents,
+                                                    agent: s.id,
+                                                )
+                                            }
+                                        }
+                                        ui.MenuItem(std.say("All sub-agents"), icon: .users) {
+                                            on choose: set(place, "/sub-agents")
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        for t in threads {
+                            let path = "/thread/{t.id()}"
+                            let t_working = active_turn(t.messages) != .none
+                            ui.NavItem(
+                                path,
+                                t.name,
+                                icon: .message_circle,
+                                item: t,
+                                secondary: if t_working { std.say("Working…") } else { "" },
+                            ) {
+                                on select: chat
+                                    .prepare_thread_draft(
+                                        chat.conversations,
+                                        t,
+                                    )
+                                    .then(
+                                        set(renaming_thread, .none),
+                                    )
+                                    .then(set(place, path))
+                                menu: {
+                                    ui.MenuItem(std.say("Rename chat"), icon: .pencil) {
+                                        on choose: chat
+                                            .prepare_thread_draft(
+                                                chat.conversations,
+                                                t,
                                             )
                                             .then(
-                                                set(place, "/thread/{t.id()}"),
+                                                set(rename_draft, t.name),
+                                            )
+                                            .then(
+                                                set(renaming_thread, .some(t)),
+                                            )
+                                            .then(
+                                                set(place, path),
                                             )
                                     }
                                     if let d = direct {
@@ -953,7 +925,30 @@ view workspace_view(a: Assistant, ag: workspace.Agent, who: Actor) {
                                                     )
                                             }
                                         }
-                                        ui.MenuSeparator()
+                                    }
+                                    if not t.messages.is_empty() {
+                                        ui.MenuItem(std.say("Export markdown"), icon: .download) {
+                                            on choose: chat.export_markdown(t)
+                                        }
+                                    }
+                                    ui.MenuSeparator()
+                                    ui.MenuItem(std.say("Archive chat"), icon: .archive) {
+                                        on choose: chat
+                                            .archive_thread(
+                                                t,
+                                                archived: true,
+                                            )
+                                            .then(
+                                                set(renaming_thread, .none),
+                                            )
+                                            .then(
+                                                set(
+                                                    place,
+                                                    if place == path { "/chat" } else { place },
+                                                ),
+                                            )
+                                    }
+                                    if let d = direct {
                                         ui.MenuItem(
                                             std.say("Delete chat"),
                                             icon: .trash_2,
@@ -981,37 +976,89 @@ view workspace_view(a: Assistant, ag: workspace.Agent, who: Actor) {
                             }
                         }
                     }
-                }
-                ui.NavItem(
-                    "/work",
-                    std.say("Assigned work"),
-                    icon: .list_checks,
-                    count: open_tasks,
-                ) {
-                    on select: set(place, "/work")
-                }
-                ui.NavSection(std.say("Manage"), collapsible: true) {
-                    ui.NavItem(
-                        "/sub-agents",
-                        std.say("Sub-agents"),
-                        icon: .users,
-                        count: live_jobs.len(),
-                    ) {
-                        on select: set(renaming_thread, .none).then(set(place, "/sub-agents"))
-                    }
-                    ui.NavItem("/models", std.say("Models & keys"), icon: .key) {
-                        on select: set(place, "/models")
-                    }
-                    ui.NavItem("/skills", std.say("Skills"), icon: .book_open, count: skill_count) {
-                        on select: set(place, "/skills").then(set(selected_skill, .none))
-                    }
-                    ui.NavItem(
-                        "/supervision",
-                        std.say("Supervision"),
-                        icon: .shield,
-                        secondary: if ag.state == .paused { std.say("Paused") } else { "" },
-                    ) {
-                        on select: set(place, "/supervision")
+                    if not archived_threads.is_empty() {
+                        ui.NavItem(
+                            "/toggle-archived",
+                            if show_archived {
+                                std.say("Hide archived")
+                            } else {
+                                std.say("Archived ({archived_threads.count()})")
+                            },
+                            icon: .archive,
+                        ) {
+                            on select: set(show_archived, not show_archived)
+                        }
+                        if show_archived {
+                            for t in archived_threads {
+                                let path = "/archived/{t.id()}"
+                                ui.NavItem(path, t.name, icon: .archive, item: t) {
+                                    on select: set(renaming_thread, .none).then(set(place, path))
+                                    menu: {
+                                        ui.MenuItem(std.say("Restore chat"), icon: .rotate_ccw) {
+                                            on choose: chat
+                                                .archive_thread(
+                                                    t,
+                                                    archived: false,
+                                                )
+                                                .then(
+                                                    chat.prepare_thread_draft(
+                                                        chat.conversations,
+                                                        t,
+                                                    ),
+                                                )
+                                                .then(
+                                                    set(show_archived, false),
+                                                )
+                                                .then(
+                                                    set(place, "/thread/{t.id()}"),
+                                                )
+                                        }
+                                        if let d = direct {
+                                            ui.MenuItem(std.say("Fork chat"), icon: .git_branch) {
+                                                on choose: {
+                                                    let created = fork_chat(a, thread: .some(t))
+                                                    let path = "/thread/{created.id()}"
+                                                    chat
+                                                        .prepare_thread_draft(
+                                                            chat.conversations,
+                                                            created,
+                                                        )
+                                                        .then(
+                                                            set(renaming_thread, .none),
+                                                        )
+                                                        .then(
+                                                            set(place, path),
+                                                        )
+                                                }
+                                            }
+                                            ui.MenuSeparator()
+                                            ui.MenuItem(
+                                                std.say("Delete chat"),
+                                                icon: .trash_2,
+                                                destructive: true,
+                                            ) {
+                                                on choose: chat
+                                                    .delete_thread(
+                                                        d,
+                                                        t,
+                                                    )
+                                                    .then(
+                                                        set(renaming_thread, .none),
+                                                    )
+                                                    .then(
+                                                        set(
+                                                            place,
+                                                            if place == path {
+                                                                "/chat"
+                                                            } else { place },
+                                                        ),
+                                                    )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }
