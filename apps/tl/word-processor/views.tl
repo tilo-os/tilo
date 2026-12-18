@@ -192,7 +192,12 @@ view writer(d: Document) {
                             }
                         }
                         page {
-                            stack(gap: .group) {
+                            // Leave room for the first line below the view-only banner in a short window.
+                            stack(
+                                gap: if d.view_only and space.height < 40.0 {
+                                    .sibling
+                                } else { .group },
+                            ) {
                                 ui.TextInput(
                                     bind: d.title,
                                     title: true,
