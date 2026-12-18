@@ -1367,6 +1367,31 @@ fn dock_resize_previews_cancels_and_commits_in_shell() {
         );
         scale(&answer)
     };
+    assert!(grip.contains("data-hover"));
+    let hover = |index: Option<i64>| {
+        let cmd = serde_json::json!({"kind":"fire","key":key,"event":"hover","value":index});
+        let answer: Json =
+            serde_json::from_str(&tilolang_web::web_act(shell, &cmd.to_string())).unwrap();
+        assert_eq!(answer["ok"], true, "{}", answer["message"]);
+        assert_eq!(answer["pressed"], serde_json::json!([]));
+        answer
+    };
+    let rails = |page: &Json| {
+        page["body"]
+            .as_str()
+            .unwrap()
+            .split_once("Resize dock")
+            .unwrap()
+            .1
+            .split_once("</svg>")
+            .unwrap()
+            .0
+            .to_owned()
+    };
+    let aimed = hover(Some(1));
+    assert_ne!(rails(&aimed), rails(&initial));
+    assert_eq!(scale(&aimed), scale(&initial));
+    assert_eq!(rails(&hover(None)), rails(&initial));
     let saved = scale(&initial);
     gesture("drag_start", Some(0.75));
     let preview = gesture("drag", Some(0.5));

@@ -1936,6 +1936,33 @@ function drawingGestures(surface, send) {
   const listen = (el, type, handler) => el.addEventListener(type, handler, {signal:controller.signal});
   let held, next, frame;
   const valid = () => held && surface.contains(held.el) && held.el.dataset.k === held.key;
+  // Follow shape identity, including invisible hit areas. A redraw can
+  // replace every SVG child. Only a real move should pick a new shape.
+  let hovered;
+  function clearHover() {
+    const prior = hovered;
+    hovered = null;
+    if (prior && surface.contains(prior.el) && prior.el.dataset.k === prior.key) {
+      send({kind:'fire', key:prior.key, event:'hover', value:null});
+    }
+  }
+  listen(surface, 'pointermove', event => {
+    if (held || event.buttons || event.pointerType === 'touch') return;
+    if (!hovered && !event.target.hasAttribute?.('data-idx')) return;
+    const shape = event.target.closest?.('.w-drawing[data-hover] > svg > [data-idx]');
+    if (!shape) return clearHover();
+    const el = shape.parentElement.parentElement;
+    const key = el.dataset.k, value = Number(shape.dataset.idx);
+    if (hovered?.el === el && hovered.key === key && hovered.value === value) return;
+    if (hovered?.el !== el) clearHover();
+    hovered = {el, key, value};
+    send({kind:'fire', key, event:'hover', value});
+  });
+  listen(surface, 'pointerout', event => {
+    if (hovered?.el.contains(event.target) && !hovered.el.contains(event.relatedTarget)) clearHover();
+  });
+  listen(surface, 'pointercancel', clearHover);
+  listen(win, 'blur', clearHover);
   function fire(event, pointer) {
     if (!valid() || !held.el.hasAttribute('data-' + event.replaceAll('_','-'))) return;
     const {left,top,width,height} = held.box;
@@ -1994,7 +2021,11 @@ function drawingGestures(surface, send) {
   });
   listen(win, 'blur', cancel);
   return {
-    refresh() { if (held && !valid()) reset(); },
+    refresh() {
+      if (held && !valid()) reset();
+      if (hovered && (!surface.contains(hovered.el) || hovered.el.dataset.k !== hovered.key ||
+          !hovered.el.hasAttribute('data-hover'))) hovered = null;
+    },
     dispose() { reset(); controller.abort(); },
   };
 }
@@ -2500,6 +2531,7 @@ function dockMotion(surface) {
   });
   bounds.observe(surface);
   const shortcut = '.w-magnify > button.icon-only[aria-label]';
+  const resize = '.w-chrome-body:has(.w-magnify) .w-drawing[data-drag-start][data-hover][aria-label]';
   const laneOf = node => node?.closest?.('.w-chrome-body .w-scroll:has(.w-magnify)')
     ?? node?.closest?.('.w-drag-run') ?? null;
   let target, delay, restoreTitle, hintFrame, metrics, keyboard;
@@ -2545,6 +2577,19 @@ function dockMotion(surface) {
       const box = target.getBoundingClientRect();
       center = side ? box.top + box.height / 2 : box.left + box.width / 2;
       tip = box[face];
+      // A paused divider can be shorter than the lifted faces on either
+      // side. Keep its label beyond both while pointing at the divider.
+      if (target.matches(resize)) {
+        const pick = near ? Math.max : Math.min;
+        // The previous sibling can be the entire pinned group.
+        const gap = geometry?.grips.find(entry => entry.grip === target)?.gap;
+        if (gap != null) {
+          for (const index of [gap - 1, gap]) {
+            const button = geometry.items[index]?.button;
+            if (button) tip = pick(tip, button.getBoundingClientRect()[face]);
+          }
+        }
+      }
     }
     const left = (side ? tip + (near ? 12 : -w - 12) : center - w / 2) - metrics.x;
     const top = (side ? center - h / 2 : tip + (near ? 12 : -h - 12)) - metrics.y;
@@ -2566,8 +2611,8 @@ function dockMotion(surface) {
     // Reserve the full lift once. Rewrapping as the icon rises would
     // change the caption's height and force layout on every frame.
     if (edge === 'leading' || edge === 'trailing') {
-      const tile = target.parentElement;
-      const slot = tile.parentElement.getBoundingClientRect();
+      const tile = target.matches(resize) ? target : target.parentElement;
+      const slot = (tile === target ? tile : tile.parentElement).getBoundingClientRect();
       const bounds = surface.parentElement.getBoundingClientRect();
       const grow = reduced.matches || tile.hasAttribute('data-fixed') ? 0 : Number(tile.style.getPropertyValue('--grow'));
       const space = edge === 'leading' ? bounds.right - slot.right : slot.left - bounds.left;
@@ -2583,6 +2628,7 @@ function dockMotion(surface) {
     // A jump can land on a tile's padding just before its face grows
     // under the pointer. Transfer an existing label on that first frame.
     const button = event.target.closest?.(shortcut) ??
+      event.target.closest?.(resize) ??
       (hint.isConnected && event.target.matches?.('.w-magnify')
         ? event.target.querySelector(shortcut) : null);
     const focus = event.type === 'focusin';
@@ -2787,6 +2833,7 @@ function dockMotion(surface) {
     }
     const body = run.closest('.w-chrome-body');
     const bounds = body?.getBoundingClientRect();
+    const hasHandle = !!body?.querySelector('[data-edge-handle]');
     const host = surface.getBoundingClientRect();
     const start = bounds ? (vertical ? bounds.top - host.top : bounds.left - host.left) : 0;
     const end = bounds ? (vertical ? host.bottom - bounds.bottom : host.right - bounds.right) : 0;
@@ -2800,16 +2847,52 @@ function dockMotion(surface) {
     // the peak passes from the pinned group to the running group.
     const divider = split > 0 ? Math.min(items[split - 1].extent - items[split - 1].inset,
       items[split].extent - items[split].inset) : Infinity;
-    return {vertical, items, grips, split, body, balance:geometry?.vertical === vertical ? geometry.balance : undefined,
+    return {vertical, items, grips, split, body, hasHandle, balance:geometry?.vertical === vertical ? geometry.balance : undefined,
       start: Math.max(0, start - 4), end: Math.max(0, end - 4),
       stretch, slack, divider, size: body?.[span], duration};
+  }
+  // A shell patch replaces inline styles. Reapply a held wave without
+  // advancing it or remeasuring the handle under the pointer.
+  function applyWave(restore) {
+    const {body, size, vertical, items, wave:{room,offset,extraSpace}} = geometry;
+    if (body) {
+      for (const {grip, gap} of geometry.grips) {
+        const advance = items[gap]?.start ?? extraSpace;
+        grip.style.setProperty('--grip-shift', (offset + advance) + 'px');
+      }
+      if (geometry.hasHandle) body.style.setProperty('--handle-shift', (room ? offset : 0) + 'px');
+      body.style.setProperty('--dock-offset', (room ? extraSpace * .5 + offset : 0) + 'px');
+      body.style.setProperty('--dock-stretch', room ? 1 + extraSpace / size : 1);
+      run.toggleAttribute('data-wave-room', !!room);
+    }
+    for (const item of items) {
+      const {layer, lift, extent, advance, center, trackLight} = item;
+      const shift = offset + advance;
+      // Most icons in a long run only slide. Leave the resting face and
+      // its descendants alone when the pointer moves over a distant app.
+      if (restore || item.lastShift !== shift) {
+        const percent = extent ? shift / extent * 100 : 0;
+        layer.style.setProperty('--dock-shift', percent.toFixed(3) + '%');
+        item.lastShift = shift;
+      }
+      if (restore || item.lastLift !== lift) {
+        layer.style.setProperty('--dock-lift', lift.toFixed(4));
+        item.lastLift = lift;
+      }
+      if (trackLight && lift > 0) {
+        const position = Math.max(-.5, Math.min(.5, (axis - center - shift) / (extent * (1 + lift))));
+        layer.style.setProperty('--dock-light', vertical
+          ? '16% ' + (38 + 56 * position).toFixed(1) + '%'
+          : (50 + 68 * position).toFixed(1) + '% 0%');
+      }
+    }
   }
   function paint(now) {
     frame = null;
     if (!surface.contains(run) || reduced.matches) return stop();
     if (!geometry || geometry.stale) geometry = measure();
     if (!geometry) return stop();
-    const {vertical, items, body, start, end, stretch, slack, size, duration} = geometry;
+    const {vertical, items, start, end, stretch, slack, size, duration} = geometry;
     // One time-based response for the shelf, grip, running marks and icons.
     // Tracking is faster than the initial lift. Reverse in place on re-entry.
     // Input can arrive after the timestamp of the upcoming frame.
@@ -2899,37 +2982,8 @@ function dockMotion(surface) {
       }
     }
     if (hint.isConnected && !hintFrame) placeHint(tracked, offset);
-    if (body) {
-      for (const {grip, gap} of geometry.grips) {
-        const advance = items[gap]?.start ?? extraSpace;
-        grip.style.setProperty('--grip-shift', (offset + advance) + 'px');
-      }
-      body.style.setProperty('--handle-shift', (room ? offset : 0) + 'px');
-      body.style.setProperty('--dock-offset', (room ? extraSpace * .5 + offset : 0) + 'px');
-      body.style.setProperty('--dock-stretch', room ? 1 + extraSpace / size : 1);
-      run.toggleAttribute('data-wave-room', !!room);
-    }
-    for (const item of items) {
-      const {layer, lift, extent, advance, center, trackLight} = item;
-      const shift = offset + advance;
-      // Most icons in a long run only slide. Leave the resting face and
-      // its descendants alone when the pointer moves over a distant app.
-      if (item.lastShift !== shift) {
-        const percent = extent ? shift / extent * 100 : 0;
-        layer.style.setProperty('--dock-shift', percent.toFixed(3) + '%');
-        item.lastShift = shift;
-      }
-      if (item.lastLift !== lift) {
-        layer.style.setProperty('--dock-lift', lift.toFixed(4));
-        item.lastLift = lift;
-      }
-      if (trackLight && lift > 0) {
-        const position = Math.max(-.5, Math.min(.5, (axis - center - shift) / (extent * (1 + lift))));
-        layer.style.setProperty('--dock-light', vertical
-          ? '16% ' + (38 + 56 * position).toFixed(1) + '%'
-          : (50 + 68 * position).toFixed(1) + '% 0%');
-      }
-    }
+    geometry.wave = {room, offset, extraSpace};
+    applyWave(false);
     if (strength !== goal || moving) schedule();
     else {
       lastTime = null;
@@ -2977,6 +3031,7 @@ function dockMotion(surface) {
     if (nowFixed && !fixed) resetWave();
     fixed = nowFixed;
     if (!fixed) {
+      if (geometry?.wave && (!pointer || pressed != null)) applyWave(true);
       observer.observe(run);
       observer.observe(surface);
       if (run.firstElementChild) observer.observe(run.firstElementChild);

@@ -1045,6 +1045,21 @@ impl WebUiPage {
                         return Ok(self.render());
                     };
                     (level, key, Some(item))
+                } else if ev == "hover"
+                    && let Some((level, drawing)) = self.window.find_node(key)
+                    && drawing.kind == "ui.Drawing"
+                {
+                    let index = match val_json {
+                        Some(Json::Null) => None,
+                        Some(n) => {
+                            let Some(i @ 0..) = n.as_i64() else {
+                                return Ok(self.render());
+                            };
+                            Some(Box::new(WireVal::Int(i)))
+                        }
+                        _ => return Ok(self.render()),
+                    };
+                    (level, key, Some(WireVal::Opt(index)))
                 } else if ev == "activate"
                     && let Some((level, strip)) = self.window.find_node(key)
                     && strip.kind == "ui.TabStrip"
@@ -1158,8 +1173,10 @@ impl WebUiPage {
                     };
                     (level, key, payload)
                 };
-                self.window.close_menus();
-                self.window.clear_notices();
+                if ev != "hover" {
+                    self.window.close_menus();
+                    self.window.clear_notices();
+                }
                 // Do not insert a local comment or consume the draft before
                 // the workspace has actually accepted this submission.
                 if matches!(ev, "press" | "submit")

@@ -1987,7 +1987,7 @@ test('window controls share a reveal within one window and remain legible on tou
   })`));
 });
 
-async function dockFixture(t) {
+async function dockFixture(t, grip = '<div class="w-drawing" data-drag-start style="flex:none;width:16px;height:16px"></div>') {
   const css = readFileSync(new URL('../../../../ui/ui-base/src/web_components.css', import.meta.url), 'utf8');
   const run = vertical => '<div class="w-chrome-body rounded" data-edge="' + (vertical ? 'leading' : 'bottom') + '">' +
     '<div class="w-scroll strip' + (vertical ? '' : ' across') + '"><div class="w-drag-run">' +
@@ -1998,14 +1998,19 @@ async function dockFixture(t) {
       'style="--reading-time:160ms;flex:none;' + (vertical ? 'width:6px;height:16px' : 'width:16px;height:6px') + '">' +
       '<svg class="w-drawing-svg" width="100%" height="100%"><rect data-idx="0" width="4" height="4" ' +
       (vertical ? 'x="1" y="6"' : 'x="6" y="1"') + ' rx="2"/></svg></div></div></div>').join('') +
-    '<div class="w-drawing" data-drag-start style="flex:none;width:16px;height:16px"></div></div></div></div>';
+    grip + '</div></div></div>';
   const tab = await fixture(t, `
     export default function init() {}
     export function web_open_app() {
       return JSON.stringify({ok: true, handle: 1, body: ${JSON.stringify(run(false) + run(true))}});
     }
     export function web_act(handle, raw) {
-      (window.dockClicks ??= []).push(JSON.parse(raw).key);
+      const command = JSON.parse(raw);
+      if (command.event === 'hover') {
+        (window.dockHovers ??= []).push(command.value);
+        return web_open_app();
+      }
+      (window.dockClicks ??= []).push(command.key);
       return '{"ok":true}';
     }
     export function web_close_app() {}
@@ -2336,6 +2341,35 @@ test('a busy floating dock fits the last app and recovers its preferred size on 
   })`));
   await resize(1800);
   await tab.waitFor('face() > 37 && lane.scrollWidth <= lane.clientWidth');
+});
+
+test('a dock handle keeps its hit area and label while hover updates the shell', async t => {
+  const tab = await dockFixture(t, '<div class="w-drawing" data-k="resize" data-drag-start data-hover ' +
+    'aria-label="Resize dock" style="flex:none;width:16px;height:16px">' +
+    '<svg class="w-drawing-svg" width="16" height="16"><rect data-idx="0" width="16" height="16" ' +
+    'fill="none" stroke="none"/></svg></div>');
+  const move = (x, y) => tab.send('Input.dispatchMouseEvent', {type:'mouseMoved', x, y});
+  const [x,y] = await tab.evaluate(`(() => {
+    window.centre = node => {
+      const r = node.getBoundingClientRect();
+      return [r.left + r.width / 2, r.top + r.height / 2];
+    };
+    return centre(document.querySelectorAll('.w-magnify button')[4]);
+  })()`);
+  await move(x,y);
+  const lifted = await settledDock(tab,false);
+  const [gx,gy] = await tab.evaluate("centre(document.querySelector('[data-drag-start]'))");
+  await move(gx,gy);
+  await move(gx+2,gy);
+  await tab.waitFor("document.querySelector('.w-dock-label')?.textContent === 'Resize dock'");
+  assert.deepEqual(await tab.evaluate("centre(document.querySelector('[data-drag-start]'))"), [gx,gy]);
+  assert.deepEqual(await settledDock(tab,false),lifted);
+  assert.ok(await tab.evaluate(`document.querySelector('.w-dock-label').getBoundingClientRect().bottom <
+    document.querySelectorAll('.w-magnify button')[4].getBoundingClientRect().top`));
+  assert.deepEqual(await tab.evaluate('window.dockHovers'),[0]);
+  await move(2,2);
+  await settledDock(tab,false);
+  assert.deepEqual(await tab.evaluate('window.dockHovers'),[0,null]);
 });
 
 test('both dock resize handles stay outside the magnified icons and can still be grabbed', async t => {

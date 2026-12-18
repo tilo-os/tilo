@@ -127,6 +127,9 @@ impl WebRender for Drawing {
         if animate {
             out.push_str(" data-reading");
         }
+        if ctx.has_event("hover") {
+            out.push_str(" data-hover");
+        }
         if props.enabled {
             for event in [
                 "drag_start",

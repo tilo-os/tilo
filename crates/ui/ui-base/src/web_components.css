@@ -4139,6 +4139,9 @@ button.w-quote-lines:hover .w-quote-body { color: inherit; }
   }
 }
 .w-drawing-svg { border-radius: var(--tilo-radius, 8px); border: 1px solid var(--tilo-border); overflow: hidden; display: block; }
+/* A drawing may include an unpainted shape as a larger hit target,
+   such as the full space between a resize handle's two rails. */
+.w-drawing[data-hover] .w-drawing-svg > :is(rect, ellipse)[data-idx][fill="none"] { pointer-events: all; }
 .w-drawing:is([aria-hidden], [data-drag-start]) > .w-drawing-svg { border: none; border-radius: 0; }
 .w-drawing:is([data-drag-start],[data-drag],[data-drag-end],[data-press-at],[data-drag-at],[data-release-at]) {
   touch-action: none;
@@ -4253,6 +4256,14 @@ button.w-quote-lines:hover .w-quote-body { color: inherit; }
   }
   .w-btn.window-light:active:enabled > .tilo-glyph { scale: .88; }
 }
+/* Only the shelf, grips and moving layers use these values. Avoid
+   cascading every frame into the app icons, badges and preview trees. */
+@property --dock-stretch { syntax: "<number>"; inherits: false; initial-value: 1; }
+@property --dock-offset { syntax: "<length>"; inherits: false; initial-value: 0px; }
+@property --grip-shift { syntax: "<length>"; inherits: false; initial-value: 0px; }
+@property --dock-shift { syntax: "<percentage>"; inherits: false; initial-value: 0%; }
+.w-layer:has(> .w-magnify)::before, .w-layer > .w-magnify,
+.w-layer > .w-magnify ~ [data-at] { --dock-shift: inherit; }
 /* Keep a common baseline as the dock grows into the workspace. */
 .w-chrome-body, .w-drag-run { --dock-follow: calc(var(--tilo-fade, 130ms) * .65); }
 /* The mounted shell advances the whole dock once per frame. A second CSS
@@ -4272,6 +4283,7 @@ button.w-quote-lines:hover .w-quote-body { color: inherit; }
   position: relative; isolation: isolate; padding: 7px;
 }
 .w-chrome-body.rounded:has(.w-magnify)::before {
+  --dock-stretch: inherit; --dock-offset: inherit;
   content: ""; position: absolute; inset: 0; pointer-events: none; z-index: -1;
   background: var(--tilo-raised); border: 1px solid var(--tilo-border);
   /* Keep the corners circular even when a short shelf grows by half its width. */
