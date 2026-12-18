@@ -1342,6 +1342,39 @@ function updateOverview(list, next, active, preserveInputValue) {
   if (current) openOverviewRow(current, false);
 }
 
+// Resolve grid tracks only on keyboard navigation. A split resize can
+// change the column count without a new reading from the app.
+function cardGridKey(event) {
+  const {target, key} = event;
+  if (event.altKey || event.metaKey || event.shiftKey ||
+      !target.matches?.('.w-grid > .w-card.interactive[tabindex]')) return;
+  const edge = key === 'Home' || key === 'End';
+  if (!edge && (event.ctrlKey || !['ArrowLeft','ArrowRight','ArrowUp','ArrowDown'].includes(key))) return;
+  const grid = target.parentElement;
+  const style = getComputedStyle(grid);
+  // auto-fit resolves to one pixel length per track, including empty ones.
+  const columns = style.gridTemplateColumns.split(' ').length;
+  const cards = grid.children;
+  const index = Array.prototype.indexOf.call(cards, target);
+  const start = index - index % columns;
+  const end = Math.min(start + columns, cards.length) - 1;
+  let destination;
+  if (key === 'Home') destination = event.ctrlKey ? 0 : start;
+  else if (key === 'End') destination = event.ctrlKey ? cards.length - 1 : end;
+  else if (key === 'ArrowUp') destination = index - columns;
+  else if (key === 'ArrowDown') destination = index + columns;
+  else {
+    const forward = (key === 'ArrowRight') !== (style.direction === 'rtl');
+    destination = forward ? Math.min(index + 1, end) : Math.max(index - 1, start);
+  }
+  const next = cards[destination];
+  event.preventDefault();
+  if (next && next !== target && next.matches('.w-card.interactive[tabindex]:not([aria-disabled=true])')) {
+    next.focus({preventScroll:true});
+    next.scrollIntoView({block:'nearest', inline:'nearest'});
+  }
+}
+
 // Browse headings and visible rows without opening a document on each
 // keystroke. Enter, Space, Tab and modified shortcuts remain native.
 function overviewKey(event) {
@@ -7329,6 +7362,8 @@ export function mountTilolangApp({
         return;
       }
     }
+    cardGridKey(ev);
+    if (ev.defaultPrevented) return;
     overviewKey(ev);
     if (ev.defaultPrevented) return;
     if (ev.key === 'Enter' && !ev.isComposing

@@ -1902,6 +1902,7 @@ button.w-change-mark {
   min-width: 0;
 }
 .w-card.interactive { cursor: pointer; }
+.w-grid > .w-card.interactive { scroll-margin: 4px; }
 @media (prefers-reduced-motion: no-preference) {
   .w-card.interactive {
     transition: background-color var(--tilo-fade) ease, border-color var(--tilo-fade) ease,

@@ -3768,6 +3768,57 @@ test('a narrow desktop keeps page gutters, card actions and disclosure rows alig
   assert.deepEqual(result, [true,true,true,true,true,true]);
 });
 
+test('file grid keys follow resized rows without opening files or taking toolbar keys', async t => {
+  const tab = await fixture(t, `
+    export default function init() {}
+    export function web_open_app() {
+      window.actions = [];
+      return JSON.stringify({ok:true, handle:1, body:
+        '<div class="w-grid" style="--grid-min:120px;width:400px">' +
+        Array.from({length:8}, (_,i) =>
+          '<section class="w-card interactive" tabindex="0" data-k="file' + i + '" data-ev="activate">' +
+          'File ' + i + '<button data-k="select' + i + '" data-ev="activate">Select</button></section>'
+        ).join('') + '</div>'});
+    }
+    export function web_act(handle, raw) {
+      window.actions.push(JSON.parse(raw).key);
+      return JSON.stringify({ok:true});
+    }
+    export function web_close_app() {}
+  `);
+  const css = readFileSync(new URL('../../../../ui/ui-base/src/web_components.css', import.meta.url), 'utf8');
+  await tab.evaluate(`(async () => {
+    document.head.appendChild(document.createElement('style')).textContent = ${JSON.stringify(css)};
+    const {mountTilolangApp} = await import('/shell/tilolang-view.mjs');
+    await new Promise(onReady => {
+      window.pane = mountTilolangApp({container:document.body, appDir:'apps/tl/files',
+        appId:'so.tilo.file-explorer', client:{onChanges(){return () => {}; }}, onReady});
+    });
+    window.grid = document.querySelector('.w-grid');
+    grid.firstElementChild.focus();
+  })()`);
+  const press = async (key, expected, modifiers = 0) => {
+    for (const type of ['keyDown','keyUp']) await tab.send('Input.dispatchKeyEvent', {type,key,code:key,modifiers});
+    assert.equal(await tab.evaluate('document.activeElement.dataset.k'), expected);
+  };
+  await press('ArrowRight','file1');
+  await press('ArrowDown','file4');
+  await press('End','file5');
+  await press('ArrowRight','file5');
+  await press('Home','file3');
+  await tab.evaluate("grid.style.width='260px'; grid.dir='rtl'");
+  await press('ArrowUp','file1');
+  await press('ArrowRight','file0');
+  await press('End','file7',2);
+  await press('Home','file0',2);
+  await tab.evaluate('grid.querySelector("button").focus()');
+  await press('ArrowDown','select0');
+  assert.deepEqual(await tab.evaluate('window.actions'), []);
+  await tab.evaluate('grid.firstElementChild.focus()');
+  await press('Enter','file0');
+  assert.deepEqual(await tab.evaluate('window.actions'), ['file0']);
+});
+
 test('a touch file grid keeps two columns, folder navigation and selection separate', async t => {
   const tab = await fixture(t);
   const css = readFileSync(new URL('../../../../ui/ui-base/src/web_components.css', import.meta.url), 'utf8');
