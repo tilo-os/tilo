@@ -1678,6 +1678,42 @@ test('a dock and its editor preview the move, scroll at the edge and drop once',
   await tab.evaluate('pane.dispose()');
 });
 
+test('a short editor leaves room for the live dock as its size changes', async t => {
+  const css = readFileSync(new URL('../../../../ui/ui-base/src/web_components.css', import.meta.url), 'utf8');
+  const html = '<div class="w-layer" style="width:390px;height:568px">' +
+    '<div data-at="top"><div class="w-col"><div data-guide-for="[]"></div></div></div>' +
+    '<div class="w-layer"><div class="w-col"><div class="w-row" id="dock" style="height:142px">' +
+    '<div class="w-chrome-body" data-edge="top"></div></div></div></div>' +
+    '<div class="w-col" data-at="center"><div class="w-col">' +
+    '<div class="w-panel" data-sized style="height:360px"><div class="w-panel-head">Dock</div>' +
+    '<div class="w-panel-body">Style</div></div></div></div></div>';
+  const tab = await fixture(t, `
+    export default function init() {}
+    export function web_open_app() {
+      return JSON.stringify({ok:true,handle:1,body:${JSON.stringify(html)},css:${JSON.stringify(css)}});
+    }
+    export function web_close_app() {}
+  `);
+  await tab.send('Emulation.setDeviceMetricsOverride',{width:390,height:568,deviceScaleFactor:1,mobile:false});
+  const positions = await tab.evaluate(`(async () => {
+    const {mountTilolangApp} = await import('/shell/tilolang-view.mjs');
+    await new Promise(onReady => window.pane = mountTilolangApp({container:document.body,
+      appDir:'apps/tl/shell',appId:'so.tilo.shell',onReady}));
+    const panel = document.querySelector('.w-panel');
+    const dock = document.querySelector('#dock');
+    const result = [];
+    for (const height of [142, 80, 230]) {
+      dock.style.height = height + 'px';
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      const box = panel.getBoundingClientRect();
+      result.push(box.top >= dock.getBoundingClientRect().bottom - 1 && box.bottom <= 569 && box.height >= 330);
+    }
+    pane.dispose();
+    return result;
+  })()`);
+  assert.deepEqual(positions, [true,true,true]);
+});
+
 test('desktop handles only offer matching edges and commit once on release', async t => {
   const css = readFileSync(new URL('../../../../ui/ui-base/src/web_components.css', import.meta.url), 'utf8');
   const tile = name => '<div class="w-magnify tiled"><button class="w-btn icon-only" data-k="' + name +
@@ -1725,6 +1761,8 @@ test('desktop handles only offer matching edges and commit once on release', asy
   await mouse('mouseMoved',420,300);
   await tab.evaluate('new Promise(r => requestAnimationFrame(() => r(true)))');
   assert.deepEqual(await preview(), []);
+  assert.deepEqual(await tab.evaluate(`[...document.querySelectorAll('.w-edge-ghost .w-icon')].map(icon =>
+    [icon.textContent, !!icon.querySelector('button,[data-k]')])`), [['Notes',false],['Files',false]]);
   await mouse('mouseMoved',770,270);
   await tab.waitFor("!!document.querySelector('[data-previewing]')", {timeout:3000});
   await tab.send('Input.dispatchKeyEvent',{type:'keyDown',key:'Escape',code:'Escape'});
@@ -1749,6 +1787,8 @@ test('desktop handles only offer matching edges and commit once on release', asy
     const top = left.parentElement.parentElement.cloneNode(true);
     top.dataset.at = 'top';
     top.querySelector('[data-k]').dataset.k = 'top';
+    top.querySelector('[data-k]').firstElementChild.style.cssText = 'width:390px;height:76px';
+    left.firstElementChild.style.height = '540px';
     left.parentElement.parentElement.before(top);
     head.appendChild(source);
     source.style.cssText = 'margin:90px auto';
@@ -1761,6 +1801,13 @@ test('desktop handles only offer matching edges and commit once on release', asy
   await touch('touchMove',{x:360,y:270});
   await tab.waitFor("!!document.querySelector('[data-over]')");
   assert.deepEqual(await preview(), swap);
+  // Move around the same corner without letting go. The top guide comes
+  // first in the DOM but the side guide is closer on the first move.
+  await touch('touchMove',{x:12,y:45});
+  await tab.waitFor("document.querySelector('[data-over]')?.dataset.k === 'leading'");
+  await touch('touchMove',{x:45,y:12});
+  await tab.waitFor("document.querySelector('[data-over]')?.dataset.k === 'top'");
+  assert.equal(await tab.evaluate("document.querySelectorAll('[data-over]').length"),1);
   await touch('touchCancel');
   assert.equal(await tab.evaluate("events.length + document.querySelectorAll('[data-available],.w-edge-ghost,.w-edge-preview,[data-placing]').length"),0);
   await touch('touchStart',start);

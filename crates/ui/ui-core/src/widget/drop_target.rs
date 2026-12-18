@@ -371,7 +371,8 @@ impl DropTarget {
     /// takes it; the rest see nothing.
     fn take(&mut self) -> Option<(Dropped, Point)> {
         if !self.guide_for.is_empty()
-            && !crate::widget::drag_bus::landed().is_some_and(|drag| self.guides(&drag.payload))
+            && !crate::widget::drag_bus::landed()
+                .is_some_and(|drag| self.guides(&drag.payload) && self.over(drag.pointer))
         {
             return None;
         }
@@ -386,6 +387,34 @@ impl DropTarget {
         matches!(payload, tilo_ui_base::dnd::DragPayload::Custom { kind, blob }
             if kind == super::drag_source::RESOURCE_PAYLOAD
                 && self.guide_for.iter().any(|id| id.as_bytes() == blob.as_slice()))
+    }
+
+    // Edge lanes span the full rim. Split their overlapping corners along
+    // the diagonal so overlay order never decides which lane takes a drop.
+    // Horizontal edges own the exact tie.
+    fn over(&self, p: Point) -> bool {
+        let r = self.rect;
+        if !r.contains(p) {
+            return false;
+        }
+        if self.guide_for.is_empty() {
+            return true;
+        }
+        if r.height() > r.width() {
+            let depth = if self.guide_end {
+                r.x1 - p.x
+            } else {
+                p.x - r.x0
+            };
+            depth < (p.y - r.y0).min(r.y1 - p.y)
+        } else {
+            let depth = if self.guide_end {
+                r.y1 - p.y
+            } else {
+                p.y - r.y0
+            };
+            depth <= (p.x - r.x0).min(r.x1 - p.x)
+        }
     }
 
     /// A guide is visible across the whole drag. Only the lane under the pointer
@@ -404,8 +433,7 @@ impl DropTarget {
         if drag.source == self.key || (guide && !self.guides(&drag.payload)) {
             return (false, None);
         }
-        let over =
-            self.rect.contains(drag.pointer) && (guide || dropped_of(&drag.payload).is_some());
+        let over = self.over(drag.pointer) && (guide || dropped_of(&drag.payload).is_some());
         (guide, over.then_some((drag.label, drag.pointer)))
     }
 

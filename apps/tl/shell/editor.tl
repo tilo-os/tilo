@@ -102,7 +102,7 @@ view editor_handle(s: Shell, element: Text, address: Text, title: Text) {
     }
 }
 
-/// Depth of each drop target, also kept clear at the corners and beside the inspector.
+/// Depth of each drop target, also kept clear beside the inspector.
 fn edge_lane() -> Float {
     84.0
 }

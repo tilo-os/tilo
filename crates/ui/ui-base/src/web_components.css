@@ -4612,7 +4612,10 @@ button.w-quote-lines:hover .w-quote-body { color: inherit; }
   & .w-seg-group { flex-wrap: wrap; }
   & .w-seg { padding-inline: 4px; min-width: min-content; overflow-wrap: break-word; }
   & .w-toggle-group.fill > .w-seg { flex: 1 1 auto; }
-  & .w-panel { max-height: min(560px, 66dvh); }
+  & .w-panel {
+    max-height: min(560px, 66dvh, var(--editor-room, 100dvh));
+    position: relative; top: var(--editor-offset, 0px);
+  }
   & .w-view-tabs .w-seg { flex: 1; }
 }
 .w-chrome-body .w-drag-source[data-edge-handle] { translate: var(--handle-shift, 0px) 0; }
@@ -4682,7 +4685,7 @@ button.w-quote-lines:hover .w-quote-body { color: inherit; }
   pointer-events: none;
   & > .w-drawing { display: block; }
   &::after {
-    content: ""; position: absolute; inset: 8px 22%;
+    content: ""; position: absolute; inset: 3px max(22%, 50% - 56px);
     border-radius: 999px;
     background: var(--tilo-accent);
     box-shadow: 0 0 0 2px var(--tilo-floating-ground), 0 2px 12px rgb(0 0 0 / 18%);
@@ -4692,7 +4695,7 @@ button.w-quote-lines:hover .w-quote-body { color: inherit; }
   }
   &[data-guide-end]::after { top: auto; }
   :is([data-at="leading"],[data-at="trailing"]) > .w-col > &::after {
-    inset: 22% 8px; width: 6px; height: auto;
+    inset: max(22%, 50% - 64px) 3px; width: 6px; height: auto;
   }
   [data-at="trailing"] > .w-col > &::after { left: auto; }
   &[data-available]::after { opacity: .64; scale: 1; }
@@ -4734,7 +4737,16 @@ button.w-quote-lines:hover .w-quote-body { color: inherit; }
 }
 .w-edge-ghost {
   position: fixed; top: 0; left: 0; pointer-events: none; z-index: 100;
-  padding: 8px 14px; border-radius: 12px;
+  display: flex; align-items: center; gap: 5px; box-sizing: border-box;
+  max-width: 100vw; overflow: hidden;
+  &[hidden] { display: none; }
+  @media (prefers-reduced-motion: no-preference) {
+    transition: scale var(--tilo-move, 170ms) var(--tilo-settle, ease-out), opacity var(--tilo-fade, 110ms);
+    @starting-style { scale: .93; opacity: 0; }
+  }
+  & > span:first-child { margin-inline: 4px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  & > .w-icon { display: grid; place-items: center; flex: none; width: var(--tile-size); height: var(--tile-size); }
+  padding: 8px; border-radius: 14px;
   font-weight: 600; background: var(--tilo-floating-ground); color: var(--tilo-text);
   box-shadow: var(--tilo-floating-lift); border: 1px solid var(--tilo-floating-edge);
 }

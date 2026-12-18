@@ -1616,6 +1616,37 @@ function edgeGestures(surface, send) {
   const reduced = win.matchMedia('(prefers-reduced-motion: reduce)');
   let positions = new Map();
   let held, frame, swallow = false;
+  // A centred inspector can cover the selected dock on a short display.
+  // Use the resting rows, since the chrome itself animates in from outside.
+  let inspector, layer, rows;
+  function fitInspector() {
+    if (!inspector) return;
+    const bounds = layer.getBoundingClientRect();
+    let top = bounds.top, bottom = bounds.bottom;
+    for (const {row, edge} of rows) {
+      const box = row.getBoundingClientRect();
+      if (edge === 'top') top = Math.max(top, box.bottom);
+      else bottom = Math.min(bottom, box.top);
+    }
+    const room = Math.min(bounds.height, Math.max(172, bottom - top));
+    const half = Math.min(room, inspector.offsetHeight) / 2;
+    const centre = bounds.top + bounds.height / 2;
+    const y = bottom - top < room ? centre : Math.max(top + half, Math.min(centre, bottom - half));
+    inspector.style.setProperty('--editor-room', room + 'px');
+    inspector.style.setProperty('--editor-offset', (y - centre) + 'px');
+  }
+  const layout = new win.ResizeObserver(fitInspector);
+  function observeInspector(lane) {
+    layout.disconnect();
+    layer = lane?.closest('.w-layer');
+    inspector = layer?.querySelector(':scope > [data-at] .w-panel[data-sized]');
+    if (!inspector) return;
+    rows = [...layer.querySelectorAll('.w-chrome-body:is([data-edge="top"],[data-edge="bottom"])')]
+      .map(body => ({row:body.parentElement, edge:body.dataset.edge}));
+    layout.observe(layer);
+    layout.observe(inspector);
+    for (const {row} of rows) layout.observe(row);
+  }
   // The compact inspector carries the grip separately. The only edge
   // omitted from a dock's three legal destinations is its current one.
   function dockFor(drag) {
@@ -1633,6 +1664,20 @@ function edgeGestures(surface, send) {
     }
     drag.previews.length = 0;
     ghost.hidden = false;
+  }
+  function artwork(button, size, badges) {
+    const tile = button.parentElement;
+    const icon = doc.createElement('span');
+    icon.className = tile.classList.contains('tiled') ? 'w-icon app-tile' : 'w-icon';
+    icon.style.setProperty('--tile-size', size + 'px');
+    for (const name of ['--tile-0','--tile-1','--tile-2']) {
+      icon.style.setProperty(name, tile.style.getPropertyValue(name));
+    }
+    const parts = badges ? '.tile-mark,.tilo-glyph,.w-badge,.w-dot' : '.tile-mark,.tilo-glyph';
+    for (const mark of button.querySelectorAll(':scope > :is(' + parts + ')')) {
+      icon.append(mark.cloneNode(true));
+    }
+    return icon;
   }
   function previewAt(body, edge) {
     const side = edge === 'leading' || edge === 'trailing';
@@ -1662,15 +1707,7 @@ function edgeGestures(surface, send) {
       const tile = button.parentElement;
       const size = button.offsetWidth * (Number(tile.style.zoom) || 1);
       if (!size) continue;
-      const icon = doc.createElement('span');
-      icon.className = tile.classList.contains('tiled') ? 'w-icon app-tile' : 'w-icon';
-      icon.style.setProperty('--tile-size', size + 'px');
-      for (const name of ['--tile-0','--tile-1','--tile-2']) {
-        icon.style.setProperty(name, tile.style.getPropertyValue(name));
-      }
-      for (const mark of button.querySelectorAll(':scope > :is(.tile-mark,.tilo-glyph,.w-badge,.w-dot)')) {
-        icon.append(mark.cloneNode(true));
-      }
+      const icon = artwork(button, size, true);
       preview.append(icon);
       used += size + 10;
       if (used > span) break;
@@ -1709,7 +1746,15 @@ function edgeGestures(surface, send) {
     if (drag.source.hasPointerCapture(drag.id)) drag.source.releasePointerCapture(drag.id);
   }
   function locate(x, y) {
-    return held.targets.find(({box}) => x >= box.left && x < box.right && y >= box.top && y < box.bottom);
+    // Match native DropTarget. Two guide rectangles share each corner,
+    // but only the nearer edge owns it, independent of stacking order.
+    return held.targets.find(({box,edge}) => {
+      if (x < box.left || x >= box.right || y < box.top || y >= box.bottom) return false;
+      const left = x - box.left, right = box.right - x, top = y - box.top, bottom = box.bottom - y;
+      if (edge === 'top' || edge === 'bottom') return (edge === 'top' ? top : bottom) <= Math.min(left, right);
+      if (edge === 'leading' || edge === 'trailing') return (edge === 'leading' ? left : right) < Math.min(top, bottom);
+      return true;
+    });
   }
   function paint() {
     frame = null;
@@ -1719,8 +1764,13 @@ function edgeGestures(surface, send) {
       previewDrop(next);
       for (const target of targets) target.lane.toggleAttribute('data-over', target === next);
     }
-    ghost.style.translate = Math.max(0, x + 12 > held.maxX ? x - held.width - 12 : x + 12) + 'px ' +
-      Math.max(0, Math.min(y + 12, held.maxY)) + 'px';
+    if (ghost.hidden) return;
+    // Keep the artwork above a finger, with no side flip through the
+    // pointer when approaching an edge in a narrow editor.
+    const left = held.touch ? x - held.width / 2 : x + 14;
+    const top = held.touch ? y - held.height - 28 : y + 16;
+    ghost.style.translate = Math.max(0, Math.min(left, held.maxX)) + 'px ' +
+      Math.max(0, Math.min(top, held.maxY)) + 'px';
   }
   on(surface, 'pointerdown', e => {
     if (held || !e.isPrimary || e.button !== 0) return;
@@ -1750,11 +1800,20 @@ function edgeGestures(surface, send) {
       held.belowBar = bar ? bar.getBoundingClientRect().bottom : held.bounds.top;
       held.source.setAttribute('data-moving','');
       for (const {lane} of held.targets) lane.setAttribute('data-available','');
-      ghost.textContent = held.source.dataset.title;
-      surface.appendChild(ghost);
+      held.touch = e.pointerType === 'touch';
+      const label = doc.createElement('span');
+      label.textContent = held.source.dataset.title;
+      ghost.replaceChildren(label);
+      if (held.dock) {
+        const tiles = held.dock.querySelectorAll('.w-magnify > button');
+        // Bound the floating strip even for a dock with hundreds of pins.
+        for (let i = 0; i < Math.min(tiles.length, 6); i++) ghost.append(artwork(tiles[i], 26, false));
+      }
+      surface.parentElement.append(ghost);
       held.width = ghost.offsetWidth;
       held.maxX = win.innerWidth - held.width;
-      held.maxY = win.innerHeight - ghost.offsetHeight;
+      held.height = ghost.offsetHeight;
+      held.maxY = win.innerHeight - held.height;
     }
     held.x = e.clientX;
     held.y = e.clientY;
@@ -1785,6 +1844,7 @@ function edgeGestures(surface, send) {
   return {
     refresh() {
       const lanes = [...surface.querySelectorAll('[data-guide-for]')];
+      observeInspector(lanes[0]);
       const allowed = new Set(lanes.flatMap(lane => JSON.parse(lane.dataset.guideFor)));
       const next = new Map();
       for (const source of surface.querySelectorAll('.w-drag-source[data-resource]')) {
@@ -1809,6 +1869,7 @@ function edgeGestures(surface, send) {
     },
     dispose() {
       reset();
+      layout.disconnect();
       controller.abort();
       for (const handle of surface.querySelectorAll('[data-edge-handle]')) handle.removeAttribute('data-edge-handle');
     },

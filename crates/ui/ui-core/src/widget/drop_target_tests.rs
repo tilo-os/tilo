@@ -394,3 +394,38 @@ fn an_edge_guide_leaves_unrelated_drops_for_the_view_under_it() {
     laid.update();
     assert!(drag_bus::take("underneath", laid.target().extent()).is_some());
 }
+
+#[test]
+fn a_corner_previews_and_delivers_to_only_the_nearest_edge() {
+    let queue = tilo_ui_base::Intents::<Fired>::default();
+    let lane = |key, width, height| {
+        let mut edge = DropTarget::filling(
+            key,
+            Box::new(Spacer::fixed(40.0)),
+            Event::View(Intent::new(&queue, key, "drop")),
+        );
+        edge.guide_for = vec!["dock".to_owned()];
+        Laid(BaseLaid::boxed(edge, width, height))
+    };
+    let mut top = lane("top", 390.0, 84.0);
+    let mut left = lane("left", 84.0, 568.0);
+    for (x, y, expected) in [(12.0, 32.0, "left"), (30.0, 8.0, "top"), (8.0, 8.0, "top")] {
+        drag_bus::carry(
+            "handle".to_owned(),
+            b"dock".to_vec(),
+            "Dock".to_owned(),
+            Point::new(x, y),
+            Rect::new(0.0, 0.0, 390.0, 568.0),
+        );
+        top.update();
+        left.update();
+        assert_eq!(top.deadline().is_some(), expected == "top");
+        assert_eq!(left.deadline().is_some(), expected == "left");
+        assert!(drag_bus::let_go_here());
+        left.update();
+        top.update();
+        let fired = queue.take();
+        assert_eq!(fired.len(), 1);
+        assert_eq!(fired[0].key, expected);
+    }
+}
