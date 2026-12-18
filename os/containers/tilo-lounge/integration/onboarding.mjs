@@ -713,7 +713,9 @@ try {
   const second = await stranger.browser.tab();
   second.log ??= [];
   said.push({name: 'stranger-second-tab', tab: second});
-  await second.send('Emulation.setDeviceMetricsOverride', shellMetrics).catch(() => {});
+  // The same workspace on a narrow screen in the other appearance.
+  await second.send('Emulation.setDeviceMetricsOverride', {...shellMetrics, width: 320, height: 568});
+  await second.send('Emulation.setEmulatedMedia', {features: [{name: 'prefers-color-scheme', value: 'light'}]});
   await second.navigate(site);
   await until(second, `['done', 'stopped'].includes(document.documentElement.dataset.arrival)`,
     'a second tab of the person arriving', stepLimit(8));

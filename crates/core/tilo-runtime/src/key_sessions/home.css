@@ -1,0 +1,86 @@
+/* Use the whole surface for launching until the desktop replaces its empty root. */
+.tilo-home-canvas {
+    display: grid;
+    grid-template-columns: minmax(240px, 300px) minmax(0, 1fr);
+    height: 100dvh;
+    background: var(--tilo-ground);
+}
+.tilo-home-canvas-view { display: flex; min-width: 0; min-height: 0; }
+.tilo-home-canvas-view > * { flex: 1; min-width: 0; }
+.tilo-home-canvas-view > .tilo-view { height: 100%; }
+@media (max-width: 720px) {
+    .tilo-home-canvas { grid-template-columns: 1fr; grid-template-rows: 40dvh 1fr; }
+}
+.tilo-home-canvas:has(> main > .tilo-view:empty) { grid-template: 1fr / 1fr; }
+.tilo-home-canvas-view:has(> .tilo-view:empty) { display: none; }
+
+.tilo-view.tilo-home {
+    height: 100%;
+    min-width: 0;
+    overflow-y: auto;
+    container-type: inline-size;
+    background: var(--tilo-ground);
+}
+.tilo-launcher {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 16px;
+    max-width: 1080px;
+    margin: auto;
+    padding: clamp(16px, 5cqw, 64px);
+}
+.tilo-home-title { margin: 0; overflow-wrap: anywhere; font-size: clamp(22px, 4cqw, 32px); font-weight: 600; }
+.tilo-home a {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-height: 44px;
+    padding: 0 12px;
+    border-radius: var(--tilo-control-radius);
+    color: var(--tilo-text);
+    text-decoration: none;
+    transition: background var(--tilo-fade, 120ms);
+}
+.tilo-home .tilo-glyph { flex: none; width: 20px; height: 20px; }
+.tilo-home .tilo-home-search {
+    grid-area: 2 / 1 / auto / -1;
+    background: var(--tilo-raised);
+    color: var(--tilo-text-dim);
+    border: 1px solid var(--tilo-border);
+}
+.tilo-home-desktop { justify-self: end; }
+.tilo-home a:hover { background: var(--tilo-hover); }
+.tilo-home a:active { background: var(--tilo-press); }
+.tilo-home a:focus-visible { outline: 2px solid var(--tilo-focus); outline-offset: 2px; }
+.tilo-home-apps, .tilo-people-list { list-style: none; margin: 0; padding: 0; }
+.tilo-home-apps {
+    grid-column: 1 / -1;
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, 184px), 1fr));
+    gap: 4px;
+}
+.tilo-home-app { font-weight: 500; overflow-wrap: anywhere; }
+.tilo-home-app .tilo-glyph { color: var(--tilo-accent-ink); }
+.tilo-people { grid-column: 1 / -1; align-self: start; min-width: 0; }
+.tilo-people-count { font-size: 1em; font-weight: 600; margin: 0 0 8px; }
+.tilo-person { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; padding: 5px 0; }
+.tilo-person-name, .tilo-person-what { overflow-wrap: anywhere; }
+.tilo-person-name abbr { text-decoration: none; font-family: var(--tilo-mono); font-size: .9em; }
+.tilo-person-kind, .tilo-person-what { font-size: .9em; color: var(--tilo-text-dim); }
+.tilo-person[data-present] .tilo-person-name::before {
+    content: "";
+    display: inline-block;
+    width: 6px;
+    height: 6px;
+    margin-right: 8px;
+    border-radius: 50%;
+    background: var(--tilo-accent);
+    vertical-align: middle;
+}
+@container (min-width: 740px) {
+    .tilo-launcher { grid-template-columns: minmax(0, 1fr) 200px; gap: 28px; }
+    .tilo-home .tilo-home-search { grid-area: 2 / 1; }
+    .tilo-people { grid-area: 2 / 2 / span 2; padding: 12px 0; }
+    .tilo-home-apps { grid-column: 1; }
+}

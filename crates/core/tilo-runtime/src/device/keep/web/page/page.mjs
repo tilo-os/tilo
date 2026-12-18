@@ -1642,6 +1642,10 @@ function start() {
     style.textContent = css;
     delete page.dataset.state;
     page.innerHTML = body;
+    if (config.address.app === '' && workspaceName) {
+      const heading = page.querySelector(':scope > .tilo-home-canvas .tilo-home-title');
+      if (heading) heading.textContent = workspaceName;
+    }
     editable(page);
     focusAsked();
     typingBack(held);

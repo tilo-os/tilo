@@ -43,7 +43,9 @@ use tilo_server_protocol::page::{
     CallAnswer, DESKTOP, OpenedPage, OwnRecordAsk, OwnRecordSigned, PageAction, PageAddress,
     PageNotice, PagePatch, PageRefusal, PointerEvent, encode_part,
 };
-use tilo_ui_base::page_css::escape;
+use tilo_ui_base::Theme;
+use tilo_ui_base::icons::{Icon, app_glyph, glyph_svg};
+use tilo_ui_base::page_css::{PAGE_CSS, escape, theme_css};
 use tilo_workspace_records::search::FOUND_FILE;
 use tilo_workspace_service::app_serving::{AppPages, FOLLOW_EVERY, LIVE_FOLLOW_EVERY, PageAct};
 
@@ -831,7 +833,7 @@ impl Inner {
     /// Draw `page` in the light or dark look `dark` names, as a window follows the system it runs
     /// on: the page whole again, from its window. A front page waits a while for its desktop to
     /// draw, so it is drawn whole in that look; a page showing no window (the search, a front
-    /// page whose desktop did not draw) keeps the look it has.
+    /// page whose desktop did not draw) follows the browser through its stylesheet.
     fn appearance(&self, page: u64, dark: bool) -> Result<Option<OpenedPage>, PageRefusal> {
         let held = self
             .open
@@ -1603,8 +1605,10 @@ fn waited<T>(answer: Pending<T>) -> Result<T, PageRefusal> {
 /// The stylesheet every page of the device's own starts from: the theme's and the shared page
 /// rules.
 fn page_css() -> String {
-    tilo_ui_base::page_css::theme_css(&tilo_ui_base::Theme::default())
-        + tilo_ui_base::page_css::PAGE_CSS
+    // Search and the launcher have no window to answer appearance changes.
+    let dark = theme_css(&Theme::dark());
+    let light = theme_css(&Theme::light());
+    format!("{dark}@media (prefers-color-scheme: light){{{light}}}{PAGE_CSS}")
 }
 
 /// An app's page name: the last part of its id (`notes` for `so.tilo.notes`).
@@ -1701,18 +1705,21 @@ impl Inner {
                 after,
                 "<li><a class=\"tilo-home-app\" href=\"/w/{workspace_id}/{name}\">{icon}\
                  <span>{title}</span></a></li>",
-                icon = initial_tile(title),
+                icon = glyph_svg(app_glyph(name, None)),
                 name = escape(name),
                 title = escape(title),
             );
         }
-        after.push_str("</ul></aside>");
+        after.push_str("</ul></div></aside>");
         Ok(Side {
             before: format!(
-                "<aside class=\"tilo-view tilo-home\"><h1 class=\"tilo-home-title\">Tilo</h1>\
-                 <a class=\"tilo-home-search\" href=\"/w/{workspace_id}/{SEARCH_APP}\" \
-                 aria-label=\"Search the workspace\">Search apps, actions and records</a>\
-                 <a class=\"tilo-home-desktop\" href=\"/w/{workspace_id}/{DESKTOP}\">Desktop</a>"
+                "<aside class=\"tilo-view tilo-home\"><div class=\"tilo-launcher\">\
+                 <h1 class=\"tilo-home-title\">Tilo</h1>\
+                 <a class=\"tilo-home-search\" href=\"/w/{workspace_id}/{SEARCH_APP}\">\
+                 {search}Search the workspace</a>\
+                 <a class=\"tilo-home-desktop\" href=\"/w/{workspace_id}/{DESKTOP}\">{desktop}Desktop</a>",
+                search = glyph_svg(Icon::Search),
+                desktop = glyph_svg(Icon::Monitor),
             ),
             people: self.people(workspace_id, dispatch, caller),
             after,
@@ -1786,7 +1793,7 @@ fn people_section(roster: &[Here], present: &[Present]) -> String {
             "<li class=\"tilo-person\"{present}><span class=\"tilo-person-name\">{name}</span>\
              <span class=\"tilo-person-kind\">{kind}</span>{what}</li>",
             present = if shown.is_some() { " data-present" } else { "" },
-            name = escape(&member.name),
+            name = person_label(&member.name),
             kind = escape(&member.kind),
             what = what_of(shown),
         );
@@ -1808,6 +1815,19 @@ fn people_section(roster: &[Here], present: &[Present]) -> String {
     }
     html.push_str("</ul></section>");
     html
+}
+
+/// Keep an unnamed member recognisable without letting a public key crowd out their activity.
+fn person_label(name: &str) -> String {
+    if name.len() == 64 && name.bytes().all(|b| b.is_ascii_hexdigit()) {
+        format!(
+            r#"<abbr title="{name}">{}…{}</abbr>"#,
+            &name[..6],
+            &name[58..]
+        )
+    } else {
+        escape(name)
+    }
 }
 
 /// Whether the presence `shown` is the roster's `member`: a person by the root their devices
@@ -1878,18 +1898,6 @@ const DESKTOP_WAITING: &str = "<div class=\"tilo-view\" data-p=\"0\"></div>";
 /// How long a front page's look waits for its desktop's window to draw, so the page is drawn
 /// whole in the look its browser reads pages in.
 const DESKTOP_WITHIN: Duration = Duration::from_secs(20);
-
-/// An app's first letter, on the tile its icon stands on.
-fn initial_tile(title: &str) -> String {
-    let initial = title
-        .chars()
-        .next()
-        .map(|first| first.to_uppercase().to_string());
-    format!(
-        "<span class=\"tilo-home-initial\">{}</span>",
-        escape(initial.as_deref().unwrap_or(""))
-    )
-}
 
 /// The element number the search results stand at: what a field's keystroke patches in place,
 /// under the field the person keeps typing in.
@@ -3269,52 +3277,7 @@ fn search_body(needle: &str, results: &str) -> String {
     )
 }
 
-/// The workspace's front page: a side of its people and its apps as tiles beside the
-/// workspace's desktop, on the theme's own ground; on a phone the side stands over the desktop.
-const HOME_CSS: &str = "\
-.tilo-home-canvas{display:grid;grid-template-columns:minmax(240px,300px) minmax(0,1fr);height:100dvh;\
-background:var(--tilo-ground);}\
-.tilo-home-canvas>.tilo-home{padding:24px 20px;border-right:1px solid var(--tilo-border);}\
-.tilo-home-canvas .tilo-home-apps{grid-template-columns:repeat(auto-fill,minmax(84px,1fr));}\
-.tilo-home-canvas .tilo-home-app{padding:12px 6px;}\
-.tilo-home-canvas .tilo-home-initial{width:40px;height:40px;}\
-.tilo-home-canvas-view{display:flex;min-width:0;min-height:0;}\
-.tilo-home-canvas-view>*{flex:1;min-width:0;}\
-.tilo-home-canvas-view>.tilo-view{height:100%;}\
-@media (max-width:720px){.tilo-home-canvas{grid-template-columns:minmax(0,1fr);\
-grid-template-rows:auto minmax(0,1fr);}.tilo-home-canvas>.tilo-home{max-height:40dvh;border-right:0;\
-border-bottom:1px solid var(--tilo-border);}}\
-.tilo-home{height:100%;box-sizing:border-box;overflow-y:auto;display:flex;flex-direction:column;gap:20px;\
-padding:clamp(24px,6vh,56px) clamp(20px,6vw,64px);background:var(--tilo-ground);}\
-.tilo-home-title{margin:0;font-size:18px;font-weight:600;}\
-.tilo-home-search{display:block;box-sizing:border-box;max-width:880px;padding:12px 16px;\
-border-radius:12px;background:var(--tilo-raised);color:var(--tilo-text-dim);\
-text-decoration:none;font-size:16px;}\
-.tilo-home-search:hover{color:var(--tilo-text);}\
-.tilo-home-search:focus-visible{outline:2px solid var(--tilo-accent);outline-offset:-2px;}\
-.tilo-home-desktop{align-self:flex-start;padding:8px 14px;border-radius:10px;background:var(--tilo-raised);\
-color:var(--tilo-text);text-decoration:none;font-size:14px;font-weight:500;}\
-.tilo-home-desktop:hover{background:var(--tilo-hover);}\
-.tilo-home-desktop:focus-visible{outline:2px solid var(--tilo-accent);outline-offset:-2px;}\
-.tilo-home-apps{display:grid;grid-template-columns:repeat(auto-fill,minmax(118px,1fr));\
-gap:8px;margin:0;padding:0;list-style:none;max-width:880px;}\
-.tilo-home-app{display:flex;flex-direction:column;align-items:center;gap:10px;padding:18px 10px;\
-border-radius:14px;color:var(--tilo-text);text-decoration:none;font-size:13px;font-weight:500;}\
-.tilo-home-app:hover{background:var(--tilo-hover);}\
-.tilo-home-app:active{background:var(--tilo-press);}\
-.tilo-home-app:focus-visible{outline:2px solid var(--tilo-accent);outline-offset:-2px;}\
-.tilo-people{display:flex;flex-direction:column;gap:8px;max-width:880px;}\
-.tilo-people-count{margin:0;font-size:13px;font-weight:600;color:var(--tilo-text-dim);}\
-.tilo-people-list{display:flex;flex-direction:column;gap:2px;margin:0;padding:0;list-style:none;}\
-.tilo-person{display:flex;align-items:baseline;gap:8px;padding:6px 8px;border-radius:8px;font-size:14px;opacity:.55;}\
-.tilo-person[data-present]{opacity:1;}\
-.tilo-person[data-present] .tilo-person-name::before{content:\"\";display:inline-block;width:6px;height:6px;\
-margin-right:8px;border-radius:50%;background:var(--tilo-accent);vertical-align:middle;}\
-.tilo-person-name{font-weight:500;}\
-.tilo-person-kind{font-size:12px;color:var(--tilo-text-tertiary);}\
-.tilo-person-what{margin-left:auto;font-size:13px;color:var(--tilo-text-dim);}\
-.tilo-home-initial{width:52px;height:52px;border-radius:12px;display:grid;place-items:center;\
-background:var(--tilo-raised);color:var(--tilo-text-dim);font-size:22px;font-weight:600;}";
+const HOME_CSS: &str = include_str!("home.css");
 
 /// The search page's own ground: the field on the front page's ground, over the rows it finds.
 const SEARCH_CSS: &str = "\

@@ -23,6 +23,9 @@ pub fn app_glyph(package_id: &str, category: Option<&str>) -> Icon {
 
 fn named(name: &str) -> Option<Icon> {
     Some(match name {
+        "activity" => Icon::Activity,
+        "assistant" => Icon::Sparkles,
+        "app-publisher" => Icon::Package,
         "browser" => Icon::Globe,
         "file-explorer" => Icon::Folder,
         "notes" => Icon::Notebook,
