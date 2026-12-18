@@ -404,10 +404,36 @@ impl<L: Layout> Arranged<L> {
     /// Before a part operation: once this container has been placed, note where its parts stand,
     /// for the change to move them from.
     fn before_change(&mut self) {
-        if self.placed && self.node.is_some() {
+        if self.placed && self.node.is_some() && !self.motions.pending() {
             let places = self.places();
             self.motions.before_change(places.into_iter());
         }
+    }
+
+    // A new control can fade in beneath a sliding neighbour. Give the
+    // press to the visible face until it clears the incoming control.
+    fn drawn_at(
+        &self,
+        point: Point,
+        now: tilo_process_services::time::Instant,
+    ) -> Option<(&Part, Point)> {
+        let mut hit = None;
+        let mut best = 0.0;
+        for (index, part) in self.parts.iter().enumerate().rev() {
+            if self.layout.hidden(index) {
+                continue;
+            }
+            let (by, opacity) = self.motions.pose(part.key, now);
+            let local = point - by;
+            if opacity > best && part.element.get_rect().contains(local) {
+                hit = Some((part, local));
+                best = opacity;
+                if opacity >= 1.0 {
+                    break;
+                }
+            }
+        }
+        hit
     }
 
     /// Add a child sized by its content.
@@ -991,9 +1017,13 @@ impl<L: Layout + 'static> Widget for Arranged<L> {
         }
         self.placed = true;
         // A change waits for the parts to be laid out again under this container before it moves.
-        if !self.relaid {
+        if !self.relaid && self.motions.pending() {
             let places = self.places();
-            self.motions.start(places.into_iter());
+            self.motions.start(
+                places.into_iter(),
+                self.relaid_from.unwrap_or(self.rect),
+                self.rect,
+            );
         }
     }
 
@@ -1057,15 +1087,10 @@ impl<L: Layout + 'static> Widget for Arranged<L> {
 
     /// A finger on a child is the child's to claim.
     fn touch_claim(&self, point: vello::kurbo::Point) -> tilo_ui_base::interaction::TouchClaim {
-        self.parts
-            .iter()
-            .enumerate()
-            .rev()
-            .filter(|(index, _)| !self.layout.hidden(*index))
-            .find(|(_, part)| part.element.get_rect().contains(point))
+        self.drawn_at(point, tilo_ui_base::motion::frame_now())
             .map_or(
                 tilo_ui_base::interaction::TouchClaim::Pointer,
-                |(_, part)| part.element.touch_claim(point),
+                |(part, local)| part.element.touch_claim(local),
             )
     }
 
@@ -1113,6 +1138,25 @@ impl<L: Layout + 'static> Widget for Arranged<L> {
                 })
         });
         let owner = dragging.or(modal);
+        let moving = (pointing && !self.motions.at_rest()).then(tilo_ui_base::motion::frame_now);
+        let press = matches!(
+            event,
+            winit::event::WindowEvent::MouseInput {
+                state: winit::event::ElementState::Pressed,
+                ..
+            } | winit::event::WindowEvent::Touch(winit::event::Touch {
+                phase: winit::event::TouchPhase::Started,
+                ..
+            })
+        );
+        let visible = if press && owner.is_none() {
+            moving
+                .zip(pointer)
+                .and_then(|(now, point)| self.drawn_at(point, now))
+                .map(|(hit, _)| hit.key)
+        } else {
+            None
+        };
         for (index, part) in self.parts.iter_mut().enumerate().rev() {
             if self.layout.hidden(index) || owner.is_some_and(|owner| owner != index) {
                 continue;
@@ -1122,8 +1166,17 @@ impl<L: Layout + 'static> Widget for Arranged<L> {
             };
             if let Some(inner) = Self::inner_node(ctx.taffy, wrapper) {
                 let path = ctx.path;
-                part.element
-                    .handle_event(event, &mut ctx.reborrow(path, inner));
+                let mut child = ctx.reborrow(path, inner);
+                if let Some(now) = moving {
+                    let (by, opacity) = self.motions.pose(part.key, now);
+                    if opacity < 1.0 && visible.is_some_and(|hit| hit != part.key) {
+                        continue;
+                    }
+                    let local = tilo_ui_base::widget::event_offset(event, by, child.scale_factor);
+                    part.element.handle_event(&local, &mut child);
+                } else {
+                    part.element.handle_event(event, &mut child);
+                }
                 if *ctx.handled {
                     break;
                 }

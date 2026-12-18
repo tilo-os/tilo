@@ -1219,3 +1219,96 @@ fn check_stationary_hover(destination: Option<&str>) {
         assert!(driver.render_rgba() == idle);
     }
 }
+
+#[test]
+fn a_centered_dock_keeps_the_drawn_shortcut_when_a_preview_comes_and_goes() {
+    use tilo_ui_app::widget::arrange::{Distribute, Part, Row as Shelf};
+    use tilo_ui_base::motion::{frame_now, note_source};
+
+    fn dock_row(root: &mut Shelf) -> &mut Shelf {
+        root.child_mut(0)
+            .and_then(|row| row.as_any_mut())
+            .and_then(|row| row.downcast_mut::<Shelf>())
+            .expect("dock row")
+    }
+    let face = |key: &str, preview: bool| {
+        Box::new(Magnify::from_props(
+            key,
+            MagnifyProps {
+                active: false,
+                keep: None,
+                destination: preview.then(|| "plan".to_owned()),
+                preview: None,
+                scale: Some(1.25),
+                tile: Some("notes".to_owned()),
+                zoom: 0.0,
+                axis: None,
+                body: Some(Box::new(Button::icon_only(key, Icon::X, key))),
+            },
+        ))
+    };
+    for (at, reduced) in [
+        (Distribute::Center, false),
+        (Distribute::End, false),
+        (Distribute::Center, true),
+    ] {
+        let shelf = Shelf::row().push(face("notes", false));
+        let root = Shelf::row()
+            .fill_width()
+            .distribute(at)
+            .push(Box::new(shelf));
+        let theme = if reduced {
+            Theme::light().with_reduce_motion(true)
+        } else {
+            Theme::dark()
+        };
+        let mut driver = Driver::for_root(tilo_ui_app::State::new(), root, (600, 140), theme);
+        driver.relayout();
+        let drawn = |driver: &mut Driver, now| {
+            dock_row(driver.widget_mut::<Shelf>().expect("band")).drawn(now)
+        };
+        let start = frame_now();
+        let original = drawn(&mut driver, start)[0].rect;
+        note_source(MotionSource::Pointer);
+        driver
+            .with_widget_mut(|shelf: &mut Shelf| {
+                dock_row(shelf).insert(1, Part::new(face("restore", true)));
+            })
+            .expect("add preview");
+        let first = drawn(&mut driver, start);
+        if !reduced {
+            driver.click_at(original.center().x, original.center().y);
+            assert_eq!(
+                driver
+                    .focused_access_node()
+                    .and_then(|node| node.name)
+                    .as_deref(),
+                Some("notes"),
+                "the visible shortcut owns the press while the preview arrives"
+            );
+        }
+        assert!(settle(&mut driver, &mut Vec::new()));
+        let full = drawn(&mut driver, frame_now());
+        assert!(
+            full[0].rect.x0 < original.x0 - 10.0,
+            "{at:?}: {original:?} to {full:?}"
+        );
+        if reduced {
+            assert_eq!(first, full);
+            continue;
+        }
+        assert_eq!(first[0].rect, original);
+        let restore = frame_now();
+        note_source(MotionSource::Pointer);
+        assert_eq!(
+            driver.with_widget_mut(|shelf: &mut Shelf| dock_row(shelf).remove(1)),
+            Some(true)
+        );
+        let leaving = drawn(&mut driver, restore);
+        assert_eq!(leaving[0].rect, full[0].rect);
+        assert!(leaving[1].leaving);
+        assert_eq!(leaving[1].rect, full[1].rect);
+        assert!(settle(&mut driver, &mut Vec::new()));
+        assert_eq!(drawn(&mut driver, frame_now())[0].rect, original);
+    }
+}

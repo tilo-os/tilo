@@ -23,6 +23,8 @@ struct Leaver {
     element: Element,
     /// Where it stood, from the container's origin.
     at: Vec2,
+    /// A centred or end-aligned container moved as it resized during the fade.
+    origin_shift: Vec2,
 }
 
 /// What a part looks like at an instant: where it is drawn and how opaque.
@@ -104,17 +106,42 @@ impl PartMotions {
             return;
         }
         self.leavers.retain(|leaver| leaver.key != key);
-        self.leavers.push(Leaver { key, element, at });
+        self.leavers.push(Leaver {
+            key,
+            element,
+            at,
+            origin_shift: Vec2::ZERO,
+        });
+    }
+
+    pub(super) fn pending(&self) -> bool {
+        self.pending
     }
 
     /// After the parts were laid out again: start the motion of the change noted before, from where
     /// each part was drawn to where it is laid out now (`shown`).
-    pub(super) fn start(&mut self, shown: impl Iterator<Item = (u64, Vec2)>) {
+    pub(super) fn start(
+        &mut self,
+        shown: impl Iterator<Item = (u64, Vec2)>,
+        before: Rect,
+        after: Rect,
+    ) {
         if !std::mem::take(&mut self.pending) {
             return;
         }
         let now = tilo_ui_base::motion::frame_now();
-        self.rows.start(shown, self.motion, now);
+        // Compare both arrangements in the same coordinates. A dock with
+        // another preview still has the same centre, but its origin moved.
+        // Ignore unrelated travel such as a parent scrolling or moving.
+        let shift = Vec2::new(
+            anchored_shift(before.x0, before.x1, after.x0, after.x1),
+            anchored_shift(before.y0, before.y1, after.y0, after.y1),
+        );
+        self.rows
+            .start(shown.map(|(key, pos)| (key, pos + shift)), self.motion, now);
+        for leaver in &mut self.leavers {
+            leaver.origin_shift += shift;
+        }
         let leaving: Vec<u64> = self.rows.leaving(now).map(|(key, _, _)| *key).collect();
         self.leavers.retain(|leaver| leaving.contains(&leaver.key));
     }
@@ -252,10 +279,21 @@ impl PartMotions {
     }
 }
 
+// Either the midpoint or the far edge stayed fixed, within layout rounding.
+fn anchored_shift(start: f64, end: f64, next_start: f64, next_end: f64) -> f64 {
+    let shift = next_start - start;
+    let far = next_end - end;
+    if shift.abs() > 0.5 && (far.abs() <= 0.5 || (shift + far).abs() <= 1.0) {
+        shift
+    } else {
+        0.0
+    }
+}
+
 /// Where `leaver` is drawn from a container whose origin is `origin`, having stood `at` from it.
 fn leaver_rect(leaver: &Leaver, origin: Vec2, at: Vec2) -> Rect {
     let size = leaver.element.get_rect().size();
-    Rect::from_origin_size((origin + at).to_point(), size)
+    Rect::from_origin_size((origin + at - leaver.origin_shift).to_point(), size)
 }
 
 /// Draw `child` at `pose`: moved `by` from where it is laid out, at `opacity`.
