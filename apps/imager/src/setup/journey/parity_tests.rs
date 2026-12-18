@@ -187,6 +187,7 @@ fn the_desktop_route_offers_the_desktop_choice_and_hands_the_review_to_its_setup
             "continue-preview",
             "read-preview",
             "restart-preview",
+            "save-hardware-report",
         ],
     );
     for (id, code) in [
@@ -204,6 +205,7 @@ fn the_desktop_route_offers_the_desktop_choice_and_hands_the_review_to_its_setup
             t("installer-preview-destination-intro"),
             t("installer-preview-desktop-title"),
             t("installer-preview-desktop-body"),
+            t("installer-report-save-title"),
         ],
     );
     assert_refused(
@@ -282,6 +284,7 @@ fn the_desktop_route_offers_the_desktop_choice_and_hands_the_review_to_its_setup
         InstallerPreviewEffect::PrepareDesktopInstallation,
         InstallerPreviewEffect::PrepareUsb,
         InstallerPreviewEffect::RestartPreview,
+        InstallerPreviewEffect::SaveHardwareReport,
     ] {
         assert_refused(
             &mut app,
@@ -308,6 +311,7 @@ fn the_desktop_route_offers_the_desktop_choice_and_hands_the_review_to_its_setup
             "continue-preview",
             "read-preview",
             "restart-preview",
+            "save-hardware-report",
         ],
     );
     assert_shows(&mut app, &[t("installer-preview-destination-heading")]);
@@ -711,6 +715,7 @@ fn the_windows_route_offers_native_full_tilo_and_no_guided_pages() {
             "choose-preview",
             "continue-preview",
             "read-preview",
+            "save-hardware-report",
         ],
     );
     assert_refused_with(&mut app, "back-in-preview", "at_start");
@@ -721,6 +726,7 @@ fn the_windows_route_offers_native_full_tilo_and_no_guided_pages() {
             t("installer-preview-computer-title"),
             t("installer-preview-prepare-usb"),
             t("installer-preview-usb-body"),
+            t("installer-report-save-title"),
             t("imager-setup-internal-not-enabled"),
             t("installer-preview-continue"),
         ],
@@ -731,6 +737,20 @@ fn the_windows_route_offers_native_full_tilo_and_no_guided_pages() {
         "failed",
         &t("installer-preview-choose-first"),
     );
+
+    // Cancelling the chooser leaves the destination undecided.
+    {
+        let (services, recorder) = tilo_process_services::process::ProcessServices::recording();
+        let _host = tilo_process_services::process::enter(&services);
+        recorder.respond_to_pick(tilo_process_services::portal::PortalOutcome::Cancelled);
+        let status = app
+            .effect(&InstallerPreviewEffect::SaveHardwareReport)
+            .unwrap()
+            .value
+            .unwrap();
+        assert!(status["destination"].is_null());
+        assert_eq!(recorder.pick_requests().len(), 1);
+    }
 
     // Choosing this computer opens the native Full Tilo setup.
     app.effect(&InstallerPreviewEffect::ChooseAndContinuePreview {
@@ -827,12 +847,12 @@ fn the_preview_route_walks_every_page_and_writes_nothing() {
             "restart-preview",
         ],
     );
-    assert_refused(
-        &mut app,
-        &InstallerPreviewEffect::CheckStorage,
-        "demo",
-        &t("installer-demo-unavailable"),
-    );
+    for effect in [
+        InstallerPreviewEffect::CheckStorage,
+        InstallerPreviewEffect::SaveHardwareReport,
+    ] {
+        assert_refused(&mut app, &effect, "demo", &t("installer-demo-unavailable"));
+    }
     assert_shows(
         &mut app,
         &[
