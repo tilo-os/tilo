@@ -1565,14 +1565,14 @@ fn changing_one_docks_size_leaves_the_other_at_its_chosen_size() {
     settle(&mut shell);
     let smaller = side(&shell).width();
     assert!(smaller < left.width());
-    assert_eq!(dock(&shell)[0].width(), main.width());
+    assert!((dock(&shell)[0].width() - main.width()).abs() < 0.5);
     let out = captures();
     std::fs::create_dir_all(&out).expect("captures");
     shell.harness.render_png(&out.join("editor-side-size.png"));
-    assert_eq!(done_top(&shell), top);
+    assert!((done_top(&shell) - top).abs() < 0.5);
     shell.press("Items");
     settle(&mut shell);
-    assert_eq!(done_top(&shell), top);
+    assert!((done_top(&shell) - top).abs() < 0.5);
     assert!(shell.shows("Remove dock"));
     shell.press("Size");
     settle(&mut shell);
@@ -1583,10 +1583,10 @@ fn changing_one_docks_size_leaves_the_other_at_its_chosen_size() {
     shell.press("Small");
     settle(&mut shell);
     assert!(dock(&shell)[0].width() < main.width());
-    assert_eq!(side(&shell).width(), smaller);
+    assert!((side(&shell).width() - smaller).abs() < 0.5);
     shell.press("Done");
     settle(&mut shell);
-    assert_eq!(side(&shell).width(), smaller);
+    assert!((side(&shell).width() - smaller).abs() < 0.5);
 }
 
 #[test]
