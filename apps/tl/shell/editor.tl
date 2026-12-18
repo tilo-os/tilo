@@ -364,19 +364,35 @@ view desktop_editor(
     let current = if element == "bar" { s.bar_edge } else { selected?.edge ?? s.dock_edge }
     // At phone widths, favour a clear view of the selected edge. A
     // centred inspector can cover half of a side dock on these screens.
-    let leading = current == .left or current != .right and s.docks.any(d -> d.edge == .left)
-    let trailing = current == .right or current != .left and s.docks.any(d -> d.edge == .right)
+    let has_left = side_reserved(s, .left, compact)
+    let has_right = side_reserved(s, .right, compact)
+    let leading = current == .left or current != .right and has_left
+    let trailing = current == .right or current != .left and has_right
     let width = if compact { 288.0 } else { 364.0 }
     // Keep the live workspace usable. Stay clear of a bottom bar or a short window.
     let low = s.editing == "" and height_px >= 440.0 and not (s.bar_shown and s.bar_edge == .bottom)
-    if compact and (leading or trailing) {
+    let side = if compact { side_face(s, room) } else { 0.0 }
+    // A touch target plus its rail and clearance on each side.
+    let between = room - 2.0 * (side + 24.0)
+    if compact and has_left and has_right and between >= 176.0 {
+        stack(at: if low { .bottom } else { .center }) {
+            edit_panel(s, compact, viewport, width.min(between), previewing, low)
+        }
+    } else if compact and (leading or trailing) {
         stack(
             at: if low {
                 if leading { .bottom_trailing } else { .bottom_leading }
             } else if leading { .trailing } else { .leading },
             padding: if room < 350.0 { .related } else { .group },
         ) {
-            edit_panel(s, compact, viewport, width.min((room - 114.0).max(216.0)), previewing, low)
+            edit_panel(
+                s,
+                compact,
+                viewport,
+                width.min((room - side - 56.0).max(216.0)),
+                previewing,
+                low,
+            )
         }
     } else if not wide {
         stack(at: if low { .bottom } else { .center }) {
@@ -478,7 +494,7 @@ view edit_panel(
             }
             ui.FloatingPanel(width: width) {
                 header: {
-                    row(gap: .tight, align: .center) {
+                    row(gap: if width < 216.0 { .none } else { .tight }, align: .center) {
                         let active = if s.editing == "windows" {
                             std.say("Desktop")
                         } else if s.editing == "bar" {
@@ -511,7 +527,7 @@ view edit_panel(
                                     on choose: edit_desktop(s, d.id())
                                 }
                             }
-                            if width < 260.0 {
+                            if width < 244.0 {
                                 ui.MenuItem("Preview", icon: .eye) {
                                     on choose: set(previewing, s.editing).then(finish_editing(s))
                                 }
@@ -525,7 +541,7 @@ view edit_panel(
                             }
                         }
                         spacer()
-                        if width >= 260.0 {
+                        if width >= 244.0 {
                             ui.Button("Preview", icon: .eye, icon_only: true, role: .plain) {
                                 on press: set(previewing, s.editing).then(finish_editing(s))
                             }
@@ -582,6 +598,15 @@ view edit_panel(
                                                     for edge in cases(Edge) {
                                                         ui.Segment(
                                                             edge.label(),
+                                                            icon: if compact and width < 272.0 {
+                                                                if edge == .top {
+                                                                    .panel_top
+                                                                } else if edge == .bottom {
+                                                                    .panel_bottom
+                                                                } else if edge == .left {
+                                                                    .panel_left
+                                                                } else { .panel_right }
+                                                            },
                                                             chosen: (selected?.edge ?? s.dock_edge)
                                                                 == edge,
                                                         ) {

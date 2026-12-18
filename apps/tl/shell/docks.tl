@@ -36,6 +36,20 @@ fn dock_button_size(s: Shell, extra: Option<ExtraDock>) -> Size {
     if (extra?.look ?? s.dock_look) == .compact { .small } else { extra?.size ?? s.dock_size }
 }
 
+/// Side docks share the space left by a compact document. Keep a whole
+/// touch target on each edge and let the inspector use the same allowance.
+fn side_face(s: Shell, width: Float) -> Float {
+    let paired = side_reserved(s, .left, true) and side_reserved(s, .right, true)
+    let lane = (width - 288.0) / if paired { 2.0 } else { 1.0 }
+    (lane - 32.0).max(48.0).min(96.0)
+}
+
+/// Fit both the main shelf and any additional shortcuts to a phone.
+fn compact_shelf_scale(width: Float, count: Int, scale: Float) -> Float {
+    let room = (width - 36.0) / count.max(1).to_float()
+    scale.min(((room - 6.0) / 48.0).max(1.0))
+}
+
 /// Positive travel points into the screen. The handle stays on the outside edge
 /// while the tiles grow, so its own movement cannot feed back into the gesture.
 fn grip_position(edge: Edge, x: Float, y: Float) -> Float {
@@ -188,8 +202,9 @@ view dock_run(s: Shell, compact_width: Float, span: Float) {
         // Leave a compact document and its touch toolbar room alongside
         // the dock. Keep the saved scale for the next wider display.
         let fitting = compact_width > 0.0
-        let limit = ((compact_width - 272.0) / 48.0).max(1.0)
-        let shown = if fitting { s.dock_scale.min(limit) } else { preferred }
+        let shown = if fitting {
+            s.dock_scale.min(side_face(s, compact_width) / 48.0)
+        } else { preferred }
         ui.Scroll(strip: true, keep: reveal) {
             stack(
                 gap: if caps { .none } else { .sibling },
@@ -356,9 +371,9 @@ view dock_run(s: Shell, compact_width: Float, span: Float) {
         let fitting = compact_width > 0.0
         // Spend the gaps before hiding a touch target below a scroll edge.
         let tight = fitting and compact_width < 36.0 + count.to_float() * 54.0
-        let room = compact_width - 36.0
-        let limit = ((room / count.max(1).to_float() - 6.0) / 48.0).max(1.0)
-        let shown = if fitting { s.dock_scale.min(limit) } else { preferred }
+        let shown = if fitting {
+            compact_shelf_scale(compact_width, count, s.dock_scale)
+        } else { preferred }
         ui.Scroll(strip: true, across: true, keep: reveal) {
             row(
                 gap: if tight or caps { .none } else { .sibling },
@@ -681,9 +696,17 @@ view dock_tile(
     }
 }
 
-view extra_run(s: Shell, d: ExtraDock, compact: Bool) {
+view extra_run(s: Shell, d: ExtraDock, compact_width: Float) {
+    let compact = compact_width > 0.0
     state preview: Float = 0.0
     let side = d.edge == .left or d.edge == .right
+    let shown = if not compact {
+        preview
+    } else if side {
+        d.scale.min(side_face(s, compact_width) / 48.0)
+    } else {
+        compact_shelf_scale(compact_width, d.items.count(), d.scale)
+    }
     let front = dock_focus(s)
     if s.editing != "" and not compact {
         editor_handle(s, d.id(), d.id(), d.edge.label())
@@ -709,7 +732,7 @@ view extra_run(s: Shell, d: ExtraDock, compact: Bool) {
                         } else if item.key == "launcher" {
                             device.show_surface(device.overlays, surface: "launcher")
                         } else { open_item(s, item.key) }
-                        dock_tile(s, item, front, preview, extra: d)
+                        dock_tile(s, item, front, shown, extra: d)
                     }
                 }
             }
@@ -720,9 +743,9 @@ view extra_run(s: Shell, d: ExtraDock, compact: Bool) {
     }
 }
 
-view extra_dock(s: Shell, d: ExtraDock, compact: Bool) {
+view extra_dock(s: Shell, d: ExtraDock, compact_width: Float) {
     if d.edge == .left or d.edge == .right {
-        row(fill: 0, align: .center, padding: .related) {
+        row(fill: 0, align: .center, padding: if compact_width > 0.0 { .tight } else { .related }) {
             ui.Chrome(
                 name: "Dock",
                 selected: s.editing == d.id(),
@@ -732,7 +755,7 @@ view extra_dock(s: Shell, d: ExtraDock, compact: Bool) {
                 reserve: true,
             ) {
                 stack(align: .center) {
-                    extra_run(s, d, compact)
+                    extra_run(s, d, compact_width)
                 }
             }
         }
@@ -747,7 +770,7 @@ view extra_dock(s: Shell, d: ExtraDock, compact: Bool) {
                 reserve: true,
             ) {
                 row(align: .center) {
-                    extra_run(s, d, compact)
+                    extra_run(s, d, compact_width)
                 }
             }
         }

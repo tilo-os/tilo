@@ -83,7 +83,7 @@ template view shell_around(
                     }
                 }
                 if let d = s.docks.find(d -> d.edge == .top) {
-                    extra_dock(s, d, dock_width > 0.0)
+                    extra_dock(s, d, dock_width)
                 }
                 if side_takes_room or s.docks.any(d -> d.edge == .left or d.edge == .right) {
                     // The dock takes its own column beside the band, so nothing of the page
@@ -91,7 +91,7 @@ template view shell_around(
                     // magnifies grows over the page without moving it.
                     row(fill, gap: if space.compact { .tight } else { .sibling }) {
                         if let d = s.docks.find(d -> d.edge == .left) {
-                            extra_dock(s, d, dock_width > 0.0)
+                            extra_dock(s, d, dock_width)
                         } else if side_takes_room and s.dock_edge == .left {
                             side_dock(s, .left, dock_width, dock_span)
                         }
@@ -99,7 +99,7 @@ template view shell_around(
                             content
                         }
                         if let d = s.docks.find(d -> d.edge == .right) {
-                            extra_dock(s, d, dock_width > 0.0)
+                            extra_dock(s, d, dock_width)
                         } else if side_takes_room and s.dock_edge == .right {
                             side_dock(s, .right, dock_width, dock_span)
                         }
@@ -119,7 +119,7 @@ template view shell_around(
                 }
             }
             if let d = s.docks.find(d -> d.edge == .bottom) {
-                extra_dock(s, d, dock_width > 0.0)
+                extra_dock(s, d, dock_width)
             }
             if dock_takes_room and s.dock_edge == .bottom {
                 // The dock's own height, under the band: `fill` here would share the shell's
