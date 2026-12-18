@@ -1772,7 +1772,7 @@ fn wait_for_confirmed_sync(
     started: std::time::Instant,
 ) {
     loop {
-        let status = sync.status();
+        let status = tilo_fs::tree_sync::TreeSync::status(sync);
         if status.state == tilo_fs::tree_sync::FolderState::InSync {
             assert_eq!(status.host_lacks, Some(0));
             assert!(
