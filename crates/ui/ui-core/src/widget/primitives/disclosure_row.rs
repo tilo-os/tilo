@@ -511,7 +511,12 @@ impl DisclosureRow {
                 _ => m.row_double + (m.row_double - m.row_single),
             })
         };
-        own.max(f64::from(self.environment.minimum_collection_row()))
+        if self.trailing.is_some() {
+            own.max(f64::from(self.environment.minimum_target()))
+                .max(tilo_ui_controls::widget::ControlSize::Small.height(theme))
+        } else {
+            own.max(f64::from(self.environment.minimum_collection_row()))
+        }
     }
 
     fn progress(&self) -> f64 {
@@ -606,12 +611,15 @@ impl DisclosureRow {
         let cy = self.header.center().y;
         let x = self.header.x0 + Self::text_inset(self.leading.as_ref(), theme);
         let chevron = self.chevron_rect(theme);
-        let text_end = if self.dense {
-            self.header.x1 - icon
-        } else if self.trailing.is_some() && self.trailing_rect.width() > 0.0 {
+        let end = if self.trailing.is_some() && self.trailing_rect.width() > 0.0 {
             self.trailing_rect.x0
         } else {
-            chevron.x0
+            self.header.x1
+        };
+        let text_end = if self.dense {
+            end - icon
+        } else {
+            end.min(chevron.x0)
         };
         let mut text = Rect::new(x, self.header.y0, text_end - gap, self.header.y1);
         if !self.side.is_empty() {
@@ -765,11 +773,16 @@ impl Widget for DisclosureRow {
             let node = control.build_layout(taffy, theme, node_map);
             if let Ok(style) = taffy.style(node) {
                 let mut style = style.clone();
+                // A view around a button normally fills its parent. In a
+                // header it must take only its content's intrinsic width.
+                if style.size.width == taffy::Dimension::percent(1.0) {
+                    style.size.width = taffy::Dimension::auto();
+                }
                 style.position = taffy::Position::Absolute;
                 style.inset = taffy::Rect {
                     left: taffy::LengthPercentageAuto::auto(),
                     right: taffy::LengthPercentageAuto::length(tilo_ui_base::num::f32_of_f64(
-                        icon + gap,
+                        if self.dense { 0.0 } else { icon + gap },
                     )),
                     top: taffy::LengthPercentageAuto::length(0.0),
                     bottom: taffy::LengthPercentageAuto::auto(),
@@ -1211,6 +1224,27 @@ impl Widget for DisclosureRow {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn wrapped_header_action_leaves_the_title_and_body_reachable() {
+        use crate::widget::arrange::Stack;
+        use tilo_ui_controls::widget::{Button, ControlSize};
+
+        let action =
+            Button::icon_only("add", Icon::Plus, "New sub-note").control_size(ControlSize::Small);
+        let wrapper = Stack::stack().fill_width().push(Box::new(action));
+        let row = DisclosureRow::new(
+            "Sub-notes",
+            Box::new(tilo_ui_base::widget::Spacer::fixed(40.0)),
+        )
+        .dense()
+        .trailing(Box::new(wrapper));
+        let laid = crate::test_support::Laid::of(row, 560.0, 160.0);
+        let row = &laid.widget;
+        let action = row.trailing_rect;
+        assert!(action.width() > 0.0 && action.x0 > row.header.center().x);
+        assert!(action.x1 <= row.header.x1 && action.y1 <= row.header.y1);
+    }
 
     tilo_test_env::scenario! {
         fn a_disclosure_row_opens_alone_and_keeps_its_state_across_rebuilds;
