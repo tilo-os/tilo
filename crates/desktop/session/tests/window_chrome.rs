@@ -242,6 +242,36 @@ fn the_window_menu_offers_every_row_a_window_can_choose() {
     );
 }
 
+/// The window bar's History control opens the history of what the window shows: for a note drawn
+/// in the shell, which offers no history of its own, the workspace's catch-up, shown by the
+/// Activity app.
+#[test]
+fn the_windows_history_control_opens_the_workspaces_catch_up() {
+    let _settled = tilo_ui_base::motion::testing::settled();
+    let (mut session, notes) = session();
+    until(&mut session, "the strips", |session| {
+        on_screen(session, "Showing Strips").is_some()
+    });
+    let note = notes.first().expect("a note").clone();
+    let placed = place(&mut session, &note);
+    // The window comes forward, its bar on screen, before its History is pressed.
+    let shown = shown_as(&session, &placed.to_string());
+    until(&mut session, "the window's tab", |session| {
+        on_screen(session, &shown).is_some()
+    });
+    press(&mut session, &shown);
+    until(
+        &mut session,
+        "the window in front of its strip",
+        |session| window_frame(session, &shown).is_some(),
+    );
+    let before = crate::common::places(&session).len();
+    press(&mut session, "History of this window");
+    until(&mut session, "the workspace catch-up", |session| {
+        crate::common::places(session).len() > before
+    });
+}
+
 #[test]
 fn the_menus_rows_change_the_window_through_published_actions() {
     let _settled = tilo_ui_base::motion::testing::settled();

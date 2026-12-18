@@ -486,7 +486,7 @@ view assigned_work(a: Assistant, ag: workspace.Agent, who: Actor) {
                 ui.VirtualList {
                     for t in assigned {
                         ui.ListItem(item: t) {
-                            tasks.task_row(t, .none, false, t.parent, false)
+                            tasks.task_row(t, .none, false, t.parent, false, false)
                         }
                     }
                 }

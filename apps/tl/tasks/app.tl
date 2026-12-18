@@ -2803,8 +2803,8 @@ view home(t: Tasks) {
     let listed = chosen_items(t, chosen)
     let found = if searched.is_empty() { listed } else { listed.matching(searched) }
     // What the window shows beside the list: the open task while the chosen place still holds
-    // it. A task that leaves the place, by a day planned or its work done, takes its page with
-    // it, so the page always shows a row of the list beside it.
+    // it, and a task checked off while its row stands where it was (`shown_task`). A list that
+    // does not hold the row leaves the page the one place the task's number stands.
     let showing = shown_task(opened, listed)
     // A place of days groups by day and a project's list folds finished work under its foot.
     let by_day = place.key == "today" or place.key == "upcoming" or project != .none
@@ -2853,7 +2853,7 @@ view home(t: Tasks) {
                 foot: {
                     stack {
                         if all_done {
-                            task_list(shown, by_day, done_place, folds, opened, project)
+                            task_list(shown, by_day, done_place, folds, opened, project, showing)
                         }
                         std.add_entry(
                             entry_placeholder,
@@ -2919,7 +2919,7 @@ view home(t: Tasks) {
                         }
                     }
                 } else {
-                    task_list(shown, by_day, done_place, folds, opened, project)
+                    task_list(shown, by_day, done_place, folds, opened, project, showing)
                 }
             }
         }
@@ -2928,9 +2928,7 @@ view home(t: Tasks) {
             // Tasks keeps its list too, never folding into one state: the entry at the list's
             // foot is where the first task is typed, and what New task brings the keyboard to.
             if let x = showing {
-                std.document_page {
-                    task_body(x)
-                }
+                task_page_beside(x)
             }
         }
     }
@@ -3092,7 +3090,7 @@ view to_do(t: Tasks) {
         if open.is_empty() {
             ui.EmptyState("Nothing to do", icon: .list_checks)
         } else {
-            task_list(open, true, false, false, opened, .none)
+            task_list(open, true, false, false, opened, .none, opened)
         }
     }
 }
@@ -3105,6 +3103,7 @@ view task_list(
     folds: Bool,
     opened: State<Option<Task>>,
     project: Option<Project>,
+    page: Option<Task>,
 ) {
     std.list(
         items,
@@ -3120,7 +3119,17 @@ view task_list(
                 p
             }
         }
-        task_item(x, at, project, heading, done_place, tail, above, subtask_count(x))
+        task_item(
+            x,
+            at,
+            project,
+            heading,
+            done_place,
+            tail,
+            above,
+            subtask_count(x),
+            page == .some(x),
+        )
     }
 }
 
@@ -3134,6 +3143,7 @@ view task_item(
     tail: Bool,
     above: Option<Task>,
     progress: Option<Text>,
+    beside: Bool,
 ) {
     ui.ListItem(
         item: t,
@@ -3177,7 +3187,7 @@ view task_item(
         // The row leaves out the project the window is of, and the day its group is headed by.
         // It opens no page of its own: the task's page is the window's content column, beside
         // the list the row stands in, so the list never continues under it.
-        task_row_body(t, project, group != .none, t.parent, false, group_done)
+        task_row_body(t, project, group != .none, t.parent, false, group_done, beside)
         menu: {
             ui.MenuItem("Open as page", icon: .arrow_up_right) {
                 on choose: open(t, view: task_page)
@@ -3203,7 +3213,7 @@ view project_list(p: Project) {
                 if listed.is_empty() {
                     ui.EmptyState("No tasks yet", icon: .folder)
                 } else {
-                    task_list(listed, false, false, false, opened, .some(p))
+                    task_list(listed, false, false, false, opened, .some(p), opened)
                 }
             }
         }
@@ -3264,7 +3274,7 @@ view task_card(t: Task, p: Option<Project>) {
                 }
             }
         }
-        task_row(t, p, false, .none, true)
+        task_row(t, p, false, .none, true, false)
     }
 }
 
@@ -3311,8 +3321,15 @@ fn placed(t: Task, project: Option<Project>) -> Option<Text> {
 /// it: a row is known, found and quoted by what it says first, and its number is one of its facts.
 /// A list row says where the task stands in its work, and a card, whose column says that, how far
 /// its steps are and its labels.
-view task_row(t: Task, project: Option<Project>, day: Bool, under: Option<Task>, card: Bool) {
-    task_row_body(t, project, day, under, card, false)
+view task_row(
+    t: Task,
+    project: Option<Project>,
+    day: Bool,
+    under: Option<Task>,
+    card: Bool,
+    beside: Bool,
+) {
+    task_row_body(t, project, day, under, card, false, beside)
 }
 
 view task_row_body(
@@ -3322,6 +3339,7 @@ view task_row_body(
     under: Option<Task>,
     card: Bool,
     history: Bool,
+    beside: Bool,
 ) {
     let due: Option<Date> = if day { .none } else { own_due(t, under) }
     let standing = if card {
@@ -3329,12 +3347,17 @@ view task_row_body(
     } else if t.status == .backlog or history and t.status == .done {
         ""
     } else { status_word(t.status) }
+    // A row says its task's number, but never beside the page that says it too: `#12` stands
+    // once, in the page while the page is open and in the row while it is not.
+    let value = if beside {
+        standing
+    } else if standing == "" { "#{t.number}" } else { "#{t.number} · {standing}" }
     row(
         t.title,
         checkbox: t.done,
         check: check(t),
         secondary: row_facts(t, project, card),
-        value: if standing == "" { "#{t.number}" } else { "#{t.number} · {standing}" },
+        value: value,
         note: proposal_note(t),
         meta: due,
         mark: t.priority,
@@ -3374,7 +3397,17 @@ view task_page(t: Task) {
     }
 }
 
-/// A task where it stands: opened in the list it is an item of, or as a page of its own.
+/// A task's page where it stands in a window that lists its tasks: the window's content column,
+/// beside the list while the shell stands them together. The number is the page's to say: the row
+/// of the task it shows leaves it out, wherever the two stand.
+view task_page_beside(t: Task) {
+    std.document_page {
+        task_body(t)
+    }
+}
+
+/// A task where it stands: opened in the list it is an item of, or as a page of its own. Its
+/// number stands here, and a row beside the page leaves it out: one place says it, at every width.
 template view task_body(t: Task) {
     // The task's head — what it is and what was written of it — and the groups under it: the
     // page's own blocks, a group gutter apart.

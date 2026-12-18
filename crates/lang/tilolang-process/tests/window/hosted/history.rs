@@ -302,6 +302,12 @@ fn a_notes_history_restores_a_version_through_a_review() {
         Some(""),
         "the restore took the note back to how it was made"
     );
+    // The newest step reads as the restore it is, said by the person who restored it, never as
+    // the rename the change made.
+    settle(&mut app);
+    let newest = times(&mut app);
+    let first = newest.first().cloned().unwrap_or_default();
+    assert!(first.starts_with("You restored it"), "{newest:?}");
 }
 
 /// A note's history lets a person name the version the note stands at: the name field stands

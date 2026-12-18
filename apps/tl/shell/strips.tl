@@ -1024,7 +1024,7 @@ view window_controls(s: LayoutStrip, shown: Option<LayoutPlace>, listed: Bool, c
                 // name field, the location the app edits, or — shown where the tabs stand — the
                 // window's search. Each stands in the bar, and the session's own verbs act on it.
                 if w.elsewhere and w.as_page {
-                    this_window_menu(w, shown, listed)
+                    this_window_menu(w, shown, listed, not compact)
                 } else if w.bar_field == "rename" {
                     bar_rename(w)
                 } else if w.bar_field == "location" {
@@ -1033,13 +1033,17 @@ view window_controls(s: LayoutStrip, shown: Option<LayoutPlace>, listed: Bool, c
                     // A small page needs this space to close Find. An active
                     // share always keeps its own Stop control alongside it.
                     if not (compact and w.as_page) {
-                        this_window_menu(w, shown, listed)
+                        this_window_menu(w, shown, listed, not compact)
                     }
                 } else {
-                    this_window_menu(w, shown, listed)
-                    // What the app put in the bar is its own, and an app that stopped answering
-                    // runs none of it: the room goes to the hang's badge and its two answers.
-                    if not compact and not w.not_responding {
+                    this_window_menu(w, shown, listed, not compact)
+                    // A narrow bar keeps the window's own way into History; its menu keeps the
+                    // controls a narrow bar has no room for. What the app put in the bar is its
+                    // own, and an app that stopped answering runs none of it: the room goes to
+                    // the hang's badge and its two answers.
+                    if compact {
+                        history_button(w)
+                    } else if not w.not_responding {
                         window_bar_actions(w, starting(w, p))
                     }
                 }
@@ -1749,6 +1753,29 @@ fn starting(w: device.Window, p: LayoutPlace) -> Bool {
     w.busy and not composed(p)
 }
 
+/// The window's own way into History, as its bar draws it at every width: the history of what the
+/// window shows where its app offers one, else its workspace's catch-up.
+view history_button(w: device.Window) {
+    ui.Button("History of this window", icon: .history, icon_only: true, role: .plain) {
+        on press: show_window_history(w)
+    }
+}
+
+/// Whether the window's bar has a Share control its menu should not repeat: a window the workspace
+/// can follow, which nothing already shares, starts sharing or watches.
+fn can_share(w: device.Window) -> Bool {
+    if w.elsewhere or w.preview == "withheld" {
+        return false
+    }
+    if let _ = device.shares.sharing.find(x -> x.tab == w.key and x.workspace == w.workspace_key) {
+        return false
+    }
+    if let _ = device.shares.starting.find(x -> x.tab == w.key and x.workspace == w.workspace_key) {
+        return false
+    }
+    true
+}
+
 /// What a window's bar carries beside its tab, as the desktop's window bar does: another tab of
 /// the same app, the window's own search, and the way back and forward through what it showed.
 /// Each is one session action, so a press, a key and an agent move the window the same way.
@@ -1797,9 +1824,7 @@ view window_bar_actions(w: device.Window, waits: Bool) {
         ui.Button("Search this window", icon: .search, icon_only: true, role: .plain) {
             on press: find_in_window(w)
         }
-        ui.Button("History of this window", icon: .history, icon_only: true, role: .plain) {
-            on press: show_window_history(w)
-        }
+        history_button(w)
         ui.Button("Back in this window", icon: .arrow_left, icon_only: true, role: .plain) {
             on press: session.history(tab: w.key, target: "back")
         }
@@ -2029,7 +2054,9 @@ fn menu_chord(id: Text) -> Text {
 /// what it covers and fills, the share of its strip it takes, where it goes, what it shows
 /// (another tab, its name, a split, its pin), stopping its app's control of the desktop, and
 /// closing it.
-view this_window_menu(w: device.Window, place: Option<LayoutPlace>, listed: Bool) {
+/// `bar` is whether the caller's bar draws the window's own controls; a narrow bar and a card
+/// have no bar, so the menu keeps what the bar leaves out.
+view this_window_menu(w: device.Window, place: Option<LayoutPlace>, listed: Bool, bar: Bool) {
     ui.MenuButton(
         "This window",
         icon: if w.as_page { .app_window } else { .more_horizontal },
@@ -2064,6 +2091,18 @@ view this_window_menu(w: device.Window, place: Option<LayoutPlace>, listed: Bool
                 on choose: session.history(tab: w.key, target: "forward")
             }
             ui.MenuSeparator()
+        }
+        // A narrow bar folds the window's own controls away: the menu keeps the ones a person
+        // still reaches for, Search and Share, so neither leaves the window with the room.
+        if not bar and not w.as_page and not w.elsewhere {
+            ui.MenuItem("Search this window", icon: .search) {
+                on choose: find_in_window(w)
+            }
+            if can_share(w) {
+                ui.MenuItem("Share this window", icon: .share) {
+                    on choose: device.share(device.shares, tab: w.key)
+                }
+            }
         }
         ui.MenuItem(
             "Reveal",

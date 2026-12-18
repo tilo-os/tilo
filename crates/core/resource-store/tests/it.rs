@@ -4478,6 +4478,180 @@ mod store {
         assert_eq!(body(&mut there), "Hello");
     }
 
+    /// A restore that brings a removed resource back is a step through history, not the
+    /// resource's making: restoring the version it stood at before the removal re-creates its
+    /// object, and that must read as the restore it is rather than as a second making.
+    #[test]
+    fn a_restore_that_brings_a_resource_back_is_a_restore_not_its_making() {
+        let at = stamp_at;
+        let mut store = issues();
+        store
+            .put(
+                ISSUE,
+                "b",
+                resource("board", "b0", "Draft", "open"),
+                &at("make", "i1", 1),
+            )
+            .unwrap();
+        store
+            .checkpoint(ISSUE, "b", "Drafted", &at("checkpoint", "i2", 2))
+            .unwrap();
+        store.remove(ISSUE, "b", &at("remove", "i3", 3)).unwrap();
+        store
+            .restore_version(
+                &[(ISSUE.to_owned(), "b".to_owned())],
+                "Drafted",
+                None,
+                None,
+                &at("restore", "i4", 4),
+            )
+            .unwrap();
+
+        let versions = store.versions(ISSUE, "b");
+        let restore = versions
+            .iter()
+            .find(|version| {
+                version
+                    .stamp
+                    .as_ref()
+                    .is_some_and(|stamp| stamp.verb == "restore")
+            })
+            .unwrap_or_else(|| panic!("the restore is a version of the resource: {versions:#?}"));
+        assert_eq!(
+            restore.kind,
+            collab_types::history::VersionKind::Changed,
+            "a restore is a change, never the record's making: {restore:#?}"
+        );
+        assert_eq!(
+            versions.last().map(|version| &version.change),
+            Some(&restore.change),
+            "the restore is the newest version, not moved among the makings: {versions:#?}"
+        );
+    }
+
+    /// A restore that brings a removed child back changed its holder the way a making does: the
+    /// holder's step in the work's group lists the child it made again.
+    #[test]
+    fn a_restores_child_is_listed_in_its_holders_group() {
+        use tilo_actions::stamp::Group;
+        let at = stamp_at;
+        let in_group = |verb: &str, invocation: &str, moment: u64| Stamp {
+            group: Some(Group {
+                id: "work".to_owned(),
+                ..Group::default()
+            }),
+            ..at(verb, invocation, moment)
+        };
+        let mut store = issues();
+        store
+            .put(
+                ISSUE,
+                "a",
+                resource("board", "a0", "Board", "open"),
+                &in_group("make", "i1", 1),
+            )
+            .unwrap();
+        store
+            .put(
+                ISSUE,
+                "b",
+                resource("a", "b0", "Part", "open"),
+                &in_group("make", "i2", 2),
+            )
+            .unwrap();
+        store
+            .checkpoint(ISSUE, "b", "Part", &at("checkpoint", "i3", 3))
+            .unwrap();
+        store
+            .remove(ISSUE, "b", &in_group("remove", "i4", 4))
+            .unwrap();
+        store
+            .restore_version(
+                &[(ISSUE.to_owned(), "b".to_owned())],
+                "Part",
+                None,
+                None,
+                &in_group("restore", "i5", 5),
+            )
+            .unwrap();
+
+        // The change that put the child back is the newest of the group, and the holder's step it
+        // wrote lists the child it made again.
+        let versions = store.grouped("work");
+        let holder = versions
+            .iter()
+            .filter(|(kind, id, _)| kind == ISSUE && id == "a")
+            .max_by_key(|(_, _, version)| version.order())
+            .expect("the holder has a step in the group");
+        assert!(
+            holder
+                .2
+                .nested
+                .iter()
+                .any(|nested| nested.id == "b" && nested.made),
+            "the restore's child is listed in its holder's step: {holder:#?}"
+        );
+    }
+
+    /// A restore that brings a removed resource back keeps the time it was made: a query orders
+    /// by it whether the record was removed and restored since, or never removed at all.
+    #[test]
+    fn a_restored_resource_keeps_the_time_it_was_made() {
+        let stamped = |verb: &str, invocation: &str, at: &str| Stamp {
+            verb: verb.to_owned(),
+            invoker: "ada".to_owned(),
+            invocation: invocation.to_owned(),
+            membership: vec!["m1".to_owned()],
+            at: at.to_owned(),
+            ..Stamp::default()
+        };
+        let mut store = issues();
+        store
+            .put(
+                ISSUE,
+                "b",
+                resource("board", "b0", "Draft", "open"),
+                &stamped("make", "i1", "2026-06-30T09:00:00Z"),
+            )
+            .unwrap();
+        store
+            .checkpoint(
+                ISSUE,
+                "b",
+                "Drafted",
+                &stamped("checkpoint", "i2", "2026-06-30T10:00:00Z"),
+            )
+            .unwrap();
+        store
+            .remove(ISSUE, "b", &stamped("remove", "i3", "2026-06-30T11:00:00Z"))
+            .unwrap();
+        store
+            .restore_version(
+                &[(ISSUE.to_owned(), "b".to_owned())],
+                "Drafted",
+                None,
+                None,
+                &stamped("$restore", "i4", "2026-06-30T12:00:00Z"),
+            )
+            .unwrap();
+        // A write of the record again has the index read its history, which is where the times
+        // a query orders by stand.
+        store
+            .put(
+                ISSUE,
+                "b",
+                resource("board", "b0", "Final", "open"),
+                &stamped("edit", "i5", "2026-06-30T13:00:00Z"),
+            )
+            .unwrap();
+        let row = store.index().get(ISSUE, "b").expect("the index holds it");
+        assert_eq!(
+            row.scalar(tilo_resource_store::CREATED),
+            Value::from("2026-06-30T09:00:00Z"),
+            "the record was made when it was made, not when it came back"
+        );
+    }
+
     /// A checkpoint of `a`, then a resource nested in it: the document of what was named stands
     /// as it did, and what was made after it is in the document its nesting placed it in.
     fn checkpointed_then_nested() -> (Store, String) {

@@ -43,6 +43,7 @@ tilolang-did-renamed = hat es umbenannt
 tilolang-did-rescheduled = hat es verlegt
 tilolang-did-checkpoint = diesen Stand benannt
 tilolang-did-created = hat es erstellt
+tilolang-did-restored = hat es wiederhergestellt
 tilolang-did-created-record = hat { $title } erstellt
 tilolang-did-removed = hat es entfernt
 tilolang-did-moved = hat es verschoben nach

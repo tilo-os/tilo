@@ -1008,6 +1008,11 @@ pub fn changed_field(field: &str) -> String {
 /// one, so it names no field's last change.
 pub const STEP_ACTION: &str = "$history";
 
+/// The action a change is a version by when it put a record back at what an earlier version held.
+/// A restore writes a version whose verb is this, and History reads the verb back to say
+/// "restored" rather than the made words; one constant keeps the two from drifting apart.
+pub const RESTORE_ACTION: &str = "restore";
+
 /// The version of a resource an order or a key reads, beside its fields: its first
 /// (`created(r)`), its last (`updated(r)`), or the one that last changed one of its fields
 /// (`changed(r, .field)`), ordered by their time. Named in an [`Order`] by the pseudo-field

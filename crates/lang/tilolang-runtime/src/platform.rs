@@ -1090,6 +1090,11 @@ impl Core {
         if !declared.is_empty() {
             return declared;
         }
+        // A restore says so: the change it wrote is the field edit it made, and History would read
+        // it by that edit's verb. The person who restored it is said either way.
+        if v.action == crate::store::RESTORE_ACTION {
+            return self.word("tilolang-did-restored", "restored it");
+        }
         match v.kind {
             crate::store::VersionKind::Created => return self.created_words(of),
             crate::store::VersionKind::Removed => {

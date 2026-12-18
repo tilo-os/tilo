@@ -5561,7 +5561,7 @@ impl ResourceStore {
             tilolang_runtime::store::STEP_ACTION.to_owned()
         } else if [Stamp::RESTORE_VERB, Stamp::RESTORE_VERSION_VERB].contains(&stamp.verb.as_str())
         {
-            "restore".to_owned()
+            tilolang_runtime::store::RESTORE_ACTION.to_owned()
         } else {
             stamp.verb
         };

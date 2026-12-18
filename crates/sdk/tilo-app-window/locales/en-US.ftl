@@ -58,6 +58,7 @@ tilolang-did-renamed = renamed
 # A change of when something is, its times told as one span under the sentence.
 tilolang-did-rescheduled = rescheduled it
 tilolang-did-created = created it
+tilolang-did-restored = restored it
 tilolang-did-checkpoint = named this version
 tilolang-did-created-record = created { $title }
 tilolang-did-removed = removed it

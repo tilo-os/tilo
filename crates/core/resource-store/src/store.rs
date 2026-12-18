@@ -3402,9 +3402,12 @@ impl Store {
         // A resource made in or removed from another changed that one too: its collection.
         let mut holders: Vec<(String, String, collab_types::history::Version)> = Vec::new();
         for (kind, id, version) in &out {
+            // A restore that brings a removed resource back makes its object again, and changed
+            // the holder the way a making did.
             let made = match version.kind {
                 collab_types::history::VersionKind::Made => true,
                 collab_types::history::VersionKind::Removed => false,
+                collab_types::history::VersionKind::Changed if version.made => true,
                 collab_types::history::VersionKind::Changed => continue,
             };
             if version.content {
@@ -3441,6 +3444,7 @@ impl Store {
                 collab_types::history::Version {
                     stamp: version.stamp.clone(),
                     kind: collab_types::history::VersionKind::Changed,
+                    made: false,
                     fields: Vec::new(),
                     content: false,
                     change: version.change.clone(),

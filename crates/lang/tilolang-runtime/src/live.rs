@@ -688,11 +688,21 @@ pub(crate) struct Live {
     row_in_list: HashMap<BoundId, String>,
     /// What became of the rows of the virtual lists met by the render under way, for its diff.
     row_changes: VirtualLists,
+    /// Whether a call was made again with another view or other arguments since the host was
+    /// last told which calls read their space: a call starts with the room its caller has, so
+    /// the host measures it again and says the room layout gives it.
+    restarted: bool,
 }
 
 pub(crate) const ROOT: BoundId = 0;
 
 impl Live {
+    /// Whether a call was made again with another view or other arguments since this was last
+    /// asked (see [`Self::restarted`]), answering no from then on.
+    pub(crate) fn take_restarted(&mut self) -> bool {
+        std::mem::take(&mut self.restarted)
+    }
+
     pub fn open(
         core: &Rc<Core>,
         (viewer, window): (Actor, String),
@@ -752,6 +762,7 @@ impl Live {
             lists_by_holder: HashMap::new(),
             row_in_list: HashMap::new(),
             row_changes: VirtualLists::new(),
+            restarted: false,
         };
         // A view's first tree never waits on the store: a record read the store has not answered
         // draws the call's waiting state, and the call runs again when the store answers (see
@@ -2504,9 +2515,11 @@ impl Boundaries for Builder<'_> {
                 }
                 return self.again(id, stub.key);
             }
-            // Another view or other arguments: a call of its own.
+            // Another view or other arguments: a call of its own, which reads the room its
+            // caller has until layout says what its own is.
             self.old.remove(stub.key);
             self.live.drop_bound(id);
+            self.live.restarted = true;
         }
         // A row the host shows stays shown, whatever made its call anew: it renders where the
         // old call stood, so the row the host holds reads what it now says rather than nothing.

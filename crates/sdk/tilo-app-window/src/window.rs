@@ -5665,9 +5665,14 @@ impl AppWindow {
             Level::Root => &mut self.root_readers,
             Level::Detail => &mut self.detail_readers,
         };
-        if *readers == keys {
-            return;
-        }
+        // The app measures these calls again: one that started again reads the room its caller
+        // has until it is told its own, and a room this window told a call's predecessor is not
+        // the room it is laid out in.
+        let spaces = match level {
+            Level::Root => &mut self.root_space,
+            Level::Detail => &mut self.detail_space,
+        };
+        spaces.retain(|key, _| key.is_empty() || !keys.contains(key));
         *readers = keys;
         self.structure_dirty = true;
     }

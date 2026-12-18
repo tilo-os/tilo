@@ -684,9 +684,9 @@ impl Instance {
     }
 
     /// Tell the window which view calls of `level` read the space layout gives them, when that
-    /// set changed: it measures those and tells each the size it was given (`ToApp::Space`), so
-    /// a view that adapts to its own slot follows a resize and no view that reads no space costs
-    /// a measure.
+    /// set changed or a call was made again: it measures those and tells each the size it was
+    /// given (`ToApp::Space`), so a view that adapts to its own slot follows a resize and no view
+    /// that reads no space costs a measure.
     pub(super) fn tell_spaces(&mut self, level: Level) {
         let Some(now) = self
             .level(level)
@@ -697,7 +697,11 @@ impl Instance {
         let Some(shown) = self.level_mut(level) else {
             return;
         };
-        if shown.spaces.as_ref() == Some(&now) {
+        // A call made again starts with the room its caller has, and the window tells a call its
+        // room only once: the calls that read their space are measured again, whatever the set of
+        // them says.
+        let restarted = shown.view.borrow_mut().take_restarted() && !now.is_empty();
+        if shown.spaces.as_ref() == Some(&now) && !restarted {
             return;
         }
         shown.spaces = Some(now.clone());

@@ -124,6 +124,8 @@ mod type_in_a_tl_app;
 mod vpn;
 #[path = "window_chrome.rs"]
 mod window_chrome;
+#[path = "window_history_reach.rs"]
+mod window_history_reach;
 #[path = "window_menu.rs"]
 mod window_menu;
 #[path = "youtube_client.rs"]

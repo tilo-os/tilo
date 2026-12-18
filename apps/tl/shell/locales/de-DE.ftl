@@ -2237,10 +2237,12 @@ d-xfexkr2v = Leistensuche
     .w-search = Suche
     .w-close-the-search = Suche schließen
 
+d-4r3kqqcn = Verlaufs-Schaltfläche
+    .w-history-of-this-window = Verlauf dieses Fensters
+
 d-6zyejo5v = Fensterleisten-Aktionen
     .w-new-tab-of-this-window = Neuer Tab dieses Fensters
     .w-search-this-window = Dieses Fenster durchsuchen
-    .w-history-of-this-window = Verlauf dieses Fensters
     .w-back-in-this-window = Zurück in diesem Fenster
     .w-forward-in-this-window = Vor in diesem Fenster
     .w-starting = Starte { $title } …
@@ -2248,6 +2250,7 @@ d-6zyejo5v = Fensterleisten-Aktionen
 d-vrlwh4vn = Dieses Fenster-Menü
     .w-search-this-window = Dieses Fenster durchsuchen
     .w-history-of-this-window = Verlauf dieses Fensters
+    .w-share-this-window = Dieses Fenster teilen
     .w-back-in-this-window = Zurück in diesem Fenster
     .w-forward-in-this-window = Vor in diesem Fenster
     .w-window-history = Fensterverlauf

@@ -375,6 +375,13 @@ impl ViewInstance {
         self.live.space_readers()
     }
 
+    /// Whether a call was made again with another view or other arguments since this was last
+    /// asked: it starts with the room its caller has, so the window measures the calls that read
+    /// their space again and tells them theirs, whatever the set of them says.
+    pub fn take_restarted(&mut self) -> bool {
+        self.live.take_restarted()
+    }
+
     /// Take `(resource, field)` reads the host took converting what the view shows, beside what
     /// the view read: a card of a record inside the text it holds. A change to one of them runs
     /// the root boundary, so the host converts what the window shows again. A host calls it

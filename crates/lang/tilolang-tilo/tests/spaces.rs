@@ -33,16 +33,17 @@ default view desk for Desk
 
 view desk(d: Desk) {
     page {
-        tall(d.panel)
+        tall(d.panel, caller: space.height)
     }
 }
 
-view tall(p: Panel) {
+view tall(p: Panel, caller: Float) {
     if space.height < 30.0 {
         text("short")
     } else {
         text("tall")
     }
+    text("caller {caller}")
 }
 "#;
 
@@ -100,6 +101,48 @@ fn told(instance: &mut Instance, window: &mut End, key: &str, height: f32) {
         )
         .expect("the window tells it");
     instance.update();
+}
+
+#[test]
+fn a_call_made_again_with_another_argument_is_measured_again() {
+    let (mut instance, mut window) = window();
+    let keys = sent(&mut window)
+        .iter()
+        .find_map(|message| match message {
+            ToUi::Spaces { level, keys } if *level == Level::Root => Some(keys.clone()),
+            _ => None,
+        })
+        .unwrap_or_else(|| panic!("the app says which views read their space"));
+    told(&mut instance, &mut window, &keys[0], 60.0);
+    assert!(said(&instance).contains("tall"), "{}", said(&instance));
+
+    // The window's own room moves: the desk runs again and calls the panel's view with another
+    // argument, so that call starts afresh, reading the room its caller has until it is told its
+    // own. The app says which calls read their space again, so the window measures it again.
+    window
+        .send(
+            patch::encode_batch(&[ToApp::Space {
+                level: Level::Root,
+                key: String::new(),
+                width: 40.0,
+                height: 20.0,
+                rem: 16.0,
+            }])
+            .expect("a batch"),
+        )
+        .expect("the window tells it");
+    instance.update();
+    let after = sent(&mut window);
+    assert!(
+        after
+            .iter()
+            .any(|message| matches!(message, ToUi::Spaces { .. })),
+        "a call made again is measured again: {after:?}"
+    );
+
+    // Told the room it was given before, the call stands there again.
+    told(&mut instance, &mut window, &keys[0], 60.0);
+    assert!(said(&instance).contains("tall"), "{}", said(&instance));
 }
 
 #[test]

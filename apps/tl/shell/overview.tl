@@ -310,7 +310,7 @@ view window_place(w: device.Window, weight: Float, peek: Bool, compact: Bool, ro
                 row(gap: .tight, align: .center) {
                     ui.Text(app_line(w), role: .caption, secondary: true, lines: 1, truncate)
                     spacer
-                    this_window_menu(w, .none, false)
+                    this_window_menu(w, .none, false, false)
                     ui.Button("Close", icon: .x, icon_only: true, role: .plain, size: .small) {
                         on press: session.close(place: the_place(w.key))
                     }
@@ -357,7 +357,7 @@ view window_line(w: device.Window) {
         icon: if w.preview == "withheld" { .eye_off } else { .app_window },
     ) {
         trailing: {
-            this_window_menu(w, .none, false)
+            this_window_menu(w, .none, false, false)
         }
         on activate: session.focus(window(w))
     }

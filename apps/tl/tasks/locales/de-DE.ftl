@@ -1403,6 +1403,8 @@ d-i2mhsb3h = Startseite
     .w-no-upcoming-tasks = Keine anstehenden Aufgaben
     .w-no-tasks-in-this-list = Keine Aufgaben in dieser Liste
     .w-view-all-tasks = Alle Aufgaben anzeigen
+
+d-wglq4nhr = Aufgabenseite neben der Liste
     .w-enter-task-title = Aufgabentitel eingeben
     .w-from = Aus { $source } { $r }
     .w-from-2 = Aus { $source }

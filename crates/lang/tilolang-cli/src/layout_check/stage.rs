@@ -63,6 +63,10 @@ impl Work {
 /// The person a staged window opens as.
 pub const ME: &str = "ada";
 
+/// The character a view call's key joins the key of the call above it with (`render::scope`): a
+/// list whose key holds it is drawn by a call inside a page, not by the window's own view.
+const CALL_IN_KEY: char = '~';
+
 impl Staged {
     /// The app `app` of `packages` as the window's bar names it: its icon and its title, as the
     /// launcher and the desktop's bar wear them.
@@ -541,19 +545,22 @@ impl Staged {
         let Some(window) = self.window() else {
             return Vec::new();
         };
-        let mut lists: Vec<(bool, String)> = window
+        // The window's own lists first, then the lists a view call inside it draws (its key holds
+        // the call): what a window lists stands before what a page it shows lists, whatever the
+        // two keys' numbers and names sort as.
+        let mut lists: Vec<(bool, bool, String)> = window
             .lists()
             .into_iter()
             .map(|list| {
                 let elsewhere = window
                     .rows_of(&list)
                     .is_some_and(|rows| rows.borrow().level() != tilo_app_window::Level::Root);
-                (elsewhere, list)
+                (elsewhere, list.contains(CALL_IN_KEY), list)
             })
             .collect();
         lists.sort();
         let mut out = Vec::new();
-        for (_, list) in lists {
+        for (_, _, list) in lists {
             if let Some(rows) = window.rows_of(&list) {
                 let rows = rows.borrow();
                 for key in rows.in_order() {
@@ -1962,6 +1969,18 @@ pub(crate) mod tests {
             )
             .expect("the scenario stages");
             staged.window.harness.relayout();
+            if !narrow {
+                assert_eq!(
+                    number_in_page(&mut staged, 2),
+                    1,
+                    "the open task's page says its number"
+                );
+                assert_eq!(
+                    number_in_rows(&mut staged, 2),
+                    0,
+                    "the row of the task the page shows leaves the number out"
+                );
+            }
             if narrow {
                 // The task the scenario answers with stands in front of the list, as a row
                 // pressed there does; the shell's back shows the list behind it.
@@ -1992,6 +2011,369 @@ pub(crate) mod tests {
                 opens_beside_the_list(root, size);
             }
         }
+    }
+
+    /// An open task's number stands once wherever a person looks: the page says it, and the row of
+    /// the task it shows leaves it out, whether the shell stands the list beside the page, pushes
+    /// the page over it, or reads the row away with a search.
+    #[test]
+    fn an_open_task_shows_its_number_once_wherever_a_person_looks() {
+        tilo_app_window::i18n::ensure();
+        let packages = app_packages("tasks");
+        let app = packages.compiled.last().expect("the app").meta.app.clone();
+        let stage = |states: &[String], size: (u32, u32)| {
+            let light = tilo_ui_base::Theme::light();
+            let mut staged = Staged::over(&app, &packages, "today", size, light, None, states)
+                .expect("the scenario stages");
+            staged.window.harness.relayout();
+            staged
+        };
+        // Around the width the shell stops standing the list beside the page, and a monitor's.
+        let mut counts = Vec::new();
+        for size in [(390_u32, 844_u32), (560, 800), (640, 800), (1280, 800)] {
+            counts.push(number_shown(&mut stage(&[], size), size, 2));
+        }
+        // A search that keeps another task leaves the list without the open task's row: its page
+        // stands beside that list, and says the number.
+        let mut searched = stage(&["home.searched=haircut".to_owned()], (1280, 800));
+        counts.push(number_shown(&mut searched, (1280, 800), 2));
+        assert_eq!(
+            counts,
+            [1, 1, 1, 1, 1],
+            "the open task's number stands once wherever a person looks"
+        );
+    }
+
+    /// An open task's number stands once while the window is resized: a window narrowed until the
+    /// page stands alone says the number, and one widened again until the list stands beside it
+    /// leaves it to the row, however far the page's room had moved before.
+    #[test]
+    fn an_open_tasks_number_stands_once_through_a_resize() {
+        tilo_app_window::i18n::ensure();
+        let packages = app_packages("tasks");
+        let app = packages.compiled.last().expect("the app").meta.app.clone();
+        let mut staged = Staged::over(
+            &app,
+            &packages,
+            "today",
+            (1280, 800),
+            tilo_ui_base::Theme::light(),
+            None,
+            &[],
+        )
+        .expect("the scenario stages");
+        staged.window.harness.relayout();
+        let mut counts = Vec::new();
+        for size in [(1280_u32, 800_u32), (390, 844), (1280, 800), (900, 800)] {
+            for _ in 0..4 {
+                staged
+                    .lay_out(
+                        size,
+                        tilo_ui_base::Theme::light(),
+                        tilo_ui_base::interaction::InteractionEnvironment::default(),
+                        1.0,
+                    )
+                    .expect("lays out");
+            }
+            counts.push(number_shown(&mut staged, size, 2));
+        }
+        assert_eq!(
+            counts,
+            [1, 1, 1, 1],
+            "the open task's number stands once through a resize"
+        );
+    }
+
+    /// An open task checked off keeps its row, checked and muted, where it stands: the row leaves
+    /// the number to the page that stands beside it, as it does while the task is open.
+    #[test]
+    fn an_open_tasks_number_stands_once_when_it_is_checked_off() {
+        tilo_app_window::i18n::ensure();
+        let packages = app_packages("tasks");
+        let app = packages.compiled.last().expect("the app").meta.app.clone();
+        let mut staged = Staged::over(
+            &app,
+            &packages,
+            "today",
+            (1280, 800),
+            tilo_ui_base::Theme::light(),
+            None,
+            &[],
+        )
+        .expect("the scenario stages");
+        staged.window.harness.relayout();
+        check_the_open_task(&mut staged);
+        assert_eq!(
+            number_shown(&mut staged, (1280, 800), 2),
+            1,
+            "the open task's number stands once: in the row that stays where it was"
+        );
+    }
+
+    /// A person's number stands once through a live window: at every width it is dragged to and
+    /// whoever checks its task off, one place says it — the page while the page is open, its row
+    /// while it is not — so the count is never zero and never two.
+    #[test]
+    fn an_open_tasks_number_stands_once_through_a_live_window() {
+        tilo_app_window::i18n::ensure();
+        let packages = app_packages("tasks");
+        let app = packages.compiled.last().expect("the app").meta.app.clone();
+        let mut staged = Staged::over(
+            &app,
+            &packages,
+            "today",
+            (1280, 800),
+            tilo_ui_base::Theme::light(),
+            None,
+            &[],
+        )
+        .expect("the scenario stages");
+        staged.window.harness.relayout();
+        let mut counts: Vec<((u32, u32), &str, usize)> = Vec::new();
+        let mut count = |staged: &mut Staged, size: (u32, u32), step: &'static str| {
+            counts.push((size, step, number_shown(staged, size, 2)));
+        };
+        // A window dragged about, every width it passes through settled: the page's own room
+        // moves with it, and the number must not follow a stale one.
+        for size in [
+            (1280_u32, 800_u32),
+            (390, 844),
+            (1280, 800),
+            (700, 800),
+            (900, 800),
+        ] {
+            resize(&mut staged, size);
+            count(&mut staged, size, "resized");
+        }
+        let task = row_task(&mut staged, ANSWERED).expect("the row names the open task");
+        check_the_open_task(&mut staged);
+        count(&mut staged, (900, 800), "checked off by the person");
+        check_as_another_member(&mut staged, &packages, &task, false);
+        count(&mut staged, (900, 800), "reopened by another member");
+        // The list narrows to the open task's row: it stands, and a check-off keeps it there.
+        assert!(
+            staged.window.instance.fire_search("landlord"),
+            "the search is taken"
+        );
+        staged.answer().expect("the window answers the search");
+        count(&mut staged, (900, 800), "searched");
+        check_the_open_task(&mut staged);
+        count(&mut staged, (900, 800), "checked off under a search");
+        assert!(
+            staged.window.instance.fire_search(""),
+            "the cleared search is taken"
+        );
+        staged
+            .answer()
+            .expect("the window answers the cleared search");
+        count(&mut staged, (900, 800), "search cleared");
+        check_as_another_member(&mut staged, &packages, &task, false);
+        count(&mut staged, (900, 800), "reopened again");
+        check_as_another_member(&mut staged, &packages, &task, true);
+        count(&mut staged, (900, 800), "closed by another member");
+        resize(&mut staged, (700, 800));
+        count(&mut staged, (700, 800), "resized after");
+        assert!(
+            counts.iter().all(|(_, _, shown)| *shown == 1),
+            "the number stands once at every step: {counts:?}"
+        );
+    }
+
+    /// Drag the window to `size` and let it settle, as a person resizing it does.
+    fn resize(staged: &mut Staged, size: (u32, u32)) {
+        for _ in 0..4 {
+            staged
+                .lay_out(
+                    size,
+                    tilo_ui_base::Theme::light(),
+                    InteractionEnvironment::default(),
+                    1.0,
+                )
+                .expect("lays out");
+        }
+    }
+
+    /// Check the open task off through its own row's box, as the person does.
+    fn check_the_open_task(staged: &mut Staged) {
+        let row = row_named(&staged.harness().inspection().root, ANSWERED)
+            .expect("the open task's row stands");
+        let check = staged
+            .harness()
+            .controls()
+            .iter()
+            .filter(|control| control.role == ui::accesskit::Role::CheckBox)
+            .filter_map(|control| control.bounds)
+            .find(|bounds| row.contains(bounds.center()))
+            .expect("the open task's row draws its check box");
+        press_at(staged, check);
+    }
+
+    /// Check the task `task` off (or reopen it) as another member of the workspace does.
+    fn check_as_another_member(
+        staged: &mut Staged,
+        packages: &Rc<Packages>,
+        task: &RuntimeRef,
+        done: bool,
+    ) {
+        let check = packages
+            .compiled
+            .last()
+            .expect("the app")
+            .meta
+            .action_named("check")
+            .map(|action| action.id.clone())
+            .expect("the app declares its check");
+        let mia = tilolang_tilo::runtime::ids::Actor::from(
+            tilolang_tilo::runtime::ids::MemberId::person("mia"),
+        );
+        let host = staged.window.instance.host().expect("the app's host");
+        host.runtime()
+            .invoke_action(
+                &mia,
+                (
+                    check.as_str(),
+                    vec![RuntimeValue::resource(task), RuntimeValue::Bool(done)],
+                ),
+            )
+            .expect("another member's check runs");
+        staged
+            .answer()
+            .expect("the window answers the other member's change");
+    }
+
+    /// A task another member closes is no row the list keeps: its page is the one place its number
+    /// stands.
+    #[test]
+    fn a_task_closed_by_another_member_shows_its_number_in_its_page() {
+        tilo_app_window::i18n::ensure();
+        let packages = app_packages("tasks");
+        let app = packages.compiled.last().expect("the app").meta.app.clone();
+        let mut staged = Staged::over(
+            &app,
+            &packages,
+            "today",
+            (1280, 800),
+            tilo_ui_base::Theme::light(),
+            None,
+            &[],
+        )
+        .expect("the scenario stages");
+        staged.window.harness.relayout();
+        assert_eq!(
+            number_shown(&mut staged, (1280, 800), 2),
+            1,
+            "the open task's number stands once before anyone else changes it"
+        );
+        let task = row_task(&mut staged, ANSWERED).expect("the row names the open task");
+        check_as_another_member(&mut staged, &packages, &task, true);
+        assert_eq!(
+            number_in_rows(&mut staged, 2),
+            0,
+            "the row goes with another member's change"
+        );
+        assert_eq!(
+            number_in_page(&mut staged, 2),
+            1,
+            "the page is the one place the number stands"
+        );
+    }
+
+    /// A closed task whose row a search reads away leaves the page the one place its number
+    /// stands.
+    #[test]
+    fn a_closed_tasks_number_shows_in_its_page_when_a_search_reads_its_row_away() {
+        tilo_app_window::i18n::ensure();
+        let packages = app_packages("tasks");
+        let app = packages.compiled.last().expect("the app").meta.app.clone();
+        let mut staged = Staged::over(
+            &app,
+            &packages,
+            "what got done this week",
+            (1280, 800),
+            tilo_ui_base::Theme::light(),
+            None,
+            &[],
+        )
+        .expect("the scenario stages");
+        staged.window.harness.relayout();
+        // The scenario answers with a task Mia closed: it stands in Done, its page open.
+        assert_eq!(
+            number_shown(&mut staged, (1280, 800), 4),
+            1,
+            "the closed task's number stands once: in its row"
+        );
+        assert!(
+            staged.window.instance.fire_search("van"),
+            "the search is taken"
+        );
+        staged.answer().expect("the window answers the search");
+        assert_eq!(
+            number_in_rows(&mut staged, 4),
+            0,
+            "the search reads the row away"
+        );
+        assert_eq!(
+            number_in_page(&mut staged, 4),
+            1,
+            "the page is the one place the number stands"
+        );
+    }
+
+    /// The task a row of the window's list shows, by the title the row reads: its resource.
+    fn row_task(staged: &mut Staged, title: &str) -> Option<RuntimeRef> {
+        let rows = staged.rows();
+        let named = staged.resources();
+        let (key, _) = rows
+            .iter()
+            .find(|(_, row)| row_title(row).as_deref() == Some(title))?;
+        let resource = named.iter().find(|resource| key.ends_with(&resource.id))?;
+        RuntimeRef::parse_id(&resource.id, resource.ty.clone())
+    }
+
+    /// What a row of a list says its item is: the title the row's own tree carries.
+    fn row_title(node: &tilo_app_window::UiNode) -> Option<String> {
+        if let Some(Value::Text(title)) = node.props.get("title") {
+            return Some(title.clone());
+        }
+        node.children.iter().find_map(row_title)
+    }
+
+    /// How many times the number `number` of a task stands where a person looks at `size`: its
+    /// page, and the row beside it while the list stands beside the page. The list stands beside
+    /// the page exactly while the shell shows no Back: a window too narrow for the two at once
+    /// pushes the page over the list, and its Back returns.
+    fn number_shown(staged: &mut Staged, size: (u32, u32), number: i64) -> usize {
+        let page = number_in_page(staged, number);
+        if crate::layout_check::back_chip(staged, size) {
+            return page;
+        }
+        page.saturating_add(number_in_rows(staged, number))
+    }
+
+    /// How many times the page a window shows says the number `number` of its task.
+    fn number_in_page(staged: &mut Staged, number: i64) -> usize {
+        let said = format!("#{number}");
+        staged.composed().map_or(0, |composed| {
+            composed
+                .of_kind("ui.Text")
+                .into_iter()
+                .filter(|node| node.props.get("value") == Some(&Value::text(&said)))
+                .count()
+        })
+    }
+
+    /// How many rows of the window's lists say the number `number` of a task.
+    fn number_in_rows(staged: &mut Staged, number: i64) -> usize {
+        let row_says = format!("#{number} · ");
+        staged.rows().iter().fold(0, |shown, (_, row)| {
+            let says = row.of_kind("ui.ListRow").iter().any(|line| {
+                matches!(
+                    line.props.get("value"),
+                    Some(Value::Text(text)) if text.starts_with(&row_says)
+                )
+            });
+            shown.saturating_add(usize::from(says))
+        })
     }
 
     /// The task the "today" scenario answers with: the one its window holds open.
@@ -2546,7 +2928,25 @@ pub(crate) mod tests {
             || node.children.iter().any(|child| shown_named(child, label))
     }
 
-    /// The rows of a list or a tree, as the window reads them.
+    /// Where the row a list shows named `label` stands.
+    fn row_named(node: &ui::headless::InspectionNode, label: &str) -> Option<ui::kurbo::Rect> {
+        let here = node
+            .semantics
+            .as_ref()
+            .filter(|access| access.role == tilo_ui_base::a11y::Role::ListItem)
+            .filter(|access| access.answers_to(label))
+            .map(|_| {
+                let [x, y, width, height] = node.rect;
+                ui::kurbo::Rect::new(x, y, x + width, y + height)
+            });
+        here.or_else(|| {
+            node.children
+                .iter()
+                .find_map(|child| row_named(child, label))
+        })
+    }
+
+    /// The rows of a list or a tree, as the window reads them.    /// The rows of a list or a tree, as the window reads them.
     const ROWS: &[tilo_ui_base::a11y::Role] = &[
         tilo_ui_base::a11y::Role::ListItem,
         tilo_ui_base::a11y::Role::TreeItem,

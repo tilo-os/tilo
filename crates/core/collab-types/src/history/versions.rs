@@ -20,6 +20,11 @@ pub struct Version {
     /// The action that made it; `None` for a change that names none.
     pub stamp: Option<Stamp>,
     pub kind: VersionKind,
+    /// The change made the resource, whatever [`Self::kind`] says: a restore that brings a
+    /// removed one back makes its object again, and its kind stays `Changed` so the step sorts
+    /// and reads as the restore it is.
+    #[serde(skip)]
+    pub made: bool,
     /// The fields it set; empty for one that made or removed the resource.
     pub fields: Vec<String>,
     /// It changed the resource's content.
@@ -464,6 +469,7 @@ fn checkpoint(change: &automerge::Change) -> Option<(String, Version)> {
         Version {
             stamp: Some(stamp),
             kind: VersionKind::Changed,
+            made: false,
             fields: Vec::new(),
             content: false,
             change: change.hash().to_string(),
@@ -476,7 +482,10 @@ fn checkpoint(change: &automerge::Change) -> Option<(String, Version)> {
 
 /// The version `change` is of a resource it touched as `touch` says.
 fn version(change: &automerge::Change, touch: &crate::touch::Touch) -> Version {
-    let kind = if touch.made {
+    let stamp = Stamp::of(change);
+    // A restore that brings a removed resource back makes its object again: that is the step
+    // through history it is, never the record's making.
+    let kind = if touch.made && !restored(stamp.as_ref()) {
         VersionKind::Made
     } else if touch.removed {
         VersionKind::Removed
@@ -484,8 +493,9 @@ fn version(change: &automerge::Change, touch: &crate::touch::Touch) -> Version {
         VersionKind::Changed
     };
     Version {
-        stamp: Stamp::of(change),
+        stamp,
         kind,
+        made: touch.made,
         fields: touch.fields.iter().cloned().collect(),
         content: touch.content,
         change: change.hash().to_string(),
@@ -493,6 +503,20 @@ fn version(change: &automerge::Change, touch: &crate::touch::Touch) -> Version {
         parent: None,
         nested: Vec::new(),
     }
+}
+
+/// Whether `stamp` is a step that brings an earlier version back: the platform's own verb for it,
+/// or the history step the store stamped the change with.
+fn restored(stamp: Option<&Stamp>) -> bool {
+    use tilo_actions::{Did, HistoryOp};
+    let Some(stamp) = stamp else {
+        return false;
+    };
+    stamp.verb == Stamp::RESTORE_VERB
+        || matches!(
+            stamp.context.as_deref().and_then(|context| context.what.as_ref()),
+            Some(Did::History(step)) if step.op == HistoryOp::Restore
+        )
 }
 
 #[cfg(test)]
