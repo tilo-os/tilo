@@ -434,6 +434,95 @@ fn join_as_the_device_that_joins_last(invitation: &std::ffi::OsStr) {
     report_folder(&device, &workspace, &profile)
 }
 
+/// A mount from another build gets the version refusal and then EOF, even
+/// if it keeps its own end open to read the service's last word.
+#[test]
+fn a_refused_folder_protocol_ends_the_connection() {
+    use crate::device::workspaces::ServiceWorkspaces;
+    use std::sync::Arc;
+    use tilo_fs::tree_sync::remote::{Ask, FRAMING, Told, WIRE};
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let (server, workspace, shell) = hosted_project(root);
+    let endpoint = tilo_server_client::ServerAddress::at(server.node_addr());
+    let (key, cert) = tilo_workspace_service::workspaces::fixtures::laptop(79);
+    let writer = run(ServiceWorkspaces::open_for_test(
+        &root.join("writer"),
+        &key,
+        &cert,
+        &endpoint,
+    ))
+    .unwrap();
+    let person = cert.user_public_key;
+    let join = run(invitation(&server, &workspace, &shell, Some(person), 1));
+    run(writer.copies().join_member(&join)).unwrap();
+    let daemons = Arc::new(tilo_workspace_service::files::socket::Daemons::default());
+    crate::device::content::document_content(
+        &writer,
+        &root.join("blob.sock"),
+        Arc::clone(&daemons),
+    );
+    let socket = root.join("tree.sock");
+    let listener = crate::device::files_tree::serve(
+        &socket,
+        &writer,
+        daemons,
+        root.join("identity.sock"),
+        (hex::encode(person), cert.device_public_key),
+    )
+    .unwrap();
+    run(tilo_test_env::within(
+        "refused folder connections close after their answer",
+        async {
+            while !socket.exists() {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+            for version in [None, Some(WIRE - 1)] {
+                let mut stream = tilo_socket::tokio::connect(&socket).await.unwrap();
+                let hello = match version {
+                    None => Ask::Hello {
+                        workspace: workspace.clone(),
+                    },
+                    Some(wire) => Ask::HelloAt {
+                        workspace: workspace.clone(),
+                        wire,
+                    },
+                };
+                FRAMING
+                    .write_value_async(&mut stream, &hello)
+                    .await
+                    .unwrap();
+                loop {
+                    match FRAMING
+                        .read_value_async::<_, Told>(&mut stream)
+                        .await
+                        .unwrap()
+                    {
+                        Some(Told::Shown(_)) => {}
+                        Some(Told::Unsupported { ours, theirs }) => {
+                            assert_eq!(ours, WIRE);
+                            assert_eq!(theirs, version);
+                            break;
+                        }
+                        _ => panic!("the service did not refuse an incompatible folder protocol"),
+                    }
+                }
+                assert!(
+                    FRAMING
+                        .read_value_async::<_, Told>(&mut stream)
+                        .await
+                        .unwrap()
+                        .is_none()
+                );
+            }
+        },
+    ));
+    drop(listener);
+    run(writer.shutdown());
+    drop(writer);
+    run(server.shutdown());
+}
+
 fn hosted_project(
     scenario: &Path,
 ) -> (crate::device::keep::server::KeptServer, String, DeviceCert) {

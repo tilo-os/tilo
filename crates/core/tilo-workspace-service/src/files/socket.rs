@@ -467,7 +467,12 @@ async fn send(
     mut told: mpsc::UnboundedReceiver<Told>,
 ) {
     while let Some(told) = told.recv().await {
-        if FRAMING.write_value_async(&mut writer, &told).await.is_err() {
+        // A refused hello waits for this task before dropping the connection.
+        // Its lender still owns a sender, so waiting for channel closure here
+        // would keep both halves of the refused socket alive.
+        if FRAMING.write_value_async(&mut writer, &told).await.is_err()
+            || matches!(told, Told::Refused(_) | Told::Unsupported { .. })
+        {
             return;
         }
     }
