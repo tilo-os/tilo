@@ -1338,6 +1338,7 @@ pub struct Workspaces {
     inner: Arc<WorkspacesInner>,
 }
 
+#[cfg(feature = "files")]
 /// A write a store refused for the record's own history, and what it refused: the heads its
 /// change built on and whether it was a founding of its own. A word about a change the tree no
 /// longer holds, or about a founding it does not stand on, is the old tree's.
@@ -1349,6 +1350,7 @@ pub(crate) struct RefusedWrite {
     pub founding: Option<[u8; 32]>,
 }
 
+#[cfg(any(test, feature = "files"))]
 /// The founding a batch of changes carries of its own, when it carries one: a Genesis change
 /// after the first, which is the one every copy derives. It is the change that says a word
 /// about a record's history is about the tree the record left.
@@ -1356,6 +1358,7 @@ pub(crate) fn stray_founding(changes: &[automerge::Change]) -> Option<[u8; 32]> 
     stray_founding_of(changes.iter())
 }
 
+#[cfg(feature = "files")]
 /// [`stray_founding`] of the content writes of `writes` that the record `record` holds: a batch
 /// may carry several records, each founded with the one every copy derives, and only its own
 /// changes say what the word is about.
@@ -1369,6 +1372,7 @@ fn stray_founding_of_writes(
     }))
 }
 
+#[cfg(any(test, feature = "files"))]
 fn stray_founding_of<'a>(
     mut changes: impl Iterator<Item = &'a automerge::Change>,
 ) -> Option<[u8; 32]> {
@@ -1381,6 +1385,7 @@ fn stray_founding_of<'a>(
         .map(|change| change.hash().0)
 }
 
+#[cfg(feature = "files")]
 /// The note a folder reads of `writes`, a batch the store refused for the record `record`'s own
 /// history, in `why`: the founding its changes carry, when one of them is its own.
 pub(crate) fn refused_write(
@@ -1394,6 +1399,7 @@ pub(crate) fn refused_write(
     }
 }
 
+#[cfg(feature = "files")]
 /// The content records `writes` carry, each once: a batch may found or change several.
 pub(crate) fn content_records(
     writes: &[tilo_resource_store::Written],
@@ -1559,6 +1565,7 @@ struct WorkspacesInner {
     /// The app releases whose roots this device confirmed, so a bring-over opens each release's
     /// record once.
     roots_confirmed: std::sync::Mutex<std::collections::BTreeSet<installed_apps::RootedRelease>>,
+    #[cfg(feature = "files")]
     /// The records whose store refused their own history, by workspace and record, with the
     /// words it refused them in: a founding that is not the one their kind and id derive,
     /// which no later write of them passes until they are written again. Held with this
@@ -1977,6 +1984,7 @@ impl Workspaces {
         &self.inner.dir
     }
 
+    #[cfg(feature = "files")]
     /// Note that the store refused `record`'s own history for good, in `why`: a founding that is
     /// not the one its kind and id derive, which no later write of it passes until it is written
     /// again. Held with this device's copy, whose folder answers the write it refused at once.
@@ -1993,6 +2001,7 @@ impl Workspaces {
             .insert((workspace.to_owned(), (record.to_owned())), refused);
     }
 
+    #[cfg(feature = "files")]
     /// Note a refusal of the records' own history for every record `writes` carries: the batch
     /// says itself which change the word is about, one record's among several.
     pub(crate) fn note_refused_writes(
@@ -2010,6 +2019,7 @@ impl Workspaces {
         }
     }
 
+    #[cfg(feature = "files")]
     /// The refusal of `record`'s own history, handed out once: it belongs to the write the store
     /// refused, not to whatever wait or refusal comes after it.
     pub(crate) fn take_refused_for_good(
@@ -2024,6 +2034,7 @@ impl Workspaces {
             .remove(&(workspace.to_owned(), (record.to_owned())))
     }
 
+    #[cfg(feature = "files")]
     /// `record`'s write landed here, or was written again: what its store refused before no
     /// longer stands.
     pub(crate) fn refused_history_is_written_again(&self, workspace: &str, record: &str) {
@@ -2391,6 +2402,7 @@ impl Workspaces {
                 records,
                 member: member::Members::default(),
                 roots_confirmed: std::sync::Mutex::default(),
+                #[cfg(feature = "files")]
                 refused_for_good: std::sync::Mutex::default(),
                 executions: Arc::new(run_admission::ExecutionPins::new()),
                 dir: dir.clone(),

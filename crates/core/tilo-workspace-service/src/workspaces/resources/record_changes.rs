@@ -566,6 +566,7 @@ impl Workspaces {
             let mut store = self.store_of(&mut hosted);
             // A new record is founded by the writes that hold its first changes: in an action,
             // it is founded with the action, or not at all.
+            #[cfg(feature = "files")]
             let stray = crate::workspaces::stray_founding(&parsed);
             let writes = if founding {
                 let stamp = founding_stamp(&parsed, &device, known_as, pressed);
@@ -583,6 +584,7 @@ impl Workspaces {
                     parsed,
                 )
                 .map_err(|refused| {
+                    #[cfg(feature = "files")]
                     if Self::refuses_its_history(&refused.error) {
                         self.note_refused_for_good(
                             workspace,
@@ -617,6 +619,7 @@ impl Workspaces {
                 store
                     .content_writes(&kind, record, parsed)
                     .map_err(|error| {
+                        #[cfg(feature = "files")]
                         if Self::refuses_its_history(&error) {
                             self.note_refused_for_good(
                                 workspace,
@@ -654,6 +657,7 @@ impl Workspaces {
                 "{kind} {record} was founded here before this change of it, which founds it again"
             ))),
             kept => {
+                #[cfg(feature = "files")]
                 if kept.is_ok() {
                     // The record's history is one the store takes now: what it refused before
                     // no longer holds its writes back.
@@ -664,6 +668,7 @@ impl Workspaces {
         }
     }
 
+    #[cfg(any(test, feature = "files"))]
     /// Whether a store's refusal of a write says no later write of the record passes: its
     /// founding is not the one its kind and id derive. A kind the workspace has not been told of
     /// yet (`Undeclared`) may be declared later, so it is retried, never held here.
