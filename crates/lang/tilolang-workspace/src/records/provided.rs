@@ -111,13 +111,11 @@ impl BuiltInRecords {
         // connection: the broker verified its attestation before the call reached here, so the
         // record's code may tell it apart from that person pressing in the app's window.
         invoker.holds_connection = caller.launched_for_holder(self.app);
-        // The invocation the caller signed travels into what the action writes, as it does
-        // through the broker: a change made for a caller keeps the call that asked for it.
+        // Correlate every admitted call with its own writes, including calls
+        // made locally. Only the actual signature can attest who requested it.
         let mut context: ActionContext = request.context.clone().unwrap_or_default();
-        if let Some(signed) = tilo_actions::remote::SignedCall::of(request) {
-            context.signed = Some(Box::new(signed));
-            context.source_invocation = Some(request.invocation);
-        }
+        context.source_invocation = Some(request.invocation);
+        context.signed = tilo_actions::remote::SignedCall::of(request).map(Box::new);
         let (records, caller) = (self.clone(), caller.clone());
         let (done, outcome) = pending();
         self.runtime.spawn(async move {
@@ -1966,6 +1964,79 @@ action ran(b: Bridge, at: Text) {
                 "missing {field}"
             );
         }
+        server.shutdown().await;
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn a_local_call_takes_back_only_its_own_note_once() {
+        const NOTES: &str = "so.tilo.notes";
+        let dir = tempfile::tempdir().unwrap();
+        let (key, owner) = hosting_device();
+        let server = test_host(dir.path(), &key, &owner).await;
+        let workspaces = server.workspaces().clone();
+        workspaces.provide_tilolang(crate::host()).unwrap();
+        tilo_app_host::test_support::decide_record_reads(&workspaces);
+        let workspace = workspaces.create("Team").await.unwrap().workspace;
+        register(&workspaces);
+        let caller = Caller::authenticated(owner.user_public_key, owner.device_public_key)
+            .in_workspace(workspace.clone());
+        let note = |title: &str| {
+            calls::call(
+                &workspaces,
+                &caller,
+                NOTES,
+                "new_note",
+                serde_json::json!({"title":title}),
+            )
+        };
+        note("Before").await.unwrap();
+        let records = BuiltInRecords {
+            workspaces: workspaces.clone(),
+            app: NOTES,
+            runtime: tokio::runtime::Handle::current(),
+        };
+        let address = records
+            .rows(&caller)
+            .into_iter()
+            .filter_map(|row| row.action)
+            .find(|action| action.address.action == "new_note")
+            .unwrap()
+            .address;
+        let request = InvokeRequest::plain(
+            tilo_actions::remote::RemoteActionTarget {
+                provider: NOTES.into(),
+                address,
+            },
+            Map::from_iter([("title".to_owned(), serde_json::json!("Middle"))]),
+        );
+        let id = request.invocation.0.to_string();
+        run_app(&workspaces, &caller, NOTES, request).await.unwrap();
+        note("After").await.unwrap();
+        let undo = || {
+            calls::call(
+                &workspaces,
+                &caller,
+                NOTES,
+                "undo",
+                serde_json::json!({"invocation":id}),
+            )
+        };
+        let titles = || {
+            records
+                .rows(&caller)
+                .into_iter()
+                .filter_map(|row| row.action)
+                .map(|action| action.resource_label)
+                .collect::<std::collections::BTreeSet<_>>()
+        };
+        let mut expected = titles();
+        assert!(
+            expected.remove("Middle") && expected.contains("Before") && expected.contains("After")
+        );
+        undo().await.unwrap();
+        assert_eq!(titles(), expected);
+        assert!(undo().await.is_err());
+        assert_eq!(titles(), expected);
         server.shutdown().await;
     }
 

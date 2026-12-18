@@ -1241,6 +1241,19 @@ impl ResourceStore {
         Ok((undo, redo))
     }
 
+    /// Take back a named step only while the record still lists it among
+    /// this actor's own steps. A supplied id alone conveys no authority.
+    ///
+    /// # Errors
+    /// The step is not the actor's to undo or the store refused the write.
+    pub fn undo_own(&self, invocation: &str, by: &Actor) -> Result<(), StoreError> {
+        let (steps, _) = self.step_invocations(u32::MAX, Some(by))?;
+        if !steps.iter().any(|step| step == invocation) {
+            return Err(backend("no such step of yours remains to take back"));
+        }
+        self.undo(invocation, Some(by)).map(|_| ())
+    }
+
     /// Takes back the last step of `invoker`'s still in effect, read from the record's log.
     /// Whether there was one.
     ///

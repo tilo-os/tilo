@@ -42,6 +42,7 @@ use std::collections::BTreeMap;
 use std::rc::Rc;
 use std::sync::{Arc, OnceLock};
 
+use collab_types::history::verbs::{self, HistoryEdit};
 use serde_json::{Map, Value as Json};
 use tilo_action_policy::{MemberAccess, WorkspacePolicy};
 use tilo_actions::remote::{CataloguePage, CatalogueQuery, CatalogueRow};
@@ -634,6 +635,20 @@ impl Opened {
             .filter(|package| package.meta.app == self.app)
             .map(|package| publish_package(&package.meta, planner, &*words))
             .filter(|resource| !resource.actions.is_empty())
+            .map(|resource| {
+                if resource.actions.iter().any(|action| action.id == "undo") {
+                    return resource;
+                }
+                let mut undo = verbs::specs()
+                    .into_iter()
+                    .find(|spec| spec.id == "undo")
+                    .expect("history offers undo");
+                undo.narrow_param("invocation", |param| {
+                    param.required = true;
+                    param.nullable = false;
+                });
+                resource.with_action(undo)
+            })
             .collect()
     }
 
@@ -786,12 +801,36 @@ impl Opened {
         store.serve_signed(context.signed.clone());
         let encoded = self.writing(run, || {
             Ok(self.host.carrying_out(&invoker.acting.by, || {
-                tilo_actions::api::encode_json(&resources, address, arguments)
+                let encoded = tilo_actions::api::encode_json(&resources, address, arguments)?;
+                if encoded.type_id == verbs::EDIT_TYPE {
+                    let edit = verbs::edit_from_payload(&encoded.payload)
+                        .map_err(ApiError::InvalidArguments)?;
+                    let HistoryEdit::Undo {
+                        invocation: Some(id),
+                        steps: None,
+                        by: None,
+                        to: None,
+                        step: None,
+                        chosen: None,
+                    } = edit
+                    else {
+                        return Err(ApiError::InvalidArguments(
+                            "name one invocation to take back".into(),
+                        ));
+                    };
+                    store
+                        .undo_own(&id, &invoker.acting.by)
+                        .map_err(|error| ApiError::Failed(error.to_string()))?;
+                }
+                Ok(encoded)
             }))
         });
         store.serve(None);
         store.serve_signed(None);
         let encoded = encoded.map_err(ApiError::Failed)??;
+        if encoded.type_id == verbs::EDIT_TYPE {
+            return Ok(ActionOutput::default());
+        }
         if encoded.type_id == tilo_resource::read::TYPE {
             let args = if encoded.payload.is_empty() {
                 Json::Null
