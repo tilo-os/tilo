@@ -2251,11 +2251,6 @@ button.w-change-mark {
     font-variant-numeric: tabular-nums;
     direction: ltr;
   }
-  & .w-request-reason {
-    color: var(--tilo-text-dim);
-    font-weight: 400;
-    &::before { content: " · "; }
-  }
   & > .w-jump-action {
     position: absolute;
     width: 1px;
@@ -2289,6 +2284,43 @@ button.w-change-mark {
   }
   & > .tilo-glyph { flex-shrink: 0; }
   &:hover { background: color-mix(in srgb, currentColor 14%, var(--tilo-ground)); }
+}
+/* The question is the useful part of a pending request. Reserve its own
+   lines even in a narrow pane with a mouse and an unread shortcut. */
+.w-conversation > .w-history-jump[data-show~="latest"]:has(.w-request-reason) {
+  gap: 6px;
+  padding-inline: 6px;
+  &::before, &::after { display: none; }
+  & > .w-btn[data-jump="review"] {
+    min-width: 0;
+    border-radius: 14px;
+    padding: 7px 10px;
+    & > .w-current-step {
+      display: block;
+      text-align: start;
+      font-size: 12px;
+      font-weight: 600;
+      line-height: 16px;
+      white-space: nowrap;
+      color: inherit;
+    }
+    & .w-request-reason {
+      display: -webkit-box;
+      -webkit-box-orient: vertical;
+      -webkit-line-clamp: 2;
+      overflow: hidden;
+      white-space: normal;
+      text-wrap: balance;
+      color: var(--tilo-text);
+      font-size: 13px;
+      font-weight: 400;
+      line-height: 17px;
+    }
+    @media (prefers-reduced-motion: no-preference) {
+      transition: background-color var(--tilo-fade) ease, scale var(--tilo-fade) ease;
+      &:active { scale: .985; }
+    }
+  }
 }
 .w-conversation > .w-history-jump[data-show~="latest"]:has(.w-current-step)
   > .w-btn:has(.tilo-glyph):not(:has(.w-current-step)) {

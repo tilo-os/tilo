@@ -4418,7 +4418,10 @@ test('Assistant shows the current step on the way back to the live reply', async
       pane.scrollTop = 120;
       await frame();
       const chip = app.surface.querySelector('[data-jump=review]');
-      const parallel = chip.textContent.includes('Send the revised plan to Mia?') &&
+      const question = chip.querySelector('.w-request-reason');
+      const parallel = question.textContent === 'Send the revised plan to Mia?' &&
+        question.clientHeight > 0 && question.scrollHeight <= question.clientHeight &&
+        question.getBoundingClientRect().top > chip.querySelector('.w-current-step').getBoundingClientRect().top &&
         chip.querySelector('.w-parallel-count')?.textContent === '+1' &&
         chip.getBoundingClientRect().right <= 320 && chip.scrollWidth <= chip.clientWidth;
       jump.click();
