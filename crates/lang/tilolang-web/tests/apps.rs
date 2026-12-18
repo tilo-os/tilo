@@ -979,10 +979,28 @@ fn tasks_opens_a_live_inbox_row_and_returns_to_the_same_list() {
     assert!(!open_row("removed-row").contains("w-list-back"));
     let detail = open_row(row_key);
     assert!(detail.contains("w-list-back") && detail.contains("data-open-item="));
-    assert!(detail.contains("value=\"Return the library books\""));
+    let title = detail
+        .split_once(">Return the library books</textarea>")
+        .expect("the opened task's editable title")
+        .0
+        .rsplit_once("<textarea ")
+        .expect("a wrapping title control")
+        .1;
+    assert!(title.contains("data-single-line"));
+    let title_key = title
+        .split_once("data-k=\"")
+        .expect("title binding")
+        .1
+        .split_once('"')
+        .expect("end of key")
+        .0;
+    let edited = send(serde_json::json!({
+        "kind":"edit", "key":title_key, "text":"Return books & renew card"
+    }));
+    assert!(edited.contains(">Return books &amp; renew card</textarea>"));
     let back = send(serde_json::json!({"kind":"fire","event":"closed","key":list_key}));
     assert!(!back.contains("w-list-back"));
-    assert!(back.contains("Return the library books") && back.contains("Pick up the prints"));
+    assert!(back.contains("Return books &amp; renew card") && back.contains("Pick up the prints"));
     assert!(tilolang_web::web_close_app(h));
 }
 
