@@ -1063,7 +1063,7 @@ export function mountWebShell({
     // The device.SearchResult reading requires both strings, even for rows
     // that inherit the group icon and have no resource preview.
     function result(hit, key, title, subtitle) {
-      const index = rows.push(hit) - 1;
+      const index = rows.push({...hit, key}) - 1;
       return {key, index, title, subtitle, icon: '', resource: '', facts: []};
     }
     const commands = workspaceCommands(needle, cachedMayInvite);
@@ -1096,7 +1096,7 @@ export function mountWebShell({
         if (!title && !app) continue;
         if (title.toLowerCase().includes(needle) || app.toLowerCase().includes(needle)) {
           const hit = {kind: 'resource', app, record: r?.record || r?.id || ''};
-          resHits.push(result(hit, `res:${rows.length}`, title || app, app));
+          resHits.push(result(hit, `res:${JSON.stringify([app, hit.record])}`, title || app, app));
           if (resHits.length >= 10) break;
         }
       }
@@ -1500,7 +1500,9 @@ export function mountWebShell({
     }
     if (action === 'choose-search-row') {
       const idx = Number(arg.row ?? -1);
-      const hit = Number.isInteger(idx) ? lastSearchRows[idx] : null;
+      const hit = arg.key == null
+        ? lastSearchRows[idx]
+        : lastSearchRows.find(row => row.key === arg.key);
       if (hit?.command) {
         setOverlay('none');
         const dialog = openWorkspaceCommand(doc, client, hit.command);

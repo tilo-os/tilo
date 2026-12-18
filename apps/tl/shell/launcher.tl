@@ -300,9 +300,10 @@ action choose_launcher_row_as(packed: Text, current: Bool) {
     let choice = packed.split("\t").at(1) ?? ""
     let kind = choice.split(":").at(0) ?? ""
     if way != "" and kind == "row" and current {
-        let at = search_row_at(choice.slice(4, choice.len()))
+        let key = choice.slice(4, choice.len())
+        let at = search_row_at(key)
         if at >= 0 {
-            session.choose_search_row(row: at, way: way)
+            session.choose_search_row(row: at, key: key, way: way)
             close_launcher()
             return
         }
@@ -343,7 +344,7 @@ action choose_launcher_row(choice: Text, current: Bool) {
         // has returned other groups but not that app.
         let at = if current { search_row_at(argument) } else { -1 }
         if at >= 0 {
-            session.choose_search_row(row: at)
+            session.choose_search_row(row: at, key: argument)
             close_launcher()
         } else if let a = device.apps.installed.find(a -> "applications:{a.key}" == argument) {
             session.open_app(app: a.key)
@@ -381,7 +382,7 @@ action choose_launcher_row(choice: Text, current: Bool) {
                 ?? device.search.groups.first()
             if let found = group {
                 if let row = found.rows.first() {
-                    session.choose_search_row(row: row.index)
+                    session.choose_search_row(row: row.index, key: row.key)
                     close_launcher()
                 }
             }

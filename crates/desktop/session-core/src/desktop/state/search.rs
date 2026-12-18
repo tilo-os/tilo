@@ -309,12 +309,21 @@ impl DesktopHandle {
     /// surfaces that chooses it now, when one does. The desktop runs a pass only when one is asked
     /// for, so a choice that asked for none waited for whatever came next, and the search stood
     /// open over a row that never ran.
-    pub fn choose_search_row(&self, index: usize, argument: Option<String>, way: Option<String>) {
+    pub fn choose_search_row(
+        &self,
+        index: usize,
+        key: Option<String>,
+        argument: Option<String>,
+        way: Option<String>,
+    ) {
         let press = tilo_actions::remote::press_points::handled();
-        self.shared
-            .borrow_mut()
-            .search_asks
-            .push((index, argument, way, press));
+        self.shared.borrow_mut().search_asks.push(super::SearchAsk {
+            index,
+            key,
+            argument,
+            way,
+            press,
+        });
         self.wake();
     }
 

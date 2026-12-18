@@ -156,13 +156,12 @@ impl ShellVerbs {
             LayoutEffect::Focus { tab } => {
                 return Ok(tab.parse().is_ok_and(|tab| self.handle.focus_tab(tab)));
             }
-            LayoutEffect::CloseTab { .. } => {
-                return self.handle.dispatch(verb.clone()).map(|()| true);
-            }
             // A window's move and resize are admitted against the tree and carried out on the
             // pass, as the tab's own move is: a window or place the desktop does not hold is
             // refused by name.
-            LayoutEffect::Move { .. } | LayoutEffect::Resize { .. } => {
+            LayoutEffect::CloseTab { .. }
+            | LayoutEffect::Move { .. }
+            | LayoutEffect::Resize { .. } => {
                 return self.handle.dispatch(verb.clone()).map(|()| true);
             }
             // With nothing typed and no scope, the effect is the search key itself: it opens
@@ -176,38 +175,39 @@ impl ShellVerbs {
                 resource,
                 label,
             } => {
-                let reach = |handle: &DesktopHandle| match scope.as_deref() {
-                    Some("window") => match resource.clone().filter(|it| !it.is_empty()) {
-                        Some(anchor) => Scope::InApp(AppScope {
+                if query.is_none() && scope.is_none() {
+                    self.handle.toggle_search();
+                } else {
+                    let reach = match scope.as_deref() {
+                        Some("window") => Scope::InApp(AppScope {
                             app: app.clone(),
-                            part: Some(ScopeDecl {
-                                anchor,
-                                label: label.clone().unwrap_or_default(),
+                            part: resource.clone().filter(|it| !it.is_empty()).map(|anchor| {
+                                ScopeDecl {
+                                    anchor,
+                                    label: label.clone().unwrap_or_default(),
+                                }
                             }),
                         }),
-                        None => Scope::InApp(AppScope {
+                        Some("app") => Scope::InApp(AppScope {
                             app: app.clone(),
                             part: None,
                         }),
-                    },
-                    Some("app") => Scope::InApp(AppScope {
-                        app: app.clone(),
-                        part: None,
-                    }),
-                    None if handle.search_open() => handle.search_palette().borrow().scope(),
-                    Some(_) | None => Scope::Workspace,
-                };
-                match (query, scope.as_deref()) {
-                    (None, None) => self.handle.toggle_search(),
-                    (query, Some(_)) => self.handle.open_search(reach(&self.handle), query.clone()),
-                    (Some(query), None) => {
-                        let scope = reach(&self.handle);
-                        self.handle.open_search(scope, Some(query.clone()));
-                    }
+                        None if self.handle.search_open() => {
+                            self.handle.search_palette().borrow().scope()
+                        }
+                        Some(_) | None => Scope::Workspace,
+                    };
+                    self.handle.open_search(reach, query.clone());
                 }
             }
-            LayoutEffect::ChooseSearchRow { row, argument, way } => self.handle.choose_search_row(
+            LayoutEffect::ChooseSearchRow {
+                row,
+                key,
+                argument,
+                way,
+            } => self.handle.choose_search_row(
                 usize::try_from(*row).unwrap_or(usize::MAX),
+                key.clone(),
                 argument.clone(),
                 way.clone(),
             ),

@@ -31,3 +31,24 @@ tilo_test_env::scenario! {
         assert_eq!(selected(&search), Some(chosen));
     }
 }
+
+#[test]
+fn the_launcher_follows_the_shown_app_even_if_another_result_took_its_place() {
+    let (mut search, _) = with_a_late_app(data());
+    search.set_query("notes");
+    settled(&mut search);
+    let (index, app) = search
+        .results()
+        .iter()
+        .enumerate()
+        .find(|(_, hit)| matches!(hit.target, crate::Target::Launch { .. }))
+        .expect("Notes is installed");
+    let target = app.target.clone();
+    let key = app.result_key();
+    let other = (index + 1) % search.results().len();
+    assert_ne!(other, index);
+    assert!(!search.choose_result(other, Some("applications:removed"), None, None));
+    assert!(search.take_choice().is_none());
+    assert!(search.choose_result(other, Some(&key), None, None));
+    assert_eq!(search.take_choice(), Some(target));
+}

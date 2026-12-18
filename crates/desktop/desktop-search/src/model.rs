@@ -448,6 +448,12 @@ pub enum Thing {
 pub const CATALOGUE_SOURCE: &str = "store-catalogue";
 
 impl Hit {
+    /// The identity the launcher carries from displaying a row to opening it.
+    #[must_use]
+    pub fn result_key(&self) -> String {
+        format!("{}:{}", self.provider, self.id)
+    }
+
     /// How far this row is from the person: a row taken from the catalogue
     /// offers something they do not have, so the merge lists it after every
     /// row they do ([`system::Availability`]).

@@ -139,6 +139,12 @@ fn the_searchs_first_row_opens_when_it_answered_what_was_typed() {
     let sent = Sent::new();
     choose(&host, &sent, "notes", true);
     let chosen = called(&sent, "choose-search-row").expect("the search's own first row is taken");
+    assert_eq!(
+        sent.arg("choose-search-row", "key"),
+        Some(tilolang_runtime::Value::some(
+            tilolang_runtime::Value::text("applications:so.tilo.notes")
+        ))
+    );
     let row = chosen
         .iter()
         .find(|(name, _)| name == "row")

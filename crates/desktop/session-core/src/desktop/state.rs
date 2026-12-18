@@ -177,9 +177,15 @@ pub struct EndedAnswer {
     pub details: String,
 }
 
-/// A row a caller of the published search chose ([`Shared::search_asks`]): its place, the
-/// argument its action asks for, the modifier it was chosen with, and the press that chose it.
-pub type SearchAsk = (usize, Option<String>, Option<String>, Option<u32>);
+/// The choice the next desktop pass will act on. Callers that only name a
+/// position get the row at that position. A window also sends what it showed.
+pub struct SearchAsk {
+    index: usize,
+    key: Option<String>,
+    argument: Option<String>,
+    way: Option<String>,
+    press: Option<u32>,
+}
 
 pub struct Shared {
     pub tree: Layout,

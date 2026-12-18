@@ -1782,7 +1782,23 @@ impl DesktopSearch {
         argument: Option<String>,
         held: Option<ActivationModifier>,
     ) -> bool {
-        let Some(hit) = self.rows.get(index).cloned() else {
+        self.choose_result(index, None, argument, held)
+    }
+
+    /// Resolve a result at activation time, after any late answers have been
+    /// merged. A stale key must never fall back to the row at its old index.
+    pub fn choose_result(
+        &mut self,
+        index: usize,
+        key: Option<&str>,
+        argument: Option<String>,
+        held: Option<ActivationModifier>,
+    ) -> bool {
+        let hit = match key {
+            Some(key) => self.rows.iter().find(|hit| hit.result_key() == key),
+            None => self.rows.get(index),
+        };
+        let Some(hit) = hit.cloned() else {
             return false;
         };
         self.choose_hit(hit, argument, held);

@@ -519,21 +519,21 @@ impl DesktopPass {
         // leads to included.
         let press = choices
             .iter()
-            .find_map(|(.., press)| *press)
+            .find_map(|choice| choice.press)
             .or_else(tilo_actions::remote::press_points::handled);
-        for (index, argument, way, chosen_by) in choices {
+        for choice in choices {
             let mut search = search.borrow_mut();
             if !search.is_open() {
                 break;
             }
-            let held = match way.as_deref() {
+            let held = match choice.way.as_deref() {
                 Some("here") => Some(ui::search::ActivationModifier::Shift),
                 Some("beside") => Some(ui::search::ActivationModifier::Ctrl),
                 Some("more") => Some(ui::search::ActivationModifier::Alt),
                 _ => None,
             };
-            tilo_actions::remote::press_points::handling(chosen_by, || {
-                search.choose_with(index, argument, held)
+            tilo_actions::remote::press_points::handling(choice.press, || {
+                search.choose_result(choice.index, choice.key.as_deref(), choice.argument, held)
             });
         }
         let ask = self.handle.shared.borrow_mut().typed_ask.take();
@@ -777,7 +777,7 @@ impl DesktopPass {
                     // A row's place among the rows moves as sources answer, so what the shell
                     // keys it by is its source's own id: the person's selection stays on the
                     // row it was made on.
-                    key: format!("{}:{}", hit.provider, hit.id),
+                    key: hit.result_key(),
                     title: hit.title.clone(),
                     // The reason the host could not carry the row out stands on it, rather than
                     // the row reading as if nothing happened.

@@ -279,6 +279,10 @@ pub enum LayoutEffect {
         /// The row, counting from 0 as the reading lists them.
         #[param("The row to choose")]
         row: u64,
+        /// The key from the displayed result. When supplied, a moved row follows
+        /// its key and a removed row cannot activate its replacement.
+        #[param("The key of the result that was shown")]
+        key: Option<String>,
         /// The line its action asks for.
         #[param("The line the row's action asks for")]
         argument: Option<String>,
