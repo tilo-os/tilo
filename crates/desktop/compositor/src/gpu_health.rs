@@ -72,7 +72,51 @@ fn offered(device: Option<&Path>, feedback: bool) -> GpuHealth {
 /// Say what clients are offered to present their frames from: `device` is the node the session
 /// tells them to allocate on, and `feedback` whether that comes with default feedback.
 pub(crate) fn record_dmabuf(device: Option<&Path>, feedback: bool) {
-    write(&offered(device, feedback));
+    let mut record = offered(device, feedback);
+    if let Some(node) = device
+        && record.driver.as_deref() == Some("virtio-pci")
+        && let Some(name) = node.file_name()
+    {
+        let parent = Path::new("/sys/class/drm").join(name).join("device");
+        match virtio_display_only(&parent) {
+            Ok(true) => {
+                record.nodes_without_gpu.insert(
+                    node.display().to_string(),
+                    "virtio display without 3D acceleration".to_owned(),
+                );
+            }
+            Ok(false) => {}
+            Err(error) => {
+                tracing::warn!(%error, path = %parent.display(), "cannot read virtio GPU features");
+            }
+        }
+    }
+    write(&record);
+}
+
+/// Linux registers the DRM node on the PCI parent even for a 2D virtio
+/// display. Only exclude it with positive evidence from the GPU child.
+/// Sysfs prints negotiated features low bit first (see `features_show` in `virtio.c`).
+fn virtio_display_only(parent: &Path) -> std::io::Result<bool> {
+    const VIRTIO_ID_GPU: &str = "0x0010";
+    for entry in std::fs::read_dir(parent)? {
+        let child = entry?;
+        if !child.file_name().as_encoded_bytes().starts_with(b"virtio") {
+            continue;
+        }
+        let path = child.path();
+        if std::fs::read_to_string(path.join("device"))?.trim() != VIRTIO_ID_GPU {
+            continue;
+        }
+        let features = std::fs::read_to_string(path.join("features"))?;
+        let bits = features.trim().as_bytes();
+        // VIRTIO_GPU_F_VIRGL (0) and VIRTIO_GPU_F_CONTEXT_INIT (4).
+        return Ok(bits.len() >= 64
+            && bits.iter().all(|bit| matches!(bit, b'0' | b'1'))
+            && bits.first() == Some(&b'0')
+            && bits.get(4) == Some(&b'0'));
+    }
+    Ok(false)
 }
 
 /// The kernel driver behind a render node, as sysfs names it.
@@ -107,6 +151,28 @@ fn write(record: &GpuHealth) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_confirmed_2d_virtio_gpu_exempts_a_render_node() {
+        let pci = tempfile::tempdir().expect("PCI fixture");
+        let child = pci.path().join("virtio2");
+        std::fs::create_dir(&child).expect("write virtio fixture");
+        std::fs::write(child.join("device"), "0x0010\n").expect("write virtio fixture");
+        let features = child.join("features");
+        assert!(virtio_display_only(pci.path()).is_err());
+        std::fs::write(&features, "01000").expect("write virtio fixture");
+        assert!(!virtio_display_only(pci.path()).expect("read feature bits"));
+        for (prefix, display_only) in [("11000", false), ("01001", false), ("01000", true)] {
+            std::fs::write(&features, format!("{prefix}{}\n", "0".repeat(59)))
+                .expect("write virtio fixture");
+            assert_eq!(
+                virtio_display_only(pci.path()).expect("read feature bits"),
+                display_only
+            );
+        }
+        std::fs::write(child.join("device"), "0x0001\n").expect("write virtio fixture");
+        assert!(!virtio_display_only(pci.path()).expect("read feature bits"));
+    }
 
     #[test]
     fn a_session_without_a_gpu_says_what_clients_are_offered() {
