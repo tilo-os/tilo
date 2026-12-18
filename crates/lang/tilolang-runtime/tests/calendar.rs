@@ -300,6 +300,18 @@ mod cases {
             .collect()
     }
 
+    /// The window bar opens History separately from the event page.
+    fn event_history(rt: &Runtime, event: &ResourceRef) -> ViewInstance {
+        let viewer = me();
+        rt.open_written_view(
+            &viewer,
+            tilolang_tilo::instance::WINDOW_HISTORY,
+            &viewer,
+            vec![Value::resource(event)],
+        )
+        .unwrap()
+    }
+
     /// What a history says of each step: who, what they did and when, one line each.
     fn told(tree: &UiNode) -> Vec<String> {
         of_kind(tree, "ui.Time")
@@ -2312,9 +2324,11 @@ mod cases {
                 }),
                 "a wall time says it is a time, never raw ISO: {said:?}"
             );
-            let lines = told(w.tree());
+            let history = event_history(&s.rt, &e);
+            let lines = told(history.tree());
             assert!(
                 said.iter()
+                    .chain(&shown(history.tree()))
                     .chain(&lines)
                     .all(|words| !words.contains("etag") && !words.contains("href")),
                 "the server's own tags are no part of what a person did: {lines:?} {said:?}"
@@ -2384,14 +2398,15 @@ mod cases {
                 1,
                 "one day reads as one day, with no day it ends on"
             );
-            let lines = told(w.tree());
+            let history = event_history(&s.rt, &e);
+            let lines = told(history.tree());
             assert!(
                 lines.iter().any(|line| line.starts_with("You rescheduled it · "))
                     && lines.iter().any(|line| line.starts_with("ada made an event all day · "))
                     && lines.iter().any(|line| line.starts_with("You created Design review · ")),
                 "each change reads as what its person did: {lines:?}"
             );
-            let said = shown(w.tree());
+            let said = shown(history.tree());
             assert!(
                 said.iter().any(|words| words == "When")
                     && !said
@@ -2400,7 +2415,7 @@ mod cases {
                             .contains(&words.as_str())),
                 "its times, its days and whether it is all day read as one fact: {said:?}"
             );
-            let spans: Vec<String> = of_kind(w.tree(), "ui.Text")
+            let spans: Vec<String> = of_kind(history.tree(), "ui.Text")
                 .iter()
                 .filter(|node| text_prop_opt(node, "value:as").as_deref() == Some("span"))
                 .filter_map(|node| text_prop_opt(node, "value"))
