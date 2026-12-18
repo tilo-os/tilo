@@ -2291,6 +2291,66 @@ test('dock activation lifts only the artwork toward the workspace on each edge',
   })()`), false);
 });
 
+test('a busy floating dock fits the last app and recovers its preferred size on a wider display', async t => {
+  const css = readFileSync(new URL('../../../../ui/ui-base/src/web_components.css', import.meta.url), 'utf8');
+  const grip = '<div class="w-drawing" data-drag-start style="flex:none;width:12px;height:48px"></div>';
+  const body = '<div class="w-chrome-body rounded" data-edge="bottom" style="margin:10px;max-width:calc(100% - 20px)">' +
+    '<div class="w-scroll strip across"><div class="w-row" style="gap:0">' + grip + '<div class="w-drag-run" data-reorder>' +
+    Array.from({length:31}, (_,i) => '<div class="w-part" data-run-item><div class="w-layer">' +
+      '<div class="w-magnify tiled" data-fixed style="zoom:.884;--grow:0">' +
+      '<button class="w-btn tile large icon-only" aria-label="App ' + i + '">' + i + '</button></div></div></div>').join('') +
+    '</div>' + grip + '</div></div></div>';
+  const tab = await fixture(t, `
+    export default function init() {}
+    export function web_open_app() { return JSON.stringify({ok:true, handle:1, body:${JSON.stringify(body)}}); }
+    export function web_resize() { return '{}'; }
+    export function web_close_app() {}
+  `);
+  const resize = width => tab.send('Emulation.setDeviceMetricsOverride',{width,height:800,deviceScaleFactor:1,mobile:false});
+  await resize(1280);
+  await tab.evaluate(`(async () => {
+    const {mountTilolangApp} = await import('/shell/tilolang-view.mjs');
+    document.head.appendChild(document.createElement('style')).textContent = ${JSON.stringify(css)};
+    await new Promise(onReady => mountTilolangApp({container:document.body, appDir:'apps/tl/shell',
+      appId:'so.tilo.shell', client:{onChanges(){return ()=>{};}}, onReady}));
+    window.lane = document.querySelector('.w-scroll');
+    window.face = () => lane.querySelector('button').getBoundingClientRect().width;
+  })()`);
+  await tab.waitFor('face() < 34 && lane.scrollWidth <= lane.clientWidth');
+  assert.ok(await tab.evaluate(`[...lane.querySelectorAll('button, [data-drag-start]')].every(el => {
+    const r = el.getBoundingClientRect();
+    return r.width >= 12 && el.contains(document.elementFromPoint(r.x + r.width/2, r.y + r.height/2));
+  })`));
+  await resize(1800);
+  await tab.waitFor('face() > 37 && lane.scrollWidth <= lane.clientWidth');
+});
+
+test('both dock resize handles stay outside the magnified icons and can still be grabbed', async t => {
+  const tab = await dockFixture(t);
+  for (const vertical of [false, true]) {
+    const point = await tab.evaluate(`(() => {
+      const lane = document.querySelectorAll('.w-drag-run')[+${vertical}];
+      lane.prepend(lane.querySelector('[data-drag-start]').cloneNode());
+      const rect = lane.querySelectorAll('button')[2].getBoundingClientRect();
+      return {x:rect.x + rect.width / 2, y:rect.y + rect.height / 2};
+    })()`);
+    await tab.send('Input.dispatchMouseEvent', {type:'mouseMoved', ...point});
+    const sizes = await settledDock(tab, vertical);
+    assert.ok(sizes[2] > sizes[0]);
+    assert.deepEqual(await tab.evaluate(`(() => {
+      const lane = document.querySelectorAll('.w-drag-run')[+${vertical}];
+      const faces = lane.querySelectorAll('.w-magnify');
+      const [start, end] = ${vertical} ? ['top','bottom'] : ['left','right'];
+      return [...lane.querySelectorAll('[data-drag-start]')].map((grip,i) => {
+        const r = grip.getBoundingClientRect();
+        const hit = document.elementFromPoint(r.x + r.width/2, r.y + r.height/2);
+        const face = faces[i ? faces.length-1 : 0].getBoundingClientRect();
+        return grip.contains(hit) && (i ? r[start] >= face[end] : r[end] <= face[start]);
+      });
+    })()`), [true, true]);
+  }
+});
+
 test('a dock divider stays clear of the first running app when jumping from a pinned app', async t => {
   const tab = await dockFixture(t);
   const [pinned, running] = await tab.evaluate(`(() => {

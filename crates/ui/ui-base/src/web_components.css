@@ -4215,7 +4215,9 @@ button.w-quote-lines:hover .w-quote-body { color: inherit; }
 }
 .w-chrome-body.rounded:has(.w-magnify)::before {
   content: ""; position: absolute; inset: 0; pointer-events: none; z-index: -1;
-  background: var(--tilo-raised); border: 1px solid var(--tilo-border); border-radius: 20px;
+  background: var(--tilo-raised); border: 1px solid var(--tilo-border);
+  /* Keep the corners circular even when a short shelf grows by half its width. */
+  border-radius: calc(20px / var(--dock-stretch, 1)) / 20px;
   transform: translateX(var(--dock-offset, 0px)) scaleX(var(--dock-stretch, 1));
   transition: transform var(--dock-follow) var(--tilo-settle, ease-out);
   box-shadow: inset 0 1px rgb(255 255 255 / 18%), var(--tilo-floating-lift, 0 4px 16px rgb(0 0 0 / 14%));
@@ -4251,7 +4253,10 @@ button.w-quote-lines:hover .w-quote-body { color: inherit; }
     }
   }
 }
-.w-chrome-body.rounded:has(.w-magnify.vertical)::before { transform: translateY(var(--dock-offset, 0px)) scaleY(var(--dock-stretch, 1)); }
+.w-chrome-body.rounded:has(.w-magnify.vertical)::before {
+  border-radius: 20px / calc(20px / var(--dock-stretch, 1));
+  transform: translateY(var(--dock-offset, 0px)) scaleY(var(--dock-stretch, 1));
+}
 .w-chrome-body[data-glass].rounded:has(.w-magnify)::before,
 .w-chrome-body[data-glass]:not(.rounded):has(.w-magnify) {
   background: var(--tilo-material, var(--tilo-raised));
@@ -4299,6 +4304,19 @@ button.w-quote-lines:hover .w-quote-body { color: inherit; }
 }
 .w-magnify.tiled > .w-btn.tile.small { width: 30px; height: 30px; }
 .w-magnify.tiled > .w-btn.tile.large { width: 42px; height: 42px; }
+@media not (any-pointer: coarse) {
+  /* Spend four of the ten pixels on the side insets so the artwork
+     stays legible. Keep the badge and running mark gutters intact. */
+  .w-magnify.tiled:not([data-landing]):has(> .w-btn.tile.large) {
+    --space: calc(4px - .2 * var(--dock-trim, 0px));
+    --face: calc(42px - .6 * var(--dock-trim, 0px));
+    --tile-inset: 2px var(--space) 6px;
+    [data-edge="top"] & { --tile-inset: 6px var(--space) 2px; }
+    [data-edge="leading"] & { --tile-inset: var(--space) 2px var(--space) 6px; }
+    [data-edge="trailing"] & { --tile-inset: var(--space) 6px var(--space) 2px; }
+    & > .w-btn.tile.large { width: var(--face); height: var(--face); }
+  }
+}
 .w-magnify.vertical { margin-inline: 0; margin-block: calc(var(--half) * var(--lift)); }
 .w-icon.file-preview { display: inline-flex; width: 48px; height: 48px; flex: none; }
 .w-icon.file-preview > :is(.tile-mark,.tilo-glyph) { width: 100%; height: 100%; }

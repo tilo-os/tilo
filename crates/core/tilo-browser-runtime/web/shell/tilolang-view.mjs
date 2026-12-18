@@ -1274,6 +1274,22 @@ function packageAudio(surface, read, send, notify) {
 function prepareRuns(root) {
   for (const run of root.querySelectorAll('.w-drag-run[data-reorder]')) {
     const vertical = run.hasAttribute('data-vertical');
+    // Share the available span between the tiles. A floating desktop
+    // shelf can spend its optical padding before it starts scrolling.
+    // Compact touch shelves omit the resize handles and keep full targets.
+    const lane = run.closest('.w-chrome-body.rounded .w-scroll');
+    if (lane?.querySelector('.w-drawing[data-drag-start]')) {
+      const tiles = lane.querySelectorAll('.w-magnify.tiled:not([data-landing])');
+      const scale = Number(tiles[0]?.style.zoom);
+      if (tiles.length && scale) {
+        const span = vertical ? 'var(--dock-height, 100vh)' : 'var(--dock-width, 100vw)';
+        const gap = 4 * (tiles.length - 1);
+        // Leave room for the frame, two grips and margins. The large
+        // tile can give up to ten pixels of its resting fifty.
+        lane.style.setProperty('--dock-trim',
+          `clamp(0px, 50px - (${span} - ${60 + gap}px) / ${tiles.length * scale}, 10px)`);
+      }
+    }
     const shortcuts = vertical ? 'Alt+ArrowUp Alt+ArrowDown' : 'Alt+ArrowLeft Alt+ArrowRight';
     for (const item of run.querySelectorAll(':scope > [data-run-item]')) {
       const tile = item.querySelector('.w-magnify > button');
@@ -2442,6 +2458,11 @@ function dockMotion(surface) {
   const caption = hint.appendChild(surface.ownerDocument.createElement('span'));
   caption.dir = 'auto';
   hint.setAttribute('aria-hidden', 'true');
+  const bounds = new win.ResizeObserver(([entry]) => {
+    surface.style.setProperty('--dock-width', entry.contentRect.width + 'px');
+    surface.style.setProperty('--dock-height', entry.contentRect.height + 'px');
+  });
+  bounds.observe(surface);
   const shortcut = '.w-magnify > button.icon-only[aria-label]';
   const laneOf = node => node?.closest?.('.w-chrome-body .w-scroll:has(.w-magnify)')
     ?? node?.closest?.('.w-drag-run') ?? null;
@@ -2668,7 +2689,7 @@ function dockMotion(surface) {
     if (run && !fixed) {
       body?.style.removeProperty('--dock-stretch');
       body?.style.removeProperty('--dock-offset');
-      body?.style.removeProperty('--grip-shift');
+      for (const grip of run.querySelectorAll('.w-drawing[data-drag-start]')) grip.style.removeProperty('--grip-shift');
       body?.style.removeProperty('--handle-shift');
       run.removeAttribute('data-wave-room');
       for (const layer of run.querySelectorAll('.w-layer:has(> .w-magnify)')) {
@@ -2696,7 +2717,6 @@ function dockMotion(surface) {
     const tiles = run.querySelectorAll('.w-layer > .w-magnify');
     if (!tiles.length) return null;
     const vertical = tiles[0].classList.contains('vertical');
-    const grip = run.querySelector('.w-drawing[data-drag-start]');
     const span = vertical ? 'offsetHeight' : 'offsetWidth';
     const items = Array.from(tiles, tile => {
       const layer = tile.parentElement;
@@ -2704,15 +2724,23 @@ function dockMotion(surface) {
       const extent = vertical ? rect.height : rect.width;
       const center = (vertical ? rect.top : rect.left) + extent / 2;
       const grow = Number(tile.style.getPropertyValue('--grow'));
-      const beforeGrip = grip && (layer.compareDocumentPosition(grip) & win.Node.DOCUMENT_POSITION_FOLLOWING);
       const button = tile.querySelector(':scope > button');
       // The size slider zooms each tile, while offsetWidth/Height report
       // its unzoomed size. Keep two pixels of breathing room per button.
       const inset = button && grow && tile[span]
         ? Math.max(0, extent * (1 - button[span] / tile[span]) - 2) : 0;
-      return {layer, button, rect, center, extent, grow, beforeGrip, inset};
+      return {layer, button, rect, center, extent, grow, inset};
     });
-    if (items[0].center > items.at(-1).center) items.reverse();
+    // A dock has either a divider or a resize handle at each end.
+    // Record the gap each one occupies in physical order, including RTL.
+    const reversed = items.length > 1 ? items[0].center > items.at(-1).center
+      : !vertical && win.getComputedStyle(run).direction === 'rtl';
+    if (reversed) items.reverse();
+    const grips = Array.from(run.querySelectorAll('.w-drawing[data-drag-start]'), grip => {
+      const after = reversed ? win.Node.DOCUMENT_POSITION_FOLLOWING : win.Node.DOCUMENT_POSITION_PRECEDING;
+      const index = items.findIndex(item => item.layer.compareDocumentPosition(grip) & after);
+      return {grip, gap:index < 0 ? items.length : index};
+    });
     // Live app updates can invalidate the resting measurements mid-flight.
     // Carry motion only for the same tiles still occupying the same slots.
     if (geometry?.vertical === vertical) {
@@ -2730,13 +2758,13 @@ function dockMotion(surface) {
     const fade = win.getComputedStyle(run).getPropertyValue('--tilo-fade').trim() || '130ms';
     const duration = parseFloat(fade) * (fade.endsWith('ms') ? 1 : 1000);
     const slack = items.reduce((sum, item) => sum + item.inset, 0);
-    const split = grip ? items.findIndex(item => !item.beforeGrip) : -1;
+    const split = grips.find(g => g.gap > 0 && g.gap < items.length)?.gap;
     // For a divided shelf spend the gaps before expanding by more than
     // one button. Otherwise every distant app travels a full slot as
     // the peak passes from the pinned group to the running group.
     const divider = split > 0 ? Math.min(items[split - 1].extent - items[split - 1].inset,
       items[split].extent - items[split].inset) : Infinity;
-    return {vertical, items, body, balance:geometry?.vertical === vertical ? geometry.balance : undefined,
+    return {vertical, items, grips, split, body, balance:geometry?.vertical === vertical ? geometry.balance : undefined,
       start: Math.max(0, start - 4), end: Math.max(0, end - 4),
       stretch, slack, divider, size: body?.[span], duration};
   }
@@ -2795,14 +2823,14 @@ function dockMotion(surface) {
     const available = Math.min(start + end, geometry.divider);
     const squeeze = room && slack ? Math.min(1, Math.max(0, (requested - available) / slack)) : 0;
     const gain = room ? Math.min(1, (available + slack) / requested) : 1;
-    let extraSpace = 0, before = 0, tracked;
+    let extraSpace = 0, tracked;
     for (const item of items) {
       item.lift = item.weight * strength * gain;
       const extra = item.extent * item.lift - strength * squeeze * item.inset;
+      item.start = extraSpace;
       item.advance = extraSpace + extra / 2;
       if (item.button === target) tracked = item;
       extraSpace += extra;
-      if (item.beforeGrip) before += extra;
     }
     // At either end grow inward so the first and last targets stay
     // reachable in a scrolling lane. Keep the middle of the run centred.
@@ -2820,6 +2848,7 @@ function dockMotion(surface) {
     // half a slot. Keep it clear of both resting centres on a fast jump,
     // spending only the space the floating shelf actually has.
     if (room && Number.isFinite(geometry.divider)) {
+      const before = items[geometry.split].start;
       const limit = geometry.divider * .4;
       const gripShift = Math.max(-limit, Math.min(limit, offset + before));
       offset = Math.max(-start, Math.min(end - extraSpace, gripShift - before));
@@ -2835,7 +2864,10 @@ function dockMotion(surface) {
     }
     if (hint.isConnected && !hintFrame) placeHint(tracked, offset);
     if (body) {
-      body.style.setProperty('--grip-shift', (offset + before) + 'px');
+      for (const {grip, gap} of geometry.grips) {
+        const advance = items[gap]?.start ?? extraSpace;
+        grip.style.setProperty('--grip-shift', (offset + advance) + 'px');
+      }
       body.style.setProperty('--handle-shift', (room ? offset : 0) + 'px');
       body.style.setProperty('--dock-offset', (room ? extraSpace * .5 + offset : 0) + 'px');
       body.style.setProperty('--dock-stretch', room ? 1 + extraSpace / size : 1);
@@ -3034,6 +3066,7 @@ function dockMotion(surface) {
       win.removeEventListener('blur', hideHint);
       win.removeEventListener('resize', hideHint);
       reduced.removeEventListener('change', stop);
+      bounds.disconnect();
       reduced.removeEventListener('change', cancelLaunches);
       cancelLaunches();
       win.removeEventListener('blur', stop);
