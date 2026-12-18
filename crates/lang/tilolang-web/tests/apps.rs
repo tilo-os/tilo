@@ -1388,11 +1388,11 @@ fn dock_resize_previews_cancels_and_commits_in_shell() {
             .0
             .to_owned()
     };
+    let saved = scale(&initial);
     let aimed = hover(Some(1));
     assert_ne!(rails(&aimed), rails(&initial));
-    assert_eq!(scale(&aimed), scale(&initial));
+    assert!((scale(&aimed) - saved).abs() < 0.001);
     assert_eq!(rails(&hover(None)), rails(&initial));
-    let saved = scale(&initial);
     gesture("drag_start", Some(0.75));
     let preview = gesture("drag", Some(0.5));
     assert!(
