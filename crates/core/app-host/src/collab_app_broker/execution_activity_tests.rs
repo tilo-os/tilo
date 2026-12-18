@@ -138,6 +138,32 @@ fn request() -> InvokeRequest {
     }
 }
 
+/// The app line and the window use separate sockets. Seeing the id arrive
+/// on the second one wakes the first, but cannot substitute for ownership.
+#[tokio::test]
+async fn an_early_step_waits_for_its_parent_and_checks_who_received_it() {
+    let (state, caller, mut app) = fixture();
+    let line = crate::collab_broker::AppCalls(Arc::clone(&state));
+    let other = Caller::launched("so.tilo.other").in_workspace(caller.workspace().unwrap());
+    let parent = request();
+    let mut early = line.invoke(
+        &other,
+        InvokeRequest {
+            on_behalf_of: Some(parent.invocation),
+            ..request()
+        },
+    );
+    assert!(matches!(early.poll_ready(), PendingPoll::Waiting));
+    let admission = state.action_invoke(&caller, None, None, &parent);
+    assert_eq!(app.try_recv().unwrap().invocation, parent.invocation);
+    assert!(matches!(
+        early.await,
+        Some(Err(ActionCallError::NotPermitted))
+    ));
+    assert!(app.try_recv().is_err());
+    drop(admission);
+}
+
 /// A child step is admitted as its caller. The app that asked for the step
 /// cannot read that caller's records, so the original reply must carry its end.
 #[tokio::test]

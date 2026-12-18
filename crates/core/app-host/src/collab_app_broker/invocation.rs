@@ -56,6 +56,18 @@ pub(crate) fn answered<T>(answer: tilo_actions::remote::Pending<T>) -> T {
 }
 
 impl AppBrokerState {
+    fn awaiting_invocation(&self, running: tilo_actions::InvocationId) -> bool {
+        self.pending_invocations.lock().is_ok_and(|calls| {
+            !calls
+                .values()
+                .any(|call| call.update.invocation() == running)
+        }) && self.completed_invocations.lock().is_ok_and(|calls| {
+            !calls
+                .values()
+                .any(|(_, update)| update.invocation() == running)
+        })
+    }
+
     /// A window can ask about a press over a second connection while the
     /// app's original announcement is still in transit. Wait for that id
     /// to arrive. This does not admit a caller or keep a finished call alive.
@@ -63,16 +75,7 @@ impl AppBrokerState {
     pub async fn wait_for_invocation(&self, running: tilo_actions::InvocationId) {
         let mut changed = self.invocation_changes();
         loop {
-            let waiting = self.pending_invocations.lock().is_ok_and(|calls| {
-                !calls
-                    .values()
-                    .any(|call| call.update.invocation() == running)
-            }) && self.completed_invocations.lock().is_ok_and(|calls| {
-                !calls
-                    .values()
-                    .any(|(_, update)| update.invocation() == running)
-            });
-            if !waiting || changed.changed().await.is_err() {
+            if !self.awaiting_invocation(running) || changed.changed().await.is_err() {
                 return;
             }
         }
@@ -146,6 +149,45 @@ impl AppBrokerState {
         let Some(running) = request.on_behalf_of else {
             return self.action_invoke(caller, None, None, request);
         };
+        // A window announces a press on its collaboration connection. Its
+        // engine can reach this socket first. Wait only for an unseen id.
+        // A completed, cancelled or mismatched parent is never retried.
+        if self.awaiting_invocation(running) {
+            let (reply, answer) = tilo_actions::remote::pending();
+            let (state, caller, request) = (Arc::clone(self), caller.clone(), request.clone());
+            tilo_rt::part().spawn(async move {
+                let delivered = tokio::time::timeout(
+                    std::time::Duration::from_secs(2),
+                    state.wait_for_invocation(running),
+                )
+                .await;
+                if reply.is_abandoned() {
+                    return;
+                }
+                if delivered.is_err() {
+                    reply.complete(Err(tilo_actions::remote::ActionCallError::NotPermitted));
+                } else if let Err(error) = state.held_launch(&caller) {
+                    reply.complete(Err(error));
+                } else {
+                    action_provider::answer_with(
+                        state.continue_app_line(&caller, &request, running),
+                        reply,
+                    );
+                }
+            });
+            return answer;
+        }
+        self.continue_app_line(caller, request, running)
+    }
+
+    fn continue_app_line(
+        self: &Arc<Self>,
+        caller: &tilo_actions::remote::Caller,
+        request: &tilo_actions::remote::InvokeRequest,
+        running: tilo_actions::InvocationId,
+    ) -> tilo_actions::remote::Pending<
+        Result<tilo_actions::remote::InvocationReceipt, tilo_actions::remote::ActionCallError>,
+    > {
         let continued = match (caller.launched_app(), caller.workspace()) {
             (Some(app), Some(workspace)) => self
                 .running_original(app.as_str(), workspace, running)
