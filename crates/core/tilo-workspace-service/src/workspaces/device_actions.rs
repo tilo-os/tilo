@@ -338,6 +338,62 @@ impl DeviceWork {
         })
     }
 
+    /// Read one pending agent admission over the person's own certified session.
+    /// Only the computer keeping it can attest the wording and the record to resolve.
+    fn pending_agent(
+        self: &Arc<Self>,
+        caller: &Caller,
+        read: InvocationId,
+    ) -> Pending<Result<InvocationReceipt, ActionCallError>> {
+        use tilo_server_protocol::agent_requests::{DISPATCH, Question, let_in};
+        self.as_certified(caller, move |work, workspace, cert, caller| {
+            Box::pin(async move {
+                if super::requests::asking_person(&caller, Some(&cert), Some(workspace)).as_ref()
+                    != Ok(work.person())
+                    || !super::asking::answers_on_a_device_of_theirs(&caller, Some(&cert))
+                    || caller.forwarder().is_some()
+                    || caller.is_foreign_device()
+                {
+                    return Err(ActionCallError::NotPermitted);
+                }
+                let workspaces = work
+                    .turns
+                    .get()
+                    .and_then(super::WeakWorkspaces::upgrade)
+                    .ok_or(ActionCallError::UnknownAction)?;
+                let store = workspaces
+                    .asked_store()
+                    .ok_or(ActionCallError::UnknownAction)?;
+                let pending =
+                    store.pending_on_device(DISPATCH, &let_in(), work.person(), work.device());
+                let value = pending
+                    .map(|(record, words)| {
+                        let question = Question {
+                            record,
+                            words,
+                            computer: workspaces.device_cert().device_label.clone(),
+                        };
+                        question
+                            .sign(read, workspaces.host_key())
+                            .map(|signed| serde_json::json!(signed))
+                            .map_err(|error| ActionCallError::InvalidRequest {
+                                reason: error.to_string(),
+                            })
+                    })
+                    .transpose()?;
+                Ok(InvocationReceipt {
+                    invocation: read,
+                    status: tilo_actions::remote::ReceiptStatus::Completed {
+                        output: ActionOutput {
+                            value,
+                            resources: Vec::new(),
+                        },
+                    },
+                })
+            })
+        })
+    }
+
     /// `request`, a person's answer to an asked record, brought by a device of theirs that the
     /// workspace's roster holds: answered here, where the record is kept, by the store's one
     /// rule ([`super::Workspaces::resolve_kept_here`]). The device that keeps a record is the
@@ -2229,6 +2285,9 @@ impl Answers {
                 return self.work.govern(caller, request);
             }
             return Pending::ready(Err(ActionCallError::NotPermitted));
+        }
+        if tilo_server_protocol::agent_requests::is_pending(&request.target) {
+            return self.work.pending_agent(caller, request.invocation);
         }
         if tilo_actions::remote::asked::is_resolve(&request.target) {
             return self.work.resolve(caller, request);

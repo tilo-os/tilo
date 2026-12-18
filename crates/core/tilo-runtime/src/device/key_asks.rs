@@ -18,13 +18,10 @@ use tilo_device_identity::login::{OPEN_VAULT, SEAL_VAULT, SIGN};
 use tilo_invocations::Invocations;
 use tilo_lock::MutexRecover as _;
 use tilo_remote_actions::asked::AskedStore;
+use tilo_server_protocol::agent_requests::{DISPATCH, let_in};
 
 use crate::i18n::{t, t_args};
 
-const DISPATCH: &str = "device-key";
-/// What a program asking to work as the person's agent is kept as asking for.
-const AGENTS: &str = "agents";
-const LET_IN: &str = "letIn";
 /// How long a connection asking to work as the person's agent waits for their answer before it
 /// is told they are still asked: within the time a connection's session is made in.
 const LET_IN_WITHIN: Duration = Duration::from_secs(25);
@@ -147,10 +144,7 @@ impl KeyAsks {
         let (at, answered) = if let Some(asked) = asked {
             asked
         } else {
-            let target = RemoteActionTarget {
-                provider: tilo_device_identity::login::PROVIDER.to_owned(),
-                address: tilo_actions::ActionAddress::new(AGENTS, LET_IN),
-            };
+            let target = let_in();
             let (at, answered, _) = self.ask(target, pid, "asked-program-agent")?;
             (at, answered)
         };

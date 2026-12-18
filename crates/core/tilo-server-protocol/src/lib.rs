@@ -28,6 +28,7 @@
 
 #![deny(rust_2018_idioms)]
 
+pub mod agent_requests;
 pub mod auth;
 pub mod config;
 /// Adding a computer to the person's devices with a one-use ticket: the computer's own daemon

@@ -869,6 +869,34 @@ impl AskedStore {
         true
     }
 
+    /// The oldest question this dispatch is still asking from this device for
+    /// this exact call. Local-only questions never leave their device.
+    #[must_use]
+    pub fn pending_on_device(
+        &self,
+        dispatch: &str,
+        target: &tilo_actions::remote::RemoteActionTarget,
+        person: &[u8; 32],
+        device: &[u8; 32],
+    ) -> Option<(InvocationId, String)> {
+        let person = hex::encode(person);
+        self.kept
+            .lock_recover()
+            .records
+            .iter()
+            .filter(|record| {
+                !record.local
+                    && record.at.device.is_none()
+                    && record.status == Status::Asked
+                    && record.person == person
+                    && record.caller.device_public_key() == Some(device)
+                    && record.dispatch == dispatch
+                    && record.request.target == *target
+            })
+            .min_by_key(|record| record.asked_at_ms)
+            .map(|record| (record.invocation, record.facts.words.clone()))
+    }
+
     /// Every record the dispatch `name` keeps that is asked still, with the target its call
     /// goes to and what the dispatch kept beside it ([`AskedDispatch::context`]): what a
     /// dispatch reads once it started again, to withdraw what asked of something that ended

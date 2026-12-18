@@ -171,3 +171,100 @@ async fn the_hosts_own_answers_go_to_whoever_the_device_acts_as() {
         );
     }
 }
+
+/// Read through the actual device dispatcher in a workspace the browser and
+/// computer share. Only a device of the person gets a verifiable question.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn only_the_persons_device_reads_the_pending_agent() {
+    use crate::workspaces::fixtures::{admit, member_device};
+    use tilo_actions::remote::asked::AskedFacts;
+    use tilo_server_protocol::agent_requests::{DISPATCH, SignedQuestion, let_in, pending};
+
+    let dir = tempfile::tempdir().unwrap();
+    let (key, owner) = hosting_device();
+    let host = test_host(dir.path(), &key, &owner).await;
+    let workspaces = host.workspaces();
+    let own = crate::workspaces::person_workspace::found_named_by_the_fixture(workspaces)
+        .await
+        .unwrap();
+    let workspace = workspaces.create("Team").await.unwrap().workspace;
+    let (_, tab) = member_device(workspaces, &workspace, &owner, 43).await;
+    let guest = admit(workspaces, &workspace, &owner, 44).await;
+    let person = owner.user_public_key;
+    let here = Caller::authenticated(person, owner.device_public_key);
+    let browser = Caller::authenticated(person, tab.device_public_key)
+        .from_another_device()
+        .in_workspace(&workspace);
+    let store = workspaces.asked_store().unwrap();
+    let dispatch: std::sync::Arc<dyn tilo_actions::remote::asked::AskedDispatch> =
+        workspaces.inner.jobs.clone();
+    let records = store.for_dispatch(DISPATCH, std::sync::Arc::downgrade(&dispatch));
+    let ask = |target, words: &str| {
+        let request = InvokeRequest::plain(target, serde_json::Map::new());
+        let at = records
+            .write_asked(
+                &own,
+                &here,
+                &request,
+                &AskedFacts {
+                    words: words.into(),
+                    ..AskedFacts::default()
+                },
+            )
+            .unwrap();
+        (at, request.invocation)
+    };
+    let (other, _) = ask(tilo_server_protocol::device_tickets::target("sign"), "Sign");
+    let (agent, id) = ask(let_in(), "Allow this program?");
+    let read = |caller: Caller| {
+        let dispatch = workspaces.device_actions();
+        async move {
+            let request = InvokeRequest::plain(pending(), serde_json::Map::new());
+            let receipt = dispatch.invoke(&caller, request).await.unwrap()?;
+            let ReceiptStatus::Completed { output } = receipt.status else {
+                panic!("unanswered")
+            };
+            Ok::<_, ActionCallError>((receipt.invocation, output.value))
+        }
+    };
+    for denied in [
+        Caller::authenticated(guest.user_public_key, guest.device_public_key)
+            .in_workspace(&workspace),
+        browser
+            .clone()
+            .delegated_to(tilo_actions::remote::device_agent_id(&person, "editor")),
+        browser.clone().forwarded_by(guest.device_public_key),
+    ] {
+        assert_eq!(read(denied).await, Err(ActionCallError::NotPermitted));
+    }
+    let (query, answer) = read(browser.clone()).await.unwrap();
+    let mut value = answer.unwrap();
+    let proof = |value: &serde_json::Value| {
+        serde_json::from_value::<SignedQuestion>(value.clone()).unwrap()
+    };
+    assert!(
+        proof(&value)
+            .verified(InvocationId::new(), &owner.device_public_key)
+            .is_none()
+    );
+    assert!(
+        proof(&value)
+            .verified(query, &guest.device_public_key)
+            .is_none()
+    );
+    let question = proof(&value)
+        .verified(query, &owner.device_public_key)
+        .unwrap();
+    assert_eq!(question.record, id);
+    assert_eq!(question.words, "Allow this program?");
+    value["question"]["words"] = "Something else".into();
+    assert!(
+        proof(&value)
+            .verified(query, &owner.device_public_key)
+            .is_none()
+    );
+    store.withdraw(&agent, "exited");
+    assert!(read(browser).await.unwrap().1.is_none());
+    store.withdraw(&other, "exited");
+    host.shutdown().await;
+}
