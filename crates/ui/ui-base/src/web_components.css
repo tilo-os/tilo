@@ -2173,6 +2173,7 @@ button.w-change-mark {
 /* The running step borrows the return button's space. Keep its localized
    action name in the accessibility tree and leave unread navigation intact. */
 .w-conversation > .w-history-jump[data-show~="latest"] > .w-btn:has(.w-current-step) {
+  flex: 0 1 auto;
   display: inline-flex;
   min-width: 0;
   color: var(--tilo-accent-ink, var(--tilo-accent));
@@ -2187,6 +2188,20 @@ button.w-change-mark {
       background: currentColor;
       border-radius: 50%;
     }
+  }
+  & > .w-parallel-count {
+    flex: none;
+    border-radius: 999px;
+    padding: 2px 6px;
+    background: color-mix(in srgb, currentColor 10%, transparent);
+    font-size: 12px;
+    font-variant-numeric: tabular-nums;
+    direction: ltr;
+  }
+  & .w-request-reason {
+    color: var(--tilo-text-dim);
+    font-weight: 400;
+    &::before { content: " · "; }
   }
   & > .w-jump-action {
     position: absolute;

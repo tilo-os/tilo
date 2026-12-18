@@ -913,8 +913,10 @@ function composeHistory(root) {
     if (latest && (!rowTotal || Number(rowStart) + Number(rowCount) >= Number(rowTotal))) {
       const reply = list.lastElementChild;
       const call = ':scope.w-msg[data-agent] > .w-col > .w-col > ';
-      const request = reply?.querySelector(call + '.w-card:not(.interactive) > .w-card-head > .w-card-title');
-      const step = request ?? reply?.querySelector(call + '.w-row > .w-spinner.inline + .w-text.role-caption.fill');
+      const requests = reply?.querySelectorAll(call + '.w-card:not(.interactive) > .w-card-head > .w-card-title');
+      const request = requests?.[0];
+      const steps = request ? requests : reply?.querySelectorAll(call + '.w-row > .w-spinner.inline + .w-text.role-caption.fill');
+      const step = steps?.[0];
       if (step?.textContent.trim()) {
         const label = pane.ownerDocument.createElement('span');
         label.className = 'w-current-step';
@@ -928,6 +930,15 @@ function composeHistory(root) {
           review.type = 'button';
           review.className = 'w-btn';
           review.dataset.jump = 'review';
+          const reason = card.querySelector(':scope > .w-card-body > .role-subheading')?.textContent.trim();
+          if (reason) {
+            const summary = pane.ownerDocument.createElement('span');
+            summary.className = 'w-request-reason';
+            summary.dir = 'auto';
+            summary.textContent = reason;
+            review.title = label.textContent + ' — ' + reason;
+            label.append(summary);
+          }
           review.append(label);
           // Keep the existing keyboard target in its original slot when
           // a request arrives while the reader is about to return.
@@ -941,6 +952,12 @@ function composeHistory(root) {
           ring.setAttribute('aria-hidden', 'true');
           latest.title = action.textContent + ' — ' + label.textContent;
           latest.replaceChildren(action, ring, label, ...latest.querySelectorAll(':scope > .tilo-glyph'));
+        }
+        if (steps.length > 1) {
+          const more = pane.ownerDocument.createElement('span');
+          more.className = 'w-parallel-count';
+          more.textContent = '+' + (steps.length - 1);
+          label.after(more);
         }
       }
     }
@@ -4612,9 +4629,16 @@ export function mountTilolangApp({
         let frame;
         const history = pane.parentElement?.matches('.w-conversation') ? pane.parentElement : list.parentElement;
         const jump = history.querySelector(':scope > .w-history-jump');
-        let opening;
+        let opening, request, followEnd = false;
         const refresh = () => {
           state.marker = list.querySelector(':scope > [data-unread]');
+          const card = list.lastElementChild?.querySelector('[data-step-request]');
+          if (card !== request) {
+            request = card;
+            followEnd = false;
+            // Even a same-height replacement can introduce a new decision.
+            if (state.pinned) pin();
+          }
           state.earlier = Number(list.dataset.rowStart) > 0;
           state.later = Number(list.dataset.rowStart) + Number(list.dataset.rowCount) < Number(list.dataset.rowTotal);
           if (opening && !list.contains(opening)) opening = null;
@@ -4669,7 +4693,11 @@ export function mountTilolangApp({
           state.pinned = !state.later &&
             (atPin || pane.scrollHeight - pane.clientHeight - pane.scrollTop <= released + 2);
           if (!state.pinned) stopGlide();
-          else if (!atPin) state.pinTop = pane.scrollTop;
+          else if (!atPin) {
+            state.pinTop = pane.scrollTop;
+            // Reaching the end by hand wins over framing this request.
+            if (request) followEnd = true;
+          }
           showJump();
           if (!frame && !state.pinned && (state.earlier || state.later)) {
             frame = doc.defaultView.requestAnimationFrame(() => {
@@ -4696,7 +4724,7 @@ export function mountTilolangApp({
           // Reveal the reason before the choices, even if a request is
           // taller than the pane. Never focus a decision button.
           if (action === 'review' && jump.dataset.show?.split(' ').includes('latest')) {
-            const card = list.lastElementChild?.querySelector('[data-step-request]');
+            const card = request;
             if (!card) return;
             cancelJump();
             card.focus({preventScroll:true});
@@ -4722,7 +4750,10 @@ export function mountTilolangApp({
             : pane.scrollHeight;
           const reduce = doc.defaultView.matchMedia('(prefers-reduced-motion: reduce)').matches;
           // Avoid scrolling through virtual spacers and triggering extra page requests.
-          if (action === 'latest') latestTop = pane.scrollHeight - pane.clientHeight;
+          if (action === 'latest') {
+            followEnd = true;
+            latestTop = pane.scrollHeight - pane.clientHeight;
+          }
           pane.scrollTo({top, behavior:reduce || acrossPages ? 'instant' : 'smooth'});
           if (reduce) finishJump();
           if (acrossPages) {
@@ -4790,8 +4821,14 @@ export function mountTilolangApp({
           height = h;
           // Collapsing history can bring the end into view without a scroll.
           if (!state.pinned) return track();
-          const to = pane.scrollHeight - h;
           const from = pane.scrollTop;
+          let to = pane.scrollHeight - h;
+          // A short pane may only fit the buttons at the end of a decision.
+          // Follow the reason instead, until the reader scrolls or it resolves.
+          if (request && !followEnd) {
+            const top = from + request.getBoundingClientRect().top - pane.getBoundingClientRect().top;
+            to = Math.min(to, Math.max(0, top - 12));
+          }
           if (same && motion.matches && reply?.matches('.w-msg[data-agent]') &&
               to - from > 1 && to - from <= Math.min(96, h / 3) &&
               Math.abs(from - state.pinTop) <= 1) {
@@ -4827,6 +4864,7 @@ export function mountTilolangApp({
         list.addEventListener('focusin', revealStep);
         resize.observe(pane);
         if (pane !== list) resize.observe(list);
+        request = list.lastElementChild?.querySelector('[data-step-request]');
         pin();
       } else {
         // Only animate a single appended message. A history load, a token in

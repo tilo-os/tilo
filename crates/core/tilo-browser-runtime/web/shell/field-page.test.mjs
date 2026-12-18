@@ -4320,14 +4320,16 @@ test('Assistant shows the current step on the way back to the live reply', async
       await frame();
       const height = jump.offsetHeight;
       const title = 'Checking the release date against the team calendar ' + 'x'.repeat(180);
-      show(title);
+      show(title, 2, '<div class="w-row"><span class="w-spinner inline"></span>' +
+        '<span class="w-text role-caption fill">Checking tasks</span></div>');
       await frame();
       const bounds = jump.getBoundingClientRect();
       const steady = pane.scrollTop === 120 && document.activeElement === draft &&
         draft.selectionStart === 2 && draft.selectionEnd === 5;
       const fitted = height >= 44 && height === bounds.height && bounds.right <= 320 &&
         bounds.bottom <= draft.getBoundingClientRect().top && jump.scrollWidth <= jump.clientWidth;
-      const current = jump.textContent.includes(title) && jump.textContent.includes('Zum Ende') &&
+      const current = jump.querySelector('.w-parallel-count')?.textContent === '+1' &&
+        jump.textContent.includes(title) && jump.textContent.includes('Zum Ende') &&
         !jump.querySelector('[role=status]') && !jump.getAnimations({subtree:true}).length;
       jump.focus();
       show('');
@@ -4361,11 +4363,43 @@ test('Assistant shows the current step on the way back to the live reply', async
       show('');
       await frame();
       const cleared = !app.surface.querySelector('[data-jump=review]');
-      return {steady, fitted, current, done, paged, returned, separate, safe, cleared};
+      const pending = '<section class="w-card"><header class="w-card-head">' +
+        '<h3 class="w-card-title">Approval needed</h3></header><div class="w-card-body">' +
+        '<span class="w-text role-subheading">Send the revised plan to Mia?</span>' +
+        '<div style="min-height:720px">Details</div><button>Send</button></div></section>';
+      pane.scrollTop = pane.scrollHeight;
+      await frame();
+      draft.focus();
+      draft.setSelectionRange(1, 4);
+      show('', 2, pending + pending);
+      await frame();
+      const offset = () => pane.querySelector('.w-card').getBoundingClientRect().top - pane.getBoundingClientRect().top;
+      const framed = offset() >= 0 && offset() < 20 && document.activeElement === draft &&
+        draft.selectionStart === 1 && draft.selectionEnd === 4;
+      pane.scrollTop = 120;
+      await frame();
+      const chip = app.surface.querySelector('[data-jump=review]');
+      const parallel = chip.textContent.includes('Send the revised plan to Mia?') &&
+        chip.querySelector('.w-parallel-count')?.textContent === '+1' &&
+        chip.getBoundingClientRect().right <= 320 && chip.scrollWidth <= chip.clientWidth;
+      jump.click();
+      await frame();
+      show('', 2, pending.replace('720px', '780px') + pending);
+      await frame();
+      const end = pane.scrollHeight - pane.scrollTop - pane.clientHeight <= 1;
+      show('');
+      await frame();
+      show('', 2, pending);
+      await frame();
+      const next = offset() >= 0 && offset() < 20;
+      show('');
+      await frame();
+      const resumed = pane.scrollHeight - pane.scrollTop - pane.clientHeight <= 1;
+      return {steady, fitted, current, done, paged, returned, separate, safe, cleared, framed, parallel, end, next, resumed};
     } finally { app.dispose(); }
   })()`);
   assert.deepEqual(result, {steady:true, fitted:true, current:true, done:true, paged:true, returned:true,
-    separate:true, safe:true, cleared:true});
+    separate:true, safe:true, cleared:true, framed:true, parallel:true, end:true, next:true, resumed:true});
 });
 
 test('Assistant keeps long activity accessible while reading earlier replies', async t => {
