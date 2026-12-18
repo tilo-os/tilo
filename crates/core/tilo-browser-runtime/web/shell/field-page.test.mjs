@@ -6529,6 +6529,21 @@ test('a job moving into history keeps keyboard access without pulling a reader b
   };
   await enter();
   assert.deepEqual(await tab.evaluate('calls'), [['menu_toggle','menuA']]);
+  const replying = await tab.evaluate(`(()=>{
+    const edit = jobs(false).replace('height:72px', 'height:144px').replace(
+      '<button data-k="menuA" data-a="menu_toggle">Actions</button>',
+      '<textarea class="w-rich-input" data-submit="1" data-a="edit" data-k="draft">Saved</textarea>');
+    app.setReading('jobs', edit);
+    const field = document.activeElement;
+    const other = document.querySelector('[data-k="activeB"]');
+    const animated = other.getAnimations().some(a=>a.id==='card-settle');
+    if (field.tagName !== 'TEXTAREA') return [field.tagName];
+    const caret = field.selectionStart;
+    field.setSelectionRange(1, 3);
+    app.setReading('jobs', edit.replace('History', 'Earlier jobs'));
+    return [caret, animated, document.activeElement===field, field.selectionStart, field.selectionEnd];
+  })()`);
+  assert.deepEqual(replying, [5,true,true,1,3]);
   const moved = await tab.evaluate(`(()=>{
     app.setReading('jobs',jobs(true));
     const job = document.activeElement;

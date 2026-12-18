@@ -1251,7 +1251,16 @@ function updateCardGroups(pane, next, active, preserveInputValue) {
   const moved = current.length !== incoming.length || current.some((card, i) =>
     card.dataset.resource !== incoming[i].dataset.resource ||
     card.parentElement.dataset.k !== incoming[i].parentElement.dataset.k);
-  const animate = moved && current.length <= 100 && incoming.length <= 100 &&
+  // Opening an inline reply changes a card's height without moving it
+  // between groups. Measure neighbours only on open/close, never per edit.
+  const editor = 'textarea.w-rich-input[data-submit]';
+  const nextCard = follow && (moved
+    ? [...incoming].find(card => card.dataset.resource === focused.dataset.resource)
+    : incoming[current.indexOf(focused)]);
+  const composing = follow && !!focused.querySelector(editor);
+  const opens = nextCard && !composing && active.matches('button') && !!nextCard.querySelector(editor);
+  const closes = composing && !nextCard?.querySelector(editor);
+  const animate = (moved || opens || closes) && current.length <= 100 && incoming.length <= 100 &&
     !doc.defaultView.matchMedia('(prefers-reduced-motion: reduce)').matches;
   const before = new Map();
   if (animate || (follow && moved)) {
@@ -1273,9 +1282,14 @@ function updateCardGroups(pane, next, active, preserveInputValue) {
   if (restore || (follow && moved && doc.activeElement === active)) {
     const matches = cards.filter(card => card.dataset.resource === focused.dataset.resource);
     if (matches.length === 1) {
-      if (restore) matches[0].focus({preventScroll:true});
+      const field = opens && restore && matches[0].querySelector(editor);
+      if (restore) (field || matches[0]).focus({preventScroll:true});
+      if (field) {
+        field.setSelectionRange(field.value.length, field.value.length);
+        revealOverviewRow(field);
+      }
       // A user may have scrolled away from their last keyboard target.
-      if (before.has(focused.dataset.resource)) revealOverviewRow(matches[0]);
+      if (!field && before.has(focused.dataset.resource)) revealOverviewRow(matches[0]);
     }
   }
   if (!animate || !before.size) return;
