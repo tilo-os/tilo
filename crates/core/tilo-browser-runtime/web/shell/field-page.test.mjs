@@ -5017,8 +5017,9 @@ test('Assistant keeps the first draft focused as it settles below the reply', as
       const show = body => app.setReading('thread', '<div class="w-nav-main" style="width:768px;height:680px;flex:none">' +
         '<div class="w-docked"><div class="w-docked-content">' + body +
         '</div><div class="w-docked-foot"><div class="w-row">' +
-        '<div class="w-col" style="width:100%;max-width:40rem"><div class="w-col"><div class="w-row">' +
-        '<textarea class="w-input w-rich-input" data-k="draft">Draft</textarea></div></div></div></div></div></div></div>');
+        '<div class="w-col" style="width:100%;max-width:40rem"><div class="w-col" style="gap:6px"><div class="w-row">' +
+        '<textarea rows="1" class="w-input w-rich-input" data-submit data-k="draft">Draft</textarea>' +
+        '<button class="w-btn icon-only">Send</button></div><div class="w-row">Attach</div></div></div></div></div></div></div>');
       try {
         show('<div class="w-col"><div class="w-col"><div class="w-empty inline">Welcome</div>' +
           '<div class="w-col"><button class="w-btn" data-fill>Catch up</button></div></div></div>');
@@ -5028,7 +5029,7 @@ test('Assistant keeps the first draft focused as it settles below the reply', as
         field.focus({preventScroll:true});
         field.setSelectionRange(1, 3);
         const y = node => node.getBoundingClientRect().top;
-        const grid = app.surface.querySelector('button').parentElement;
+        const grid = app.surface.querySelector('button[data-fill]').parentElement;
         const draft = field.closest('.w-col').getBoundingClientRect();
         const bounds = grid.getBoundingClientRect();
         const inset = parseFloat(getComputedStyle(grid).paddingInlineStart);
@@ -5036,15 +5037,15 @@ test('Assistant keeps the first draft focused as it settles below the reply', as
           throw Error('Draft edges diverged from suggestions ' + [bounds.width, inset, draft.width]);
         }
         const centered = y(app.surface.querySelector('.w-empty')) < y(field) &&
-          y(field) < y(app.surface.querySelector('button'));
+          y(field) < y(app.surface.querySelector('button[data-fill]'));
         // Opening a navigation rail reduces the conversation width without
         // changing the viewport. Keep typing in place until the first reply.
         foot.parentElement.parentElement.style.width = '560px';
         const besideRail = y(app.surface.querySelector('.w-empty')) < y(field) &&
-          y(field) < y(app.surface.querySelector('button'));
+          y(field) < y(app.surface.querySelector('button[data-fill]'));
         const pane = foot.parentElement.parentElement;
         pane.style.height = '510px';
-        const starter = app.surface.querySelector('button');
+        const starter = app.surface.querySelector('button[data-fill]');
         if (y(field) >= y(starter) || starter.getBoundingClientRect().bottom > pane.getBoundingClientRect().bottom) {
           throw Error('A short desktop split displaced the draft or clipped its starter');
         }
@@ -5059,31 +5060,43 @@ test('Assistant keeps the first draft focused as it settles below the reply', as
         pane.style.height = '680px';
         const transcript = '<div class="w-vlist" data-follow-end="true"><div class="w-msg">Hello</div></div>' +
           '<div class="w-history-jump"></div>';
-        const origin = y(foot);
+        const panel = field.closest('.w-col');
+        const tools = panel.lastElementChild;
+        const origin = [field, tools].map(y);
         show(transcript);
         const history = app.surface.querySelector('.w-conversation');
         const move = foot.getAnimations()[0];
         const reveal = history.getAnimations()[0];
+        const shrink = panel.getAnimations().find(a => a.effect.getKeyframes().some(k => 'rowGap' in k));
         if (!${reduced}) {
-          for (const motion of [move, reveal]) {
+          for (const motion of [move, reveal, shrink]) {
             motion.pause();
             motion.currentTime = 0;
           }
-          if (Math.abs(y(foot) - origin) > 1) throw Error('Composer jumped on send');
+          if ([field, tools].some((node, i) => Math.abs(y(node) - origin[i]) > 1)) {
+            throw Error('Draft or attachment controls jumped on send');
+          }
+          const viewportHeight = history.clientHeight;
+          let previous = y(tools);
           // Hit testing follows the visible transcript edge, even while a
           // long first message would extend behind the moving composer.
           for (const time of [24, 65, 110]) {
-            move.currentTime = reveal.currentTime = time;
+            move.currentTime = reveal.currentTime = shrink.currentTime = time;
+            if (y(tools) <= previous || history.clientHeight !== viewportHeight) {
+              throw Error('Tools reversed or transcript resized during send');
+            }
+            previous = y(tools);
             const x = history.getBoundingClientRect().left + 10;
             const inside = dy => document.elementsFromPoint(x, y(foot) + dy).includes(history);
             if (!inside(-2) || inside(2)) throw Error('Transcript crossed the composer at ' + time);
           }
         }
         show(transcript.replace('Hello', 'Hello again'));
-        const once = ${reduced} ? !move && !reveal : foot.getAnimations()[0] === move &&
+        const once = ${reduced} ? !move && !reveal && !shrink : foot.getAnimations()[0] === move &&
           history.getAnimations()[0] === reveal;
         move?.finish();
         reveal?.finish();
+        shrink?.finish();
         return {centered, besideRail, once, focused:document.activeElement === field && field.selectionStart === 1 &&
           field.selectionEnd === 3, pinned:y(foot) > y(foot.parentElement) + 500};
       } finally {

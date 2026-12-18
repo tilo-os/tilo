@@ -889,13 +889,30 @@ function appendedReply(list, previous, last) {
   return list.children[i] === previous;
 }
 
+function draftPanel(foot) {
+  const panel = foot.querySelector('.w-col:has(> .w-row > textarea.w-rich-input):has(> .w-row + .w-row)');
+  return panel ?? foot;
+}
+
 function settleDraft(foot, start) {
   const transcript = foot.parentElement?.querySelector(':scope > :is(.w-conversation, .w-docked-content):has([data-follow-end])');
   if (!transcript) return;
-  const dy = start - foot.getBoundingClientRect().top;
+  const panel = draftPanel(foot);
+  const end = panel.getBoundingClientRect();
+  const dy = start.top - end.top;
   if (Math.abs(dy) <= 1) return;
   const timing = {duration:240, easing:'cubic-bezier(.2,.8,.2,1)'};
   foot.animate([{translate:'0 ' + dy + 'px'}, {translate:'0 0'}], timing);
+  // The first prompt has a taller field. Let the tools follow its bottom
+  // edge without stretching the text or resizing the scrollport each frame.
+  const extra = start.height - end.height;
+  if (extra > 1 && panel !== foot && panel.childElementCount === 2) {
+    const gap = parseFloat(panel.ownerDocument.defaultView.getComputedStyle(panel).rowGap) || 0;
+    panel.animate([
+      {rowGap:gap + extra + 'px', marginBottom:-extra + 'px'},
+      {rowGap:gap + 'px', marginBottom:'0px'},
+    ], timing);
+  }
   if (dy >= 0) return;
   // Reveal only the space above the moving composer. Clipping the viewport
   // leaves scroll anchoring, selection and the size of the reply untouched.
@@ -5535,7 +5552,7 @@ export function mountTilolangApp({
       && lastRenderedHtml.includes('w-empty inline')
       && surface.querySelector('.w-docked-content:has(.w-empty.inline) + .w-docked-foot');
     const start = firstDraft && doc.defaultView.matchMedia('(prefers-reduced-motion: no-preference)').matches
-      ? firstDraft.getBoundingClientRect().top : null;
+      ? draftPanel(firstDraft).getBoundingClientRect() : null;
     lastRenderedHtml = html;
     const active = doc.activeElement;
     if (!flights && (html.includes('data-flight-to') || html.includes('data-landing'))) flights = windowFlights(surface, sendWebCmd);
