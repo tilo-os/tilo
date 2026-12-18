@@ -1380,10 +1380,9 @@ impl WasmPeer {
         use tilo_actions::remote::{Caller, ReceiptStatus};
         self.revocation.ensure_active().map_err(js_error)?;
         let person = hex::encode(self.own_cert.user_public_key);
-        let scope = workspace.to_string();
         if self
             .handle
-            .workspace_devices(&scope)
+            .workspace_devices(&workspace.to_string())
             .get(&hex::encode(computer))
             != Some(&person)
         {
@@ -1391,9 +1390,15 @@ impl WasmPeer {
                 "the computer has not joined this workspace as you",
             ));
         }
-        let api = crate::peer_sync::actions_to(self.id, workspace, Some(computer))
+        // The current workspace tells us which computer joined. The program's
+        // question and its answer belong to the person's own workspace, even
+        // when the computer keeps no local copy of the one on screen.
+        let own = WorkspaceId::from(collab_types::person_workspace(
+            &self.own_cert.user_public_key,
+        ));
+        let api = crate::peer_sync::actions_to(self.id, own, Some(computer))
             .ok_or_else(|| js_error("this page holds no session"))?;
-        let caller = Caller::local_person(person).in_workspace(&scope);
+        let caller = Caller::local_person(person).in_workspace(own.to_string());
         let receipt = api
             .invoke(&caller, request)
             .await

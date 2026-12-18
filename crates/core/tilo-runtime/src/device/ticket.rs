@@ -47,7 +47,7 @@ use tilo_device_identity::login::{
 };
 use tilo_identity::store::SigningIdentity;
 use tilo_lock::MutexRecover as _;
-use tilo_peer_state::actions::{ActionService, NoActions};
+use tilo_peer_state::actions::ActionService;
 use tilo_session_client::device::Device as Entered;
 use tilo_user_identity::DeviceCert;
 
@@ -1806,11 +1806,15 @@ impl Tickets {
             .here()
             .await
             .ok_or_else(|| anyhow!(tilo_api::daemon::enter::NO_SERVER_YET))?;
-        let key = self.0.key.clone();
         let issuer = tilo_api::daemon::enter::address_of(&ticket.issuer)?;
         let dialed = tilo_server_client::ServerAddress::at(issuer);
-        let service = ActionService::new(key, Arc::new(NoActions));
-        let device = Arc::new(service.remote(&self.0.endpoint, &dialed.addr(), &here.workspace));
+        // The host can send a request back over the link this opens, even
+        // after a login progress report finishes. Answer it as the daemon.
+        let device = Arc::new(self.0.service.remote(
+            &self.0.endpoint,
+            &dialed.addr(),
+            &here.workspace,
+        ));
         let Value::Object(argument) = argument else {
             bail!("a device action asks with its arguments");
         };

@@ -21,7 +21,7 @@ use tilo_device_identity::login::{
     APPROVE, PENDING, PROVIDER, RENAME, REPORTED, RESOURCE, REVOKE, UPDATE,
 };
 use tilo_lock::MutexRecover as _;
-use tilo_peer_state::actions::{ActionService, NoActions};
+use tilo_peer_state::actions::ActionService;
 use tilo_server_protocol::device_tickets;
 
 use std::sync::Arc;
@@ -160,8 +160,8 @@ impl Tickets {
         let Value::Object(argument) = args.clone() else {
             bail!("a device action asks with its arguments");
         };
-        let service = ActionService::new(self.0.key.clone(), std::sync::Arc::new(NoActions));
-        let remote = std::sync::Arc::new(service.remote(&self.0.endpoint, &addr, &workspace));
+        let remote =
+            std::sync::Arc::new(self.0.service.remote(&self.0.endpoint, &addr, &workspace));
         let request = InvokeRequest {
             asks: false,
             on_behalf_of: None,
