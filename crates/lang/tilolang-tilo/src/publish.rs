@@ -3438,6 +3438,14 @@ fn edited_passage(
     };
     let wire = wire_of(rich);
     let affected = wire.blocks.get(place..end).ok_or("The passage moved.")?;
+    // A stale position can still be in bounds. If the displayed paragraph is
+    // elsewhere, never rebase its edit onto a neighbour or follow it silently.
+    if let [current] = affected
+        && current.text != before
+        && wire.blocks.iter().any(|other| other.text == before)
+    {
+        return Err("The passage moved. Search again for its block address.".to_owned());
+    }
     let blocks = crate::paragraph::splice(affected, before, text)?;
     let mut replacement = value_of(&tilo_ui_graph::rich::RichText {
         blocks,
@@ -3621,7 +3629,7 @@ fn block_edit_type(
         params.push(ActionParam::optional_owned(
             "before".to_owned(),
             ParamType::Text,
-            "Displayed plain lines to splice, starting at block".to_owned(),
+            "Displayed plain lines to splice at the zero-based block address. Use the block returned by search, not a display line number.".to_owned(),
         ));
     }
     let spec = ActionSpec::typed_on(

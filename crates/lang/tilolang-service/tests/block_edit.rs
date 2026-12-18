@@ -256,3 +256,197 @@ fn an_agent_puts_a_paragraph_in_and_removes_one_by_their_addresses() {
         "the refusal says which place the text does not hold: {refused:?}"
     );
 }
+
+#[test]
+fn note_search_lines_and_block_addresses_target_the_same_paragraph() {
+    let (mut service, note, label, _) = notebook();
+    let edit = |service: &mut ResourceService, block: &str, before: &str, text: &str| {
+        service.invoke_for(
+            &agent(),
+            "",
+            &label,
+            "edit-block",
+            &args(json!({
+                "block": block, "before": before, "text": text
+            })),
+        )
+    };
+    for (i, words) in ["Crates", "Labels", "Badges"].iter().enumerate() {
+        service
+            .invoke_for(
+                &agent(),
+                "",
+                &label,
+                "edit-block",
+                &args(json!({"block": format!("body.{i}"), "text": words})),
+            )
+            .unwrap();
+        service.settle();
+    }
+    let tilo_service::Started::Done(found) = service
+        .invoke_for(
+            &agent(),
+            "",
+            &label,
+            "find_text",
+            &args(json!({"text":"s"})),
+        )
+        .unwrap()
+    else {
+        panic!("the search completes")
+    };
+    let matches = found.value.unwrap();
+    let hits = matches.as_array().unwrap();
+    assert_eq!(hits.len(), 3);
+    for (i, words) in ["Crates", "Labels", "Badges"].iter().enumerate() {
+        assert_eq!(hits[i]["at"], i + 1);
+        assert_eq!(hits[i]["words"], *words);
+        assert_eq!(hits[i]["block"], format!("{label}#body.{i}"));
+    }
+    let original = body(&service, &note);
+    for wrong in ["body.1", "body.3", "another#body.0"] {
+        assert!(
+            edit(&mut service, wrong, "Crates", "Crates packed").is_err(),
+            "{wrong}"
+        );
+        assert_eq!(body(&service, &note), original);
+    }
+    for hit in hits {
+        let words = hit["words"].as_str().unwrap();
+        let block = hit["block"].as_str().unwrap();
+        edit(&mut service, block, words, &format!("{words} ready")).unwrap();
+        service.settle();
+    }
+    assert_eq!(
+        paragraphs(&service, &note),
+        ["Crates ready", "Labels ready", "Badges ready"]
+    );
+    // An insertion moves the hit. The new paragraph at its old address has
+    // the same length and final word, so the text diff alone could rebase.
+    service
+        .invoke_for(
+            &agent(),
+            "",
+            &label,
+            "insert-block",
+            &args(json!({"block":"body.0","text":"Lights ready"})),
+        )
+        .unwrap();
+    service.settle();
+    let moved = body(&service, &note);
+    assert!(
+        edit(
+            &mut service,
+            "body.0",
+            "Crates ready",
+            "Crates ready packed"
+        )
+        .is_err()
+    );
+    assert_eq!(body(&service, &note), moved);
+
+    // Two appends based on the same earlier reading still compose.
+    edit(&mut service, "body.1", "Crates", "Crates packed").unwrap();
+    service.settle();
+    assert_eq!(
+        paragraphs(&service, &note),
+        [
+            "Lights ready",
+            "Crates ready packed",
+            "Labels ready",
+            "Badges ready"
+        ]
+    );
+}
+
+#[test]
+fn retrying_a_displayed_paragraph_edit_never_inserts_the_same_text_twice() {
+    let (mut service, note, label, _) = notebook();
+    let edit = |service: &mut ResourceService, before: &str, text: &str| {
+        service.invoke_for(
+            &agent(),
+            "",
+            &label,
+            "edit-block",
+            &args(json!({
+                "block": format!("{label}#body.0"), "before": before, "text": text
+            })),
+        )
+    };
+    for wanted in ["Crates ready today", "Crates now ready"] {
+        service
+            .invoke_for(
+                &agent(),
+                "",
+                &label,
+                "edit-block",
+                &args(json!({"block":"body.0","text":"Crates ready"})),
+            )
+            .unwrap();
+        service.settle();
+        edit(&mut service, "Crates ready", wanted).unwrap();
+        service.settle();
+        let saved = body(&service, &note);
+        assert_eq!(saved.blocks[0].text, wanted);
+        let versions = service.host().store().versions(&note).unwrap().len();
+        let retry = edit(&mut service, "Crates ready", wanted);
+        service.settle();
+        assert_eq!(body(&service, &note).blocks[0].text, wanted);
+        assert!(retry.is_err());
+        assert_eq!(body(&service, &note), saved);
+        assert_eq!(
+            service.host().store().versions(&note).unwrap().len(),
+            versions
+        );
+    }
+    // The same words can still be inserted intentionally from a fresh reading.
+    edit(&mut service, "Crates now ready", "Crates now now ready").unwrap();
+    service.settle();
+    let fresh = "Crates now now ready";
+    assert_eq!(paragraphs(&service, &note)[0], fresh);
+
+    // Two independent replacements from that same reading still compose.
+    edit(&mut service, fresh, "Boxes now now ready").unwrap();
+    service.settle();
+    edit(&mut service, fresh, "Crates now now shipped").unwrap();
+    service.settle();
+    assert_eq!(paragraphs(&service, &note)[0], "Boxes now now shipped");
+}
+
+#[test]
+fn two_people_can_append_the_same_words_to_a_note() {
+    let (ada, _) = Replica::new("ada", Workspace::new(), &[DISCUSSION, NOTES]);
+    let root = ada.root(APP);
+    ada.commit();
+    let note = target(&ada.call(
+        APP,
+        "new_note",
+        vec![
+            Value::resource(&root),
+            Value::text("Dispatch"),
+            Value::text("Crates"),
+        ],
+    ));
+    ada.commit();
+    let ben = ada.fork("ben", &[DISCUSSION, NOTES]);
+    assert_eq!(
+        ada.host.runtime().read(&note, "body").unwrap(),
+        ben.host.runtime().read(&note, "body").unwrap()
+    );
+    for writer in [&ada, &ben] {
+        writer.call(
+            APP,
+            "append_to_note",
+            vec![
+                Value::resource(&root),
+                Value::text("Dispatch"),
+                Value::text("Ready"),
+            ],
+        );
+        writer.commit();
+    }
+    ada.sync_with(&ben);
+    for replica in [ada.into_service("ada"), ben.into_service("ben")] {
+        assert_eq!(paragraphs(&replica, &note), ["Crates", "Ready", "Ready"]);
+    }
+}

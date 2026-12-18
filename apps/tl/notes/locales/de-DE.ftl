@@ -374,6 +374,9 @@ d-dxxdlopq = Bei
 d-2vlaqp45 = Wörter
     .doc = Die Wörter des Absatzes.
 
+d-h47s7ymk = Block
+    .doc = Die Adresse des Absatzes, die du bei dieser Notiz unverändert an `edit-block` übergibst.
+
 d-cvwcei36-filter-at = Bei
 
 d-pjxiode5 = Einrücken

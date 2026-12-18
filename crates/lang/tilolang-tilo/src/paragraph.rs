@@ -4,6 +4,26 @@ use tilolang_runtime::textdiff::diff;
 
 const CONFLICT: &str = "This passage changed. Copy your edit before reopening the note.";
 
+fn edge_matches(before: &str, current: &str, at: usize, len: usize) -> bool {
+    // A boundary insertion has no deleted characters to overlap. A common
+    // character (the final s of Crates and Labels) is not enough to attach
+    // it to a replacement paragraph. Concurrent insertions keep all the
+    // original text and can still be ordered by the usual offset transform.
+    if at == 0 {
+        before
+            .split_whitespace()
+            .next()
+            .is_none_or(|word| current.trim_start().starts_with(word))
+    } else if at == len {
+        before
+            .split_whitespace()
+            .next_back()
+            .is_none_or(|word| current.trim_end().ends_with(word))
+    } else {
+        true
+    }
+}
+
 /// Apply a textarea change to the current paragraphs, keeping their marks.
 /// Independent splices use offsets in the common, displayed text.
 ///
@@ -28,9 +48,20 @@ pub fn splice(blocks: &[Block], before: &str, written: &str) -> Result<Vec<Block
         }
     }
     let remote = diff(before, &block.text);
+    let removed = remote.iter().any(|change| change.delete != 0);
+    let len = before.chars().count();
     for change in diff(before, written).iter().rev() {
+        if removed && change.delete == 0 && !edge_matches(before, &block.text, change.at, len) {
+            return Err(CONFLICT);
+        }
         let mut at = change.at;
         for other in &remote {
+            // A zero-width insertion overlaps no deleted range. If the live
+            // text already has this exact splice at the same original offset,
+            // the displayed edit is stale. Distinct insertions still compose.
+            if change == other {
+                return Err(CONFLICT);
+            }
             if other.at.checked_add(other.delete).ok_or(CONFLICT)? <= change.at {
                 at = at
                     .checked_add(other.insert.chars().count())
@@ -126,5 +157,21 @@ mod tests {
         assert_eq!(lines.len(), 2);
         let remote = splice(&lines, "\n", "Lake\n").unwrap();
         assert!(splice(&remote[..1], "Hill", "Pond").is_err());
+    }
+
+    #[test]
+    fn a_stale_insertion_needs_its_paragraph() {
+        let blocks = |text: &str| wire_of(&RichValue::from_markdown(text).unwrap()).blocks;
+        assert!(splice(&blocks("Stage"), "Doors", "Doors Ada").is_err());
+        assert!(splice(&blocks("Stage"), "Doors", "Ada Doors").is_err());
+        assert!(splice(&blocks("Labels"), "Crates", "Crates packed").is_err());
+        assert_eq!(
+            splice(&blocks("Doors Mia"), "Doors", "Doors Ada").unwrap()[0].text,
+            "Doors Mia Ada"
+        );
+        assert_eq!(
+            splice(&blocks("Front doors"), "Side doors", "Side doors open").unwrap()[0].text,
+            "Front doors open"
+        );
     }
 }

@@ -85,6 +85,8 @@ type Found {
     at: Int
     /// The paragraph's words.
     words: Text
+    /// The address to pass to edit-block on this note.
+    block: Text
 }
 
 root notebook: Notebook
@@ -404,8 +406,9 @@ migration action carry_word_tags(nb: Notebook) {
 }
 
 /// Finds the words `text` in one note, the case of their letters aside, and answers each
-/// paragraph holding them with its place in the note and its words: what the window's find bar
-/// shows, reachable by an agent or the palette that knows the note but not where in it to look.
+/// matching line with its one-based display number (at) and words. To edit a plain paragraph,
+/// pass block unchanged to edit-block with words as before. Block positions start at zero.
+/// Search again if the note changes. For nested or multiline blocks use block search.
 action find_text(n: Note, text: Text) -> List<Found> (icon: .search, label: "Find in note") {
     applies text.trim() != "" "Type something to find"
     let wanted = text.trim().lower()
@@ -414,7 +417,8 @@ action find_text(n: Note, text: Text) -> List<Found> (icon: .search, label: "Fin
     for line in n.body.text.split("\n") {
         at = at + 1
         if line.lower().contains(wanted) {
-            found = [found, [Found(at: at, words: line.trim())]].flat_map(x -> x)
+            let block = "tl:so.tilo.notes:{n.id}#body.{at - 1}"
+            found = [found, [Found(at: at, words: line.trim(), block: block)]].flat_map(x -> x)
         }
     }
     found
