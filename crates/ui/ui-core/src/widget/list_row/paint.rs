@@ -853,7 +853,18 @@ impl ListRowFace<'_> {
         match leading {
             RowLeading::Icon(icon) => {
                 let r = Rect::from_center_size(slot.center(), (m.icon, m.icon));
-                self.paint_row_icon(ctx, icon, r, theme.text_dim);
+                // Filled marks have small counters. Use the row's spare
+                // inset for detail without moving the text column.
+                if icon.is_brand() {
+                    icon.draw(
+                        ctx.scene,
+                        ctx.transform,
+                        r.inset(m.icon / 8.0),
+                        theme.text_primary,
+                    );
+                } else {
+                    self.paint_row_icon(ctx, icon, r, theme.text_dim);
+                }
             }
             RowLeading::Avatar(face) => {
                 let side = slot.height();

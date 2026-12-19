@@ -269,14 +269,32 @@ html, body {
   /* Keep the same line breaks as the welcome draft settles below a reply. */
   & > textarea.w-rich-input { font-size: 16px; }
 }
-.w-docked-foot .w-row:has(> textarea.w-rich-input) + .w-row .w-menu-wrap > .w-btn:is(.secondary, .plain):not(:hover, :active) {
-  background: var(--tilo-raised);
-  border-color: transparent;
-  color: var(--tilo-text-dim);
+/* Keep the model legible at a glance. The following settings share its
+   hit area height, without a second row of equally prominent pills. */
+.w-docked-foot .w-row:has(> textarea.w-rich-input) + .w-row {
+  & > .w-btn, & > .w-menu-wrap > .w-btn {
+    border-radius: 999px;
+    font-size: 13px;
+  }
+  & > .w-menu-wrap > .w-btn:is(.secondary, .plain) {
+    border-color: transparent;
+    color: var(--tilo-text);
+    &:not(:hover, :active) { background: var(--tilo-raised); }
+    & > .tilo-glyph[fill="currentColor"] { width: 18px; height: 18px; flex: none; }
+  }
+  & > .w-menu-wrap ~ .w-menu-wrap:not(.open) > .w-btn:is(.secondary, .plain):not(:hover, :active) {
+    background: transparent;
+    color: var(--tilo-text-dim);
+  }
+  & > .w-menu-wrap.open > .w-btn:is(.secondary, .plain):not(:active) {
+    color: var(--tilo-text);
+    background: var(--tilo-selected);
+  }
 }
-.w-docked-foot .w-row:has(> textarea.w-rich-input) + .w-row .w-btn {
-  border-radius: 999px;
-  font-size: 12px;
+@container draft-pane (width < 380px) {
+  .w-docked-foot .w-row:has(> textarea.w-rich-input) + .w-row > .w-menu-wrap > .w-btn {
+    font-size: 12px;
+  }
 }
 /* Keep room for the latest reply in short split panes and above the keyboard. */
 .w-nav-main .w-docked:has(> .w-docked-foot textarea.w-rich-input) {
@@ -401,7 +419,7 @@ html, body {
 }
 @container draft-pane (width < 350px) {
   .w-docked-foot .w-row:has(> textarea.w-rich-input) + .w-row > .w-menu-wrap > .w-btn {
-    padding-inline: 6px;
+    padding-inline: 4px;
     gap: 4px;
   }
   /* With only two pickers, give the model name the space taken by
@@ -590,6 +608,16 @@ html, body {
         transform: translateY(2px) scale(.72);
       }
     }
+  }
+}
+/* Reflect the live field while the app catches up with typing. The
+   action stays in place when the field grows or Send becomes Stop. */
+.w-docked-foot textarea.w-rich-input[data-submit][placeholder]:not(:placeholder-shown, :disabled, :read-only)
+  ~ .w-btn.icon-only[data-icon="send"]:enabled {
+  background: var(--tilo-text);
+  color: var(--tilo-ground);
+  @media (hover: hover) and (prefers-reduced-motion: no-preference) {
+    &:hover:not(:active) > .tilo-glyph { transform: translate(1px, -1px); }
   }
 }
 /* Give slow workspace sends a visible acknowledgement without moving the
@@ -3018,6 +3046,13 @@ button.w-change-mark {
 .w-vlist > [data-list-value][aria-current] { background-color: var(--tilo-selected); }
 .w-vlist > [data-list-value] .w-row-val { min-width: 6ch; text-align: end; }
 .w-list-row.selected { background: var(--tilo-selected); }
+/* Match native filled marks and preserve the text column beside line icons. */
+.w-list-row > .w-row-icon:has(> .tilo-glyph[fill="currentColor"]) {
+  width: 16px;
+  justify-content: center;
+  &:not([class*="tone-"]) { color: var(--tilo-text); }
+  & > .tilo-glyph { width: 20px; height: 20px; flex: none; }
+}
 .w-row-icon.file-preview {
   width: 16px; height: 16px; align-items: center; justify-content: center;
   & > svg.tile-mark { width: 133.333%; height: 133.333%; }

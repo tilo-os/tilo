@@ -9286,6 +9286,30 @@ test('a narrow pane opens its own sidebar, keeps focus inside and releases it on
   await tab.evaluate('pane.dispose()');
 });
 
+test('Send follows the local draft without moving the touch target or animating under reduced motion', async t => {
+  const tab = await fixture(t);
+  const css = readFileSync(new URL('../../../../ui/ui-base/src/web_components.css', import.meta.url), 'utf8');
+  await tab.send('Emulation.setTouchEmulationEnabled', {enabled:true});
+  await tab.send('Emulation.setEmulatedMedia', {features:[{name:'prefers-reduced-motion',value:'reduce'}]});
+  const result = await tab.evaluate(`(() => {
+    document.head.appendChild(document.createElement('style')).textContent = ${JSON.stringify(css)};
+    document.body.innerHTML = '<div class="w-docked-foot" style="--tilo-text:black;--tilo-raised:silver;--tilo-ground:white">' +
+      '<div class="w-row"><textarea data-submit="1" class="w-input w-rich-input" placeholder="Ask"></textarea>' +
+      '<button class="w-btn plain icon-only" data-icon="send"><svg class="tilo-glyph"></svg></button></div></div>';
+    const field = document.querySelector('textarea'), send = document.querySelector('button');
+    const face = () => getComputedStyle(send).backgroundColor;
+    const idle = face(), box = send.getBoundingClientRect();
+    field.focus();
+    field.value = 'First question';
+    const ready = face(), after = send.getBoundingClientRect();
+    const stable = box.width >= 44 && box.height >= 44 && box.x === after.x && box.y === after.y;
+    const still = !send.getAnimations({subtree:true}).length;
+    field.value = '';
+    return {stable, still, changed:ready !== idle, reset:face() === idle};
+  })()`);
+  assert.deepEqual(result, {stable:true, still:true, changed:true, reset:true});
+});
+
 test('a draft picker opens at the chosen model and keeps its actions in reach', async t => {
   const {css, tab} = await assistantReadingFixture(t);
   await tab.send('Emulation.setDeviceMetricsOverride', {width:390, height:720, deviceScaleFactor:1, mobile:false});
@@ -9464,6 +9488,7 @@ test('a landscape draft returns a line to the conversation without covering the 
       const labels = [...tools.querySelectorAll('.w-menu-wrap span')];
       labels[0].textContent = 'Claude Sonnet 4';
       for (const label of labels) label.insertAdjacentHTML('beforebegin', '<svg class="tilo-glyph" width="14" height="14"></svg>');
+      tools.querySelector('.tilo-glyph').setAttribute('fill', 'currentColor');
       const legible = labels.every(label => label.scrollWidth <= label.clientWidth &&
         box(label.parentElement).height >= 44 && box(label).width > 50);
       for (const icon of tools.querySelectorAll(".tilo-glyph")) icon.remove();
