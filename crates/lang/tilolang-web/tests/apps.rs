@@ -1491,29 +1491,96 @@ fn launch_cards_adapt_to_the_pane_and_files_keep_their_phone_grid() {
             let mut buttons = cards
                 .split(r#"<section class="w-card interactive""#)
                 .skip(1);
-            for name in ["Notes", "Tasks"] {
+            for (name, destination) in [("Notes", "notes"), ("Tasks", "tasks")] {
                 let (tag, body) = buttons
                     .next()
                     .expect("launch card")
                     .split_once('>')
                     .unwrap();
                 assert!(tag.contains(&format!(r#"aria-label="{name}""#)), "{tag}");
+                assert!(tag.contains(r#"role="button""#), "{name} {tag}");
                 assert!(
-                    tag.contains(r#"tabindex="0""#) && tag.contains(r#"data-ev="activate""#),
+                    tag.contains(r#"tabindex="0""#)
+                        && tag.contains(r#"data-a="fire""#)
+                        && tag.contains(r#"data-ev="activate""#),
                     "{tag}"
                 );
-                assert!(
-                    body.split_once("</section>").unwrap().0.contains(name),
-                    "{name}"
-                );
+                let card = body.split_once("</section>").unwrap().0;
+                assert!(card.contains(&format!(">{name}</span>")), "{name}");
+                let reply = fire(handle(&page), tag);
+                let calls = reply["pressed"].as_array().expect("launch action");
+                assert_eq!(calls.len(), 1, "{name} {calls:?}");
+                assert_eq!(calls[0]["app"], "so.tilo.session", "{calls:?}");
+                assert_eq!(calls[0]["action"], "launchpad", "{calls:?}");
+                assert_eq!(calls[0]["argument"]["card"], destination, "{calls:?}");
             }
             assert!(buttons.next().is_none(), "only two launch cards");
             assert_eq!(cards.contains("Write ideas down"), width > 390);
         } else {
-            assert!(cards.contains("w-card interactive"));
+            let (tag, body) = cards
+                .split_once(r#"<section class="w-card interactive""#)
+                .expect("file card")
+                .1
+                .split_once('>')
+                .unwrap();
+            assert!(!tag.contains(r#"role="button""#), "{tag}");
+            let card = body.split_once("</section>").unwrap().0;
+            assert!(card.contains(r#"role="toolbar""#) && card.contains("<button "));
         }
         assert!(tilolang_web::app_close(handle(&page)));
     }
+}
+
+#[test]
+fn a_card_keeps_an_independent_action_in_its_body_accessible() {
+    let files = serde_json::json!({
+        "apps/tl/shelf/app.tl": r#"app so.tilo.shelf "Shelf" ()
+type Book {
+    page: Int
+}
+root Book
+default view shelf for Book
+action resume(b: Book) {
+    b.page = 10
+}
+action restart(b: Book) {
+    b.page = 1
+}
+view shelf(b: Book) {
+    ui.Card(accessible_name: "Field guide") {
+        on activate: resume(b)
+        body: {
+            row {
+                ui.Text("Field guide")
+                ui.Button("Start over") {
+                    on press: restart(b)
+                }
+            }
+        }
+    }
+}
+"#,
+    });
+    let page = open(&files.to_string(), "apps/tl/shelf", "");
+    let h = handle(&page);
+    let html = page["body"].as_str().expect("shelf");
+    let (card, body) = html
+        .split_once(r#"<section class="w-card interactive""#)
+        .expect("book")
+        .1
+        .split_once('>')
+        .unwrap();
+    assert!(!card.contains(r#"role="button""#), "{card}");
+    let inner = body.split_once("</section>").unwrap().0;
+    let (button, label) = inner
+        .split_once("<button ")
+        .unwrap()
+        .1
+        .split_once('>')
+        .unwrap();
+    assert!(label.starts_with("<span>Start over</span></button>"));
+    assert_eq!(fire(h, button)["pressed"][0]["action"], "restart");
+    assert!(tilolang_web::app_close(h));
 }
 
 #[test]

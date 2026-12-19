@@ -89,6 +89,11 @@ pub trait WebHost {
     /// Whether the named part exists and has at least one child node.
     fn has_part(&self, part: &str) -> bool;
 
+    /// True only when the children form a plain label with no controls of their own.
+    fn has_only_label_content(&self) -> bool {
+        false
+    }
+
     /// Number of child nodes in the named part.
     fn part_len(&self, part: &str) -> usize;
 
@@ -225,6 +230,12 @@ impl<'a> WebRenderCtx<'a> {
     #[must_use]
     pub fn has_part(&self, part: &str) -> bool {
         self.host.has_part(part)
+    }
+
+    /// Whether a button role can safely present the children as its label.
+    #[must_use]
+    pub fn has_only_label_content(&self) -> bool {
+        self.host.has_only_label_content()
     }
 
     /// Number of children in the named part.

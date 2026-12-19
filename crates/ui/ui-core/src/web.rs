@@ -85,6 +85,7 @@ impl WebRender for Card {
             .filter(|s| !s.is_empty())
             .or_else(|| ctx.presented_resource());
         write_resource_drag_attrs(drag_res, props.title.as_deref(), out);
+        let has_tools = ctx.has_part("tools");
         if let Some(a11y) = props
             .accessible_name
             .as_deref()
@@ -92,6 +93,11 @@ impl WebRender for Card {
             .filter(|s| !s.is_empty())
         {
             let _ = write!(out, " aria-label=\"{}\"", escape(a11y));
+            // A standalone action is a button. A button's descendants are
+            // presentational, so keep groups with their own controls intact.
+            if !props.activate.is_none() && !has_tools && ctx.has_only_label_content() {
+                out.push_str(r#" role="button""#);
+            }
         }
         if interactive {
             ctx.write_event_attrs("activate", out);
@@ -120,7 +126,7 @@ impl WebRender for Card {
             ctx.render_default_children(out);
         }
         out.push_str("</div>");
-        if ctx.has_part("tools") {
+        if has_tools {
             out.push_str(r#"<div class="w-hover-toolbar" role="toolbar" data-stop-prop="true">"#);
             ctx.render_part("tools", out);
             out.push_str("</div>");

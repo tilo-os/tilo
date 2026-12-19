@@ -2312,6 +2312,20 @@ impl WebHost for WebNodeHost<'_> {
         !self.part_children(part).is_empty()
     }
 
+    fn has_only_label_content(&self) -> bool {
+        fn label(node: &Node) -> bool {
+            if !node.events.is_empty() || node.binding.is_some() {
+                return false;
+            }
+            match node.kind.as_str() {
+                "part" | "slot" | "fragment" | "row" | "hstack" | "column" | "vstack" | "stack"
+                | "group" => node.children.iter().all(label),
+                _ => matches!(component_name(&node.kind), Some("Text" | "Icon")),
+            }
+        }
+        self.node.children.iter().all(label)
+    }
+
     fn part_len(&self, part: &str) -> usize {
         self.part_children(part).len()
     }
