@@ -214,6 +214,7 @@ CONNECT_PAGE = ("Connect to your account",)
 LOGIN_FORM = ("Account name or email", "Login or email", "Username or email")
 GRANT_PAGE = ("Grant access",)
 CONNECTED_PAGE = ("Account connected", "now be connected")
+SIGN_IN_STEPS = CONNECT_PAGE + LOGIN_FORM + GRANT_PAGE + CONNECTED_PAGE
 
 
 def page_owner(one):
@@ -274,6 +275,14 @@ def page_action(one, operation: str, owner=None) -> dict | None:
     return row
 
 
+class _UnverifiedPage(Failed):
+    """Only the fixed name of the failed check may reach the story report."""
+
+    def __init__(self, check: str):
+        super().__init__("no verified reply from the current Browser page")
+        self.check = check
+
+
 def on_page(one, operation: str, args: dict | None = None):
     """Use only the current page. An observation returns its outline alone."""
     if operation in ("fill-page-secret", "fill_page_secret"):
@@ -282,28 +291,38 @@ def on_page(one, operation: str, args: dict | None = None):
         raise Failed("unknown Browser operation")
     if operation == "read-page" and args is not None:
         raise Failed("expected a page outline without arguments")
+    check = "unverified Browser window or reader"
     try:
         owner = page_owner(one)
         if operation == "read-page":
             # The caller already polls for the page's words within its own deadline.
+            check = "unverified live Browser page action"
             row = page_action(one, operation, owner)
             if row is None:
+                check = "no page read offered"
                 raise Failed("no page read is offered")
         else:
             row = until("the Browser page control",
                         lambda: page_action(one, operation, owner), 60, 0.5)
+        check = "no matching completed Browser reply"
         request = invocation(row["provider"], *address(row), args or {}, 10000)
         answer = checked_output(one.session, request, "Browser page")["value"]
+        check = "unsuccessful Browser reply"
         if answer["ok"] is not True:
             raise Failed("Browser refused the page action")
         if operation == "read-page":
-            if (page_action(one, operation, owner) != row
-                    or not isinstance(answer["outline"], str)):
+            check = "could not reverify the Browser page"
+            if page_action(one, operation, owner) != row:
                 raise Failed("the Browser page changed during the read")
+            check = "missing or invalid Browser page outline"
+            if not isinstance(answer["outline"], str):
+                raise Failed(check)
             return answer["outline"]
         return answer
     except (Failed, KeyError, TypeError, AttributeError, ValueError, IndexError):
         # A refusal and the page itself can both contain private text.
+        if operation == "read-page":
+            raise _UnverifiedPage(check) from None
         raise Failed("no verified reply from the current Browser page") from None
 
 
@@ -335,6 +354,26 @@ def element(one, role: str | None, name: str) -> str:
     return ref
 
 
+def wait_for_sign_in_page(one) -> str:
+    """Report the last poll. A new read after the deadline can see a different page."""
+    last = "no Browser page observation"
+
+    def nextclouds_page():
+        nonlocal last
+        try:
+            said = on_page(one, "read-page")
+        except _UnverifiedPage as error:
+            last = error.check
+            return None
+        last = "no recognized sign-in step" if said else "empty Browser page outline"
+        return said if says_any(said, SIGN_IN_STEPS) else None
+
+    try:
+        return until("Nextcloud's sign-in page in Tilo's Browser", nextclouds_page, 60, 1.0)
+    except Failed:
+        raise Failed(f"Could not verify the Nextcloud sign-in page ({last})") from None
+
+
 def signs_in_on_the_page(story, one, user: str) -> None:
     """Ada signs in on Nextcloud's page in Tilo's Browser, and grants this device access.
 
@@ -342,16 +381,7 @@ def signs_in_on_the_page(story, one, user: str) -> None:
     sign-in opens on asks her to log in, the login form takes her account name and password, and
     the grant page asks whether this device may have access."""
     # The address names the server before its page has drawn anything: what the page says decides.
-    known = CONNECT_PAGE + LOGIN_FORM + GRANT_PAGE + CONNECTED_PAGE
-
-    def nextclouds_page():
-        said = page_says(one)
-        return said if says_any(said, known) else None
-
-    try:
-        said = until("Nextcloud's sign-in page in Tilo's Browser", nextclouds_page, 60, 1.0)
-    except Failed as error:
-        raise Failed(f"Could not verify the Nextcloud sign-in page ({page_shown(one)})") from error
+    said = wait_for_sign_in_page(one)
     story.note("nextcloud-login-page", "recognized sign-in step")
     pressed: list[str] = []
     for _ in range(6):
@@ -383,7 +413,7 @@ def signs_in_on_the_page(story, one, user: str) -> None:
             if not one.window_rect(BROWSER):
                 return CONNECTED_PAGE[0]
             now = page_says(one)
-            return now if now != before and says_any(now, known) else None
+            return now if now != before and says_any(now, SIGN_IN_STEPS) else None
 
         said = until("Nextcloud's next page in Tilo's Browser", moved_on, PAGE_SECONDS, 0.5)
     raise Failed(f"Nextcloud never confirmed the connection after {pressed}")
