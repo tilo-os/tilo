@@ -287,7 +287,8 @@ pub struct WebUiPage {
     pub(crate) media: BTreeMap<String, Vec<u8>>,
     protocol: ProtocolWindow,
     window: WebWindow,
-    list_windows: BTreeMap<(Level, String), (u32, u32)>,
+    list_windows: BTreeMap<ListId, (u32, u32)>,
+    delivery: Delivery,
     // Only lists the reader has paged away from their latest messages.
     // Refreshing a document invalidates the rows, not the reader's place.
     history_start: BTreeMap<(Level, String), u32>,
@@ -302,6 +303,213 @@ pub struct WebUiPage {
     callees: Rc<Callees>,
     reply_reads: BTreeSet<String>,
     shown_models: BTreeSet<String>,
+}
+
+type ListId = (Level, String);
+type Pending = BTreeMap<ListId, (u32, u32, u64)>;
+
+#[derive(Default)]
+struct Delivery {
+    // Only keys, scoped to this list and replaced on each accepted window.
+    held: BTreeMap<ListId, BTreeSet<String>>,
+    failed: BTreeSet<ListId>,
+    stores: BTreeMap<ListId, u64>,
+}
+
+impl Delivery {
+    fn forget(&mut self, key: &ListId) {
+        self.held.remove(key);
+        self.failed.remove(key);
+        self.stores.remove(key);
+    }
+}
+
+impl WebUiPage {
+    fn request_window(
+        &mut self,
+        level: Level,
+        list: String,
+        start: u32,
+        end: u32,
+        pending: &mut Pending,
+    ) {
+        let id = (level, list.clone());
+        let store = *self
+            .delivery
+            .stores
+            .entry(id.clone())
+            .or_insert(self.store_generation);
+        pending.insert(id, (start, end, store));
+        self.send_app(ToApp::Rows {
+            level,
+            list,
+            start,
+            end,
+            open: None,
+            menu: None,
+            store,
+        });
+    }
+
+    // WebWindow moves overlapping bodies by key, but takes a complete vector
+    // verbatim. Check both shapes before handing it ownership of any row.
+    fn accepts_rows(
+        &self,
+        id: &ListId,
+        start: u32,
+        len: u32,
+        keys: &[String],
+        rows: &[wire::Node],
+    ) -> bool {
+        let Some(view) = self.protocol.instance.view(id.0) else {
+            return false;
+        };
+        let view = view.borrow();
+        if view.list_len(&id.1) != Some(len as usize)
+            || keys.len() > len.saturating_sub(start) as usize
+            || !keys.iter().enumerate().all(|(offset, key)| {
+                view.row_key(&id.1, (start as usize).saturating_add(offset))
+                    .as_ref()
+                    == Some(key)
+            })
+        {
+            return false;
+        }
+        let ordered = keys.iter().collect::<BTreeSet<_>>();
+        if ordered.len() != keys.len() {
+            return false;
+        }
+        if rows.len() == keys.len() {
+            return rows.iter().map(|row| &row.key).eq(keys);
+        }
+        let supplied = rows.iter().map(|row| &row.key).collect::<BTreeSet<_>>();
+        supplied.len() == rows.len()
+            && supplied.is_subset(&ordered)
+            && keys.iter().all(|key| {
+                supplied.contains(key)
+                    || self
+                        .delivery
+                        .held
+                        .get(id)
+                        .is_some_and(|held| held.contains(key))
+            })
+    }
+
+    fn retire_level(&mut self, level: Level, pending: &mut Pending) {
+        pending.retain(|(lvl, _), _| *lvl != level);
+        self.list_windows.retain(|(lvl, _), _| *lvl != level);
+        self.delivery.stores.retain(|(lvl, _), _| *lvl != level);
+        self.delivery.held.retain(|(lvl, _), _| *lvl != level);
+        self.delivery.failed.retain(|(lvl, _)| *lvl != level);
+    }
+
+    fn apply_reply(&mut self, msg: ToUi, pending: &mut Pending) {
+        match &msg {
+            ToUi::Open { level, target, .. } => {
+                if self.window.target_for(*level) != Some(target) {
+                    self.history_start.retain(|(lvl, _), _| lvl != level);
+                }
+                self.retire_level(*level, pending);
+            }
+            ToUi::Close => {
+                self.history_start
+                    .retain(|(lvl, _), _| *lvl != Level::Detail);
+                self.retire_level(Level::Detail, pending);
+            }
+            ToUi::RowsChanged {
+                level,
+                list,
+                changes,
+                ..
+            } => {
+                let id = (*level, list.clone());
+                if changes
+                    .iter()
+                    .any(|change| matches!(change, wire::RowChange::Reset))
+                {
+                    pending.remove(&id);
+                    self.list_windows.remove(&id);
+                    self.delivery.forget(&id);
+                } else if let Some(held) = self.delivery.held.get_mut(&id) {
+                    // After structural edits the prior key set is no longer evidence.
+                    if changes
+                        .iter()
+                        .any(|change| !matches!(change, wire::RowChange::Changed { .. }))
+                    {
+                        held.clear();
+                        self.delivery.stores.remove(&id);
+                        self.store_generation = self.store_generation.saturating_add(1);
+                    }
+                }
+            }
+            ToUi::Rows {
+                level,
+                list,
+                len,
+                start,
+                keys,
+                rows,
+            } => {
+                let id = (*level, list.clone());
+                let requested = pending.get(&id).copied();
+                if let Some((first, end, generation)) = requested {
+                    if self.delivery.stores.get(&id) != Some(&generation)
+                        || first != *start
+                        || keys.len() != end.min(*len).saturating_sub(first) as usize
+                    {
+                        return;
+                    }
+                } else if *start != 0
+                    || !self.window.virtual_list_keys().contains(&id)
+                    || (*len != 0 && keys.is_empty())
+                    || self
+                        .window
+                        .row_window(*level, list)
+                        .is_some_and(|(first, _, _)| first != 0)
+                {
+                    return;
+                }
+                if !self.accepts_rows(&id, *start, *len, keys, rows) {
+                    return;
+                }
+                if let Some((first, end, _)) = requested {
+                    pending.remove(&id);
+                    self.list_windows.insert(id.clone(), (first, end));
+                }
+                self.delivery.failed.remove(&id);
+                self.delivery
+                    .held
+                    .insert(id, keys.iter().cloned().collect());
+            }
+            _ => {}
+        }
+        self.window.apply(msg);
+    }
+
+    /// The local FIFO drains before new requests are sent. No request crosses
+    /// an exchange boundary. Never resend an action or spin on an oversized read.
+    fn receive_windows(&mut self, pending: &mut Pending) -> bool {
+        let mut received = false;
+        while let Ok(Some(bytes)) = self.protocol.window_end.recv() {
+            let Ok(batch) = wire::decode_batch::<ToUi>(&bytes) else {
+                continue;
+            };
+            for msg in batch {
+                self.apply_reply(msg, pending);
+                received = true;
+            }
+        }
+        if !pending.is_empty() {
+            self.store_generation = self.store_generation.saturating_add(1);
+            for key in pending.keys() {
+                self.list_windows.remove(key);
+                self.delivery.forget(key);
+                self.delivery.failed.insert(key.clone());
+            }
+            pending.clear();
+        }
+        received
+    }
 }
 
 impl WebUiPage {
@@ -382,6 +590,7 @@ impl WebUiPage {
             protocol,
             window,
             list_windows: BTreeMap::new(),
+            delivery: Delivery::default(),
             history_start: BTreeMap::new(),
             activity: BTreeMap::new(),
             approvals: BTreeMap::new(),
@@ -455,20 +664,17 @@ impl WebUiPage {
     }
 
     fn exchange(&mut self) {
-        for _ in 0..EXCHANGES {
+        let mut pending = BTreeMap::new();
+
+        for turn in 0..EXCHANGES {
             let mut progress = self.protocol.step();
-            while let Ok(Some(bytes)) = self.protocol.window_end.recv() {
-                if let Ok(batch) = wire::decode_batch::<ToUi>(&bytes) {
-                    for msg in batch {
-                        self.window.apply(msg);
-                        progress = true;
-                    }
-                }
-            }
+            progress |= self.receive_windows(&mut pending);
+
             let dirty = self.window.take_dirty_lists();
             if !dirty.is_empty() {
                 self.store_generation = self.store_generation.saturating_add(1);
                 for key in dirty {
+                    self.delivery.forget(&key);
                     self.list_windows.remove(&key);
                 }
             }
@@ -479,6 +685,9 @@ impl WebUiPage {
                 .collect();
             self.list_windows.retain(|k, _| active_set.contains(k));
             self.history_start.retain(|k, _| active_set.contains(k));
+            self.delivery.held.retain(|k, _| active_set.contains(k));
+            self.delivery.stores.retain(|k, _| active_set.contains(k));
+            self.delivery.failed.retain(|k| active_set.contains(k));
             for (level, list, follow_end) in active_specs {
                 let key = (level, list.clone());
                 let current = self.window.row_window(level, &list);
@@ -503,16 +712,10 @@ impl WebUiPage {
                 };
                 let end = start.saturating_add(VIRTUAL_WINDOW);
                 if self.list_windows.get(&key) != Some(&(start, end)) {
-                    self.list_windows.insert(key, (start, end));
-                    self.send_app(ToApp::Rows {
-                        level,
-                        list,
-                        start,
-                        end,
-                        open: None,
-                        menu: None,
-                        store: self.store_generation,
-                    });
+                    if self.delivery.failed.contains(&key) || turn.saturating_add(1) == EXCHANGES {
+                        continue;
+                    }
+                    self.request_window(level, list, start, end, &mut pending);
                     progress = true;
                 }
             }
@@ -654,6 +857,7 @@ impl WebUiPage {
         self.protocol.hydrate_and_forget(docs, forget)?;
         self.store_generation = self.store_generation.saturating_add(1);
         self.list_windows.clear();
+        self.delivery = Delivery::default();
         self.window.clear_rows();
         self.exchange();
         Ok(self.render())
@@ -1052,6 +1256,7 @@ impl WebUiPage {
                     self.history_start.insert(id.clone(), start);
                 }
                 self.list_windows.remove(&id);
+                self.delivery.failed.remove(&id);
             }
             "menu_toggle" => {
                 self.window.toggle_menu(key);
@@ -1821,6 +2026,272 @@ view window(r: Root) {
         crate::web_close_app(song.0);
         assert_eq!(transfer(&song)["ok"], false);
         crate::web_close_app(queue);
+    }
+
+    #[test]
+    fn an_empty_list_is_a_complete_receipt() {
+        let files = serde_json::json!({"apps/tl/example/app.tl":r#"app so.tilo.example "Example" ()
+type Root { count: Int = 0 }
+root r: Root
+default view window for Root
+view window(r: Root) {
+    ui.VirtualList {
+        for i in 0..r.count {
+            ui.ListItem { ui.Text("Row {i}") }
+        }
+    }
+}
+"#});
+        let opened: Json = serde_json::from_str(&crate::web_open_app(
+            &files.to_string(),
+            "apps/tl/example",
+            "{}",
+        ))
+        .unwrap();
+        assert_eq!(opened["ok"], true, "{opened}");
+        let handle = u32::try_from(opened["handle"].as_u64().unwrap()).unwrap();
+        crate::WEB_PAGES.with(|pages| {
+            let mut pages = pages.borrow_mut();
+            let page = pages.get_mut(&handle).unwrap();
+            let id = page.window.virtual_list_keys().pop().unwrap();
+            assert_eq!(page.window.row_window(id.0, &id.1), Some((0, 0, 0)));
+            assert!(page.list_windows.contains_key(&id));
+            assert!(!page.delivery.failed.contains(&id));
+            let before = page.protocol.instance.rows_asked();
+            page.exchange();
+            assert_eq!(before, page.protocol.instance.rows_asked());
+        });
+        assert!(crate::web_close_app(handle));
+    }
+
+    fn five_row_page() -> u32 {
+        let files = serde_json::json!({"apps/tl/example/app.tl":r#"app so.tilo.example "Example" ()
+type Root { chosen: Int = 0, calls: Int merge counter }
+root r: Root
+action choose_one(r: Root, i: Int) {
+    r.chosen = i
+    r.calls += 1
+}
+default view window for Root
+view window(r: Root) {
+    stack {
+        ui.Text("Choice {r.chosen} calls {r.calls}")
+        ui.VirtualList {
+            for i in [1, 2, 3, 4, 5] {
+                ui.ListItem {
+                    stack {
+                        ui.Text("Same name")
+                        ui.Text("Selected {r.chosen}")
+                        ui.Text("Row {i}")
+                    }
+                    menu: {
+                        ui.MenuItem("Pick {i}") {
+                            on choose: choose_one(r, i)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+"#});
+        let opened: Json = serde_json::from_str(&crate::web_open_app(
+            &files.to_string(),
+            "apps/tl/example",
+            "{}",
+        ))
+        .unwrap();
+        assert_eq!(opened["ok"], true, "{opened}");
+        u32::try_from(opened["handle"].as_u64().unwrap()).unwrap()
+    }
+
+    #[test]
+    fn lost_window_requires_a_new_store_before_reusing_row_keys() {
+        let handle = five_row_page();
+        crate::WEB_PAGES.with(|pages| {
+            let mut pages = pages.borrow_mut();
+            let page = pages.get_mut(&handle).unwrap();
+            let (level, list, _) = page.window.virtual_list_specs().pop().unwrap();
+            let id = (level, list.clone());
+            let mut pending = BTreeMap::new();
+            let mut request = |page: &mut WebUiPage, start: u32, lose: bool| {
+                let end = start.saturating_add(2);
+                page.request_window(level, list.clone(), start, end, &mut pending);
+                page.protocol.step();
+                let withheld = lose.then(|| page.protocol.window_end.recv().unwrap().unwrap());
+                page.receive_windows(&mut pending);
+                assert_eq!(page.delivery.failed.contains(&id), lose);
+                pending.clear();
+                withheld
+            };
+            let generation = page.store_generation;
+            request(page, 5, false);
+            assert_eq!(page.window.row_window(level, &list), Some((5, 0, 5)));
+            request(page, 0, false);
+            assert!(page.render().contains("Row 1<"));
+            assert_eq!(generation, page.store_generation);
+            let dropped = request(page, 2, true).unwrap();
+            assert_eq!(page.window.row_window(level, &list), Some((0, 2, 5)));
+            assert!(!page.list_windows.contains_key(&id));
+            assert_ne!(generation, page.store_generation);
+            check_incomplete(page, &id, &dropped, generation);
+            let asks = page.protocol.instance.rows_asked();
+            page.exchange();
+            page.exchange();
+            assert_eq!(asks, page.protocol.instance.rows_asked());
+            request(page, 3, false);
+            assert_eq!(page.window.row_window(level, &list), Some((3, 2, 5)));
+            assert!(page.render().contains("Row 4<") && page.render().contains("Row 5<"));
+            request(page, 2, false);
+            assert!(page.render().contains("Row 3<"));
+            request(page, 3, false);
+            assert_eq!(page.window.row_window(level, &list), Some((3, 2, 5)));
+            let body = page.render();
+            assert!(body.contains("Row 4<") && body.contains("Row 5<"));
+            assert!(!body.contains("Pick 4<") && !body.contains("Pick 5<"));
+            assert_eq!(body.matches("Same name<").count(), 2);
+            let late = wire::decode_batch::<ToUi>(&dropped).unwrap();
+            assert!(
+                late.iter()
+                    .any(|msg| matches!(msg, ToUi::Rows { start: 2, .. }))
+            );
+            for msg in late {
+                page.apply_reply(msg, &mut pending);
+            }
+            assert_eq!(page.window.row_window(level, &list), Some((3, 2, 5)));
+            // The same names move with their keys, including the commands on each row.
+            page.apply_reply(
+                ToUi::RowsChanged {
+                    level,
+                    list,
+                    len: 5,
+                    changes: vec![wire::RowChange::Moved { from: 3, to: 4 }],
+                },
+                &mut pending,
+            );
+            let moved = page.render();
+            assert!(moved.find("Row 5<").unwrap() < moved.find("Row 4<").unwrap());
+        });
+        check_recovered_menu(handle);
+        crate::WEB_PAGES.with(|pages| {
+            let mut pages = pages.borrow_mut();
+            let page = pages.get_mut(&handle).unwrap();
+            check_reset(page);
+        });
+        assert!(crate::web_close_app(handle));
+        let closed: Json =
+            serde_json::from_str(&crate::web_act(handle, r#"{"kind":"menu_close"}"#)).unwrap();
+        assert_eq!(closed["ok"], false);
+    }
+
+    fn check_reset(page: &mut WebUiPage) {
+        let (level, list, _) = page.window.virtual_list_specs().pop().unwrap();
+        let id = (level, list.clone());
+        let mut pending = Pending::new();
+        page.request_window(level, list.clone(), 0, 5, &mut pending);
+        page.protocol.step();
+        page.receive_windows(&mut pending);
+        let fresh = page
+            .protocol
+            .instance
+            .shown_now()
+            .into_iter()
+            .find(|msg| matches!(msg, ToUi::Rows { start: 0, .. }))
+            .unwrap();
+        pending.insert(id.clone(), (0, 5, page.store_generation));
+        page.apply_reply(
+            ToUi::RowsChanged {
+                level,
+                list: list.clone(),
+                len: 5,
+                changes: vec![wire::RowChange::Reset],
+            },
+            &mut pending,
+        );
+        assert!(pending.is_empty());
+        assert_eq!(page.window.row_window(level, &list), Some((0, 0, 0)));
+        page.apply_reply(fresh, &mut pending);
+        assert_eq!(page.window.row_window(level, &list), Some((0, 5, 5)));
+        assert!(page.render().contains("Selected 4<"));
+        let detail = (Level::Detail, list);
+        pending.insert(detail.clone(), (0, 5, page.store_generation));
+        page.delivery.failed.insert(detail.clone());
+        page.apply_reply(ToUi::Close, &mut pending);
+        assert!(pending.is_empty());
+        assert!(!page.delivery.failed.contains(&detail));
+        assert!(page.delivery.held.contains_key(&id));
+    }
+
+    fn check_incomplete(page: &mut WebUiPage, id: &ListId, dropped: &[u8], old: u64) {
+        let reply = wire::decode_batch::<ToUi>(dropped)
+            .unwrap()
+            .into_iter()
+            .find(|msg| matches!(msg, ToUi::Rows { start: 2, .. }))
+            .unwrap();
+        let body = page.render();
+        page.delivery
+            .stores
+            .insert(id.clone(), page.store_generation);
+        let mut partial = reply.clone();
+        let mut wrong = reply.clone();
+        let mut swapped = reply.clone();
+        if let ToUi::Rows { rows, .. } = &mut partial {
+            rows.pop().unwrap();
+        }
+        if let ToUi::Rows { rows, .. } = &mut wrong {
+            rows.reverse();
+        }
+        if let ToUi::Rows { rows, keys, .. } = &mut swapped {
+            rows.reverse();
+            keys.reverse();
+        }
+        for (msg, generation) in [
+            (reply, old),
+            (partial, page.store_generation),
+            (wrong, page.store_generation),
+            (swapped, page.store_generation),
+        ] {
+            let mut pending = BTreeMap::from([(id.clone(), (2, 4, generation))]);
+            page.apply_reply(msg, &mut pending);
+            assert!(pending.contains_key(id));
+            assert_eq!(page.render(), body);
+        }
+    }
+
+    fn check_recovered_menu(handle: u32) {
+        let act = |cmd: Json| {
+            let result: Json =
+                serde_json::from_str(&crate::web_act(handle, &cmd.to_string())).unwrap();
+            result["body"].as_str().unwrap().to_owned()
+        };
+        let mut body = act(serde_json::json!({"kind":"menu_close"}));
+        for (index, n) in [5, 4].into_iter().enumerate() {
+            let key = body
+                .split("data-ctx-menu=\"")
+                .nth(index.saturating_add(1))
+                .unwrap()
+                .split('"')
+                .next()
+                .unwrap();
+            body = act(serde_json::json!({"kind":"menu_open","key":key}));
+            assert_eq!(body.matches("role=\"menuitem\"").count(), 1);
+            assert!(body.contains(&format!("Pick {n}<")));
+        }
+        let item = body
+            .split("<button ")
+            .find(|x| x.contains("role=\"menuitem\""))
+            .unwrap();
+        let key = item
+            .split_once("data-k=\"")
+            .unwrap()
+            .1
+            .split('"')
+            .next()
+            .unwrap();
+        let chosen = act(serde_json::json!({"kind":"fire","event":"choose","key":key}));
+        assert!(chosen.contains("Choice 4 calls 1<"));
+        assert!(chosen.contains("Selected 4<"));
+        assert!(act(serde_json::json!({"kind":"menu_close"})).contains("Choice 4 calls 1<"));
     }
 
     #[test]
