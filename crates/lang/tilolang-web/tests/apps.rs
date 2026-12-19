@@ -1339,6 +1339,83 @@ mod task_detail_input {
         out
     }
 
+    fn priority(body: &str) -> &str {
+        body.split("<select ")
+            .skip(1)
+            .filter_map(|s| s.split_once("</select>").map(|v| v.0))
+            .find(|tag| tag.contains("aria-label=\"Priority\""))
+            .expect("priority menu")
+    }
+
+    #[test]
+    fn priority_uses_the_declared_name_and_status_keeps_its_action_input() {
+        let (h, mut body) = detail();
+        let task = attr(control(&body, "Enter task title"), "data-record").to_owned();
+        for (label, name, id) in [("High", "high", "clxahlh2"), ("Low", "low", "mq2uqfpl")] {
+            let menu = priority(&body);
+            let option = menu
+                .split_once(&format!(">{label}</option>"))
+                .expect("case")
+                .0
+                .rsplit_once("<option ")
+                .expect("option")
+                .1;
+            assert_eq!(attr(option, "value"), id);
+            assert_eq!(attr(menu, "data-a"), "edit");
+            let out = edit(h, menu, id);
+            assert_eq!(out["pressed"].as_array().unwrap().len(), 1);
+            let call = &out["pressed"][0];
+            assert_eq!(call["resource"], task);
+            assert_eq!(call["action"], "edit-text");
+            assert_eq!(call["argument"], json!({"field":"4sriymst","value":name}));
+            body = out["body"].as_str().expect("after selection").to_owned();
+            assert!(priority(&body).contains(&format!("selected>{label}</option>")));
+        }
+        let named = edit(h, priority(&body), "medium");
+        assert_eq!(
+            named["pressed"][0]["argument"],
+            json!({"field":"4sriymst","value":"medium"})
+        );
+        let shown = named["body"].as_str().unwrap();
+        assert!(priority(shown).contains("selected>Medium</option>"));
+        let title = edit(h, control(shown, "Enter task title"), "mq2uqfpl");
+        assert_eq!(
+            title["pressed"][0]["argument"],
+            json!({"field":"oidkt4g5","value":"mq2uqfpl"})
+        );
+        let moved = todo(h, title["body"].as_str().unwrap());
+        assert_eq!(
+            moved["pressed"][0]["argument"],
+            json!({"field":"2xssorsk","value":"ecladcck"})
+        );
+        assert!(tilolang_web::web_close_app(h));
+    }
+
+    #[test]
+    fn an_unknown_selection_never_produces_an_edit() {
+        let (h, body) = detail();
+        let chosen = edit(h, priority(&body), "clxahlh2");
+        let before = chosen["body"].as_str().expect("after selection");
+        assert!(priority(before).contains("selected>High</option>"));
+        let key = attr(priority(before), "data-k");
+        for invalid in ["not-a-priority", "ecladcck"] {
+            let refused = command(
+                h,
+                &json!({"kind":"edit","mode":"edit","key":key,"text":invalid}),
+            );
+            assert_eq!(refused["pressed"], json!([]));
+            let shown = refused["body"].as_str().expect("refused edit");
+            assert!(shown.contains("w-notice") && shown.contains(invalid));
+            assert!(priority(shown).contains("selected>High</option>"));
+        }
+        let recovery = edit(h, priority(before), "low");
+        assert_eq!(
+            recovery["pressed"][0]["argument"],
+            json!({"field":"4sriymst","value":"low"})
+        );
+        assert!(tilolang_web::web_close_app(h));
+    }
+
     #[test]
     fn title_keeps_every_suffix_for_the_same_task() {
         let (h, mut body) = detail();

@@ -4101,7 +4101,10 @@ impl Instance {
         let (verb, value_json) = match edited {
             Edited::Value(Value::Text(text), _) => (
                 crate::action::EDIT_TEXT_ACTION,
-                serde_json::Value::String(text.clone()),
+                serde_json::Value::String(
+                    view.direct_edit_case_name(&at, &field, text)
+                        .unwrap_or_else(|| text.clone()),
+                ),
             ),
             Edited::Value(Value::Bool(flag), _) => (
                 crate::action::EDIT_FLAG_ACTION,

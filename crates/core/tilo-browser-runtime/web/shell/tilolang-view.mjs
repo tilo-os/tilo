@@ -8007,6 +8007,9 @@ export function mountTilolangApp({
       }
     }
     const bind = el.dataset.bind || el.dataset.a;
+    // A bound select also fires change, which commits the pick immediately.
+    // Queuing the input too would send a second edit when change flushes it.
+    if (el.tagName === 'SELECT' && bind === 'edit') return;
     if (bind === 'splice' || bind === 'edit') {
       const origin = noteBefore.get(el);
       noteBefore.delete(el);

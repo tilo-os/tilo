@@ -2412,6 +2412,70 @@ action ran(b: Bridge, at: Text) {
                 server.shutdown().await;
             }
         }
+        #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+        async fn named_priorities_survive_reopening_and_invalid_values_leave_the_task_intact() {
+            decide_as_a_daemon();
+            let dir = tempfile::tempdir().unwrap();
+            let (device, owner) = hosting_device();
+            let keys = Arc::default();
+            let server = test_host_holding(dir.path(), &device, &owner, Arc::clone(&keys)).await;
+            let ws = server.workspaces();
+            let setup = |ws: &Workspaces| {
+                ws.provide_tilolang(crate::host()).unwrap();
+                tilo_app_host::test_support::decide_record_reads(ws);
+                declare(ws, TASKS);
+                register(ws);
+            };
+            setup(ws);
+            let team = ws.create("Aster").await.unwrap().workspace;
+            install_app(ws, &team, TASKS).await.unwrap();
+            let caller = Caller::authenticated(owner.user_public_key, owner.device_public_key)
+                .in_workspace(team.clone());
+            let made = calls::call(ws, &caller, TASKS, "new_task", json!({"title":"Check"}))
+                .await
+                .unwrap();
+            let record = made
+                .resources
+                .into_iter()
+                .find(|id| id.starts_with("tl:so.tilo.tasks:"))
+                .unwrap();
+            let task = Detail {
+                ws,
+                caller: &caller,
+                record: record.clone(),
+            };
+            task.check("Check", "", "backlog").await;
+            for choice in ["high", "low"] {
+                task.call("edit-text", json!({"field":"4sriymst","value":choice}))
+                    .await
+                    .unwrap();
+                let fields = task.fields().await;
+                assert_eq!(fields["priority"]["variant"], choice);
+                task.check("Check", "", "backlog").await;
+            }
+            let saved = task.fields().await;
+            for invalid in ["clxahlh2", "mq2uqfpl", "not-a-priority"] {
+                let error = task
+                    .call("edit-text", json!({"field":"4sriymst","value":invalid}))
+                    .await
+                    .unwrap_err();
+                assert!(error.contains("takes one of") && error.contains(invalid));
+                assert_eq!(task.fields().await, saved);
+            }
+            server.shutdown().await;
+            let server = test_host_holding(dir.path(), &device, &owner, keys).await;
+            let ws = server.workspaces();
+            setup(ws);
+            ws.workspace(&team).await.unwrap();
+            let task = Detail {
+                ws,
+                caller: &caller,
+                record,
+            };
+            assert_eq!(task.fields().await, saved);
+            assert_eq!(saved["priority"]["variant"], "low");
+            server.shutdown().await;
+        }
     }
 
     type NoteFields = std::collections::BTreeMap<

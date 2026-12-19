@@ -2256,6 +2256,35 @@ impl ViewInstance {
         Ok((pkg, field))
     }
 
+    /// A menu edits a local enum by case id. The published direct field edit
+    /// takes its name. A settling action owns its own argument conversion.
+    #[must_use]
+    pub fn direct_edit_case_name(
+        &self,
+        target: &ResourceRef,
+        field: &str,
+        choice: &str,
+    ) -> Option<String> {
+        let (package, field) = self.bound_field(target, field).ok()?;
+        let Ty::Enum(key) = &field.ty else {
+            return None;
+        };
+        if key.app != package.meta.app
+            || crate::registry::settling_action(&package, &field.id).is_some()
+        {
+            return None;
+        }
+        let declared = package.meta.enums.iter().find(|e| e.name == key.name)?;
+        if declared.variants.iter().any(|v| v.name == choice) {
+            return None;
+        }
+        declared
+            .variants
+            .iter()
+            .find(|v| v.id == choice && v.fields.is_empty())
+            .map(|v| v.name.clone())
+    }
+
     /// What the control `key` is bound to holds now: the field's value, or the view state's
     /// (its default while it was never set).
     pub fn bound_value(&self, key: &str) -> Option<Value> {
