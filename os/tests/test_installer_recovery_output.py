@@ -254,6 +254,27 @@ class RecoveryOutput(unittest.TestCase):
             else:
                 self.assertFalse(events.exists())
 
+    def test_failed_store_setup_keeps_output_private(self):
+        store = (OS / 'tests/store_volume.sh').read_text()
+        script = 'set -uo pipefail\nfail=0\n' + block(store, 'bad() {', 'exactly_once()')
+        script += r"""
+encryptor=fake luks_part=fake tmp=fake store_part=fake store_key=fake
+run_root() {
+  echo '::tilo-recovery-key::fictional-store-output'
+  echo 'fictional-private-diagnostic' >&2
+  return "$STATUS"
+}
+"""
+        script += block(store, '  if store_stdout=', '  deploy_etc=')
+        script += 'exit "$fail"\n'
+        for status in (37, 143):
+            with self.subTest(status=status):
+                result = subprocess.run(['/bin/bash', '-c', script], text=True, capture_output=True,
+                                        env=dict(PATH='/nonexistent', STATUS=str(status)))
+                self.assertEqual(result.returncode, 1)
+                self.assertEqual(result.stdout, '')
+                self.assertEqual(result.stderr, f'FAIL  enrol with a store volume failed (exit {status})\n')
+
     def test_planned_recovery(self):
         # Background runners can leave SIGINT ignored across exec. Bash cannot
         # trap a signal ignored at startup, even in a new session. A caught

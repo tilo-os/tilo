@@ -534,10 +534,10 @@ if prep="$(run_root env PATH="$tmp/bin:$PATH" TILO_STORE_VOLUME="$helper" "$encr
   fi
 
   printf '%s' 'correct horse battery staple' > "$tmp/keys/pin"
-  if enrol_out="$(run_root "$encryptor" enrol "$luks_part" --key-file "$tmp/keys/luks.key" \
+  if store_stdout="$(run_root "$encryptor" enrol "$luks_part" --key-file "$tmp/keys/luks.key" \
         --passphrase --pin-file "$tmp/keys/pin" \
-        --store-part "$store_part" --store-key-file "$store_key" 2>&1)"; then
-    recovery="$(printf '%s\n' "$enrol_out" | sed -n 's/^::tilo-recovery-key:://p' | tail -1)"
+        --store-part "$store_part" --store-key-file "$store_key" 2>/dev/null)"; then
+    recovery="$(printf '%s\n' "$store_stdout" | sed -n 's/^::tilo-recovery-key:://p' | tail -1)"
     printf '%s' "$recovery" > "$tmp/keys/recovery"
     if [ -n "$recovery" ] \
        && run_root cryptsetup open --test-passphrase --key-file "$tmp/keys/recovery" "$store_part" \
@@ -548,7 +548,7 @@ if prep="$(run_root env PATH="$tmp/bin:$PATH" TILO_STORE_VOLUME="$helper" "$encr
       bad "the store does not open with exactly the recovery key and its key file"
     fi
   else
-    bad "enrol with a store volume failed:"$'\n'"$enrol_out"
+    bad "enrol with a store volume failed (exit $?)"
   fi
 
   deploy_etc="$tmp/mnt/etc-under-test"
