@@ -7,7 +7,7 @@ use tilo_ui_base::component::{WebRender, WebRenderCtx};
 use tilo_ui_base::page_css::escape;
 
 use crate::DeclaredLine;
-use crate::block_editor::BlockEditor;
+use crate::block_editor::{BlockEditor, ZOOM_MAX, ZOOM_MIN};
 use crate::reading::{Reading, ReadingProps};
 use crate::rich_input::{RichInput, RichInputProps};
 
@@ -17,6 +17,18 @@ fn rich_plain_text(doc: &tilo_ui_graph::rich::RichText) -> String {
         .map(|b| b.text.as_str())
         .collect::<Vec<_>>()
         .join("\n")
+}
+
+// Scale the text inside the available width. Both editing hosts use
+// the same zoom, including when a styled paragraph becomes plain text.
+fn write_editor_zoom(out: &mut String, zoom: Option<f64>) {
+    let zoom = zoom
+        .filter(|value| value.is_finite())
+        .map_or(1.0, tilo_ui_base::num::f32_of_f64);
+    if (zoom - 1.0).abs() > 1e-4 {
+        let zoom = zoom.clamp(ZOOM_MIN, ZOOM_MAX);
+        let _ = write!(out, r#" style="--tilo-document-zoom:{zoom}""#);
+    }
 }
 
 impl WebRender for BlockEditor {
@@ -51,6 +63,7 @@ impl WebRender for BlockEditor {
             "<textarea class=\"w-block-editor\" rows=\"1\" data-autogrow=\"1\" data-a=\"edit\"",
         );
         ctx.write_key_attr(out);
+        write_editor_zoom(out, props.zoom);
         if props.focus == Some(true) && !prose && props.read_only != Some(true) {
             out.push_str(" autofocus");
         }
@@ -65,11 +78,11 @@ impl WebRender for BlockEditor {
         if prose {
             // One browser editing host preserves selection across paragraphs.
             // The bound textarea remains the fallback and the action receiver.
-            let _ = write!(
-                out,
-                r#"<div class="w-block-prose" hidden role="textbox" aria-multiline="true" aria-label="{}">"#,
-                escape(ph)
+            out.push_str(
+                r#"<div class="w-block-prose" hidden role="textbox" aria-multiline="true""#,
             );
+            write_editor_zoom(out, props.zoom);
+            let _ = write!(out, r#" aria-label="{}">"#, escape(ph));
             for block in &rich.blocks {
                 if let Some(level) = heading_level(block) {
                     let _ = write!(out, r#"<div role="heading" aria-level="{level}">"#);
@@ -603,6 +616,21 @@ impl WebRender for DeclaredLine {
 #[cfg(test)]
 mod tests {
     use tilo_ui_graph::rich::{Attr, Block, RichText};
+
+    #[test]
+    fn editor_zoom_uses_native_limits_and_leaves_default_sizes_alone() {
+        let style = |zoom| {
+            let mut out = String::new();
+            super::write_editor_zoom(&mut out, zoom);
+            out
+        };
+        assert!(style(None).is_empty());
+        for value in [1.0, f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            assert!(style(Some(value)).is_empty());
+        }
+        assert_eq!(style(Some(-1.0)), r#" style="--tilo-document-zoom:0.4""#);
+        assert_eq!(style(Some(f64::MAX)), r#" style="--tilo-document-zoom:3""#);
+    }
 
     #[test]
     fn reading_keeps_authored_code_together_without_joining_neighbouring_examples() {

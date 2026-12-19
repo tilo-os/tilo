@@ -571,6 +571,18 @@ fn document_toolbar_menus_reach_their_choices() {
         assert!(!changed.contains(&format!(r#"data-menu-for="{key}""#)));
         if app == "word-processor" {
             assert!(changed.contains(r#"aria-label="125%""#));
+            for host in [
+                r#"textarea class="w-block-editor""#,
+                r#"div class="w-block-prose""#,
+            ] {
+                let tag = changed
+                    .split('<')
+                    .find(|tag| tag.starts_with(host))
+                    .and_then(|part| part.split_once('>'))
+                    .expect("letter editor")
+                    .0;
+                assert!(tag.contains("--tilo-document-zoom:1.25"), "{tag}");
+            }
         }
         assert!(tilolang_web::web_close_app(h));
     }

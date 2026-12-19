@@ -1691,7 +1691,7 @@ textarea.w-input { resize: vertical; min-height: 64px; }
   background: transparent;
   color: var(--tilo-text);
   font: inherit;
-  font-size: 15px;
+  font-size: calc(15px * var(--tilo-document-zoom, 1));
   line-height: 1.65;
   resize: none;
   overflow: hidden;
@@ -1700,7 +1700,8 @@ textarea.w-input { resize: vertical; min-height: 64px; }
 .w-prose-field { display: contents; }
 .w-block-prose {
   flex: none; padding-block: 6px; min-height: 36px;
-  font-size: 16px; line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere;
+  font-size: calc(16px * var(--tilo-document-zoom, 1));
+  line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere;
   caret-color: var(--tilo-accent-ink, var(--tilo-accent)); outline: none; cursor: text;
   & > div + div { margin-block-start: .5em; }
   & > [role="heading"] { font-weight: 650; font-size: 1.1em; line-height: 1.25; }
