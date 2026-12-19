@@ -112,7 +112,8 @@ export async function openNativeEditor({element, what, peer, person, workspace, 
         onReady: () => {
           if (!current() || (record !== primary && state.record !== record)) { failed(); return; }
           if (state.phase === 'opening') changed(null);
-          resolve({state: () => state, cleanup, setTheme: dark => pane.setTheme(dark)});
+          resolve({state: () => state, cleanup, hasUnconfirmedEdits: pane.hasUnconfirmedEdits,
+            setTheme: dark => pane.setTheme(dark)});
         },
       });
       pane.host.style.height = '100%';

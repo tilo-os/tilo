@@ -246,4 +246,7 @@ workspace-access-read = Couldn’t load workspace permissions.
 workspace-read-denied = Ask a workspace owner to check your access.
 workspace-read-network = Couldn’t reach your Tilo host. Check your connection and try again.
 workspace-read-help = Check with a workspace owner if this continues.
+editor-leave = Discard unconfirmed edits?
+editor-keep = Keep editing
+editor-discard = Discard edits
 editor-unsaved = Your changes couldn’t be saved. Copy your changes before leaving.

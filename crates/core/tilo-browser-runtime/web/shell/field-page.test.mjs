@@ -55,10 +55,10 @@ test('global Search opens the selected Notes anchor even when titles match', asy
   const tab = await fixture(t, `
     const app = 'so.tilo.notes';
     const field = '<div class="w-autocomplete"><input data-input-event="change" role="combobox" data-k="search" autofocus></div>';
-    let next = 0, rows = [], record;
+    let next = 0, rows = [];
+    const records = new Map();
     export default function init() {}
     export function web_open_app(_, path) {
-      record = null;
       return JSON.stringify({ok:true, handle:++next, app:{app:path === 'apps/tl/notes' ? app : 'so.tilo.shell'}, body:'<nav></nav>'});
     }
     export function web_hydrate() { return '{"ok":true}'; }
@@ -72,22 +72,27 @@ test('global Search opens the selected Notes anchor even when titles match', asy
       return JSON.stringify({ok:true, body:field + '<div role="listbox">' + rows.map((r,i) =>
         '<button role="option" data-ev="press" data-k="pick' + i + '">' + r.title + ' ' + r.subtitle + '</button>').join('') + '</div>'});
     }
-    export function web_active_document() {
+    export function web_active_document(handle) {
+      const record = records.get(handle);
       return JSON.stringify({ok:true, document:record ? {app, record, windowTitle:'Packing'} : null});
     }
-    export function web_act(_, raw) {
+    export function web_act(handle, raw) {
       const cmd = JSON.parse(raw);
       if (cmd.kind === 'open') {
         window.opened.push(cmd.open);
-        record = window.wrong ? 'root-book/decoy' : cmd.open;
-        return JSON.stringify({ok:true, body:'<article>' + record + '</article>'});
+        const record = window.wrong ? 'root-book/decoy' : cmd.open;
+        records.set(handle,record);
+        return JSON.stringify({ok:true, body:'<article>' + record + '</article>' +
+          '<textarea class="w-block-editor" data-k="words" data-a="edit" data-field="body" data-record="tl:' + app + ':' + record + '">Map</textarea>'});
       }
+      if (cmd.note) return JSON.stringify({ok:true,pressed:[{resource:'tl:'+app+':'+records.get(handle),
+        action:'edit-block',argument:{block:'body.0',before:cmd.note.before,text:cmd.text}}]});
       const row = rows.find((r,i) => 'pick' + i === cmd.key);
       if (!row && cmd.event !== 'change') return '{"ok":true}';
       return JSON.stringify({ok:true, pressed:[{app:'so.tilo.session', resource:'so.tilo.session',
         action:row ? 'choose-search-row' : 'search', argument:row ? {key:window.heldKey ?? row.key,row:row.index} : {query:cmd.value}}]});
     }
-    export function web_close_app() {}
+    export function web_close_app(handle) {records.delete(handle);}
   `, {'apps/tl/notes/app.tl':'app so.tilo.notes "Notes" ()', 'apps/tl/shell/app.tl':'app so.tilo.shell "Shell" ()'});
   await tab.evaluate(`(async () => {
     const {mountWebShell} = await import('/shell/host.mjs');
@@ -98,9 +103,15 @@ test('global Search opens the selected Notes anchor even when titles match', asy
     window.opened = [];
     window.queries = [];
     window.retire = new AbortController();
-    window.peer = {workspace, userPublicKey:'af'.repeat(32), getSnapshot:() => ({phase:'ready'}),
+    window.peer = {workspace, resourceScope:{workspace}, userPublicKey:'af'.repeat(32), getSnapshot:() => ({phase:'ready'}),
       actions:{retired:retire.signal,
-        catalogue:async () => ({rows:[]}),
+        catalogue:async ({target}) => {
+          if (target?.action === 'edit-block') {
+            window.offered = target.resource;
+            await new Promise(resolve => {window.release = resolve;});
+          }
+          return {rows:[]};
+        },
         async once(offered, arg) {
           if (JSON.stringify(offered) !== JSON.stringify(target)) throw new Error('Unexpected action');
           window.queries.push(arg.needle);
@@ -173,8 +184,9 @@ test('global Search opens the selected Notes anchor even when titles match', asy
   await tab.waitFor('picks().length === 2', {timeout:5000});
   assert.deepEqual(await tab.evaluate('picks().map(b => b.innerText)'), ['Packing Dock · Note','Packing Loft · Note']);
   await tab.evaluate('picks()[1].click()');
-  await tab.waitFor('document.querySelector(".w-split-pane .w-empty[role=status]")', {timeout:5000});
+  await tab.waitFor('document.body.innerText.includes("This item is unavailable.")', {timeout:5000});
   assert.equal(await tab.evaluate('document.body.innerText.includes("root-book/decoy")'), false);
+  assert.equal(await tab.evaluate('document.querySelector(".w-split-pane article")?.innerText'), 'root-book/one');
   const escape = () => tab.send('Input.dispatchKeyEvent', {type:'rawKeyDown',key:'Escape'});
   const unavailable = 'document.body.innerText.includes("Workspace search is unavailable.")';
   await search('empty');
@@ -207,6 +219,20 @@ test('global Search opens the selected Notes anchor even when titles match', asy
   assert.equal(await tab.evaluate(unavailable), false);
   assert.equal(await tab.evaluate(german), false);
   assert.deepEqual(await tab.evaluate('[window.reading.query, picks().length]'), ['Packing', 2]);
+  await escape();
+  await tab.evaluate(`window.draft = document.querySelector('.w-split-pane textarea');
+    draft.focus(); draft.setSelectionRange(3,3)`);
+  await tab.send('Input.insertText',{text:' board'});
+  await tab.evaluate('draft.blur()');
+  await tab.waitFor('window.offered === "tl:so.tilo.notes:root-book/one"', {timeout:5000});
+  await search('Packing');
+  await tab.waitFor('picks().length === 2');
+  await tab.evaluate('picks()[1].click()');
+  await tab.waitFor('document.activeElement.textContent === "Weiter bearbeiten"');
+  await tab.evaluate('document.activeElement.click(); release()');
+  assert.deepEqual(await tab.evaluate('[draft.isConnected,draft.value]'), [true,'Map board']);
+  await search('Packing');
+  await tab.waitFor('picks().length === 2');
   await tab.evaluate('retire.abort()');
   await tab.waitFor('picks().length === 0', {timeout:5000});
   assert.deepEqual(await tab.evaluate('opened'), ['root-book/one','root-book/two','root-book/one','root-book/two']);
@@ -316,7 +342,7 @@ async function splitNote(t, paragraph) {
       return render(h);
     }
     export function web_active_document(h) {
-      return JSON.stringify({ok:true,document:{app,record:rows.get(h).id,windowTitle:'Map'}});
+      return JSON.stringify({ok:true,document:{app,record:rows.get(h).id,windowTitle:rows.get(h).title}});
     }
     export function web_hydrate(h) {return render(h);}
     export function web_act(h, raw) {
@@ -326,7 +352,7 @@ async function splitNote(t, paragraph) {
       if (paragraph ? !cmd.note : cmd.kind !== 'edit') return '{"ok":true}';
       const resource = 'tl:' + app + ':' + row.id;
       row.title = cmd.text;
-      return JSON.stringify({ok:true,pressed:[paragraph
+      return JSON.stringify({...JSON.parse(render(h)),pressed:[paragraph
         ? {resource,action:'edit-block',argument:{block:'body.0',before:cmd.note.before,text:cmd.text}}
         : {resource,action:'edit-text',argument:{field:'dpj7scfe',value:cmd.text}}]});
     }
@@ -344,8 +370,16 @@ async function splitNote(t, paragraph) {
       userPublicKey:'editor', workspace:'garden', get resourceScope() {return window.scope;}, getSnapshot:()=>({phase:'ready'}),
       actions:{retired:retire.signal,
         async read(provider,key,opts) {
-          if (provider === 'store:so.tilo.notes') return {records:[{record:'book'}]};
-          if (provider === 'so.tilo.notes' && key === 'book') return {records:[{record:key,document:'aabb'}]};
+          if (provider === 'store:so.tilo.notes') {
+            if (window.delay) {
+              const next = window.delay;
+              window.delay = null;
+              window.waiting = true;
+              await next.promise;
+            }
+            return {records:[{record:'book'}]};
+          }
+          if (provider === 'so.tilo.notes' && key === 'book') return {records:[{record:key,document:window.savedSide ? 'ccdd' : 'aabb'}]};
           return {records:[]};
         },
         async catalogue({provider,target}) {
@@ -360,6 +394,7 @@ async function splitNote(t, paragraph) {
         async once(target,arg) {
           calls.push([target.address.resource,target.address.action,arg]);
           if (${paragraph}) throw new Error('Rejected');
+          if (target.address.resource.endsWith('/side')) window.savedSide = true;
           return {state:'succeeded'};
         },
       },
@@ -367,6 +402,7 @@ async function splitNote(t, paragraph) {
     window.shell = mountWebShell({peer,route:{app:'so.tilo.notes'},
       switchWorkspace:async workspace => ({...peer,workspace,resourceScope:{workspace},actions:{...peer.actions}})});
     window.main = () => document.querySelector('.w-split-primary textarea');
+    window.discard = () => document.querySelector('dialog[open] button:last-child')?.click();
     window.side = () => document.querySelector('.w-split-pane textarea');
     window.start = field => {field.focus();field.setSelectionRange(field.value.length,field.value.length)};
   })()`);
@@ -376,6 +412,49 @@ async function splitNote(t, paragraph) {
     [[true,'tl:so.tilo.notes:root-book/main'],[true,'tl:so.tilo.notes:root-book/side']]);
   const until = expression => t.waitFor(async () => assert.equal(await tab.evaluate(expression),true),{timeout:5000});
   return {tab, until};
+}
+
+test('a delayed document cannot displace a new draft or a more recent pane', async t => {
+  const {tab, until} = await splitNote(t, true);
+  const defer = async () => {
+    await tab.evaluate(`window.waiting=false; window.gate=window.delay=Promise.withResolvers();
+      window.result=shell.openSplitPane({app:"so.tilo.notes",record:"root-book/late"}); true`);
+    await until('window.waiting === true');
+  };
+  await defer();
+  assert.equal(await tab.evaluate('shell.openSplitPane({app:"so.tilo.notes",record:"root-book/side"})'), true);
+  assert.equal(await tab.evaluate('gate.resolve(); result'), false);
+  await defer();
+  await tab.evaluate('start(side())');
+  await tab.send('Input.insertText', {text:' board'});
+  await tab.evaluate('side().blur()');
+  await until('pending === 1');
+  assert.equal(await tab.evaluate('gate.resolve(); result'), false);
+  assert.deepEqual(await tab.evaluate('[side().dataset.record,side().value,calls]'),
+    ['tl:so.tilo.notes:root-book/side','Map board',[]]);
+  await tab.evaluate('offer.resolve()');
+  await until('calls.length === 1');
+  await tab.evaluate('shell.dispose()');
+});
+
+for (const action of ['shell.closeSplitPane()', 'shell.openSplitPane({app:"so.tilo.notes",record:"root-book/other"})',
+    'shell.switchWorkspace("workshop", {fromHash:true})']) {
+  test('unconfirmed split draft survives ' + action, async t => {
+    const {tab, until} = await splitNote(t, true);
+    await tab.evaluate('start(side())');
+    await tab.send('Input.insertText', {text:' board'});
+    await tab.evaluate('side().blur()');
+    await until('pending === 1');
+    await tab.evaluate(action);
+    assert.equal(await tab.evaluate('side()?.value'), 'Map board');
+    assert.equal(await tab.evaluate('document.activeElement.textContent'), 'Keep editing');
+    await tab.send('Input.dispatchKeyEvent',{type:'rawKeyDown',key:'Escape',windowsVirtualKeyCode:27});
+    await until('!document.querySelector("dialog[open]")');
+    await tab.evaluate('offer.resolve()');
+    await until('calls.length === 1 && document.body.innerText.includes("Copy your changes")');
+    assert.deepEqual(await tab.evaluate('[side().value,calls[0][0]]'), ['Map board','tl:so.tilo.notes:root-book/side']);
+    await tab.evaluate('shell.dispose()');
+  });
 }
 
 test('a split paragraph checks live scope and keeps a refusal with its own pane', async t => {
@@ -395,6 +474,7 @@ test('a split paragraph checks live scope and keeps a refusal with its own pane'
     {block:target+'#body.0',before:'Map',text:'Map board'}]]);
   assert.equal(await tab.evaluate('side().value'), 'Map board');
   const reopen = async () => {
+    await tab.evaluate('shell.closeSplitPane(); discard()');
     assert.equal(await tab.evaluate(`shell.openSplitPane({app:'so.tilo.notes',record:'root-book/side'})`), true);
     assert.equal(await tab.evaluate(warning), false);
   };
@@ -413,6 +493,7 @@ test('a split paragraph checks live scope and keeps a refusal with its own pane'
     await edit();
     await until('pending === 1');
     await tab.evaluate(change);
+    if (change.startsWith('shell.')) await tab.evaluate('discard()');
     await tab.evaluate('offer.resolve()');
     await until('pending === 0');
     await tab.evaluate('new Promise(resolve => requestAnimationFrame(() => resolve(true)))');
@@ -431,7 +512,9 @@ test('a split paragraph cannot follow a workspace switch while the offer is pend
   await tab.send('Input.insertText', {text:' board'});
   await tab.evaluate('side().blur()');
   await until('pending === 1');
-  assert.equal(await tab.evaluate('shell.switchWorkspace("workshop", {fromHash:true})'), true);
+  assert.equal(await tab.evaluate('shell.switchWorkspace("workshop", {fromHash:true})'), false);
+  await tab.evaluate('discard()');
+  await until('shell.client.workspace === "workshop"');
   await tab.evaluate('offer.resolve()');
   await until('pending === 0');
   await tab.evaluate('new Promise(resolve => requestAnimationFrame(() => resolve(true)))');
@@ -448,8 +531,11 @@ test('a split title keeps its restricted receiver through a focus change and sto
   await tab.send('Input.insertText',{text:' north'});
   await tab.evaluate('main().blur()');
   await until("pending === 1 && calls.length === 1");
+  await tab.evaluate('start(main())');
   await tab.evaluate('offer.resolve()');
   await until('calls.length === 2');
+  await until('document.querySelector(".w-split-pane").getAttribute("aria-label") === "Map south"');
+  assert.equal(await tab.evaluate('main() === document.activeElement'), true);
   const right = 'tl:so.tilo.notes:root-book/side', left = 'tl:so.tilo.notes:root-book/main';
   assert.deepEqual(await tab.evaluate('calls'), [
     [left,'edit-text',{field:'dpj7scfe',value:'Map north'}],
@@ -461,6 +547,9 @@ test('a split title keeps its restricted receiver through a focus change and sto
   await tab.evaluate('side().blur()');
   await until('pending === 1');
   assert.equal(await tab.evaluate("shell.openSplitPane({app:'so.tilo.notes',record:'root-book/other'})"),true);
+  assert.equal(await tab.evaluate('side().value'), 'Map south east');
+  await tab.evaluate('discard()');
+  await until('side()?.dataset.record.endsWith("/other") === true');
   await tab.evaluate('offer.resolve()');
   await until('pending === 0');
   await tab.evaluate('start(side())');

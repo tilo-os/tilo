@@ -307,7 +307,7 @@ export function workspaceStage({stage, rail, primary, pane, divider, open, close
   both.onclick = () => focusView('both');
   end.onclick = () => {
     const marker = win.history.state?.tiloView;
-    close();
+    if (close() === false) return;
     bar.hidePopover();
     toggle.focus();
     if (marker?.id === viewId && marker.side) win.history.back();

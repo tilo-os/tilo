@@ -239,4 +239,7 @@ workspace-access-read = Die Berechtigungen des Arbeitsbereichs konnten nicht gel
 workspace-read-denied = Bitte einen Eigentümer des Arbeitsbereichs, deinen Zugriff zu prüfen.
 workspace-read-network = Dein Tilo-Host ist nicht erreichbar. Prüfe deine Verbindung und versuche es erneut.
 workspace-read-help = Wende dich an einen Eigentümer des Arbeitsbereichs, wenn das Problem weiter auftritt.
+editor-leave = Unbestätigte Änderungen verwerfen?
+editor-keep = Weiter bearbeiten
+editor-discard = Änderungen verwerfen
 editor-unsaved = Deine Änderungen konnten nicht gespeichert werden. Kopiere sie, bevor du die Seite verlässt.

@@ -6349,7 +6349,7 @@ export function mountTilolangApp({
           ? await client.invoke({provider:p.provider, address:{resource:p.resource, action:p.action}}, invokeArg)
           : p._note
           ? await invokeParagraph(p, invokeResource)
-          : edit
+          : edit && !documentView
           ? await invokeText(edit, p, invokeResource)
           : target
             ? await client.invoke(target, {...invokeArg, draft: null})
@@ -6513,7 +6513,6 @@ export function mountTilolangApp({
   function boundText(p, control) {
     // A linked document has its own restricted action client. Keep its
     // existing catalogue checks and forwarding, outside workspace batching.
-    if (documentView) return null;
     if (!client?.peer || !client.resolveTarget || !control?.matches(recordEditor) || p?.action !== 'edit-text'
         || p.opens || p.call_id != null || p.provider || p.resource_params?.length
         || parseTargetApp(p, resolvedAppId) !== resolvedAppId
@@ -9715,6 +9714,7 @@ export function mountTilolangApp({
         return false;
       }
     },
+    hasUnconfirmedEdits,
     dispose() {
       disposed = true;
       closeModelPopup(modelPopup?.id);

@@ -793,7 +793,7 @@ export function mountWebShell({
   splitPane.setAttribute('aria-label', 'Side pane');
   splitPane.hidden = true;
 
-  const splitBody = doc.createElement('div');
+  let splitBody = doc.createElement('div');
   splitBody.className = 'w-split-body';
 
   splitPane.append(splitBody);
@@ -934,7 +934,53 @@ export function mountWebShell({
     return {close: closeDom};
   }
 
+  let discardDialog;
+  let openingPane;
+  function guardEdits(handles, proceed) {
+    if (discardDialog) return true;
+    if (!handles.some(h => h?.hasUnconfirmedEdits?.())) return false;
+    const source = destination;
+    const pane = splitHandle;
+    const peer = activePeer;
+    const {actions, workspace, userPublicKey} = peer;
+    const dialog = doc.createElement('dialog');
+    discardDialog = dialog;
+    const prompt = doc.createElement('p');
+    const keep = doc.createElement('button');
+    const discard = doc.createElement('button');
+    function render(messages) {
+      prompt.textContent = localized(messages, 'editor-leave', 'Discard unconfirmed edits?');
+      dialog.setAttribute('aria-label', prompt.textContent);
+      keep.textContent = localized(messages, 'editor-keep', 'Keep editing');
+      discard.textContent = localized(messages, 'editor-discard', 'Discard edits');
+    }
+    render(new Map());
+    void localeMessages(doc.defaultView, locale).then(render);
+    function finish(confirmed) {
+      if (discardDialog !== dialog || !dialog.open) return;
+      discardDialog = null;
+      dialog.close();
+      dialog.remove();
+      if (confirmed && !disposed && destination === source && pane === splitHandle
+          && peer === activePeer && peer === client.peer && actions === peer.actions
+          && !actions?.retired?.aborted && workspace === peer.workspace && userPublicKey === peer.userPublicKey) proceed();
+    }
+    keep.onclick = () => finish(false);
+    discard.onclick = () => finish(true);
+    dialog.oncancel = e => { e.preventDefault(); finish(false); };
+    dialog.append(prompt, keep, discard);
+    doc.body.append(dialog);
+    dialog.showModal();
+    return true;
+  }
+
+  function cancelOpening() {
+    openingPane?.dispose();
+    openingPane = null;
+  }
+
   function clearSplitBody() {
+    cancelOpening();
     splitHandle?.dispose?.();
     splitHandle = null;
     splitBody.removeAttribute('aria-busy');
@@ -942,6 +988,12 @@ export function mountWebShell({
   }
 
   function closeSplitPane() {
+    cancelOpening();
+    if (!disposed && !switching && guardEdits([splitHandle], removePane)) return false;
+    removePane();
+  }
+
+  function removePane() {
     clearSplitBody();
     workbench.side('');
   }
@@ -954,8 +1006,11 @@ export function mountWebShell({
   }
 
   function openSplitPane(target) {
+    return requestPane(target, false);
+  }
+
+  function requestPane(target, discard) {
     if (switching || !destination.current()) return false;
-    pageViewer?.leave();
     const rawApp = typeof target === 'string'
       ? target
       : (target?.app || target?.slug || target?.id || '');
@@ -963,37 +1018,59 @@ export function mountWebShell({
     const appDir = resolveAppDir(rawApp);
     const slug = appDir.replace(/^apps\/tl\//, '');
     if (!/^[a-z0-9-]+$/i.test(slug)) return false;
-    clearSplitBody();
+    cancelOpening();
+    if (!discard && guardEdits([splitHandle], () => requestPane(target, true))) return true;
+    pageViewer?.leave();
+    if (discard) clearSplitBody();
     const splitTarget = typeof target === 'object' && target ? {...target, slug} : {slug};
     const matched = installedApps.find(a => resolveAppDir(a.key) === appDir);
     const title = splitTarget.title
       || matched?.name
       || slug.replace(/-/g, ' ').replace(/\b\w/g, c => c.toUpperCase());
-    workbench.side(title);
+
     // A link to a particular resource must never silently open a different
     // document. Reuse the scoped editor and its renderer-confirmed identity.
     const resource = splitTarget.resource;
     const record = splitTarget.record || (resource && resource !== 'tl:' + (matched?.key || rawApp) ? resource : '');
     if (record) {
-      // Measure at the final size, but never expose the package's initial
-      // screen while the requested document is still being verified.
-      splitBody.setAttribute('aria-busy', 'true');
+      // Keep the live editor connected until the replacement verifies its
+      // record. A draft can also begin during the asynchronous read.
+      if (!splitHandle) {
+        splitBody.replaceChildren();
+        workbench.side(title);
+      }
+      const body = splitBody.cloneNode(false);
+      body.inert = true;
+      body.setAttribute('aria-busy', 'true');
+      body.style.cssText = 'position:absolute;inset:0';
+      if (splitHandle) body.style.visibility = 'hidden';
+      splitPane.append(body);
       const controller = new AbortController();
       const {signal} = controller;
       let editor;
       let feedback;
-      splitHandle = {
-        dispose() { controller.abort(); feedback?.close(); },
+      const candidate = {
+        hasUnconfirmedEdits: () => editor?.hasUnconfirmedEdits(),
+        dispose() { controller.abort(); feedback?.close(); if (body !== splitBody) body.remove(); },
         setTheme(value) { editor?.setTheme(value); },
       };
+      openingPane = candidate;
       const unavailable = () => {
         if (signal.aborted) return;
+        if (openingPane === candidate) {
+          cancelOpening();
+          if (splitHandle) {
+            const error = doc.createElement('div');
+            workbench.unavailable(error);
+            showToast(error.textContent);
+            return;
+          }
+        }
         workbench.sideTitle(title);
-        splitBody.removeAttribute('aria-busy');
         workbench.unavailable(splitBody);
       };
       function updateTitle(status) {
-        workbench.sideTitle(status.record && status.windowTitle || title);
+        workbench.sideTitle(status.record === requestedRecord && status.windowTitle || title);
       }
       const peer = activePeer;
       peer.actions?.retired?.addEventListener('abort', () => {
@@ -1004,16 +1081,17 @@ export function mountWebShell({
       const app = matched?.key || rawApp;
       const prefix = 'tl:' + app + ':';
       const key = String(record);
+      const requestedRecord = key.startsWith(prefix) ? key.slice(prefix.length) : key;
       return openNativeEditor({
-        element: splitBody, peer, person: peer.userPublicKey, workspace: peer.workspace,
+        element: body, peer, person: peer.userPublicKey, workspace: peer.workspace,
         actions: peer.actions, signal,
         isActive: () => activePeer === peer && client.peer === peer,
         onToast(message) {
-          if (signal.aborted || peer !== activePeer) return;
+          if (signal.aborted || candidate !== splitHandle || peer !== activePeer) return;
           feedback?.close();
           feedback = showToast(message);
         },
-        what: {app, record: key.startsWith(prefix) ? key.slice(prefix.length) : key,
+        what: {app, record: requestedRecord,
           onStatus(status) {
             if (signal.aborted) return;
             if (status.phase === 'failed') unavailable();
@@ -1021,6 +1099,22 @@ export function mountWebShell({
           }},
       }).then(handle => {
         if (signal.aborted) return false;
+        if (handle.state().record !== requestedRecord) {
+          unavailable();
+          return false;
+        }
+        if (discardDialog || splitHandle?.hasUnconfirmedEdits?.()) {
+          cancelOpening();
+          return false;
+        }
+        openingPane = null;
+        splitHandle?.dispose?.();
+        splitBody.remove();
+        splitBody = body;
+        body.style.cssText = '';
+        body.inert = false;
+        if (splitHandle) workbench.side(title);
+        splitHandle = candidate;
         editor = handle;
         updateTitle(editor.state());
         editor.setTheme(dark);
@@ -1031,6 +1125,8 @@ export function mountWebShell({
         return false;
       });
     }
+    clearSplitBody();
+    workbench.side(title);
     const source = destination;
     // A true session result consumes the event locally. A retired view must
     // never fall through to the general workspace command path.
@@ -1731,7 +1827,8 @@ export function mountWebShell({
       mountedApps.set(slug, h);
       while (mountedApps.size > MAX_MOUNTED_APPS) {
         const oldestKey = [...mountedApps.keys()].find(key =>
-          !mountedApps.get(key).readings && !(key === 'assistant' && assistantView().questionDraft()));
+          !mountedApps.get(key).readings && !mountedApps.get(key).hasUnconfirmedEdits?.()
+          && !(key === 'assistant' && assistantView().questionDraft()));
         if (!oldestKey || oldestKey === slug) break;
         const oldest = mountedApps.get(oldestKey);
         mountedApps.delete(oldestKey);
@@ -1774,6 +1871,12 @@ export function mountWebShell({
   async function performWorkspaceSwitch(targetWorkspaceId, {fromHash = false, retry = false} = {}) {
     const clean = String(targetWorkspaceId ?? '').trim();
     if (disposed || !clean || (!retry && destination.current() && clean === destination.workspace)) return false;
+    cancelOpening();
+    if (guardEdits([splitHandle, ...mountedApps.values()], () => switchConfirmed(clean, fromHash))) return false;
+    return switchConfirmed(clean, fromHash);
+  }
+
+  async function switchConfirmed(clean, fromHash) {
     const requested = presentation.choose(clean);
     destination = requested;
     switching = true;
@@ -2195,6 +2298,8 @@ export function mountWebShell({
       clearTimeout(openingTimer);
       recovery?.remove();
       recovery = null;
+      discardDialog?.remove();
+      discardDialog = null;
       presentation.dispose();
       commandDialog?.close();
       stopViewport();
