@@ -450,7 +450,7 @@ d-vsaswu4a = Seitenansicht
     .w-page-blank = Seite leer?
     .w-links-don-t-update-the-address = Links ändern die Adresszeile nicht.
     .w-if-copying-is-blocked-select-the = Falls das Kopieren blockiert ist, markiere die Ausgangsadresse und kopiere sie von Hand.
-    .w-some-sites-won-t-open-inside = Manche Websites lassen sich nicht in eine andere Seite einbetten. Öffne die Ausgangsadresse in einem neuen Browser-Tab oder kopiere sie unten. Links ändern die Adresszeile nicht. Mit den Tasten „Zurück“ und „Vorwärts“ deines Browsers kommst du zu bereits besuchten Seiten.
+    .w-some-sites-won-t-open-inside = Manche Websites lassen sich nicht in eine andere Seite einbetten. Öffne die Ausgangsadresse in einem neuen Browser-Tab oder kopiere sie unten. Eingebettete Seiten tragen keine Besuche in diese Bibliothek ein. Links ändern die Adresszeile nicht. Mit den Tasten „Zurück“ und „Vorwärts“ deines Browsers kommst du zu bereits besuchten Seiten.
     .w-open-in-browser = Im Browser öffnen
     .w-open-externally = Extern öffnen
     .w-embedded-page = Eingebettete Seite
@@ -625,7 +625,7 @@ d-y2shuesh = Besuchsseite
     .w-forget-this-page = Diese Seite vergessen
 
 d-3dld2nsk = Lesezeichenliste
-    .w-no-bookmarks-yet = Noch keine Lesezeichen
+    .w-no-bookmarks-to-show = Hier werden keine Lesezeichen angezeigt
     .w-top-of-the-bookmarks = Oberste Ebene der Lesezeichen
 
 d-2ow3mpb2 = Besuchszeile
@@ -665,7 +665,7 @@ d-ok2yuain = Browsereinstellungen
     .w-protect-this-site-again = Diese Seite wieder schützen
 
 d-36vwukxk = Verlaufsliste
-    .w-no-pages-visited-yet = Noch keine Seiten besucht
+    .w-no-visits-to-show = Hier werden keine Besuche angezeigt
     .w-from-another-browser = Aus einem anderen Browser
 
 d-so-tilo-browser-keywords = web, internet, surfen, website, url, www, webbrowser, chrome, safari, edge, firefox, browser, browsen, webseite, internetseite

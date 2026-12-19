@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {readFileSync} from 'node:fs';
+import {parseMessages} from '../arrival.mjs';
+import {browserCommandFailure, explainWindowSearch} from './window-tabs.mjs';
 import {workspaceCommands} from './workspace-commands.mjs';
 import {followReplyModels} from './reply-models.mjs';
 
@@ -772,6 +774,89 @@ test('createNotificationBridge handles click, dismissal, silent record removal, 
   assert.equal(toasts.length, 1);
 
   bridge.dispose();
+});
+
+test('Browser page search distinguishes a missing receiver from a pending or refused lookup', async () => {
+  const app = 'so.tilo.browser';
+  const resource = 'tl:so.tilo.browser:pages/oak';
+  const messages = parseMessages(readFileSync(new URL('../locales/de-DE.ftl', import.meta.url), 'utf8'));
+  let answer = {rows:[]};
+  let receipt = {state:'succeeded'};
+  const sent = [];
+  const client = createWorkspaceClient({actions:{
+    async catalogue() { return answer; },
+    async once(target, arg) { sent.push([target, arg]); return receipt; },
+  }});
+  try {
+    for (const [action, argument, pattern] of [
+      ['find_page_text', {text:'oak'}, /Seitensuche.*Browsers/],
+      ['find_in_page', {text:'oak'}, /Seitensuche.*Browsers/],
+      ['open_library', {section:'history'}, /Verlauf.*unvollständig/],
+      ['open_library', {section:'bookmarks'}, /Lesezeichen.*unvollständig/],
+      ['set_library_filter', {query:'oak'}, /Bibliotheksfilter/],
+      ['clear_library_filter', {}, /Bibliotheksfilter/],
+    ]) {
+      const options = action.startsWith('find') ? {resource} : {};
+      await assert.rejects(client.invoke(app, action, argument, options), error => {
+        const text = browserCommandFailure({action, argument}, error, messages);
+        assert.match(text, pattern);
+        assert.doesNotMatch(text, /oak|keine Treffer|keine Seiten|keine Lesezeichen/i);
+        assert.doesNotMatch(formatFriendlyError(action, error.message), /embedded pages/i);
+        return true;
+      });
+    }
+    assert.deepEqual(sent, []);
+    const action = 'find_page_text';
+    const feedback = error => browserCommandFailure({action}, error, messages);
+    assert.match(feedback({code:'denied',message:'not offered'}), /abgelehnt/);
+    assert.match(feedback(new Error('permission denied: not offered')), /abgelehnt/);
+    assert.match(feedback(new Error('Workspace actions are not connected')), /Verbindung/);
+    assert.match(feedback(new Error('not-supported')), /Seitensuche/);
+    assert.equal(feedback(new Error('waiting for the app surface')), null);
+    assert.equal(feedback(new Error('networkerror')), null);
+    assert.equal(feedback(new Error('Action status unknown on host')), null);
+    assert.equal(browserCommandFailure({action:'visit'}, new Error('not-supported'), messages), null);
+    assert.match(formatFriendlyError(action, 'permission denied: not offered'), /permission/);
+    assert.match(formatFriendlyError(action, 'waiting for the app surface'), /app version/);
+    assert.match(formatFriendlyError(action, 'networkerror'), /connection/);
+
+    const target = {provider:app, address:{resource, action}};
+    const later = Promise.withResolvers();
+    answer = later.promise;
+    const arg = {text:'oak'};
+    const result = client.invoke(app, action, arg, {resource});
+    assert.deepEqual(sent, []);
+    later.resolve({rows:[{target}]});
+    await result;
+    assert.deepEqual(sent, [[target,arg]]);
+    receipt = {state:'failed', error:{code:'refused'}};
+    await assert.rejects(client.invoke(app, action, arg, {resource}), e => /abgelehnt/.test(feedback(e)));
+    receipt = {state:'cancelled'};
+    await assert.rejects(client.invoke(app, action, arg, {resource}), e => /abgebrochen/.test(feedback(e)));
+    receipt = {state:'failed', error:{code:'unknown-action', message:'No such action'}};
+    await assert.rejects(client.invoke(app, action, arg, {resource}), e => /Seitensuche/.test(feedback(e)));
+    assert.deepEqual(sent, [[target,arg],[target,arg],[target,arg],[target,arg]]);
+  } finally { client.dispose(); }
+});
+
+test('A bare window search explains the missing presenter and restores a visible stop', () => {
+  const feedback = [];
+  const focused = [];
+  const menu = {querySelector: () => ({focus() { focused.push('summary'); }})};
+  const button = {
+    dataset:{a:'search'},
+    focus() { focused.push('button'); },
+    closest: () => null,
+  };
+  const show = text => feedback.push(text);
+  const messages = parseMessages(readFileSync(new URL('../locales/de-DE.ftl', import.meta.url), 'utf8'));
+  explainWindowSearch(button, messages, show);
+  button.closest = selector => selector.startsWith('details') ? menu : null;
+  explainWindowSearch(button, null, show);
+  button.closest = selector => selector.includes('[data-ev]') ? button : null;
+  explainWindowSearch(button, messages, show);
+  assert.deepEqual(focused, ['button', 'summary']);
+  assert.deepEqual(feedback, ['Die Suche ist in dieser Ansicht nicht verfügbar.', 'Search isn’t available in this view.']);
 });
 
 test('formatFriendlyError distinguishes unavailable actions from permission denials, and helpers parse routes/panes', () => {

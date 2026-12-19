@@ -4564,7 +4564,7 @@ view page_body(
                 ) {
                     stack(gap: .tight) {
                         ui.Text(
-                            "Some sites won’t open inside another page. Open the starting address in a new browser tab or copy it below. Links don’t update the address bar. Use your browser’s Back and Forward buttons to revisit links.",
+                            "Some sites won’t open inside another page. Open the starting address in a new browser tab or copy it below. Embedded pages don’t add visits to this library. Links don’t update the address bar. Use your browser’s Back and Forward buttons to revisit links.",
                             role: .caption,
                             secondary: true,
                         )
@@ -5275,7 +5275,7 @@ view bookmarks_list(b: Browser, query: Text) {
     )
     let folders = bookmark_folders(found)
     if found.is_empty() {
-        ui.EmptyState("No bookmarks yet", icon: .star)
+        ui.EmptyState("No bookmarks to show", icon: .star)
     } else {
         ui.Scroll(fill_height: true) {
             stack {
@@ -5499,7 +5499,7 @@ view history_list(b: Browser, query: Text) {
             or v.url.contains(query.lower()),
     )
     if visits.is_empty() and imported.is_empty() {
-        ui.EmptyState("No pages visited yet", icon: .clock)
+        ui.EmptyState("No visits to show", icon: .clock)
     } else {
         ui.Scroll(fill_height: true) {
             stack {

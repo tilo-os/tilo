@@ -22,6 +22,17 @@ import {
   mountTilolangApp,
 } from './tilolang-view.mjs';
 
+// A direct press has its own transient lifetime. The linked editor still
+// owns the handle of its previous warning, including when the pane closes.
+export function appFeedback(show, message, name, previous) {
+  if (message?.pressFailure) {
+    show({...message, title: name || 'Tilo', body: message.title});
+    return previous;
+  }
+  previous?.close();
+  return show(message);
+}
+
 const THEME_KEY = 'tilo-theme';
 const ACCENT_KEY = 'tilo-accent';
 
@@ -836,6 +847,8 @@ export function mountWebShell({
     toastHost.style.maxHeight = stacked ? 'max(72px, 25dvh)' : '';
     toastHost.style.overflowY = stacked ? 'auto' : '';
     toastHost.style.pointerEvents = stacked ? 'auto' : 'none';
+    // Sliding up from the viewport edge would intercept clicks on the app's Undo.
+    toastHost.style.transitionProperty = !composing && offset > base ? 'none' : 'bottom';
     toastHost.style.top = composing ? offset + 'px' : 'auto';
     toastHost.style.bottom = composing ? 'auto' : offset + 'px';
   }
@@ -853,6 +866,12 @@ export function mountWebShell({
       if (txt) out.add(txt);
     }
     return out;
+  }
+
+  // Attribute a past attempt to its app, never to a document or editor title.
+  function appToast(message, appDir, previous) {
+    const app = installedApps.find(item => resolveAppDir(item.key) === appDir);
+    return appFeedback(showToast, message, app?.name, previous);
   }
 
   function showToast(messageOrSpec) {
@@ -919,10 +938,17 @@ export function mountWebShell({
     });
     item.append(bodyWrap, close);
     toastHost.appendChild(item);
-    while (toastHost.children.length > 4) toastHost.firstElementChild?.remove();
+    // A press failure must never displace an actionable notice. When all
+    // four slots are occupied by these, allow one temporary overflow.
+    if (isSpec && messageOrSpec.pressFailure) item.dataset.pressFailure = 'true';
+    while (toastHost.children.length > 4) {
+      const prior = [...toastHost.children].find(el => el !== item && el.dataset.pressFailure);
+      if (!prior && item.dataset.pressFailure) break;
+      (prior ?? toastHost.firstElementChild).remove();
+    }
     positionToastHost();
 
-    if (!isSpec) {
+    if (!isSpec || messageOrSpec.pressFailure === true) {
       timer = setTimeout(closeDom, 5000);
       const pause = () => { clearTimeout(timer); timer = 0; };
       const resume = () => { if (!timer) timer = setTimeout(closeDom, 3000); };
@@ -1057,6 +1083,7 @@ export function mountWebShell({
         hasUnconfirmedEdits: () => editor?.hasUnconfirmedEdits(),
         dispose() { controller.abort(); feedback?.close(); if (body !== splitBody) body.remove(); },
         setTheme(value) { editor?.setTheme(value); },
+        setLocale(value) { editor?.setLocale(value); },
       };
       openingPane = candidate;
       const unavailable = () => {
@@ -1086,14 +1113,14 @@ export function mountWebShell({
       const prefix = 'tl:' + app + ':';
       const key = String(record);
       const requestedRecord = key.startsWith(prefix) ? key.slice(prefix.length) : key;
+      const openingLocale = locale;
       return openNativeEditor({
         element: body, peer, person: peer.userPublicKey, workspace: peer.workspace,
-        actions: peer.actions, signal,
+        actions: peer.actions, signal, locale: openingLocale,
         isActive: () => activePeer === peer && client.peer === peer,
         onToast(message) {
           if (signal.aborted || candidate !== splitHandle || peer !== activePeer) return;
-          feedback?.close();
-          feedback = showToast(message);
+          feedback = appToast(message, appDir, feedback);
         },
         what: {app, record: requestedRecord,
           onStatus(status) {
@@ -1122,6 +1149,7 @@ export function mountWebShell({
         editor = handle;
         updateTitle(editor.state());
         editor.setTheme(dark);
+        if (locale !== openingLocale) editor.setLocale(locale);
         splitBody.removeAttribute('aria-busy');
         return true;
       }).catch(() => {
@@ -1144,7 +1172,7 @@ export function mountWebShell({
       dark,
       locale,
       initialSection: splitTarget.section || splitTarget.page || '',
-      onToast: message => { if (livePane()) showToast(message); },
+      onToast: message => { if (livePane()) appToast(message, appDir); },
       onSessionAction: pressed => !livePane() || appSessionAction(pressed),
       onSplitOpen: target => livePane() && openSplitPane(target),
       onNoticesChanged: positionToastHost,
@@ -1722,7 +1750,10 @@ export function mountWebShell({
         dark,
         locale,
         initialSection: requestedSection,
-        onToast: message => source.current() ? showToast(message) : null,
+        onToast: message => {
+          if (message?.pressFailure ? activeView() : source.current()) return appToast(message, appDir);
+          return null;
+        },
         onSessionAction: pressed => !activeView() || appSessionAction(pressed),
         onSplitOpen: target => activeView() && openSplitPane(target),
         onNoticesChanged: positionToastHost,
@@ -2150,7 +2181,7 @@ export function mountWebShell({
       appLabel: 'Tilo',
       dark,
       locale,
-      onToast: message => { if (source.current()) showToast(message); },
+      onToast: message => { if (source.current()) appToast(message, 'apps/tl/shell'); },
       onSessionAction: (pressed, event) => !source.current() || desktopAction(pressed, event),
       onSplitOpen: target => source.current() && openSplitPane(target),
       onNoticesChanged: positionToastHost,

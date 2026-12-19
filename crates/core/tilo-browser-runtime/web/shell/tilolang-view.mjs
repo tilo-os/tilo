@@ -11,12 +11,95 @@
 import {localized, localeMessagesSoon, parseMessages} from '../arrival.mjs';
 import {windowPictures} from './window-pictures.mjs';
 import {browserSiteAddress, keepsBrowserPage, prepareBrowserPage} from './browser-page.mjs';
-import {isAuthoritativeAccessRefusal, normalizeActionName} from './client.mjs';
+import {invocationFailureKind, isAuthoritativeAccessRefusal, normalizeActionName} from './client.mjs';
 import {paintSlider, sliderSnapshot, syncSlider} from './slider.mjs';
 import {readingCopies} from './reading-copy.mjs';
 import {replyMotion, selectedReply} from './reply-motion.mjs';
 import {followDraftEnd} from './visible-viewport.mjs';
 import {followReplyModels} from './reply-models.mjs';
+
+const failureText = {
+  refused: 'That request was refused.',
+  confirmation: 'That request required confirmation.',
+  signature: 'That request required a device signature.',
+  changed: 'The item had changed. Review its latest version.',
+  declined: 'Approval for that request was declined.',
+  permission: 'That attempt was denied for lack of permission.',
+  unavailable: 'The action was unavailable for that attempt.',
+  failed: 'That attempt failed.',
+  'find-refused': 'The page search was refused.',
+  'find-failed': 'The page search failed.',
+  cancelled: 'That attempt was cancelled.',
+  unconfirmed: 'The outcome of that attempt could not be confirmed.',
+};
+
+// The viewer and workspace belong to the opened page. Readiness and the
+// action provider belong to each press, and may change on reconnect.
+export function pressOpening(client) {
+  const peer = client?.peer, viewer = peer?.userPublicKey, workspace = client?.workspace;
+  const {origin, hostDevice} = peer?.resourceScope ?? {};
+  return () => {
+    const scope = peer?.resourceScope;
+    return !!viewer && !!workspace && client.peer === peer && peer.userPublicKey === viewer &&
+      client.workspace === workspace && peer.workspace === workspace &&
+      (!origin || origin === scope?.origin) && (!hostDevice || hostDevice === scope?.hostDevice);
+  };
+}
+
+// The peer returns a fresh scope object on every read. Compare the opening's
+// values, including the device, rather than keeping a live reference.
+export function pressRecipient(client, opening = () => true) {
+  const peer = client?.peer;
+  const person = peer?.userPublicKey, workspace = client?.workspace, actions = peer?.actions;
+  const {origin, hostDevice} = peer?.resourceScope ?? {};
+  const current = () => {
+    const scope = peer?.resourceScope;
+    return opening() && !!person && !!workspace && !!actions && !!origin && !!hostDevice &&
+      client.peer === peer && peer.userPublicKey === person && peer.actions === actions &&
+      !actions.retired?.aborted && client.workspace === workspace && peer.workspace === workspace &&
+      scope?.workspace === workspace && scope.origin === origin && scope.hostDevice === hostDevice;
+  };
+  return current() ? current : () => false;
+}
+
+// The bridge gives each local press a fresh invocation id. Keep a bounded
+// history per opening for copied reports. No id means object identity only.
+export function pressReports() {
+  const objects = new WeakSet(), recent = new Set();
+  return press => {
+    const id = press.invocation;
+    if (objects.has(press)) return false;
+    objects.add(press);
+    if (typeof id !== 'string' || !id) return true;
+    if (recent.has(id)) return false;
+    recent.add(id);
+    if (recent.size > 128) recent.delete(recent.values().next().value);
+    return true;
+  };
+}
+
+export function directPressFeedback(press, setting) {
+  return !press.call_id && !press._question && !press._composer && !press._entry &&
+    !press._startAssistant && !setting && normalizeActionName(press.action) !== 'edit-text';
+}
+
+export function pressVisible(host, surface, windowBar) {
+  return surface.isConnected && host.style.display !== 'none' && !surface.closest('[hidden],[inert]') &&
+    (!windowBar || windowBar.selected());
+}
+
+export function pressReporter(current, first = pressReports()) {
+  const admitted = current();
+  return async (press, error, messages, toast, {commandFailure, kind = invocationFailureKind(error)} = {}) => {
+    if (!admitted || !current() || !first(press)) return;
+    const words = await messages().catch(() => null);
+    if (!current()) return;
+    // Only a known unavailable operation can get the window's more specific
+    // explanation. Diagnostic wording cannot establish a lost reply's outcome.
+    const detail = kind === 'unavailable' ? commandFailure?.(press, error, words) : null;
+    toast({title: detail ?? localized(words, `press-${kind}`, failureText[kind]), pressFailure: true});
+  };
+}
 
 export const EXTRA_EMBED_PACKAGES = Object.freeze([
   'tasks',
@@ -6170,13 +6253,14 @@ export function mountTilolangApp({
     if (!Array.isArray(pressedList) || pressedList.length === 0 || !client) {
       return forwardChain;
     }
+    const feedback = feedbackOwner();
     const drafts = pressedList.map(editOf).filter(Boolean);
-    if (!drafts.length) return enqueueForward(() => runForwardPressed(pressedList));
+    if (!drafts.length) return enqueueForward(() => runForwardPressed(pressedList, feedback));
     for (const draft of drafts) sendingEdits.add(draft);
     updateLeaveWarning();
     return enqueueForward(async () => {
       try {
-        await runForwardPressed(pressedList);
+        await runForwardPressed(pressedList, feedback);
       } finally {
         for (const draft of drafts) sendingEdits.delete(draft);
         if (guardingEdits) updateLeaveWarning();
@@ -6190,7 +6274,18 @@ export function mountTilolangApp({
     return next;
   }
 
-  async function runForwardPressed(pressedList) {
+  let visibilityEpoch = 0;
+  let openingRecipient = () => false;
+  let reportedPresses = pressReports();
+  function feedbackOwner() {
+    const opening = openingRecipient, page = handle, epoch = navEpoch, visible = visibilityEpoch;
+    const recipient = pressRecipient(client, opening);
+    return pressReporter(() => !disposed && opening === openingRecipient && recipient() &&
+      page != null && page === handle && epoch === navEpoch && visible === visibilityEpoch &&
+      pressVisible(host, surface, windowBar), reportedPresses);
+  }
+
+  async function runForwardPressed(pressedList, feedback = feedbackOwner()) {
     if (!Array.isArray(pressedList) || pressedList.length === 0 || !client) return;
     // Any workspace call, failed or not, re-hydrates: a failed call must roll the
     // optimistic WASM state back to what the workspace actually persisted.
@@ -6273,7 +6368,7 @@ export function mountTilolangApp({
             const followUp = Array.isArray(ans.pressed) ? ans.pressed : [];
             // Finish this call inside its queue slot. Enqueuing behind ourselves would
             // leave this call and every later press waiting on each other.
-            if (followUp.length > 0) await runForwardPressed(followUp);
+            if (followUp.length > 0) await runForwardPressed(followUp, feedback);
           } else if (ans.message) {
             console.error(`tilolang-web answer_call ${callId} failed:`, ans.message);
             onToast(formatFriendlyError(p.action, ans.message));
@@ -6608,6 +6703,15 @@ export function mountTilolangApp({
         const createdResources = Array.isArray(out?.resources)
           ? out.resources.filter(r => typeof r === 'string' && r.trim())
           : [];
+        // A completed Find returns the page's Answer, even on refusal.
+        // Report the page outcome without changing the receipt or exposing its message.
+        if (!invocation && resolvedAppId === 'so.tilo.browser' && targetApp === resolvedAppId &&
+            (normAction === 'find-in-page' || normAction === 'find-page-text') &&
+            directPressFeedback(p, setting) && out?.value?.ok === false) {
+          const code = out.value.code;
+          const kind = code === 'refused' ? 'find-refused' : code === 'cancelled' ? 'cancelled' : 'find-failed';
+          void feedback(p, null, () => localeMessagesSoon(1500, globalThis, locale || undefined), onToast, {kind});
+        }
         const data = unwrapActionOutput(out);
         if (p._startAssistant) await finishAssistant(p._startAssistant, data?.agent);
         const receiver = provisionalAddr ? createdReceiver(targetApp, out?.resources, data) : null;
@@ -6677,7 +6781,7 @@ export function mountTilolangApp({
                   }
                 }
                 const followUp = Array.isArray(shown.pressed) ? shown.pressed : [];
-                if (followUp.length > 0) await runForwardPressed(followUp);
+                if (followUp.length > 0) await runForwardPressed(followUp, feedback);
               }
             } catch (showErr) {
               console.warn('tilolang-web show_made failed:', showErr);
@@ -6705,8 +6809,13 @@ export function mountTilolangApp({
           refuseNote(edit);
           continue;
         }
+        const commandFailure = targetApp === 'so.tilo.browser' ? windowBar?.commandFailure : null;
+        if (directPressFeedback(p, setting)) {
+          void feedback(p, err, () => localeMessagesSoon(1500, globalThis, locale || undefined), onToast, {commandFailure});
+          continue;
+        }
         console.error(`tilolang-web invoke ${targetApp} ${p.action} failed:`, err);
-        const friendly = formatFriendlyError(p.action, err?.message ?? err);
+        const friendly = commandFailure?.(p, err) ?? formatFriendlyError(p.action, err?.message ?? err);
         await answerPendingCall(p.call_id, {ok: false, error: friendly});
         if (setting && !switches.owns(setting)) continue;
         if (p._question && sameSession(p._question)) {
@@ -8215,6 +8324,7 @@ export function mountTilolangApp({
         if (
           cmd?.kind === 'open'
           || cmd?.kind === 'back'
+          || (submitted && isBrowser() && frameAddress() === submitted)
           || (!createsAndOpens && afterRecord && afterRecord !== beforeRecord)
         ) {
           navEpoch += 1;
@@ -8680,6 +8790,10 @@ export function mountTilolangApp({
       return;
     }
 
+    if (windowBar && ev.isTrusted && !ev.defaultPrevented) {
+      const search = ev.target.closest?.('button[data-a="search"]');
+      if (search && windowBar.selected()) windowBar.explainSearch?.(search, onToast);
+    }
     // Clicking anywhere outside an open menu closes it cleanly
     if (surface.querySelector('.w-menu-wrap.open, .w-menu-popup[data-menu-for]') && !ev.target?.closest?.('.w-menu-wrap, .w-menu-popup, .w-overflow-menu')) {
       ctxMenuAnchor = null;
@@ -9675,6 +9789,7 @@ export function mountTilolangApp({
   }
 
   async function open() {
+    openingRecipient = () => false;
     try {
       // Reuse only the renderer's empty, pre-hydration layout from this
       // window group. Focus the actual field inside the opening gesture.
@@ -9714,6 +9829,7 @@ export function mountTilolangApp({
       // and knows the package directory before it learns the app ID.
       if (appDir === 'apps/tl/shell') opts.root = webRail ? 'layout' : 'shell';
       if (locale) opts.locale = locale;
+      const recipient = pressOpening(client);
       const viewerId = client?.peer?.userPublicKey || '';
       if (viewerId) {
         if (!documentView && client.workspace) opts.dragWorkspace = client.workspace;
@@ -9745,6 +9861,8 @@ export function mountTilolangApp({
         return;
       }
       handle = opened.handle;
+      openingRecipient = recipient;
+      reportedPresses = pressReports();
       resolvedAppId = opened.app?.app || resolvedAppId || appDir;
       if (documentView && opened.app?.app !== appId) {
         documentView.failed();
@@ -9941,7 +10059,10 @@ export function mountTilolangApp({
         finishDate(dateEdit, true);
         dateEdit = null;
       }
-      if (!visible) clearAddressNotice();
+      if (!visible) {
+        visibilityEpoch += 1;
+        clearAddressNotice();
+      }
       host.style.display = visible ? 'flex' : 'none';
       if (lastRenderedHtml.includes('w-autocomplete')) syncCompletions(surface);
       tickLiveWidgets();

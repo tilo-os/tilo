@@ -3647,15 +3647,15 @@ fn compact_browser_menu_opens_the_chosen_library_section() {
             "en-US",
             "Bookmarks",
             "History",
-            "No bookmarks yet",
-            "No pages visited yet",
+            "No bookmarks to show",
+            "No visits to show",
         ),
         (
             "de-DE",
             "Lesezeichen",
             "Verlauf",
-            "Noch keine Lesezeichen",
-            "Noch keine Seiten besucht",
+            "Hier werden keine Lesezeichen angezeigt",
+            "Hier werden keine Besuche angezeigt",
         ),
     ] {
         for width in [390, 412] {
@@ -3694,6 +3694,21 @@ fn compact_browser_menu_opens_the_chosen_library_section() {
                 let body = opened["body"].as_str().expect("library");
                 assert!(body.contains(&format!(r#"<h1 class="w-nav-title">{command}</h1>"#)));
                 assert!(body.contains(destination) && !body.contains(other));
+                assert!(body.contains(r#"data-a="search""#));
+                let calls = opened["pressed"].as_array().expect("library calls");
+                let [call] = calls.as_slice() else {
+                    panic!(
+                        "expected only the section choice, got {} calls",
+                        calls.len()
+                    );
+                };
+                assert_eq!(call["action"], "open_library");
+                let section = if command == history {
+                    "history"
+                } else {
+                    "bookmarks"
+                };
+                assert_eq!(call["argument"]["section"], section);
                 assert!(tilolang_web::app_close(h));
             }
         }
@@ -3741,6 +3756,7 @@ fn browser_offers_recovery_only_for_the_locally_submitted_starting_address() {
     assert!(!shown.contains("allow-same-origin"));
     assert!(shown.contains(r#"aria-label="Starting address""#));
     assert!(shown.contains("Page blank?"));
+    assert!(shown.contains("Embedded pages don’t add visits to this library."));
     assert!(shown.contains(&format!(r#"data-copy-text="{start}""#)));
     // The address and Copy can stay folded. Following the submitted address
     // in the outer browser must not require opening the disclosure first.

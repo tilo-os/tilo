@@ -6,7 +6,7 @@ import {loadTilolangEngine, mountTilolangApp} from './tilolang-view.mjs';
 const refused = () => Object.assign(new Error('This editor is unavailable.'), {code: 'not_permitted'});
 const primary = '@tilo:package-primary';
 
-export async function openNativeEditor({element, what, peer, person, workspace, actions, signal, isActive, onToast}) {
+export async function openNativeEditor({element, what, peer, person, workspace, actions, signal, isActive, onToast, locale}) {
   const {app, record, onStatus} = what;
   const here = () => !signal.aborted && element.isConnected && person && workspace &&
     peer.userPublicKey === person && peer.workspace === workspace && actions === peer.actions &&
@@ -105,7 +105,7 @@ export async function openNativeEditor({element, what, peer, person, workspace, 
     signal.addEventListener('abort', failed, {once: true});
     try {
       pane = mountTilolangApp({
-        container: element, client, appDir: dir, appId: app, appLabel: title,
+        container: element, client, appDir: dir, appId: app, appLabel: title, locale,
         onToast: message => { if (current()) onToast?.(message); },
         dark: element.ownerDocument.documentElement.dataset.look !== 'light',
         documentView: {record: record === primary ? null : record, changed, failed},
@@ -113,7 +113,7 @@ export async function openNativeEditor({element, what, peer, person, workspace, 
           if (!current() || (record !== primary && state.record !== record)) { failed(); return; }
           if (state.phase === 'opening') changed(null);
           resolve({state: () => state, cleanup, hasUnconfirmedEdits: pane.hasUnconfirmedEdits,
-            setTheme: dark => pane.setTheme(dark)});
+            setTheme: dark => pane.setTheme(dark), setLocale: language => pane.setLocale(language)});
         },
       });
       pane.host.style.height = '100%';

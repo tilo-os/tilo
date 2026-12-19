@@ -1,3 +1,4 @@
+import './press-feedback.test.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createServer} from 'node:http';
@@ -440,6 +441,345 @@ async function splitNote(t, paragraph, withNotice = false) {
   const until = expression => t.waitFor(async () => assert.equal(await tab.evaluate(expression),true),{timeout:5000});
   return {tab, until};
 }
+
+async function browserPress(t) {
+  const tab = await fixture(t, `
+    export default function init() {}
+    export function web_open_app() {
+      return JSON.stringify({ok:true,handle:1,body:'<button data-ev="press" data-k="find">Find</button><button data-a="back">Back</button>'});
+    }
+    export function web_act(_, raw) {
+      if (JSON.parse(raw).key !== 'find') return '{"ok":true}';
+      return JSON.stringify({ok:true,pressed:[{resource:window.pageId,action:window.findAction || 'find_in_page',
+        invocation:String(++window.presses),argument:{text:'oak'}}]});
+    }
+    export function web_close_app() {}
+  `);
+  await tab.evaluate(`(async () => {
+    const {mountTilolangApp} = await import('/shell/tilolang-view.mjs');
+    const {browserCommandFailure} = await import('/shell/window-tabs.mjs');
+    const {createWorkspaceClient} = await import('/shell/client.mjs');
+    const app = 'so.tilo.browser';
+    window.pageId = 'tl:so.tilo.browser:pages/oak';
+    window.presses = 0;
+    window.lookups = 0;
+    window.sent = [];
+    window.notices = [];
+    const peer = {workspace:'garden', userPublicKey:'reader',
+      resourceScope:{workspace:'garden',origin:location.origin,hostDevice:'desk'}, actions:{
+        async catalogue({provider,target}) {
+          lookups++;
+          const availability = !window.findAction && presses === 1 ? {state:'unavailable',code:'offline',reason:'Offline'} : {state:'available'};
+          return {rows:[{provider,action:{address:target,contract:{availability}}}],exhausted:true};
+        },
+        async once(target) {
+          sent.push(target);
+          if (presses === 2) return {state:'failed',error:{code:'unknown_action',message:'private detail'}};
+          return {state:'unknown',message:'not offered'};
+        },
+      }};
+    window.client = createWorkspaceClient(peer);
+    await new Promise(onReady => window.pane = mountTilolangApp({container:document.body,
+      appDir:'apps/tl/browser',appId:app,client,locale:'de-DE',onReady,onToast:x=>notices.push(x),
+      windowBar:{selected:()=>true,commandFailure:browserCommandFailure,onAddress(){},onAddressReady(){}}}));
+  })()`);
+  return tab;
+}
+
+test('a direct Browser press distinguishes an unavailable command from an unknown outcome', async t => {
+  const tab = await browserPress(t);
+  for (const count of [1,2,3]) {
+    await tab.evaluate('pane.surface.querySelector("button[data-k=find]").click()');
+    // Translation finishes asynchronously. The callback doesn't change the DOM.
+    await t.waitFor(async () => assert.equal(await tab.evaluate('notices.length'), count), {timeout:5000});
+    assert.deepEqual(await tab.evaluate('[presses, lookups, sent.length]'), [count, count, count - 1]);
+  }
+  const target = {provider:'so.tilo.browser',
+    address:{resource:'tl:so.tilo.browser:pages/oak',action:'find_in_page'}};
+  assert.deepEqual(await tab.evaluate('sent'), [target,target]);
+  const notices = await tab.evaluate('notices');
+  assert.deepEqual(notices.map(x=>x.pressFailure), [true,true,true]);
+  assert.match(notices[0].title, /Seitensuche.*Browsers/);
+  assert.equal(notices[1].title, notices[0].title);
+  assert.match(notices[2].title, /nicht bestätigt/);
+  await tab.evaluate('pane.dispose(); client.dispose()');
+});
+
+test('Browser Find reports only its own negative page answers, including after observation', async t => {
+  const tab = await browserPress(t);
+  const until = expression => t.waitFor(async () => assert.equal(await tab.evaluate(expression), true), {timeout:5000});
+  await tab.evaluate(`{
+    window.observed = [];
+    window.results = [];
+    client.onEvent(e => { if (e.type === 'action') results.push(e.output.value); });
+    window.denied = {ok:false, code:'refused', message:'private detail'};
+    window.allowed = {ok:true, code:'', message:'private result'};
+    window.complete = value => ({state:'succeeded',output:{value,resources:[]}});
+    client.peer.actions.once = async target => {
+      sent.push(target);
+      if (mode === 'lost') throw new Error('refused: private detail');
+      if (mode === 'wait') return {state:'accepted',invocation:'provider-'+presses};
+      if (mode === 'empty') return complete(undefined);
+      return complete(mode === 'allow' ? allowed : denied);
+    };
+    client.peer.actions.observe = id => {
+      observed.push(id);
+      return new Promise(resolve => window.finish = resolve);
+    };
+    window.press = (action, delivery) => {
+      window.findAction = action;
+      window.mode = delivery;
+      pane.surface.querySelector('button[data-k=find]').click();
+    };
+  }`);
+  await tab.evaluate("press('find_in_page','deny')");
+  await until('notices.length === 1');
+  await tab.evaluate("press('find_page_text','wait')");
+  await until('observed.length === 1');
+  assert.equal(await tab.evaluate('notices.length'), 1);
+  await tab.evaluate("finish(complete({ok:false,code:'failed',message:'private detail'}))");
+  await until('notices.length === 2');
+  await tab.evaluate("press('find_in_page','allow')");
+  await until('results.length === 3');
+  await tab.evaluate("press('find_page_text','empty')");
+  await until('results.length === 4');
+  await tab.evaluate("press('stop_finding','deny')");
+  await until('results.length === 5');
+  await tab.evaluate("pageId = 'tl:so.tilo.notes:book/oak'; press('find_in_page','deny')");
+  await until('results.length === 6');
+  await tab.evaluate("pageId = 'tl:so.tilo.browser:pages/oak'; press('find_in_page','wait')");
+  await until('observed.length === 2');
+  await tab.evaluate(`pane.surface.querySelector('[data-a=back]').click(); finish(complete(denied))`);
+  await until('results.length === 7');
+  await tab.evaluate("press('find_page_text','lost')");
+  await until('notices.length === 3');
+  await tab.evaluate("press('find_in_page','wait')");
+  await until('observed.length === 3');
+  await tab.evaluate("client.peer.userPublicKey = 'other'; finish(complete(denied))");
+  await until('results.length === 8');
+  assert.deepEqual(await tab.evaluate('[presses,lookups,observed]'), [9,9,['provider-2','provider-7','provider-9']]);
+  assert.deepEqual(await tab.evaluate('sent'), ['find_in_page','find_page_text','find_in_page','find_page_text',
+    'stop_finding','find_in_page','find_in_page','find_page_text','find_in_page'].map((action,i) => i === 5 ? {
+      provider:'so.tilo.notes',address:{resource:'tl:so.tilo.notes:book/oak',action},
+    } : ({
+      provider:'so.tilo.browser',address:{resource:'tl:so.tilo.browser:pages/oak',action},
+    })));
+  assert.equal(await tab.evaluate(`results[0] === denied && results[1].code === 'failed' && results[1].ok === false &&
+    results[2] === allowed && results[3] === undefined && results.slice(4).every(value => value === denied)`), true);
+  assert.deepEqual(await tab.evaluate('notices'), [
+    'Die Seitensuche wurde abgelehnt.', 'Die Seitensuche ist fehlgeschlagen.',
+    'Das Ergebnis dieses Versuchs konnte nicht bestätigt werden.',
+  ].map(title => ({title,pressFailure:true})));
+  await tab.evaluate('pane.dispose(); client.dispose()');
+});
+
+test('a linked task keeps its draft, press feedback and the primary Undo independent', async t => {
+  const css = readFileSync(new URL('../../../../ui/ui-base/src/web_components.css', import.meta.url), 'utf8');
+  const tab = await fixture(t, `
+    const tasks = 'so.tilo.tasks', notes = 'so.tilo.notes';
+    let next = 0, serial = 0;
+    const pages = new Map();
+    function check(key) {
+      return '<div class="w-list-item" data-resource="tl:so.tilo.tasks:root-list/'+key+'">' +
+        '<div class="w-list-row"><label class="w-row-check-target" data-stop-prop="true">' +
+        '<input class="w-row-check" type="checkbox" data-ev="check" data-k="'+key+'" data-stop-prop="true"></label>' +
+        '<span class="w-row-title">'+key+'</span></div></div>';
+    }
+    function render(h, pressed = []) {
+      const {app,record} = pages.get(h);
+      const field = '<textarea data-single-line data-a="edit" data-k="title" data-field="oidkt4g5" data-record="tl:' +
+        app+':'+record+'">Hafen</textarea>';
+      const body = app === tasks ? field + check('ferry') + check('train') :
+        app === notes && record === 'root-book/main' ? field + '<p>Klartext ohne Formatierung</p>' +
+        '<div class="w-notices"><div class="w-notice" role="status"><span class="w-notice-msg">Archiviert</span>' +
+        '<button class="w-btn" data-ev="press" data-k="undo">Rückgängig</button></div></div>' :
+        app === notes ? field : '<nav></nav>';
+      return JSON.stringify({ok:true,handle:h,app:{app},body:'<div class="w-root">'+body+'</div>',pressed});
+    }
+    export default function init() {}
+    export function web_open_app(_,path) {
+      const h = ++next, app = 'so.tilo.' + path.split('/').pop();
+      pages.set(h,{app,record:app === tasks ? 'root-list/main' : 'root-book/main'});
+      return JSON.stringify({...JSON.parse(render(h)),css:${JSON.stringify(css)}});
+    }
+    export function web_active_document(h) {
+      return JSON.stringify({ok:true,document:{...pages.get(h),windowTitle:'Hafen'}});
+    }
+    export function web_hydrate(h) {
+      if (pages.get(h).app === tasks) window.refreshes++;
+      return render(h);
+    }
+    export function web_act(h,raw) {
+      const cmd = JSON.parse(raw), page = pages.get(h);
+      if (cmd.kind === 'open') { page.record = cmd.open; return render(h); }
+      const resource = 'tl:'+page.app+':'+page.record;
+      if (cmd.kind === 'edit') return JSON.stringify({ok:true,pressed:[
+        {resource, action:'edit-text', argument:{field:'oidkt4g5',value:cmd.text}}]});
+      if (cmd.kind === 'fire' && cmd.event === 'check' && page.app === tasks) {
+        return JSON.stringify({ok:true,pressed:[{invocation:'local-'+(++serial),action:'check',
+          resource:'tl:so.tilo.tasks:root-list/'+cmd.key,argument:{done:cmd.value}}]});
+      }
+      if (cmd.event === 'press' && cmd.key === 'undo' && page.app === notes && page.record === 'root-book/main')
+        return JSON.stringify({ok:true,pressed:[{app:'tilo.host',workspace:'garden',provider:'tilo.invocations',
+          action:'undo',resource:'archive-7',argument:{}}]});
+      return '{"ok":true}';
+    }
+    export function web_set_locale(h, language) {
+      if (pages.get(h).record === 'root-book/other') window.linkedLocale = language;
+      return '{"ok":true}';
+    }
+    export function web_close_app(h) {pages.delete(h);}
+  `, {'apps/tl/tasks/app.tl':'app so.tilo.tasks "Tasks" ()',
+      'apps/tl/tasks/locales/de-DE.ftl':'d-so-tilo-tasks = Aufgaben',
+      'apps/tl/notes/app.tl':'app so.tilo.notes "Notes" ()'});
+  const size = (width, height) => tab.send('Emulation.setDeviceMetricsOverride',{width,height,deviceScaleFactor:1,mobile:false});
+  const settled = () => tab.evaluate(`(async () => {
+    await new Promise(resolve => requestAnimationFrame(resolve));
+    await Promise.all(document.getAnimations().filter(a => Number.isFinite(a.effect.getComputedTiming().endTime))
+      .map(a => a.finished.catch(() => {})));
+    await new Promise(resolve => requestAnimationFrame(resolve));
+    return true;
+  })()`);
+  const until = expression => t.waitFor(async () => assert.equal(await tab.evaluate(expression),true),{timeout:5000});
+  await size(1024,640);
+  await tab.evaluate(`(async () => {
+    const {mountWebShell} = await import('/shell/host.mjs');
+    window.calls = []; window.observed = []; window.refreshes = 0;
+    window.replies = [Promise.withResolvers(),Promise.withResolvers()];
+    window.finished = 0;
+    window.peer = {
+      userPublicKey:'editor',workspace:'garden',getSnapshot:()=>({phase:'ready'}),
+      get resourceScope(){return {workspace:'garden',origin:location.origin,hostDevice:'desk'};},
+      actions:{retired:new AbortController().signal,
+        async read(provider,key) {
+          if (provider === 'store:so.tilo.tasks') return {records:[{record:'list'}]};
+          if (provider === 'store:so.tilo.notes') return {records:[{record:'book'}]};
+          if ((provider === 'so.tilo.tasks' && key === 'list') || (provider === 'so.tilo.notes' && key === 'book'))
+            return {records:[{record:key,document:'aabb'}]};
+          return {records:[]};
+        },
+        async catalogue({provider,target}) {return {rows:target ? [{provider,address:target}] : []};},
+        async once({provider,address},arg) {
+          calls.push([provider,address.resource,address.action,arg]);
+          if (address.action === 'edit-text') return {state:'failed',error:{code:'permission-denied'}};
+          if (address.action === 'undo') return {state:'succeeded'};
+          return {state:'accepted',invocation:'remote-'+address.resource.split('/').pop()};
+        },
+        async observe(id) {
+          observed.push(id);
+          const receipt = await replies[observed.length-1].promise;
+          finished++;
+          return receipt;
+        }
+      },
+    };
+    window.shell = mountWebShell({peer,route:{app:'so.tilo.notes'}});
+    window.one = selector => {
+      const nodes = document.querySelectorAll(selector);
+      return nodes.length === 1 ? nodes[0] : null;
+    };
+    window.hit = el => {
+      if (!el?.checkVisibility({visibilityProperty:true,opacityProperty:true})) return null;
+      const r = el.getBoundingClientRect(), x = r.left+r.width/2, y = r.top+r.height/2;
+      return r.width && r.height && r.left >= 0 && r.right <= innerWidth && r.top >= 0 && r.bottom <= innerHeight &&
+        el.contains(document.elementFromPoint(x,y)) ? {x,y} : null;
+    };
+    window.titleField = () => one('.w-split-pane textarea');
+    window.parentField = () => one('.w-split-primary textarea');
+    window.undoButton = () => one('.w-split-primary [data-k=undo]');
+    window.warning = () => one('.w-toast-host [role=status]:not([data-press-failure])');
+    window.failure = () => one('.w-toast-host [data-press-failure]');
+    window.guard = () => !dispatchEvent(new Event('beforeunload',{cancelable:true}));
+    window.safe = () => !/INTERNAL_TEST|unknown_action|permission-denied|remote-ferry/.test(document.body.innerText);
+  })()`);
+  await until('!!parentField() && document.documentElement.dataset.entry === "open"');
+  await tab.evaluate('shell.setLocale("de-DE")');
+  assert.equal(await tab.evaluate('shell.openSplitPane({app:"so.tilo.tasks",record:"root-list/ferry"})'),true);
+  await settled();
+  const click = async expression => {
+    const point = await tab.evaluate('hit('+expression+')');
+    assert.ok(point,expression);
+    for (const type of ['mousePressed','mouseReleased']) {
+      await tab.send('Input.dispatchMouseEvent',{type,button:'left',buttons:type === 'mousePressed' ? 1 : 0,clickCount:1,...point});
+    }
+  };
+  assert.deepEqual(await tab.evaluate(`[window.primary = parentField(),window.original = titleField()]
+    .map(el=>[el.dataset.record,el.value,!!hit(el)])`),[
+    ['tl:so.tilo.notes:root-book/main','Hafen',true],['tl:so.tilo.tasks:root-list/ferry','Hafen',true]]);
+  // Sample the actual hit target on arrival, even if the test process sees the warning later.
+  await tab.evaluate(`window.undoOnArrival = new Promise(resolve => {
+    const observer = new MutationObserver(() => {
+      if (!warning()) return;
+      observer.disconnect();
+      resolve(!!hit(undoButton()));
+    });
+    observer.observe(one('.w-toast-host'),{childList:true});
+  }); true`);
+  await click('original');
+  await tab.send('Input.dispatchKeyEvent',{type:'rawKeyDown',key:'End',code:'End',windowsVirtualKeyCode:35});
+  await tab.send('Input.dispatchKeyEvent',{type:'keyUp',key:'End',code:'End',windowsVirtualKeyCode:35});
+  await tab.send('Input.insertText',{text:' planen'});
+  await until('!!warning()');
+  assert.equal(await tab.evaluate('undoOnArrival'),true);
+  const draft = 'original === titleField() && original.value === "Hafen planen" && guard() && primary === parentField() && primary.value === "Hafen"';
+  const shown = '!!hit(warning()) && !!hit(undoButton()) && !!hit(one(".w-split-primary p")) && safe()';
+  assert.ok(await tab.evaluate(draft+' && '+shown+' && document.activeElement === original && !failure()'));
+  const edit = ['so.tilo.tasks','tl:so.tilo.tasks:root-list/ferry','edit-text',{field:'oidkt4g5',value:'Hafen planen'}];
+  const check = id => ['so.tilo.tasks','tl:so.tilo.tasks:root-list/'+id,'check',{done:true}];
+  assert.deepEqual(await tab.evaluate('calls'),[edit]);
+  await click('one(".w-split-pane [data-k=ferry]")');
+  await until('observed.length === 1');
+  assert.deepEqual(await tab.evaluate('calls'),[edit,check('ferry')]);
+  assert.ok(await tab.evaluate(draft+' && '+shown+' && !failure()'));
+  await click('original');
+  await tab.evaluate(`original.setSelectionRange(1,4,'backward'); window.prior = warning();
+    window.before = refreshes; replies[0].resolve({state:'failed',error:{code:'unknown_action',message:'INTERNAL_TEST'}})`);
+  await until('!!failure() && refreshes > before');
+  const translations = await tab.evaluate('[warning()?.querySelector("span")?.textContent, failure()?.querySelector("strong")?.textContent, failure()?.querySelector("span")?.textContent]');
+  for (const [width,height] of [[1024,640],[1440,1000]]) {
+    await size(width,height);
+    await settled();
+    assert.ok(await tab.evaluate(draft+' && '+shown+` && prior === warning() && !!hit(failure()) &&
+      !!hit(original) && !!hit(primary) && original === document.activeElement &&
+      original.selectionStart === 1 && original.selectionEnd === 4 && original.selectionDirection === 'backward' &&
+      one('.w-split-primary p').textContent === 'Klartext ohne Formatierung' &&
+      warning().getBoundingClientRect().bottom <= failure().getBoundingClientRect().top`));
+  }
+  await click('undoButton()');
+  await until('calls.length === 3');
+  const undo = ['tilo.invocations','archive-7','undo',{}];
+  assert.deepEqual(await tab.evaluate('calls'),[edit,check('ferry'),undo]);
+  assert.ok(await tab.evaluate(draft+' && '+shown));
+  await click('failure().querySelector("button")');
+  await click('one(".w-split-pane [data-k=train]")');
+  await until('observed.length === 2');
+  assert.deepEqual(await tab.evaluate('observed'),['remote-ferry','remote-train']);
+  assert.equal(await tab.evaluate('shell.closeSplitPane()'),false);
+  await until('one("dialog[open] button:last-child")?.textContent === "Änderungen verwerfen"');
+  assert.ok(await tab.evaluate(draft+' && !failure() && finished === 1'));
+  await click('one("dialog[open] button:last-child")');
+  assert.ok(await tab.evaluate('!original.isConnected && !warning() && !guard()'));
+  assert.equal(await tab.evaluate('shell.openSplitPane({app:"so.tilo.notes",record:"root-book/other"})'),true);
+  await settled();
+  await click('titleField()');
+  await tab.evaluate(`window.replacement = titleField();
+    peer.userPublicKey = 'visitor';
+    replies[1].resolve({state:'failed',error:{code:'not-admitted',message:'INTERNAL_TEST'}})`);
+  await until('finished === 2');
+  await settled();
+  const replaced = `primary === parentField() && replacement === titleField() &&
+    replacement.dataset.record === 'tl:so.tilo.notes:root-book/other' && replacement.value === 'Hafen' &&
+    replacement === document.activeElement && !!hit(replacement) && !document.querySelector('.w-toast-host [role=status]') && safe()`;
+  assert.ok(await tab.evaluate(replaced));
+  await tab.evaluate('shell.setLocale("en-US")');
+  assert.equal(await tab.evaluate('window.linkedLocale'),'en-US');
+  await settled();
+  assert.ok(await tab.evaluate('!guard() && !document.querySelector(".w-toast-host [role=status]") && safe()'));
+  assert.deepEqual(await tab.evaluate('calls'),[edit,check('ferry'),undo,check('train')]);
+  await tab.evaluate('shell.dispose()');
+  assert.deepEqual(translations,['Deine Änderungen konnten nicht gespeichert werden. Kopiere sie, bevor du die Seite verlässt.',
+    'Aufgaben','Die Aktion war bei diesem Versuch nicht verfügbar.']);
+});
 
 test('a refused replacement keeps the editor and retires only its own notice on recovery', async t => {
   const {tab} = await splitNote(t, true, true);

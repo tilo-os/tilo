@@ -2,6 +2,50 @@
  * The session bar visits addresses the person submitted in that view.
  * A frame's own links and redirects belong to the outer browser. */
 import {localeMessages, localized} from '../arrival.mjs';
+import {invocationFailureKind, isAuthoritativeAccessRefusal, normalizeActionName} from './client.mjs';
+
+// A catalogue miss concerns a command in this session. It says nothing
+// about the frame's load state or how many records the library holds.
+export function browserCommandFailure(pressed, error, messages) {
+  const name = normalizeActionName(pressed.action);
+  const find = name === 'find-in-page' || name === 'find-page-text';
+  const filter = name === 'set-library-filter' || name === 'clear-library-filter';
+  const section = name === 'open-library' && pressed.argument?.section;
+  if (!find && !filter && section !== 'history' && section !== 'bookmarks') return null;
+
+  const unavailable = invocationFailureKind(error) === 'unavailable';
+  const text = unavailable ? '' : String(error?.message ?? error ?? '').trim();
+  if (!unavailable && (isAuthoritativeAccessRefusal(error) || /^(refused|not permitted)$|may not invoke|access denied/i.test(text))) {
+    return localized(messages, 'window-command-refused', 'The workspace refused this command. Check your access.');
+  }
+  if (text === 'Action cancelled') return localized(messages, 'window-command-cancelled', 'Command cancelled.');
+  if (text === 'Workspace actions are not connected' || text === 'Workspace session closed') {
+    return localized(messages, 'window-command-offline', 'Workspace commands are disconnected. Check your connection.');
+  }
+  // Keep pending, unknown and authored errors on the ordinary feedback path.
+  const missing = unavailable || text === `Action "${pressed.action}" is not offered on "so.tilo.browser" for this caller`
+    || ['not-offered', 'unknown-action', 'not-supported'].includes(error?.code)
+    || /^(?:not[- ]offered|unknown[- ]action|not[- ]supported|no such action)$/i.test(text);
+  if (find && (missing || text === "this app's window shows no page")) {
+    return localized(messages, 'window-page-find-missing',
+      'Page search isn’t available here. For embedded pages, try your browser’s Find command.');
+  }
+  if (!missing) return null;
+  if (filter) return localized(messages, 'window-filter-missing', 'The library filter isn’t available in this session.');
+  return section === 'history'
+    ? localized(messages, 'window-history-missing', 'The history command isn’t available in this session. The list may be incomplete.')
+    : localized(messages, 'window-bookmarks-missing', 'The bookmarks command isn’t available in this session. The list may be incomplete.');
+}
+
+// Only a bare SearchButton reaches this fallback. An authored event or
+// bound control keeps its normal handler, including keyboard cancellation.
+export function explainWindowSearch(button, messages, notify) {
+  if (!button || button.disabled || button.dataset.a !== 'search' ||
+      button.closest('[data-ev], [data-bind], [inert], [aria-disabled="true"]')) return;
+  const menu = button.closest('details.w-overflow-menu:not([open])');
+  (menu?.querySelector(':scope > summary') ?? button).focus({preventScroll:true});
+  notify(localized(messages, 'window-search-missing', 'Search isn’t available in this view.'));
+}
 
 const MEMORY = 'tilo-window-group';
 
@@ -557,6 +601,8 @@ export function mountWindowGroup({container, client, app, locale, saved, mount, 
       if (!tab.view) {
         tab.view = mount(tab.panel, {
           focusAddress:address,
+          commandFailure:(pressed, error, words) => browserCommandFailure(pressed, error, words ?? language),
+          explainSearch:(button, notify) => explainWindowSearch(button, language, notify),
           blank:address && blank,
           selected:() => current === tab && usable(),
           ownsPage:source => allowed() && tabs.includes(tab) && tab.accepted === peer.actions && at(tab) === source,

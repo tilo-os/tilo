@@ -10,6 +10,40 @@
 
 const TERMINAL = new Set(['succeeded', 'failed', 'cancelled']);
 
+// Presentation only. Leave the error and its public code unchanged for all callers.
+const failureKinds = new WeakMap();
+
+function failureKind(code, fallback) {
+  const kind = String(code ?? '').toLowerCase().replaceAll('_', '-');
+  if (['not-permitted', 'permission-denied', 'forbidden', 'denied'].includes(kind)) return 'permission';
+  if (['unknown-action', 'not-offered', 'not-supported'].includes(kind)) return 'unavailable';
+  if (['remote-actions-unavailable', 'unavailable', 'not-ready'].includes(kind)) return 'unavailable';
+  if (['action-confirmation-required', 'awaiting-approval'].includes(kind)) return 'confirmation';
+  if (kind === 'signature-required') return 'signature';
+  if (kind === 'declined') return 'declined';
+  if (kind === 'stale-revision') return 'changed';
+  if (['refused', 'invalid-arguments', 'unknown-invocation', 'invocation-conflict', 'not-cancellable',
+    'key-revoked', 'not-admitted', 'not-on-this-server', 'hosts-none-for-people'].includes(kind)) return 'refused';
+  if (kind === 'cancelled') return 'cancelled';
+  if (kind === 'unanswered') return 'unconfirmed';
+  return fallback;
+}
+
+export function failedInvocation(message, code) {
+  const error = new Error(message);
+  failureKinds.set(error, failureKind(code, 'failed'));
+  return error;
+}
+
+export function invocationFailureKind(error) {
+  // The peer throws a decoded Rejected receipt before once returns a state.
+  // Transport errors also have codes, but do not carry this refusal field.
+  if (error?.name === 'ActionsError' && Object.hasOwn(error, 'refusal')) {
+    return failureKind(error.code, 'unconfirmed');
+  }
+  return failureKinds.get(error) ?? 'unconfirmed';
+}
+
 export function isAuthoritativeAccessRefusal(err) {
   const code = String(err?.code ?? '').toLowerCase();
   const msg = String(err?.message ?? err ?? '').toLowerCase();
@@ -181,18 +215,32 @@ export function createWorkspaceClient(peer, {route = null, entry = null} = {}) {
     const rawApp = String(appId ?? '').trim();
     const canonicalApp = normalizeAppId(rawApp);
     const normAction = normalizeActionName(actionName);
+    // Find addresses a page, Library its root. Do not substitute another
+    // record or a cached package if this command is unavailable.
+    const browserCommand = canonicalApp === 'so.tilo.browser' && ['find-page-text', 'find-in-page',
+      'open-library', 'set-library-filter', 'clear-library-filter'].includes(normAction);
     // A child record (a channel, note, task, …) need not appear in the
     // top-level catalogue. Its action already has a receiver. A package
     // action with the same name can require a different argument or target.
-    if (typeof resource === 'string' && resource.startsWith('tl:') && resource.includes('/')) {
-      if (!resource.startsWith(`tl:${canonicalApp}:`)) return null;
-      const page = await actions()?.catalogue({
-        provider: canonicalApp, target: {resource, action: actionName}, max_results: 1,
-      });
+    if (browserCommand || (typeof resource === 'string' && resource.startsWith('tl:') && resource.includes('/'))) {
+      const byName = browserCommand && !resource && !normAction.startsWith('find-');
+      if (!byName && (typeof resource !== 'string' || !resource.startsWith(`tl:${canonicalApp}:`))) return null;
+      const api = actions();
+      const lookup = byName ? {action:actionName} : {target:{resource, action:actionName}};
+      const page = await api?.catalogue({provider:canonicalApp, ...lookup, max_results:1});
+      if (browserCommand && (api !== actions() || api?.retired?.aborted || page?.unavailable != null ||
+          page?.stale_cursor || page?.budget_exhausted || page?.next_cursor?.length ||
+          page?.exhausted === false || page?.rows?.length !== 1)) return null;
       for (const row of page?.rows ?? []) {
         const provider = row.target?.provider ?? row.provider;
         const address = row.target?.address ?? row.action?.address ?? row.address;
-        if (provider === canonicalApp && address?.resource === resource && address.action === actionName) {
+        const matches = byName ? address?.resource?.startsWith(`tl:${canonicalApp}:`) : address?.resource === resource;
+        if (provider === canonicalApp && matches && address.action === actionName) {
+          const availability = row.action?.contract?.availability;
+          if (browserCommand && availability && availability.state !== 'available') {
+            if (availability.code === 'not_allowed') throw failedInvocation('Permission denied', 'permission-denied');
+            return null;
+          }
           return {provider, address};
         }
       }
@@ -402,7 +450,7 @@ export function createWorkspaceClient(peer, {route = null, entry = null} = {}) {
     if (typeof targetOrApp === 'string') {
       target = await resolveTarget(targetOrApp, actionOrArg, maybeOpts);
       if (!target) {
-        throw new Error(`Action "${actionOrArg}" is not offered on "${targetOrApp}" for this caller`);
+        throw failedInvocation(`Action "${actionOrArg}" is not offered on "${targetOrApp}" for this caller`, 'not-offered');
       }
       argument = maybeArg ?? {};
       opts = maybeOpts ?? {};
@@ -432,10 +480,11 @@ export function createWorkspaceClient(peer, {route = null, entry = null} = {}) {
           catalogueCache = null;
           providerCatalogueCache.clear();
         }
-        throw new Error(msg);
+        throw failedInvocation(msg, code);
       }
       if (receipt.state === 'cancelled') {
-        throw new Error(receipt.message || 'Action cancelled');
+        throw failedInvocation(receipt.message || 'Action cancelled',
+          receipt.message === 'declined' ? 'declined' : 'cancelled');
       }
       const output = decodeOutput(receipt.output);
       emit({type: 'action', target, output});
@@ -452,10 +501,11 @@ export function createWorkspaceClient(peer, {route = null, entry = null} = {}) {
         return output;
       }
       if (update.state === 'failed') {
-        throw new Error(update.error?.message || update.error?.code || 'Action failed');
+        throw failedInvocation(update.error?.message || update.error?.code || 'Action failed', update.error?.code);
       }
       if (update.state === 'cancelled') {
-        throw new Error(update.message || 'Action cancelled');
+        throw failedInvocation(update.message || 'Action cancelled',
+          update.message === 'declined' ? 'declined' : 'cancelled');
       }
     }
     if (disposed) {

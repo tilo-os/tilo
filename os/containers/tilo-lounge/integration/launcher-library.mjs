@@ -34,6 +34,7 @@ async function exercise(tab, url, origin, strip, requests) {
     const person = 'a'.repeat(64), workspace = 'garden';
     window.reports = [];
     window.invocations = [];
+    window.libraryLookups = 0;
     window.panel = () => document.querySelector('.w-window-panel:not([hidden])');
     window.frame = () => panel()?.querySelector('iframe[sandbox][src]');
     window.selected = () => document.querySelector('.w-window-tab [aria-selected=true]');
@@ -53,7 +54,15 @@ async function exercise(tab, url, origin, strip, requests) {
       subscribe(f) {observers.add(f);return ()=>observers.delete(f);},
       actions:{
         retired:session.signal,
-        async catalogue(){return {providers:[],rows:[{provider:'so.tilo.browser',address:{resource:'tl:so.tilo.browser',action:'open_library'}}]};},
+        async catalogue(query) {
+          // Browser's root type in app.ids. A package action is not a root operation.
+          const provider = 'so.tilo.browser';
+          const address = {resource:'tl:so.tilo.browser:root-hh26i3w2',action:'open_library'};
+          const match = query?.provider === provider && query.target?.resource === address.resource &&
+            query.target.action === address.action;
+          if (match) window.libraryLookups++;
+          return {providers:[],rows:match && !window.unlisted ? [{provider,address}] : []};
+        },
         async once(target, arg){
           invocations.push([target.address.action,arg.section]);
           return window.refuse ? {state:'failed',error:{message:'Library is unavailable'}} : {state:'succeeded',output:null};
@@ -240,7 +249,8 @@ async function exercise(tab, url, origin, strip, requests) {
   await tab.evaluate('window.refuse=true');
   await press('button("Library")');
   await press('button("History")');
-  await until(tab,'!!back() && document.body.innerText.includes("Library is unavailable")','the Library error');
+  await until(tab,'!!back() && document.body.innerText.includes("That attempt failed.")','the Library error');
+  assert.ok(await tab.evaluate('!document.body.innerText.includes("Library is unavailable")'));
   assert.deepEqual(await tab.evaluate('invocations.slice(2)'),[['open_library','history']]);
   // Keep the real pointer click, modelling a browser that does not focus
   // a button on mouse down. Back must still return to the opener.
@@ -284,10 +294,14 @@ async function exercise(tab, url, origin, strip, requests) {
   await tab.send('Input.insertText',{text:origin + '/garden'});
   await key(tab,'Enter');
   await until(tab,'reports.at(-1)?.[0] === "/garden"', 'explicit reopen');
-  await tab.evaluate('window.original = frame(); window.refuse = false');
+  await tab.evaluate('window.original = frame(); window.refuse = false; window.unlisted = true');
   await press('button("Library")');
   await press('button("History")');
   await until(tab, '!!back()', 'the reopened Library');
+  await until(tab, 'document.body.innerText.includes("The history command isn’t available in this session. The list may be incomplete.")',
+    'History unavailable without a root operation');
+  assert.equal(await tab.evaluate('libraryLookups'), 4);
+  assert.deepEqual(await tab.evaluate('invocations.slice(2)'),[['open_library','history']]);
   await press('newTab()');
   await inactive();
   await tab.evaluate('session.abort()');

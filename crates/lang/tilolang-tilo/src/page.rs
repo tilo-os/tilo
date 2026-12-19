@@ -1044,6 +1044,8 @@ mod tests {
         for request in [
             r#"{"url":"https://garden.example/"}"#,
             r#"{"op":null}"#,
+            r#"{"op":"search","text":"oak"}"#,
+            r#"{"op":"find_in_page","text":"oak"}"#,
             "[]",
             "bad",
         ] {
