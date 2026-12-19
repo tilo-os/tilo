@@ -4,7 +4,7 @@
 //!
 //! One review lists everything a person's home there kept: its folders (the familiar ones chosen
 //! until the person chooses), the folders Windows keeps elsewhere ([`super::windows::on_disk`]),
-//! every browser profile ([`super::browsers`]) and the Thunderbird profile
+//! every browser profile ([`super::browsers`]) and every Thunderbird profile
 //! ([`super::thunderbird`]); and of an old Linux, its settings and hidden files
 //! ([`super::settings`]), the accounts it was signed in to ([`super::accounts`]) and its Flatpak
 //! apps ([`super::flatpaks`]), which the Store gets again where it has them. Each lands through
@@ -15,6 +15,7 @@
 //! `profile`, either a home or the top of a system), else the first one found on the disks this
 //! computer has open.
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use anyhow::{Result, anyhow, bail};
@@ -31,8 +32,7 @@ pub struct Disk;
 
 /// Where the person's choice of home is kept, beside the source's review.
 const FROM: &str = "from";
-/// Which of the home's Thunderbird profiles the review read.
-const THUNDERBIRD: &str = "thunderbird";
+
 /// The prefixes a browser's and Thunderbird's items are listed under, apart from folders, which
 /// are listed by their paths.
 const BROWSERS: &str = "browsers:";
@@ -135,7 +135,7 @@ fn folders(review: &Review) -> Review {
 
 /// What the home `old` kept, as one review.
 #[must_use]
-pub fn review_of(old: &OldHome, source: &str) -> (Review, Option<String>) {
+pub fn review_of(old: &OldHome, source: &str) -> Review {
     let mut items: Vec<Item> = Vec::new();
     let mut unreadable = Vec::new();
     for (path, familiar) in old.folders() {
@@ -178,26 +178,77 @@ pub fn review_of(old: &OldHome, source: &str) -> (Review, Option<String>) {
         items.extend(prefixed(accounts, ACCOUNTS));
         items.extend(prefixed(super::flatpaks::on_disk(&old.home), FLATPAKS));
     }
-    let mut thunderbird = None;
-    if !crate::thunderbird::scan(&old.home).reviewed.is_empty() {
-        match super::thunderbird::review(&old.home, None) {
-            Ok(mail) => {
-                thunderbird = Some(mail.handle);
-                unreadable.extend(mail.unreadable);
-                items.extend(prefixed(mail.items, MAIL));
-            }
-            Err(why) => unreadable.push(format!("Thunderbird: {why:#}")),
+    let scan = crate::thunderbird::scan(&old.home);
+    unreadable.extend(
+        scan.problems
+            .iter()
+            .map(|why| format!("Thunderbird: {why}")),
+    );
+    let mut seen = BTreeSet::new();
+    let mut labels = BTreeMap::<_, usize>::new();
+    for profile in &scan.reviewed {
+        if !seen.insert(&profile.profile.source_id) {
+            continue;
         }
+        let mut mail = super::thunderbird::profile_review(profile);
+        unreadable.extend(mail.unreadable);
+        if scan.reviewed.len() > 1 {
+            let label = &profile.profile.label;
+            let occurrence = labels.entry(label).or_default();
+            *occurrence = occurrence.saturating_add(1);
+            let label = if *occurrence == 1 {
+                label.clone()
+            } else {
+                format!("{label} ({occurrence})")
+            };
+            for item in &mut mail.items {
+                item.title = format!("{label} · {}", item.title);
+            }
+        }
+        items.extend(prefixed(mail.items, &format!("{MAIL}{}:", mail.handle)));
     }
-    let review = Review {
+    Review {
         source: source.to_owned(),
         title: format!("What {} kept", old.label()),
         handle: old.home.display().to_string(),
         items,
         unreadable,
         live,
-    };
-    (review, thunderbird)
+    }
+}
+
+struct MailChoice<'a> {
+    profile: crate::thunderbird::ThunderbirdProfile,
+    chosen: BTreeSet<&'a str>,
+}
+
+/// Resolve every selection before importing. Older reviews with no profile ID cannot
+/// safely identify a book or account by name alone.
+fn mail_choices<'a>(home: &Path, review: &'a Review) -> Result<Vec<MailChoice<'a>>> {
+    let mut groups = BTreeMap::<_, BTreeSet<_>>::new();
+    for key in review
+        .chosen()
+        .into_iter()
+        .filter_map(|item| item.key.strip_prefix(MAIL))
+    {
+        let (id, item) = key
+            .split_once(':')
+            .ok_or_else(|| anyhow!("review the disk again to choose a Thunderbird profile"))?;
+        groups.entry(id).or_default().insert(item);
+    }
+    if groups.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut choices = Vec::new();
+    for profile in crate::thunderbird::discover(home).map_err(|why| anyhow!(why))? {
+        if let Some(chosen) = groups.remove(profile.source_id.as_str()) {
+            choices.push(MailChoice { profile, chosen });
+        }
+    }
+    if !groups.is_empty() {
+        bail!("a Thunderbird profile changed or moved. Review the disk again");
+    }
+    Ok(choices)
 }
 
 impl Source for Disk {
@@ -235,11 +286,7 @@ impl Source for Disk {
     fn review(&self, cx: &Cx<'_>, row: &'static Row, given: Option<&str>) -> Result<Review> {
         let old = home(cx, row, given)?;
         cx.place.keep_field(row.key, FROM, &old.home)?;
-        let (mut review, thunderbird) = review_of(&old, row.key);
-        match thunderbird {
-            Some(handle) => cx.place.keep_field(row.key, THUNDERBIRD, &handle)?,
-            None => cx.place.forget_field(row.key, THUNDERBIRD)?,
-        }
+        let mut review = review_of(&old, row.key);
         // What the person chose stays chosen while the review is of the same home; a home read
         // for the first time starts with its familiar folders chosen.
         if let Some(kept) = cx.place.review(row.key)?
@@ -290,7 +337,7 @@ impl Source for Disk {
     fn land(
         &self,
         cx: &Cx<'_>,
-        row: &'static Row,
+        _: &'static Row,
         review: &Review,
         sink: Option<&files::Sink>,
         lander: &mut Lander<'_>,
@@ -298,6 +345,7 @@ impl Source for Disk {
         let old = OldHome::at(Path::new(&review.handle)).map_err(|why| {
             anyhow!("the old system is no longer here ({why}): open its drive again")
         })?;
+        let mail = mail_choices(&old.home, review)?;
         let folders = folders(review);
         if !folders.chosen().is_empty() {
             let sink = sink.ok_or_else(|| anyhow!("files have nowhere to go"))?;
@@ -315,13 +363,9 @@ impl Source for Disk {
         if !browsers.chosen().is_empty() {
             super::browsers::land(&old.home, &old.home.join(".config"), &browsers, lander)?;
         }
-        let mut mail = under(review, MAIL);
-        if !mail.chosen().is_empty() {
-            mail.handle = cx
-                .place
-                .field::<String>(row.key, THUNDERBIRD)?
-                .ok_or_else(|| anyhow!("review the disk again: its Thunderbird profile moved"))?;
-            super::thunderbird::land(&old.home, &mail, lander)?;
+        for MailChoice { profile, chosen } in mail {
+            let prefix = format!("{MAIL}{}:", profile.source_id);
+            super::thunderbird::land_profile(&old.home, &profile, &chosen, &prefix, lander)?;
         }
         let settings = under(review, SETTINGS);
         if !settings.chosen().is_empty() {

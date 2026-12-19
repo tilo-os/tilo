@@ -19,7 +19,7 @@ fn landed(
     here: &Path,
     review: &super::state::Review,
     into: &Path,
-) -> (Recorded, super::state::Journal) {
+) -> anyhow::Result<(Recorded, super::state::Journal)> {
     let row = registry::named("disk").unwrap();
     let mut workspace = Recorded::default();
     let invocation = Invocation {
@@ -43,9 +43,8 @@ fn landed(
                 )
             })
         },
-    )
-    .unwrap();
-    (workspace, journal)
+    )?;
+    Ok((workspace, journal))
 }
 
 /// Chrome's bookmarks and history reached Browser, one import each, and no password was saved.
@@ -149,7 +148,7 @@ fn a_windows_disk_brings_its_folders_and_browser_data_over_offline() {
 
     let into = dir.path().join("workspace");
     std::fs::create_dir_all(&into).unwrap();
-    let (workspace, journal) = landed(&place, &here, &review, &into);
+    let (workspace, journal) = landed(&place, &here, &review, &into).unwrap();
 
     for (path, bytes) in [
         ("Documents/Taxes/2025.pdf", &b"taxes"[..]),
@@ -274,7 +273,7 @@ fn a_linux_disk_brings_its_settings_accounts_and_apps_over_offline() {
     assert_eq!(Disk.files_under(row, &review), Some(""));
     let into = dir.path().join("workspace");
     std::fs::create_dir_all(&into).unwrap();
-    let (workspace, journal) = landed(&place, &here, &review, &into);
+    let (workspace, journal) = landed(&place, &here, &review, &into).unwrap();
     assert_eq!(
         std::fs::read(into.join("Home settings/.config/app/settings.ini")).unwrap(),
         b"x=1\n"
@@ -299,4 +298,101 @@ fn a_linux_disk_brings_its_settings_accounts_and_apps_over_offline() {
         Some(&1),
         "the app the Store has none of is not counted: {journal:#?}"
     );
+}
+
+#[test]
+fn same_named_books_in_different_profiles_are_chosen_and_resumed_separately() {
+    let dir = tempfile::tempdir().unwrap();
+    let disk = dir.path().join("disk");
+    crate::old_system::fixture::write_windows_disk(&disk);
+    let (index, first) = two_profiles(&disk.join("Users/ada"), &dir.path().join("second"));
+    let place = Place::at(&dir.path().join("state"));
+    let row = registry::named("disk").unwrap();
+    let here = dir.path().join("here");
+    let into = dir.path().join("into");
+    let scan = || {
+        with_cx(&place, &here, |cx| {
+            Disk.review(cx, row, Some(disk.to_str().unwrap())).unwrap()
+        })
+    };
+    let mut review = scan();
+    let books: Vec<_> = review
+        .items
+        .iter()
+        .filter(|item| item.kind == "contacts")
+        .collect();
+    assert_eq!(books.len(), 2);
+    assert!(books.iter().all(|book| !book.chosen));
+    let work = books
+        .iter()
+        .find(|book| book.title.contains("Work"))
+        .unwrap()
+        .key
+        .clone();
+    let personal = books
+        .iter()
+        .find(|book| book.title.contains("Default"))
+        .unwrap()
+        .key
+        .clone();
+    review.choose(&[work], true, true).unwrap();
+    place.keep_review(&review).unwrap();
+    let (workspace, _) = landed(&place, &here, &review, &into).unwrap();
+    assert_eq!(workspace.of("contacts#import_vcard").len(), 1);
+    assert!(workspace.of("calendar#import_ics").is_empty());
+    assert!(workspace.added.is_empty());
+    let work_cards = std::str::from_utf8(&workspace.puts[0]).unwrap();
+    assert!(work_cards.contains("grace@example.org"));
+    assert!(!work_cards.contains("ada@example.com"));
+
+    let mut both = scan();
+    assert_eq!(both.chosen().len(), 1);
+    both.choose(&[personal], true, false).unwrap();
+    let (more, _) = landed(&place, &here, &both, &into).unwrap();
+    assert_eq!(more.of("contacts#import_vcard").len(), 1);
+    assert!(
+        std::str::from_utf8(&more.puts[0])
+            .unwrap()
+            .contains("ada@example.com")
+    );
+    let (again, _) = landed(&place, &here, &both, &into).unwrap();
+    assert!(again.of("contacts#import_vcard").is_empty());
+
+    std::fs::write(&index, first).unwrap();
+    let error = landed(&place, &here, &review, &into).err().unwrap();
+    assert!(error.to_string().contains("Thunderbird"));
+    assert!(scan().chosen().is_empty());
+    std::fs::write(index, [0xff]).unwrap();
+    assert!(
+        scan()
+            .unreadable
+            .iter()
+            .any(|why| why.contains("Thunderbird"))
+    );
+}
+
+fn two_profiles(home: &Path, second: &Path) -> (std::path::PathBuf, String) {
+    crate::thunderbird::fixture::write_sample_profile(home);
+    crate::thunderbird::fixture::write_sample_profile(second);
+    let root = home.join("AppData/Roaming/Thunderbird");
+    std::fs::create_dir_all(root.parent().unwrap()).unwrap();
+    std::fs::rename(home.join(".thunderbird"), &root).unwrap();
+    rusqlite::Connection::open(second.join(".thunderbird/fx8r2l9p.default-release/abook.sqlite"))
+        .unwrap()
+        .execute("DELETE FROM cards WHERE uid = 'ada-lovelace'", [])
+        .unwrap();
+    std::fs::rename(
+        second.join(".thunderbird/fx8r2l9p.default-release"),
+        root.join("work.default"),
+    )
+    .unwrap();
+    let index = root.join("profiles.ini");
+    let first = std::fs::read_to_string(&index).unwrap();
+    std::fs::write(
+        &index,
+        format!("{first}\n[Profile1]\nName=Work\nIsRelative=1\nPath=work.default\n"),
+    )
+    .unwrap();
+
+    (index, first)
 }

@@ -18,7 +18,7 @@
 //! Contacts and events land in Contacts and Calendar under an id the source decides, so running
 //! it again names the same contacts and events and adds nothing.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use anyhow::{Result, anyhow, bail};
@@ -105,6 +105,14 @@ pub fn review(home: &Path, profile: Option<&str>) -> Result<Review> {
     }
     let scan = crate::thunderbird::scan(home);
     let reviewed = readable_profile(&scan, profile)?;
+    let mut review = profile_review(reviewed);
+    review
+        .unreadable
+        .extend(scan.problems.iter().map(ToString::to_string));
+    Ok(review)
+}
+
+pub(super) fn profile_review(reviewed: &crate::thunderbird::ReviewedThunderbird) -> Review {
     let found = reviewed.profile();
     let mut items = Vec::new();
     for account in &found.accounts {
@@ -134,19 +142,14 @@ pub fn review(home: &Path, profile: Option<&str>) -> Result<Review> {
             note: None,
         });
     }
-    Ok(Review {
+    Review {
         source: SOURCE.into(),
         title: format!("Thunderbird profile {}", found.label),
         handle: found.source_id,
-        unreadable: scan
-            .problems
-            .iter()
-            .chain(&reviewed.problems)
-            .map(ToString::to_string)
-            .collect(),
+        unreadable: reviewed.problems.iter().map(ToString::to_string).collect(),
         items,
         live: Vec::new(),
-    })
+    }
 }
 
 /// What `account` offers: connecting it, when Mail can sync it from its server.
@@ -285,11 +288,21 @@ pub fn land(home: &Path, review: &Review, lander: &mut Lander<'_>) -> Result<()>
         .iter()
         .find(|profile| wanted.is_none_or(|wanted| profile.source_id == wanted))
         .ok_or_else(|| anyhow!("the reviewed Thunderbird profile is no longer here"))?;
-    let chosen: std::collections::BTreeSet<&str> = review
+    let chosen = review
         .chosen()
         .into_iter()
         .map(|item| item.key.as_str())
         .collect();
+    land_profile(home, profile, &chosen, "", lander)
+}
+
+pub(super) fn land_profile(
+    home: &Path,
+    profile: &crate::thunderbird::ThunderbirdProfile,
+    chosen: &BTreeSet<&str>,
+    journal_prefix: &str,
+    lander: &mut Lander<'_>,
+) -> Result<()> {
     let mut saved: Option<Vec<crate::thunderbird::SavedLogin>> = None;
     for account in &profile.accounts {
         let key = account_key(account);
@@ -320,7 +333,7 @@ pub fn land(home: &Path, review: &Review, lander: &mut Lander<'_>) -> Result<()>
         lander.open("contacts");
         let cards = crate::thunderbird::address_book(home, &profile.source_id, &book.source_id)
             .map_err(|why| anyhow!(why))?;
-        let key = format!("contacts/{}", book.name);
+        let key = format!("{journal_prefix}contacts/{}", book.name);
         lander.once_of(
             &key,
             "contacts",
@@ -350,7 +363,7 @@ pub fn land(home: &Path, review: &Review, lander: &mut Lander<'_>) -> Result<()>
         let events =
             crate::thunderbird::calendar_file(home, &profile.source_id, &calendar.source_id)
                 .map_err(|why| anyhow!(why))?;
-        let key = format!("calendar/{}", calendar.name);
+        let key = format!("{journal_prefix}calendar/{}", calendar.name);
         lander.once_of(
             &key,
             "events",
