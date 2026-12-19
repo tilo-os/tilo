@@ -11333,6 +11333,30 @@ test('Escape dismisses the Browser confirmation without visiting or closing eith
   assert.ok(await tab.evaluate('document.activeElement === input()'));
 });
 
+test('a Browser reconnect waits for fresh membership without reviving a retired page', async t => {
+  const {tab, submit} = await browserTabs(t);
+  await submit('herbs');
+  await tab.evaluate(`window.first = frame(); window.scope = peer.resourceScope;
+    window.again = () => document.querySelector('.w-window-again');
+    window.phase = 'connecting'; delete peer.resourceScope; update();
+    input().focus(); first.focus()`);
+  assert.deepEqual(await tab.evaluate('[newTab().disabled,again().hidden,document.activeElement === input(),sent.length]'),
+    [true,true,true,1]);
+  await tab.evaluate(`recheck(); window.phase = 'ready'; peer.resourceScope = scope; update()`);
+  assert.ok(await tab.evaluate('first === frame() && again().hidden && !views.readings().length'));
+  await tab.evaluate('answer(true)');
+  await tab.waitFor('!newTab().disabled');
+  assert.ok(await tab.evaluate('first === frame() && !again().hidden && sent.length === 1'));
+  await tab.evaluate('peer.actions = {}; update()');
+  await tab.waitFor('!!input() && !newTab().disabled');
+  assert.deepEqual(await tab.evaluate('[first.isConnected,!!frame(),input().value,again().hidden,sent.length]'),
+    [false,false,'',true,1]);
+  await submit('new-garden');
+  await tab.evaluate('window.other = frame(); recheck(); answer(false)');
+  await tab.waitFor('!other.isConnected');
+  assert.ok(await tab.evaluate('!input() && !views.readings().length && sent.length === 2'));
+});
+
 test('the live Browser confirmation disappears when the session changes for the same person', async t => {
   const {tab, key, submit} = await browserTabs(t);
   await submit('plan');
@@ -11348,7 +11372,8 @@ test('the live Browser confirmation disappears when the session changes for the 
     [true, true, false, 1]);
   await tab.evaluate('document.querySelector("[role=tab]").focus()');
   await key('Enter');
-  assert.ok(await tab.evaluate('frame() === source && document.querySelector(".w-window-again").hidden'));
+  await tab.waitFor('!!input() && !source.isConnected');
+  assert.ok(await tab.evaluate('!frame() && !input().value && document.querySelector(".w-window-again").hidden && sent.length === 1'));
   await submit('plan');
   assert.ok(await tab.evaluate('!document.querySelector(".w-window-again").hidden && sent.length === 2'));
   await tab.evaluate('endSession.abort()');

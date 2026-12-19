@@ -125,6 +125,7 @@ export const WINDOW_TABS_CSS = `
    Keep only parked Browser pages laid out, outside the active panel flow. */
 .w-window-group:has(.w-webview-frame) { display: grid; grid-template: auto minmax(0, 1fr) / minmax(0, 1fr); }
 .w-window-group > .w-window-panel { grid-area: 2 / 1; }
+.w-window-group[aria-busy=true] .w-webview-frame { visibility: hidden; pointer-events: none; }
 .w-window-group > .w-window-panel[hidden]:has(.w-webview-frame) {
   display: flex !important; visibility: hidden;
   opacity: 0; pointer-events: none; overflow: clip;
@@ -309,6 +310,7 @@ export function mountWindowGroup({container, client, app, locale, saved, mount, 
   function render() {
     if (!current || disposed) return;
     const enabled = usable();
+    root.ariaBusy = owner && !allowed() ? 'true' : 'false';
     const returnToAddress = doc.activeElement === resume && !offer && !current.resume;
     bar.hidden = !owner;
     label(list, say('tabs', 'Tabs'));
@@ -424,7 +426,7 @@ export function mountWindowGroup({container, client, app, locale, saved, mount, 
   }
 
   function select(tab, address = false, moveFocus = true) {
-    if (current !== tab) {
+    if (current !== tab || !tab.view) {
       offer = null;
       if (current) {
         current.panel.inert = true;
@@ -533,8 +535,20 @@ export function mountWindowGroup({container, client, app, locale, saved, mount, 
       observedSession = session;
       observedSession?.retired?.addEventListener('abort', withdraw);
     }
+    // A reconnect hides resourceScope until admission. The submission still
+    // belongs to this actions object, but allowed() remains false until the
+    // owner and membership have both been checked again. A new session,
+    // even for the same person, must start with a fresh view.
     for (const tab of tabs) {
-      if (!initial || tab.accepted !== session) tab.accepted = null;
+      if (!tab.accepted || tab.accepted === session) continue;
+      tab.accepted = null;
+      tab.visits.length = 0;
+      tab.index = -1;
+      tab.ready = false;
+      tab.view.dispose();
+      tab.view = null;
+      blank = null;
+      forget();
     }
     offer = null;
     approvedSession = null;
@@ -547,8 +561,9 @@ export function mountWindowGroup({container, client, app, locale, saved, mount, 
       owner = initial;
       scope = bound;
       approvedSession = session;
-    } else if (owner) withdraw();
+    } else if (owner) return withdraw();
     if (!current) begin();
+    else if (!current.view) select(current, false, false);
     else { render(); remember(); }
   }
   // A transport can briefly return to admission even during reload. Freeze

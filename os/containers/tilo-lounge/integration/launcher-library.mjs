@@ -177,6 +177,22 @@ async function exercise(tab, url, origin, strip, requests) {
   assert.ok(await tab.evaluate('frame() === original && selected() === originalTab'));
   await check();
   for (const section of ['History','Bookmarks']) {
+    // The production peer hides resourceScope until it is ready. The action
+    // session, device and member all stay the same in this transition.
+    await tab.evaluate(`(() => {
+      const current = peer.getSnapshot, scope = peer.resourceScope;
+      peer.getSnapshot = () => ({phase:'connecting',deviceId:'desktop',
+        health:{transport:{authenticated:false,phase:'reconnecting'}}});
+      delete peer.resourceScope;
+      for (const update of observers) update(peer.getSnapshot());
+      window.frozen = newTab().disabled && document.querySelector('.w-window-again').hidden &&
+        original === frame() && getComputedStyle(original).visibility === 'hidden';
+      peer.getSnapshot = current;
+      peer.resourceScope = scope;
+      for (const update of observers) update(peer.getSnapshot());
+    })()`);
+    await until(tab,'!newTab().disabled','membership after reconnect');
+    assert.ok(await tab.evaluate('frozen && original === frame() && !document.querySelector(".w-window-again").hidden'));
     if (section === 'History') {
       await press('button("Library")');
       await press('button("History")');
