@@ -7,6 +7,7 @@ import {join, resolve} from 'node:path';
 import {launch, serve} from '../../../../tools/web/chrome.mjs';
 import {click, key, searcher, until} from './shell.mjs';
 import {launcherStarts, launcherTabs} from './launcher-starts.mjs';
+import {launcherCards} from './launcher-cards.mjs';
 
 const root = mkdtempSync(join(tmpdir(), 'tilo-launcher-'));
 let browser, server;
@@ -65,6 +66,7 @@ try {
   assert.equal(await tab.evaluate('window.reads'), 0);
   await railMenus(await browser.tab(), server.url);
   await launcherStarts(await browser.tab(), server.url);
+  await launcherCards(await browser.tab(), server.url);
 } finally {
   await browser?.close();
   await server?.close();
