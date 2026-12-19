@@ -156,4 +156,43 @@ async function exercise(tab, url, origin, requests) {
   assert.deepEqual(await tab.evaluate('invocations.slice(2)'),[['open_library','history']]);
   await press('back()');
   await check();
+  await press('newTab()');
+  await until(tab,'selected() !== originalTab && address() === document.activeElement', 'the second address');
+  await tab.send('Input.insertText',{text:'Local draft'});
+  await inactive();
+  await press('originalTab');
+  await check();
+  await tab.evaluate('shell.openApp("notes")');
+  await until(tab,'!!document.querySelector(".w-window-group[hidden]") && !!document.querySelector(".w-split-primary > .ts-tl-host .w-root")','switch to Notes');
+  assert.ok(await tab.evaluate(`(() => {
+    const pane = document.querySelector('.w-split-primary');
+    const notes = pane.querySelector(':scope > .ts-tl-host').getBoundingClientRect();
+    return notes.width === pane.clientWidth && notes.height === pane.clientHeight &&
+      pane.scrollWidth === pane.clientWidth && pane.scrollHeight === pane.clientHeight;
+  })()`));
+  await inactive();
+  await tab.evaluate('shell.openApp("browser")');
+  await until(tab,'!!frame()?.getClientRects().length','Browser back');
+  await check();
+  assert.ok(await tab.evaluate('document.querySelectorAll("iframe.w-webview-frame").length === 1'));
+  assert.doesNotMatch(await tab.evaluate('sessionStorage.getItem("tilo-window-group")'), /Marigold|Local draft|garden|seeds/);
+  await press('originalTab');
+  await key(tab,'Delete');
+  await until(tab,'!original.isConnected && !document.querySelector(".w-webview-frame")','close the original page');
+  assert.equal(await tab.evaluate('address().value'),'Local draft');
+  await press('newTab()');
+  await until(tab,'address() === document.activeElement && !address().value && !frame()','fresh tab');
+  assert.deepEqual(requests,['/garden','/seeds']);
+  await tab.send('Input.insertText',{text:origin + '/garden'});
+  await key(tab,'Enter');
+  await until(tab,'reports.at(-1)?.[0] === "/garden"', 'explicit reopen');
+  await tab.evaluate('window.original = frame(); window.refuse = false');
+  await press('button("Library")');
+  await press('button("History")');
+  await until(tab, '!!back()', 'the reopened Library');
+  await press('newTab()');
+  await inactive();
+  await tab.evaluate('session.abort()');
+  await until(tab,'!original.isConnected && !document.querySelector(".w-webview-frame") && !sessionStorage.getItem("tilo-window-group")','retirement');
+  assert.deepEqual(requests,['/garden','/seeds','/garden']);
 }

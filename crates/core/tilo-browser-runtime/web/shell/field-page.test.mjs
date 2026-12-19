@@ -8543,7 +8543,7 @@ test('Browser keeps the trusted focused address through submit dispatch', async 
   assert.deepEqual(await tab.evaluate('[submissions, document.querySelector("iframe").src === location.origin + "/index.html"]'), [2, true]);
 });
 
-async function browserTabs(t) {
+async function browserTabs(t, sandbox = '') {
   const tab = await fixture(t, `
     let id = 0;
     const field = '<input class="w-input" data-record="page" data-k="start" data-submit="1" data-a="edit">';
@@ -8557,7 +8557,7 @@ async function browserTabs(t) {
       if (cmd.event !== 'submit') return '{"ok":true}';
       (window.sent ??= []).push(cmd.value);
       if (cmd.key !== 'start') return '{"ok":true}';
-      const page = '<div class="w-webview"><iframe class="w-webview-frame" sandbox src="' + (window.destination ?? cmd.value) + '"></iframe></div>';
+      const page = '<div class="w-webview"><iframe class="w-webview-frame" sandbox="${sandbox}" src="' + (window.destination ?? cmd.value) + '"></iframe></div>';
       return JSON.stringify({ok:true, body:field + page});
     }
   `);
@@ -8809,6 +8809,75 @@ test('Browser never guesses a site from an app update, local name, search or sta
   assert.deepEqual(await tab.evaluate('[input().dataset.record, sent, !!frame()]'), ['other', [], false]);
 });
 
+test('a parked Browser tab keeps the embedded scroll and form without receiving input', {timeout:15000}, async t => {
+  const requests = [];
+  const site = createServer((request, response) => {
+    requests.push(request.url);
+    response.writeHead(200, {'Content-Type':'text/html', 'Cache-Control':'no-store'});
+    // Only this synthetic page observes its own viewport and form.
+    response.end(`<!doctype html><body style="margin:0;height:3500px">
+      <input style="position:fixed;top:20px">
+      <script>
+        addEventListener('message', event => {
+          if (event.source !== parent) return;
+          parent.postMessage([event.data, scrollY, innerHeight,
+            document.querySelector('input').value], '*');
+        });
+        parent.postMessage('ready', '*');
+      </script>`);
+  });
+  await new Promise(resolve => site.listen(0, '127.0.0.1', resolve));
+  t.after(() => new Promise(resolve => site.close(resolve)));
+  const {tab, type, key} = await browserTabs(t, 'allow-scripts allow-forms allow-popups');
+  await tab.evaluate(`document.body.style.cssText = 'display:flex;height:620px';
+    document.head.appendChild(document.createElement('style')).textContent =
+      '.w-webview-frame {height:450px;width:100%}';
+    window.onmessage = event => {
+      if (event.data === 'ready' && event.source === frame()?.contentWindow) window.original = frame();
+    }; true`);
+  await type('http://127.0.0.1:' + site.address().port + '/garden');
+  await key('Enter');
+  await t.waitFor(async () => assert.equal(await tab.evaluate('!!window.original'), true));
+  const read = () => tab.evaluate(`new Promise(resolve => {
+    function receive(event) {
+      if (event.source !== original.contentWindow) return;
+      removeEventListener('message', receive);
+      resolve(event.data.slice(1));
+    }
+    addEventListener('message', receive);
+    original.contentWindow.postMessage('read', '*');
+  })`);
+  assert.deepEqual(await read(), [0,450,'']);
+  const click = async selector => {
+    const point = await tab.evaluate(`(() => {
+      const r = ${selector}.getBoundingClientRect();
+      return {x:r.x + Math.min(30,r.width/2), y:r.y + Math.min(27,r.height/2)};
+    })()`);
+    for (const type of ['mousePressed','mouseReleased']) {
+      await tab.send('Input.dispatchMouseEvent', {type, ...point, button:'left', clickCount:1,
+        buttons:type === 'mousePressed' ? 1 : 0});
+    }
+    return point;
+  };
+  await tab.send('Page.captureScreenshot', {format:'png'});
+  const point = await click('frame()');
+  await tab.send('Input.insertText', {text:'Garden'});
+  await tab.send('Input.dispatchMouseEvent', {type:'mouseWheel', ...point, deltaX:0, deltaY:5000});
+  const bottom = [3050,450,'Garden'];
+  await t.waitFor(async () => assert.deepEqual(await read(), bottom));
+  await click('newTab()');
+  await tab.waitFor('!frame() && document.activeElement === input()');
+  await tab.send('Input.insertText', {text:'Local draft'});
+  assert.equal(await tab.evaluate(`original.isConnected && !original.matches(':focus')
+    && !document.elementFromPoint(${point.x},${point.y})?.isSameNode(original)`), true);
+  await click('document.querySelector("[role=tab]")');
+  await tab.waitFor('frame() === original');
+  await tab.send('Page.captureScreenshot', {format:'png'});
+  assert.deepEqual(await read(), bottom);
+  assert.equal(await tab.evaluate('scrollY'), 0);
+  assert.deepEqual(requests, ['/garden']);
+});
+
 test('the web desktop keeps each submitted page with its own tab and forgets withdrawn sources', async t => {
   const {tab, key, submit} = await browserTabs(t);
   await submit('first');
@@ -8837,6 +8906,19 @@ test('the web desktop keeps each submitted page with its own tab and forgets wit
   assert.equal(await tab.evaluate('!frame() && document.querySelector(".w-window-step button").disabled'), true);
   await tab.evaluate('access([{app:"workspace/access",reason:"refused"}])');
   assert.deepEqual(await tab.evaluate('[views.readings().length, document.querySelectorAll("iframe").length, sessionStorage.length]'), [0,0,0]);
+});
+
+test('revoking membership discards a parked page even while a different app is in front', async t => {
+  const {tab, key, submit} = await browserTabs(t);
+  await submit('garden');
+  await tab.evaluate('window.parked = frame(); newTab().focus()');
+  await key('Enter');
+  await tab.waitFor('!frame() && document.activeElement === input()');
+  await tab.evaluate('views.setVisible(false); recheck(); answer(false)');
+  await tab.waitFor('!parked.isConnected');
+  await tab.evaluate('views.setVisible(true)');
+  assert.deepEqual(await tab.evaluate('[views.readings().length, document.querySelectorAll("iframe").length, sessionStorage.length, sent.length]'),
+    [0,0,0,1]);
 });
 
 test('Browser tabs stay in reach across a resize without taking focus or undoing a scroll', async t => {

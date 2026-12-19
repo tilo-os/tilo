@@ -121,6 +121,20 @@ export const WINDOW_TABS_CSS = `
 }
 .w-window-group[hidden], .w-window-group [hidden].w-window-panel,
 .w-window-group > .w-window-bar[hidden], .w-window-group > .w-window-bar [hidden] { display: none !important; }
+/* Collapsing a live frame to display:none can reset its document scroll.
+   Keep only parked Browser pages laid out, outside the active panel flow. */
+.w-window-group:has(.w-webview-frame) { display: grid; grid-template: auto minmax(0, 1fr) / minmax(0, 1fr); }
+.w-window-group > .w-window-panel { grid-area: 2 / 1; }
+.w-window-group > .w-window-panel[hidden]:has(.w-webview-frame) {
+  display: flex !important; visibility: hidden;
+  opacity: 0; pointer-events: none; overflow: clip;
+}
+.w-window-group[hidden]:has(.w-webview-frame) {
+  display: grid !important; position: absolute; inset: 0;
+  visibility: hidden; opacity: 0; pointer-events: none; overflow: clip;
+}
+.w-window-group[hidden] > .w-window-panel > .ts-tl-host:has(.w-webview-frame),
+.w-window-group > .w-window-panel[hidden] > .ts-tl-host:has(.w-webview-frame) { display: flex !important; }
 .w-window-group > .w-window-bar {
   display: flex; align-items: center; height: auto; flex-wrap: wrap; flex: none; gap: 4px; padding: 2px 8px;
   color: var(--tilo-text); background: var(--tilo-sidebar, var(--tilo-ground));
@@ -408,11 +422,13 @@ export function mountWindowGroup({container, client, app, locale, saved, mount, 
     if (current !== tab) {
       offer = null;
       if (current) {
+        current.panel.inert = true;
         current.panel.hidden = true;
         current.view?.setVisible(false);
       }
       current = tab;
       tab.panel.hidden = false;
+      tab.panel.inert = false;
       if (!tab.view) {
         tab.view = mount(tab.panel, {
           focusAddress:address,
@@ -567,6 +583,7 @@ export function mountWindowGroup({container, client, app, locale, saved, mount, 
     setVisible(next) {
       if (!next) offer = null;
       visible = next;
+      root.inert = !next;
       root.hidden = !next;
       current?.view?.setVisible(next);
       if (next) render();
