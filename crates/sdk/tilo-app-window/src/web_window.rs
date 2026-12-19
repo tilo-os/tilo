@@ -2270,6 +2270,30 @@ impl WebHost for WebNodeHost<'_> {
             return;
         }
         let children = self.part_children(part);
+        // Match the native row's accessible child name. A fragment adds no
+        // visible words. Never guess which control a group title belongs to.
+        if part == "trailing"
+            && component_name(&self.node.kind) == Some("ListRow")
+            && let [only] = children.as_slice()
+            && let toggle = unwrap_single_fragment(only)
+            && component_name(&toggle.kind) == Some("Toggle")
+            && ["accessible_name", "label"].iter().all(|name| {
+                toggle
+                    .props
+                    .get(*name)
+                    .and_then(wire_text)
+                    .is_none_or(|s| s.trim().is_empty())
+            })
+            && let Some(title) = self.node.props.get("title").and_then(wire_text)
+            && !title.trim().is_empty()
+        {
+            let mut named = toggle.clone();
+            named
+                .props
+                .insert("accessible_name".into(), WireVal::text(title));
+            self.render_child(&named, out);
+            return;
+        }
         if part == "items" && component_name(&self.node.kind) == Some("MenuButton") {
             self.render_menu_rows(&children, out);
             return;
@@ -3491,6 +3515,60 @@ fn render_ask_overlay(ask: &Ask, out: &mut String) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_single_trailing_switch_uses_the_visible_row_title_unless_named() {
+        crate::i18n::ensure();
+        let mut window = WebWindow::new((320, 568), Theme::dark());
+        let mut row = Node::empty("ui.ListRow", "options");
+        row.props
+            .insert("title".into(), WireVal::text("Sound & alerts"));
+        let mut part = Node::empty("part", "end");
+        part.props.insert("name".into(), WireVal::text("trailing"));
+        let mut fragment = Node::empty("fragment", "slot");
+        fragment.children.push(Node::empty("ui.Toggle", "sound"));
+        part.children.push(fragment);
+        row.children.push(part);
+        let render = |window: &WebWindow, row: &Node| {
+            let mut html = String::new();
+            window.render_node(Level::Root, row, &mut html);
+            html
+        };
+        window.set_bound_local(Level::Root, "sound".into(), WireVal::Bool(true));
+        let html = render(&window, &row);
+        assert_eq!(html.matches("Sound &amp; alerts").count(), 2, "{html}");
+        let input = html
+            .split_once("<input ")
+            .expect("a switch input")
+            .1
+            .split_once('>')
+            .expect("end of input tag")
+            .0;
+        for attr in [
+            r#"role="switch""#,
+            r#"aria-label="Sound &amp; alerts""#,
+            r#"data-k="sound""#,
+            r#"data-a="toggle""#,
+            " checked",
+        ] {
+            assert!(input.contains(attr), "{html}");
+        }
+        assert!(!input.contains("disabled") && !input.contains("tabindex"));
+        window.set_bound_local(Level::Root, "sound".into(), WireVal::Bool(false));
+        assert!(!render(&window, &row).contains(" checked"));
+        row.children[0].children[0].children[0]
+            .props
+            .insert("label".into(), WireVal::text("Play sound"));
+        assert!(render(&window, &row).contains(r#"aria-label="Play sound""#));
+        row.children[0].children[0].children[0]
+            .props
+            .insert("accessible_name".into(), WireVal::text("Play chime"));
+        assert!(render(&window, &row).contains(r#"aria-label="Play chime""#));
+        row.children[0]
+            .children
+            .push(Node::empty("ui.Toggle", "alerts"));
+        assert!(!render(&window, &row).contains(r#"aria-label="Sound &amp; alerts""#));
+    }
 
     #[test]
     fn a_web_change_mark_opens_its_review_and_keeps_the_rows_action() {
