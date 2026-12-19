@@ -209,6 +209,36 @@ test('an address the entry refused is said beside the field, which then reads as
   assert.equal(elements.email.getAttribute('aria-invalid'), null);
 });
 
+test('a wait-list failure keeps the address ready to retry without marking it invalid', async () => {
+  for (const code of ['unavailable', 'too-many', 'wait-list-full', 'no-wait-list']) {
+    const {elements, shown, calls} = entry({join: async () => { throw new HostAdmissionError(code, 'no'); }});
+    elements.email.value = 'marin@example.test';
+    await elements.form.fire('submit');
+    assert.equal(shown().state, 'form');
+    assert.ok(shown().alert, code);
+    assert.equal(elements.email.getAttribute('aria-invalid'), null, code);
+    assert.equal(elements.email.value, 'marin@example.test');
+    assert.equal(elements.submit.disabled, false);
+    assert.ok(elements.email.focused);
+    elements.email.value = 'marina@example.test';
+    await elements.email.fire('input');
+    assert.equal(shown().alert, false);
+    assert.equal(calls.length, 1, 'editing does not resubmit');
+  }
+});
+
+test('a deliberate retry replaces the previous address error with the new result', async () => {
+  let reason = 'invalid-email';
+  const {elements, shown} = entry({join: async () => { throw new HostAdmissionError(reason, 'no'); }});
+  elements.email.value = 'marin@example.test';
+  await elements.form.fire('submit');
+  assert.equal(elements.email.getAttribute('aria-invalid'), 'true');
+  reason = 'unavailable';
+  await elements.form.fire('submit');
+  assert.match(shown().note, /Try again/);
+  assert.equal(elements.email.getAttribute('aria-invalid'), null);
+});
+
 test('the contact the host names is a line of its own, linked, in every state; none, no line', async () => {
   for (const [contact, href, text] of [['hello@example.org', 'mailto:hello@example.org', 'hello@example.org'],
     ['https://example.org/privacy', 'https://example.org/privacy', 'example.org/privacy']]) {

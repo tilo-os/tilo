@@ -185,11 +185,12 @@ export function mountWaitList({elements, root, workspace, contact = null, mail =
       again.disabled = false;
     }
   };
-  email.addEventListener('input', () => {
-    if (email.getAttribute('aria-invalid') !== 'true') return;
+  const clearProblem = () => {
+    if (note.getAttribute('role') !== 'alert') return;
     email.removeAttribute('aria-invalid');
     show('form');
-  });
+  };
+  email.addEventListener('input', clearProblem);
   form.addEventListener('submit', async event => {
     event.preventDefault();
     if (submit.disabled) return;
@@ -197,6 +198,7 @@ export function mountWaitList({elements, root, workspace, contact = null, mail =
       email.focus();
       return;
     }
+    clearProblem();
     try {
       const left = await leaveIt();
       if (!left) return;
@@ -205,7 +207,7 @@ export function mountWaitList({elements, root, workspace, contact = null, mail =
     } catch (refusal) {
       console.warn('wait list:', refusal?.message ?? refusal);
       problem(waitListFailure(refusal?.code, messages));
-      email.setAttribute('aria-invalid', 'true');
+      if (refusal?.code === 'invalid-email') email.setAttribute('aria-invalid', 'true');
       email.focus();
     }
   });
