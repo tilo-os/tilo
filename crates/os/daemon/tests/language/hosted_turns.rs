@@ -112,22 +112,27 @@ pub(super) async fn invoke(
 /// The resource `item` (a published id) of Chat's record as `person` reads it through Chat's own
 /// package: its fields, each collection as a page of the rows the collection lists.
 async fn read_item(host: &Host, workspace: &str, person: &str, item: String) -> Value {
+    read_record(host, workspace, person, CHAT, &item).await
+}
+
+async fn read_record(host: &Host, workspace: &str, person: &str, app: &str, item: &str) -> Value {
     use tilo_actions::MemberId;
     use tl::runtime::Actor;
-    let packages = tl::records::built_in(CHAT)
+    let packages = tl::records::built_in(app)
         .expect("the built-in package compiles")
-        .expect("this build carries Chat's package");
+        .expect("this build carries the package");
     let viewer = Actor::Member(MemberId::person(person.to_owned()));
     let reader = viewer.clone();
+    let ask = json!({"item": item});
     tl::records::with_tl_record(
         host.daemon().workspaces(),
         workspace,
         &packages,
         (viewer, person),
-        move |opened| opened.host().answer_read(&json!({"item": item}), &reader),
+        move |opened| opened.host().answer_read(&ask, &reader),
     )
     .await
-    .unwrap_or_else(|error| panic!("Chat's record reads: {error}"))
+    .unwrap_or_else(|error| panic!("{app} reads: {error}"))
 }
 
 /// What Chat's record holds of the workspace, as `person` reads it through Chat's own package.
@@ -895,6 +900,42 @@ fn writing_to_an_agent_starts_its_turn_and_a_member_outside_the_conversation_is_
     });
 }
 
+/// Read both apps as the person after reopening the workspace, without starting another turn.
+async fn check_saved_exchange(host: &Host, task: &str, action: &str) {
+    let workspace = host.workspace();
+    let person = host.person();
+    let root = action.strip_suffix("#new_task").unwrap();
+    assert!(root.starts_with("tl:so.tilo.tasks:"));
+    let saved = read_record(host, workspace, person, "so.tilo.tasks", root).await;
+    assert_eq!(saved["item"], root);
+    assert_eq!(saved["kind"], "tl.so.tilo.tasks.Tasks");
+    let items = &saved["fields"]["items"];
+    assert_eq!(items["count"], 1);
+    assert!(items.get("next").is_none());
+    assert_eq!(items["items"][0]["item"], task);
+    let made = read_record(host, workspace, person, "so.tilo.tasks", task).await;
+    assert_eq!(made["item"], task);
+    assert_eq!(made["fields"]["title"], "Buy milk");
+
+    let root = read_root(host, workspace, person).await;
+    let (direct, _) = direct_in(&root, SCOUT_ID)
+        .or_else(|| direct_in(&root, SCOUT))
+        .expect("the person's conversation with Scout");
+    let chat = read_item(host, workspace, person, direct).await;
+    let rows = chat["fields"]["messages"]["items"].as_array().unwrap();
+    assert_eq!(rows.len(), 2);
+    for (row, words, reply) in [
+        (&rows[0], "Put buy milk on my list.", false),
+        (&rows[1], "I added Buy milk to your tasks.", true),
+    ] {
+        let id = row["item"].as_str().unwrap().to_owned();
+        let message = read_item(host, workspace, person, id).await;
+        assert_eq!(message["fields"]["body"], words);
+        let turn = message["fields"]["turn"].as_str().unwrap();
+        assert_eq!(!turn.is_empty(), reply);
+    }
+}
+
 /// What the Assistant app's `ask` does: the person writes to their assistant in Chat
 /// (`write_to`), and its model answers the turn, here a scripted one that adds a task through
 /// Tasks' own action. The answer lands in the person's conversation, and the step it took is on
@@ -930,13 +971,11 @@ fn asking_the_assistant_answers_with_the_step_it_took() {
             .await
             .expect("the turn asks its model again once Tasks answered");
         let requests = scripted.asked();
-        assert!(
-            tool_answers(&requests[1].request)
-                .iter()
-                .all(|(answer, failed)| !failed && !answer.contains("failed:")),
-            "Tasks made the task: {:?}",
-            tool_answers(&requests[1].request)
-        );
+        let answers = tool_answers(&requests[1].request);
+        let [(answer, false)] = answers.as_slice() else {
+            panic!("expected one successful Tasks answer: {answers:?}");
+        };
+        assert!(!answer.trim().is_empty() && !answer.contains("failed:"));
         assert!(
             crate::language::chat::chat_holds_soon(host, "I added Buy milk to your tasks.").await,
             "the turn answers in the person's conversation"
@@ -966,11 +1005,20 @@ fn asking_the_assistant_answers_with_the_step_it_took() {
             step.by.kind, "agent",
             "the step is the assistant's: {step:?}"
         );
-        // What it made is on the step, by the task's own address: what the step's chip opens.
-        assert!(
-            step.made.len() == 1 && step.made[0].starts_with("tl:so.tilo.tasks:"),
-            "the step names the task it made: {step:?}"
-        );
+        assert_eq!(step.by.id.as_deref(), Some(SCOUT_ID));
+        assert_eq!(step.failure, None);
+        let [task] = step.made.as_slice() else {
+            panic!("the step names exactly one task");
+        };
+        let id = task.strip_prefix("tl:so.tilo.tasks:").unwrap();
+        let paths: Vec<_> = answer
+            .lines()
+            .filter_map(|s| s.strip_prefix("-> "))
+            .collect();
+        assert_eq!(paths, [format!("so.tilo.tasks/{id}")]);
+        assert_eq!(scripted.asked().len(), 2);
+        host.restart().await;
+        check_saved_exchange(host, task, step.action.as_deref().unwrap()).await;
     });
 }
 
