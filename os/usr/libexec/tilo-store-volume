@@ -448,8 +448,10 @@ create_image() {
     install -m 0600 /dev/null "$tmp"
     # No copy-on-write under a copy-on-write filesystem: the store's own
     # Btrfs does that where it matters, and in-place writes keep the image
-    # contiguous.
-    if ! chattr +C "$tmp" || ! fallocate -l "$size" "$tmp" || ! make_btrfs "$tmp"; then
+    # contiguous. Btrfs rejects +C while the file inherits compression,
+    # even if both flag changes are requested in the same ioctl.
+    if ! chattr -c "$tmp" || ! chattr +C "$tmp" \
+        || ! fallocate -l "$size" "$tmp" || ! make_btrfs "$tmp"; then
       rm -f -- "$tmp"
       serve_fuse "Creating the store image failed."
       return 1
