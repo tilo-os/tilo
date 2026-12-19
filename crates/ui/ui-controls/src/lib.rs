@@ -102,6 +102,7 @@ pub mod text_assistance;
 
 pub mod focus_navigation;
 mod web;
+pub use web::button_role_class;
 
 include!(concat!(env!("OUT_DIR"), "/component_registry.rs"));
 

@@ -2467,7 +2467,7 @@ view composer_bar(
                     }
                     model_controls(ag, place)
                     if not skills.is_empty() {
-                        ui.PopoverButton("Skills", icon: .book_open, side: .above) {
+                        ui.PopoverButton("Skills", icon: .book_open, role: .bar, side: .above) {
                             stack(gap: .tight) {
                                 ui.Scroll(max: 16rem) {
                                     stack(gap: .tight) {
@@ -3420,6 +3420,7 @@ view model_controls(ag: workspace.Agent, place: State<Text>) {
     ui.PopoverButton(
         if label != "" { label } else { std.say("Model") },
         icon: .sparkles,
+        role: .bar,
         side: .above,
     ) {
         stack(gap: .tight) {
@@ -3534,6 +3535,7 @@ view model_controls(ag: workspace.Agent, place: State<Text>) {
             ui.PopoverButton(
                 std.say("Effort: {effort_name}"),
                 icon: .sliders_horizontal,
+                role: .bar,
                 side: .above,
             ) {
                 stack(gap: .tight) {

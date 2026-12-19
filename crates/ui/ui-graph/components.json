@@ -3355,6 +3355,27 @@
           "type": "bool"
         },
         {
+          "name": "role",
+          "doc": "The same role as a button, including a quiet trigger in a toolbar.",
+          "type": {
+            "option": {
+              "choice": {
+                "name": "ButtonRole",
+                "cases": [
+                  "primary",
+                  "secondary",
+                  "destructive",
+                  "plain",
+                  "tile",
+                  "window_light",
+                  "key",
+                  "bar"
+                ]
+              }
+            }
+          }
+        },
+        {
           "name": "side",
           "doc": "The side of the button it opens on: `below` unless said.",
           "type": {

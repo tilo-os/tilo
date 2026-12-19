@@ -244,7 +244,7 @@ html, body {
   /* Keep the same line breaks as the welcome draft settles below a reply. */
   & > textarea.w-rich-input { font-size: 16px; }
 }
-.w-docked-foot .w-row:has(> textarea.w-rich-input) + .w-row .w-btn.secondary:not(:hover, :active) {
+.w-docked-foot .w-row:has(> textarea.w-rich-input) + .w-row .w-menu-wrap > .w-btn:is(.secondary, .plain):not(:hover, :active) {
   background: var(--tilo-raised);
   border-color: transparent;
   color: var(--tilo-text-dim);

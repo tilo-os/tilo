@@ -41,7 +41,8 @@ fn fill_weight(ctx: &WebRenderCtx<'_>) -> Option<f64> {
         .filter(|weight| weight.is_finite() && *weight > 0.0)
 }
 
-fn button_role_class(role: Option<ButtonRole>, icon_only: bool) -> &'static str {
+/// The shared web class for a button, menu or popover trigger.
+pub fn button_role_class(role: Option<ButtonRole>, icon_only: bool) -> &'static str {
     match role {
         Some(ButtonRole::Primary) => "primary",
         Some(ButtonRole::Destructive) => "destructive",

@@ -9,8 +9,8 @@ use tilo_ui_base::widget::DrawChild;
 use tilo_ui_base::{component::Component, component::Described, component::Event};
 use tilo_ui_base::{widget::Element, widget::Widget};
 use tilo_ui_controls::{
-    widget::Button, widget::Container, widget::PanelAlign, widget::Popover, widget::PopoverSide,
-    widget::Text,
+    widget::Button, widget::ButtonRole, widget::Container, widget::PanelAlign, widget::Popover,
+    widget::PopoverSide, widget::Text,
 };
 
 fn column(views: Vec<Element>) -> Container {
@@ -1259,6 +1259,8 @@ pub struct PopoverButtonProps {
     pub icon: Option<tilo_ui_base::icons::Icon>,
     /// The glyph alone, with the label as its tooltip and accessible name.
     pub icon_only: bool,
+    /// The same role as a button, including a quiet trigger in a toolbar.
+    pub role: Option<ButtonRole>,
     /// The side of the button it opens on: `below` unless said.
     pub side: Option<PopoverSide>,
     /// Whether it opens at the button's trailing edge, not its leading edge.
@@ -1274,11 +1276,16 @@ fn face(
     label: &str,
     icon: Option<tilo_ui_base::icons::Icon>,
     icon_only: bool,
+    role: Option<ButtonRole>,
 ) -> Button {
-    match icon {
+    let button = match icon {
         Some(icon) if icon_only => Button::icon_only(key, icon, label),
         Some(icon) => Button::new(key, label).with_icon(icon),
         None => Button::new(key, label),
+    };
+    match role {
+        Some(role) => button.role(role),
+        None => button,
     }
 }
 
@@ -1290,7 +1297,8 @@ impl DeclaredPopoverButton {
     #[must_use]
     pub fn new(key: &str, mut props: PopoverButtonProps) -> Self {
         let content = column(std::mem::take(&mut props.content));
-        let mut pair = face(key, &props.label, props.icon, props.icon_only).with_popover(content);
+        let mut pair =
+            face(key, &props.label, props.icon, props.icon_only, props.role).with_popover(content);
         if let Some(side) = props.side {
             pair = pair.side(side);
         }
@@ -1424,11 +1432,12 @@ impl Described for DeclaredPopoverButton {
             label,
             icon,
             icon_only,
+            role,
             side,
             trailing,
             content: _,
         } = props;
-        let words = face("", &label, icon, icon_only);
+        let words = face("", &label, icon, icon_only, role);
         if !self.pair.button_mut().take_words(&words) {
             return false;
         }

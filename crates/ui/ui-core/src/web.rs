@@ -1444,15 +1444,7 @@ impl WebRender for DeclaredPopoverButton {
     ) {
         let key = ctx.key().to_owned();
         let open = ctx.is_menu_open(&key);
-        let raw_role = ctx.raw_prop_text("role");
-        let role = match raw_role.as_deref() {
-            Some("primary") => "primary",
-            Some("destructive") => "destructive",
-            Some("plain" | "bar") => "plain",
-            Some("secondary") => "secondary",
-            _ if props.icon_only => "plain",
-            _ => "secondary",
-        };
+        let role = tilo_ui_controls::button_role_class(props.role, props.icon_only);
         let icon_only_cls = if props.icon_only && props.icon.is_some() {
             " icon-only"
         } else {
