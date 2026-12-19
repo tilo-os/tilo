@@ -183,6 +183,20 @@ pub fn signature(output: &str, digest: &str) -> Result<()> {
 /// The source revision and generation the SLSA provenance binds to this
 /// board's release of `digest`.
 pub fn provenance(board: Board, output: &str, digest: &str) -> Result<(String, u64)> {
+    let release = board_provenance(board, output, digest)?;
+    Ok((release.source, release.generation))
+}
+
+/// Facts the installer records from the same signed statement used by updates.
+pub struct BoardProvenance {
+    pub source: String,
+    pub generation: u64,
+    pub firmware_candidate: Option<String>,
+    pub firmware_manifest: Option<String>,
+    pub invocation_id: Option<String>,
+}
+
+pub fn board_provenance(board: Board, output: &str, digest: &str) -> Result<BoardProvenance> {
     let predicate = statements(output, SLSA, digest)?;
     let empty = json!({});
     let definition = get(&predicate, "buildDefinition")?.unwrap_or(&empty);
@@ -243,30 +257,67 @@ pub fn provenance(board: Board, output: &str, digest: &str) -> Result<(String, u
             Some(captures.get(1)?.as_str().to_owned())
         })
         .collect();
-    let firmware = uris
-        .iter()
-        .filter(|uri| FIRMWARE.as_ref().is_some_and(|re| re.is_match(uri)))
-        .count();
     let [source] = sources.as_slice() else {
         return Err(Error::value("release has no unique source revision"));
     };
-    if board == Board::YOGA {
-        require(firmware == 1, "release has no unique board firmware")?;
-    } else {
-        let mut snapshots = uris
-            .iter()
-            .filter_map(|uri| uri.strip_prefix("registry.tilo.so/tilo/rpms@sha256:"));
-        require(
-            firmware == 0 && snapshots.next().is_some_and(is_hex) && snapshots.next().is_none(),
-            "release needs one immutable RPM snapshot for firmware",
-        )?;
-    }
     let proof = json!({"name": "independent-rebuild", "uri": "urn:tilo:verification:manifest-digest-equal"});
     require(
         matches!(get(details, "byproducts")?, Some(Value::Array(items)) if items.contains(&proof)),
         "release has no independent rebuild proof",
     )?;
-    Ok((source.clone(), generation))
+    Ok(BoardProvenance {
+        source: source.clone(),
+        generation,
+        firmware_candidate: firmware_candidate(board, &uris)?,
+        firmware_manifest: external["firmwareManifestSha256"]
+            .as_str()
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned),
+        invocation_id: details
+            .as_object()
+            .and_then(invocation_id)
+            .map(str::to_owned),
+    })
+}
+
+fn firmware_candidate(board: Board, uris: &[&str]) -> Result<Option<String>> {
+    let firmware: Vec<_> = uris
+        .iter()
+        .copied()
+        .filter(|uri| uri.starts_with("code.tilo.so/tilo/tilo-lenovo-83ed-firmware@"))
+        .collect();
+    if board == Board::YOGA {
+        require(
+            matches!(firmware.as_slice(), [uri] if FIRMWARE.as_ref().is_some_and(|re| re.is_match(uri))),
+            "release has no unique board firmware",
+        )?;
+    } else {
+        let mut snapshots = uris
+            .iter()
+            .filter_map(|uri| uri.strip_prefix("registry.tilo.so/tilo/rpms@"));
+        require(
+            firmware.is_empty()
+                && snapshots
+                    .next()
+                    .and_then(|s| s.strip_prefix("sha256:"))
+                    .is_some_and(is_hex)
+                && snapshots.next().is_none(),
+            "release needs one immutable RPM snapshot for firmware",
+        )?;
+    }
+    Ok(firmware.first().map(|uri| (*uri).to_owned()))
+}
+
+/// Cosign normalizes invocationId to invocationID. Reject ambiguous spellings.
+#[must_use]
+pub fn invocation_id(details: &serde_json::Map<String, Value>) -> Option<&str> {
+    let run = details.get("metadata")?.as_object()?;
+    match (run.get("invocationID"), run.get("invocationId")) {
+        (Some(id), None) | (None, Some(id)) => id
+            .as_str()
+            .filter(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit())),
+        _ => None,
+    }
 }
 
 /// When the freshness statement for this exact release expires.

@@ -151,16 +151,21 @@ pub fn is_update_origin(repository: &str, origin: &str) -> bool {
         .is_some_and(is_tag)
 }
 
-/// The transport's hardware profiles: `generic` for public images and
-/// `lenovo-83ed` for the board whose private firmware its proof binds.
-fn is_hardware_profile(profile: &str) -> bool {
-    matches!(profile, "generic" | "lenovo-83ed")
-}
-
-/// A board target carries private firmware, so its image stays on the forge's
-/// private registry.
-fn board_repository_matches(profile: &str, repository: &str) -> bool {
-    profile != "lenovo-83ed" || repository.starts_with("code.tilo.so/tilo/")
+/// Development transports remain limited to the existing VM fixtures.
+pub(crate) fn target_profile_matches(
+    profile: &str,
+    architecture: &str,
+    repository: &str,
+    development: bool,
+) -> bool {
+    use tilo_board_successor::release::{Board, REPOSITORY};
+    profile == "generic"
+        || (architecture == "aarch64"
+            && if development {
+                Board::for_id(profile) == Some(Board::YOGA)
+            } else {
+                Board::for_id(profile).is_some() && repository == REPOSITORY
+            })
 }
 
 fn check_metadata(metadata: &Map<String, Value>, development: bool) -> Result<()> {
@@ -175,8 +180,7 @@ fn check_metadata(metadata: &Map<String, Value>, development: bool) -> Result<()
     let pinned = is_repository(repository)
         && is_digest(text("target_digest"))
         && oci_architecture(text("architecture")).is_some()
-        && is_hardware_profile(profile)
-        && (development || board_repository_matches(profile, repository))
+        && target_profile_matches(profile, text("architecture"), repository, development)
         && is_update_origin(repository, text("update_origin"));
     require(
         text("schema") == expected_schema && pinned,

@@ -25,6 +25,7 @@ use crate::target_transport::{
     is_digest, is_hex, is_repository, is_update_origin, loads, oci_architecture,
 };
 use crate::{Error, Result, require};
+use tilo_board_successor::release::{self, Board};
 
 const OFFLINE_SCHEMA: &str = "tilo.installer-offline-target.v1";
 const DEV_SCHEMA: &str = "tilo.installer-dev-target.v1";
@@ -237,10 +238,12 @@ fn signed_metadata(metadata: Value) -> Result<Map<String, Value>> {
         && is_repository(repository)
         && is_digest(text(&metadata, "target_digest"))
         && oci_architecture(text(&metadata, "architecture")).is_some()
-        && matches!(profile, "generic" | "lenovo-83ed")
-        // A board target carries private firmware, so its image stays on the
-        // forge's private registry.
-        && (profile != "lenovo-83ed" || repository.starts_with("code.tilo.so/tilo/"))
+        && crate::target_transport::target_profile_matches(
+            profile,
+            text(&metadata, "architecture"),
+            repository,
+            false,
+        )
         && is_update_origin(repository, text(&metadata, "update_origin"));
     require(
         identity,
@@ -371,10 +374,6 @@ fn source_revision(uri: &str) -> Option<&str> {
         .filter(|revision| is_hex(revision, 40))
 }
 
-fn is_decimal(text: &str) -> bool {
-    !text.is_empty() && text.bytes().all(|b| b.is_ascii_digit())
-}
-
 /// `dict.get(key, {})` that must be a dict, as `isinstance(…, dict)` checked.
 fn sub_object<'a>(
     map: &'a Map<String, Value>,
@@ -423,53 +422,11 @@ fn target_predicate(row: &Map<String, Value>, target_hex: &str) -> Option<Map<St
         .then(|| predicate.clone())
 }
 
-/// The firmware candidate and manifest a board target's provenance binds (both
-/// null for the generic image), if its parameters fit the profile.
-fn firmware_binding(
-    metadata: &Map<String, Value>,
-    external: &Map<String, Value>,
-    firmware: Option<Value>,
-    source: &str,
-    generation: i128,
-) -> Option<(Value, Value)> {
-    if text(metadata, "hardware_profile") == "lenovo-83ed" {
-        let manifest = get(external, "firmwareManifestSha256").as_str();
-        let firmware_ok = firmware
-            .as_ref()
-            .and_then(Value::as_str)
-            .is_some_and(|firmware| {
-                firmware
-                    .strip_prefix("code.tilo.so/tilo/tilo-lenovo-83ed-firmware@sha256:")
-                    .is_some_and(|hex| is_hex(hex, 64))
-            });
-        if get(external, "architecture").as_str() != Some(text(metadata, "architecture"))
-            || get(external, "hardwareProfile").as_str() != Some("lenovo-83ed")
-            || !manifest.is_some_and(|manifest| is_hex(manifest, 64))
-            || external.contains_key("children")
-            || text(metadata, "update_origin")
-                != format!("{}:lenovo-83ed-{source}", text(metadata, "repository"))
-            || !firmware_ok
-        {
-            return None;
-        }
-        return Some((
-            firmware.unwrap_or(Value::Null),
-            Value::String(manifest.unwrap_or_default().to_owned()),
-        ));
-    }
-    let unbound = [
-        "hardwareProfile",
-        "architecture",
-        "firmwareManifestSha256",
-        "children",
-    ];
-    (text(metadata, "update_origin") == format!("{}:gen{generation}", text(metadata, "repository"))
-        && !unbound.iter().any(|key| external.contains_key(*key)))
-    .then_some((Value::Null, Value::Null))
-}
-
 /// The one provenance statement in `row` that binds `metadata`, if any.
-fn provenance_match(row: &Map<String, Value>, metadata: &Map<String, Value>) -> Option<Value> {
+fn generic_provenance_match(
+    row: &Map<String, Value>,
+    metadata: &Map<String, Value>,
+) -> Option<Value> {
     let target_hex = text(metadata, "target_digest").get(7..).unwrap_or_default();
     let predicate = target_predicate(row, target_hex)?;
     let (empty, no_items) = (Map::new(), Vec::new());
@@ -495,50 +452,71 @@ fn provenance_match(row: &Map<String, Value>, metadata: &Map<String, Value>) -> 
     {
         return None;
     }
+    if dependencies
+        .iter()
+        .filter_map(|item| item.get("uri")?.as_str())
+        .any(|uri| uri.starts_with("code.tilo.so/tilo/tilo-lenovo-83ed-firmware@"))
+    {
+        return None;
+    }
     let sources: Vec<&str> = dependencies
         .iter()
         .filter_map(Value::as_object)
         .filter_map(|item| item.get("uri").and_then(Value::as_str))
         .filter_map(source_revision)
         .collect();
-    let mut candidates = dependencies
-        .iter()
-        .filter_map(|item| item.get("uri")?.as_str())
-        .filter(|uri| uri.starts_with("code.tilo.so/tilo/tilo-lenovo-83ed-firmware@"));
-    let firmware = candidates.next().map(Value::from);
-    if candidates.next().is_some() {
-        return None;
-    }
-    // Cosign normalizes the producer's invocationId to invocationID.
-    // A statement naming both leaves the release identity ambiguous.
-    let run = get(details, "metadata").as_object()?;
-    let invocation = match (run.get("invocationID"), run.get("invocationId")) {
-        (Some(id), None) | (None, Some(id)) if is_decimal(id.as_str()?) => id.clone(),
-        _ => return None,
-    };
     let [source] = sources.as_slice() else {
         return None;
     };
-    let (firmware, firmware_manifest) =
-        firmware_binding(metadata, external, firmware, source, generation)?;
-    let mut found = Map::new();
-    found.insert(
-        "source_revision".into(),
-        Value::String((*source).to_owned()),
-    );
-    found.insert("firmware_candidate".into(), firmware);
-    found.insert("firmware_manifest_sha256".into(), firmware_manifest);
-    found.insert("generation".into(), get(external, "generation").clone());
-    found.insert("invocation_id".into(), invocation);
-    Some(Value::Object(found))
+    if text(metadata, "update_origin")
+        != format!("{}:gen{generation}", text(metadata, "repository"))
+        || [
+            "hardwareProfile",
+            "architecture",
+            "firmwareManifestSha256",
+            "children",
+        ]
+        .iter()
+        .any(|key| external.contains_key(*key))
+    {
+        return None;
+    }
+    Some(json!({
+        "source_revision": source,
+        "firmware_candidate": null,
+        "firmware_manifest_sha256": null,
+        "generation": get(external, "generation"),
+        "invocation_id": release::invocation_id(details)?,
+    }))
 }
 
 /// The CI SLSA provenance in Cosign's attestation output that binds `metadata`:
 /// exactly one statement must.
 pub fn checked_provenance(output: &str, metadata: &Map<String, Value>) -> Result<Value> {
+    let profile = text(metadata, "hardware_profile");
+    if profile != "generic" {
+        let invalid = || Error::new("offline target has no matching board SLSA provenance");
+        let board = Board::for_id(profile).ok_or_else(invalid)?;
+        let proof = release::board_provenance(board, output, text(metadata, "target_digest"))
+            .map_err(|_| invalid())?;
+        let origin = format!("{}:{profile}-{}", release::REPOSITORY, proof.source);
+        require(
+            text(metadata, "update_origin") == origin
+                && text(metadata, "architecture") == "aarch64"
+                && text(metadata, "repository") == release::REPOSITORY,
+            "offline target differs from board SLSA provenance",
+        )?;
+        return Ok(json!({
+            "source_revision": proof.source,
+            "generation": proof.generation,
+            "firmware_candidate": proof.firmware_candidate,
+            "firmware_manifest_sha256": proof.firmware_manifest,
+            "invocation_id": proof.invocation_id.ok_or_else(invalid)?,
+        }));
+    }
     let matches: Vec<Value> = wrappers(output)?
         .iter()
-        .filter_map(|row| provenance_match(row, metadata))
+        .filter_map(|row| generic_provenance_match(row, metadata))
         .collect();
     match <[Value; 1]>::try_from(matches) {
         Ok([found]) => Ok(found),

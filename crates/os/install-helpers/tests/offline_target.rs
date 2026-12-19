@@ -123,6 +123,7 @@ fn statement(digest: &str) -> Value {
             "buildType": BUILD_TYPE,
             "externalParameters": {"generation": 1, "architecture": "aarch64",
                                    "hardwareProfile": "lenovo-83ed",
+                                   "hardwareDefinitionSha256": "a".repeat(64),
                                    "firmwareManifestSha256": "b".repeat(64)},
             "internalParameters": {"expectedReleaseDigest": digest},
             "resolvedDependencies": [
@@ -278,6 +279,51 @@ fn a_release_medium_rejects_a_substituted_or_missing_target_before_import() {
     assert!(verify(&host).is_err());
     assert!(host.calls.borrow().is_empty());
     assert!(!host.receipt().exists());
+}
+
+#[test]
+fn signed_snapshot_targets_bind_the_panel_before_import() {
+    for profile in ["lenovo-21n1-lcd", "lenovo-21n1-oled", "dell-xps13-9345"] {
+        let dir = tempfile::tempdir().unwrap();
+        let target = fixture(dir.path());
+        let mut doc = statement(&digest_of(&target.metadata));
+        let definition = &mut doc["predicate"]["buildDefinition"];
+        let external = &mut definition["externalParameters"];
+        external["generation"] = json!(7);
+        external["hardwareProfile"] = json!(profile);
+        external["firmwareManifestSha256"] = json!("");
+        definition["resolvedDependencies"][1]["uri"] = json!(format!(
+            "registry.tilo.so/tilo/rpms@sha256:{}",
+            "d".repeat(64)
+        ));
+        let signed = json!([{"payload": b64(doc.to_string().as_bytes())}]).to_string();
+        let check = |name: &str| {
+            let mut metadata = target.metadata.clone();
+            metadata.insert("hardware_profile".into(), json!(name));
+            metadata.insert(
+                "update_origin".into(),
+                json!(format!("code.tilo.so/tilo/tilo:{name}-{SOURCE}")),
+            );
+            write_metadata(&target.root, &metadata);
+            let host = Fixture {
+                queue: RefCell::new([target.signature.clone(), signed.clone()].into()),
+                ..Fixture::new(dir.path())
+            };
+            verify(&host)
+        };
+        fs::write(dir.path().join("cosign.pub"), "test public key").unwrap();
+        fs::write(dir.path().join("cosign"), "test").unwrap();
+        let other = if profile == "lenovo-21n1-lcd" {
+            "lenovo-21n1-oled"
+        } else {
+            "lenovo-21n1-lcd"
+        };
+        assert!(check(other).is_err());
+        assert!(!Fixture::new(dir.path()).receipt().exists());
+        let receipt = check(profile).unwrap();
+        assert_eq!(receipt["provenance"]["generation"], 7);
+        assert_eq!(receipt["provenance"]["firmware_candidate"], Value::Null);
+    }
 }
 
 #[test]

@@ -78,11 +78,11 @@ def verify(directory, *, development=False):
             and REPOSITORY.fullmatch(repository) is not None
             and DIGEST.fullmatch(metadata["target_digest"]) is not None
             and metadata["architecture"] in OCI_ARCHITECTURE
-            and profile in ("generic", "lenovo-83ed")
-            # A board target carries private firmware, so its image stays on
-            # the forge's private registry.
-            and (development or profile != "lenovo-83ed"
-                 or repository.startswith("code.tilo.so/tilo/"))
+            and (profile == "generic" or (
+                metadata["architecture"] == "aarch64"
+                and (profile == "lenovo-83ed" if development else
+                     profile in ("lenovo-83ed", "lenovo-21n1-lcd", "lenovo-21n1-oled", "dell-xps13-9345")
+                     and repository == "code.tilo.so/tilo/tilo")))
             and origin.startswith(repository + ":")
             and TAG.fullmatch(origin.removeprefix(repository + ":")) is not None,
             "target metadata does not pin a supported CI image")
