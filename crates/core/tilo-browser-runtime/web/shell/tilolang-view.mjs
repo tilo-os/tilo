@@ -472,6 +472,7 @@ function identifyMessage(tools) {
 
 // Disclosure belongs to a single focused DOM control, never to app state.
 const visibleSecrets = new WeakMap();
+const textDrafts = new WeakMap();
 
 function morphNode(existing, next, activeEl, preserveInputValue) {
   if (existing.nodeType === 3 || existing.nodeType === 8) {
@@ -564,7 +565,7 @@ function morphNode(existing, next, activeEl, preserveInputValue) {
         : (existing.getAttribute('value') ?? '');
       existing._tiloAppVal = nextVal;
       const clearedByApp = nextVal === '' && prevAppVal !== '' && !preserveInputValue && !existing.dataset.inputEvent;
-      if ((!isFocusedInput && (!preserveInputValue || existing.value === '')) || clearedByApp) {
+      if (!textDrafts.has(existing) && ((!isFocusedInput && (!preserveInputValue || existing.value === '')) || clearedByApp)) {
         if (existing.value !== nextVal) {
           visibleSecrets.get(existing)?.();
           existing.value = nextVal;
@@ -591,7 +592,8 @@ function morphNode(existing, next, activeEl, preserveInputValue) {
     existing._tiloAppVal = nextVal;
     const clearedByApp = nextVal === '' && prevAppVal !== '' && !preserveInputValue;
     const update = (!isFocusedInput && (!preserveInputValue || existing.value === '')) || clearedByApp;
-    if (update && next.pendingParagraph !== existing && existing.value !== nextVal) existing.value = nextVal;
+    // Assigning stale text and restoring it destroys native Undo and selection.
+    if (update && !textDrafts.has(existing) && existing.value !== nextVal) existing.value = nextVal;
     if (previousFormat !== existing.dataset?.richFormat) formatDraft(existing, existing.dataset?.richFormat);
     return;
   }
@@ -4749,12 +4751,18 @@ export function mountTilolangApp({
   let liveWidgetTimer = null;
   let hydrateDebounceTimer = null;
   let editForwardTimer = null;
+  let typingDeadline = null;
+  // Track only the edit a workspace read could rewind, including a write
+  // that settles while the read is still in flight.
+  let readingEdits = null;
+  // Keep the native field and session out of the action's wire shape.
+  const textActions = new WeakMap();
   let pendingEditPressed = [];
   let activity = null, historyFeed = null;
   let unsubChanges = null;
   let unsubDurable = null;
   let hydrating = false;
-  let hydrateQueued = false;
+  let hydrateQueued = null;
   let hydratePromise = null;
   let lastRenderedHtml = '';
   let modalOpener;
@@ -4812,6 +4820,7 @@ export function mountTilolangApp({
         focused: doc.activeElement === editor,
         selStart: editor.selectionStart,
         selEnd: editor.selectionEnd,
+        direction: editor.selectionDirection,
       };
     };
     if (editor) {
@@ -4821,7 +4830,9 @@ export function mountTilolangApp({
     }
     try {
       await hydrateFromWorkspace({force: true});
-      if (editor && doc.activeElement === editor) remember();
+      // Hydration can clear the provisional title without an input event.
+      // Keep the last user edit until show_made promotes its exact field.
+      if (editor && doc.activeElement === editor && editor.value === draft.value) remember();
       return draft;
     } finally {
       editor?.removeEventListener('input', remember);
@@ -4909,9 +4920,14 @@ export function mountTilolangApp({
   // when a document is reopened or the workspace connection changes.
   let noteDraft = null;
   const unsavedNote = 'The note couldn’t be saved. Copy your changes before leaving.';
+  async function warnUnsaved(owner) {
+    const messages = await localeMessagesSoon(1500, globalThis, locale);
+    if (!disposed && currentOwner(owner)) onToast(localized(messages, 'editor-unsaved', unsavedNote));
+  }
   function refuseNote(draft) {
+    if (draft.sequence.refused) return;
     draft.sequence.refused = true;
-    onToast(unsavedNote);
+    if (client.peer && surface.contains(draft.control)) void warnUnsaved(editorOwner());
   }
   const noteEditor = 'textarea.w-block-editor[data-record][data-field]';
   const deferredParagraphs = new WeakMap();
@@ -4921,13 +4937,25 @@ export function mountTilolangApp({
 
   // Two workspaces can present the same record key and even the same markup.
   // A new owner needs a new control, including its browser-managed history.
+  function editorOwner() {
+    const peer = client.peer;
+    return {peer, person:peer.userPublicKey, workspace:client.workspace, actions:peer.actions,
+      peerWorkspace:peer.workspace, scope:peer.resourceScope?.workspace};
+  }
+  function currentOwner(owner) {
+    const {peer, workspace} = client;
+    return peer === owner.peer && peer.actions === owner.actions && peer.userPublicKey === owner.person
+      && workspace === owner.workspace && peer.workspace === owner.peerWorkspace
+      && peer.resourceScope?.workspace === owner.scope;
+  }
   let noteOwner = null;
   function retirePreviousNoteEditor() {
-    if (!noteOwner) return false;
-    const {peer, workspace} = client;
-    if (peer === noteOwner.peer && peer.userPublicKey === noteOwner.person && workspace === noteOwner.workspace
-        && peer.workspace === noteOwner.peerWorkspace && peer.resourceScope?.workspace === noteOwner.scope) return false;
-    for (const field of surface.querySelectorAll(noteEditor)) field.closest('.w-prose-field')?.remove();
+    if (!noteOwner || currentOwner(noteOwner)) return false;
+    for (const field of surface.querySelectorAll('[data-record][data-field]')) {
+      if (field.matches(recordEditor)) (field.closest('.w-prose-field') ?? field).remove();
+    }
+    provisionalMap.clear();
+    failedProvisionals.clear();
     noteOwner = null;
     noteDraft = null;
     paragraphSelection = null;
@@ -5013,8 +5041,6 @@ export function mountTilolangApp({
   function prepareProse(root) {
     if (resolvedAppId !== 'so.tilo.notes' || !client?.peer) return;
     for (const field of root.querySelectorAll(noteEditor)) {
-      noteOwner ??= {peer:client.peer, person:client.peer.userPublicKey, workspace:client.workspace,
-        peerWorkspace:client.peer.workspace, scope:client.peer.resourceScope?.workspace};
       let wrap = field.parentElement;
       if (!wrap?.matches('.w-prose-field')) {
         wrap = doc.createElement('div');
@@ -5033,13 +5059,7 @@ export function mountTilolangApp({
       if (!current?.matches?.(noteEditor) || !surface.contains(current)
           || current.dataset.record !== field.dataset.record || current.dataset.field !== field.dataset.field
           || current.dataset.k !== field.dataset.k) continue;
-      if (!prose && !current.hidden) {
-        // Assigning an older value and putting the draft back destroys
-        // native undo even when the final text looks identical.
-        if (noteDraft && sameSession(noteDraft) && noteDraft.record === field.dataset.record &&
-            noteDraft.field === field.dataset.field) field.pendingParagraph = current;
-        continue;
-      }
+      if (!prose && !current.hidden) continue;
       wrap.heldEditor = current.parentElement;
       if (noteDraft) continue;
       deferredProse.set(current, wrap);
@@ -5085,8 +5105,7 @@ export function mountTilolangApp({
   async function invokeParagraph(p, resource) {
     const draft = p._note;
     if (draft.sequence.refused) throw new Error(unsavedNote);
-    const connected = () => draft.person && draft.workspace && sameSession(draft)
-      && draft.peer.resourceScope?.workspace === draft.workspace;
+    const connected = () => connectedEditor(draft);
     return sendParagraph(client, resolvedAppId, p, resource, connected);
   }
 
@@ -5516,6 +5535,8 @@ export function mountTilolangApp({
     let invokedWorkspace = false;
     for (const p of pressedList) {
       if (!p?.action) continue;
+      if (p._creator && !currentOwner(p._creator)) continue;
+      const edit = p._note ?? textActions.get(p);
       const targetApp = parseTargetApp(p, resolvedAppId || appId);
       const normAction = normalizeActionName(p.action);
 
@@ -5892,17 +5913,22 @@ export function mountTilolangApp({
           ? await client.invoke({provider:p.provider, address:{resource:p.resource, action:p.action}}, invokeArg)
           : p._note
           ? await invokeParagraph(p, invokeResource)
+          : edit
+          ? await invokeText(edit, p, invokeResource)
           : target
             ? await client.invoke(target, {...invokeArg, draft: null})
             : await client.invoke(targetApp, p.action, invokeArg, invokeResource ? {resource: invokeResource} : {});
         if (invocation && !disposed) activity?.changed([{app:p.provider, record:p.resource}]);
         invokedWorkspace = true;
         if (disposed) return;
-        if (p._note && p._note === noteDraft) {
-          noteDraft = null;
+        if (edit && textDrafts.get(edit.control) === edit) {
+          readingEdits?.add(edit);
+          textDrafts.delete(edit.control);
+          if (edit === noteDraft) noteDraft = null;
           // A peer's edit may have rendered behind the unconfirmed draft.
           lastRenderedHtml = '';
         }
+        if (p._creator && !currentOwner(p._creator)) continue;
         if (p._question) finishQuestion(p._question, true);
         const createdResources = Array.isArray(out?.resources)
           ? out.resources.filter(r => typeof r === 'string' && r.trim())
@@ -5925,6 +5951,7 @@ export function mountTilolangApp({
           const savedDraft = await hydrateCreated(stillOnCreated && receiver
             ? findRecordControl(provisionalAddr) : null);
           if (disposed) return;
+          if (p._creator && !currentOwner(p._creator)) continue;
           const canOpenMade = !p.opens || p._navEpoch == null || navEpoch === p._navEpoch;
           if (canOpenMade && typeof engine.mod.web_act === 'function') {
             try {
@@ -5936,12 +5963,23 @@ export function mountTilolangApp({
               if (disposed) return;
               if (shown.ok) {
                 if (typeof shown.body === 'string') applyWebBody(shown.body);
-                if (savedDraft && receiver && p.opens && (savedDraft.value || savedDraft.focused)) {
+                const pending = savedDraft && textDrafts.get(savedDraft.control);
+                if (savedDraft && receiver && p.opens && (pending || savedDraft.value || savedDraft.focused)) {
                   const nextEl = findRecordControl(receiver, savedDraft.control);
                   if (nextEl) {
-                    if (savedDraft.value && nextEl.value !== savedDraft.value) {
+                    // Only the exact queued edit follows the assigned receiver.
+                    // A plain local draft still needs its first action.
+                    if (pending) {
+                      textDrafts.delete(savedDraft.control);
+                      pending.control = nextEl;
+                      // Keep the original address for the action's binding
+                      // check, even after the visible record is promoted.
+                      pending.visibleRecord = nextEl.dataset.record;
+                      textDrafts.set(nextEl, pending);
+                    }
+                    if ((pending || savedDraft.value) && nextEl.value !== savedDraft.value) {
                       nextEl.value = savedDraft.value;
-                      if (nextEl.dataset.k) sendWebCmd({
+                      if (nextEl.dataset.k && !pending) sendWebCmd({
                         kind: 'edit',
                         level: nextEl.dataset.lvl || 'root',
                         key: nextEl.dataset.k,
@@ -5957,7 +5995,7 @@ export function mountTilolangApp({
                         && savedDraft.selEnd != null
                         && typeof nextEl.setSelectionRange === 'function'
                       ) {
-                        nextEl.setSelectionRange(savedDraft.selStart, savedDraft.selEnd);
+                        nextEl.setSelectionRange(savedDraft.selStart, savedDraft.selEnd, savedDraft.direction);
                       }
                     }
                   }
@@ -5972,17 +6010,18 @@ export function mountTilolangApp({
         }
       } catch (err) {
         invokedWorkspace = true;
+        if (p._creator && !currentOwner(p._creator)) continue;
         if (provisionalAddr && p.opens) {
           failedProvisionals.add(provisionalAddr);
         }
         if (disposed) return;
         if (p._question) finishQuestion(p._question, false);
         if (!p._composer?.session || sameSession(p._composer.session)) restoreSubmission(p._composer ?? p._entry);
-        if (!p._note) console.error(`tilolang-web invoke ${targetApp} ${p.action} failed:`, err);
-        if (p._note) {
-          refuseNote(p._note);
+        if (edit) {
+          refuseNote(edit);
           continue;
         }
+        console.error(`tilolang-web invoke ${targetApp} ${p.action} failed:`, err);
         const friendly = formatFriendlyError(p.action, err?.message ?? err);
         await answerPendingCall(p.call_id, {ok: false, error: friendly});
         if (p._question && sameSession(p._question)) {
@@ -6004,6 +6043,8 @@ export function mountTilolangApp({
   function flushPendingEditPressed() {
     clearTimeout(editForwardTimer);
     editForwardTimer = null;
+    clearTimeout(typingDeadline);
+    typingDeadline = null;
     if (pendingEditPressed.length > 0) {
       const batch = pendingEditPressed;
       pendingEditPressed = [];
@@ -6011,13 +6052,57 @@ export function mountTilolangApp({
     }
   }
 
-  function queueEditPressed(pressedList) {
+  function connectedEditor(draft) {
+    return !draft.sequence.withdrawn && draft.person && draft.workspace && sameSession(draft)
+      && draft.peer.resourceScope?.workspace === draft.workspace
+      && draft.peer.actions === draft.actions && !draft.actions?.retired?.aborted;
+  }
+
+  // An absolute field write is one edit from the control bound to that
+  // receiver. A call or command that happens to carry text isn't one.
+  function boundText(p, control) {
+    // A linked document has its own restricted action client. Keep its
+    // existing catalogue checks and forwarding, outside workspace batching.
+    if (documentView) return null;
+    if (!client?.peer || !client.resolveTarget || !control?.matches(recordEditor) || p?.action !== 'edit-text'
+        || p.opens || p.call_id != null || p.provider || p.resource_params?.length
+        || parseTargetApp(p, resolvedAppId) !== resolvedAppId
+        || !p.resource?.startsWith(`tl:${resolvedAppId}:`) || !p.resource.includes('/')
+        || p.resource !== toPublishedResourceAddress(resolvedAppId, control.dataset.record)
+        || !control.dataset.field || p.argument?.field !== control.dataset.field
+        || p.argument.value !== control.value || Object.keys(p.argument).length !== 2) return null;
+    const {peer, workspace} = client;
+    const previous = textDrafts.get(control);
+    const draft = {peer, workspace, person:peer.userPublicKey, actions:peer.actions, control,
+      field:control.dataset.field, record:control.dataset.record,
+      sequence:previous?.sequence ?? {refused:false}};
+    textDrafts.set(control, draft);
+    return draft;
+  }
+
+  async function invokeText(draft, p, resource) {
+    if (draft.sequence.refused || !connectedEditor(draft)) throw new Error(unsavedNote);
+    const target = await client.resolveTarget(resolvedAppId, p.action, {resource});
+    if (!connectedEditor(draft) || target?.provider !== resolvedAppId
+        || target.address?.resource !== resource || target.address.action !== p.action) {
+      throw new Error(unsavedNote);
+    }
+    return client.invoke(target, p.argument);
+  }
+
+  function queueEditPressed(pressedList, editor) {
     if (!Array.isArray(pressedList) || pressedList.length === 0) return;
+    const p = pressedList.length === 1 && pressedList[0];
+    const text = boundText(p, editor);
+    if (text) textActions.set(p, text);
+    const typing = p?._note || text;
+    if (typing?.sequence.refused) return;
     pendingEditPressed = mergePendingEdits(pendingEditPressed, pressedList);
     clearTimeout(editForwardTimer);
-    editForwardTimer = setTimeout(() => {
-      flushPendingEditPressed();
-    }, 150);
+    // Debounce ordinary typing, with a bound even when the person never
+    // pauses. Commands and unbound controls keep their normal timing.
+    if (typing) typingDeadline ??= setTimeout(flushPendingEditPressed, 2000);
+    editForwardTimer = setTimeout(flushPendingEditPressed, typing ? 500 : 150);
   }
 
   /** Pull real Automerge CRDT documents from the live workspace (including `use`d deps) and hydrate the `.tl` instance. */
@@ -6025,7 +6110,8 @@ export function mountTilolangApp({
     if (!engine || handle == null || disposed || !client || watchedApps.size === 0) return;
     if (typeof engine.mod.web_hydrate !== 'function') return;
     if (hydrating) {
-      hydrateQueued = true;
+      if (force) hydrateQueued = {force};
+      else hydrateQueued ??= {};
       if (force && hydratePromise) {
         await hydratePromise;
         if (!disposed && hydratePromise) await hydratePromise;
@@ -6035,13 +6121,16 @@ export function mountTilolangApp({
     hydrating = true;
     const run = (async () => {
       try {
+        const owner = client.peer && editorOwner();
+        const obsolete = () => disposed || (owner && !currentOwner(owner));
+        readingEdits = new Set();
         const {byId, forget, commit} = await collectWorkspaceRecords({
           resolvedAppId,
           watchedApps,
           client,
           hydratedDocKeys,
         });
-        if (disposed) return;
+        if (obsolete()) return;
         if (!documentView && typeof engine.mod.web_set_reading === 'function') {
           await hydratePlatformReadings({
             engine,
@@ -6049,17 +6138,36 @@ export function mountTilolangApp({
             client,
             applyWebBody,
             onToast,
-            isDisposed: () => disposed,
+            isDisposed: obsolete,
             inviteState: lastInviteState,
           });
         }
-        if (disposed) return;
+        if (obsolete()) return;
         if (byId.size === 0 && forget.length === 0) {
           commit();
           documentView?.changed(null);
           return;
         }
+        // A passage is relative to the bridge's current text. A stale
+        // snapshot can rewind it even when native Undo keeps the DOM intact.
+        // Once the control leaves this view it cannot hold back the next
+        // record. Absolute writes need only protect their own native value.
+        if (!force && !forget.length) {
+          const live = draft => draft && !draft.sequence.refused && connectedEditor(draft)
+            && surface.contains(draft.control) && draft.control.dataset.record === (draft.visibleRecord ?? draft.record)
+            && draft.control.dataset.field === draft.field;
+          if (live(noteDraft)) return;
+          // Completion already scheduled a refresh. If it raced this read,
+          // keep a fresh one queued even if the debounce timer already fired.
+          if ([...readingEdits].some(live)) {
+            hydrateQueued ??= {};
+            return;
+          }
+        }
         if (forget.length) replyModels?.clear();
+        const beforeForget = forget.length
+          ? [...surface.querySelectorAll(recordEditor)].map(field => textDrafts.get(field)).filter(Boolean)
+          : [];
         const docsPairs = [...byId.values()].map(rec => [rec.id, rec.document]);
         const payload = forget.length > 0 ? {documents: docsPairs, forget} : docsPairs;
         const res = JSON.parse(
@@ -6074,16 +6182,21 @@ export function mountTilolangApp({
           if (typeof res.body === 'string') {
             applyWebBody(res.body);
           }
+          for (const draft of beforeForget) {
+            if (!surface.contains(draft.control)) draft.sequence.withdrawn = true;
+          }
           replyModels?.hydrated();
         }
       } catch (err) {
         console.warn(`tilolang-web hydrate ${appDir} failed:`, err);
       } finally {
         hydrating = false;
+        readingEdits = null;
         if (hydratePromise === run) hydratePromise = null;
         if (hydrateQueued && !disposed) {
-          hydrateQueued = false;
-          void hydrateFromWorkspace();
+          const next = hydrateQueued;
+          hydrateQueued = null;
+          void hydrateFromWorkspace(next);
         }
       }
     })();
@@ -6904,6 +7017,7 @@ export function mountTilolangApp({
   function applyWebBody(html, {preserveInputValue = false, submitted = null} = {}) {
     if (typeof html !== 'string') return;
     retirePreviousNoteEditor();
+    if (client?.peer && html.includes('data-field')) noteOwner ??= editorOwner();
     historyFeed?.refresh();
     activity?.refresh();
     if (!submitted && html === lastRenderedHtml && surface.childNodes.length > 0) {
@@ -7057,7 +7171,7 @@ export function mountTilolangApp({
     replyModels?.changed();
   }
 
-  function sendWebCmd(cmd, {debounceForward = false, composer = null, entry = null, question = null, note = null, submitted = null, gesture = null} = {}) {
+  function sendWebCmd(cmd, {debounceForward = false, editor = null, composer = null, entry = null, question = null, note = null, submitted = null, gesture = null} = {}) {
     if (!engine || handle == null || disposed) return null;
     try {
       const beforeRecord = activeRecordControl()?.dataset?.record ?? '';
@@ -7117,7 +7231,7 @@ export function mountTilolangApp({
         const selection = res.formatted && cmd.paragraph && paragraphSelection;
         if (selection && pressed.length) {
           const {control, peer, person, workspace, origin:{record, field}} = selection;
-          note = {control, peer, person, workspace, record, field, text:control.value,
+          note = {control, peer, person, workspace, record, field, actions:peer.actions, text:control.value,
             sequence:noteDraft?.control === control ? noteDraft.sequence : {refused:false}};
         }
         if ((cmd.note || res.formatted) && pressed.length) {
@@ -7125,10 +7239,12 @@ export function mountTilolangApp({
           if (!note || pressed.length !== 1 || p.resource !== note.record
               || !['edit-block', 'delete-block'].includes(p.action)
               || !p.argument?.block?.startsWith(note.field + '.')) {
-            onToast('The note changed. Copy your edit before reopening it.');
+            if (note) refuseNote(note);
+            else if (client?.peer) void warnUnsaved(editorOwner());
             return null;
           }
           p._note = note;
+          if (selection) textDrafts.set(note.control, note);
         }
         if (entry && pressed.length === 1) pressed[0]._entry = entry;
         if (question && pressed.length === 1) {
@@ -7174,11 +7290,12 @@ export function mountTilolangApp({
           for (const p of pressed) {
             if (p && !p.call_id && p.opens) {
               p._navEpoch = navEpoch;
+              if (p.provisional && client?.peer) p._creator = editorOwner();
             }
           }
         }
         if (pressed.length) {
-          if (debounceForward) queueEditPressed(pressed);
+          if (debounceForward) queueEditPressed(pressed, editor);
           else {
             flushPendingEditPressed();
             void forwardPressed(pressed);
@@ -8026,11 +8143,11 @@ export function mountTilolangApp({
       return;
     }
     const target = boundEditor(event.target);
-    if (!target.matches?.(noteEditor)) return;
-    if (resolvedAppId === 'so.tilo.notes' && retirePreviousNoteEditor()) {
+    if (target?.dataset?.field && retirePreviousNoteEditor()) {
       event.preventDefault();
       return;
     }
+    if (!target.matches?.(noteEditor)) return;
     const origin = paragraphOrigin(resolvedAppId, target);
     if (!origin) return;
     deferredProse.delete(target);
@@ -8039,7 +8156,7 @@ export function mountTilolangApp({
   });
   surface.addEventListener('input', ev => {
     const el = boundEditor(ev.target);
-    if (noteOwner && el?.matches?.(noteEditor) && retirePreviousNoteEditor()) return;
+    if (el?.dataset?.field && retirePreviousNoteEditor()) return;
     if (el !== ev.target) el.value = proseText(ev.target);
     // Pasting, dropping and dictation can bypass the Enter handlers.
     // Textareas expose CRLF as a single LF. Replace it one-for-one so
@@ -8107,19 +8224,21 @@ export function mountTilolangApp({
       if (client?.peer && taskNotes(resolvedAppId, el.dataset.field) && el.matches(noteEditor)) {
         // Never show a local-only rich edit when the browser supplied no base.
         if (!origin || origin.record !== el.dataset.record || origin.field !== el.dataset.field) {
-          onToast(unsavedNote);
+          void warnUnsaved(editorOwner());
           return;
         }
-        if (origin.before === el.value) return;
       }
+      // An IME may finish with an unchanged value. The bridge emits no
+      // action for it, so it must not replace a draft waiting for a receipt.
+      if (origin && origin.before === el.value) return;
       let note = null;
       if (origin && client?.peer) {
         const {peer, workspace} = client;
-        const sequence = noteDraft?.control === el && noteDraft.record === origin.record
-          && noteDraft.field === origin.field ? noteDraft.sequence : {refused: false};
+        const sequence = textDrafts.get(el)?.sequence ?? {refused:false};
         note = {control: el, record: origin.record, field: origin.field, sequence,
-          text: el.value, peer, person: peer.userPublicKey, workspace};
+          text: el.value, peer, person: peer.userPublicKey, actions:peer.actions, workspace};
         noteDraft = note;
+        textDrafts.set(el, note);
         if (sequence.refused) return refuseNote(note);
       }
       sendWebCmd({
@@ -8129,7 +8248,7 @@ export function mountTilolangApp({
         text: el.value,
         mode: bind,
         note: note ? origin : undefined,
-      }, {debounceForward: true, note});
+      }, {debounceForward: true, note, editor:el});
     } else if (el.dataset.inputEvent || el.dataset.ev) {
       sendWebCmd({
         kind: 'fire',

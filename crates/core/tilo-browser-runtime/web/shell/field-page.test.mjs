@@ -132,6 +132,109 @@ test('the native editor reports the displayed detail and withdraws it on loss of
   });
 });
 
+test('a split title keeps its restricted receiver through a focus change and stops on replacement', async t => {
+  const tab = await fixture(t, `
+    const app = 'so.tilo.notes';
+    let next = 0;
+    const rows = new Map();
+    const render = h => {
+      const row = rows.get(h);
+      const bind = ' data-record="tl:' + app + ':' + row.id + '" data-a="edit"';
+      return JSON.stringify({ok:true,handle:h,app:{app},body:
+        '<textarea data-single-line data-k="title" data-field="dpj7scfe"' + bind + '>' + row.title + '</textarea>'});
+    };
+    export default function init() {}
+    export function web_open_app(_, path) {
+      const h = ++next;
+      rows.set(h,{id:'root-book/main',title:'Map'});
+      if (path !== 'apps/tl/notes') return JSON.stringify({ok:true,handle:h,body:'<span></span>'});
+      return render(h);
+    }
+    export function web_active_document(h) {
+      return JSON.stringify({ok:true,document:{app,record:rows.get(h).id,windowTitle:'Map'}});
+    }
+    export function web_hydrate(h) {return render(h);}
+    export function web_act(h, raw) {
+      const cmd = JSON.parse(raw);
+      const row = rows.get(h);
+      if (cmd.kind === 'open') {row.id=cmd.open; return render(h);}
+      if (cmd.kind !== 'edit') return '{"ok":true}';
+      const resource = 'tl:' + app + ':' + row.id;
+      row.title = cmd.text;
+      return JSON.stringify({ok:true,pressed:[{resource,action:'edit-text',argument:{field:'dpj7scfe',value:cmd.text}}]});
+    }
+    export function web_close_app(h) {rows.delete(h);}
+  `, {'apps/tl/notes/app.tl': 'app so.tilo.notes "Notes" ()'});
+  await tab.send('Emulation.setDeviceMetricsOverride', {width:1400,height:840,deviceScaleFactor:1,mobile:false});
+  await tab.evaluate(`(async () => {
+    const {mountWebShell} = await import('/shell/host.mjs');
+    window.calls = [];
+    window.offer = Promise.withResolvers();
+    window.pending = 0;
+    window.peer = {
+      userPublicKey:'editor', workspace:'garden', resourceScope:{workspace:'garden'}, getSnapshot:()=>({phase:'ready'}),
+      actions:{
+        async read(provider,key,opts) {
+          if (provider === 'store:so.tilo.notes') return {records:[{record:'book'}]};
+          if (provider === 'so.tilo.notes' && key === 'book') return {records:[{record:key,document:'aabb'}]};
+          return {records:[]};
+        },
+        async catalogue({provider,target}) {
+          if (!target) return {rows:[]};
+          if (target.resource.endsWith('/side')) {
+            window.pending++;
+            await offer.promise;
+            window.pending--;
+          }
+          return {rows:[{provider,address:target}]};
+        },
+        async once(target,arg) {
+          calls.push([target.address.resource,target.address.action,arg]);
+          return {state:'succeeded'};
+        },
+      },
+    };
+    window.shell = mountWebShell({peer,route:{app:'so.tilo.notes'}});
+    window.main = () => document.querySelector('.w-split-primary textarea');
+    window.side = () => document.querySelector('.w-split-pane textarea');
+    window.start = field => {field.focus();field.setSelectionRange(field.value.length,field.value.length)};
+  })()`);
+  await tab.waitFor('main() && document.documentElement.dataset.entry === "open"',{timeout:5000});
+  assert.equal(await tab.evaluate("shell.openSplitPane({app:'so.tilo.notes',record:'root-book/side'})"),true);
+  assert.deepEqual(await tab.evaluate("[main(),side()].map(f=>[!!f.offsetWidth,f.dataset.record])"),
+    [[true,'tl:so.tilo.notes:root-book/main'],[true,'tl:so.tilo.notes:root-book/side']]);
+  const until = expression => t.waitFor(async () => assert.equal(await tab.evaluate(expression),true),{timeout:5000});
+  await tab.evaluate('start(side())');
+  await tab.send('Input.insertText',{text:' south'});
+  await tab.evaluate('start(main())');
+  await tab.send('Input.insertText',{text:' north'});
+  await tab.evaluate('main().blur()');
+  await until("pending === 1 && calls.length === 1");
+  await tab.evaluate('offer.resolve()');
+  await until('calls.length === 2');
+  const right = 'tl:so.tilo.notes:root-book/side', left = 'tl:so.tilo.notes:root-book/main';
+  assert.deepEqual(await tab.evaluate('calls'), [
+    [left,'edit-text',{field:'dpj7scfe',value:'Map north'}],
+    [right,'edit-text',{field:'dpj7scfe',value:'Map south'}],
+  ]);
+
+  await tab.evaluate('window.offer = Promise.withResolvers(); start(side())');
+  await tab.send('Input.insertText',{text:' east'});
+  await tab.evaluate('side().blur()');
+  await until('pending === 1');
+  assert.equal(await tab.evaluate("shell.openSplitPane({app:'so.tilo.notes',record:'root-book/other'})"),true);
+  await tab.evaluate('offer.resolve()');
+  await until('pending === 0');
+  await tab.evaluate('start(side())');
+  await tab.send('Input.insertText',{text:' west'});
+  await tab.evaluate('side().blur()');
+  await until('calls.length === 3');
+  assert.deepEqual(await tab.evaluate('calls.slice(2)'), [
+    ['tl:so.tilo.notes:root-book/other','edit-text',{field:'dpj7scfe',value:'Map west'}],
+  ]);
+  await tab.evaluate('shell.dispose()');
+});
+
 test('a focused edit stays with its note when another note reuses the control', async t => {
   const tab = await fixture(t);
   const results = await tab.evaluate(`(async () => {
@@ -11061,4 +11164,333 @@ test('check events carry the new Boolean once and bound switches still toggle', 
     {kind:'fire', level:'root', key:'show', event:'check', value:false},
     {kind:'toggle', level:'root', key:'bound', checked:true},
   ]);
+});
+
+test('an overlapping workspace read cannot rewind the next signed paragraph edit', async t => {
+  const tab = await fixture(t, `
+    const resource = 'tl:so.tilo.notes:root-book/one';
+    let bound = '';
+    export default function init() {}
+    export function web_open_app() {
+      return JSON.stringify({ok:true, handle:1, body:'<textarea class="w-block-editor" data-a="edit"'
+        + ' data-k="words" data-field="body" data-record="' + resource + '">' + bound + '</textarea>'});
+    }
+    export function web_hydrate(_, raw) {
+      bound = JSON.parse(raw)[0][1];
+      window.rendered.push(bound);
+      return web_open_app();
+    }
+    export function web_act(_, raw) {
+      const cmd = JSON.parse(raw);
+      if (!cmd.note) return '{"ok":true}';
+      if (cmd.note.before !== bound) return '{"ok":false}';
+      bound = cmd.text;
+      return JSON.stringify({ok:true, pressed:[{resource, action:'edit-block',
+        argument:{block:'body.0', before:cmd.note.before, text:cmd.text}}]});
+    }
+    export function web_close_app() {}
+  `);
+  await tab.evaluate(`(async () => {
+    const {mountTilolangApp} = await import('/shell/tilolang-view.mjs');
+    window.calls = [];
+    window.rendered = [];
+    window.saved = 'S';
+    window.gate = Promise.withResolvers();
+    window.reads = 0;
+    const client = {
+      workspace:'garden', peer:{workspace:'garden', userPublicKey:'editor', resourceScope:{workspace:'garden'}},
+      onChanges() {},
+      async read(id, key) {
+        if (id.startsWith('store:')) return {records:[{record:'one'}]};
+        reads++;
+        return {records:[{document:saved}]};
+      },
+      async resolveTarget(provider, action, {resource}) {return {provider,address:{resource,action}};},
+      async invoke(target,arg) {
+        calls.push([arg.before,arg.text]);
+        await gate.promise;
+        saved = arg.text;
+      },
+    };
+    await new Promise(onReady => window.pane = mountTilolangApp({
+      container:document.body, appDir:'apps/tl/notes', appId:'so.tilo.notes', client, onReady,
+    }));
+    window.field = pane.surface.querySelector('textarea');
+    field.focus();
+    field.setSelectionRange(1,1);
+  })()`);
+  await tab.send('Input.insertText', {text:'a'});
+  await t.waitFor(async () => assert.equal(await tab.evaluate('calls.length'), 1), {timeout:5000});
+  await tab.evaluate('window.start = reads; pane.refresh()');
+  await t.waitFor(async () => assert.equal(await tab.evaluate('reads > start'), true));
+  await tab.send('Input.insertText', {text:'turday'});
+  await tab.evaluate('field.blur(); gate.resolve()');
+  await t.waitFor(async () => assert.equal(await tab.evaluate('rendered.at(-1)'), 'Saturday'), {timeout:5000});
+  assert.deepEqual(await tab.evaluate('calls'), [['S','Sa'],['Sa','Saturday']]);
+  // A cancelled composition emits the final input with no text change.
+  await tab.evaluate(`field.focus();
+    for (const type of ['beforeinput','input']) field.dispatchEvent(new InputEvent(type,
+      {bubbles:true, inputType:'insertCompositionText', data:''}));
+    field.blur(); saved = 'Sunday'; pane.refresh()`);
+  await t.waitFor(async () => assert.equal(await tab.evaluate('field.value'), 'Sunday'));
+  assert.equal(await tab.evaluate('calls.length'), 2);
+});
+
+test('a rate refusal keeps the draft and stops later edits from replaying the refused change', async t => {
+  const tab = await pendingParagraph(t);
+  await tab.evaluate("pane.setLocale('de-DE'); gate.resolve({state:'failed', error:{code:'refused', message:'too many changes; slow down'}})");
+  await t.waitFor(async () => assert.match(await tab.evaluate('toasts[0]'), /nicht gespeichert.*Kopiere/));
+  await tab.send('Input.insertText', {text:'way'});
+  await tab.evaluate("original.blur(); pane.setReading('one','Garden')");
+  assert.deepEqual(await tab.evaluate('[original.value, calls.length, receipts]'), ['Garden pathway',1,['failed']]);
+});
+
+test('a successful paragraph receipt preserves native selection and Undo', async t => {
+  const tab = await pendingParagraph(t);
+  await tab.evaluate("original.setSelectionRange(1,5,'backward'); gate.resolve({state:'succeeded'})");
+  await t.waitFor(async () => assert.equal(await tab.evaluate('receipts.length'), 1));
+  await tab.evaluate("pane.setReading('one','Garden path')");
+  assert.deepEqual(await tab.evaluate(`[original === document.activeElement, original.selectionStart,
+    original.selectionEnd, original.selectionDirection]`), [true,1,5,'backward']);
+  await nativeHistory(tab);
+  await tab.evaluate('original.blur()');
+  await t.waitFor(async () => assert.equal(await tab.evaluate('receipts.length'), 2));
+  assert.deepEqual(await tab.evaluate('calls[1].slice(2)'), ['Garden path','Garden']);
+});
+
+test('the full title follows its provisional note through creation exactly once', async t => {
+  const tab = await fixture(t, `
+    let record, title = '';
+    const render = pressed => JSON.stringify({ok:true,handle:1,pressed,body:record
+      ? '<textarea data-single-line data-k="name" data-a="edit" data-field="dpj7scfe" data-record="'
+        + record + '">' + title + '</textarea>'
+      : '<button data-ev="press" data-k="new">New note</button>'});
+    export default function init() {}
+    export function web_open_app() {return render([]);}
+    export function web_hydrate() {window.assigned = true; title = ''; return render([]);}
+    export function web_act(_, raw) {
+      const cmd = JSON.parse(raw);
+      if (cmd.key === 'new') {
+        record = 'tl:so.tilo.notes:book/temp';
+        return render([{action:'new-note',resource:'tl:so.tilo.notes:book',opens:true,
+          provisional:'book/temp',argument:{}}]);
+      }
+      if (cmd.kind === 'show_made') {
+        if (!window.assigned) return '{"ok":false}';
+        record = cmd.resources[0];
+      }
+      if (cmd.kind === 'edit') {
+        title = cmd.text;
+        return render([{action:'edit-text',resource:record,argument:{field:'dpj7scfe',value:title}}]);
+      }
+      return render([]);
+    }
+    export function web_close_app() {}
+  `);
+  await tab.evaluate(`(async () => {
+    const {mountTilolangApp} = await import('/shell/tilolang-view.mjs');
+    window.gate = Promise.withResolvers();
+    window.calls = [];
+    window.created = false;
+    const client = {
+      workspace:'garden',peer:{workspace:'garden',userPublicKey:'editor',resourceScope:{workspace:'garden'}},
+      async resolveTarget(provider, action, {resource}) { return {provider,address:{resource,action}}; },
+      onChanges() {},
+      async read(provider) {
+        if (!created) {
+          if (window.prior) await prior.promise;
+          return {records:[]};
+        }
+        if (provider.startsWith('store:')) {
+          window.reading = true;
+          await gate.promise;
+          return {records:[{record:'book'}]};
+        }
+        return {records:[{document:'aa11'}]};
+      },
+      async invoke(app, action, arg, opts) {
+        if (action === 'new-note') {
+          window.created = true;
+          return {resources:['tl:so.tilo.notes:book/one']};
+        }
+        calls.push([app.address.action,action.field,action.value,app.address.resource]);
+        return {};
+      },
+    };
+    await new Promise(onReady => window.pane = mountTilolangApp({
+      container:document.body, appDir:'apps/tl/notes', appId:'so.tilo.notes', client, onReady,
+    }));
+    window.titleField = () => pane.surface.querySelector('textarea');
+    window.prior = Promise.withResolvers();
+    pane.refresh();
+    pane.surface.querySelector('[data-k="new"]').click();
+  })()`);
+  await t.waitFor(async () => assert.equal(await tab.evaluate('created'), true));
+  await tab.evaluate('titleField().focus()');
+  await tab.send('Input.insertText',{text:'H'});
+  await tab.evaluate('prior.resolve()');
+  await t.waitFor(async () => assert.equal(await tab.evaluate('window.reading'), true));
+  for (const text of 'arbor walk - plan') await tab.send('Input.insertText',{text});
+  await tab.evaluate("titleField().setSelectionRange(2,7,'backward'); gate.resolve()");
+  await t.waitFor(async () => assert.equal(await tab.evaluate('titleField().dataset.record'), 'tl:so.tilo.notes:book/one'));
+  assert.deepEqual(await tab.evaluate('[titleField().value, titleField().selectionStart, titleField().selectionEnd, titleField().selectionDirection, titleField() === document.activeElement]'),
+    ['Harbor walk - plan',2,7,'backward',true]);
+  await tab.evaluate('titleField().blur()');
+  await t.waitFor(async () => assert.deepEqual(await tab.evaluate('calls'), [['edit-text','dpj7scfe','Harbor walk - plan','tl:so.tilo.notes:book/one']]));
+});
+
+// Use the same typed title and passage parameters as the compiled Tasks package.
+async function taskEditors(t) {
+  const tab = await fixture(t, `
+    const app = 'so.tilo.tasks';
+    let id = 'one', title = 'Harbor', notes = 'Walk';
+    const record = () => 'tl:' + app + ':root-list/' + id;
+    const field = (name, value, attrs) => '<textarea data-a="edit" data-k="' + name
+      + '" data-field="' + name + '" data-record="' + record() + '" ' + attrs + '>' + value + '</textarea>';
+    const render = () => JSON.stringify({ok:true,handle:1,body:id
+      ? field('oidkt4g5',title,'data-single-line') + field('ftjnco6i',notes,'class="w-block-editor"')
+      : '<p>Unavailable</p>'});
+    export default function init() {}
+    export function web_open_app() {return render();}
+    export function web_set_reading(_, key) {
+      if (!['two','three'].includes(key)) return '{"ok":true}';
+      id = key;
+      return render();
+    }
+    export function web_hydrate(_, raw) {
+      const reading = JSON.parse(raw);
+      if (reading.forget?.length) id = null;
+      else [title, notes] = JSON.parse(reading[0][1]);
+      window.shown.push([id,title,notes]);
+      return render();
+    }
+    export function web_act(_, raw) {
+      const cmd = JSON.parse(raw);
+      if (cmd.kind !== 'edit') return '{"ok":true}';
+      if (cmd.note && notes !== cmd.note.before) return '{"ok":false}';
+      const action = cmd.note ? 'edit-block' : 'edit-text';
+      const argument = cmd.note ? {block:'ftjnco6i.0',before:notes,text:cmd.text}
+        : {field:'oidkt4g5',value:cmd.text};
+      if (cmd.note) notes = cmd.text;
+      else title = cmd.text;
+      return JSON.stringify({ok:true,pressed:[{resource:record(),action,argument}]});
+    }
+    export function web_close_app() {}
+  `);
+  await tab.evaluate(`(async () => {
+    const {mountTilolangApp} = await import('/shell/tilolang-view.mjs');
+    const {createWorkspaceClient} = await import('/shell/client.mjs');
+    window.shown = []; window.calls = []; window.warnings = [];
+    window.saved = ['Harbor','Walk'];
+    window.offer = Promise.withResolvers(); window.write = Promise.withResolvers();
+    window.peer = {workspace:'garden',userPublicKey:'editor',resourceScope:{workspace:'garden'},
+      actions:{
+        async catalogue({provider,target}) {
+          window.checking = true;
+          await offer.promise;
+          return {rows:[{provider,address:target}]};
+        },
+        async once(target,arg) {
+          calls.push([target.address.resource,arg]);
+          const result = await write.promise;
+          if (result.state === 'succeeded') saved[arg.field ? 0 : 1] = arg.value ?? arg.text;
+          return result;
+        },
+      }};
+    const client = createWorkspaceClient(peer);
+    client.hasAction = async () => false;
+    client.read = async provider => {
+      if (provider !== 'so.tilo.tasks' && provider !== 'store:so.tilo.tasks') return {records:[]};
+      if (provider.startsWith('store:')) return {records:saved ? [{record:'book'}] : []};
+      const document = JSON.stringify(saved);
+      if (window.slow) {
+        const gate = window.slow;
+        window.slow = null;
+        await gate.promise;
+      }
+      return {records:[{document}]};
+    };
+    await new Promise(onReady => window.pane = mountTilolangApp({
+      container:document.body, appDir:'apps/tl/tasks', appId:'so.tilo.tasks', client, onReady,
+      onToast:message => warnings.push(message),
+    }));
+    window.titleField = () => pane.surface.querySelector('textarea');
+    window.description = () => pane.surface.querySelector('.w-block-editor');
+    window.start = field => {field.focus(); field.setSelectionRange(field.value.length,field.value.length)};
+  })()`);
+  tab.until = expression => t.waitFor(async () => assert.equal(await tab.evaluate(expression), true, expression), {timeout:5000});
+  return tab;
+}
+
+test('a pending task title leaves its description live and a late read cannot rewind either save', async t => {
+  const tab = await taskEditors(t);
+  await tab.evaluate('offer.resolve(); start(titleField())');
+  await tab.send('Input.insertText',{text:' loop'});
+  await tab.evaluate("titleField().blur(); saved[1] = 'Pier'; pane.refresh()");
+  await tab.until("description().value === 'Pier' && calls.length === 1");
+  assert.equal(await tab.evaluate('titleField().value'), 'Harbor loop');
+  await tab.evaluate('start(description())');
+  await tab.send('Input.insertText',{text:' walk'});
+  await tab.evaluate('description().blur(); window.delay = window.slow = Promise.withResolvers(); pane.refresh()');
+  await tab.until('!window.slow');
+  await tab.evaluate("write.resolve({state:'succeeded'})");
+  await tab.until("saved[1] === 'Pier walk'");
+  await tab.evaluate('delay.resolve()');
+  await tab.until("shown.at(-1)[2] === 'Pier walk'");
+  const record = 'tl:so.tilo.tasks:root-list/one';
+  assert.deepEqual(await tab.evaluate('calls'), [
+    [record,{field:'oidkt4g5',value:'Harbor loop'}],
+    [record,{block:record+'#ftjnco6i.0',before:'Pier',text:'Pier walk'}],
+  ]);
+  assert.deepEqual(await tab.evaluate('shown'), [
+    ['one','Harbor','Walk'], ['one','Harbor','Pier'], ['one','Harbor loop','Pier walk'],
+  ]);
+});
+
+test('a previous task cannot hold a new task behind its edit or prevent a withdrawal', async t => {
+  const tab = await taskEditors(t);
+  await tab.evaluate('offer.resolve(); start(description())');
+  await tab.send('Input.insertText',{text:' west'});
+  await tab.evaluate("description().blur(); pane.setReading('two',''); saved=['Library','Club']; pane.refresh()");
+  await tab.until("description().value === 'Club'");
+  await tab.evaluate('start(description())');
+  await tab.send('Input.insertText',{text:' outing'});
+  await tab.evaluate('saved=null; pane.refresh()');
+  await tab.until('!description()');
+  await tab.evaluate("write.resolve({state:'cancelled'}); saved=['Restored','Return']; pane.setReading('three',''); pane.refresh()");
+  await tab.until("description()?.value === 'Return'");
+  await tab.evaluate("start(titleField())");
+  await tab.send('Input.insertText',{text:' plan'});
+  await tab.evaluate('titleField().blur()');
+  await tab.until("warnings.length === 1");
+  assert.deepEqual(await tab.evaluate("calls.map(row=>row[0])"), ['tl:so.tilo.tasks:root-list/one','tl:so.tilo.tasks:root-list/three']);
+});
+
+test('a task title offer from a previous identity cannot send or transfer native history', async t => {
+  const tab = await taskEditors(t);
+  await tab.evaluate('window.oldTitle=titleField(); start(oldTitle)');
+  await tab.send('Input.insertText',{text:' private'});
+  await tab.evaluate('oldTitle.blur()');
+  await tab.until('!!window.checking');
+  await tab.evaluate("peer.userPublicKey='visitor'; pane.refresh(); offer.resolve()");
+  await tab.until('!oldTitle.isConnected');
+  await tab.evaluate('start(titleField())');
+  await nativeHistory(tab);
+  assert.deepEqual(await tab.evaluate('[titleField().value,calls]'), ['Harbor',[]]);
+});
+
+test('a refused title stays copyable without replay after more input or a record change', async t => {
+  const tab = await taskEditors(t);
+  await tab.evaluate('offer.resolve(); start(titleField())');
+  await tab.send('Input.insertText',{text:' path'});
+  await tab.evaluate("titleField().blur(); write.resolve({state:'failed',error:{code:'permission-denied'}})");
+  await tab.until('warnings.length === 1');
+  await tab.evaluate('start(titleField())');
+  await tab.send('Input.insertText',{text:'!'});
+  await tab.evaluate('titleField().blur(); pane.refresh()');
+  await tab.until('shown.length > 1');
+  assert.equal(await tab.evaluate('titleField().value'), 'Harbor path!');
+  await tab.evaluate("pane.setReading('two',''); saved=['Map','Walk']; pane.refresh()");
+  await tab.until("shown.at(-1)[1] === 'Map'");
+  assert.deepEqual(await tab.evaluate('[calls.length,warnings.length,titleField().value]'), [1,1,'Map']);
 });

@@ -235,3 +235,5 @@ assistant-send = Send
 assistant-start-chat = Start chat
 assistant-starting-chat = Starting chat…
 assistant-review-draft = The conversation changed. Review your draft before sending.
+
+editor-unsaved = Your changes couldn’t be saved. Copy your changes before leaving.

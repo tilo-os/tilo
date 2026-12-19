@@ -228,3 +228,5 @@ assistant-send = Senden
 assistant-start-chat = Chat starten
 assistant-starting-chat = Chat wird gestartet…
 assistant-review-draft = Das Gespräch hat sich geändert. Prüfe deinen Entwurf vor dem Senden.
+
+editor-unsaved = Deine Änderungen konnten nicht gespeichert werden. Kopiere sie, bevor du die Seite verlässt.
