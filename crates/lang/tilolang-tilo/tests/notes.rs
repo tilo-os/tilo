@@ -1737,6 +1737,34 @@ mod ported {
         assert_eq!(n.titles(), arrived, "the pages already made their notes");
     }
 
+    #[test]
+    fn markdown_title_is_a_whole_heading_and_keeps_the_section_below_it() {
+        let n = Notes::new();
+        let export =
+            |note: &ResourceRef| match n.call("export_markdown", vec![Value::resource(note)]) {
+                InvokeOutcome::Done(Value::Text(text)) => text,
+                other => panic!("a note's Markdown: {other:?}"),
+            };
+        let longer = "# Plan\n\n# Plan ahead\n\nTickets";
+        assert_eq!(export(&n.import_file("First.md", longer)), longer);
+        let sections = "# Plan\n\n## Plan\n\nTickets";
+        let note = n.import_file("Second.md", sections);
+        assert_eq!(n.body_of(&note).markdown(), "## Plan\n\nTickets");
+        assert_eq!(export(&note), sections);
+        let pasted = returned_ref(n.call(
+            "import_text",
+            vec![
+                Value::resource(&n.nb),
+                Value::text("Plan"),
+                Value::text(sections),
+                Value::Opt(None),
+                Value::Opt(None),
+            ],
+        ));
+        assert_eq!(export(&pasted), sections);
+        assert_eq!(export(&n.import_file("Third.md", "# Plan")), "# Plan");
+    }
+
     /// One page at a time: a file the person imports themselves, a page `tilo migrate` brings
     /// from a service, and a file a caller outside the window names by the content it put. Each
     /// is a note of the notebook, drawn in its tree and named by the document's first heading,

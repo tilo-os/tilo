@@ -2132,7 +2132,7 @@ fn note_markdown(n: Note, name: Text, folder: Text, pages: Map<Text>) -> Text {
     if title == "" {
         return body
     }
-    if body.starts_with("# {title}") {
+    if body == "# {title}" or body.starts_with("# {title}\n") {
         return body
     }
     if body == "" {
