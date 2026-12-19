@@ -309,6 +309,9 @@ struct Subscription {
 
 struct Inner {
     port: Rc<dyn Port>,
+    /// A projection may omit fields that are not visible. A failed content
+    /// fetch during the same synchronous read must not look like such an omission.
+    content_failures: StdCell<u64>,
     kinds: RefCell<Kinds>,
     /// The person whose device writes here: who the platform's own writes are by (a root
     /// made, an outside effect handed over, a mark), [`PLATFORM_WRITES`].
@@ -765,6 +768,7 @@ impl ResourceStore {
         Self {
             inner: Rc::new(Inner {
                 port,
+                content_failures: StdCell::new(0),
                 kinds: RefCell::new(Kinds::default()),
                 writer: RefCell::default(),
                 cache: RefCell::default(),
@@ -3337,11 +3341,23 @@ impl ResourceStore {
                 .is_some_and(|ty| ty.fields.values().any(|f| f.kind == FieldKind::RichText))
     }
 
+    pub(crate) fn content_failures(&self) -> u64 {
+        self.inner.content_failures.get()
+    }
+
     /// The content of `id` of `kind`, read once.
     fn content(&self, held: &mut Held, id: &str) -> Result<(), StoreError> {
         if held.content.is_some() {
             return Ok(());
         }
+        self.fetch_content(held, id).inspect_err(|_| {
+            self.inner
+                .content_failures
+                .set(self.content_failures().wrapping_add(1));
+        })
+    }
+
+    fn fetch_content(&self, held: &mut Held, id: &str) -> Result<(), StoreError> {
         let ordinary = || {
             self.command(Command::Content {
                 kind: held.kind.clone(),

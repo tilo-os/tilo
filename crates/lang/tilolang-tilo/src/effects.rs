@@ -595,6 +595,19 @@ impl Host {
         ask: &ReadAsk,
         reads: &dyn Fn(&ResourceRef) -> bool,
     ) -> Result<Json, String> {
+        let before = self.store().content_failures();
+        let reply = self.project_resource(ask, reads)?;
+        if self.store().content_failures() != before {
+            return Err("The saved record content is unavailable.".to_owned());
+        }
+        Ok(reply)
+    }
+
+    fn project_resource(
+        &self,
+        ask: &ReadAsk,
+        reads: &dyn Fn(&ResourceRef) -> bool,
+    ) -> Result<Json, String> {
         use crate::meta::MetaExt as _;
         // The API may already have resolved the delegate to the person whose grants
         // apply. Their window's private records are outside every such read.

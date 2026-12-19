@@ -992,3 +992,191 @@ fn a_page_of_ten_thousand_long_items_carries_the_page_alone() {
         "a page of {ROWS} long items answers {bytes} bytes, under {BOUND}"
     );
 }
+
+/// Replay the one owner's saved documents in a fresh store. The ordinary fixture
+/// handles the index and app setup. Only content goes through the workspace's
+/// source-backed reader, with every saved document initially evicted.
+fn cold_reader(workspace: &Workspace) -> (Host, impl Fn(bool)) {
+    use collab_types::store::wire::{Command, Reply};
+    use std::collections::BTreeMap;
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use tilo_resource_store::{LocalPort, Port, Store, wire};
+    use tilolang_tilo::resources::ResourceStore;
+
+    struct Saved {
+        local: Rc<LocalPort>,
+        store: RefCell<Store>,
+    }
+    impl Port for Saved {
+        fn command(&self, command: Command) -> Result<Reply, String> {
+            match command {
+                Command::Content { .. }
+                | Command::Contents { .. }
+                | Command::ObserveRich { .. } => wire::read_sourced(
+                    &mut self.store.borrow_mut(),
+                    &command,
+                    &wire::reads_as("ada"),
+                )?
+                .ok_or_else(|| "missing content reply".to_owned()),
+                other => self.local.command(other),
+            }
+        }
+    }
+
+    let local = workspace.port();
+    let saved: BTreeMap<_, _> = local
+        .documents()
+        .into_iter()
+        .map(|doc| (doc.clone(), local.save(&doc).unwrap()))
+        .collect();
+    let available = Arc::new(AtomicBool::new(true));
+    let online = available.clone();
+    let saved = Arc::new(saved);
+    let source = saved.clone();
+    let mut store = Store::with_source(
+        LocalPort::WORKSPACE,
+        Box::new(move |doc| {
+            if online.load(Ordering::Relaxed) {
+                source.get(doc).cloned()
+            } else {
+                None
+            }
+        }),
+    );
+    for (doc, bytes) in saved.iter() {
+        store.load(doc, bytes).unwrap();
+        store.drop_cached(doc);
+    }
+    let port = Rc::new(Saved {
+        local,
+        store: RefCell::new(store),
+    });
+    let host = Host::open(
+        ResourceStore::new(port.clone()),
+        Actor::from(MemberId::person("ada")),
+        None,
+        || None,
+    )
+    .unwrap();
+    crate::fixtures::load_packages(&host, crate::fixtures::TASKS_SET);
+    (host, move |online| {
+        assert_eq!(port.store.borrow().in_memory(), 0);
+        available.store(online, Ordering::Relaxed);
+    })
+}
+
+fn collection_page(
+    host: &Host,
+    name: &str,
+    field: &str,
+    limit: usize,
+    after: Option<&Json>,
+) -> Json {
+    let mut args = json!({"field":field, "where":{}, "limit":limit});
+    if let Some(after) = after {
+        args["after"] = after.clone();
+    }
+    read(host, "ada", name, args).unwrap()["fields"][field].clone()
+}
+
+#[test]
+fn cold_collection_pages_keep_note_bodies_and_task_attachments() {
+    use tilolang_runtime::blob::FileValue;
+    let (ada, _) = Replica::new("ada", Workspace::new(), crate::fixtures::TASKS_SET);
+    let notes = "so.tilo.notes";
+    let tasks = "so.tilo.tasks";
+    let notebook = ada.root(notes);
+    let inbox = ada.root(tasks);
+    ada.commit();
+    for title in ["Ferry", "Train", "Bikes", "Walk"] {
+        let body = if title == "Walk" {
+            ""
+        } else {
+            "Meet at the pier"
+        };
+        ada.call(
+            notes,
+            "new_note",
+            vec![
+                Value::resource(&notebook),
+                Value::text(title),
+                Value::text(body),
+            ],
+        );
+        let mut args = vec![Value::resource(&inbox)];
+        args.resize(6, Value::none());
+        args.push(Value::text(title));
+        let task = ada.call(tasks, "new_task", args);
+        if title != "Walk" {
+            let file = FileValue::new("Plan.md", "text/markdown", 12, "ab".repeat(32));
+            ada.call(tasks, "attach", vec![task, Value::file(file)]);
+        }
+    }
+    ada.commit();
+    let (host, set_available) = cold_reader(&ada.doc);
+    for (app, root, field) in [(tasks, inbox, "items"), (notes, notebook, "notes")] {
+        assert_eq!(host.root_of(app).unwrap(), root);
+        let name = resource_id(app, &root.id_string());
+        let expected = collection_page(&ada.host, &name, field, 100, None);
+        let full = collection_page(&host, &name, field, 100, None);
+        assert_eq!(items(&full), items(&expected));
+        assert_eq!(items(&full).len(), 4);
+        let rows = full["items"].as_array().unwrap();
+        let populated = rows
+            .iter()
+            .filter(|row| {
+                if app == notes {
+                    row["fields"]["body"] == "Meet at the pier"
+                } else {
+                    row["fields"]["attachments"]["count"] == 1
+                }
+            })
+            .count();
+        assert_eq!(populated, 3);
+        let key = if app == notes { "body" } else { "attachments" };
+        for (row, warm) in rows.iter().zip(expected["items"].as_array().unwrap()) {
+            assert_eq!(row["fields"][key], warm["fields"][key], "{key}");
+        }
+        let empty = rows
+            .iter()
+            .find(|row| row["fields"]["title"] == "Walk")
+            .unwrap();
+        if app == notes {
+            assert_eq!(empty["fields"]["body"], "");
+        } else {
+            assert_eq!(
+                empty["fields"]["attachments"],
+                json!({"count":0,"items":[]})
+            );
+        }
+        host.store().moved();
+        let first = collection_page(&host, &name, field, 2, None);
+        host.store().moved();
+        let second = collection_page(&host, &name, field, 2, Some(&first["next"]));
+        assert_eq!(first["items"], json!(&rows[..2]));
+        assert_eq!(second["items"], json!(&rows[2..]));
+        let row = rows
+            .iter()
+            .find(|row| row["fields"]["title"] == "Ferry")
+            .unwrap();
+        let item = row["item"].as_str().unwrap();
+        host.store().moved();
+        let direct = read(&host, "ada", item, json!({})).unwrap();
+        assert_eq!(direct["fields"][key], row["fields"][key]);
+        host.store().moved();
+        set_available(false);
+        let request = json!({"field":field, "where":{}, "limit":100});
+        for (target, args) in [(name.as_str(), request), (item, json!({}))] {
+            host.store().moved();
+            assert_eq!(
+                read(&host, "ada", target, args).unwrap_err(),
+                "The saved record content is unavailable."
+            );
+        }
+        set_available(true);
+        host.store().moved();
+        assert_eq!(collection_page(&host, &name, field, 100, None), full);
+    }
+    set_available(true);
+}
