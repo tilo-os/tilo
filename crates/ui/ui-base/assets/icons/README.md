@@ -24,3 +24,11 @@ Most icons are drawn from Lucide 0.546.0 (`lucide-static`), re-rooted to the str
 ISC licensed, with portions from Feather under MIT (`LICENSE-Lucide.txt`, which must ship with
 them). `tilo` is the Tilo mark. `discord` is Discord's mark, drawn as Discord publishes it for
 linking to its service. Icons Tilo draws itself follow the rules above and need no notice.
+
+The Assistant provider picker uses the paths from GitHub’s
+[Copilot Octicon](https://github.com/primer/octicons/blob/main/icons/copilot-24.svg)
+(`LICENSE-Octicons.txt`) and the Simple Icons versions of
+[Claude](https://github.com/simple-icons/simple-icons/blob/develop/icons/claude.svg),
+[Gemini](https://github.com/simple-icons/simple-icons/blob/develop/icons/googlegemini.svg) and
+[OpenAI](https://github.com/simple-icons/simple-icons/blob/14.15.0/icons/openai.svg).
+The marks inherit the surrounding ink in light and dark themes.

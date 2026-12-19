@@ -103,7 +103,7 @@ impl Icon {
     }
 }
 
-/// `icon` as an app's icon artwork: the glyph stroked in white on a rounded tile of the accent
+/// `icon` as an app's icon artwork: the glyph in white on a rounded tile of the accent
 /// gradient, as a standalone SVG document.
 #[must_use]
 pub fn icon_svg(icon: Icon) -> String {
@@ -111,14 +111,17 @@ pub fn icon_svg(icon: Icon) -> String {
         .iter()
         .map(|path| format!("<path d=\"{}\"/>", path.to_svg()))
         .collect();
+    let ink = if icon.is_brand() {
+        r##"fill="#ffffff" fill-rule="evenodd""##
+    } else {
+        r##"fill="none" stroke="#ffffff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round""##
+    };
     format!(
         "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"128\" height=\"128\" \
          viewBox=\"0 0 128 128\"><defs><linearGradient id=\"g\" x1=\"0\" y1=\"0\" x2=\"0\" \
          y2=\"1\"><stop offset=\"0\" stop-color=\"#4c6ef5\"/><stop offset=\"1\" \
          stop-color=\"#8b5cf6\"/></linearGradient></defs><rect width=\"128\" height=\"128\" \
-         rx=\"30\" fill=\"url(#g)\"/><g transform=\"translate(28 28) scale(3)\" fill=\"none\" \
-         stroke=\"#ffffff\" stroke-width=\"2\" stroke-linecap=\"round\" \
-         stroke-linejoin=\"round\">{paths}</g></svg>"
+         rx=\"30\" fill=\"url(#g)\"/><g transform=\"translate(28 28) scale(3)\" {ink}>{paths}</g></svg>"
     )
 }
 
@@ -342,9 +345,9 @@ pub fn draw_icon(
     color: Color,
     stroke_px: f64,
 ) {
-    if icon == Icon::Tilo {
-        // The brand's own colours: the mark is never an ink's outline.
-        tilo_mark::paint_tilo_mark(scene, transform, rect, tilo_mark::on_dark(color));
+    if icon.is_brand() {
+        // Rows and buttons use this same entry point for line icons and filled marks.
+        icon.draw_filled(scene, transform, rect, color);
         return;
     }
     let size = rect.size();
@@ -408,6 +411,29 @@ mod tests {
 
     fn element_count(p: &BezPath) -> usize {
         p.elements().len()
+    }
+
+    #[test]
+    fn provider_marks_keep_their_cutouts_at_list_row_size() {
+        for mark in [
+            Icon::Openai,
+            Icon::GithubCopilot,
+            Icon::Claude,
+            Icon::Gemini,
+        ] {
+            let mut scene = Scene::new();
+            mark.draw(
+                &mut scene,
+                Affine::IDENTITY,
+                Rect::new(0.0, 0.0, 16.0, 16.0),
+                Color::WHITE,
+            );
+            assert_eq!(
+                scene.encoding().styles.as_slice(),
+                &[vello_encoding::Style::from_fill(Fill::EvenOdd)],
+                "{mark:?} must paint a solid silhouette with its counters intact"
+            );
+        }
     }
 
     #[test]
