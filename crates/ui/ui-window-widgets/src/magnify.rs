@@ -28,6 +28,7 @@ pub(crate) struct RunLayout {
     pub shift: Vec2,
     pub spare: f64,
     pub held: bool,
+    /// Shared keyboard anchor or corrected pointer for the magnification wave.
     pub focus: Option<Point>,
 }
 
@@ -78,6 +79,91 @@ fn focused_anchor(widget: &dyn Widget, anchor: Option<Point>) -> Option<Point> {
     found
 }
 
+/// The pointer can jump to the centre of a shortcut displaced by a
+/// neighbour. Resolve that jump against the last frame once, before any
+/// of the shortcuts update. Measuring again as they grow would oscillate.
+#[derive(Default)]
+pub(crate) struct DockPointer {
+    last: Option<Point>,
+    offset: f64,
+}
+
+impl DockPointer {
+    fn aim(&mut self, dock: &dyn Widget, edge: ChromeEdge) -> Option<Point> {
+        let Some(at) = last_pointer() else {
+            *self = Self::default();
+            return None;
+        };
+        let previous = self.last.replace(at)?;
+        if !dock.get_rect().contains(at) {
+            self.offset = 0.0;
+            return None;
+        }
+        let horizontal = matches!(edge, ChromeEdge::Top | ChromeEdge::Bottom);
+        let distance = if horizontal {
+            at.x - previous.x
+        } else {
+            at.y - previous.y
+        }
+        .abs();
+        if distance > 0.0 {
+            // Give the correction back as the pointer travels, never on
+            // a timer while the reader is deciding whether to click.
+            self.offset = self.offset.signum() * (self.offset.abs() - distance).max(0.0);
+            if distance > REACH
+                && let Some(offset) = jump_offset(dock, at, distance, horizontal)
+            {
+                self.offset = offset;
+            }
+        }
+        if self.offset == 0.0 {
+            None
+        } else if horizontal {
+            Some(Point::new(at.x + self.offset, at.y))
+        } else {
+            Some(Point::new(at.x, at.y + self.offset))
+        }
+    }
+}
+
+fn jump_offset(widget: &dyn Widget, at: Point, distance: f64, horizontal: bool) -> Option<f64> {
+    if let Some(tile) = widget.as_any().and_then(|v| v.downcast_ref::<Magnify>()) {
+        if tile.zoom <= 0.0
+            || tile.rest.is_zero_area()
+            || !tile.rect.contains(at)
+            || tile.clip.is_some_and(|r| !r.contains(at))
+        {
+            return None;
+        }
+        let (width, delta, shift) = if horizontal {
+            (
+                tile.rest.width(),
+                at.x - tile.rect.center().x,
+                tile.rest.center().x - tile.rect.center().x,
+            )
+        } else {
+            (
+                tile.rest.height(),
+                at.y - tile.rect.center().y,
+                tile.rest.center().y - tile.rect.center().y,
+            )
+        };
+        // A jump to the resting centre must give the same wave from
+        // either direction. Only compensate when the painted centre
+        // is closer, tapering to zero halfway between the two.
+        let reach = 0.5 * width.min(shift.abs());
+        return (distance >= width * 0.5 && reach > 0.0)
+            .then(|| shift * falloff(delta.abs() / reach));
+    }
+    let mut found = None;
+    widget.for_each_child(&mut |child| {
+        if found.is_none() {
+            found = jump_offset(child, at, distance, horizontal);
+        }
+    });
+    found
+}
+
 impl RunLayout {
     pub(crate) fn placed_tiles() -> usize {
         RUN.get().tiles.unwrap_or_default()
@@ -85,9 +171,17 @@ impl RunLayout {
 
     /// Resolve the input once per shelf, so the pressed tile and all
     /// neighbours share the same hold and keyboard anchor.
-    pub(crate) fn input(shelf: &dyn Widget, reserve: bool) -> Self {
+    pub(crate) fn input(
+        shelf: &dyn Widget,
+        reserve: bool,
+        pointer: &mut DockPointer,
+        edge: ChromeEdge,
+    ) -> Self {
         let focus = if reserve && tilo_ui_base::focus_visible::navigating() {
+            *pointer = DockPointer::default();
             focused_anchor(shelf, None)
+        } else if reserve {
+            pointer.aim(shelf, edge)
         } else {
             None
         };
@@ -326,6 +420,17 @@ impl Magnify {
         }
     }
 
+    // A centred shelf moves its ends by half the width of the wave.
+    // Narrow the shoulders at high zoom to limit that travel without
+    // flattening the peak the person chose in the desktop editor.
+    fn support(&self) -> f64 {
+        if self.tile.is_some() && self.zoom > 0.0 {
+            (1.35 / self.zoom).clamp(1.0, SUPPORT)
+        } else {
+            SUPPORT
+        }
+    }
+
     /// How much larger the item is now, at the pointer: 0 at rest, `zoom` at its middle.
     fn target(&self) -> f64 {
         if self.zoom <= 0.0 || self.motion.reduced() {
@@ -369,14 +474,16 @@ impl Magnify {
         // A smooth, compact falloff along the run. Crossing the tile's
         // centre has zero slope, and moving toward the enlarged icon's
         // top edge does not shrink it out from under the pointer.
+        let pointer = self.focus.unwrap_or(pointer);
         let (delta, extent) = match self.axis {
             MagnifyAxis::Horizontal => (pointer.x - rest.center().x, rest.width()),
             MagnifyAxis::Vertical => (pointer.y - rest.center().y, rest.height()),
         };
-        // The falloff spends roughly SUPPORT tile widths across the peak
+        // The falloff spends roughly its support in tile widths across the peak
         // and both shoulders. Do not introduce scrolling just by hovering.
-        let zoom = self.zoom.min(self.spare / (SUPPORT * extent));
-        zoom * falloff(delta.abs() / (extent * SUPPORT)) * falloff(outside / REACH)
+        let radius = self.support() * extent;
+        let zoom = self.zoom.min(self.spare / radius);
+        zoom * falloff(delta.abs() / radius) * falloff(outside / REACH)
     }
 
     /// The selection stays on the shelf as the artwork lifts or compresses.
@@ -447,7 +554,7 @@ impl Magnify {
             MagnifyAxis::Horizontal => self.rest.width(),
             MagnifyAxis::Vertical => self.rest.height(),
         };
-        let extra = if extent > 0.0 && self.spare < SUPPORT * extent * self.zoom {
+        let extra = if extent > 0.0 && self.spare < self.support() * extent * self.zoom {
             let pixels = extent * f64::from(self.device_scale);
             (extra * pixels).round() / pixels
         } else {

@@ -109,6 +109,7 @@ pub struct ChromeBody {
     raised: bool,
     /// The fixed point on the dock's outer edge, independent of tile growth.
     anchor: Option<Point>,
+    pointer: crate::magnify::DockPointer,
     /// The style the container was built with, kept while the band is held so it comes back when
     /// the growth settles.
     resting_style: Option<taffy::Style>,
@@ -163,6 +164,7 @@ impl Described for ChromeBody {
             rim_damage: Rect::ZERO,
             raised: false,
             anchor: None,
+            pointer: crate::magnify::DockPointer::default(),
             resting_style: None,
             container,
             painted_rect: Rect::ZERO,
@@ -204,6 +206,7 @@ impl Described for ChromeBody {
         }
         if self.edge != edge {
             self.anchor = None;
+            self.pointer = crate::magnify::DockPointer::default();
             self.rest_across = None;
             self.rest_along = None;
             self.resting_style = None;
@@ -573,7 +576,12 @@ impl Decorator for ChromeBody {
         path: &tilo_ui_base::widget::ModelPath,
     ) -> bool {
         crate::magnify::layout_run(
-            crate::magnify::RunLayout::input(&self.container, self.reserve),
+            crate::magnify::RunLayout::input(
+                &self.container,
+                self.reserve,
+                &mut self.pointer,
+                self.edge,
+            ),
             || self.container.update(state, path),
         )
     }
@@ -585,7 +593,12 @@ impl Decorator for ChromeBody {
         node_map: &mut std::collections::HashMap<NodeId, *mut dyn Widget>,
     ) -> NodeId {
         let node = crate::magnify::layout_run(
-            crate::magnify::RunLayout::input(&self.container, self.reserve),
+            crate::magnify::RunLayout::input(
+                &self.container,
+                self.reserve,
+                &mut self.pointer,
+                self.edge,
+            ),
             || self.container.build_layout(taffy, theme, node_map),
         );
         // A side dock hugs a short list but must yield to its parent's

@@ -146,8 +146,8 @@ fn the_item_under_the_pointer_grows_more_than_its_neighbours() {
     }
 }
 
-fn shelf_driver(theme: Theme) -> Driver {
-    let chrome = ChromeBody::from_props(
+fn bottom_shelf(body: Box<dyn tilo_ui_base::widget::Widget>) -> ChromeBody {
+    ChromeBody::from_props(
         "dock",
         ChromeProps {
             name: Some("Dock".to_owned()),
@@ -157,9 +157,13 @@ fn shelf_driver(theme: Theme) -> Driver {
             over: None,
             reserve: true,
             selected: false,
-            body: Some(Box::new(scaled_dock(0.65, 5, Some(1.2)))),
+            body: Some(body),
         },
-    );
+    )
+}
+
+fn shelf_driver(theme: Theme) -> Driver {
+    let chrome = bottom_shelf(Box::new(scaled_dock(0.65, 5, Some(1.2))));
     let mut driver = Driver::new_with_theme(
         tilo_ui_app::State::new(),
         Box::new(chrome),
@@ -204,6 +208,71 @@ fn keyboard_focus_moves_the_wave_until_the_pointer_moves_again() {
         assert!(tilo_ui_base::focus_visible::shown());
         if !reduced {
             assert!(driver.targets()["t4"].height() > driver.targets()["t2"].height());
+        }
+    }
+}
+
+#[test]
+fn jumping_to_a_displaced_shortcut_keeps_it_under_the_pointer() {
+    use tilo_ui_app::widget::arrange::{Align, Distribute, Row as Shelf};
+    use tilo_ui_app::widget::{ButtonProps, ButtonRole, ControlSize};
+
+    for zoom in [0.65, 1.5] {
+        let mut row = Shelf::row().gap(Rhythm::Tight).align(Align::End);
+        for index in 0..6 {
+            let key = format!("app-{index}");
+            let tile = <Button as Described>::from_props(
+                &format!("t{index}"),
+                ButtonProps {
+                    role: Some(ButtonRole::Tile),
+                    ..tile_props(ControlSize::Large)
+                },
+            );
+            row = row.push(Box::new(Magnify::from_props(
+                &key,
+                MagnifyProps {
+                    active: false,
+                    keep: None,
+                    destination: None,
+                    preview: None,
+                    scale: Some(1.4),
+                    tile: Some(key.clone()),
+                    zoom,
+                    axis: None,
+                    body: Some(Box::new(tile)),
+                },
+            )));
+        }
+        let chrome = bottom_shelf(Box::new(row));
+        let root = Shelf::row()
+            .fill_width()
+            .distribute(Distribute::Center)
+            .align(Align::End)
+            .push(Box::new(chrome));
+
+        let mut driver = Driver::for_root(
+            tilo_ui_app::State::new(),
+            root,
+            (760, 240),
+            Theme::dark().with_reduce_motion(false),
+        );
+        driver.relayout();
+        driver.hover_at(4.0, 4.0);
+        assert!(settle(&mut driver, &mut Vec::new()));
+        let rest = driver.targets()["t2"].height();
+        for name in ["t2", "t4", "t1", "t3"] {
+            let point = driver.targets()[name].center();
+            driver.hover_at(point.x, point.y);
+            assert!(settle(&mut driver, &mut Vec::new()));
+            let hit = driver.targets()[name];
+            assert!(
+                hit.contains(point),
+                "{name} moved away from {point:?} to {hit:?} at {zoom}"
+            );
+            assert!(
+                hit.height() >= rest * (1.0 + zoom) - 2.0,
+                "{name} stopped at {hit:?} at {zoom}"
+            );
         }
     }
 }
