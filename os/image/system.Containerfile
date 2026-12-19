@@ -53,26 +53,25 @@ COPY os/usr/lib/systemd/system/fs.service.d/20-selinux.conf /usr/lib/systemd/sys
 # add-on policy archive after copying up the store. Keeping this generic matters:
 # optional desktop/virtualization packages can add a policy archive without also
 # changing this Containerfile.
+# Give semodule the sorted archives together. Each invocation rebuilds the
+# whole store. Verify the exact same list after installing Tilo's policy.
 RUN cp -a /etc/selinux/targeted /var/tmp/tilo-sestore \
  && rm -rf /etc/selinux/targeted \
  && mv /var/tmp/tilo-sestore /etc/selinux/targeted \
  && rm -rf /etc/selinux/targeted/tmp \
- && find /usr/share/selinux/packages -type f \( -name '*.pp' -o -name '*.pp.bz2' \) -print \
-      | sort \
-      | while IFS= read -r policy; do \
-          semodule -n -s targeted -X 200 -i "$policy" || exit 1; \
-        done \
+ && policies=/var/tmp/tilo-packaged-selinux-modules \
+ && find /usr/share/selinux/packages -type f \( -name '*.pp' -o -name '*.pp.bz2' \) -print0 > "$policies" \
+ && LC_ALL=C sort -z -o "$policies" "$policies" \
+ && xargs -0 -r semodule -n -s targeted -X 200 -i < "$policies" \
  && semodule -i /usr/share/tilo/selinux/tilo-base.cil \
  && semodule -s targeted -lfull > /var/tmp/tilo-active-selinux-modules \
- && find /usr/share/selinux/packages -type f \( -name '*.pp' -o -name '*.pp.bz2' \) -print \
-      | sort \
-      | while IFS= read -r policy; do \
+ && while IFS= read -r -d '' policy; do \
           module="$(basename "$policy")"; module="${module%.bz2}"; module="${module%.pp}"; \
           awk -v module="$module" '$1 == "200" && $2 == module { found=1 } END { exit !found }' \
             /var/tmp/tilo-active-selinux-modules || exit 1; \
-        done \
+        done < "$policies" \
  && semodule -s targeted -lfull | grep -Eq '^400[[:space:]]+tilo-base[[:space:]]' \
- && rm -f /var/tmp/tilo-active-selinux-modules \
+ && rm -f "$policies" /var/tmp/tilo-active-selinux-modules \
  && echo "all packaged add-on and tilo-base SELinux modules loaded"
 
 # Tilo's own Secret Service owns org.freedesktop.secrets and the portal Secret

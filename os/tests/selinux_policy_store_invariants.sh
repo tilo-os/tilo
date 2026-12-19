@@ -15,7 +15,7 @@ line_of() {
 }
 
 copy_line="$(line_of 'cp -a /etc/selinux/targeted /var/tmp/tilo-sestore')"
-packaged_line="$(line_of 'semodule -n -s targeted -X 200 -i "$policy"')"
+packaged_line="$(line_of 'semodule -n -s targeted -X 200 -i')"
 tilo_line="$(line_of 'semodule -i /usr/share/tilo/selinux/tilo-base.cil')"
 
 [ -n "$copy_line" ] && [ -n "$packaged_line" ] && [ -n "$tilo_line" ] \
@@ -23,9 +23,8 @@ tilo_line="$(line_of 'semodule -i /usr/share/tilo/selinux/tilo-base.cil')"
 [ "$copy_line" -lt "$packaged_line" ] && [ "$packaged_line" -lt "$tilo_line" ] \
   || fail 'packaged policies must be reinstalled after copy-up and before tilo-base'
 
-archive_scans="$(grep -Fc "find /usr/share/selinux/packages -type f" "$containerfile")"
-[ "$archive_scans" -eq 2 ] \
-  || fail 'image build must reinstall and verify the same complete archive set'
+grep -Fq 'find /usr/share/selinux/packages -type f' "$containerfile" \
+  || fail 'image build must enumerate all packaged policy archives'
 grep -Fq 'module="${module%.bz2}"; module="${module%.pp}"' "$containerfile" \
   || fail 'image build does not derive each packaged policy module name'
 grep -Fq "'\$1 == \"200\" && \$2 == module { found=1 } END { exit !found }'" "$containerfile" \
