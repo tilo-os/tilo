@@ -10608,3 +10608,136 @@ test('Assistant setup signs only the agent this press made for the current membe
   await tab.waitFor('signed.length === 1');
   assert.deepEqual(await tab.evaluate('[calls, signed]'), [3, ['assistant-2']]);
 });
+
+// Keep the first action in flight while Chromium handles real editing gestures.
+async function pendingParagraph(t, suffix = ' path') {
+  const tab = await fixture(t, `
+    export default function init() {}
+    export function web_set_reading(_, id, text) {
+      const record = 'tl:so.tilo.notes:root-book/' + id;
+      return JSON.stringify({ok:true, handle:1, body:'<textarea class="w-block-editor" data-a="edit"'
+        + ' data-k="words" data-field="body" data-record="' + record + '">' + text + '</textarea>'});
+    }
+    export function web_open_app() { return web_set_reading(1, 'one', 'Garden'); }
+    export function web_act(_, raw) {
+      const cmd = JSON.parse(raw);
+      return JSON.stringify({ok:true, pressed:cmd.note ? [{
+        resource:cmd.note.record, action:'edit-block',
+        argument:{block:'body.0', before:cmd.note.before, text:cmd.text},
+      }] : []});
+    }
+    export function web_close_app() {}
+  `);
+  await tab.evaluate(`(async () => {
+    const {mountTilolangApp} = await import('/shell/tilolang-view.mjs');
+    const {createWorkspaceClient} = await import('/shell/client.mjs');
+    window.calls = [];
+    window.receipts = [];
+    window.toasts = [];
+    window.gate = Promise.withResolvers();
+    window.peer = {
+      workspace:'garden', userPublicKey:'editor', resourceScope:{workspace:'garden'},
+      actions:{
+        async catalogue({provider, target}) { return {rows:[{provider, address:target}]}; },
+        async once(target, arg) {
+          calls.push([peer.workspace, target.address.resource, arg.before, arg.text]);
+          return {state:'accepted', invocation:calls.length};
+        },
+        async observe(id) {
+          const result = id === 1 ? await gate.promise : {state:'succeeded'};
+          receipts.push(result.state);
+          return result;
+        },
+      },
+    };
+    await new Promise(onReady => window.pane = mountTilolangApp({
+      container:document.body, appDir:'apps/tl/notes', appId:'so.tilo.notes', client:createWorkspaceClient(peer),
+      onReady, onToast:message => toasts.push(message),
+    }));
+    window.note = () => pane.surface.querySelector('textarea');
+    window.original = note();
+    original.focus();
+    original.setSelectionRange(6, 6);
+  })()`);
+  await tab.send('Input.insertText', {text:suffix});
+  await t.waitFor(async () => assert.equal(await tab.evaluate('calls.length'), 1), {timeout:5000});
+  return tab;
+}
+
+async function nativeHistory(tab, redo = false) {
+  for (const type of ['rawKeyDown', 'keyUp']) {
+    await tab.send('Input.dispatchKeyEvent', {type, key:'z', code:'KeyZ', windowsVirtualKeyCode:90, modifiers:redo ? 10 : 2});
+  }
+}
+
+test('a pending paragraph keeps native undo across an older empty read', async t => {
+  const tab = await pendingParagraph(t, ' mistake');
+  await tab.evaluate("original.setSelectionRange(7,14,'backward'); pane.setReading('one', '')");
+  assert.deepEqual(await tab.evaluate(`[original.value, document.activeElement === original,
+    original.selectionStart, original.selectionEnd, original.selectionDirection]`),
+    ['Garden mistake', true, 7, 14, 'backward']);
+  await nativeHistory(tab);
+  assert.equal(await tab.evaluate('original.value'), 'Garden');
+  await tab.evaluate("pane.setReading('two', 'River')");
+  const selection = '[note().dataset.record, note().value, note() === document.activeElement]';
+  const other = ['tl:so.tilo.notes:root-book/two', 'River', false];
+  assert.deepEqual(await tab.evaluate(selection), other);
+  await tab.evaluate("gate.resolve({state:'succeeded'})");
+  await t.waitFor(async () => assert.equal(await tab.evaluate('receipts.length'), 2), {timeout:5000});
+  assert.deepEqual(await tab.evaluate('calls'), [
+    ['garden', 'tl:so.tilo.notes:root-book/one', 'Garden', 'Garden mistake'],
+    ['garden', 'tl:so.tilo.notes:root-book/one', 'Garden mistake', 'Garden'],
+  ]);
+  assert.deepEqual(await tab.evaluate(selection), other);
+});
+
+test('repeated native undo and redo survive a stale read and a confirmed note follows a peer edit', async t => {
+  const tab = await pendingParagraph(t);
+  await tab.evaluate("original.setSelectionRange(1,5,'forward'); pane.setReading('one','')");
+  assert.deepEqual(await tab.evaluate('[original.selectionStart, original.selectionEnd, original.selectionDirection]'),
+    [1, 5, 'forward']);
+  for (const redo of [false, true, false, true]) {
+    await nativeHistory(tab, redo);
+    assert.equal(await tab.evaluate('original.value'), redo ? 'Garden path' : 'Garden');
+  }
+  await tab.evaluate('original.setSelectionRange(11,11)');
+  await tab.send('Input.insertText', {text:'way'});
+  await tab.evaluate("gate.resolve({state:'succeeded'})");
+  await t.waitFor(async () => assert.equal(await tab.evaluate('receipts.length'), 2), {timeout:5000});
+  assert.deepEqual(await tab.evaluate('calls.map(c => c.slice(2))'), [['Garden','Garden path'], ['Garden path','Garden pathway']]);
+  await tab.evaluate("pane.setReading('one','New garden')");
+  assert.equal(await tab.evaluate('original.value'), 'Garden pathway');
+  assert.equal(await tab.evaluate('original.blur(); original.value'), 'New garden');
+});
+
+test('a refused paragraph stays available to copy without replaying it on the next record', async t => {
+  const tab = await pendingParagraph(t);
+  await tab.send('Input.insertText', {text:'way'});
+  await tab.evaluate("original.blur(); gate.resolve({state:'failed',error:{code:'permission-denied'}})");
+  await t.waitFor(async () => assert.match(await tab.evaluate('toasts[0]'), /couldn’t be saved/), {timeout:5000});
+  await tab.evaluate("pane.setReading('one',''); original.focus(); original.setSelectionRange(14,14)");
+  assert.equal(await tab.evaluate('original.value'), 'Garden pathway');
+  await tab.send('Input.insertText', {text:'!'});
+  await tab.evaluate("original.blur(); pane.setReading('two','River'); note().focus(); note().setSelectionRange(5,5)");
+  await tab.send('Input.insertText', {text:' bank'});
+  await t.waitFor(async () => assert.equal(await tab.evaluate('receipts.length'), 2), {timeout:5000});
+  assert.deepEqual(await tab.evaluate('[calls, receipts, note().value]'), [[
+    ['garden', 'tl:so.tilo.notes:root-book/one', 'Garden', 'Garden path'],
+    ['garden', 'tl:so.tilo.notes:root-book/two', 'River', 'River bank'],
+  ], ['failed','succeeded'], 'River bank']);
+});
+
+test('a workspace change retires native history even for identical paragraph markup', async t => {
+  const tab = await pendingParagraph(t);
+  await tab.evaluate(`peer.workspace = 'orchard'; peer.resourceScope = {workspace:'orchard'};
+    pane.setReading('one','Garden'); note().focus(); note().setSelectionRange(6,6)`);
+  await nativeHistory(tab);
+  assert.deepEqual(await tab.evaluate('[original.isConnected, note().value]'), [false, 'Garden']);
+  await tab.send('Input.insertText', {text:' gate'});
+  await tab.evaluate("gate.resolve({state:'succeeded'})");
+  await t.waitFor(async () => assert.equal(await tab.evaluate('receipts.length'), 2), {timeout:5000});
+  assert.deepEqual(await tab.evaluate('calls'), [
+    ['garden', 'tl:so.tilo.notes:root-book/one', 'Garden', 'Garden path'],
+    ['orchard', 'tl:so.tilo.notes:root-book/one', 'Garden', 'Garden gate'],
+  ]);
+});

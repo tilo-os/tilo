@@ -589,9 +589,8 @@ function morphNode(existing, next, activeEl, preserveInputValue) {
       : (existing.textContent ?? '');
     existing._tiloAppVal = nextVal;
     const clearedByApp = nextVal === '' && prevAppVal !== '' && !preserveInputValue;
-    if ((!isFocusedInput && (!preserveInputValue || existing.value === '')) || clearedByApp) {
-      if (existing.value !== nextVal) existing.value = nextVal;
-    }
+    const update = (!isFocusedInput && (!preserveInputValue || existing.value === '')) || clearedByApp;
+    if (update && next.pendingParagraph !== existing && existing.value !== nextVal) existing.value = nextVal;
     if (previousFormat !== existing.dataset?.richFormat) formatDraft(existing, existing.dataset?.richFormat);
     return;
   }
@@ -4852,6 +4851,22 @@ export function mountTilolangApp({
   const deferredProse = new WeakMap();
   const boundEditor = node => node?.matches?.('.w-block-prose') ? node.parentElement.firstElementChild : node;
 
+  // Two workspaces can present the same record key and even the same markup.
+  // A new owner needs a new control, including its browser-managed history.
+  let noteOwner = null;
+  function retirePreviousNoteEditor() {
+    if (!noteOwner) return false;
+    const {peer, workspace} = client;
+    if (peer === noteOwner.peer && peer.userPublicKey === noteOwner.person && workspace === noteOwner.workspace
+        && peer.workspace === noteOwner.peerWorkspace && peer.resourceScope?.workspace === noteOwner.scope) return false;
+    for (const field of surface.querySelectorAll(noteEditor)) field.closest('.w-prose-field')?.remove();
+    noteOwner = null;
+    noteDraft = null;
+    paragraphSelection = null;
+    lastRenderedHtml = '';
+    return true;
+  }
+
   // Menu focus takes the browser selection away. Keep offsets in the
   // displayed line so they survive a switch between textarea and prose.
   let paragraphSelection = null;
@@ -4930,6 +4945,8 @@ export function mountTilolangApp({
   function prepareProse(root) {
     if (resolvedAppId !== 'so.tilo.notes' || !client?.peer) return;
     for (const field of root.querySelectorAll(noteEditor)) {
+      noteOwner ??= {peer:client.peer, person:client.peer.userPublicKey, workspace:client.workspace,
+        peerWorkspace:client.peer.workspace, scope:client.peer.resourceScope?.workspace};
       let wrap = field.parentElement;
       if (!wrap?.matches('.w-prose-field')) {
         wrap = doc.createElement('div');
@@ -4947,7 +4964,14 @@ export function mountTilolangApp({
       const current = noteDraft?.control ?? boundEditor(doc.activeElement);
       if (!current?.matches?.(noteEditor) || !surface.contains(current)
           || current.dataset.record !== field.dataset.record || current.dataset.field !== field.dataset.field
-          || current.dataset.k !== field.dataset.k || (!prose && !current.hidden)) continue;
+          || current.dataset.k !== field.dataset.k) continue;
+      if (!prose && !current.hidden) {
+        // Assigning an older value and putting the draft back destroys
+        // native undo even when the final text looks identical.
+        if (noteDraft && sameSession(noteDraft) && noteDraft.record === field.dataset.record &&
+            noteDraft.field === field.dataset.field) field.pendingParagraph = current;
+        continue;
+      }
       wrap.heldEditor = current.parentElement;
       if (noteDraft) continue;
       deferredProse.set(current, wrap);
@@ -6748,6 +6772,7 @@ export function mountTilolangApp({
 
   function applyWebBody(html, {preserveInputValue = false, submitted = null} = {}) {
     if (typeof html !== 'string') return;
+    retirePreviousNoteEditor();
     historyFeed?.refresh();
     activity?.refresh();
     if (!submitted && html === lastRenderedHtml && surface.childNodes.length > 0) {
@@ -7842,6 +7867,10 @@ export function mountTilolangApp({
     }
     const target = boundEditor(event.target);
     if (resolvedAppId === 'so.tilo.notes' && target.matches?.(noteEditor)) {
+      if (retirePreviousNoteEditor()) {
+        event.preventDefault();
+        return;
+      }
       deferredProse.delete(target);
       deferredParagraphs.delete(target);
       noteBefore.set(target, {record: target.dataset.record, field: target.dataset.field, before: target.value});
@@ -7849,6 +7878,7 @@ export function mountTilolangApp({
   });
   surface.addEventListener('input', ev => {
     const el = boundEditor(ev.target);
+    if (noteOwner && el?.matches?.(noteEditor) && retirePreviousNoteEditor()) return;
     if (el !== ev.target) el.value = proseText(ev.target);
     // Pasting, dropping and dictation can bypass the Enter handlers.
     // Textareas expose CRLF as a single LF. Replace it one-for-one so
