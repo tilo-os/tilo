@@ -1410,16 +1410,29 @@ fn desktop_and_calculator_keep_their_specialized_controls_on_the_page() {
 }
 
 #[test]
-fn the_empty_desktop_and_files_keep_their_card_sizes_in_a_phone_pane() {
+fn launch_cards_adapt_to_the_pane_and_files_keep_their_phone_grid() {
     let files = files_json(&app_files());
-    for (app, scenario, minimum) in [
-        ("apps/tl/shell", "an empty shell's start cards", "14rem"),
-        ("apps/tl/files", "a grid of files", "8rem"),
+    for (app, scenario, width, height, minimum) in [
+        (
+            "apps/tl/shell",
+            "an empty shell's start cards",
+            390,
+            568,
+            "8rem",
+        ),
+        (
+            "apps/tl/shell",
+            "an empty shell's start cards",
+            1280,
+            800,
+            "13rem",
+        ),
+        ("apps/tl/files", "a grid of files", 390, 568, "8rem"),
     ] {
         let page = open(
             &files,
             app,
-            &serde_json::json!({"scenario":scenario,"width":390,"height":568}).to_string(),
+            &serde_json::json!({"scenario":scenario,"width":width,"height":height}).to_string(),
         );
         assert_eq!(page["ok"], true, "{}", page["message"]);
         let body = page["body"].as_str().unwrap();
@@ -1435,14 +1448,26 @@ fn the_empty_desktop_and_files_keep_their_card_sizes_in_a_phone_pane() {
         );
         if app == "apps/tl/shell" {
             let mut buttons = cards
-                .split(r#"class="w-list-row interactive" role="button""#)
+                .split(r#"<section class="w-card interactive""#)
                 .skip(1);
             for name in ["Notes", "Tasks"] {
+                let (tag, body) = buttons
+                    .next()
+                    .expect("launch card")
+                    .split_once('>')
+                    .unwrap();
+                assert!(tag.contains(&format!(r#"aria-label="{name}""#)), "{tag}");
                 assert!(
-                    buttons.next().is_some_and(|row| row.contains(name)),
+                    tag.contains(r#"tabindex="0""#) && tag.contains(r#"data-ev="activate""#),
+                    "{tag}"
+                );
+                assert!(
+                    body.split_once("</section>").unwrap().0.contains(name),
                     "{name}"
                 );
             }
+            assert!(buttons.next().is_none(), "only two launch cards");
+            assert_eq!(cards.contains("Write ideas down"), width > 390);
         } else {
             assert!(cards.contains("w-card interactive"));
         }
