@@ -645,6 +645,10 @@ d-64wyfi3e = Eines
 
 d-ibr65ngi = Eintrag
 
+d-sutz2oxq = Flatpak
+
+d-64wyfi3e-filter-flatpak = Flatpak
+
 d-wmgpz4vn = Ein Lesen
     .noun = { $count ->
         [one] Lesen
@@ -900,6 +904,11 @@ d-emblroed-ask = Anfrage
 
 d-s3xf57z2 = App lesen
     .doc = Liest eine App, wie sie jetzt steht: was der Arbeitsbereich ausführt, was der Computer geladen hat und das neueste Angebot ihrer Quelle.
+
+d-yoa32ugb = Angebot abrufen
+    .doc = Ruft das aktuelle Angebot einer App nach einer Änderung oder beim Öffnen eines Links ab, auch wenn der Katalog noch lädt.
+
+d-yoa32ugb-identity = App-ID
 
 d-s3xf57z2-a = A
 

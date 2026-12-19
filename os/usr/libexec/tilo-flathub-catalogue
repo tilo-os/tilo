@@ -13,7 +13,7 @@ mkdir -p -- "$cache"
 refresh() (
     tmp=$(mktemp "$cache/.listing.XXXXXX")
     trap 'rm -f -- "$tmp"' EXIT
-    flatpak remote-ls --system --app --arch="$1" --columns=application,name -- flathub >"$tmp"
+    flatpak remote-ls --system --app --arch="$1" --columns=application,name,description,version,branch,origin -- flathub >"$tmp"
     mv -f -- "$tmp" "$cache/$1.tsv"
 )
 arch=$(uname -m)

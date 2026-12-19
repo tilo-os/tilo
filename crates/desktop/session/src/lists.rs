@@ -211,9 +211,9 @@ impl AppLists {
     }
 }
 
-/// Prefer localized AppStream details and icons. The smaller system summary
-/// also covers machines still waiting for AppStream and apps built only for x86.
-/// Catalogue::from_sources keeps the first entry for each application.
+/// Prefer localized `AppStream` details and icons. The smaller system summary
+/// also covers machines still waiting for `AppStream` and apps built only for x86.
+/// `Catalogue::from_sources` keeps the first entry for each application.
 fn flathub_apps() -> Vec<app_catalogue::CatalogueEntry> {
     let mut entries = app_catalogue::appstream::load_cached("en");
 

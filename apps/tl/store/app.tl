@@ -912,24 +912,35 @@ action begin(s: Store, a: App, job: AppJob, ask: Text) {
 /// Reads one app as it stands now: what the workspace runs, what the computer fetched, and the
 /// newest offer its source makes.
 action read_app(s: Store, a: App) {
-    if a.origin == "flathub" or a.origin == "local" {
-        // Flathub and a file the person handed us supply their own details.
+    if a.origin == "local" {
         return
     }
-    match engine.call("one", json.encode(OneAsk(identity: a.identity))) {
+    read_offer(s, a.identity)
+}
+
+/// Resolve the same offer after a change and when a link arrives before the
+/// catalogue has loaded. A failed lookup leaves the previous record intact.
+action read_offer(s: Store, identity: Text) -> Option<App> {
+    match engine.call("one", json.encode(OneAsk(identity: identity))) {
         .err(why) => {
-            a.failed = why
+            s.command_trouble = why
         }
         .ok(text) => match json.decode<One>(text) {
             .err(why) => {
-                a.failed = why
+                s.command_trouble = why
             }
-            .ok(one) => match one.item {
-                .some(text) => absorb_text(s, text),
-                .none => {}
-            },
+            .ok(one) => {
+                if let item = one.item {
+                    if let available = one.flatpak {
+                        s.flatpak = available
+                    }
+                    return absorb_text(s, item)
+                }
+                s.command_trouble = "No app “{identity}” is in this catalogue yet."
+            }
         },
     }
+    return .none
 }
 
 /// Reads one app's page: what its source says about it.
@@ -2051,7 +2062,9 @@ action open_link(s: Store, link: Text) -> host.Resource {
         if let a = s.apps.find(x -> x.identity == named) {
             return a
         }
-        s.command_trouble = "No app “{named}” is in this catalogue yet."
+        if let a = read_offer(s, named) {
+            return a
+        }
         return s
     }
     let runtime = link_after(link, "tilo-store:runtime/")
@@ -2226,6 +2239,7 @@ type OneAsk {
 
 type One {
     item: Option<Text> = .none
+    flatpak: Option<Bool> = .none
 }
 
 type OneRead {

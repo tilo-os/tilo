@@ -273,19 +273,7 @@ fn read_catalogue() -> Result<CatalogueAnswer, String> {
                     {
                         continue;
                     }
-                    items.push(record(&Item {
-                        identity: app.id,
-                        trouble: format!(
-                            "Not available for this computer: {} is only built for x86_64.",
-                            app.name
-                        ),
-                        name: app.name,
-                        origin: "flathub".to_owned(),
-                        registry: "Flathub".to_owned(),
-                        processors: "x86_64".to_owned(),
-                        runnable: false,
-                        ..Item::default()
-                    })?);
+                    items.push(record(&unavailable_item(app))?);
                 }
             }
             Err(error) => answer.unanswered.push(format!("Flathub: {error}")),
@@ -308,6 +296,7 @@ fn read_catalogue() -> Result<CatalogueAnswer, String> {
 
 #[derive(Default)]
 struct Installed {
+    flatpak: bool,
     version: BTreeMap<String, String>,
     pinned: BTreeMap<String, bool>,
 }
@@ -354,6 +343,7 @@ fn installed_rows() -> Result<Installed, String> {
     // A Flatpak this computer runs is installed here too: what Flathub's catalogue offers reads
     // beside the version the device has, so it says it is installed and whether it may update.
     if let Ok(listed) = package_actions::flatpak::Flatpak::from_env().installed() {
+        rows.flatpak = true;
         for app in listed {
             rows.version.entry(app.app).or_insert(app.version);
         }
@@ -536,6 +526,42 @@ fn installed_flatpak_item(app: &package_actions::flatpak::Installed) -> Item {
     }
 }
 
+fn unavailable_item(app: package_actions::flatpak::FlathubApp) -> Item {
+    Item {
+        identity: app.id,
+        trouble: format!(
+            "Not available for this computer: {} is only built for x86_64.",
+            app.name
+        ),
+        name: app.name,
+        origin: "flathub".to_owned(),
+        registry: "Flathub".to_owned(),
+        processors: "x86_64".to_owned(),
+        runnable: false,
+        ..Item::default()
+    }
+}
+
+/// A link may arrive before the first catalogue job finishes. Read only the
+/// requested offer from the last completed refresh. Never fetch while opening a link.
+fn cached_flathub_item(id: &str, installed: &Installed, rows: &str) -> Option<Item> {
+    if let Some(row) = rows
+        .lines()
+        .find(|row| row.split_once('\t').is_some_and(|(app, _)| app == id))
+    {
+        return flatpak_offers(row)
+            .first()
+            .map(|offer| flathub_item(offer, installed));
+    }
+    if installed.version.contains_key(id) {
+        return None;
+    }
+    package_actions::flatpak::cached_flathub(Some(rows))
+        .into_iter()
+        .find(|app| app.id == id)
+        .map(unavailable_item)
+}
+
 /// One app Flathub offers, as `flatpak remote-ls` lists it: the application, what it is called,
 /// what it does, the version offered and the branch.
 struct FlatpakOffer {
@@ -659,6 +685,10 @@ fn one(input: &str) -> Result<String, String> {
         .find(|bot| bot.package_id == ask.identity)
     {
         return writes(&json!({ "item": record(&tilo_bot_item(&bot))? }));
+    }
+    let rows = package_actions::flatpak::cached_native_flathub();
+    if let Some(item) = cached_flathub_item(&ask.identity, &installed, &rows) {
+        return writes(&json!({ "item": record(&item)?, "flatpak": installed.flatpak }));
     }
     Ok(r#"{"item":null}"#.to_owned())
 }
@@ -2057,6 +2087,10 @@ mod bot_tests {
             .version
             .insert("org.gnome.Maps".to_owned(), "45.2".to_owned());
 
+        let linked = cached_flathub_item("org.gnome.Editor", &installed, listing)
+            .expect("a link before the first catalogue read");
+        assert_eq!(linked.installed, "47.1");
+        assert_eq!(linked.branch, "stable");
         let current = flathub_item(&offers[0], &installed);
         assert_eq!(current.installed, "47.1", "the version this device runs");
         assert!(!current.updatable, "it is the version Flathub offers");

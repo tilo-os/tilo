@@ -328,6 +328,12 @@ fn summary(arch: &str) -> String {
         .unwrap_or_default()
 }
 
+/// The native rows from the updater, with the same columns as [`Flatpak::catalogue`].
+#[must_use]
+pub fn cached_native_flathub() -> String {
+    summary(std::env::consts::ARCH)
+}
+
 /// Search uses the cached native listing. The Store supplies the native
 /// catalogue it just read, and needs only the additional unavailable rows.
 #[must_use]
@@ -341,7 +347,7 @@ pub fn cached_flathub(native: Option<&str>) -> Vec<FlathubApp> {
     match native {
         Some(_) if other.is_empty() => Vec::new(),
         Some(rows) => flathub_apps(rows, &other, false),
-        None => flathub_apps(&summary(arch), &other, true),
+        None => flathub_apps(&cached_native_flathub(), &other, true),
     }
 }
 
