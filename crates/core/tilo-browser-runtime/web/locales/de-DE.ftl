@@ -215,5 +215,7 @@ window-close = Tab { $name } schließen
 window-from = Von { $site }
 window-back = Vorherige Startadresse
 window-forward = Nächste Startadresse
+window-again = Startadresse in neuem Tab öffnen…
+window-confirm-start = Startadresse auf { $site } öffnen
 window-resume = { $site }/ öffnen
 window-address-wait = Adresse nicht geöffnet. Drücke die Eingabetaste erneut, sobald die Tabs verfügbar sind.

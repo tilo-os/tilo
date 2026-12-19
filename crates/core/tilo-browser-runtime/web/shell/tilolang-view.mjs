@@ -7513,6 +7513,7 @@ export function mountTilolangApp({
     }
     if (!el?.dataset?.k) return;
     if (el === addressField()) {
+      windowBar.onAddressEdit?.();
       clearAddressNotice();
       const {record, k, lvl} = el.dataset;
       const owner = windowBar.draftOwner();
@@ -8112,6 +8113,9 @@ export function mountTilolangApp({
     surface,
     setReading,
     addressReady: () => Boolean(addressField()),
+    focusAddress: () => addressField()?.focus({preventScroll:true}),
+    canRepeatAddress: value => !disposed && addressField()?.readOnly === false && frameAddress() === value,
+    emptyAddress: () => !addressField()?.readOnly && handle != null && addressField()?.value === '' && !frameAddress(),
     submitAddress,
     selectSection(section) {
       pendingSection = String(section || '').trim();

@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {createServer} from 'node:http';
 import {fileURLToPath} from 'node:url';
 import {mkdtempSync, mkdirSync, readFileSync, writeFileSync, rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
@@ -9498,4 +9499,197 @@ test('the web shell fits above a keyboard and stops tracking it after disposal',
     [64,404,true]);
   await tab.evaluate('shell.dispose(); keyboard(280, 40)');
   assert.equal(await tab.evaluate('document.body.offsetHeight'),780);
+});
+
+test('Browser opens the accepted start only on confirmation in an untouched new tab', async t => {
+  const {tab, type, key} = await browserTabs(t);
+  const start = await tab.evaluate("location.origin + '/index.html?garden#beans'");
+  const choose = async name => {
+    await tab.evaluate(`document.querySelector('.w-window-${name}').focus()`);
+    await key('Enter');
+  };
+  const offer = async () => {
+    await choose('again');
+    await tab.waitFor('!confirmStart().hidden && !confirmStart().disabled', {timeout:5000});
+  };
+  await tab.evaluate("window.confirmStart = () => document.querySelector('.w-window-resume')");
+  await type(start);
+  await key('Enter');
+  await tab.evaluate('window.original = frame(); window.draft = input()');
+  await type(start + '-unsent');
+  await tab.evaluate("document.querySelector('.w-window-again').click()");
+  assert.equal(await tab.evaluate('views.readings().length'), 1);
+  await offer();
+  assert.deepEqual(await tab.evaluate('[input().value, !!frame(), sent, draft.value]'), ['',false,[start],start+'-unsent']);
+  await tab.evaluate('confirmStart().click()');
+  assert.equal(await tab.evaluate('sent.length'), 1);
+  await choose('resume');
+  assert.deepEqual(await tab.evaluate('[frame().src, original.isConnected, frame() !== original, sent]'),
+    [start,true,true,[start,start]]);
+  await offer();
+  await type(start + '-other');
+  assert.equal(await tab.evaluate('confirmStart().hidden'), true);
+  await tab.evaluate('document.querySelector("[aria-selected=true]").focus()');
+  await key('Home');
+  assert.equal(await tab.evaluate('frame() === original && input() === draft && input().value === draft.value'), true);
+  await offer();
+  // An app redraw can withdraw the source while the new tab is waiting.
+  await tab.evaluate('original.remove()');
+  await choose('resume');
+  assert.deepEqual(await tab.evaluate('[!!frame(), sent]'), [false,[start,start]]);
+  await tab.evaluate('document.querySelector("[aria-selected=true]").focus()');
+  await key('Home');
+  await type(start);
+  await key('Enter');
+  await offer();
+  await tab.evaluate('recheck(); answer(true)');
+  await tab.waitFor('!newTab().disabled', {timeout:5000});
+  assert.deepEqual(await tab.evaluate('[confirmStart().hidden, !!frame(), sent]'), [true,false,[start,start,start]]);
+});
+
+test('Browser cancels a starting address on tab change, session change or refusal', async t => {
+  const {tab, type, key} = await browserTabs(t);
+  const start = await tab.evaluate("location.origin + '/index.html?seeds#tray'");
+  const choose = async selector => {
+    await tab.evaluate(`document.querySelector('${selector}').focus()`);
+    await key('Enter');
+  };
+  await type(start);
+  await key('Enter');
+  await tab.evaluate('window.confirmStart = () => document.querySelector(".w-window-resume")');
+  await choose('.w-window-again');
+  await tab.waitFor('!confirmStart().disabled', {timeout:5000});
+  await choose('[role=tab]');
+  await choose('[role=tab]:not([aria-selected=true])');
+  assert.deepEqual(await tab.evaluate('[confirmStart().hidden, !!frame(), sent]'), [true,false,[start]]);
+  await choose('[role=tab]');
+  await choose('.w-window-again');
+  await tab.waitFor('!confirmStart().disabled', {timeout:5000});
+  await tab.evaluate('peer.actions = {}');
+  await choose('.w-window-resume');
+  assert.deepEqual(await tab.evaluate('[!!frame(), sent, confirmStart().hidden]'), [false,[start],true]);
+  await tab.evaluate('recheck(); answer(true)');
+  await tab.waitFor('!newTab().disabled', {timeout:5000});
+  await choose('[role=tab]');
+  assert.equal(await tab.evaluate('document.querySelector(".w-window-again").hidden'), true);
+  await type(start);
+  await key('Enter');
+  await choose('.w-window-again');
+  await tab.waitFor('!confirmStart().disabled', {timeout:5000});
+  await tab.evaluate('recheck(); access([{app:"workspace/access",reason:"refused"}]); answer(true)');
+  assert.deepEqual(await tab.evaluate('[!!input(), !!frame(), sent]'), [false,false,[start,start]]);
+});
+
+test('Browser keeps a filled form when its starting address redirects and a fresh tab gets 204', async t => {
+  const requests = [];
+  async function origin(handle) {
+    const server = createServer((request, response) => {
+      requests.push(request.url);
+      handle(response);
+    });
+    await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+    t.after(() => new Promise(resolve => server.close(resolve)));
+    return 'http://127.0.0.1:' + server.address().port;
+  }
+  const garden = await origin(response => {
+    response.writeHead(200, {'Content-Type':'text/html', 'Cache-Control':'no-store'});
+    // Only the original input value makes the link keyboard reachable.
+    response.end('<style>input:invalid + a {display:none}</style>' +
+      '<form><input required pattern="Beans"><a href="/filled">Continue</a></form>');
+  });
+  const start = await origin(response => {
+    if (requests.length === 1) response.writeHead(302, {Location:garden + '/form', 'Cache-Control':'no-store'});
+    else response.writeHead(204);
+    response.end();
+  });
+  const {tab, type, key} = await browserTabs(t);
+  const url = start + '/start#tray';
+  const next = async () => {
+    for (const type of ['rawKeyDown', 'keyUp']) {
+      await tab.send('Input.dispatchKeyEvent', {type, key:'Tab', code:'Tab', windowsVirtualKeyCode:9});
+    }
+  };
+  const enterForm = async () => {
+    await tab.evaluate('frame().scrollIntoView()');
+    await tab.send('Page.captureScreenshot', {format:'png'});
+    const point = await tab.evaluate(`(() => {
+      const {x,y} = frame().getBoundingClientRect();
+      return {x:x+32, y:y+18};
+    })()`);
+    for (const type of ['mouseMoved','mousePressed','mouseReleased']) {
+      await tab.send('Input.dispatchMouseEvent', {type, ...point, button:'left', clickCount:1});
+    }
+    await tab.waitFor('document.activeElement === frame()', {timeout:5000});
+  };
+  await type(url);
+  await key('Enter');
+  await t.waitFor(() => assert.deepEqual(requests, ['/start','/form']));
+  await enterForm();
+  await tab.send('Input.insertText', {text:'Beans'});
+  await tab.evaluate('window.first = frame(); document.querySelector(".w-window-again").focus()');
+  await key('Enter');
+  await tab.waitFor('!document.querySelector(".w-window-resume").disabled', {timeout:5000});
+  assert.deepEqual(requests, ['/start','/form']);
+  await tab.evaluate('document.querySelector(".w-window-resume").focus()');
+  await key('Enter');
+  await t.waitFor(() => assert.deepEqual(requests, ['/start','/form','/start']));
+  assert.deepEqual(await tab.evaluate('[frame() !== first, frame().src, sent]'), [true,url,[url,url]]);
+  await tab.evaluate('document.querySelector("[role=tab]").focus()');
+  await key('Enter');
+  assert.equal(await tab.evaluate('frame() === first'), true);
+  await enterForm();
+  await next();
+  await key('Enter');
+  await t.waitFor(() => assert.deepEqual(requests, ['/start','/form','/start','/filled']));
+});
+
+for (const [scope, change] of [
+  ['workspace', "peer.workspace = peer.resourceScope.workspace = 'orchard'"],
+  ['person', "peer.userPublicKey = 'gardener'"],
+]) {
+  test(`a different ${scope} cannot inherit a Browser starting address during membership verification`, async t => {
+    const {tab, submit} = await browserTabs(t);
+    await submit('private-garden');
+    // The membership notification can arrive before the peer notification.
+    await tab.evaluate(`window.privateFrame = frame(); ${change}; recheck(); answer(true)`);
+    assert.ok(await tab.evaluate('!privateFrame.isConnected && !document.querySelector(".w-window-again").getClientRects().length'));
+    await tab.evaluate('update()');
+    assert.equal(await tab.evaluate('sent.length'), 1);
+  });
+}
+
+test('Escape dismisses the Browser confirmation without visiting or closing either tab', async t => {
+  const {tab, key, submit} = await browserTabs(t);
+  await submit('first');
+  await tab.evaluate(`window.first = frame(); window.confirmStart = () => document.querySelector('.w-window-resume');
+    document.querySelector('.w-window-again').focus()`);
+  await key('Enter');
+  await tab.waitFor('!confirmStart().hidden && !confirmStart().disabled');
+  await tab.evaluate('confirmStart().focus()');
+  await key('Escape');
+  assert.deepEqual(await tab.evaluate('[confirmStart().hidden, !!frame(), first.isConnected, views.readings().length, sent.length]'),
+    [true, false, true, 2, 1]);
+  assert.ok(await tab.evaluate('document.activeElement === input()'));
+});
+
+test('the live Browser confirmation disappears when the session changes for the same person', async t => {
+  const {tab, key, submit} = await browserTabs(t);
+  await submit('plan');
+  await tab.evaluate(`window.source = frame(); window.confirmStart = () => document.querySelector('.w-window-resume');
+    document.querySelector('.w-window-again').focus()`);
+  await key('Enter');
+  await tab.waitFor('!confirmStart().hidden && !confirmStart().disabled');
+  await tab.evaluate(`confirmStart().focus(); window.endSession = new AbortController();
+    peer.actions = {retired:endSession.signal}; update()`);
+  assert.ok(await tab.evaluate('confirmStart().isConnected && !confirmStart().getClientRects().length'));
+  await tab.waitFor('!newTab().disabled');
+  assert.deepEqual(await tab.evaluate('[confirmStart().hidden, document.activeElement === input(), !!frame(), sent.length]'),
+    [true, true, false, 1]);
+  await tab.evaluate('document.querySelector("[role=tab]").focus()');
+  await key('Enter');
+  assert.ok(await tab.evaluate('frame() === source && document.querySelector(".w-window-again").hidden'));
+  await submit('plan');
+  assert.ok(await tab.evaluate('!document.querySelector(".w-window-again").hidden && sent.length === 2'));
+  await tab.evaluate('endSession.abort()');
+  assert.ok(await tab.evaluate('!input() && !source.isConnected && !views.readings().length'));
 });

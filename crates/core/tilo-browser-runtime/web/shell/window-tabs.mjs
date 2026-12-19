@@ -96,7 +96,7 @@ export const WINDOW_TABS_CSS = `
 }
 .w-window-title.w-tab > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .w-window-tabs .w-window-tab .w-window-title[aria-selected=true] { font-weight: 600; }
-.w-window-group .w-window-bar .w-window-resume {
+.w-window-group .w-window-bar :is(.w-window-resume, .w-window-again) {
   font-size: 13px; max-width: 38%; overflow-wrap: anywhere;
   background: color-mix(in srgb, var(--tilo-accent) 12%, transparent);
 }
@@ -106,7 +106,7 @@ export const WINDOW_TABS_CSS = `
   .w-window-group > .w-window-bar button { min-height: 42px; min-width: 40px; }
   .w-window-step:not(:has(button:enabled)) { display: none; }
   .w-window-tab { flex-basis: min(100%, clamp(130px, 50% - 2px, 205px)); }
-  .w-window-group .w-window-bar .w-window-resume { order: 1; max-width: 100%; flex-basis: 100%; }
+  .w-window-group .w-window-bar :is(.w-window-resume, .w-window-again) { order: 1; max-width: 100%; flex-basis: 100%; }
 }
 `;
 
@@ -147,8 +147,28 @@ export function mountWindowGroup({container, client, app, locale, saved, mount, 
   const list = add(bar, 'div', 'tabs');
   list.classList.add('w-tab-strip', 'w-seg-group');
   list.setAttribute('role', 'tablist');
+  // Opening the blank tab grants no navigation. Only a second trusted
+  // activation in that tab can submit the previously accepted address.
+  let offer;
+  const again = add(bar, 'button', 'again');
+  again.onclick = event => {
+    const source = current;
+    if (!event.isTrusted || again.hidden || !source) return;
+    if (!usable() || !canRepeat(source)) return render();
+    create(event);
+    if (current !== source && usable() && canRepeat(source)) {
+      offer = {source, target:at(source)};
+      render();
+    }
+  };
   const resume = add(bar, 'button', 'resume');
   resume.onclick = event => visit(event, 0);
+  root.addEventListener('keydown', event => {
+    if (offer && event.isTrusted && event.key === 'Escape' && !event.isComposing && !event.defaultPrevented) {
+      event.preventDefault();
+      cancelOffer();
+    }
+  });
   const create = event => press('open-app', event, {app, beside:current.key});
   const plus = action(bar, '+', create);
   const focus = (tab, event) => press('focus', event, {}, 'desktop:tab:' + tab.key);
@@ -202,9 +222,19 @@ export function mountWindowGroup({container, client, app, locale, saved, mount, 
       tab_index:tab === current ? 0 : ++behind, focused:tab === current,
     }));
   }
+  function canRepeat(tab) {
+    return tab.accepted === peer.actions && at(tab) && tabs.includes(tab) &&
+      tab.view?.canRepeatAddress(at(tab));
+  }
+  function cancelOffer() {
+    if (!offer) return;
+    offer = null;
+    render();
+  }
   function render() {
     if (!current || disposed) return;
     const enabled = usable();
+    const returnToAddress = doc.activeElement === resume && !offer && !current.resume;
     bar.hidden = !owner;
     label(list, say('tabs', 'Tabs'));
     label(plus, say('new', 'New tab'));
@@ -213,10 +243,17 @@ export function mountWindowGroup({container, client, app, locale, saved, mount, 
     plus.disabled = !enabled;
     back.disabled = !enabled || !at(current, -1);
     forward.disabled = !enabled || !at(current, 1);
-    resume.hidden = !current.resume;
+    again.hidden = !enabled || !canRepeat(current);
+    again.textContent = say('again', 'Open starting address in a new tab…');
+    resume.hidden = !current.resume && !offer;
     resume.disabled = !enabled || !current.view?.addressReady();
     resume.textContent = current.resume ? say('resume', 'Open { $site }/', {site:current.resume}) : '';
+    if (offer) {
+      resume.disabled = !enabled || !current.ready || !current.view?.emptyAddress();
+      resume.textContent = say('confirm-start', 'Open starting address on { $site }', {site:new URL(offer.target).host});
+    }
     label(resume, resume.textContent);
+    if (returnToAddress && visible) current.view?.focusAddress();
     for (const tab of tabs) {
       const selected = tab === current;
       tab.button.disabled = tab.close.disabled = !enabled;
@@ -234,6 +271,7 @@ export function mountWindowGroup({container, client, app, locale, saved, mount, 
   function moved(tab, source, submitted) {
     if (disposed || !tabs.includes(tab)) return;
     if (submitted && submitted === source && site(source) && usable() && tab === current) {
+      tab.accepted = peer.actions;
       tab.resume = '';
       if (tab.stepping && source === at(tab, tab.stepping)) tab.index += tab.stepping;
       else if (source !== at(tab)) {
@@ -241,6 +279,8 @@ export function mountWindowGroup({container, client, app, locale, saved, mount, 
       }
     } else if (at(tab) && at(tab) !== source) {
       // A removed or rebound page releases its whole navigation context.
+      tab.accepted = null;
+      if (offer?.source === tab) offer = null;
       tab.visits.length = 0;
       tab.index = -1;
     } else return;
@@ -249,6 +289,17 @@ export function mountWindowGroup({container, client, app, locale, saved, mount, 
   }
   function visit(event, by) {
     const tab = current;
+    if (!by && offer) {
+      if (!event?.isTrusted || resume.hidden) return;
+      if (!usable()) return cancelOffer();
+      if (resume.disabled) return;
+      const {source, target} = offer;
+      cancelOffer();
+      if (canRepeat(source) && at(source) === target && tab.view?.emptyAddress()) {
+        tab.view.submitAddress(event, target, '');
+      }
+      return;
+    }
     const target = by ? at(tab, by) : tab.resume && tab.resume + '/';
     if (!target || !event?.isTrusted || !usable() || !tab.view || tab.stepping) return;
     tab.stepping = by;
@@ -294,6 +345,7 @@ export function mountWindowGroup({container, client, app, locale, saved, mount, 
 
   function select(tab, address = false, moveFocus = true) {
     if (current !== tab) {
+      offer = null;
       if (current) {
         current.panel.hidden = true;
         current.view?.setVisible(false);
@@ -310,10 +362,12 @@ export function mountWindowGroup({container, client, app, locale, saved, mount, 
           draftOwner:() => current === tab && visible && !disposed ? draftOwner(peer) : null,
           addressWait:() => say('address-wait', 'Address not opened. Press Enter again when the tabs are available.'),
           onAddress:(source, submitted) => moved(tab, source, submitted),
+          onAddressEdit:() => { if (current === tab) cancelOffer(); },
           onAddressReady(layout) {
             if (disposed || !tabs.includes(tab)) return;
+            tab.ready = true;
             blank = layout;
-            if (current === tab && tab.resume) render();
+            if (current === tab && (tab.resume || offer)) render();
           },
         });
       } else tab.view.setVisible(visible);
@@ -343,6 +397,7 @@ export function mountWindowGroup({container, client, app, locale, saved, mount, 
     if (action === 'focus') select(tab);
     else if (action === 'close-tab') {
       const i = tabs.indexOf(tab);
+      if (offer?.source === tab) offer = null;
       tabs.splice(i, 1);
       tab.view?.dispose();
       tab.panel.remove();
@@ -370,6 +425,7 @@ export function mountWindowGroup({container, client, app, locale, saved, mount, 
     ++revision;
     forget();
     saved = owner = scope = blank = null;
+    offer = null;
     approvedSession = null;
     for (const tab of tabs.splice(0)) {
       tab.view?.dispose();
@@ -378,12 +434,26 @@ export function mountWindowGroup({container, client, app, locale, saved, mount, 
     }
     current = null;
     bar.hidden = true;
+    again.hidden = resume.hidden = true;
     resume.textContent = '';
     label(resume, '');
     if (!disposed) changed();
   }
+  let observedSession;
   async function verify() {
     const turn = ++revision, initial = admitted(peer), session = peer.actions;
+    // Membership and peer notifications can arrive in either order. Never
+    // reauthorize an existing tab group for another person or workspace.
+    if (owner && initial && owner !== initial) return withdraw();
+    if (observedSession !== session) {
+      observedSession?.retired?.removeEventListener('abort', withdraw);
+      observedSession = session;
+      observedSession?.retired?.addEventListener('abort', withdraw);
+    }
+    for (const tab of tabs) {
+      if (!initial || tab.accepted !== session) tab.accepted = null;
+    }
+    offer = null;
     approvedSession = null;
     render();
     if (!initial) return;
@@ -408,7 +478,7 @@ export function mountWindowGroup({container, client, app, locale, saved, mount, 
     if (peer.getSnapshot()?.phase === 'failed' || (owner && next && next !== owner)) {
       connected = null;
       withdraw();
-    } else if (next !== connected) {
+    } else if (next !== connected || observedSession !== peer.actions) {
       connected = next;
       void verify();
     }
@@ -420,8 +490,6 @@ export function mountWindowGroup({container, client, app, locale, saved, mount, 
   };
   const stop = client.onChanges?.(changedAccess);
   const stopDurable = client.onDurable?.(ev => changedAccess([ev?.record]));
-  const retired = peer.actions?.retired;
-  retired?.addEventListener('abort', withdraw);
   if (saved?.app !== app) begin();
   void verify();
   function setLocale(next) {
@@ -435,6 +503,7 @@ export function mountWindowGroup({container, client, app, locale, saved, mount, 
   return {
     session, readings, setLocale,
     setVisible(next) {
+      if (!next) offer = null;
       visible = next;
       root.hidden = !next;
       current?.view?.setVisible(next);
@@ -448,7 +517,7 @@ export function mountWindowGroup({container, client, app, locale, saved, mount, 
       off?.();
       stop?.();
       stopDurable?.();
-      retired?.removeEventListener('abort', withdraw);
+      observedSession?.retired?.removeEventListener('abort', withdraw);
       withdraw();
       root.remove();
     },

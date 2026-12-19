@@ -222,5 +222,7 @@ window-close = Close tab { $name }
 window-from = From { $site }
 window-back = Previous starting address
 window-forward = Next starting address
+window-again = Open starting address in a new tab…
+window-confirm-start = Open starting address on { $site }
 window-resume = Open { $site }/
 window-address-wait = Address not opened. Press Enter again when the tabs are available.
