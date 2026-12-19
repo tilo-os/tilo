@@ -31,7 +31,7 @@
 //! slower copies are what its neighbours took from it at the time.
 //!
 //! Only the `files-at-disk-speed` check runs it, until the content path meets the bound: it runs
-//! 10k files by default, and the full size (100k pieces, 3 GB) with `TILO_FILES_SPEED=full`.
+//! 10k files by default, and the full size (100k files) with `TILO_FILES_SPEED=full`.
 //! `TILO_FILES_SPEED_LOG` (a tracing filter) logs while the files move, and
 //! `TILO_FILES_SPEED_SPANS` (another) reports how long the move spent in each span it enables,
 //! such as `tilo_fs=trace,tilo_content=trace` for the content path's.
@@ -57,7 +57,7 @@ const WITHIN_COPY: u32 = 2;
 /// second, and setting up the first asks of a sync is not what is measured.
 const AT_LEAST: Duration = Duration::from_secs(3);
 
-/// How many times the plain copy runs before the moves, and again after them.
+/// How many times the plain copy runs before the first move and after each move.
 const COPIES: usize = 3;
 
 /// How long a record written while the files move takes to reach the server: a frame. Content
@@ -353,6 +353,14 @@ fn threads_now(cpus: &Cpus) -> Threads {
     threads
 }
 
+/// Normalize diagnostics by the files the writer actually closed. With no closes, show totals.
+fn file_unit(closed: usize) -> (u32, &'static str) {
+    match u32::try_from(closed) {
+        Ok(count @ 1..) => (count, "per closed file"),
+        _ => (1, "total"),
+    }
+}
+
 /// The threads that ran since `before`, by side and by name (numbers in a name dropped, so a
 /// pool's threads count as one), the busiest first, each with what it ran and waited per file.
 fn threads_report(now: &Threads, before: &Threads, files: usize) -> String {
@@ -373,12 +381,12 @@ fn threads_report(now: &Threads, before: &Threads, files: usize) -> String {
         .filter(|(_, (_, waiting))| waiting.ran >= Duration::from_millis(5))
         .collect();
     busiest.sort_by_key(|((side, _), (_, waiting))| (*side, std::cmp::Reverse(waiting.ran)));
-    let files = u32::try_from(files.max(1)).unwrap_or(u32::MAX);
+    let (files, unit) = file_unit(files);
     let mut report = String::new();
     for ((side, name), (count, waiting)) in busiest {
         let _ = writeln!(
             report,
-            "  {side:?} {name} ({count}): ran {:.2?} ({:.1?} per file), waited {:.2?} for a core",
+            "  {side:?} {name} ({count}): ran {:.2?} ({:.1?} {unit}), waited {:.2?} for a core",
             waiting.ran,
             waiting.ran / files,
             waiting.waited,
@@ -676,9 +684,8 @@ fn init_speed_log() -> (Arc<Batches>, Option<Arc<SpanTimes>>) {
     (batches, times)
 }
 
-/// How many batches the move went out in, by the span each batch is made in: the tree sync's
-/// passes, the records drafted (each document of the tree written, and the record written
-/// meanwhile), and the pushes of content to the server.
+/// Spans observed during the move. A tree pass can find nothing to send and a draft can be
+/// refused. A draft can also be for the record written during the copy.
 #[derive(Default)]
 struct Batches(std::sync::Mutex<BTreeMap<&'static str, u64>>);
 
@@ -703,26 +710,14 @@ impl Batches {
             .collect()
     }
 
-    /// How many of each batch went, and how much one held on average.
-    fn report(
-        &self,
-        counts: &BTreeMap<&'static str, u64>,
-        (files, pieces, total): (usize, usize, u64),
-    ) -> String {
+    /// These spans count batches. They don't say how many files, pieces or bytes each held,
+    /// and the copy may have stopped before submitting the rest of the planned files.
+    fn report(counts: &BTreeMap<&'static str, u64>) -> String {
         let of = |name: &str| counts.get(name).copied().unwrap_or(0);
-        let mean = |of: u64, count: u64| {
-            f64::from(u32::try_from(of).unwrap_or(u32::MAX))
-                / f64::from(u32::try_from(count.max(1)).unwrap_or(u32::MAX))
-        };
         let (passes, drafts, pushes) = (of("tree.push"), of("peer.draft"), of("pushes.read"));
-        let files = u64::try_from(files).unwrap_or(u64::MAX);
-        let pieces = u64::try_from(pieces).unwrap_or(u64::MAX);
         format!(
-            "{passes} passes of the tree sync, {drafts} records drafted ({:.1} files each), \
-             {pushes} content pushes ({:.1} pieces, {:.2} MB each)",
-            mean(files, drafts),
-            mean(pieces, pushes),
-            mean(total / 1_000, pushes) / 1_000.0,
+            "observed {passes} tree sync passes, {drafts} record draft attempts, \
+             {pushes} content read batches"
         )
     }
 }
@@ -846,16 +841,16 @@ where
 
 impl SpanTimes {
     /// Each span's count by the side whose thread was in it, and its time and CPU time per
-    /// file moved and each time, since the last report.
+    /// file closed locally and per span, since the last report.
     fn report(&self, files: usize) -> String {
         use std::fmt::Write as _;
-        let files = u32::try_from(files.max(1)).unwrap_or(u32::MAX);
+        let (files, unit) = file_unit(files);
         let mut report = String::new();
         for ((side, name), spent) in std::mem::take(&mut *self.0.lock().unwrap()) {
             let each = spent.count.max(1);
             let _ = writeln!(
                 report,
-                "{side:?} {name}: {} in {:.2?} ({:.2?} CPU), per file {:.3?} ({:.3?} CPU), each {:.3?} ({:.3?} CPU), longest {:.2?}",
+                "{side:?} {name}: {} in {:.2?} ({:.2?} CPU), {unit} {:.3?} ({:.3?} CPU), each {:.3?} ({:.3?} CPU), longest {:.2?}",
                 spent.count,
                 spent.wall,
                 spent.cpu,
@@ -866,10 +861,7 @@ impl SpanTimes {
                 spent.longest,
             );
         }
-        let _ = writeln!(
-            report,
-            "the record written while the files moved, each span from its start to its end:"
-        );
+        let _ = writeln!(report, "mid-copy record spans, if attempted:");
         for (name, lived) in std::mem::take(&mut *self.1.lock().unwrap()) {
             let _ = writeln!(report, "  {name}: {lived:.3?}");
         }
@@ -946,25 +938,32 @@ struct Measured {
     /// The copy thread's running and waiting, while it copied.
     waiting: Waiting,
     arrived: usize,
+    /// The budget when this layout started. Later plain copies can lower the final bound.
+    waited: Duration,
     took: Duration,
     live: Option<Duration>,
     /// The pieces the server lacks once the move ended.
     lacking: Vec<String>,
 }
 
+impl Measured {
+    /// Only report a whole-move rate when the copy, the tree send and the piece check finished.
+    /// The timed check's assertions are separate.
+    fn finished(&self) -> bool {
+        self.copied == self.files && self.naming_took.is_some() && self.arrived == self.pieces
+    }
+}
+
 /// What a layout's move did, for the report: its time against the plain copy, each side's CPU,
 /// the copy thread's wait for a core, and the record written meanwhile.
-fn move_line(name: &str, measured: &Measured, plain: &Plain) -> String {
+fn move_line(name: &str, measured: &Measured, plain: &Plain, allowed: Duration) -> String {
     let (files, pieces, total) = (measured.files, measured.pieces, measured.total);
     let (copied, copied_in) = (measured.copied, measured.copied_in);
     let (arrived, took) = (measured.arrived, measured.took);
     let (cpu, waiting, live) = (measured.cpu, measured.waiting, measured.live);
-    let naming_took = measured.naming_took;
-    // A move cut off at the bound kept fewer pieces than it was moving: its time is the bound it
-    // was given, not the move, so it has no rate and no ratio to the copy.
-    let move_took = if arrived == pieces {
+    let move_took = if measured.finished() {
         format!(
-            "kept {arrived} of {pieces} pieces in {took:.2?} ({rate:.0} pieces/s, {:.1} MB/s, \
+            "server kept {arrived} of {pieces} pieces in {took:.2?} ({rate:.0} pieces/s, {:.1} MB/s, \
              {:.1}x the plain copy)",
             (f64::from(u32::try_from(total).unwrap_or(u32::MAX))
                 * f64::from(u32::try_from(arrived).unwrap_or(u32::MAX))
@@ -975,22 +974,40 @@ fn move_line(name: &str, measured: &Measured, plain: &Plain) -> String {
             rate = f64::from(u32::try_from(arrived).unwrap_or(u32::MAX)) / took.as_secs_f64(),
         )
     } else {
-        format!("kept {arrived} of {pieces} pieces in {took:.2?}, not finished")
+        let state = if copied < files || arrived < pieces {
+            "incomplete"
+        } else {
+            "completion unconfirmed"
+        };
+        format!(
+            "{state} after {took:.2?} of observation, server kept {arrived} of {pieces} \
+             planned pieces ({} missing on server)",
+            pieces - arrived,
+        )
     };
-    let named = naming_took.map_or_else(|| "never".to_owned(), |named| format!("{named:.2?}"));
-    let live = live.map_or_else(|| "never".to_owned(), |live| format!("{live:.2?}"));
+    let named = match measured.naming_took {
+        Some(at) => format!("tree send confirmed at {at:.2?}"),
+        None if copied < files => {
+            "tree send check skipped because the copy stopped early".to_owned()
+        }
+        None => "tree send unconfirmed".to_owned(),
+    };
+    let live = live.map_or_else(
+        || "mid-copy record not attempted".to_owned(),
+        |time| format!("mid-copy record reached the server in {time:.2?}"),
+    );
     format!(
-        "{name}: {} files, {pieces} pieces, {} MB; the plain copy took {:.2?} at its fastest \
-         ({} copies, the slowest {:.2?}); the move copied {copied} into the folder in \
-         {copied_in:.2?}, its tree named them all at the server after {named}, and the server \
-         {move_took}; its CPU was {} on the device, {} on the server, and {} in what both \
-         share; the copy thread waited for a core {:.1}% of the time it was runnable; a record \
-         written meanwhile took {live}",
-        files,
-        total / 1_000_000,
+        "{name}: planned {files} files, {pieces} pieces, {total} bytes; the plain copy took \
+         {:.2?} at its fastest ({} copies, the slowest {:.2?}); wait budget {:.2?}, final \
+         bound {allowed:.2?}; closed {copied} of {files} files locally in {copied_in:.2?} \
+         ({} unstarted); {named}; {move_took}; {live}; CPU was {} on the device, {} on the \
+         server, and {} in what both share; the copy thread waited for a core {:.1}% of the \
+         time it was runnable",
         plain.fastest,
-        COPIES * 2,
+        plain.copies,
         plain.slowest,
+        measured.waited,
+        files - copied,
         cpu.device,
         cpu.server,
         cpu.shared,
@@ -998,22 +1015,28 @@ fn move_line(name: &str, measured: &Measured, plain: &Plain) -> String {
     )
 }
 
-/// The move's kept time and its ratio over the plain copy, as a pair of figures t reads from the
-/// line it is printed on: `the split run: the move took 3.71s | over the plain copy 7.2x`.
+/// Progress at cutoff, or the move's time and its ratio over the plain copy as a pair t reads
+/// from one line: `the split run: the move took 3.71s | over the plain copy 7.2x`.
 ///
-/// A check that fails its bound has one round's log kept, and the ratio is a figure of every
-/// round: printed this way, a paired run reads each round's ratio off the round itself.
-fn move_metrics(name: &str, measured: &Measured, plain: &Plain) {
-    // A move cut off at the bound kept fewer pieces than it was moving: its time is the bound it
-    // was given, not the move, so it has no rate and no ratio to the copy.
-    if measured.arrived != measured.pieces {
-        return;
+/// A check that fails its bound has one round's log kept. A paired run can read each finished
+/// round's ratio off the round itself without treating a partial observation as a move time.
+fn move_metrics(name: &str, measured: &Measured, plain: &Plain) -> String {
+    if !measured.finished() {
+        return format!(
+            "{name}: observation {:.2}s | files closed {} | files planned {} | \
+             pieces kept {} | pieces planned {}",
+            measured.took.as_secs_f64(),
+            measured.copied,
+            measured.files,
+            measured.arrived,
+            measured.pieces,
+        );
     }
-    eprintln!(
+    format!(
         "{name}: the move took {:.2}s | over the plain copy {:.1}x",
         measured.took.as_secs_f64(),
         measured.took.as_secs_f64() / plain.fastest.as_secs_f64(),
-    );
+    )
 }
 
 /// The move met the bound, and the record written while it moved reached the server within a
@@ -1027,7 +1050,7 @@ fn assert_move(
 ) {
     assert!(
         lacking.is_empty() && took <= allowed,
-        "the move took more than {WITHIN_COPY}x the plain copy ({allowed:.2?}): {report}"
+        "the server must keep all planned pieces within {allowed:.2?}: {report}"
     );
     let live = live.expect("a record was written while the files moved");
     assert!(
@@ -1040,6 +1063,7 @@ fn assert_move(
 struct Plain {
     dir: tempfile::TempDir,
     names: Vec<String>,
+    copies: usize,
     fastest: Duration,
     slowest: Duration,
 }
@@ -1048,6 +1072,11 @@ impl Plain {
     /// Time the copy [`COPIES`] times more, on the device's CPUs.
     fn copy_again(&mut self, device: &[usize]) {
         let (fastest, slowest) = plain_copies(self.dir.path(), &self.names, device);
+        self.record_copies(fastest, slowest);
+    }
+
+    fn record_copies(&mut self, fastest: Duration, slowest: Duration) {
+        self.copies += COPIES;
         self.fastest = self.fastest.min(fastest);
         self.slowest = self.slowest.max(slowest);
     }
@@ -1091,6 +1120,7 @@ fn prepare_files(size: &Size, device: &[usize]) -> (Vec<String>, Vec<String>, u6
     let plain = Plain {
         dir: plain,
         names,
+        copies: COPIES,
         fastest,
         slowest,
     };
@@ -1310,18 +1340,17 @@ fn link_io(endpoint: &iroh::Endpoint) -> [u64; 4] {
     ]
 }
 
-/// What `endpoint` carried since `before`, per file moved.
+/// What `endpoint` carried since `before`, per file closed locally.
 fn link_report(name: &str, endpoint: &iroh::Endpoint, before: [u64; 4], files: usize) -> String {
     let now = link_io(endpoint);
     let [sends, sent, reads, read] =
         std::array::from_fn::<u64, 4, _>(|at| now[at].saturating_sub(before[at]));
-    let per_file = |count: u64| {
-        f64::from(u32::try_from(count).unwrap_or(u32::MAX))
-            / f64::from(u32::try_from(files.max(1)).unwrap_or(u32::MAX))
-    };
+    let (files, unit) = file_unit(files);
+    let per_file =
+        |count: u64| f64::from(u32::try_from(count).unwrap_or(u32::MAX)) / f64::from(files);
     format!(
-        "{name}: {sends} sends of {sent} datagrams ({:.1} and {:.1} per file), {reads} reads of \
-         {read} datagrams ({:.1} and {:.1} per file)",
+        "{name}: {sends} sends of {sent} datagrams ({:.1} and {:.1} {unit}), {reads} reads of \
+         {read} datagrams ({:.1} and {:.1} {unit})",
         per_file(sends),
         per_file(sent),
         per_file(reads),
@@ -1392,14 +1421,15 @@ impl Kernel {
         }
     }
 
-    /// What it did since `before`, per file moved.
+    /// What it did since `before`, per file closed locally.
     fn report(self, before: Self, files: usize) -> String {
+        let (files, unit) = file_unit(files);
         let per_file = |now: u64, then: u64| {
             f64::from(u32::try_from(now.saturating_sub(then)).unwrap_or(u32::MAX))
-                / f64::from(u32::try_from(files.max(1)).unwrap_or(u32::MAX))
+                / f64::from(files)
         };
         format!(
-            "per file the kernel answered {:.1} reads and {:.1} writes, switched {:.1} waiting \
+            "kernel ({unit}) answered {:.1} reads and {:.1} writes, switched {:.1} waiting \
              and {:.1} preempted threads, and took {:.1} page faults; the cgroup held it off its \
              cores {:.2?} ({})",
             per_file(self.reads, before.reads),
@@ -1722,9 +1752,10 @@ async fn run_move(
     );
     let took = started.elapsed();
     let cpu = sides_now(cpus).since(cpu_before);
+    let copied = copying.files.load(Ordering::Relaxed);
     eprintln!(
         "{name}: the threads that ran while the files moved:\n{}",
-        threads_report(&threads_now(cpus), &threads_before, size.files)
+        threads_report(&threads_now(cpus), &threads_before, copied)
     );
     let waiting = copying.waiting.lock().unwrap().unwrap_or_default();
     // Each piece is asked of the server's store once, after the pushes were answered: whether it
@@ -1734,16 +1765,16 @@ async fn run_move(
         .filter(|blob| !kept.has(blob.as_str()))
         .cloned()
         .collect();
-    let kernel = Kernel::now().report(kernel_before, size.files);
+    let kernel = Kernel::now().report(kernel_before, copied);
     eprintln!(
-        "{name}: {}; {kernel}; {}",
-        batches.report(&batches.since(&batches_before), (size.files, pieces, total)),
+        "{name}: through the server inventory check: {}; {kernel}; {}",
+        Batches::report(&batches.since(&batches_before)),
         usage()
     );
     eprintln!(
-        "{}\n{}",
-        link_report("laptop", &laptop_endpoint, laptop_io, size.files),
-        link_report("server", &server_endpoint, server_io, size.files),
+        "{name}: network through the server inventory check:\n{}\n{}",
+        link_report("laptop", &laptop_endpoint, laptop_io, copied),
+        link_report("server", &server_endpoint, server_io, copied),
     );
 
     let arrived = pieces.saturating_sub(lacking.len());
@@ -1761,12 +1792,13 @@ async fn run_move(
         files: size.files,
         pieces,
         total,
-        copied: copying.files.load(Ordering::Relaxed),
+        copied,
         copied_in,
         naming_took,
         cpu,
         waiting,
         arrived,
+        waited,
         took,
         live,
         lacking,
@@ -1824,8 +1856,8 @@ fn a_workspaces_files_reach_its_server_within_twice_a_plain_copy() {
     plain.copy_again(&cpus.device);
     if let Some(times) = &span_times {
         eprintln!(
-            "time in each span, the split run:\n{}",
-            times.report(size.files)
+            "time in each span, the split run including setup and shutdown:\n{}",
+            times.report(split.copied)
         );
     }
 
@@ -1852,11 +1884,11 @@ fn a_workspaces_files_reach_its_server_within_twice_a_plain_copy() {
     plain.copy_again(&cpus.device);
 
     let allowed = plain.fastest.saturating_mul(WITHIN_COPY).max(AT_LEAST);
-    let split_line = move_line("the split run", &split, &plain);
-    let shared_line = move_line("the shared-core run", &shared, &plain);
+    let split_line = move_line("the split run", &split, &plain, allowed);
+    let shared_line = move_line("the shared-core run", &shared, &plain, allowed);
     eprintln!("{split_line}\n{shared_line}");
-    move_metrics("the split run", &split, &plain);
-    move_metrics("the shared-core run", &shared, &plain);
+    eprintln!("{}", move_metrics("the split run", &split, &plain));
+    eprintln!("{}", move_metrics("the shared-core run", &shared, &plain));
     if !cpus.separated() {
         eprintln!(
             "the sides were not separated: the CPUs this run may use are {:?}",
@@ -1865,9 +1897,91 @@ fn a_workspaces_files_reach_its_server_within_twice_a_plain_copy() {
     }
     if let Some(times) = &span_times {
         eprintln!(
-            "time in each span, the shared-core run:\n{}",
-            times.report(size.files)
+            "time in each span, the shared-core run including setup and shutdown:\n{}",
+            times.report(shared.copied)
         );
     }
     assert_move(&split.lacking, split.took, allowed, split.live, &split_line);
+}
+
+#[test]
+fn batch_counts_do_not_invent_batch_sizes() {
+    let counts = BTreeMap::from([("tree.push", 2), ("pushes.read", 5)]);
+    assert_eq!(
+        Batches::report(&counts),
+        "observed 2 tree sync passes, 0 record draft attempts, 5 content read batches"
+    );
+    assert_eq!(file_unit(0), (1, "total"));
+    assert_eq!(file_unit(2), (2, "per closed file"));
+}
+
+#[test]
+fn a_cutoff_is_reported_separately_from_a_finished_move() {
+    let mut plain = Plain {
+        dir: tempfile::tempdir().unwrap(),
+        names: Vec::new(),
+        copies: COPIES,
+        fastest: Duration::from_millis(2_100),
+        slowest: Duration::from_millis(2_200),
+    };
+    plain.record_copies(Duration::from_secs(2), Duration::from_millis(2_200));
+    plain.record_copies(Duration::from_millis(2_100), Duration::from_millis(2_300));
+    let allowed = plain.fastest.saturating_mul(WITHIN_COPY).max(AT_LEAST);
+    let mut measured = Measured {
+        files: 4,
+        pieces: 8,
+        total: 16_384,
+        copied: 1,
+        copied_in: Duration::from_millis(4_210),
+        naming_took: None,
+        cpu: Sides::default(),
+        waiting: Waiting::default(),
+        arrived: 2,
+        waited: Duration::from_millis(4_200),
+        took: Duration::from_millis(4_400),
+        live: None,
+        lacking: vec![String::new(); 6],
+    };
+    let line = move_line("split", &measured, &plain, allowed);
+    assert!(line.contains("9 copies, the slowest 2.30s"));
+    assert!(line.contains("wait budget 4.20s, final bound 4.00s"));
+    assert!(line.contains("3 unstarted"));
+    assert!(line.contains("tree send check skipped"));
+    assert!(line.contains("mid-copy record not attempted"));
+    assert!(!line.contains("MB/s"));
+    assert_eq!(
+        move_metrics("split", &measured, &plain),
+        "split: observation 4.40s | files closed 1 | files planned 4 | pieces kept 2 | pieces planned 8"
+    );
+
+    measured.copied = 0;
+    measured.arrived = 0;
+    measured.lacking = vec![String::new(); measured.pieces];
+    let empty = move_line("split", &measured, &plain, allowed);
+    assert!(empty.contains("0 of 4 files locally"));
+    assert!(empty.contains("4 unstarted"));
+    assert!(empty.contains("8 missing on server"));
+    assert!(!empty.contains("MB/s"));
+    assert!(!move_metrics("split", &measured, &plain).contains("the move took"));
+
+    measured.copied = measured.files;
+    measured.arrived = 2;
+    measured.lacking.truncate(6);
+    measured.live = Some(Duration::from_millis(8));
+    measured.waited = Duration::from_secs(6);
+    measured.naming_took = Some(Duration::from_millis(4_300));
+    assert!(move_line("split", &measured, &plain, allowed).contains("server kept 2 of 8"));
+    assert!(!move_metrics("split", &measured, &plain).contains("over the plain copy"));
+
+    measured.arrived = measured.pieces;
+    measured.lacking.clear();
+    measured.naming_took = None;
+    assert!(move_line("split", &measured, &plain, allowed).contains("tree send unconfirmed"));
+    assert!(!move_metrics("split", &measured, &plain).contains("over the plain copy"));
+
+    measured.naming_took = Some(Duration::from_millis(4_300));
+    assert_eq!(
+        move_metrics("split", &measured, &plain),
+        "split: the move took 4.40s | over the plain copy 2.2x"
+    );
 }
