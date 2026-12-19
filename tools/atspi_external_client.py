@@ -55,6 +55,8 @@ network journeys remain product-specific acceptance work.
 from __future__ import annotations
 
 import argparse
+from collections import deque
+from collections.abc import Iterator
 import html
 import http.server
 import json
@@ -250,26 +252,27 @@ class AtspiClient:
         )
 
     def tree(self, limit: int = APP_TREE_NODE_LIMIT, *, exclude: str | None = None) -> dict[str, str]:
-        pending = [self.root]
+        return dict(self.nodes(limit, exclude=exclude))
+
+    def nodes(
+        self, limit: int, *, exclude: str | None = None, live: bool = False,
+    ) -> Iterator[tuple[str, str]]:
+        """Walk breadth first. Only a live lookup can skip a vanished subtree."""
+        pending = deque([self.root])
         seen: set[str] = set()
-        result: dict[str, str] = {}
         while pending and len(seen) < limit:
-            path = pending.pop(0)
+            path = pending.popleft()
             if path == exclude or path in seen:
                 continue
             seen.add(path)
             try:
-                result[path] = self.property(path, "Name")
+                yield path, self.property(path, "Name")
                 children = self.call(path, "org.a11y.atspi.Accessible.GetChildren")
-            except CheckError:
-                # AccessKit can replace its initial placeholder transaction.
-                # The caller retries a complete bounded walk instead of treating
-                # one stale object as an empty successful tree.
+            except CheckError as error:
+                if live and "org.freedesktop.DBus.Error.UnknownObject" in str(error):
+                    continue
                 raise
-            for child in PATH_RE.findall(children):
-                if child not in seen:
-                    pending.append(child)
-        return result
+            pending.extend(PATH_RE.findall(children))
 
     @staticmethod
     def named(tree: dict[str, str], expected: str) -> list[str]:
@@ -410,22 +413,22 @@ def shell_tree(shell: AtspiClient) -> dict[str, str]:
             time.sleep(POLL_SECONDS)
 
 
-def wait_for_shell_node(shell: AtspiClient, name: str, *, editable: bool = False) -> tuple[dict[str, str], str]:
+def wait_for_shell_node(shell: AtspiClient, name: str, *, editable: bool = False) -> str:
+    # The session includes every open app. A changing sibling window must
+    # neither restart a launcher lookup nor delay using the control we found.
     deadline = time.monotonic() + LAUNCH_TIMEOUT_SECONDS
     while time.monotonic() < deadline:
-        tree = shell_tree(shell)
-        for path in AtspiClient.named(tree, name):
+        for path, label in shell.nodes(SHELL_TREE_NODE_LIMIT, live=True):
+            if f"'{name}'" not in label:
+                continue
             if editable:
                 if "org.a11y.atspi.EditableText" in shell.interfaces(path):
-                    return tree, path
-            elif "'click'" in shell.call(path, "org.a11y.atspi.Action.GetActions", check=False):
-                return tree, path
+                    return path
+            elif shell.offers_click(path):
+                return path
         time.sleep(POLL_SECONDS * 4)
     kind = "editable" if editable else "actionable"
-    names = sorted({value.strip() for value in shell_tree(shell).values() if value.strip()})
-    raise CheckError(
-        f"the session exposed no {kind} {name!r} over AT-SPI; it exposed: {', '.join(names)}"
-    )
+    raise CheckError(f"the session exposed no {kind} {name!r} over AT-SPI")
 
 
 def app_behind(pid: int) -> int:
@@ -525,7 +528,7 @@ def open_in_session(
         try:
             tree = palette.tree(SHELL_TREE_NODE_LIMIT)
         except CheckError:
-            _, field = wait_for_shell_node(shell, APP_QUERY, editable=True)
+            field = wait_for_shell_node(shell, APP_QUERY, editable=True)
             continue
         rows = palette.clickable(tree, query)
         if not rows:
@@ -664,7 +667,7 @@ def opened_window(
         seen.append(f"{bus} (pid {pid}, process {process} {process_command(process)}): {name}")
     names = sorted({value.strip() for value in session_windows(shell)})
     raise CheckError(
-        f"{app_name!r} was opened but its window never appeared; "
+        f"{app_name!r} activation was accepted but no new window appeared; "
         f"new connections: {'; '.join(seen) or 'none'}; "
         f"session windows: {', '.join(names) or 'none'}; "
         f"session log: {app_log(app_name)}"
@@ -676,7 +679,7 @@ def open_from_launchpad_card(address: str, card: str, app_name: str) -> tuple[st
     shell = shell_client(address)
     before_buses = set(bus_pids(address))
     before_pids = set(all_pids())
-    _, node = wait_for_shell_node(shell, card)
+    node = wait_for_shell_node(shell, card)
     before_windows = session_windows(shell)
     result = shell.call(node, "org.a11y.atspi.Action.DoAction", "0")
     if "true" not in result:
@@ -1625,11 +1628,11 @@ def shell_viewport(shell: AtspiClient) -> tuple[int, int]:
 
 def open_search_field(shell: AtspiClient) -> str:
     """Open the app palette and return its editable query field."""
-    _, opener = wait_for_shell_node(shell, OPEN_APP_ACTION)
+    opener = wait_for_shell_node(shell, OPEN_APP_ACTION)
     result = shell.call(opener, "org.a11y.atspi.Action.DoAction", "0")
     if "true" not in result:
         raise CheckError(f"AT-SPI {OPEN_APP_ACTION!r} was rejected: {result.strip()}")
-    _, field = wait_for_shell_node(shell, APP_QUERY, editable=True)
+    field = wait_for_shell_node(shell, APP_QUERY, editable=True)
     return field
 
 
@@ -1682,7 +1685,7 @@ def osk_search(address: str, fifo: Path) -> None:
         for x, y in targets:
             tap(x, y)
             time.sleep(0.4)
-        _, field = wait_for_shell_node(shell, APP_QUERY, editable=True)
+        field = wait_for_shell_node(shell, APP_QUERY, editable=True)
         text = field_text(shell, field)
         if text != before + word:
             raise CheckError(f"tapped {word!r}, expected {before + word!r}, read {text!r}")
