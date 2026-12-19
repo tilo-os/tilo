@@ -14,7 +14,8 @@
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
-use vello::kurbo::{Rect, RoundedRect};
+use taffy::{NodeId, TaffyTree};
+use vello::kurbo::{Point, Rect, RoundedRect};
 use vello::peniko::{BlendMode, Fill};
 use winit::event::WindowEvent;
 
@@ -113,24 +114,25 @@ impl Described for CanvasPlace {
             .with_role(TextRole::Caption)
             .dimmed()
             .with_wrap_mode(tilo_ui_base::text_render::TextWrapMode::WordOrGlyph);
-        // The band over the place is its handle, whole: what it says stands at the band's foot,
-        // a tight step above the content, and the rest of the band takes the pointer too, as a
-        // window's bar does.
-        let caption: Element = Box::new(
-            Stack::stack()
-                .fill_width()
-                .fill_height()
-                .distribute(Distribute::End)
-                .push(Box::new(said) as Element),
-        );
+        // Keep the whole band draggable, even when its words are already
+        // visible in the card. Centre a single line beside the controls.
+        let repeated = Rc::new(Cell::new(false));
+        let label: Element = Box::new(PlaceCaption {
+            text: said,
+            repeated: Rc::clone(&repeated),
+        });
         let caption: Element = match carries {
-            Some(resource) if !resource.is_empty() => Box::new(DragSource::new(
-                format!("{key}{HANDLE_KEY}"),
-                caption,
-                resource,
-                title.clone(),
-            )),
-            _ => caption,
+            Some(resource) if !resource.is_empty() => Box::new(
+                DragSource::new(format!("{key}{HANDLE_KEY}"), label, resource, title.clone())
+                    .centered(),
+            ),
+            _ => Box::new(
+                Stack::stack()
+                    .fill_width()
+                    .fill_height()
+                    .distribute(Distribute::Center)
+                    .push(label),
+            ),
         };
         // The handle: the resource's actions, pin and close, on hover and focus only.
         let handle = Stack::row()
@@ -141,6 +143,7 @@ impl Described for CanvasPlace {
         part.fit = Fit::fill(1.0);
         let ground_at = Rc::new(Cell::new(Rect::ZERO));
         let ground = PlaceGround {
+            repeated,
             at: Rc::clone(&ground_at),
             name: name.clone(),
             column: Stack::stack()
@@ -257,10 +260,73 @@ impl Decorator for CanvasPlace {
     }
 }
 
+/// Only the words disappear. The handle keeps its geometry, drag source
+/// and the accessible name on the group when the view supplies the title.
+struct PlaceCaption {
+    text: Text,
+    repeated: Rc<Cell<bool>>,
+}
+
+impl Decorator for PlaceCaption {
+    type Inner = Text;
+
+    fn inner(&self) -> &Text {
+        &self.text
+    }
+
+    fn inner_mut(&mut self) -> &mut Text {
+        &mut self.text
+    }
+
+    fn name(&self) -> &'static str {
+        "PlaceCaption"
+    }
+
+    fn accessibility_hidden(&self) -> bool {
+        self.repeated.get()
+    }
+
+    fn accessibility(&self) -> Option<tilo_ui_base::a11y::AccessNode> {
+        let mut label = self.text.accessibility()?;
+        label.state.hidden = self.repeated.get();
+        Some(label)
+    }
+
+    fn draw(&mut self, ctx: &mut tilo_ui_base::draw::DrawCtx<'_>) {
+        if !self.repeated.get() {
+            let (scene, transform, text, theme, env) = ctx.parts();
+            self.text.draw_child(scene, transform, text, theme, &env);
+        }
+    }
+}
+
+/// Look only in the top row. A matching section or list item further
+/// down the page says nothing about the name of the card.
+fn first_heading(widget: &dyn Widget, region: Rect) -> Option<String> {
+    let rect = widget.get_rect();
+    if rect.area() > 0.0 && rect.intersect(region).area() <= 0.0 {
+        return None;
+    }
+    if let Some(text) = widget.as_any().and_then(|a| a.downcast_ref::<Text>())
+        && text.role().is_title()
+        && rect.area() > 0.0
+    {
+        return Some(text.resolved_label());
+    }
+    let mut found = None;
+    widget.for_each_child(&mut |child| {
+        if found.is_none() {
+            found = first_heading(child, region);
+        }
+    });
+    found
+}
+
 /// The place's ground: the window surface under its view, which is cut at the surface's rounded
 /// edge so nothing it holds is seen past it. It is the place as assistive technology reads it,
 /// named for what it shows: the place's surface, where it was put, its handle's band over it.
 struct PlaceGround {
+    repeated: Rc<Cell<bool>>,
     /// Where it was last drawn, for the place around it.
     at: Rc<Cell<Rect>>,
     name: Option<String>,
@@ -280,6 +346,17 @@ impl Decorator for PlaceGround {
 
     fn name(&self) -> &'static str {
         "PlaceGround"
+    }
+
+    fn apply_layout(&mut self, taffy: &TaffyTree<()>, node: NodeId, origin: Point) {
+        self.column.apply_layout(taffy, node, origin);
+        let mut top = self.column.get_rect();
+        top.y1 = top.y1.min(top.y0 + PLACE_BAND);
+        let name = self.name.as_deref().unwrap_or_default().trim();
+        self.repeated.set(
+            !name.is_empty()
+                && first_heading(&self.column, top).is_some_and(|heading| heading.trim() == name),
+        );
     }
 
     fn accessibility(&self) -> Option<tilo_ui_base::a11y::AccessNode> {
@@ -317,5 +394,57 @@ impl Decorator for PlaceGround {
         );
         self.column.draw_child(scene, transform, text, &on, &env);
         scene.pop_layer();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_place_keeps_its_handle_and_only_omits_a_repeated_heading() {
+        fn find<'a>(widget: &'a dyn Widget, name: &str) -> Option<&'a dyn Widget> {
+            if widget.name() == name {
+                return Some(widget);
+            }
+            widget
+                .children()
+                .into_iter()
+                .find_map(|child| find(child, name))
+        }
+
+        let check = |heading, role| {
+            let mut place = CanvasPlace::from_props(
+                "folder",
+                PlaceProps {
+                    name: Some("Field guide".into()),
+                    carries: Some("files".into()),
+                    body: Some(Box::new(
+                        Stack::stack()
+                            .fill_width()
+                            .push(Box::new(Text::new(heading).with_role(role))),
+                    )),
+                    ..PlaceProps::default()
+                },
+            );
+            let mut text = tilo_ui_base::font_catalog::fixture_renderer();
+            tilo_ui_base::widget::layout::lay_out_detached(
+                &mut place,
+                Rect::new(0.0, 0.0, 500.0, 404.0),
+                &tilo_ui_base::theme::Theme::dark(),
+                &mut text,
+            )
+            .expect("place lays out");
+            let handle = find(&place, "DragSource").expect("handle").get_rect();
+            let caption = find(&place, "PlaceCaption").expect("caption label");
+            let label = caption.accessibility_root().expect("caption semantics");
+            assert_eq!(caption.accessibility_hidden(), label.state.hidden);
+            assert!((handle.height() - PLACE_BAND).abs() < 0.5);
+            assert!((caption.get_rect().center().y - handle.center().y).abs() < 1.0);
+            label.state.hidden
+        };
+        assert!(check("Field guide", TextRole::Heading));
+        assert!(!check("Another folder", TextRole::Heading));
+        assert!(!check("Field guide", TextRole::Body));
     }
 }

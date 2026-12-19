@@ -2869,6 +2869,29 @@ function drawingGestures(surface, send, resizeGrip) {
 function canvasMotion(surface, send) {
   const win = surface.ownerDocument.defaultView;
   const mounted = new Map();
+  // A card can be renamed independently of the view it holds. Recheck
+  // after content patches, never during camera or pointer animation.
+  function captions(map) {
+    const changes = [];
+    for (const bar of map.querySelectorAll(':scope > .w-map-pins > .canvas-pin > .w-canvas-place > .w-place-controls')) {
+      const name = bar.parentElement.getAttribute('aria-label')?.trim() || '';
+      const body = bar.parentElement.querySelector(':scope > .w-place-body');
+      const heading = name && body?.querySelector('h1,h2,h3,[role="heading"]');
+      let caption = name;
+      if (heading && heading.textContent.trim() === name) {
+        const title = heading.getBoundingClientRect();
+        const card = body.getBoundingClientRect();
+        if (title.width && title.bottom > card.top && title.top < card.top + bar.getBoundingClientRect().height) {
+          caption = '';
+        }
+      }
+      if ((bar.dataset.caption || '') !== caption) changes.push([bar,caption]);
+    }
+    for (const [bar,caption] of changes) {
+      if (caption) bar.dataset.caption = caption;
+      else delete bar.dataset.caption;
+    }
+  }
   function attach(map) {
     const controller = new win.AbortController();
     const listen = (name, fn) => map.addEventListener(name, fn, {signal: controller.signal, passive: false});
@@ -3154,6 +3177,7 @@ function canvasMotion(surface, send) {
       for (const el of surface.querySelectorAll('.w-map.canvas')) {
         if (!mounted.has(el)) mounted.set(el, attach(el));
         mounted.get(el).paint();
+        captions(el);
       }
     },
     dispose() { for (const view of mounted.values()) view.dispose(); mounted.clear(); },

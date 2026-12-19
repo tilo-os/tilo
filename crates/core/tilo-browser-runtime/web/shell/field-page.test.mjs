@@ -4936,6 +4936,44 @@ test('fixed desktop drags stop at the work area and commit the visible geometry'
   assert.deepEqual(await tab.evaluate('commands.at(-1).value'), ['note',[420,270]]);
 });
 
+test('canvas names stay draggable and only repeat a heading when the view changes', async t => {
+  const css = readFileSync(new URL('../../../../ui/ui-base/src/web_components.css', import.meta.url), 'utf8');
+  const tab = await fixture(t, `
+    export default function init() {}
+    function page(title) {
+      const body = '<div class="w-map canvas ground" data-k="room" style="width:640px;height:400px">' +
+        '<div class="w-map-pins"><div class="w-map-pin canvas-pin" data-item="folder" style="width:500px;height:360px">' +
+        '<section class="w-canvas-place" aria-label="Field guide">' +
+        '<header class="w-place-controls" data-carries="folder"><div class="w-row">Actions</div></header>' +
+        '<div class="w-place-body"><h3 style="margin:0">' + title + '</h3>' +
+        '<button data-k="up" data-a="fire" data-ev="press">Up</button></div></section></div></div></div>';
+      return JSON.stringify({ok:true, handle:1, body});
+    }
+    export function web_open_app() { return page('Field guide'); }
+    export function web_act() { return page('Documents'); }
+    export function web_close_app() {}
+  `);
+  await tab.evaluate(`(async () => {
+    const {mountTilolangApp} = await import('/shell/tilolang-view.mjs');
+    const style = document.createElement('style');
+    style.textContent = ${JSON.stringify(css)};
+    document.head.appendChild(style);
+    await new Promise(onReady => {
+      window.pane = mountTilolangApp({container:document.body, appDir:'apps/tl/shell',
+        appId:'so.tilo.shell', client:{onChanges(){return ()=>{};}}, onReady});
+    });
+    window.caption = () => {
+      const bar = document.querySelector('.w-place-controls');
+      return [bar.parentElement.ariaLabel, bar.dataset.carries, bar.offsetHeight,
+        getComputedStyle(bar, '::before').content.includes('Field guide')];
+    };
+  })()`);
+  assert.deepEqual(await tab.evaluate('caption()'), ['Field guide','folder',44,false]);
+  await tab.evaluate("document.querySelector('[data-k=up]').click()");
+  await tab.waitFor("document.querySelector('.w-place-body h3').textContent === 'Documents'");
+  assert.deepEqual(await tab.evaluate('caption()'), ['Field guide','folder',44,true]);
+});
+
 test('canvas fits the settled viewport until navigation and Home uses the current size', async t => {
   const css = readFileSync(new URL('../../../../ui/ui-base/src/web_components.css', import.meta.url), 'utf8');
   const tab = await fixture(t, `

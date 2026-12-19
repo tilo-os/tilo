@@ -23,7 +23,7 @@ use winit::keyboard::{Key, NamedKey};
 
 use tilo_ui_base::dnd::DRAG_START_THRESHOLD_PX;
 
-use crate::widget::arrange::{Part, Stack};
+use crate::widget::arrange::{Distribute, Part, Stack};
 use tilo_ui_base::theme::Theme;
 use tilo_ui_base::tokens::Rhythm;
 use tilo_ui_base::{widget::Decorator, widget::DrawChild, widget::Element, widget::Widget};
@@ -115,6 +115,13 @@ impl DragSource {
             cursor: Point::ZERO,
             dirty: true,
         }
+    }
+
+    /// Centre a label in a handle that takes the whole height of its band.
+    #[must_use]
+    pub(super) fn centered(mut self) -> Self {
+        self.column = self.column.fill_height().distribute(Distribute::Center);
+        self
     }
 
     fn links_resource(&self) -> bool {

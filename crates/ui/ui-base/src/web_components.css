@@ -5057,9 +5057,24 @@ button.w-quote-lines:hover .w-quote-body { color: inherit; }
     & > .w-place-controls > .w-row { align-self: flex-end; }
   }
 }
-.w-place-controls { transition: opacity var(--tilo-fade, 120ms) ease; }
+.w-place-controls[data-caption]::before {
+  content: attr(data-caption) / "";
+  zoom: var(--place-reading-scale, 1);
+  flex: 1 1 0;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--tilo-text-dim);
+  font-size: 12px;
+  line-height: 1.4;
+  unicode-bidi: plaintext;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .w-place-controls > * { transition: opacity var(--tilo-fade, 120ms) ease; }
+}
 @media (hover: hover) {
-  .w-canvas-place:not(:hover,:focus-within) > .w-place-controls { opacity: 0; }
+  .w-canvas-place:not(:hover,:focus-within) > .w-place-controls > * { opacity: 0; }
 }
 [data-carries] { cursor: grab; }
 [data-carries]:active { cursor: grabbing; }
