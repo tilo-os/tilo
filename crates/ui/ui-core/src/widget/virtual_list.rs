@@ -765,6 +765,7 @@ impl VirtualRows {
         let now = tilo_ui_base::motion::frame_now();
         let width = self.rect.width();
         let before = self.viewport.offset();
+        let index = self.reveal_index(index);
         match self
             .scroll
             .reveal(&mut self.viewport, index, width, self.motion, now)
@@ -1439,6 +1440,21 @@ impl VirtualRows {
         true
     }
 
+    /// A grid splits one line's height among its cards. Nearest must see the
+    /// leading share when scrolling up and the trailing share when scrolling
+    /// down, whichever column the reader asked for.
+    fn reveal_index(&self, index: usize) -> usize {
+        if self.grid_columns() == 1 {
+            return index;
+        }
+        let line = self.whole_lines(index..index.saturating_add(1));
+        if self.row_top(index) < self.viewport.offset() {
+            line.start
+        } else {
+            line.end.saturating_sub(1)
+        }
+    }
+
     fn scroll_to_index(&mut self, index: usize) {
         // A list as tall as its rows does not scroll: the view around it shows the row.
         if !self.scrolls_itself() {
@@ -1446,8 +1462,9 @@ impl VirtualRows {
             self.visible_window_changed();
             return;
         }
+        let edge = self.reveal_index(index);
         self.viewport
-            .scroll_to_index(index, ScrollAlignment::Nearest);
+            .scroll_to_index(edge, ScrollAlignment::Nearest);
         self.note_scrolled();
         self.visible_window_changed();
         self.note_end_reached();
@@ -1481,12 +1498,15 @@ impl VirtualRows {
     /// Ask the views that scroll around this list to show the row at `index`, where it is laid
     /// out ([`tilo_ui_base::widget::reveal`]).
     fn reveal_row(&self, index: usize) {
-        let (Some(top), Some(height)) = (
-            self.viewport.item_top(index),
-            self.viewport.item_height(index),
-        ) else {
+        let line = self.whole_lines(index..index.saturating_add(1));
+        let Some(top) = self.viewport.item_top(line.start) else {
             return;
         };
+        let bottom = self
+            .viewport
+            .item_top(line.end)
+            .unwrap_or_else(|| self.viewport.content_extent() - self.viewport.edges().1);
+        let height = bottom - top;
         let y = self.rect.y0 + self.end_slack() + top - self.viewport.offset();
         tilo_ui_base::widget::reveal(
             std::ptr::from_ref::<dyn Widget>(self),

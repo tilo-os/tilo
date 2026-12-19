@@ -1176,6 +1176,58 @@ fn assert_lines_whole(window: &Driver, gap: f64, what: &str) {
     }
 }
 
+/// A screen reader can reach a mounted card beyond the clip. It has no wheel
+/// to finish revealing the rest of the line after ScrollIntoView.
+#[test]
+fn a_reader_reveals_a_whole_card_in_either_direction() {
+    let _settled = tilo_ui_base::motion::testing::settled();
+    let library = Rc::new(RefCell::new(Library {
+        keys: (0..10_000).map(|card| format!("card {card}")).collect(),
+        asked: Vec::new(),
+        changes: Vec::new(),
+    }));
+    let props = MediaGridProps::from_source(&mut Grid(library)).expect("the grid reads");
+    let mut window = Driver::for_root(
+        tilo_ui_app::State::new(),
+        MediaGrid::from_props("library", props),
+        (1280, 700),
+        Theme::dark(),
+    );
+    assert!(settle_within(&mut window, 600));
+    let shown = shown_cards(&window);
+    let first_below = shown
+        .iter()
+        .find(|(_, rect)| rect.y0 >= 700.0)
+        .expect("a line mounted below the viewport")
+        .0;
+    let last_above = shown
+        .iter()
+        .take_while(|(_, rect)| rect.y0 == shown[0].1.y0)
+        .last()
+        .expect("a first line")
+        .0;
+    assert!(last_above > 0);
+    for index in [first_below, last_above, first_below] {
+        let name = format!("card {index}");
+        window
+            .perform_semantic_named(
+                &name,
+                Some(&format!("key:{name}")),
+                &tilo_ui_base::a11y::Action::ScrollIntoView,
+            )
+            .expect("the reader can address the mounted card");
+        assert!(settle_within(&mut window, 600));
+        let (_, rect) = shown_cards(&window)
+            .into_iter()
+            .find(|(at, _)| *at == index)
+            .expect("the requested card stays mounted");
+        assert!(
+            rect.y0 >= -0.5 && rect.y1 <= 700.5,
+            "{name} must be fully visible after one request: {rect:?}"
+        );
+    }
+}
+
 /// Ten thousand cards, scrolled by a reader's own scroll-into-view to the middle and the end:
 /// the lines run on whole at every width, no card clips or overlaps another, and the last card
 /// stands whole in the window.
