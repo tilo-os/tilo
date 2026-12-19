@@ -66,7 +66,7 @@ impl VirtualRows {
             });
             return (!in_view).then_some(Jump::Unread);
         }
-        (!self.at_end).then_some(Jump::Present)
+        (!self.at_end && !self.returning).then_some(Jump::Present)
     }
 
     pub(super) fn jump_to_unread(&mut self) {
@@ -86,9 +86,37 @@ impl VirtualRows {
 
     pub(super) fn jump_to_present(&mut self) {
         tilo_ui_base::motion::note_source(tilo_ui_base::tokens::MotionSource::Pointer);
-        self.at_end = true;
+        self.scroll.momentum.stop();
         let _ = self.scroll.to.take_over(tilo_ui_base::motion::frame_now());
-        self.set_scroll_offset(self.viewport.max_offset());
+        self.return_to_end();
+        self.layout_dirty = true;
+    }
+
+    pub(super) fn return_to_end(&mut self) {
+        use tilo_ui_base::motion::{ScrollJump, frame_now};
+        use tilo_ui_base::tokens::MotionSource;
+        use vello::kurbo::Vec2;
+
+        let from = self.viewport.offset();
+        let end = self.viewport.max_offset();
+        let height = self.viewport.viewport();
+        // Keep nearby context in motion. Do not mount screens of unrelated
+        // messages on a long return, even when the list is virtualized.
+        self.returning = height > 0.0
+            && (self.returning || end - from <= 1.5 * height)
+            && self.scroll.to.go_from(
+                Vec2::new(0.0, from),
+                Vec2::new(0.0, end),
+                Vec2::new(self.rect.width(), height),
+                self.motion,
+                MotionSource::Pointer,
+                frame_now(),
+            ) == ScrollJump::Glide;
+        if !self.returning {
+            let _ = self.scroll.to.take_over(frame_now());
+            self.set_scroll_offset(end);
+            self.at_end = true;
+        }
     }
 
     /// The pill becomes the control the keyboard or a reader is on: Return or Space takes it, as

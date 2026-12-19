@@ -1383,6 +1383,78 @@ fn a_transcript_offers_the_way_to_what_is_unread_or_to_what_is_now() {
     assert_eq!(reading.jump(), None);
 }
 
+#[test]
+fn returning_to_a_nearby_reply_tracks_growth_and_yields_to_the_wheel() {
+    use tilo_process_services::time::testing::with_monotonic_time;
+    let start = tilo_process_services::time::now();
+    let at = |ms| start + Duration::from_millis(ms);
+    let doc = AutoCommit::new();
+    let mut list = VirtualList::from_items(
+        (0..300_u32).collect(),
+        40.0,
+        |item| *item,
+        |_, _, _| Box::new(tilo_ui_base::widget::Spacer::fixed(40.0)) as Element,
+    )
+    .unwrap()
+    .with_viewport_height(200.0)
+    .following_end();
+    let _ = lay_out(&mut list, 300.0);
+    let end = list.scroll_offset();
+    let back = end - 120.0;
+    with_monotonic_time(start, || {
+        list.set_scroll_offset(back);
+        let _ = lay_out(&mut list, 300.0);
+        assert!(list.press_pill());
+        let _ = lay_out(&mut list, 300.0);
+        assert_eq!(list.scroll_offset(), back);
+        assert!(list.jump().is_none());
+    });
+    with_monotonic_time(at(40), || {
+        list.update(&doc, &automerge::ROOT);
+        let drawn = list.scroll_offset();
+        assert!(
+            drawn > back && drawn < end,
+            "{drawn} between {back} and {end}"
+        );
+        list.update_model_changes(
+            &[ListModelChange::RowsInserted {
+                index: 300,
+                count: 1,
+            }],
+            |model| model.push(300, 300).unwrap(),
+        );
+        let _ = lay_out(&mut list, 300.0);
+        assert_eq!(list.scroll_offset(), drawn);
+    });
+    with_monotonic_time(at(500), || {
+        list.update(&doc, &automerge::ROOT);
+        let _ = lay_out(&mut list, 300.0);
+        assert!(list.is_at_end());
+        assert!(list.scroll_offset() > end);
+        assert_eq!(list.scroll_offset(), list.max_scroll_offset());
+        list.set_scroll_offset(back);
+        let _ = lay_out(&mut list, 300.0);
+        assert!(list.press_pill());
+    });
+    let reading = with_monotonic_time(at(540), || {
+        list.update(&doc, &automerge::ROOT);
+        let (tree, node) = lay_out(&mut list, 300.0);
+        let wheel = WindowEvent::MouseWheel {
+            device_id: winit::event::DeviceId::dummy(),
+            delta: winit::event::MouseScrollDelta::PixelDelta((0.0, 0.0).into()),
+            phase: winit::event::TouchPhase::Moved,
+        };
+        dispatch(&mut list, &wheel, &tree, node);
+        list.scroll_offset()
+    });
+    with_monotonic_time(at(1000), || {
+        list.update(&doc, &automerge::ROOT);
+        let _ = lay_out(&mut list, 300.0);
+        assert_eq!(list.scroll_offset(), reading);
+        assert!(list.jump().is_some());
+    });
+}
+
 /// Reading a list to its end tells its view once, and staying there tells nothing more: the
 /// page such a list asks for at its end is asked for once per arrival there, never once a
 /// frame and never by the frames a long list lays out while the person reads its last row.

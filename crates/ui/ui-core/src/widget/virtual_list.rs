@@ -475,6 +475,9 @@ pub struct VirtualRows {
     fit_shown: FitShown,
     follow_end: bool,
     at_end: bool,
+    /// The reader asked for the live end. Its offset can still change
+    /// as the jump row goes away or the next lines arrive.
+    returning: bool,
     last_tick: Option<Instant>,
     last_anchor: Option<SparseAnchor<ListKey>>,
     requested_range: Option<Range<usize>>,
@@ -692,6 +695,7 @@ impl VirtualRows {
             fit_shown: FitShown::Unplaced,
             follow_end: false,
             at_end: false,
+            returning: false,
             last_tick: None,
             last_anchor: None,
             requested_range: None,
@@ -765,6 +769,7 @@ impl VirtualRows {
         let now = tilo_ui_base::motion::frame_now();
         let width = self.rect.width();
         let before = self.viewport.offset();
+        self.returning = false;
         let index = self.reveal_index(index);
         match self
             .scroll
@@ -930,7 +935,11 @@ impl VirtualRows {
 
     fn follow_scroll_to(&mut self, now: Instant) {
         if let Some(at) = self.scroll.follow(now) {
-            self.set_scroll_offset(at);
+            self.apply_scroll_offset(at);
+            if self.returning && self.scroll.to.target().is_none() {
+                self.returning = false;
+                self.set_scroll_offset(self.viewport.max_offset());
+            }
         }
     }
 
@@ -1439,6 +1448,21 @@ impl VirtualRows {
     }
 
     fn keep_end(&mut self) -> bool {
+        if self.returning {
+            let end = self.viewport.max_offset();
+            if !self.motion.reduced()
+                && self
+                    .scroll
+                    .to
+                    .target()
+                    .is_some_and(|target| (target.y - end).abs() < END_SLACK)
+            {
+                return false;
+            }
+            let before = self.viewport.offset();
+            self.return_to_end();
+            return self.viewport.offset().to_bits() != before.to_bits();
+        }
         if !(self.follow_end && self.at_end) {
             return false;
         }
@@ -1607,6 +1631,14 @@ impl VirtualRows {
     }
 
     pub fn set_scroll_offset(&mut self, offset: f64) {
+        if self.returning {
+            self.returning = false;
+            let _ = self.scroll.to.take_over(tilo_ui_base::motion::frame_now());
+        }
+        self.apply_scroll_offset(offset);
+    }
+
+    fn apply_scroll_offset(&mut self, offset: f64) {
         let before = self.viewport.offset();
         self.viewport.set_offset(offset);
         if (self.viewport.offset() - before).abs() <= f64::EPSILON {
@@ -2872,6 +2904,10 @@ impl Widget for VirtualRows {
             .take_over(tilo_ui_base::motion::frame_now())
             .is_some()
         {
+            if self.returning {
+                self.returning = false;
+                self.layout_dirty = true;
+            }
             self.refresh_anchor();
         }
         if self.handle_scrollbar_event(event, ctx.scale_factor) {
