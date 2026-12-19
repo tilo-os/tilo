@@ -158,7 +158,11 @@ fn matches_view(key: Text) -> Bool {
     } else if key == "strips" {
         shown_style() == "so.tilo.shell:strips"
     } else {
-        shown_style() == "so.tilo.shell:desktop" and bar_is_traditional(shell) == (key == "macos")
+        // Both use the same window manager. A custom desktop with a Tilo
+        // dock must still be able to choose the Windows taskbar or macOS menus.
+        shown_style() == "so.tilo.shell:desktop"
+            and (key == "windows" and shell.preset == .windows
+                or key == "macos" and shell.preset == .macos)
     }
 }
 

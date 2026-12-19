@@ -517,6 +517,7 @@ action set_bar_size(s: Shell, size: Size) (label: "Bar size: {size}", group: "To
 action show_bar(s: Shell, on: Bool (label: "Shown") = not s.bar_shown) (
     icon: .panel_top,
     label: "Show the top bar",
+    group: "Top bar",
     on: s.bar_shown,
 ) {
     s.bar_shown = on
@@ -573,8 +574,9 @@ action set_dock_size(s: Shell, size: Size) (label: "Dock size: {size}", group: "
 /// Shows or hides the dock: the one control that turns it on and off, so a person sees
 /// whether it is on where they press it.
 action show_dock(s: Shell, on: Bool (label: "Shown") = not s.dock_shown) (
-    icon: .panel_bottom,
+    icon: .layout_grid,
     label: "Show the dock",
+    group: "Dock",
     on: s.dock_shown,
 ) {
     s.dock_shown = on

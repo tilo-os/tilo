@@ -609,8 +609,6 @@ d-moh3hzne = Glocke
     .w-questions-waiting = { $name }, { $asked } Fragen warten
 
 d-fniigjed = Einstellungen der Sicht
-
-d-xal44skw = Layoutübersicht
     .w-desktop-layout = Schreibtischlayout
     .w-your-apps-stay-open-when-you = Deine Apps bleiben beim Wechsel geöffnet.
     .w-edit-desktop = Schreibtisch bearbeiten
@@ -760,6 +758,10 @@ d-dpqvjh2f = Launcher
     .w-open = Öffnen
 
 d-outvdzmi = Layouts
+    .w-desktop-layout = Schreibtischlayout
+    .w-your-apps-stay-open-when-you = Deine Apps bleiben beim Wechsel geöffnet.
+    .w-edit-desktop = Schreibtisch bearbeiten
+    .w-other-layouts = Weitere Layouts
     .w-bars-and-docks = Leisten und Docks
 
 d-5q3okayl = Layoutkarte
@@ -1406,6 +1408,10 @@ d-zlo3t3an = Aufnahmestatus
     .w-capture-in-progress = Aufnahme läuft
 
 d-fcxy4mu5 = Shell-Ansicht
+    .w-desktop-layout = Schreibtischlayout
+    .w-your-apps-stay-open-when-you = Deine Apps bleiben beim Wechsel geöffnet.
+    .w-layout = Layout
+    .w-other-layouts = Weitere Layouts
     .w-edit-desktop = Schreibtisch bearbeiten
     .w-new-workspace = Neuer Arbeitsbereich
     .w-join-a-workspace = Einem Arbeitsbereich beitreten

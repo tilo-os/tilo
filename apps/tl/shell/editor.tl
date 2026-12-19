@@ -641,7 +641,8 @@ view edit_panel(
     low: Bool,
 ) {
     state dock_page: Int = 0
-    let dock_selected = s.editing != "windows" and s.editing != "bar"
+    let desktop = s.editing == "windows" or s.editing == "layout"
+    let dock_selected = not desktop and s.editing != "bar"
     // The bar and a dock may occupy the same edge. Shift the inspector
     // towards the free edge, or shorten the scrolling page if both are full.
     let stacked = compact
@@ -662,14 +663,14 @@ view edit_panel(
         s.dock_items.find(i -> i.key == s.editing_shortcut)
             ?? unfiled_running(s).find(i -> i.key == s.editing_shortcut)
     }
-    let room = if compact and dock_selected and picked == .none {
+    let room = if desktop or compact and dock_selected and picked == .none {
         (available - 44.0).max(100.0)
     } else { available }
     // Size the extra dock inspector for the longest of its three pages.
     // Keep the tabs still when switching, and scroll long shortcut lists.
-    let page_height = if s.editing == "windows" {
-        // A preset row, two rows of window choices and two switches. Leave the rest of the workspace visible.
-        let height = if compact { 384.0 } else { 404.0 }
+    let page_height = if desktop {
+        // Keep the tab buttons stationary when the page changes.
+        let height = if compact { 368.0 } else { 404.0 }
         room.min(height * (space.rem / 14.0).max(1.0))
     } else if picked != .none {
         let height = if compact {
@@ -686,6 +687,7 @@ view edit_panel(
     // A dock removed during preview no longer has an inspector.
     if s.editing == "" {
         let resume = if previewing == "windows"
+            or previewing == "layout"
             or previewing == "bar"
             or s.docks.any(d -> d.id() == previewing) {
             previewing
@@ -723,7 +725,7 @@ view edit_panel(
             ui.FloatingPanel(width: width) {
                 header: {
                     row(gap: if width < 216.0 { .none } else { .tight }, align: .center) {
-                        let active = if s.editing == "windows" {
+                        let active = if desktop {
                             std.say("Desktop")
                         } else if s.editing == "bar" {
                             std.say("Top bar")
@@ -732,7 +734,7 @@ view edit_panel(
                         }
                         // Move the selected element from the inspector on small screens.
                         // The dock keeps its real size and every shortcut stays reachable.
-                        let grip = compact and s.editing != "windows"
+                        let grip = compact and not desktop
                         if grip {
                             let address = if s.editing == "bar" {
                                 viewing.id()
@@ -741,8 +743,8 @@ view edit_panel(
                         }
                         let inline_add = width >= 272.0 and not grip
                         ui.MenuButton(active, role: .plain) {
-                            ui.MenuItem("Desktop", checked: s.editing == "windows") {
-                                on choose: edit_desktop(s, "windows")
+                            ui.MenuItem("Desktop", checked: desktop) {
+                                on choose: edit_desktop(s, "layout")
                             }
                             ui.MenuItem("Top bar", checked: s.editing == "bar") {
                                 on choose: edit_desktop(s, "bar")
@@ -796,7 +798,16 @@ view edit_panel(
                 body: {
                     stack(gap: .related) {
                         // Keep the section switch reachable above a long list of shortcuts.
-                        if dock_selected and picked == .none {
+                        if desktop {
+                            ui.ToggleGroup(fill: true) {
+                                ui.Segment("Layout", chosen: s.editing == "layout") {
+                                    on press: edit_desktop(s, "layout")
+                                }
+                                ui.Segment("Style", chosen: s.editing == "windows") {
+                                    on press: edit_desktop(s, "windows")
+                                }
+                            }
+                        } else if dock_selected and picked == .none {
                             ui.ViewTabs(label: "Dock", selected: dock_page) {
                                 ui.Segment("Style")
                                 ui.Segment("Size")
@@ -819,6 +830,8 @@ view edit_panel(
                                         if let item = picked {
                                             let keys = saved_shortcuts(s, selected).map(i -> i.key)
                                             shortcut_tools(s, item, selected, keys)
+                                        } else if s.editing == "layout" {
+                                            workspace_gallery(viewing, panel_width: width)
                                         } else if s.editing == "windows" {
                                             edit_windows(s, width)
                                         } else if s.editing == "bar" {

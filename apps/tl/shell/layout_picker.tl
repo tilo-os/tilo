@@ -29,20 +29,33 @@ view layouts(s: Shell) {
     }
 }
 
-view workspace_gallery(v: Viewing) {
-    section("Desktop layout") {
-        row(align: .center, gap: .related, wrap: true) {
-            ui.Text("Your apps stay open when you switch.", role: .caption, secondary: true)
-            spacer
-            ui.Button("Edit desktop", icon: .settings, size: .small) {
-                on press: edit_desktop(shell, "dock")
+view workspace_gallery(v: Viewing, panel_width: Float = 0.0) {
+    stack(gap: .related) {
+        if panel_width == 0.0 {
+            row(align: .center, gap: .related, wrap: true) {
+                ui.Text("Desktop layout", role: .subheading)
+                spacer
+                ui.Button("Edit desktop", icon: .sliders_horizontal, role: .plain) {
+                    on press: edit_desktop(shell, "layout")
+                }
             }
         }
-        grid(min: 16rem, gap: .sibling) {
-            for key in workspace_views() {
-                workspace_choice(v, key)
+        if panel_width > 0.0 {
+            // Keep all four choices together in the inspector. Let large text
+            // and side docks collapse the grid before labels get cut off.
+            grid(columns: if panel_width >= 17.0 * space.rem { 2 } else { 1 }, gap: .sibling) {
+                for key in workspace_views() {
+                    workspace_choice(v, key, panel_width)
+                }
+            }
+        } else {
+            grid(min: 16rem, gap: .sibling) {
+                for key in workspace_views() {
+                    workspace_choice(v, key, 0.0)
+                }
             }
         }
+        ui.Text("Your apps stay open when you switch.", role: .caption, secondary: true)
         if styles.installed.offered.any(
             style -> style_listed(style) and not built_in_view(style.style),
         ) {
@@ -99,14 +112,27 @@ fn workspace_scene(key: Text, chosen: Bool) -> List<ui.Shape> {
             ]
     }
     if key == "canvas" {
+        let y = 0.31 - lift
         return base
-            + preview_sheet(0.07, 0.12, 0.33, 0.49, false)
-            + preview_sheet(0.53, 0.34 - lift, 0.39, 0.55, true)
             + [
-                miniature(0.1, 0.33, 0.27, 0.09, .accent),
-                miniature(0.4, 0.36, 0.13, 0.03, .muted),
-                miniature(0.13, 0.7, 0.26, 0.17, .surface),
-                miniature(0.16, 0.76, 0.15, 0.04, .track),
+                miniature(0.06, 0.09, 0.38, 0.56, .surface),
+                miniature(0.1, 0.16, 0.2, 0.05, .muted),
+                miniature(0.1, 0.28, 0.29, 0.05, .track),
+                miniature(0.08, 0.38, 0.34, 0.11, .accent),
+                miniature(0.1, 0.54, 0.23, 0.05, .track),
+                ui.Shape.line(x1: 0.42, y1: 0.435, x2: 0.55, y2: y + 0.14, stroke: .accent),
+                miniature(0.54, y, 0.41, 0.58, .surface),
+                miniature(0.57, y + 0.05, 0.35, 0.34, .info),
+                ui.Shape.ellipse(
+                    cx: 0.66,
+                    cy: y + 0.16,
+                    rx: 0.045,
+                    ry: 0.073,
+                    fill: .some(.surface),
+                ),
+                miniature(0.57, y + 0.45, 0.2, 0.05, .muted),
+                miniature(0.15, 0.73, 0.29, 0.17, .surface),
+                miniature(0.19, 0.79, 0.15, 0.04, .track),
             ]
     }
     let mac = key == "macos"
@@ -156,12 +182,14 @@ fn workspace_scene(key: Text, chosen: Bool) -> List<ui.Shape> {
                     if mac or tilo { 0.85 } else { 0.865 },
                     0.05,
                     0.09,
-                    if i == 1.0 { .accent } else { .muted },
+                    if i == 0.0 {
+                        .accent
+                    } else if i == 1.0 { .warning } else if i == 3.0 { .success } else { .info },
                 ),
             )
 }
 
-view workspace_choice(v: Viewing, key: Text) {
+view workspace_choice(v: Viewing, key: Text, panel_width: Float) {
     let chosen = matches_view(key)
     let name = workspace_view_name(key)
     let description = if key == "canvas" {
@@ -174,22 +202,41 @@ view workspace_choice(v: Viewing, key: Text) {
     ui.Card(accessible_name: name, selected: chosen) {
         on activate: use_workspace_view(v, key)
         body: {
-            row(align: .center, gap: .related) {
-                ui.Drawing(
-                    workspace_scene(key, chosen),
-                    meaning: .decoration,
-                    motion: .brisk,
-                    width: .some(94.0),
-                    height: .some(58.0),
-                )
-                stack(gap: .tight, fill) {
-                    row(gap: .tight, align: .center) {
-                        ui.Text(name, role: .label, fill)
+            if panel_width > 0.0 {
+                let wide = panel_width >= 340.0
+                stack(gap: if wide { .related } else { .tight }, align: .center) {
+                    ui.Drawing(
+                        workspace_scene(key, chosen),
+                        meaning: .decoration,
+                        motion: .brisk,
+                        width: .some(if wide { 112.0 } else { 78.0 }),
+                        height: .some(if wide { 69.0 } else { 48.0 }),
+                    )
+                    row(align: .center, distribute: .center, gap: .tight) {
+                        ui.Text(name, role: .label)
                         if chosen {
                             ui.Icon(.circle_check, accent: true, size: .small)
                         }
                     }
-                    ui.Text(description, role: .caption, secondary: true)
+                }
+            } else {
+                row(align: .center, gap: .related) {
+                    ui.Drawing(
+                        workspace_scene(key, chosen),
+                        meaning: .decoration,
+                        motion: .brisk,
+                        width: .some(94.0),
+                        height: .some(58.0),
+                    )
+                    stack(gap: .tight, fill) {
+                        row(gap: .tight, align: .center) {
+                            ui.Text(name, role: .label, fill)
+                            if chosen {
+                                ui.Icon(.circle_check, accent: true, size: .small)
+                            }
+                        }
+                        ui.Text(description, role: .caption, secondary: true)
+                    }
                 }
             }
         }

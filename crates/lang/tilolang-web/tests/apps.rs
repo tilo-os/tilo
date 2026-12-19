@@ -2386,6 +2386,67 @@ fn moving_shortcuts_in_the_inspector_and_on_the_dock_changes_one_order() {
 }
 
 #[test]
+fn desktop_editor_switches_layout_and_returns_to_the_same_choices_after_preview() {
+    let files = files_json(&app_files());
+    let mut page = open(
+        &files,
+        "apps/tl/shell",
+        r#"{"scenario":"choosing a desktop layout","width":1280,"height":800}"#,
+    );
+    let shell = handle(&page);
+    let press = |page: &Json, name: &str| {
+        let label = format!(r#"aria-label="{name}""#);
+        let tag = page["body"]
+            .as_str()
+            .expect("desktop")
+            .split('<')
+            .find(|tag| tag.contains(&label) && tag.contains("data-ev="))
+            .unwrap_or_else(|| panic!("missing {name}"));
+        fire(shell, tag)
+    };
+    // The session already shows a floating desktop at startup. Choosing
+    // Windows must still apply its taskbar and square maximize control.
+    assert!(page["body"].as_str().unwrap().split('<').any(|tag| {
+        tag.contains(r#"aria-label="Maximize""#) && tag.contains(r#"data-icon="square""#)
+    }));
+    for name in ["Canvas", "Strips", "Windows", "macOS"] {
+        assert!(page["body"].as_str().unwrap().split('<').any(|tag| {
+            tag.contains("w-card") && tag.contains(&format!(r#"aria-label="{name}""#))
+        }));
+    }
+    page = press(&page, "macOS");
+    let desk = page["body"].as_str().unwrap();
+    assert!(desk.contains("window-light close"));
+    assert!(desk.contains("Q3 plan"));
+    page = press(&page, "Preview");
+    assert!(!page["body"].as_str().unwrap().contains("w-card selected"));
+    let resume = page["body"]
+        .as_str()
+        .unwrap()
+        .split("<button")
+        .find(|tag| {
+            tag.split("</button>")
+                .next()
+                .unwrap()
+                .contains("Edit desktop")
+        })
+        .expect("return to editor");
+    page = fire(shell, resume);
+    let restored = page["body"].as_str().unwrap();
+    assert!(restored.contains(r#"aria-label="Canvas""#));
+    assert!(
+        restored
+            .split('<')
+            .any(|tag| tag.contains("w-card selected") && tag.contains(r#"aria-label="macOS""#))
+    );
+    page = press(&page, "Windows");
+    let desk = page["body"].as_str().unwrap();
+    assert!(desk.contains("Q3 plan"));
+    assert!(!desk.contains("window-light close"));
+    assert!(tilolang_web::app_close(shell));
+}
+
+#[test]
 fn desktop_editor_changes_window_controls_without_switching_presets() {
     let files = files_json(&app_files());
     let mut page = open(

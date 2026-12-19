@@ -1713,6 +1713,12 @@ file = "apps/tl/shell/0145-choosing-a-desktop-style.scenario.tl"
 title = "choosing a desktop style"
 
 [[scenario]]
+name = "shell/choosing-a-desktop-layout"
+app = "shell"
+file = "apps/tl/shell/0146-choosing-a-desktop-layout.scenario.tl"
+title = "choosing a desktop layout"
+
+[[scenario]]
 name = "shortcuts/a-shortcut-being-written"
 app = "shortcuts"
 file = "apps/tl/shortcuts/0001-a-shortcut-being-written.scenario.tl"
