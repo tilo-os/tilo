@@ -1740,9 +1740,11 @@ impl ServerAgents {
                 going::Entered::Goes(going) => {
                     // What was written while the agent works there reaches the turn that goes,
                     // which answers it: this answer stands until that turn ended.
-                    if going.reach_read(turn.clone(), self.going.reading()) == going::Handed::Taken
-                    {
-                        going.stopped_by(Arc::clone(&stop));
+                    let handed = going.reach_read(turn.clone(), self.going.reading());
+                    if matches!(handed, going::Handed::Taken | going::Handed::Already) {
+                        if handed == going::Handed::Taken {
+                            going.stopped_by(Arc::clone(&stop));
+                        }
                         going.ended().await;
                         return Ok(tilo_workspace_service::work::Started::Taken(Value::Null));
                     }

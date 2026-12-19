@@ -84,6 +84,8 @@ pub(super) struct Reading(u64);
 pub(super) enum Handed {
     /// The turn that goes has it, and goes on with it at its next step.
     Taken,
+    /// This message is already part of the current turn.
+    Already,
     /// It is nothing that turn takes.
     Left,
     /// It was read before that turn began or last went on, so it may be older than what the
@@ -152,10 +154,14 @@ impl Going {
         // Held from here on, as `take` holds it while the turn goes on: what is handed is
         // judged against the turn as it stands, never against one half moved.
         let mut came = self.came.lock_recover();
-        if self.had.lock_recover().contains(&turn.ask)
-            || came.iter().any(|held| held.ask == turn.ask)
-        {
-            return Handed::Left;
+        // The same message can reach the trigger in several document changes.
+        // Match the item that names its answer lease, even after a later edit.
+        let Ask::Triggered(incoming) = &turn.ask;
+        let same = |Ask::Triggered(held): &Ask| {
+            held.app == incoming.app && held.kind == incoming.kind && held.item == incoming.item
+        };
+        if self.had.lock_recover().iter().any(same) || came.iter().any(|held| same(&held.ask)) {
+            return Handed::Already;
         }
         if reading.is_some_and(|reading| self.moved.load(Ordering::SeqCst) > reading.0) {
             return Handed::Stale;
@@ -450,6 +456,29 @@ pub(super) mod tests {
         assert!(matches!(turns.enter("w", &wrote("third")), Entered::Closed));
     }
 
+    #[test]
+    fn another_change_to_one_message_is_not_a_follow_up() {
+        let turns = Arc::new(Turns::default());
+        let held = begun(&turns, &wrote("first"));
+        let changed = |item| {
+            let mut turn = wrote(item);
+            let Ask::Triggered(place) = &mut turn.ask;
+            place.change = "later".to_owned();
+            turn
+        };
+        assert_eq!(
+            held.reach_read(changed("first"), turns.reading()),
+            Handed::Already
+        );
+        assert!(!held.waiting());
+        assert!(held.reach(wrote("second")));
+        assert_eq!(
+            held.reach_read(changed("second"), turns.reading()),
+            Handed::Already
+        );
+        assert_eq!(held.take().len(), 1);
+    }
+
     /// A turn that went on with what its person wrote next is not handed the message it left:
     /// a look that read while it still answered that one would have it go back to it.
     #[test]
@@ -488,12 +517,12 @@ pub(super) mod tests {
         assert!(!held.waiting());
         assert_eq!(
             held.reach_read(wrote("second"), before),
-            Handed::Left,
+            Handed::Already,
             "its own ask is nothing to hand it, whenever it was read"
         );
         let since = turns.reading();
         assert_eq!(held.reach_read(wrote("third"), since), Handed::Taken);
-        assert_eq!(held.reach_read(wrote("third"), since), Handed::Left);
+        assert_eq!(held.reach_read(wrote("third"), since), Handed::Already);
         assert_eq!(held.take().len(), 1);
     }
 
