@@ -2534,13 +2534,16 @@ fn unread_boundary(
     sent_here: Bool,
     me: Actor,
 ) -> Option<chat.Message> {
-    if not sent_here or unseen == .none or said.len() < 2 or said.last() != unseen {
+    if not sent_here or unseen == .none or said.len() < 2 {
         return unseen
     }
-    if let answer = unseen {
-        if let prompt = answer.reply_to {
-            if answer.turn != ""
-                and said.at(said.len() - 2) == .some(prompt)
+    // The unread cursor identifies a row, but need not carry a loaded Chat resource.
+    // Only read the records held by this conversation.
+    if let answer = said.last() {
+        if let prompt = said.at(said.len() - 2) {
+            if unseen == .some(answer)
+                and answer.turn != ""
+                and answer.reply_to == .some(prompt)
                 and created(prompt)?.who == me {
                 return .none
             }
