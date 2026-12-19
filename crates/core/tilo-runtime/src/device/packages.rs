@@ -31,6 +31,9 @@ use tilo_lock::MutexRecover as _;
 
 use super::control::DeviceContent;
 
+mod fetches;
+use fetches::Fetches;
+
 /// The provider the cache's actions are published under.
 pub use package_actions::PROVIDER;
 
@@ -1127,11 +1130,14 @@ pub(crate) fn follow(
         // installs is fetched then, as any later change to what it names is.
         let mut holds = workspaces.copies().holds_changed();
         let mut installed_here = cache.writer.held.subscribe();
+        let mut fetches = Fetches::default();
         loop {
+            let opened = workspaces.copies().members_held().notified_owned();
+            fetches.begin();
             let mut flatpaks = std::collections::BTreeSet::new();
             let mut apps = std::collections::BTreeSet::new();
             for summary in workspaces.copies().list().await {
-                let named = cache.keep_named(&workspaces, &summary.workspace).await;
+                let named = cache.keep_named(&workspaces, &summary.workspace, &mut fetches).await;
                 flatpaks.extend(named.flatpaks);
                 apps.extend(named.apps);
             }
@@ -1145,7 +1151,10 @@ pub(crate) fn follow(
                     cache.drop_followed_not_named(&apps);
                 });
             }
+            fetches.finish();
             tokio::select! {
+                () = opened, if fetches.opening => {}
+                () = fetches.changed() => {}
                 closed = async {
                     if matches!(
                         changes.recv().await,
@@ -1325,9 +1334,12 @@ impl PackageCache {
         self: &Arc<Self>,
         workspaces: &Arc<super::workspaces::ServiceWorkspaces>,
         workspace: &str,
+        fetches: &mut Fetches,
     ) -> Named {
         #[cfg(test)]
         watched::installing_began();
+        let link = tilo_desktop_model::WorkspaceId::parse(workspace)
+            .and_then(|id| workspaces.copies().member_up(id).ok());
         let Ok(versions) = workspaces.copies().app_versions(workspace).await else {
             // A tree this device cannot read now names nothing it may remove: keep every app.
             return Named {
@@ -1417,26 +1429,19 @@ impl PackageCache {
                 self.install_named_aside(release, bytes, &lists, &registries);
                 continue;
             }
-            // Asked of the workspace; installed when its bytes arrive.
+            if link.is_none()
+                && workspaces
+                    .copies()
+                    .is_member(workspace)
+                    .await
+                    .unwrap_or(true)
+            {
+                // keep_held publishes the tree before serve_member creates the link.
+                fetches.opening = true;
+                continue;
+            }
             self.writer.rows.fetching(&release, 0, None);
-            let mut news = content.subscribe(&route);
-            content.want(&route, &file);
-            let cache = Arc::clone(self);
-            let lists = lists.clone();
-            let registries = Arc::clone(&registries);
-            tilo_rt::part().spawn(async move {
-                while let Some(arrived) = news.recv().await {
-                    if arrived.hash == file
-                        && arrived.state == tilo_workspace_service::content::ContentState::Resolved
-                    {
-                        let cache = Arc::clone(&cache);
-                        installing_aside("app-install", move || {
-                            cache.install_named(&release, &arrived.bytes, &lists, &registries);
-                        });
-                        return;
-                    }
-                }
-            });
+            fetches.ask(content, route, file, link.clone());
         }
         named
     }

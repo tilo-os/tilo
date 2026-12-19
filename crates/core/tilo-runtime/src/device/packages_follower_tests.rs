@@ -1525,7 +1525,7 @@ fn a_package_installed_from_its_file_saves_and_its_edit_is_undone() {
     assert_ne!(installed, release.package, "the rebuild is another package");
 
     tilo_rt::app()
-        .block_on(cache.keep_named(&workspaces, &workspace))
+        .block_on(cache.keep_named(&workspaces, &workspace, &mut super::Fetches::default()))
         .unwrap();
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
     while running(&workspaces, &workspace, APP).package != installed {

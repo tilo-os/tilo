@@ -60,14 +60,27 @@ fn a_phone_fetches_and_runs_an_app_its_workspace_installed_from_a_file() {
     // The phone's device fetched the package from the workspace's host and installed it; the
     // window opens from that install, verified as a launch verifies it.
     let mut window = support::until("the phone opens the app it fetched", || {
+        let apps = phone
+            .apps(&server.workspace)
+            .map_err(|error| format!("{error:#}"))?;
+        let listed = apps
+            .iter()
+            .find(|app| app.key == COUNTER)
+            .ok_or("Counter was removed")?;
+        if listed.pending.is_some() {
+            return Err("Counter is pending".to_owned());
+        }
+        // Wait for the verified install, not a series of short-lived window connections.
+        tilo_runtime::device::package_runs::verified_payload(COUNTER)?;
         let connection = phone
             .window_connection(COUNTER, &server.workspace)
-            .map_err(|error| format!("{error:#}"))?;
-        tilo_phone::view::open(
+            .expect("the phone connects the installed app once");
+        Ok(tilo_phone::view::open(
             COUNTER,
             &server.workspace,
             tilo_phone::view::Records::Workspace(connection),
         )
+        .expect("the fetched app opens on the first attempt"))
     });
     assert_eq!(
         window.app(),
