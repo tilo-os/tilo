@@ -181,16 +181,19 @@ fn the_launcher_offers_the_welcome_cards_and_a_card_runs() {
         .iter()
         .find(|card| card["slug"] == "notes")
         .expect("Notes is installed, so its card stands");
-    let notes_label = notes["label"].as_str().unwrap().to_owned();
-    session
-        .invoke(SHELL_RESOURCE, "search", &Map::new())
-        .expect("the launcher opens");
-    until(
-        &mut session,
-        "the welcome card on the launcher",
-        |session| labels(session).contains(&notes_label),
-    );
-    // The card runs the one published verb the launchpad offers, and the app it names opens.
+    let notes_label = notes["label"].as_str().expect("the card has a label");
+    let launcher = |s: &mut Session| {
+        assert!(s.layout_reading().places.is_empty());
+        s.invoke(SHELL_RESOURCE, "search", &Map::new())
+            .expect("the launcher opens");
+        until(s, "the welcome card on the launcher", |s| {
+            welcome_card(s, notes_label).is_some()
+        });
+    };
+
+    // Exercise the published action on its own. The launcher row pairs it with
+    // close_launcher, so dismiss the suggestions before pressing the frame.
+    launcher(&mut session);
     session
         .invoke(
             SHELL_RESOURCE,
@@ -198,9 +201,129 @@ fn the_launcher_offers_the_welcome_cards_and_a_card_runs() {
             &arguments(json!({ "card": "notes" })),
         )
         .expect("the card runs");
-    until(&mut session, "the window the card opened", |session| {
-        labels(session).contains("Close Notes")
+    session
+        .invoke(
+            "desktop:overlays",
+            "show-surface",
+            &arguments(json!({ "surface": "none" })),
+        )
+        .expect("the launcher closes");
+
+    close_opened_notes(&mut session);
+
+    // Press the actual welcome suggestion too. The installed app row has the same name.
+    launcher(&mut session);
+    crate::common::press_where(&mut session, "the Notes welcome card", |s| {
+        welcome_card(s, notes_label)
     });
+    close_opened_notes(&mut session);
+}
+
+fn only<T>(mut matches: impl Iterator<Item = T>) -> Option<T> {
+    let found = matches.next()?;
+    matches.next().is_none().then_some(found)
+}
+
+fn shell_tree(s: &Session) -> Option<ui::accesskit::TreeUpdate> {
+    only(
+        s.a11y_windows()
+            .into_iter()
+            .filter(|(_, name, _)| name == "Desktop shell"),
+    )
+    .map(|(_, _, tree)| tree)
+}
+
+fn welcome_card(s: &Session, title: &str) -> Option<(f64, f64, f64, f64)> {
+    use ui::accesskit::Role;
+    let tree = shell_tree(s)?;
+    let (_, field) = only(
+        tree.nodes
+            .iter()
+            .filter(|(_, n)| n.role() == Role::TextInput),
+    )?;
+    let mut welcome = false;
+    let mut card = None;
+    for id in field.children() {
+        let (_, row) = tree.nodes.iter().find(|(key, _)| key == id)?;
+        if row.role() == Role::Heading {
+            welcome = row.label() == Some("Welcome");
+        } else if welcome && row.role() == Role::Button && row.label() == Some(title) {
+            if card.is_some() || row.is_disabled() || row.is_hidden() {
+                return None;
+            }
+            card = Some(row.bounds()?);
+        }
+    }
+    let b = card?;
+    Some((b.x0, b.y0, b.width(), b.height()))
+}
+
+fn close_opened_notes(session: &mut Session) {
+    let tab = crate::common::wait_for(session, "the card's Notes window in front", |s| {
+        notes_in_front(s)
+    });
+    crate::common::press_where(session, "Close on the new Notes frame", |s| {
+        if notes_in_front(s) != Some(tab) {
+            return None;
+        }
+        notes_close(&shell_tree(s)?)
+    });
+    until(session, "the opened place to be removed", |s| {
+        !crate::common::tree::holds(s, tab) && crate::common::place(s, tab).is_none()
+    });
+}
+
+// Without a process launcher the shell holds the app's place. The active layout
+// route identifies it even before the app maps a surface into that place.
+fn notes_in_front(session: &Session) -> Option<u64> {
+    if crate::common::shell_here(session) != "none" {
+        return None;
+    }
+    let layout = session.layout_reading();
+    let place = only(layout.places.iter().filter(|p| p.name == "Notes"))?;
+    if place.leaving || place.strip != layout.front {
+        return None;
+    }
+    session.handle().read(|tree| {
+        let route = tilo_session_core::desktop::navigation::active_route(tree)?;
+        let tab = tree.tab(route.tab)?;
+        let app = tilo_desktop_model::apps::canonical_app_id(&tab.tile);
+        (app.as_deref() == Some("so.tilo.notes") && tab.id.to_string() == place.key)
+            .then_some(tab.id)
+    })
+}
+
+// A lone window has no tab. Its frame owns the title and the Close button as siblings.
+fn notes_close(tree: &ui::accesskit::TreeUpdate) -> Option<(f64, f64, f64, f64)> {
+    use ui::accesskit::{Action, Role};
+
+    let (_, frame) = only(tree.nodes.iter().filter(|(_, node)| {
+        node.role() == Role::Group && node.label() == Some("Notes") && !node.children().is_empty()
+    }))?;
+    if frame.is_hidden() || frame.is_disabled() {
+        return None;
+    }
+    let children = tree
+        .nodes
+        .iter()
+        .filter(|(id, _)| frame.children().contains(id));
+    if !children
+        .clone()
+        .any(|(_, n)| n.role() == Role::Label && n.label() == Some("Notes") && !n.is_hidden())
+    {
+        return None;
+    }
+    let (_, close) = only(children.filter(|(_, node)| node.label() == Some("Close")))?;
+    if close.role() != Role::Button
+        || close.is_hidden()
+        || close.is_disabled()
+        || !close.supports_action(Action::Click)
+    {
+        return None;
+    }
+    let b = close.bounds()?;
+    let rect = (b.x0, b.y0, b.width(), b.height());
+    crate::common::on_display(rect, WIDTH, HEIGHT).then_some(rect)
 }
 
 /// The overview answers to the words people use for it: the shell publishes those as the action's
