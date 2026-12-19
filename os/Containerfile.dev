@@ -191,6 +191,13 @@ RUN rm /usr/lib/bootc/kargs.d/05-credentials.toml
 RUN --mount=type=bind,from=dev-inputs,source=/tilo,target=/run/tilo-dev \
     bash /run/tilo-dev/os/scripts/check-dev-kernel.sh /
 
+# The development packages can upgrade PCRE2 after the base policy was
+# compiled. Build its regex caches with the same library that setfiles and
+# login will use, keeping the generated home rules alongside the main rules.
+RUN cd /etc/selinux/targeted/contexts/files \
+    && sefcontext_compile file_contexts \
+    && sefcontext_compile file_contexts.homedirs
+
 # The linker and font caches over the packages and the image both: the packages' layers may
 # carry the font directories as their install left them, so those are pinned to the clock again,
 # as the image's rootfs pins them, before the cache is written. ldconfig's aux-cache records

@@ -1,6 +1,5 @@
 #!/bin/bash
-# The offline dev-account customization must relabel account databases after
-# shadow-utils replaces them. Otherwise an enforcing guest cannot read NSS.
+# Offline dev account credentials reach the target literally, outside the command line.
 set -euo pipefail
 
 repo="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -8,7 +7,8 @@ work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 mkdir -p "$work/bin"
 export TILO_TEST_REAL_PYTHON="$(command -v python3)"
-export TILO_TEST_PODMAN_LOG="$work/podman-args"
+export TILO_TEST_USER_DIR="$work/user"
+mkdir "$TILO_TEST_USER_DIR"
 
 digest="sha256:$(printf 'a%.0s' {1..64})"
 cat >"$work/bin/skopeo" <<EOF
@@ -38,21 +38,31 @@ case "${1:-}" in
 esac
 exit 0
 EOF
+# This test checks the credential boundary. os-disk-user runs the script
+# with real shadow-utils and SELinux tools inside a disposable VM.
 cat >"$work/bin/podman" <<'EOF'
-#!/bin/sh
-printf '%s\n' "$@" >> "$TILO_TEST_PODMAN_LOG"
-exit 0
+#!/bin/bash
+printf '%s\n' "$@" >> "$TILO_TEST_USER_DIR/podman-args"
+while (( $# )) && [[ $1 != bash ]]; do shift; done
+if [[ ${4:-} == tilo-disk-user ]]; then
+  [[ $5 == tester && $6 == wheel ]] || exit 1
+  bash -n -c "$3" || exit 1
+  cat > "$TILO_TEST_USER_DIR/input"
+fi
 EOF
 printf '#!/bin/sh\nexit 0\n' >"$work/bin/btrfs"
 chmod +x "$work/bin/"*
 
+password="test'\$literal"
 PATH="$work/bin:$PATH" TILO_DISTROBOX= \
   "$repo/os/dev/disk-image.sh" "code.example/tilo@$digest" "$work/output" \
   --composefs --sealed-source-imgref "127.0.0.1:5000/tilo@$digest" \
-  --user tester:test:wheel --size 20G --raw >/dev/null
+  --user "tester:$password:wheel" --size 20G --raw >/dev/null
 
-# Inspect the customization actually sent to root Podman, not an unused helper.
-grep -Fq 'for db in passwd group shadow gshadow; do' "$work/podman-args"
-grep -Fq 'setfiles -F "$fc" "/etc/$db"' "$work/podman-args"
-grep -Fq 'setfiles -F "$fc" /var/home' "$work/podman-args"
-printf 'ok: offline dev account relabels NSS databases and home\n'
+cd "$TILO_TEST_USER_DIR"
+[[ $(<input) == "tester:$password" ]]
+if grep -Fq "$password" podman-args; then
+  echo "password exposed to the container command line" >&2
+  exit 1
+fi
+printf 'ok: offline account creation passes a literal password on stdin\n'

@@ -16,6 +16,12 @@ os/dev/
                    otherwise this checkout's is built on first use)
 ```
 
+For changes to the development login, run `t test os-disk-user` first.
+It creates the account inside a disposable VM and checks the SELinux
+labels on the installed account files and home. Run `t test suite-os` for
+the disk builder's credential handling. The graphical installer creates
+its account on first boot through a separate path.
+
 ## Prerequisites
 
 The host is assumed immutable, so qemu and friends live in a **distrobox**

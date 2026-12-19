@@ -8184,6 +8184,32 @@ requires = ["arch=x86_64"]
 timeout_secs = 180
 default = false
 
+# Offline account provisioning, independent of the full image and disk.
+[[check]]
+name = "os-disk-user"
+requires = ["arch=x86_64"]
+isolation = "vm"
+# The disposable guest installs its labeling tools from Fedora mirrors.
+egress = { to = ["0.0.0.0/0", "::/0"] }
+image = { check = "os-assembler-x86_64", path = "/target/os/x86_64/assembler/oci" }
+default = false
+run = '''
+set -euo pipefail
+dnf install -y --setopt=install_weak_deps=False policycoreutils selinux-policy-targeted shadow-utils attr >/dev/null
+mkdir -p /target-etc /target-var/home /usr/share/tilo
+touch /usr/share/tilo/board-headless-session
+cp -a /etc/. /target-etc/
+# Tilo's /home points into /var. Set that destination directly on the assembler.
+useradd -D -b /var/home
+cp /etc/default/useradd /target-etc/default/useradd
+printf '%s\n' 'tester:test' | bash os/dev/create-disk-user.sh tester wheel
+test -L /target-etc/systemd/system/multi-user.target.wants/tilo-board-headless-session@tester.service
+# Check the stored attributes even when the VM kernel has no SELinux policy.
+for path in /target-etc/{subuid,subgid}{,-} /target-var/home/tester; do
+  getfattr -n security.selinux "$path"
+done
+'''
+
 [[check]]
 name = "os-orangepi-boot"
 run = "python3 -I os/tests/rockchip_loader_test.py && bash os/tests/orangepi_boot.sh /target/installer-efi/linux.efi"

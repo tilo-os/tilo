@@ -333,8 +333,6 @@ grep -Fqx 'PAMName=greetd' "$repo/os/usr/lib/systemd/system/tilo-account-session
   || bad "the account session is not a PAM login through greetd's stack"
 grep -Eq '^session +optional +pam_tilo\.so' "$repo/os/etc/pam.d/greetd" \
   || bad "greetd's stack does not tell the daemon who signed in (pam_tilo)"
-grep -Fq 'tilo-board-headless-session@$u_name.service' "$repo/os/dev/disk-image.sh" \
-  || bad 'disk-image.sh does not enable the board session for its account'
 grep -Fq 'install-board-layer.sh /run/tilo-board' "$repo/os/Containerfile.board" \
   || bad 'Containerfile.board does not install the board layer'
 for path in os/dev/install-board-layer.sh \

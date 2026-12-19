@@ -221,6 +221,10 @@ if [ -n "$ROCKCHIP_LOADER" ]; then
   done
 fi
 
+if [[ "$USERSPEC" == *$'\n'* || "$USERSPEC" == *$'\r'* ]]; then
+  die "--user must name a single account"
+fi
+
 if [ -n "$FIRSTBOOT_SEED" ]; then
   [ -f "$FIRSTBOOT_SEED" ] && [ ! -L "$FIRSTBOOT_SEED" ] \
     || die "--firstboot-seed must name a regular, non-symlink file"
@@ -1023,43 +1027,12 @@ if [ -n "$USERSPEC" ]; then
     user_run_args+=(--network host
       -v "$REGCONF:/etc/containers/registries.conf.d/98-local.conf:ro")
   fi
-  root_podman run "${user_run_args[@]}" "${TLS_ARGS[@]+"${TLS_ARGS[@]}"}" \
-    "$RUNREF" \
-    bash -c "set -e
-      mount --bind /target-etc /etc
-      mount --bind /target-var /var
-      useradd -m ${u_groups:+-G '$u_groups'} '$u_name'
-      printf '%s:%s\n' '$u_name' '$u_pass' | chpasswd
-      # An always-on board image ships the session template and its marker;
-      # its instance is the account created here.
-      board_wants=/etc/systemd/system/multi-user.target.wants
-      board_session=\"\$board_wants/tilo-board-headless-session@$u_name.service\"
-      if [ -f /usr/share/tilo/board-headless-session ]; then
-        install -d -m 0755 \"\$board_wants\"
-        ln -sfn /usr/lib/systemd/system/tilo-board-headless-session@.service \"\$board_session\"
-      fi
-      # Label the new home. A home directory inherited from /var comes out
-      # \`var_t\` rather than \`user_home_dir_t\`, which an SELinux-enforcing session
-      # does not get to use.
-      #
-      # \`restorecon\` cannot do this: a container has no /sys/fs/selinux, so
-      # is_selinux_enabled() is false and restorecon exits 0 having relabelled
-      # nothing — silently, which is how this shipped mislabelled the first time.
-      # \`setfiles\` given an explicit file_contexts works with SELinux inactive,
-      # which is exactly the offline-relabel case it exists for.
-      fc=/etc/selinux/targeted/contexts/files/file_contexts
-      [ -r \"\$fc\" ] || { echo 'no file_contexts in the image; home left unlabelled' >&2; exit 1; }
-      # useradd and chpasswd atomically replace these account files. With
-      # SELinux inactive in the offline container, their new inodes otherwise
-      # boot as unlabeled_t and break NSS in dbus-broker and greetd.
-      for db in passwd group shadow gshadow; do
-        [ -f \"/etc/\$db\" ] || { echo \"missing /etc/\$db after account creation\" >&2; exit 1; }
-        setfiles -F \"\$fc\" \"/etc/\$db\"
-      done
-      setfiles -F \"\$fc\" /var/home
-      if [ -L \"\$board_session\" ]; then
-        setfiles -F \"\$fc\" \"\$board_session\"
-      fi"
+  # Pass the password to chpasswd on stdin, never as shell code or a
+  # container argument. The positional arguments are the name and groups.
+  user_script="$(cat "$SCRIPT_DIR/create-disk-user.sh")"
+  printf '%s:%s\n' "$u_name" "$u_pass" |
+    root_podman run -i "${user_run_args[@]}" "${TLS_ARGS[@]+"${TLS_ARGS[@]}"}" \
+      "$RUNREF" bash -c "$user_script" tilo-disk-user "$u_name" "$u_groups"
 fi
 
 # Exercise the same one-use account handoff as the graphical installer. This
