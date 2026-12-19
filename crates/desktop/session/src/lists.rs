@@ -160,7 +160,7 @@ impl AppLists {
                 .iter()
                 .map(app_catalogue::tilo::entry)
                 .collect(),
-            app_catalogue::appstream::load_cached("en"),
+            flathub_apps(),
         );
         let blocks = app_catalogue::BlockList::load();
         let catalogue = catalogue.offered(&present, &blocks).cloned().collect();
@@ -204,10 +204,42 @@ impl AppLists {
         directories.extend(desktop_entry::scan::application_dirs());
         directories.extend(app_cli::last_accepted_directories());
         directories.extend(app_catalogue::appstream::cache_directories());
+        directories.extend(package_actions::flatpak::flathub_directory());
         directories.extend(app_catalogue::BlockList::directories());
         directories.dedup();
         directories
     }
+}
+
+/// Prefer localized AppStream details and icons. The smaller system summary
+/// also covers machines still waiting for AppStream and apps built only for x86.
+/// Catalogue::from_sources keeps the first entry for each application.
+fn flathub_apps() -> Vec<app_catalogue::CatalogueEntry> {
+    let mut entries = app_catalogue::appstream::load_cached("en");
+
+    entries.extend(
+        package_actions::flatpak::cached_flathub(None)
+            .into_iter()
+            .map(|app| app_catalogue::CatalogueEntry {
+                id: app.id,
+                name: app.name,
+                source: app_catalogue::Source::Flathub {
+                    remote: app_catalogue::appstream::FLATHUB_REMOTE.to_owned(),
+                    installation: app_catalogue::Installation::System,
+                },
+                not_built_for_this_device: app.other_processor_only,
+                other_names: Vec::new(),
+                tagline: String::new(),
+                description: String::new(),
+                keywords: Vec::new(),
+                category: None,
+                icon_file: None,
+                icon_url: None,
+                resource_types: Vec::new(),
+                actions: Vec::new(),
+            }),
+    );
+    entries
 }
 
 /// The apps a service can ask this session to open: this device's packages,

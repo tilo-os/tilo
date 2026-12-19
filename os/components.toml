@@ -380,6 +380,7 @@ layer = "desktop-binaries"
 files = [
   { from = "app", to = "/usr/bin/app", mode = "0755" },
   { link = "app", to = "/usr/bin/store" },
+  { from = "@manifest/usr/libexec/tilo-flathub-catalogue", to = "/usr/libexec/tilo-flathub-catalogue", mode = "0755", layer = "desktop-files" },
   { from = "@manifest/usr/lib/systemd/user/tilo-app-update.service", to = "/usr/lib/systemd/user/tilo-app-update.service", mode = "0644", layer = "desktop-files" },
   { from = "@manifest/usr/lib/systemd/user/tilo-app-update.timer", to = "/usr/lib/systemd/user/tilo-app-update.timer", mode = "0644", layer = "desktop-files" },
   # Shell completions the image build generates from the binary; a dev build

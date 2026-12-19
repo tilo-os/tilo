@@ -4,6 +4,7 @@ import importlib.util
 import io
 import os
 import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -398,6 +399,9 @@ class InstallerTests(unittest.TestCase):
             self.assertEqual(unit.stat().st_mode & 0o777, 0o644)
             self.assertIn("Slice=background.slice", unit.read_text())
             self.assertIn("NoNewPrivileges=yes", unit.read_text())
+            helper = layer / "usr/libexec/tilo-flathub-catalogue"
+            self.assertTrue(os.access(helper, os.X_OK))
+            self.assertIn("ExecStart=-/usr/libexec/tilo-flathub-catalogue", unit.read_text())
             timer = layer / "usr/lib/systemd/user/tilo-app-update.timer"
             self.assertEqual(timer.read_bytes(), (REPO / "os/usr/lib/systemd/user/tilo-app-update.timer").read_bytes())
             self.assertEqual(timer.stat().st_mode & 0o777, 0o644)
@@ -406,6 +410,30 @@ class InstallerTests(unittest.TestCase):
                 manifest.component("app-cli").user_units,
                 ("tilo-app-update.service", "tilo-app-update.timer"),
             )
+
+    def test_flathub_refresh_keeps_a_complete_catalogue_until_the_remote_is_removed(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            flatpak = root / "flatpak"
+            flatpak.write_text("""#!/bin/sh
+case "$1" in
+    remotes) echo "$REMOTE" ;;
+    remote-ls) printf '%s\\n' "$LISTING"; exit "$STATUS" ;;
+    *) exit 1 ;;
+esac
+""")
+            flatpak.chmod(0o755)
+            helper = REPO / "os/usr/libexec/tilo-flathub-catalogue"
+            env = dict(os.environ, PATH=f"{root}:/usr/bin:/bin", XDG_CACHE_HOME=str(root),
+                       REMOTE="flathub", LISTING="org.example.Editor\tEditor", STATUS="0")
+            subprocess.run([helper], env=env, check=True)
+            catalogue = root / "tilo/flathub" / f"{os.uname().machine}.tsv"
+            self.assertEqual(catalogue.read_text().strip(), env["LISTING"])
+            failed = subprocess.run([helper], env=dict(env, LISTING="partial", STATUS="1"), check=False)
+            self.assertNotEqual(failed.returncode, 0)
+            self.assertEqual(catalogue.read_text().strip(), env["LISTING"])
+            subprocess.run([helper], env=dict(env, REMOTE="fedora"), check=True)
+            self.assertFalse(catalogue.exists())
 
     def test_installer_selects_manifest_layers_and_keeps_dev_and_production_apart(self):
         with self.subTest(phase='image layers match manifest'):

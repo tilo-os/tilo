@@ -400,6 +400,7 @@ tilo-app-window = { path = "../../sdk/tilo-app-window" }
 # workspace: a style is written, checked and installed as any app is (`shell.md` §6).
 tilolang-cli = { path = "../../lang/tilolang-cli" }
 app-catalogue = { path = "../../core/app-catalogue" }
+package-actions = { path = "../../core/package-actions" }
 # The pictures the shell shows: the image's own, and the person's.
 tilo-wallpapers = { path = "../tilo-wallpapers" }
 # The registries' listing as this device last accepted it, for the apps a

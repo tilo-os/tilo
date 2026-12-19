@@ -316,6 +316,68 @@ impl Flatpak {
     }
 }
 
+/// The directory the hourly app updater publishes verified summary listings in.
+#[must_use]
+pub fn flathub_directory() -> Option<PathBuf> {
+    tilo_paths::cache_dir().map(|cache| cache.join("tilo/flathub"))
+}
+
+fn summary(arch: &str) -> String {
+    flathub_directory()
+        .and_then(|directory| std::fs::read_to_string(directory.join(format!("{arch}.tsv"))).ok())
+        .unwrap_or_default()
+}
+
+/// Search uses the cached native listing. The Store supplies the native
+/// catalogue it just read, and needs only the additional unavailable rows.
+#[must_use]
+pub fn cached_flathub(native: Option<&str>) -> Vec<FlathubApp> {
+    let arch = std::env::consts::ARCH;
+    let other = if arch == "x86_64" {
+        String::new()
+    } else {
+        summary("x86_64")
+    };
+    match native {
+        Some(_) if other.is_empty() => Vec::new(),
+        Some(rows) => flathub_apps(rows, &other, false),
+        None => flathub_apps(&summary(arch), &other, true),
+    }
+}
+
+/// A search result from Flatpak's summaries. Only the native catalogue can supply
+/// an installable reference.
+pub struct FlathubApp {
+    pub id: String,
+    pub name: String,
+    pub other_processor_only: bool,
+}
+
+fn flathub_apps(native: &str, other: &str, include_native: bool) -> Vec<FlathubApp> {
+    let mut seen = std::collections::HashSet::new();
+    let mut apps = Vec::new();
+    for (rows, other_processor_only) in [(native, false), (other, true)] {
+        for (id, name) in rows.lines().filter_map(|line| line.split_once('\t')) {
+            let name = name.split('\t').next().unwrap_or_default();
+            if require_selector(id).is_err()
+                || !seen.insert(id)
+                || (!include_native && !other_processor_only)
+            {
+                continue;
+            }
+            apps.push(FlathubApp {
+                id: id.to_owned(),
+                name: if name.is_empty() { id } else { name }.to_owned(),
+                other_processor_only,
+            });
+        }
+        if seen.is_empty() {
+            break;
+        }
+    }
+    apps
+}
+
 /// Whether `value` reads as one Flatpak selector, never an option: a remote, application or
 /// branch name.
 fn require_selector(value: &str) -> Result<(), String> {
@@ -424,6 +486,21 @@ impl Kept {
 #[cfg(unix)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_apps_missing_from_a_known_native_summary_are_unavailable() {
+        let other = "org.demo.Both\tBoth\norg.demo.Other\tOther\norg.demo.Other\tOther\n";
+        assert!(flathub_apps("", other, true).is_empty());
+        let apps = flathub_apps("org.demo.Both\tNative name\n", other, true);
+        assert_eq!(apps.len(), 2);
+        assert_eq!(apps[0].name, "Native name");
+        assert!(!apps[0].other_processor_only);
+        assert_eq!(apps[1].id, "org.demo.Other");
+        assert!(apps[1].other_processor_only);
+        let missing = flathub_apps("org.demo.Both\tBoth\tEditor\t1\tstable\n", other, false);
+        assert_eq!(missing.len(), 1);
+        assert_eq!(missing[0].id, apps[1].id);
+    }
 
     #[test]
     fn a_reference_names_an_application_and_a_selector_never_an_option() {

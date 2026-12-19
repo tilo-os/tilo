@@ -1,0 +1,23 @@
+#!/usr/bin/bash
+# Search reads only completed summaries. A failed refresh leaves the last
+# good one in place. An explicitly disabled or removed remote leaves none.
+set -euo pipefail
+cache=${XDG_CACHE_HOME:-"$HOME/.cache"}/tilo/flathub
+remotes=$(LC_ALL=C flatpak remotes --system --columns=name)
+if ! grep -Fxq flathub <<<"$remotes"; then
+    rm -f -- "$cache"/{aarch64,x86_64}.tsv
+    exit 0
+fi
+
+mkdir -p -- "$cache"
+refresh() (
+    tmp=$(mktemp "$cache/.listing.XXXXXX")
+    trap 'rm -f -- "$tmp"' EXIT
+    flatpak remote-ls --system --app --arch="$1" --columns=application,name -- flathub >"$tmp"
+    mv -f -- "$tmp" "$cache/$1.tsv"
+)
+arch=$(uname -m)
+refresh "$arch"
+if [[ $arch != x86_64 ]]; then
+    refresh x86_64
+fi

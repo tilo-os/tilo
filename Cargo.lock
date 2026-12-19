@@ -20774,6 +20774,7 @@ dependencies = [
  "libc",
  "linux-vm",
  "os-actions",
+ "package-actions",
  "pollster",
  "postcard",
  "resvg",

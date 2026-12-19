@@ -266,6 +266,27 @@ fn read_catalogue() -> Result<CatalogueAnswer, String> {
                     }
                     items.push(record(&flathub_item(&offer, &installed))?);
                 }
+                for app in package_actions::flatpak::cached_flathub(Some(&rows)) {
+                    if blocks.is_blocked(&app.id)
+                        || installed.version.contains_key(&app.id)
+                        || !seen.insert(app.id.clone())
+                    {
+                        continue;
+                    }
+                    items.push(record(&Item {
+                        identity: app.id,
+                        trouble: format!(
+                            "Not available for this computer: {} is only built for x86_64.",
+                            app.name
+                        ),
+                        name: app.name,
+                        origin: "flathub".to_owned(),
+                        registry: "Flathub".to_owned(),
+                        processors: "x86_64".to_owned(),
+                        runnable: false,
+                        ..Item::default()
+                    })?);
+                }
             }
             Err(error) => answer.unanswered.push(format!("Flathub: {error}")),
         }
