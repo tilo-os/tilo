@@ -10,6 +10,7 @@ tilolang-view-failed = This couldn't be shown
 # A view whose read the device keeping its data did not answer, read again on the next change.
 tilolang-view-unanswered = The device keeping this didn't answer
 tilolang-try-again = Try again
+tilolang-retry-stale = This change can’t be retried. Review your edits and save again.
 tilolang-page-paused = Browser is disconnected. This page is read-only.
 tilolang-page-paused-image = Last view of this page
 tilolang-page-reopen = This page couldn’t reconnect. Open it in a new tab to continue.

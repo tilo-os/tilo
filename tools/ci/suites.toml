@@ -1140,6 +1140,7 @@ readers = [
   "crates/lang/tilolang-tilo/tests/settings_vpn.rs",
   "crates/lang/tilolang-tilo/tests/totp_search.rs",
   "crates/lang/tilolang-tilo/tests/chat_window.rs",
+  "crates/lang/tilolang-tilo/tests/save_status.rs",
   "crates/lang/tilolang-tilo/tests/word_changes.rs",
   "crates/lang/tilolang-tilo/tests/api_tester.rs",
   "crates/lang/tilolang-tilo/tests/apps.rs",

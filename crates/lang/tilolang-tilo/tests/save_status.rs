@@ -27,7 +27,7 @@ fn refused_on_the_wire() -> String {
     format!("refused: {REFUSED}")
 }
 
-/// A note with one button that writes it: the smallest act a person makes that is a write.
+/// A note with a direct write and a write that asks for a missing argument.
 const SOURCE: &str = r#"app t.save "Save"
 
 type Note {
@@ -40,10 +40,19 @@ default view note_page for Note
 
 view note_page(n: Note) {
     page {
+        ui.TextInput(bind: n.body, placeholder: "Body")
         ui.Button("Write") {
             on press: write_note(n)
         }
+        ui.Button("Number") {
+            on press: number_note(n)
+        }
     }
+}
+
+/// Number the note.
+action number_note(n: Note, number: Int) {
+    n.body = "Bay {number}"
 }
 
 /// Write the note.
@@ -66,8 +75,8 @@ pub(crate) struct Writes {
     pub(crate) refuse: Cell<bool>,
     /// Whether a write fails on its way rather than being refused: a store error, which says
     /// nothing a person reads.
-    break_off: Cell<bool>,
-    offered: Cell<u32>,
+    pub(crate) break_off: Cell<bool>,
+    pub(crate) offered: Cell<u32>,
 }
 
 /// The workspace's store as a person meets it: it takes writes until it does not, and then says
@@ -145,8 +154,8 @@ fn button(far: &mut End) -> String {
             continue;
         };
         let buttons = tree.of_kind("ui.Button");
-        let [button] = buttons.as_slice() else {
-            panic!("one button writes the note: {tree:#?}");
+        let [button, _] = buttons.as_slice() else {
+            panic!("the direct and form buttons: {tree:#?}");
         };
         return button.key.clone();
     }
@@ -257,4 +266,436 @@ fn a_change_lost_on_its_way_says_nothing_of_the_plumbing() {
         [SaveStatus::Saving, SaveStatus::Saved],
         "the retry lands"
     );
+}
+
+#[test]
+fn undo_or_cancel_retires_a_failed_press() {
+    for next in [ToApp::Undo, ToApp::FormCancel { form: 1 }] {
+        let (mut instance, mut far, writes) = window();
+        let key = button(&mut far);
+        writes.break_off.set(true);
+        tell(&mut instance, &mut far, press(&key));
+        assert!(matches!(
+            saves(&told(&mut far)).last(),
+            Some(SaveStatus::Failed(_))
+        ));
+        tell(&mut instance, &mut far, next);
+        let _ = told(&mut far);
+        writes.break_off.set(false);
+        let before = writes.offered.get();
+        tell(&mut instance, &mut far, ToApp::SaveAgain);
+        assert_eq!(writes.offered.get(), before);
+        assert!(
+            told(&mut far)
+                .iter()
+                .any(|m| matches!(m, ToUi::Notice { words, .. }
+            if *words == tilo_render_protocol::patch::Words::phrase("tilolang-retry-stale")))
+        );
+    }
+}
+
+#[test]
+fn a_later_save_wins_over_a_queued_retry() {
+    let (mut instance, mut far, writes) = window();
+    let key = button(&mut far);
+    writes.break_off.set(true);
+    tell(&mut instance, &mut far, press(&key));
+    assert!(matches!(
+        saves(&told(&mut far)).last(),
+        Some(SaveStatus::Failed(_))
+    ));
+    writes.break_off.set(false);
+    tell(&mut instance, &mut far, press(&key));
+    assert_eq!(saves(&told(&mut far)).last(), Some(&SaveStatus::Saved));
+    let before = writes.offered.get();
+    tell(&mut instance, &mut far, ToApp::SaveAgain);
+    assert_eq!(writes.offered.get(), before);
+    assert!(saves(&told(&mut far)).is_empty());
+}
+
+#[cfg(target_os = "linux")]
+mod sheets_retry {
+    use super::*;
+    use crate::common::{StaticPlatform, ada, drawn_names, exchange_driver};
+    use tilolang_runtime::{InvokeOutcome, Value};
+    use ui::headless::Driver;
+
+    const SHEETS: &str = "so.tilo.sheets";
+    const FORMULA: &str = "Value or formula (start with =)";
+
+    fn click(app: &mut Instance, window: &mut Driver, label: &str) {
+        let b = window
+            .a11y_nodes()
+            .into_iter()
+            .find(|(_, n)| n.label() == Some(label) && !n.is_hidden())
+            .and_then(|(_, n)| n.bounds())
+            .unwrap_or_else(|| panic!("missing {label}"));
+        window.click_at(b.x0.midpoint(b.x1), b.y0.midpoint(b.y1));
+        exchange_driver(app, window, 24);
+    }
+
+    enum Change {
+        None,
+        Focus,
+        Adjacent,
+        Replace,
+    }
+
+    fn sheets_window() -> (Instance, Driver, Rc<Writes>) {
+        let (store, writes) = refusing_store();
+        let (client, server) = pair();
+        let mut app = Instance::new(
+            Config {
+                app: SHEETS.into(),
+                me: "ada".into(),
+                mode: Mode::Live,
+                device: None,
+                store,
+                root: RootView::default(),
+                sink: None,
+                link_home: None,
+            },
+            Rc::new(StaticPlatform::with_loader(|host| {
+                host.load_builtin(
+                    concat!(
+                        include_str!("../../../../apps/tl/sheets/app.tl"),
+                        "\n",
+                        include_str!("../../../../apps/tl/sheets/views.tl")
+                    ),
+                    include_str!("../../../../apps/tl/sheets/app.ids"),
+                )
+                .unwrap();
+                0
+            })),
+            Rc::new(tilolang_tilo::names::Installed),
+            Box::new(client),
+        );
+        app.sync();
+        let mut theme = tilo_ui_base::Theme::light();
+        theme.reduce_motion = true;
+        let mut window = Driver::new_with_theme(
+            ui::State::new(),
+            Box::new(tilo_app_window::AppWindow::new(
+                Box::new(server),
+                Vec::new(),
+            )),
+            (1280, 800),
+            theme,
+        );
+        window.send(&ui::winit::event::WindowEvent::Focused(true));
+        window.present_in_window_bar();
+        window.host_window_controls();
+        exchange_driver(&mut app, &mut window, 24);
+        (app, window, writes)
+    }
+
+    fn shown(window: &Driver, label: &str, text: &str) {
+        assert!(
+            drawn_names(window).contains(&(label.into(), Some(text.into()))),
+            "{label} expected {text}"
+        );
+    }
+
+    fn edit_workbook(
+        host: &tilolang_tilo::host::Host,
+        book: &tilolang_runtime::ResourceRef,
+        replaced: bool,
+    ) {
+        let meta = host.package(SHEETS).unwrap().meta;
+        let invoke = |name: &str, args| {
+            let action = meta.actions.iter().find(|a| a.name == name).unwrap();
+            let InvokeOutcome::Done(result) = host
+                .runtime()
+                .invoke_action(&ada(), (action.id.as_str(), args))
+                .unwrap()
+            else {
+                panic!("expected {name} to complete");
+            };
+            result
+        };
+        if replaced {
+            let Value::List(tabs) = host.runtime().read(book, "sheets").unwrap() else {
+                panic!("expected sheets")
+            };
+            let sheet = tabs[0].clone();
+            invoke(
+                "rename_sheet",
+                vec![
+                    Value::resource(book),
+                    sheet.clone(),
+                    Value::text("Original"),
+                ],
+            );
+            let made = invoke(
+                "new_sheet_after",
+                vec![Value::resource(book), sheet.clone(), Value::text("Sheet1")],
+            );
+            assert_ne!(
+                crate::fixtures::target(&sheet),
+                crate::fixtures::target(&made)
+            );
+        } else {
+            invoke(
+                "write_cells",
+                vec![
+                    Value::resource(book),
+                    Value::text("Sheet1"),
+                    Value::List(vec![Value::text("D7")]),
+                    Value::List(vec![Value::text("19")]),
+                    Value::text(""),
+                ],
+            );
+        }
+    }
+
+    fn read_cell(
+        host: &tilolang_tilo::host::Host,
+        book: &tilolang_runtime::ResourceRef,
+        id: &str,
+        sheet: &str,
+        at: &str,
+        raw: bool,
+    ) -> String {
+        let args = vec![
+            Value::resource(book),
+            Value::text(sheet),
+            Value::text(at),
+            Value::Bool(raw),
+        ];
+        let InvokeOutcome::Done(Value::List(items)) =
+            host.runtime().invoke_action(&ada(), (id, args)).unwrap()
+        else {
+            panic!("read failed")
+        };
+        items[0].as_text().unwrap().to_owned()
+    }
+
+    fn run(tab: &str, cell: &str, draft: &str, change: Change) {
+        let (mut app, mut window, writes) = sheets_window();
+        let host = app.host().unwrap();
+        let book = host.root_of(SHEETS).unwrap();
+        let meta = host.package(SHEETS).unwrap().meta;
+        let read = meta
+            .actions
+            .iter()
+            .find(|a| a.name == "read_cells")
+            .unwrap();
+        let value =
+            |sheet: &str, at: &str, raw: bool| read_cell(&host, &book, &read.id, sheet, at, raw);
+        click(&mut app, &mut window, "Add sheet");
+        click(&mut app, &mut window, "A2");
+        window.type_text("42");
+        window.key("Enter");
+        exchange_driver(&mut app, &mut window, 24);
+        click(&mut app, &mut window, "C7");
+        click(&mut app, &mut window, FORMULA);
+        window.type_text("=A2+1");
+        exchange_driver(&mut app, &mut window, 24);
+        window.key("Enter");
+        exchange_driver(&mut app, &mut window, 24);
+        shown(&window, "C7", "43");
+        assert_eq!(value("Sheet1", "C7", true), "=A2+1");
+        window.key("Ctrl+A");
+        window.type_text("=A2+8");
+        exchange_driver(&mut app, &mut window, 24);
+        shown(&window, FORMULA, "=A2+8");
+        writes.break_off.set(true);
+        window.key("Enter");
+        exchange_driver(&mut app, &mut window, 24);
+        shown(&window, "Sheet1", "Active cell C7");
+        shown(&window, "C7", "43");
+        shown(&window, FORMULA, "=A2+8");
+        assert_eq!(value("Sheet1", "C7", true), "=A2+1");
+        assert_eq!(value("Sheet1", "C7", false), "43");
+        assert!(window.a11y_node_named("Try again").is_some());
+        if tab != "Sheet1" {
+            click(&mut app, &mut window, tab);
+        }
+        if cell != "C7" {
+            click(&mut app, &mut window, cell);
+        }
+        if !draft.is_empty() {
+            click(&mut app, &mut window, FORMULA);
+            window.key("Ctrl+A");
+            window.type_text(draft);
+            exchange_driver(&mut app, &mut window, 24);
+            shown(&window, FORMULA, draft);
+        }
+        shown(&window, tab, &format!("Active cell {cell}"));
+        writes.break_off.set(false);
+        if matches!(change, Change::Focus) {
+            click(&mut app, &mut window, FORMULA);
+            shown(&window, FORMULA, "=A2+8");
+        } else if !matches!(change, Change::None) {
+            let replaced = matches!(change, Change::Replace);
+            edit_workbook(&host, &book, replaced);
+            // The window still shows Retry when the other edit lands.
+            let before = writes.offered.get();
+            click(&mut app, &mut window, "Try again");
+            assert_eq!(writes.offered.get(), before);
+            let old = if replaced { "Original" } else { "Sheet1" };
+            assert_eq!(value(old, "A2", true), "42");
+            assert_eq!(value(old, "C7", true), "=A2+1");
+            assert_eq!(value(old, "C7", false), "43");
+            if replaced {
+                assert_eq!(value("Sheet1", "C7", true), "");
+            } else {
+                assert_eq!(value("Sheet1", "D7", true), "19");
+            }
+            return;
+        }
+        let offered = writes.offered.get();
+        click(&mut app, &mut window, "Try again");
+        let original = value("Sheet1", "C7", true);
+        let other = value(tab, cell, true);
+        assert_eq!(value("Sheet1", "A2", true), "42");
+        if cell != "C7" || tab != "Sheet1" {
+            assert_eq!(other, "");
+        }
+        if tab != "Sheet1" || cell != "C7" || !draft.is_empty() {
+            assert_eq!(original, "=A2+1");
+            assert_eq!(value("Sheet1", "C7", false), "43");
+            assert_eq!(writes.offered.get(), offered);
+            shown(&window, tab, &format!("Active cell {cell}"));
+            if !draft.is_empty() {
+                shown(&window, FORMULA, draft);
+            }
+            return;
+        }
+        assert_eq!(original, "=A2+8");
+        assert_eq!(value("Sheet1", "C7", false), "50");
+        assert_eq!(
+            writes.offered.get(),
+            offered.checked_add(1).expect("one more write must fit")
+        );
+        shown(&window, tab, &format!("Active cell {cell}"));
+        shown(&window, "C7", "50");
+    }
+
+    #[test]
+    fn unchanged() {
+        run("Sheet1", "C7", "", Change::None);
+    }
+    #[test]
+    fn focusing_the_unchanged_formula_keeps_retry() {
+        run("Sheet1", "C7", "", Change::Focus);
+    }
+    #[test]
+    fn moved() {
+        run("Sheet1", "D8", "", Change::None);
+    }
+    #[test]
+    fn another_sheet() {
+        run("Sheet2", "D8", "77", Change::None);
+    }
+    #[test]
+    fn new_typing() {
+        run("Sheet1", "C7", "=A2+9", Change::None);
+    }
+    #[test]
+    fn adjacent_edit() {
+        run("Sheet1", "C7", "", Change::Adjacent);
+    }
+
+    #[test]
+    fn name_reused() {
+        run("Sheet1", "C7", "", Change::Replace);
+    }
+}
+
+#[test]
+fn retry_a_bound_splice_once_even_after_a_second_failure() {
+    let (mut instance, mut far, writes) = window();
+    let (target, key) = told(&mut far)
+        .into_iter()
+        .find_map(|m| match m {
+            ToUi::Open { target, tree, .. } => {
+                Some((target, tree.of_kind("ui.TextInput")[0].key.clone()))
+            }
+            _ => None,
+        })
+        .unwrap();
+    let before = writes.offered.get();
+    writes.break_off.set(true);
+    tell(
+        &mut instance,
+        &mut far,
+        ToApp::Splice {
+            target,
+            key,
+            level: Level::Root,
+            seq: 1,
+            at: 0,
+            delete: 0,
+            insert: "Bay 7".into(),
+            shown: String::new(),
+            taken_at: None,
+        },
+    );
+    assert!(matches!(
+        saves(&told(&mut far)).last(),
+        Some(SaveStatus::Failed(_))
+    ));
+    assert_eq!(writes.offered.get(), before + 1);
+    tell(&mut instance, &mut far, ToApp::SaveAgain);
+    assert_eq!(writes.offered.get(), before + 2);
+    let _ = told(&mut far);
+    writes.break_off.set(false);
+    tell(&mut instance, &mut far, ToApp::SaveAgain);
+    assert_eq!(saves(&told(&mut far)).last(), Some(&SaveStatus::Saved));
+    tell(&mut instance, &mut far, ToApp::SaveAgain);
+    assert_eq!(writes.offered.get(), before + 3);
+}
+
+#[test]
+fn retry_a_form_only_while_the_same_completed_arguments_are_present() {
+    for cancel in [false, true] {
+        let (mut instance, mut far, writes) = window();
+        let key = instance.root_tree().unwrap().of_kind("ui.Button")[1]
+            .key
+            .clone();
+        let _ = told(&mut far);
+        tell(&mut instance, &mut far, press(&key));
+        let opened = told(&mut far)
+            .into_iter()
+            .find_map(|m| match m {
+                ToUi::Form(Some(form)) => Some(form),
+                _ => None,
+            })
+            .expect("the number is missing");
+        let form = opened.id;
+        let field = opened.fields[0].0.clone();
+        tell(
+            &mut instance,
+            &mut far,
+            ToApp::FormEdit {
+                form,
+                field,
+                text: "7".into(),
+            },
+        );
+        let _ = told(&mut far);
+        writes.break_off.set(true);
+        tell(&mut instance, &mut far, ToApp::FormSubmit { form });
+        assert!(matches!(
+            saves(&told(&mut far)).last(),
+            Some(SaveStatus::Failed(_))
+        ));
+        let before = writes.offered.get();
+        if cancel {
+            tell(&mut instance, &mut far, ToApp::FormCancel { form });
+            let _ = told(&mut far);
+        }
+        writes.break_off.set(false);
+        tell(&mut instance, &mut far, ToApp::SaveAgain);
+        let reply = told(&mut far);
+        if cancel {
+            assert_eq!(writes.offered.get(), before);
+            assert!(reply.iter().any(|m|matches!(m,ToUi::Notice{words,..} if *words==tilo_render_protocol::patch::Words::phrase("tilolang-retry-stale"))));
+        } else {
+            assert_eq!(writes.offered.get(), before + 1);
+            assert_eq!(saves(&reply).last(), Some(&SaveStatus::Saved));
+            assert!(reply.iter().any(|m| matches!(m, ToUi::Form(None))));
+        }
+    }
 }

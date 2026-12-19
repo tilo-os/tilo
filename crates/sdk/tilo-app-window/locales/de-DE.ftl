@@ -9,6 +9,7 @@ tilolang-reopen = Schließe dieses Fenster und öffne die App erneut.
 tilolang-view-failed = Das konnte nicht angezeigt werden
 tilolang-view-unanswered = Das Gerät, das dies speichert, hat nicht geantwortet
 tilolang-try-again = Erneut versuchen
+tilolang-retry-stale = Diese Änderung kann nicht erneut gespeichert werden. Prüfe deine Änderungen und speichere sie erneut.
 tilolang-page-paused = Der Browser hat die Verbindung verloren. Diese Seite ist schreibgeschützt.
 tilolang-page-paused-image = Letzte Ansicht dieser Seite
 tilolang-page-reopen = Die Verbindung zur Seite ist abgebrochen. Öffne sie in einem neuen Tab, um fortzufahren.

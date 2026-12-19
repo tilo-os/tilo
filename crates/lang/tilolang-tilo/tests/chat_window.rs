@@ -422,6 +422,11 @@ fn refused_send_keeps_both_drafts_and_retry_posts_once_to_the_first_channel() {
     send_in_launch_channel(Launch::Retry);
 }
 
+#[test]
+fn retry_cannot_send_the_next_channels_draft() {
+    send_in_launch_channel(Launch::SwitchAfterFailure);
+}
+
 fn channel_from_search(instance: &Instance, root: &ResourceRef) -> ResourceRef {
     use crate::fixtures::{action_id, target};
     use tilolang_tilo::meta::MetaExt;
@@ -452,7 +457,18 @@ fn focus_composer(instance: &mut Instance, harness: &mut Driver, identity: &str)
         .find(|(_, node)| node.author_id() == Some(identity))
         .unwrap();
     let field = field.bounds().unwrap();
-    harness.click_at(field.x0.midpoint(field.x1), field.y0.midpoint(field.y1));
+    // The failed-save bar can cover the middle of the composer. Focus the
+    // exposed part so the only retry is the explicit press below.
+    let mut x = field.x0.midpoint(field.x1);
+    let y = field.y0.midpoint(field.y1);
+    if let Some(retry) = drawn(harness, "Try again")
+        && (retry.x0..retry.x1).contains(&x)
+        && (retry.y0..retry.y1).contains(&y)
+    {
+        assert!(retry.x1 < field.x1);
+        x = retry.x1.midpoint(field.x1);
+    }
+    harness.click_at(x, y);
     exchange(instance, harness);
     assert_eq!(harness.a11y_focus().unwrap().1.author_id(), Some(identity));
 }
@@ -461,6 +477,7 @@ enum Launch {
     Send,
     KeepDraft,
     Retry,
+    SwitchAfterFailure,
 }
 
 fn select_channel_row(
@@ -489,13 +506,53 @@ fn select_channel_row(
     exchange(instance, harness);
 }
 
+fn chat_records(host: &Host, at: &ResourceRef, field: &str) -> Vec<ResourceRef> {
+    use crate::fixtures::target;
+    use tilolang_runtime::Value;
+    let Value::List(items) = host.runtime().read(at, field).unwrap() else {
+        panic!("expected {field} to be a list");
+    };
+    items.iter().map(target).collect::<Vec<_>>()
+}
+
+fn chat_body(host: &Host, at: &ResourceRef) -> String {
+    use tilolang_runtime::Value;
+    let Value::Rich(words) = host.runtime().read(at, "body").unwrap() else {
+        panic!("expected rich text");
+    };
+    words.written_text()
+}
+
+fn open_launch_channels(
+    instance: &mut Instance,
+    harness: &mut Driver,
+    host: &Host,
+    root: &ResourceRef,
+) -> (ResourceRef, ResourceRef) {
+    click(instance, harness, "New channel");
+    let [first]: [ResourceRef; 1] = chat_records(host, root, "channels")
+        .try_into()
+        .expect("one launch channel");
+    harness.key("Escape");
+    exchange(instance, harness);
+
+    // The action system search runs, without supplying a name.
+    let second = channel_from_search(instance, root);
+    instance.update();
+    exchange(instance, harness);
+    assert_eq!(
+        chat_records(host, root, "channels"),
+        [first.clone(), second.clone()]
+    );
+    (first, second)
+}
+
 fn send_in_launch_channel(case: Launch) {
     use crate::fixtures::{field_id, target};
-    use tilolang_runtime::Value;
 
     let keep_draft = !matches!(case, Launch::Send);
     let ((mut instance, mut harness), refusal) = match case {
-        Launch::Retry => {
+        Launch::Retry | Launch::SwitchAfterFailure => {
             let (store, writes) = crate::save_status::refusing_store();
             (open_chat_in(None, store), Some(writes))
         }
@@ -503,34 +560,11 @@ fn send_in_launch_channel(case: Launch) {
     };
     let host = instance.host().unwrap();
     let root = host.root_of(CHAT).unwrap();
-    let records = |at: &ResourceRef, field| {
-        let Value::List(items) = host.runtime().read(at, field).unwrap() else {
-            panic!("expected {field} to be a list");
-        };
-        items.iter().map(target).collect::<Vec<_>>()
-    };
-    let body = |at: &ResourceRef| {
-        let Value::Rich(words) = host.runtime().read(at, "body").unwrap() else {
-            panic!("expected rich text");
-        };
-        words.written_text()
-    };
-    click(&mut instance, &mut harness, "New channel");
-    let [first]: [ResourceRef; 1] = records(&root, "channels")
-        .try_into()
-        .expect("one launch channel");
-    harness.key("Escape");
-    exchange(&mut instance, &mut harness);
-
-    // The action system search runs, without supplying a name.
+    let (first, second) = open_launch_channels(&mut instance, &mut harness, &host, &root);
     let meta = host.package(CHAT).unwrap().meta;
-    let second = channel_from_search(&instance, &root);
-    instance.update();
-    exchange(&mut instance, &mut harness);
-    assert_eq!(records(&root, "channels"), [first.clone(), second.clone()]);
     let select = |instance: &mut Instance, harness: &mut Driver, channel: &ResourceRef| {
         select_channel_row(instance, harness, &first, channel);
-        let draft = records(&root, "drafts")
+        let draft = chat_records(&host, &root, "drafts")
             .into_iter()
             .find(|d| target(&host.runtime().read(d, "conversation").unwrap()) == *channel)
             .unwrap();
@@ -546,7 +580,7 @@ fn send_in_launch_channel(case: Launch) {
         let draft = select(&mut instance, &mut harness, &second);
         harness.type_text("Keep this");
         exchange(&mut instance, &mut harness);
-        assert_eq!(body(&draft), "Keep this");
+        assert_eq!(chat_body(&host, &draft), "Keep this");
         harness.key("Escape");
         exchange(&mut instance, &mut harness);
         draft
@@ -554,34 +588,63 @@ fn send_in_launch_channel(case: Launch) {
     let launch = select(&mut instance, &mut harness, &first);
     harness.type_text("Hello team");
     exchange(&mut instance, &mut harness);
-    assert_eq!(body(&launch), "Hello team");
+    assert_eq!(chat_body(&host, &launch), "Hello team");
     if let Some(writes) = &refusal {
-        writes.refuse.set(true);
+        if matches!(case, Launch::SwitchAfterFailure) {
+            writes.break_off.set(true);
+        } else {
+            writes.refuse.set(true);
+        }
     }
     harness.key("Enter");
     exchange(&mut instance, &mut harness);
     if let Some(writes) = &refusal {
         let check_pending = || {
-            assert_eq!(records(&root, "channels"), [first.clone(), second.clone()]);
-            assert!(records(&first, "messages").is_empty());
-            assert!(records(&second, "messages").is_empty());
-            assert_eq!(body(&launch), "Hello team");
-            assert_eq!(body(other.as_ref().unwrap()), "Keep this");
+            assert_eq!(
+                chat_records(&host, &root, "channels"),
+                [first.clone(), second.clone()]
+            );
+            assert!(chat_records(&host, &first, "messages").is_empty());
+            assert!(chat_records(&host, &second, "messages").is_empty());
+            assert_eq!(chat_body(&host, &launch), "Hello team");
+            assert_eq!(chat_body(&host, other.as_ref().unwrap()), "Keep this");
         };
         check_pending();
+        if matches!(case, Launch::SwitchAfterFailure) {
+            writes.break_off.set(false);
+            harness.key("Escape");
+            exchange(&mut instance, &mut harness);
+            assert_eq!(
+                select(&mut instance, &mut harness, &second),
+                *other.as_ref().unwrap()
+            );
+            check_pending();
+            let offered = writes.offered.get();
+            click(&mut instance, &mut harness, "Try again");
+            assert_eq!(writes.offered.get(), offered);
+            assert!(
+                drawn(
+                    &harness,
+                    "This change can’t be retried. Review your edits and save again."
+                )
+                .is_some()
+            );
+            check_pending();
+            return;
+        }
         click(&mut instance, &mut harness, "Try again");
         check_pending();
         writes.refuse.set(false);
         click(&mut instance, &mut harness, "Try again");
     }
-    let messages = records(&first, "messages");
+    let messages = chat_records(&host, &first, "messages");
     assert_eq!(messages.len(), 1);
-    assert_eq!(body(&messages[0]), "Hello team");
-    assert_eq!(body(&launch), "");
-    assert!(records(&second, "messages").is_empty());
+    assert_eq!(chat_body(&host, &messages[0]), "Hello team");
+    assert_eq!(chat_body(&host, &launch), "");
+    assert!(chat_records(&host, &second, "messages").is_empty());
     if let Some(draft) = other {
         assert_eq!(select(&mut instance, &mut harness, &second), draft);
-        assert_eq!(body(&draft), "Keep this");
+        assert_eq!(chat_body(&host, &draft), "Keep this");
         assert_eq!(select(&mut instance, &mut harness, &first), launch);
         assert!(drawn(&harness, "Hello team").is_some());
     }

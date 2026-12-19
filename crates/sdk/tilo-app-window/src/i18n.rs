@@ -178,6 +178,11 @@ mod tests {
     #[test]
     fn every_key_the_host_uses_resolves_to_a_real_string() {
         ensure();
+        let stale = |locale| {
+            tilo_ui_base::i18n::I18nManager::lookup_in(locale, "tilolang-retry-stale", None)
+        };
+        assert!(stale("de-DE").starts_with("Diese Änderung"));
+        assert!(stale("en-US").starts_with("This change"));
         for key in [
             "tilolang-title",
             "tilolang-home-heading",
@@ -187,6 +192,7 @@ mod tests {
             "tilolang-reopen",
             "tilolang-view-failed",
             "tilolang-try-again",
+            "tilolang-retry-stale",
             "tilolang-seen-failed",
             "tilolang-back",
             "tilolang-detail",

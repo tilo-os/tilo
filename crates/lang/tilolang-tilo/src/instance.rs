@@ -165,6 +165,25 @@ struct Asked {
     lent: bool,
 }
 
+/// A control key alone can mean another record, selection or draft by the next frame.
+#[derive(PartialEq)]
+enum Destination {
+    Action(ActionRef),
+    Field(ResourceRef, String),
+}
+
+struct Retry {
+    event: ToApp,
+    view: std::rc::Weak<RefCell<ViewInstance>>,
+    destination: Destination,
+    owner: PersonId,
+    call: Option<String>,
+    signer: Option<String>,
+    generation: u64,
+    held: ui::Held,
+    changes: crate::resources::Watch,
+}
+
 /// An act under way that may write, and the save status it found: what the status goes back to
 /// when the act wrote nothing ([`Instance::follow_save`]).
 struct SavingAct {
@@ -709,9 +728,10 @@ pub struct Instance {
     save_written: Option<String>,
     /// The act whose write the store refused, kept for the person's Retry
     /// ([`ToApp::SaveAgain`]): the same act runs once per press, and a second refusal stands.
-    refused: Option<ToApp>,
+    refused: Option<Box<Retry>>,
     /// The act of the message being carried out, which a refusal keeps in [`Self::refused`].
     retry_act: Option<ToApp>,
+    retry_destination: Option<Destination>,
     /// Runs suspended waiting on a foreign call (`Invoked::Pending(call_id)`), keyed by `call_id`.
     waiting_calls: std::collections::BTreeMap<String, crate::runtime::ids::RunId>,
 }
@@ -855,6 +875,7 @@ impl Instance {
             save_written: None,
             refused: None,
             retry_act: None,
+            retry_destination: None,
             waiting_calls: std::collections::BTreeMap::new(),
         }
     }
@@ -2730,7 +2751,7 @@ impl Instance {
         match self.store.take_refusal() {
             Some(why) => {
                 let said = refusal_words(&why);
-                self.refused = self.retry_act.take();
+                self.refused = self.failed_act();
                 self.save_live = None;
                 self.tell_save(ui::SaveStatus::Failed(said.clone()));
                 self.save_failed = Some(said);
@@ -2807,13 +2828,96 @@ impl Instance {
         self.out.push(ToUi::Undoable { undo, redo });
     }
 
-    /// The person pressed "Try again" on a save the store refused: the act that wrote it runs
-    /// once more. A second refusal stands as it did.
+    fn retry_view(&self, event: &ToApp) -> Option<Rc<RefCell<ViewInstance>>> {
+        match event {
+            ToApp::Fire { level, .. }
+            | ToApp::Toggle { level, .. }
+            | ToApp::Splice { level, .. }
+            | ToApp::Edit { level, .. }
+            | ToApp::EditRich { level, .. } => self.view(*level),
+            ToApp::FormSubmit { form } => self
+                .form
+                .as_ref()
+                .filter(|p| p.id == *form)
+                .map(|p| Rc::clone(&p.view)),
+            _ => None,
+        }
+    }
+
+    fn destination(&self, event: &ToApp) -> Option<Destination> {
+        let view = self.retry_view(event)?;
+        match event {
+            ToApp::Fire {
+                key, event, value, ..
+            } => {
+                let value = value
+                    .as_ref()
+                    .and_then(wire::runtime_value)
+                    .map(|v| self.resolved(v));
+                let held = tilolang_runtime::Held {
+                    shift: self.held.shift,
+                    command: self.held.command,
+                    alt: self.held.alt,
+                };
+                view.borrow()
+                    .fired_action(key, event, value.as_ref(), held)
+                    .ok()?
+                    .map(Destination::Action)
+            }
+            ToApp::FormSubmit { .. } => self
+                .form
+                .as_ref()?
+                .completed(&self.host()?)
+                .ok()
+                .map(Destination::Action),
+            ToApp::Toggle { key, target, .. }
+            | ToApp::Splice { key, target, .. }
+            | ToApp::Edit { key, target, .. }
+            | ToApp::EditRich { key, target, .. } => {
+                let (record, field) = view.borrow().bound_field_binding(key)?;
+                (wire::resource(&record) == *target).then_some(Destination::Field(record, field))
+            }
+            _ => None,
+        }
+    }
+
+    fn failed_act(&mut self) -> Option<Box<Retry>> {
+        let event = self.retry_act.take()?;
+        let destination = self.retry_destination.take()?;
+        let view = Rc::downgrade(&self.retry_view(&event)?);
+        // A write can depend on records beyond its target. Even a change followed by Undo
+        // breaks continuity. Start watching only on failure, after the attempted write.
+        let changes = self.store.watch();
+        let _ = changes.take();
+        Some(Box::new(Retry {
+            event,
+            view,
+            destination,
+            changes,
+            owner: self.me.clone(),
+            call: self.store.serving(),
+            signer: self.store.serving_signer(),
+            generation: self.generation,
+            held: self.held,
+        }))
+    }
+
     fn try_again(&mut self) {
-        let Some(act) = self.refused.take() else {
-            return;
-        };
-        self.event(act);
+        if let Some(retry) = self.refused.take()
+            && retry.owner == self.me
+            && retry.generation == self.generation
+            && retry.call == self.store.serving()
+            && retry.signer == self.store.serving_signer()
+            && retry.held == self.held
+            && !retry.changes.moved()
+            && let Some(view) = self.retry_view(&retry.event)
+            && retry.view.ptr_eq(&Rc::downgrade(&view))
+            && self.destination(&retry.event).as_ref() == Some(&retry.destination)
+        {
+            self.event(retry.event);
+        } else if self.save_failed.is_some() {
+            self.notice(Words::phrase("tilolang-retry-stale"), ui::NoticeKind::Error);
+        }
     }
 
     // ----- what the person did -------------------------------------------------------------
@@ -2986,6 +3090,30 @@ impl Instance {
             self.try_again();
             return;
         }
+        // A new gesture can supersede even an identical draft. Never replay history
+        // commands against a different head or a submit after cancellation.
+        if matches!(
+            message,
+            ToApp::Fire { .. }
+                | ToApp::Toggle { .. }
+                | ToApp::Splice { .. }
+                | ToApp::SpliceRich { .. }
+                | ToApp::Edit { .. }
+                | ToApp::EditRich { .. }
+                | ToApp::FormSubmit { .. }
+                | ToApp::FormEdit { .. }
+                | ToApp::FormCancel { .. }
+                | ToApp::Undo
+                | ToApp::Redo
+                | ToApp::Back
+                | ToApp::Open { .. }
+                | ToApp::OpenReference { .. }
+                | ToApp::History { .. }
+                | ToApp::Serving { .. }
+                | ToApp::Invoke { .. }
+        ) {
+            self.refused = None;
+        }
         // A rich-text gesture sent as the words it spliced is carried out as the gesture it is.
         let message = match self.rich_chains.resolve(message) {
             Ok(message) => message,
@@ -3046,6 +3174,13 @@ impl Instance {
         let mut ran: Option<Ran> = None;
         let fired = self.fired;
         self.retry_act = retryable(&message);
+        self.retry_destination = match &message {
+            ToApp::Toggle { .. }
+            | ToApp::Splice { .. }
+            | ToApp::Edit { .. }
+            | ToApp::EditRich { .. } => self.destination(&message),
+            _ => None,
+        };
         let written = self.store.last_written();
         if announces_saving(&message) {
             self.begin_save();
@@ -3424,6 +3559,9 @@ impl Instance {
         let fired = view
             .borrow()
             .fire_held(key, name, value.as_ref(), gesture, held);
+        if self.store.refused() {
+            self.retry_destination = fired_action.map(Destination::Action);
+        }
         self.pressed_ran(press, &fired);
         match fired {
             Ok(InvokeOutcome::Done(result)) => {
@@ -3755,6 +3893,9 @@ impl Instance {
         let target = target_title(&host, &aref);
         let press = press::begin(self.press_calls.as_deref(), &host, &self.app, &aref);
         let outcome = pending.view.borrow().invoke(&aref);
+        if self.store.refused() {
+            self.retry_destination = Some(Destination::Action(aref.clone()));
+        }
         if let Some((invocation, address, argument)) = press {
             if let Some(calls) = &self.press_calls {
                 calls.end();
@@ -4887,9 +5028,7 @@ fn retryable(message: &ToApp) -> Option<ToApp> {
         | ToApp::Splice { .. }
         | ToApp::Edit { .. }
         | ToApp::EditRich { .. }
-        | ToApp::FormSubmit { .. }
-        | ToApp::Undo
-        | ToApp::Redo => Some(message.clone()),
+        | ToApp::FormSubmit { .. } => Some(message.clone()),
         _ => None,
     }
 }
