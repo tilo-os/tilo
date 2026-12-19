@@ -2221,6 +2221,30 @@ mod cases {
             );
             assert!(why.contains("something in it"), "{why}");
             assert_eq!(s.projected(&s.root, "events").len(), 1);
+
+            // The page was empty when opened, but a reminder was added before Discard.
+            let timed = s.call_ref("new_event", &[("c", Value::resource(&s.root))]);
+            assert_eq!(s.read(&timed, "remind_min"), Value::Int(-1));
+            for minutes in [0, 30] {
+                if minutes == 0 {
+                    s.call("remind_at_start", &[("e", Value::resource(&timed))]);
+                } else {
+                    s.call(
+                        "remind_before",
+                        &[("e", Value::resource(&timed)), ("minutes", Value::Int(minutes))],
+                    );
+                }
+                let why = s.refusal(
+                    "discard_draft",
+                    &[
+                        ("c", Value::resource(&s.root)),
+                        ("e", Value::resource(&timed)),
+                    ],
+                );
+                assert!(why.contains("something in it"), "{why}");
+                assert_eq!(s.projected(&s.root, "events").len(), 2);
+                assert_eq!(s.read(&timed, "remind_min"), Value::Int(minutes));
+            }
         }
 
         phase a_guest_is_invited_from_the_address_book;
@@ -2440,11 +2464,17 @@ mod cases {
             );
             let mut w = s.window("event_page", vec![Value::resource(&e)]);
             w.poll_patches().unwrap();
-            assert_eq!(
-                of_kind(w.tree(), "ui.DateField").len(),
-                1,
-                "one day reads as one day, with no day it ends on"
-            );
+            // Both ends are editable. The inclusive end shows the same day as the start,
+            // even though the calendar file ends at midnight the following day.
+            let dates = of_kind(w.tree(), "ui.DateField");
+            assert_eq!(dates.len(), 2);
+            for (date, label) in dates.iter().zip(["Starts", "Ends"]) {
+                assert_eq!(text_prop_opt(date, "label").as_deref(), Some(label));
+                let (target, _) = date.binding.as_ref().unwrap().field().unwrap();
+                assert_eq!(target, &e);
+                assert!(date.events.contains_key("change"));
+            }
+            assert!(of_kind(w.tree(), "ui.TimeField").is_empty());
             let history = event_history(&s.rt, &e);
             let lines = told(history.tree());
             assert!(

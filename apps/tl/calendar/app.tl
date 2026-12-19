@@ -1430,6 +1430,7 @@ fn pristine(e: Event) -> Bool {
         and e.filed_under == .none
         and e.organizer == ""
         and e.recurrence == ""
+        and e.remind_min == -1
         and e.key == ""
 }
 
