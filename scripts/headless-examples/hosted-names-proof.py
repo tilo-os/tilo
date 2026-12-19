@@ -17,6 +17,7 @@ leaves both shells as they stood (host-failed.png, peer-failed.png).
 from __future__ import annotations
 
 import argparse
+import importlib.util
 import json
 import re
 import sys
@@ -24,7 +25,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from real_apps import BUILD, REPO, Failed, Session, build, run, until  # noqa: E402
+from real_apps import BUILD, REPO, Failed, Session, build, run, until, window_workspace  # noqa: E402
 from two_people import joined  # noqa: E402
 
 sys.path.insert(0, str(REPO / "tools"))
@@ -32,7 +33,13 @@ from atspi_external_client import (  # noqa: E402
     APP_TREE_NODE_LIMIT, PATH_RE, AtspiClient, CheckError, bus_pids, command,
 )
 
+# Use the same compositor-checked physical press as the app walks.
+_spec = importlib.util.spec_from_file_location("app_walk", Path(__file__).with_name("app-walk.py"))
+walk = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(walk)
+
 CHAT = "so.tilo.chat"
+OPENING = {"Everyone", "No channels yet", "New channel"}
 # The AT-SPI role a window answers with (AtspiRole::Frame, which AccessKit's Role::Window is).
 ROLE_FRAME = 23
 CHANNEL = "new-channel"
@@ -164,6 +171,50 @@ def click_on(session: Session, name: str) -> None:
     session.click_at(x + width / 2, y + height / 2)
 
 
+def opening(session, workspace):
+    """One focused Chat client showing the membership entry and the empty channel list."""
+    windows = session.windows(CHAT)
+    if len(windows) != 1 or not windows[0].get("active"):
+        return None
+    window = windows[0]
+    surface = window.get("surface") or {}
+    if (surface.get("mapped") is not True or not surface.get("geometry")
+            or surface.get("covered_by") or surface.get("clip") is not None):
+        return None
+    if window_workspace(session, window) != workspace:
+        raise Failed("Chat is not in the joined workspace")
+    area = surface["geometry"]
+    offered, guard = walk.client_targets(session, dict(window, workspace_id=workspace))
+    visible = [t for t in offered if walk.intersection(area, t.get("rect"), t["shown"])]
+    if not OPENING.issubset(t["name"] for t in visible):
+        return None
+    buttons = [t for t in visible if t["name"] == "New channel" and t["pressable"]]
+    if len(buttons) != 1:
+        return None
+    button = buttons[0]
+    identity = button.get("identity") or ""
+    if not identity.startswith(f"tl:{CHAT}:") or not identity.endswith("\x1fnew_channel"):
+        return None
+    x, y, w, h = walk.intersection(area, button["rect"], button["shown"])
+    point = (x + w / 2, y + h / 2)
+    guard["target"] = walk.clear_client_point(window, offered, point, button)
+    return guard, point
+
+
+def start_channel(ada, bo, workspace):
+    """Never use an earlier screen reader observation as permission to click."""
+    def ready():
+        host = opening(ada, workspace)
+        peer = opening(bo, workspace)
+        return (host, peer) if host and peer else None
+
+    host, peer = until("both shared Chat windows to show the empty channel list", ready)
+    if opening(bo, workspace) != peer or opening(ada, workspace) != host:
+        raise Failed("Chat changed before creating the first channel")
+    if walk.click_client(ada, *host) != {"ok": {}}:
+        raise Failed("the session did not acknowledge the New channel press")
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -175,7 +226,7 @@ def main() -> int:
         build(apps="")
     with joined(out, apps="", new_workspace=True, tapps=chat_tapp(out / "tapps"),
             names=("Ada", "Bo")) as (
-            ada, bo, _workspace, _link):
+            ada, bo, workspace, _link):
         reads, her_reads = accessibility_bus(bo), accessibility_bus(ada)
         last: dict[str, list[str]] = {}
 
@@ -201,13 +252,11 @@ def main() -> int:
 
         ada.launch(CHAT)
         bo.launch(CHAT)
-        # Chat names the workspace's people on the page behind its Everyone place, not on the
-        # view a window opens on: what the opening view shows of them is that there are others.
-        # The sidebar holds "Everyone" only while someone else is in the workspace, and the
-        # content says "No channels yet" only while it knows nobody else.
-        bo_reads("opened", lambda said: "Everyone" in said and "No channels yet" not in said)
+        # Everyone comes from the membership list. A fresh workspace has no channels
+        # yet, so the empty state belongs beside it until Ada creates the first one.
+        bo_reads("opened", OPENING.issubset)
         # Ada makes a channel and stands in it; Bo opens it once it reached him.
-        click_on(ada, "New channel")
+        start_channel(ada, bo, workspace)
         until("Ada's channel open in her window",
               lambda: f"Message #{CHANNEL}" in targets_of(ada), 60)
         until("Ada's channel listed in Bo's window", lambda: CHANNEL in targets_of(bo), 120)
