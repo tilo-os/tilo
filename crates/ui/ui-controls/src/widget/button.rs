@@ -587,6 +587,10 @@ impl Button {
         }
     }
 
+    fn tile_count_inset(side: f64) -> f64 {
+        (side * 0.05).min(3.0) + 2.0
+    }
+
     fn count_rect(&self) -> Option<Rect> {
         self.count.as_ref()?;
         if !self.label.is_empty() || self.icon.is_none() || self.count_size.width <= 0.0 {
@@ -603,7 +607,7 @@ impl Button {
         if self.role == ButtonRole::Tile {
             // Leave room for the separator and for the artwork's optical
             // shift toward the workspace, whichever edge the dock is on.
-            let inset = (self.rect.width().min(self.rect.height()) * 0.05).min(3.0) + 2.0;
+            let inset = Self::tile_count_inset(self.rect.width().min(self.rect.height()));
             return Some(Rect::from_origin_size(
                 (
                     (self.rect.x1 - inset - self.count_size.width).max(self.rect.x0),
@@ -2713,29 +2717,34 @@ impl Button {
     /// face, so the face's own size is all it needs: the node's margins are its parent's
     /// and stay as the parent gave them.
     fn measure_count(&mut self, text: &mut TextRenderer) {
-        let base = self.count_base.clone();
-        // A tile has a coloured face behind its icon. Reserve a larger
-        // counter on that face, without changing the button's layout.
-        let scale = self.current_scale();
         let tile = self.role == ButtonRole::Tile;
-        // Above the normal dock size let the art grow faster than the
-        // counter. Keep the digit legible without covering the app mark.
-        let scale = if tile && scale > 1.5 {
-            1.5 + (scale - 1.5) * 0.45
+        let width = (tile && self.count.is_some()).then(|| {
+            let side = self.face_height();
+            side - 2.0 * Self::tile_count_inset(side)
+        });
+        let scale = self.current_scale();
+        let Some(count) = self.count.as_mut() else {
+            self.count_size = vello::kurbo::Size::ZERO;
+            return;
+        };
+        // Keep the same type size as 9 becomes 10. On a crowded shelf
+        // stop shrinking the digits before the art reaches its minimum.
+        let scale = if tile {
+            let scale = scale.min(1.5) + (scale - 1.5).max(0.0) * 0.45;
+            let scale = if matches!(count.content, crate::widget::BadgeContent::Count(_)) {
+                scale.max(1.0)
+            } else {
+                scale
+            };
+            scale * 1.25
         } else {
             scale
         };
-        self.count_size = self
-            .count
-            .as_mut()
-            .map_or(vello::kurbo::Size::ZERO, |count| {
-                let factor = match (&count.content, tile) {
-                    (crate::widget::BadgeContent::Count(10..), _) | (_, false) => 1.0,
-                    _ => 1.25,
-                };
-                count.metrics = base.map(|badge| badge.scaled(scale * factor));
-                count.size(text)
-            });
+        count.metrics = self.count_base.clone().map(|badge| badge.scaled(scale));
+        self.count_size = match width {
+            Some(width) => count.size_on_tile(text, width),
+            None => count.size(text),
+        };
     }
 
     /// The face's height on the node, as the input asks for it now: a button made before the

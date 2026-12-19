@@ -1332,3 +1332,35 @@ fn returning_to_a_toolbar_does_not_replay_the_click_that_hid_it() {
         assert!(back.needs_animation_frame(), "a fresh movement still fades");
     });
 }
+
+#[test]
+fn dock_counts_grow_to_the_left_without_shrinking_the_digits() {
+    use crate::widget::{BadgeContent, ChipStyle};
+
+    for scale in [0.85, 1.0, 1.4, 2.0] {
+        let tile = |n| {
+            let mut mail = Button::icon_only("mail", tilo_ui_base::icons::Icon::Mail, "Mail")
+                .role(ButtonRole::Tile)
+                .control_size(ControlSize::Large)
+                .with_count(BadgeContent::Count(n), ChipStyle::Live);
+            mail.set_visual_scale(scale);
+            crate::testing::lay_out(&mut mail, 120.0, 120.0).unwrap();
+            (mail.get_rect(), mail.count_rect().unwrap())
+        };
+        let (hit, single) = tile(9);
+        assert!(single.height() >= 12.0, "{single:?}");
+        for n in [10, 88, 143] {
+            let (target, badge) = tile(n);
+            assert_eq!(target, hit);
+            assert_eq!(badge.x1, single.x1);
+            assert_eq!(badge.y0, single.y0);
+            assert!(
+                badge.x0 < single.x0 && badge.x0 >= hit.x0 + 2.0,
+                "{badge:?} on {hit:?}"
+            );
+            if n < 100 {
+                assert_eq!(badge.height(), single.height());
+            }
+        }
+    }
+}

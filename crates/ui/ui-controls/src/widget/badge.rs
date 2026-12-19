@@ -566,6 +566,26 @@ impl CountBadge {
         }
     }
 
+    /// Only a wide label (usually 99+) on a small tile needs a second
+    /// measurement. Paint with the fitted metrics so the ink fits too.
+    pub(super) fn size_on_tile(
+        &mut self,
+        text: &mut TextRenderer,
+        width: f64,
+    ) -> vello::kurbo::Size {
+        let size = self.size(text);
+        if size.width <= width || width <= 0.0 {
+            return size;
+        }
+        self.metrics = self
+            .metrics
+            .take()
+            .map(|metrics| metrics.scaled(width / size.width));
+        let mut fitted = self.size(text);
+        fitted.width = fitted.width.min(width);
+        fitted
+    }
+
     /// The count's fill and its ink: its tone filled outright at one lightness in every theme.
     fn colors(&self, theme: &Theme) -> (vello::peniko::Color, vello::peniko::Color) {
         let colors = &theme.tokens.colors;
