@@ -552,3 +552,112 @@ fn the_same_readings_draw_the_same_tree_twice() {
         "the same readings draw the same tree, and this one drew two"
     );
 }
+
+struct FailOnce(End, bool);
+impl Transport for FailOnce {
+    fn send(&mut self, batch: Vec<u8>) -> Result<(), WireError> {
+        if !self.1
+            && ui::decode_batch::<ToUi>(&batch)?
+                .iter()
+                .any(|message| matches!(message, ToUi::Rows { start: 2, .. }))
+        {
+            self.1 = true;
+            return Err(WireError::OverLimit("row batch"));
+        }
+        self.0.send(batch)
+    }
+    fn recv(&mut self) -> Result<Option<Vec<u8>>, WireError> {
+        self.0.recv()
+    }
+}
+
+#[test]
+fn a_failed_row_batch_cannot_supply_the_next_overlap() {
+    use crate::common::{Alone, StaticPlatform};
+    use crate::window_reads::{sent, tell};
+
+    const LIST: &str = r#"app t.window "Window" ()
+type Root {}
+root r: Root
+default view window for Root
+view window(r: Root) {
+    ui.VirtualList {
+        for i in [1, 2, 3, 4, 5] {
+            ui.ListItem { ui.Text("Item {i}") }
+        }
+    }
+}
+"#;
+    let (link, mut window) = pair();
+    let mut instance = Instance::new(
+        Config {
+            app: APP.to_owned(),
+            me: "ada".into(),
+            mode: Mode::Live,
+            device: None,
+            store: tilolang_tilo::resources::ResourceStore::in_memory(),
+            root: RootView::default(),
+            sink: Some(Box::new(tilolang_runtime::MemorySink::new())),
+            link_home: None,
+        },
+        Rc::new(StaticPlatform::single(LIST, "")),
+        Rc::new(Alone),
+        Box::new(FailOnce(link, false)),
+    );
+    instance.sync();
+    let (list, order) = sent(&mut window)
+        .into_iter()
+        .find_map(|msg| match msg {
+            ToUi::Rows { list, keys, .. } => Some((list, keys)),
+            _ => None,
+        })
+        .unwrap();
+    assert_eq!(order.len(), 5);
+    let mut ask = |start: u32, store| {
+        tell(
+            &mut instance,
+            &mut window,
+            ToApp::Rows {
+                level: Level::Root,
+                list: list.clone(),
+                start,
+                end: start.saturating_add(2),
+                open: None,
+                menu: None,
+                store,
+            },
+        );
+        sent(&mut window).into_iter().find_map(|msg| match msg {
+            ToUi::Rows {
+                keys,
+                rows,
+                start: first,
+                list: recipient,
+                level,
+                ..
+            } => {
+                assert_eq!((level, &recipient, first), (Level::Root, &list, start));
+                let expected = order
+                    .iter()
+                    .skip(start as usize)
+                    .take(2)
+                    .collect::<Vec<_>>();
+                assert_eq!(keys.iter().collect::<Vec<_>>(), expected);
+                if rows.len() == keys.len() {
+                    assert!(rows.iter().map(|row| &row.key).eq(expected));
+                }
+                Some((keys.len(), rows.len()))
+            }
+            _ => None,
+        })
+    };
+    assert_eq!(ask(0, 1), Some((2, 2)));
+    assert_eq!(ask(0, 1), Some((2, 0)));
+    assert_eq!(ask(2, 1), None);
+    assert_eq!(ask(3, 1), Some((2, 2)));
+    assert_eq!(ask(3, 1), Some((2, 0)));
+    assert_eq!(ask(4, 1), Some((1, 0)));
+    assert_eq!(ask(4, 2), Some((1, 1)));
+    assert_eq!(ask(5, 2), Some((0, 0)));
+    assert_eq!(ask(2, 2), Some((2, 2)));
+}

@@ -110,6 +110,12 @@ impl ListRows {
         self.len() == 0
     }
 
+    /// A failed frame cannot serve as a baseline for the next range request.
+    /// Keep the view and its event bindings, but require a complete answer.
+    pub(super) fn delivery_failed(&mut self) {
+        self.store = Store::default();
+    }
+
     /// The keys rendered now.
     #[must_use]
     pub fn shown(&self) -> &HashSet<String> {

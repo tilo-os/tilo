@@ -4863,10 +4863,21 @@ impl Instance {
         match ui::encode_batch(&messages) {
             Ok(batch) => match self.transport.borrow_mut().send(batch) {
                 // A window that closed is shown nothing more.
-                Ok(()) | Err(tilo_render_protocol::WireError::Closed) => {}
+                Ok(()) => return,
+                Err(tilo_render_protocol::WireError::Closed) => {}
                 Err(error) => tracing::warn!(%error, "the window's connection failed"),
             },
             Err(error) => tracing::error!(%error, "a frame's batch did not encode"),
+        }
+        // Never replay a batch. Only invalidate the affected lists for their next read.
+        for message in messages {
+            if let ToUi::Rows { level, list, .. } | ToUi::RowsChanged { level, list, .. } = message
+                && let Some(rows) = self
+                    .level_mut(level)
+                    .and_then(|view| view.lists.get_mut(&list))
+            {
+                rows.delivery_failed();
+            }
         }
     }
 }
