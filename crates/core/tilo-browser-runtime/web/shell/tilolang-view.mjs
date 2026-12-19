@@ -8,7 +8,7 @@
  * Agent, another person, or another device writes to the workspace.
  */
 
-import {localized, localeMessagesSoon} from '../arrival.mjs';
+import {localized, localeMessagesSoon, parseMessages} from '../arrival.mjs';
 import {windowPictures} from './window-pictures.mjs';
 import {browserSiteAddress, keepsBrowserPage, prepareBrowserPage} from './browser-page.mjs';
 import {isAuthoritativeAccessRefusal, normalizeActionName} from './client.mjs';
@@ -810,6 +810,19 @@ function referencesFailedProvisionalArgs(arg, resourceParams, failedProvisionals
   return false;
 }
 
+// The package declaration names the app. Other strings (including keywords
+// and document titles) are not alternate names for it.
+export function appTitles(appId, catalogues) {
+  const key = 'd-' + appId.replace(/[^a-zA-Z0-9_-]/g, '-');
+  const titles = {};
+  for (const [file, text] of catalogues) {
+    if (!file.endsWith('.ftl')) continue;
+    const title = parseMessages(text).get(key);
+    if (title && !title.includes('{')) titles[file.slice(0, -4)] = title;
+  }
+  return titles;
+}
+
 // Fetch the built-in packages while the browser instantiates the engine.
 // Older deployments have only apps.json, or an index of source packages.
 async function startupCatalogue(base, mod) {
@@ -861,15 +874,24 @@ export function loadTilolangEngine(baseUrl = new URL('../tilolang-web/', import.
         filesCached = Boolean(cached?.ok);
       }
       const filesObj = JSON.parse(filesJson);
+      const locales = new Map();
+      for (const [file, text] of Object.entries(filesObj)) {
+        const match = /^(apps\/tl\/[^/]+)\/locales\/([^/]+\.ftl)$/.exec(file);
+        if (!match) continue;
+        if (!locales.has(match[1])) locales.set(match[1], []);
+        locales.get(match[1]).push([match[2], text]);
+      }
       for (const key of Object.keys(filesObj).sort()) {
         if (!key.startsWith('apps/tl/') || !key.endsWith('/app.tl')) continue;
         const dir = key.slice(0, -'/app.tl'.length);
         const src = filesObj[key] || '';
         const m = src.match(/^app\s+([\w.-]+)\s+"([^"]+)"/m);
+        const appId = m ? m[1] : `so.tilo.${dir.slice('apps/tl/'.length)}`;
         apps.push({
           dir,
           slug: dir.slice('apps/tl/'.length),
-          appId: m ? m[1] : `so.tilo.${dir.slice('apps/tl/'.length)}`,
+          appId,
+          titles: appTitles(appId, locales.get(dir) ?? []),
           title: m ? m[2] : dir.slice('apps/tl/'.length),
         });
       }

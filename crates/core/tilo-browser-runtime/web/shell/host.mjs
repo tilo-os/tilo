@@ -6,6 +6,7 @@
  * live to the workspace `peer` via `client.mjs`.
  */
 
+import {arrivalLocale} from '../arrival.mjs';
 import {createWorkspaceClient, normalizeAppId} from './client.mjs';
 import {openWorkspaceCommand, workspaceCommands} from './workspace-commands.mjs';
 import {openNativeEditor} from './native-editor.mjs';
@@ -528,6 +529,36 @@ export async function runRecoveryWordsRequest(onShowRecoveryWords, showToast = (
     showToast('Recovery words are unavailable in this browser.');
     return {shown: false, reason: 'error'};
   }
+}
+
+// Keep aliases out of the typed device reading and never apply them to
+// workspace records. Each package still contributes a single launch target.
+export function launcherApps(packages, locale) {
+  const apps = packages.filter(a => !['shell', 'lock', 'osk', 'migrate-engine'].includes(a.slug));
+  const fold = text => text.normalize('NFC').toLowerCase().trim().replace(/\s+/g, ' ');
+  const preferred = arrivalLocale(locale);
+  const titles = apps.map(a => {
+    const exact = a.titles && Object.hasOwn(a.titles, locale) && a.titles[locale];
+    return exact || a.titles?.[preferred] || a.title;
+  });
+  const counts = new Map();
+  for (const title of titles) {
+    const key = fold(title);
+    counts.set(key, (counts.get(key) ?? 0) + 1);
+  }
+  const installed = apps.map((a, i) => ({
+    key: a.appId,
+    name: counts.get(fold(titles[i])) > 1 ? `${titles[i]} · ${a.slug}` : titles[i],
+    icon: iconForApp(a.slug),
+    category: a.slug === 'settings' ? 'system' : 'work',
+  }));
+  const names = apps.map((a, i) =>
+    [installed[i].name, a.appId, a.title, ...Object.values(a.titles ?? {})].map(fold));
+  function matching(query) {
+    const needle = fold(query);
+    return installed.filter((_, i) => names[i].some(name => name.includes(needle)));
+  }
+  return {installed, matching};
 }
 
 /**
@@ -1154,7 +1185,19 @@ export function mountWebShell({
   }
 
   const appDirById = new Map();
-  let installedApps = [];
+  let catalogue = launcherApps([], locale);
+  let installedApps = catalogue.installed;
+  function publishApps(engine, setReading) {
+    catalogue = launcherApps(engine.apps ?? [], locale);
+    installedApps = catalogue.installed;
+    workbench.apps(installedApps);
+    const active = installedApps.find(a => resolveAppDir(a.key) === resolveAppDir(activeSlug));
+    if (active) {
+      workbench.current(client.workspaceName || entry?.workspaceName || 'Tilo', active.name, false);
+      doc.title = `${active.name} — Tilo`;
+    }
+    setReading('session:apps', {installed: installedApps});
+  }
   let lastSearchRows = [];
   let filterSearch;
   let searchSeq = 0;
@@ -1175,9 +1218,7 @@ export function mountWebShell({
     const needle = q.trim().toLowerCase();
     if (!needle) return clearSearch();
 
-    const appHits = installedApps.filter(
-      a => a.name.toLowerCase().includes(needle) || a.key.toLowerCase().includes(needle),
-    );
+    const appHits = catalogue.matching(q);
     const rows = [];
     const groups = [];
     // The device.SearchResult reading requires both strings, even for rows
@@ -1207,7 +1248,11 @@ export function mountWebShell({
       const visible = chosen.length ? groups.filter(group => chosen.includes(group.kind)) : groups;
       lastSearchRows = [];
       for (const group of visible) {
-        for (const {index} of group.rows) lastSearchRows[index] = rows[index];
+        for (const row of group.rows) {
+          const hit = rows[row.index];
+          if (hit.kind === 'app') row.title = installedApps.find(a => a.key === hit.app)?.name ?? row.title;
+          lastSearchRows[row.index] = hit;
+        }
       }
       shellHandle?.setReading('session:search', {
         open: true, query: q, searching, kinds: available, chosen, selected: '', groups: visible,
@@ -1730,22 +1775,7 @@ export function mountWebShell({
         appDirById.set(a.appId, a.dir);
         appDirById.set(a.slug, a.dir);
       }
-      const apps = (engine?.apps ?? []).filter(a =>
-        a.slug !== 'shell' && a.slug !== 'lock' && a.slug !== 'osk' && a.slug !== 'migrate-engine');
-      const names = new Map();
-      for (const {title} of apps) names.set(title, (names.get(title) ?? 0) + 1);
-      // The package directory distinguishes equal titles without implying a publisher.
-      const installed = apps.map(a => ({
-        key: a.appId,
-        name: names.get(a.title) > 1 ? `${a.title} · ${a.slug}` : a.title,
-        icon: iconForApp(a.slug),
-        category: a.slug === 'settings' ? 'system' : 'work',
-      }));
-      installedApps = installed;
-      workbench.apps(installed);
-      const active = installed.find(a => resolveAppDir(a.key) === resolveAppDir(activeSlug));
-      if (active) workbench.current(client.workspaceName || entry?.workspaceName || 'Tilo', active.name, false);
-      setReading('session:apps', {installed});
+      publishApps(engine, setReading);
       publishWindows();
       setOverlay(overlayHere);
       const wsKey = client.workspace || 'current';
@@ -1873,6 +1903,10 @@ export function mountWebShell({
         engine.mod.set_locale(clean);
       }
       shellHandle?.setLocale(clean);
+      if (railReady) {
+        publishApps(engine, shellHandle.setReading);
+        filterSearch?.();
+      }
       splitHandle?.setLocale?.(clean);
       for (const h of mountedApps.values()) h.setLocale(clean);
       publishWindows();

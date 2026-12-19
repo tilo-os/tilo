@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import {readFileSync} from 'node:fs';
 import {workspaceCommands} from './workspace-commands.mjs';
 import {followReplyModels} from './reply-models.mjs';
 
@@ -11,10 +12,12 @@ import {
 } from './client.mjs';
 import {
   createNotificationBridge,
+  launcherApps,
   parseWorkspaceHash,
 } from './host.mjs';
 import {
   EXTRA_EMBED_PACKAGES,
+  appTitles,
   extractReadingRecord,
   formatFriendlyError,
   hydratePlatformReadings,
@@ -27,6 +30,61 @@ import {
   resolveSettingsPane,
   refreshTimeWidgets,
 } from './tilolang-view.mjs';
+
+test('launcher matches package names across languages without adding launch targets', () => {
+  const apps = ['Notes', 'Calculator'].map(title => {
+    const slug = title.toLowerCase();
+    const appId = 'so.tilo.' + slug;
+    const url = new URL(`../../../../../apps/tl/${slug}/locales/de-DE.ftl`, import.meta.url);
+    const titles = appTitles(appId, [['de-DE.ftl', readFileSync(url, 'utf8')]]);
+    return {title, slug, appId, titles};
+  });
+  const de = launcherApps(apps, 'de-AT');
+  const en = launcherApps(apps, 'en-US');
+  for (const [i, name] of ['Notizen', 'Rechner'].entries()) {
+    const {appId, title} = apps[i];
+    assert.equal(de.installed[i].name, name);
+    assert.equal(en.installed[i].name, title);
+    for (const query of [name.toUpperCase(), title, appId]) {
+      assert.deepEqual(de.matching(query), [de.installed[i]]);
+      assert.deepEqual(en.matching(query), [en.installed[i]]);
+    }
+  }
+});
+
+test('launcher keeps duplicate translations distinct and searches only the app declaration', () => {
+  const packages = ['field', 'studio'].map(slug => {
+    const appId = 'example.' + slug;
+    const titles = appTitles(appId, [['de-DE.ftl',
+      `d-example-${slug} = Grüne Bühne\nd-other = Confidential draft`]]);
+    return {appId, slug, title:slug, titles};
+  });
+  const {matching} = launcherApps(packages, 'de-DE');
+  assert.deepEqual(matching('  GRU\u0308NE  BÜHNE ').map(app => app.name),
+    ['Grüne Bühne · field', 'Grüne Bühne · studio']);
+  assert.deepEqual(matching('studio').map(app => app.key), ['example.studio']);
+  assert.deepEqual(matching('Confidential'), []);
+  assert.equal(launcherApps(packages, 'en-US').installed[0].name, 'field');
+});
+
+test('launcher falls back to the declaration and never changes the app key with the locale', () => {
+  const appId = 'example.map';
+  const titles = appTitles(appId, [
+    ['de-DE.ftl', 'd-example-map = Straße'],
+    ['fr-FR.ftl', 'd-example-map = Carte'],
+    ['en-US.ftl', 'd-example-map = Map { $name }'],
+    ['other.txt', 'd-example-map = Hidden'],
+  ]);
+  const app = {appId, title:'Map', slug:'map', titles};
+  for (const [locale, expected] of [['fr-FR','Carte'],['de-AT','Straße'],['en-US','Map']]) {
+    const {installed, matching} = launcherApps([app, {...app, slug:'shell'}], locale);
+    assert.deepEqual(installed.map(a => [a.key,a.name]), [[appId,expected]]);
+    assert.deepEqual(matching('STRAẞE'), installed);
+    assert.deepEqual(matching('Hidden'), []);
+    assert.deepEqual(matching('$name'), []);
+  }
+  assert.equal(launcherApps([{appId, title:'Map', slug:'map'}], 'de-DE').installed[0].name, 'Map');
+});
 
 test('normalizeActionName converts underscores to hyphens and trims', () => {
   assert.equal(normalizeActionName('  create_task '), 'create-task');
