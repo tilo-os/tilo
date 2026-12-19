@@ -461,6 +461,20 @@ an action declares its answer with `-> Text`, and binding one that answers nothi
 answer is the invocation's own, never a poll: an action that is refused or fails answers none, so
 none of the steps after the binding run, and the refusal shows as any refused action does.
 
+A view can share that handler between controls by giving the block the type `Action`.
+For example, a keyboard submission and a button can create the same box and select it.
+The block runs when the event fires.
+
+```
+let add: Action = {
+    let id = add_box(s)
+    set(editing, id)
+}
+ui.Button("Add box") {
+    on press: add
+}
+```
+
 ## Opening
 
 What opening a resource does is an `opened action` on its type. The system's one open path runs

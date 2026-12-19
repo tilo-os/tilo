@@ -402,7 +402,14 @@ impl Checker<'_> {
                         Some(written) => {
                             let types = self.st.types.clone();
                             let want = self.type_in(written, &types);
-                            self.expr_as(value, &want)
+                            // A named handler can be shared by a field's submit
+                            // event and a button. Bind action results exactly as
+                            // in a block written directly on the event.
+                            if want == Ty::Action && matches!(value.kind, ExprKind::Block(_)) {
+                                self.handler(value)
+                            } else {
+                                self.expr_as(value, &want)
+                            }
                         }
                         None => self.expr(value, None),
                     };
