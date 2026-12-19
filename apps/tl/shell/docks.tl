@@ -108,6 +108,7 @@ view dock_grip(
     extra: Option<ExtraDock> = .none,
     fitted: Float = 0.0,
     cap: Bool = false,
+    solo: Bool = false,
 ) {
     state origin: Float = 0.0
     state start: Float = 0.0
@@ -123,7 +124,7 @@ view dock_grip(
     // between icons. Give it a broad target and two horizontal resize rails.
     let tool = extra == .none and s.dock_fit == .full and not side
     let horizontal = side or tool
-    let breadth = if tool { 40.0 } else if cap { 12.0 } else { 16.0 }
+    let breadth = if tool { 40.0 } else if solo { 6.0 } else if cap { 12.0 } else { 16.0 }
     // Both ends follow the size. Only the captured end opens its rails.
     let active = start > 0.0 and preview > 0.0
     let face = dock_face(dock_button_size(s, extra))
@@ -136,6 +137,8 @@ view dock_grip(
     } else if active { 0.8 } else if aimed { 0.54 } else if cap { 0.3 } else { 0.62 }
     let split = if tool {
         if active { 5.0 } else if aimed { 4.0 } else { 2.5 } / extent
+    } else if solo {
+        if active { 0.28 } else if aimed { 0.22 } else { 0.0 }
     } else if active { 0.17 } else if aimed { 0.12 } else { 0.0 }
     // Keep the last shape unpainted. It receives hover across the entire
     // handle, including the space between the rails as they separate.
@@ -155,11 +158,15 @@ view dock_grip(
                         w: if horizontal { length } else { stroke },
                         h: if horizontal { stroke } else { length },
                         round: 0.5,
-                        fill: .some(
-                            if active {
-                                .accent
-                            } else if aimed or tool { .muted } else { .track },
-                        ),
+                        fill: if solo and not aimed and not active {
+                            .none
+                        } else {
+                            .some(
+                                if active {
+                                    .accent
+                                } else if aimed or tool { .muted } else { .track },
+                            )
+                        },
                     )
                 },
             ),
@@ -240,6 +247,9 @@ view dock_run(s: Shell, compact_width: Float, span: Float) {
     // Without a boundary between pins and windows, keep the icons centred.
     // In the editor the move handle already occupies the leading end.
     let caps = compact_width == 0.0 and s.editing == "" and loose == 0
+    // A lone floating shortcut needs no visible separators. Keep both
+    // edges draggable and show full handles again in the editor.
+    let solo = caps and count == 1 and not across
     let fitted = fitted_scale(s, span, count, loose)
     let preferred = if preview > 0.0 { preview } else { fitted }
     // The items keep the dock's floor as one grows: a magnified tile makes the run taller, and a
@@ -259,7 +269,7 @@ view dock_run(s: Shell, compact_width: Float, span: Float) {
                 align: if s.dock_edge == .left { .start } else { .end },
             ) {
                 if caps {
-                    dock_grip(s, preview, fitted: fitted, cap: true)
+                    dock_grip(s, preview, fitted: fitted, cap: true, solo: solo)
                 }
                 if compact_width > 0.0 and not held.is_empty() {
                     minimized_windows(held, shown)
@@ -286,7 +296,7 @@ view dock_run(s: Shell, compact_width: Float, span: Float) {
                     }
                 }
                 if not fitting {
-                    dock_grip(s, preview, fitted: fitted, cap: caps)
+                    dock_grip(s, preview, fitted: fitted, cap: caps, solo: solo)
                 }
                 dock_running_tiles(s, running, front, preview: shown)
                 if compact_width == 0.0 and not held.is_empty() {
@@ -449,7 +459,7 @@ view dock_run(s: Shell, compact_width: Float, span: Float) {
                 align: if s.dock_edge == .top { .start } else { .end },
             ) {
                 if caps {
-                    dock_grip(s, preview, fitted: fitted, cap: true)
+                    dock_grip(s, preview, fitted: fitted, cap: true, solo: solo)
                 }
                 if compact_width > 0.0 and not held.is_empty() {
                     minimized_windows(held, shown)
@@ -478,7 +488,7 @@ view dock_run(s: Shell, compact_width: Float, span: Float) {
                     }
                 }
                 if not fitting {
-                    dock_grip(s, preview, fitted: fitted, cap: caps)
+                    dock_grip(s, preview, fitted: fitted, cap: caps, solo: solo)
                 }
                 dock_running_tiles(s, running, front, preview: shown)
                 if compact_width == 0.0 and not held.is_empty() {
