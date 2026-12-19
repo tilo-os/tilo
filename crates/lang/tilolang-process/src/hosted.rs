@@ -5527,6 +5527,15 @@ impl Hosted {
             }
         }
         let Some(child) = self.children.borrow_mut().remove(&call) else {
+            // A view's direct press has no parent run to report its failure.
+            // Leave the continuation (including any draft clear) cancelled,
+            // but tell the person why their press did nothing.
+            if woke_view
+                && !matches!(receipt.status, ReceiptStatus::Cancelled { .. })
+                && let Some(why) = tilolang_tilo::dispatched::refusal(&receipt.status)
+            {
+                self.instance.failed(why);
+            }
             // A view handler (`let x = foreign.action(); ...`) may also wait on this call's
             // typed answer outside a run.
             if self.instance.has_pending_view_call(&call)
