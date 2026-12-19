@@ -42,7 +42,57 @@ const SHOWN: u8 = 8;
 fn staged(reduced: bool) -> StagedWindow {
     let mut theme = tilo_ui_base::Theme::dark();
     theme.reduce_motion = reduced;
-    StagedWindow::staged(SCENARIO, WINDOW, theme)
+    searches(theme)
+}
+
+/// The scenario starts each search with the same two matches. Give the
+/// other searches distinct matches so the fade measures the rows that
+/// changed as well as the ink in the heading.
+fn searches(theme: tilo_ui_base::Theme) -> StagedWindow {
+    let mut window = StagedWindow::staged(SCENARIO, WINDOW, theme);
+    let host = window.instance.host().unwrap();
+    let book = host.root_of("so.tilo.notes").unwrap();
+    let Value::List(notes) = host.runtime().read(&book, "notes").unwrap() else {
+        panic!("notes")
+    };
+    let meta = host.package(SHELL).unwrap().meta;
+    let ty = &meta
+        .types
+        .iter()
+        .find(|t| t.name == "LayoutRef")
+        .unwrap()
+        .id;
+    let refs = host.store().resources_of(ty).unwrap();
+    for (key, title) in [
+        ("m-p-1-0", "Monday"),
+        ("m-p-1-1", "Tuesday"),
+        ("m-p-2-0", "Monday"),
+        ("m-p-2-1", "Interviews"),
+    ] {
+        let note = notes
+            .iter()
+            .map(crate::fixtures::target)
+            .find(|at| host.runtime().read(at, "title").unwrap() == Value::text(title))
+            .expect("meeting note");
+        let row = refs
+            .iter()
+            .map(|id| ResourceRef::parse_id(id, ty.clone()).unwrap())
+            .find(|at| host.runtime().read(at, "key").unwrap() == Value::text(key))
+            .expect("search result");
+        for (field, text) in [("address", note.id_string()), ("title", title.to_owned())] {
+            host.store()
+                .set_register(
+                    &row,
+                    &crate::fixtures::field_id(&meta, "LayoutRef", field),
+                    tilolang_runtime::store::Scalar::Text(text),
+                    "search",
+                    &ada(),
+                )
+                .unwrap();
+        }
+    }
+    window.instance.store_moved();
+    window
 }
 
 /// The window as it is drawn now, composited as the desktop composites it: its pixels, `WINDOW`
@@ -436,7 +486,12 @@ fn come_to_rest(window: &mut StagedWindow) {
         }
         window.frame_at(tilo_process_services::time::now());
     }
-    panic!("the window comes to rest");
+    panic!(
+        "the window comes to rest (frame owed: {}, instance pending: {}, blockers: {:?})",
+        window.harness.frame_owed(),
+        window.instance.pending(),
+        window.harness.capture_blockers()
+    );
 }
 
 /// Frames of `window` at the live clock until its swap has landed, the clock let to pass as a
@@ -722,9 +777,14 @@ fn choosing_a_tab_paints_the_content_it_chose() {
     let mut canvas = frames();
     come_to_rest(&mut window);
     let body = window_body(&window);
+    assert!(window.shows("Results for quarterly plan"));
+    assert!(window.shows("Q3 plan"));
     let before = shown_pixels(&window, &mut canvas);
     choose(&mut window, start, "p-1");
     settle(&mut window);
+    assert!(window.shows("Results for standups"));
+    assert!(window.shows("Monday") && window.shows("Tuesday"));
+    assert!(!window.shows("Q3 plan"));
     let after = shown_pixels(&window, &mut canvas);
     let content = changed_content(&before, &after, body);
     assert!(
@@ -774,7 +834,7 @@ fn the_midpoint_of_a_tab_swap_in_both_themes() {
         // One window, taken through a swap and back: the two tabs' content settled, and then the
         // frames of the way back, where the one the person leaves fades out under the one they
         // choose.
-        let mut window = StagedWindow::staged(SCENARIO, WINDOW, theme);
+        let mut window = searches(theme);
         let mut canvas = frames();
         stage_screen(&window);
         // The shell comes to rest before anything is read: a widget of its own still moving
@@ -1157,4 +1217,50 @@ fn reduced_motion_swaps_the_tabs_in_one_frame() {
             content.len()
         );
     }
+}
+
+#[test]
+fn the_strip_asks_for_the_pointed_and_keyboard_chosen_places() {
+    let mut window = staged(true);
+    come_to_rest(&mut window);
+    let tabs = bar_tabs(&window);
+    assert_eq!(tabs.len(), 3);
+    let _ = window.called.take_calls();
+    let pill = tabs[1];
+    window
+        .harness
+        .click_at(pill.x0.midpoint(pill.x1), pill.y0.midpoint(pill.y1));
+    window.exchange();
+    accept_activation(&mut window, "p-1");
+    assert!(window.shows("Results for standups"));
+    assert!(window.shows("Monday") && window.shows("Tuesday"));
+    assert!(!window.shows("Q3 plan"));
+    window.harness.key("ArrowRight");
+    window.exchange();
+    accept_activation(&mut window, "p-2");
+    assert!(window.shows("Results for monday"));
+    assert!(window.shows("Monday") && window.shows("Interviews"));
+    assert!(!window.shows("Tuesday"));
+    assert!(!window.shows("Results for standups"));
+}
+
+/// The offscreen shell records the call instead of running a session. Only
+/// mirror the layout write after one activation of the exact requested place.
+fn accept_activation(window: &mut StagedWindow, expected: &str) {
+    let calls = window.called.take_calls();
+    let [(action, args)] = calls.as_slice() else {
+        panic!("expected one tab activation")
+    };
+    assert_eq!(action, "activate");
+    let [(field, value)] = args.as_slice() else {
+        panic!("expected a place")
+    };
+    assert_eq!(field, "place");
+    let place = crate::fixtures::target(value);
+    assert_eq!(place.ty, "so.tilo.session#Place");
+    let id = place.id_string();
+    let key = id.strip_prefix("shell:place:").expect("a shell place");
+    assert_eq!(key, expected);
+    choose(window, tilo_process_services::time::now(), key);
+    settle(window);
 }
