@@ -170,6 +170,74 @@ fn one_line_from_anywhere_makes_the_task_its_words_say() {
 }
 
 #[test]
+fn a_structured_task_keeps_its_title_and_uses_only_the_supplied_schedule() {
+    let (ada, _) = Replica::new("ada", Workspace::new(), &packages());
+    let root = ada.host.root_of(TASKS_APP).unwrap();
+    ada.host.set_clock(|| NOW.to_owned());
+    let project = invoke(
+        &ada,
+        TASKS_APP,
+        "new_project",
+        vec![
+            Value::resource(&root),
+            Value::Rich(RichValue::from_text("")),
+        ],
+    );
+    ada.commit();
+    let Value::Ref(reference) = &project else {
+        panic!("new_project must return a project");
+    };
+    let id = reference.target.id_string();
+    let title = "Review plans mon 10am";
+    let notes = "Bring the drawings fri 2pm";
+    for args in [
+        json!({"title": title, "due": null}),
+        json!({"title": title, "notes": ""}),
+        json!({"title": title, "p": id}),
+        json!({"title": title, "notes": notes}),
+        json!({"title": title, "p": id, "notes": notes,
+               "due": "2026-11-12", "at": "2026-11-12T15:30:00+02:00"}),
+    ] {
+        let _ = planned(&ada, TASKS_APP, "new_task", args, None);
+        ada.commit();
+    }
+    let list = tasks(&ada);
+    let [unset, defaulted, filed, annotated, scheduled] = list.as_slice() else {
+        panic!("expected five tasks");
+    };
+    for task in &list {
+        assert_eq!(field(&ada, task, "title"), Value::text(title));
+    }
+    for task in [unset, defaulted, filed, annotated] {
+        assert_eq!(field(&ada, task, "due"), Value::none());
+        assert_eq!(field(&ada, task, "at"), Value::none());
+    }
+    for task in [filed, scheduled] {
+        let Value::Opt(Some(project)) = field(&ada, task, "project") else {
+            panic!("expected the supplied project");
+        };
+        let Value::Ref(filed_in) = *project else {
+            panic!("expected a project reference");
+        };
+        assert_eq!(filed_in.target.id_string(), id);
+    }
+    for task in [annotated, scheduled] {
+        assert_eq!(
+            field(&ada, task, "notes"),
+            Value::Rich(RichValue::from_text(notes))
+        );
+    }
+    assert_eq!(
+        some_text(field(&ada, scheduled, "due")).as_deref(),
+        Some("2026-11-12")
+    );
+    assert_eq!(
+        some_text(field(&ada, scheduled, "at")).as_deref(),
+        Some("2026-11-12T13:30:00Z")
+    );
+}
+
+#[test]
 fn a_task_captured_from_a_message_says_what_it_was_made_from() {
     let (ada, _) = Replica::new("ada", Workspace::new(), &packages());
     let _ = ada.host.root_of(TASKS_APP).unwrap();

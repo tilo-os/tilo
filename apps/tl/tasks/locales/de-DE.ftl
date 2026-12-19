@@ -848,7 +848,7 @@ d-dolcwp3x-question_generation = Kennung der Zuweisung mit Rückfrage
 d-dolcwp3x-question_run = Durchlauf mit Rückfrage
 
 d-rs3ubifz = Neue Aufgabe
-    .doc = Legt eine Aufgabe im Eingang oder in `p` an, in der Liste `s` seines Boards: der Eintrag am Ende einer Liste füllt `title` mit den Worten, die sonst niemand dort aufnimmt, dazu den Tag, den Zeitpunkt und die Person, die er nennt, sodass „Vermieter fr 10 Uhr anrufen @Bo“ eine Aufgabe ist, fällig Freitag um zehn, für Bo.
+    .doc = Legt eine Aufgabe an. Wenn du nur `title` angibst, werden Termine und Namen erkannt. Mit weiteren Argumenten bleibt der Titel unverändert. Bei der Eingabe in einer Liste oder nur mit `title` setzt „Vermieter anrufen am Freitag um 10 Uhr @Bo“ den Termin auf Freitag um zehn Uhr und weist die Aufgabe Bo zu, wenn der Name eindeutig ist. Auch `null` oder ein Standardwert zählt als weiteres Argument. Gib das Projekt mit `p`, den Status mit `status`, den Tag mit `due` (JJJJ-MM-TT) und den genauen Zeitpunkt mit `at` (RFC 3339 mit Zeitzone, sekundengenau) an.
     .w-is-not-in-this-workspace = { $value } ist nicht in diesem Arbeitsbereich
 
 d-rs3ubifz-p = P

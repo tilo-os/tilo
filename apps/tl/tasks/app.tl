@@ -1343,9 +1343,11 @@ agents action refresh_assignment(
     "waiting"
 }
 
-/// Adds a task to the inbox or to `p` at `status`: the entry at a list's end fills `title` with
-/// the words nothing else there takes, and the day, moment and person they name, so "Call the
-/// landlord fri 10am @Bo" is a task due Friday at ten, for Bo.
+/// Adds a task. Pass only `title` to parse dates and names. Extra arguments keep it literal.
+/// In a list entry or a title-only call, "Call the landlord fri 10am @Bo" sets Friday at ten
+/// and assigns the task to Bo if the name is unambiguous. Even `null` or a default value counts
+/// as an extra argument. Use `p` for the project, `status` for the status, `due` for the day
+/// (YYYY-MM-DD) and `at` for an exact time (RFC 3339 with a time zone, to the second).
 primary action new_task(
     tasks: Tasks,
     p: Option<Project> = .none,
