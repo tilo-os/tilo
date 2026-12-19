@@ -581,6 +581,19 @@ impl ChromeBody {
 impl Decorator for ChromeBody {
     type Inner = Container;
 
+    fn tooltip_side(&self) -> tilo_ui_base::widget::TooltipSide {
+        use tilo_ui_base::widget::TooltipSide;
+        if !self.reserve {
+            return TooltipSide::Below;
+        }
+        match self.edge {
+            ChromeEdge::Bottom => TooltipSide::DockAbove,
+            ChromeEdge::Top => TooltipSide::DockBelow,
+            ChromeEdge::Leading => TooltipSide::DockRight,
+            ChromeEdge::Trailing => TooltipSide::DockLeft,
+        }
+    }
+
     fn inner(&self) -> &Container {
         &self.container
     }

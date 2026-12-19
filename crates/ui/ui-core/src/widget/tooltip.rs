@@ -112,14 +112,18 @@ pub fn chip_rect_on(
     size: (f64, f64),
     viewport: Rect,
 ) -> Rect {
-    match side {
-        TooltipSide::Below => chip_rect(theme, anchor, size, viewport),
-        TooltipSide::Beside => chip_rect_beside(&ChipMetrics::of(theme), anchor, size, viewport),
+    let mut metrics = ChipMetrics::of(theme);
+    if side.is_dock() {
+        // Leave room for a badge and the shadow of a rising neighbour.
+        metrics.gap = f64::from(theme.tokens.spacing.s3);
     }
-}
-
-fn chip_rect_beside(m: &ChipMetrics, anchor: Rect, size: (f64, f64), viewport: Rect) -> Rect {
-    place_chip(m, anchor, size, viewport, PopoverSide::Right)
+    let preferred = match side {
+        TooltipSide::Below | TooltipSide::DockBelow => PopoverSide::Below,
+        TooltipSide::Beside | TooltipSide::DockRight => PopoverSide::Right,
+        TooltipSide::DockAbove => PopoverSide::Above,
+        TooltipSide::DockLeft => PopoverSide::Left,
+    };
+    place_chip(&metrics, anchor, size, viewport, preferred)
 }
 
 /// Preferred placement is centred just below the anchor; flips above when
@@ -728,8 +732,12 @@ impl TooltipHost {
 
     #[must_use]
     pub fn with_dwell(mut self, dwell: Duration) -> Self {
-        self.dwell = dwell;
+        self.set_dwell(dwell);
         self
+    }
+
+    pub fn set_dwell(&mut self, dwell: Duration) {
+        self.dwell = dwell;
     }
 
     fn recompute_visible(&mut self, now: Instant) {
@@ -866,7 +874,17 @@ impl TooltipHost {
             if let Some((_, _, placed)) = &current {
                 side = *placed;
             }
-            self.refresh(current.map(|(rect, label, _)| (rect, label)));
+            if side.is_dock() {
+                // The shelf was hit-tested at the pointer again after layout.
+                // Hand the existing chip to the arriving neighbour without
+                // replaying its entrance or waiting for another mouse event.
+                if let (Some(target), Some((anchor, label, _))) = (&mut self.target, current) {
+                    target.anchor = anchor;
+                    target.label = label;
+                }
+            } else {
+                self.refresh(current.map(|(rect, label, _)| (rect, label)));
+            }
         }
         let (label, anchor) = self.visible()?;
         let text = tilo_ui_base::i18n::I18nManager::lookup(label, None);

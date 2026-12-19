@@ -99,6 +99,32 @@ pub enum TooltipSide {
     #[default]
     Below,
     Beside,
+    /// Dock labels open towards the workspace, clear of the magnified face.
+    DockAbove,
+    DockBelow,
+    DockLeft,
+    DockRight,
+}
+
+impl TooltipSide {
+    pub fn is_dock(self) -> bool {
+        !matches!(self, Self::Below | Self::Beside)
+    }
+
+    pub fn beside(self) -> bool {
+        matches!(self, Self::Beside | Self::DockLeft | Self::DockRight)
+    }
+
+    /// A dock determines the direction for its whole strip. A regular
+    /// vertical rail only redirects controls using the default placement.
+    #[must_use]
+    pub fn within(self, parent: Self) -> Self {
+        if parent.is_dock() || self == Self::Below {
+            parent
+        } else {
+            self
+        }
+    }
 }
 
 /// What [`Widget::take_app_activation`] reports: the person gave the keyboard to another window.

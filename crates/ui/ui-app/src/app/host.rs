@@ -409,8 +409,8 @@ fn draw_visible_tooltip(
     let current = app
         .input
         .tooltips
-        .visible()
-        .and_then(|(_, anchor)| app.tooltip_target_at(anchor.center()));
+        .probe()
+        .and_then(|point| app.tooltip_target_at(point));
     let viewport = KurboRect::new(
         0.0,
         0.0,

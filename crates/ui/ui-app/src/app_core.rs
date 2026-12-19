@@ -219,7 +219,6 @@ impl AppTree<'_> {
         self.node_map
             .keys()
             .filter_map(|&node| {
-                use tilo_ui_base::widget::TooltipSide;
                 let (rect, label, mut side) = self
                     .inspect_node(node, |widget| {
                         crate::widget::tooltip::placed_target_at(widget, point)
@@ -237,9 +236,7 @@ impl AppTree<'_> {
                         if clip.is_some_and(|clip| !clip.contains(point)) {
                             return None;
                         }
-                        if placement == TooltipSide::Beside {
-                            side = placement;
-                        }
+                        side = side.within(placement);
                     }
                     parent = self.taffy.parent(id);
                 }

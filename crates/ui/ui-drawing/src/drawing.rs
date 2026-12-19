@@ -1368,17 +1368,14 @@ impl Widget for Drawing {
             // the pointer carry the same clearance along the resize axis.
             let mut anchor = self.rect;
             let pointer = self.drag.cursor;
-            match side {
-                TooltipSide::Below => {
-                    let half = bounds.height() / 2.0;
-                    anchor.y0 = anchor.y0.min(pointer.y - half);
-                    anchor.y1 = anchor.y1.max(pointer.y + half);
-                }
-                TooltipSide::Beside => {
-                    let half = bounds.width() / 2.0;
-                    anchor.x0 = anchor.x0.min(pointer.x - half);
-                    anchor.x1 = anchor.x1.max(pointer.x + half);
-                }
+            if side.beside() {
+                let half = bounds.width() / 2.0;
+                anchor.x0 = anchor.x0.min(pointer.x - half);
+                anchor.x1 = anchor.x1.max(pointer.x + half);
+            } else {
+                let half = bounds.height() / 2.0;
+                anchor.y0 = anchor.y0.min(pointer.y - half);
+                anchor.y1 = anchor.y1.max(pointer.y + half);
             }
             let anchor = anchor.inflate(pad, pad);
             let rect = hover_chip_rect_on(text, theme, (anchor, side), label, viewport);

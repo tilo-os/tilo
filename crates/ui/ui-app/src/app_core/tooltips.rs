@@ -38,10 +38,9 @@ pub(super) fn targets_under(
             targets_under(child, point, out);
         }
     }
-    if widget.tooltip_side() == TooltipSide::Beside {
-        for (_, _, side) in out.iter_mut().skip(first) {
-            *side = TooltipSide::Beside;
-        }
+    let placement = widget.tooltip_side();
+    for (_, _, side) in &mut out[first..] {
+        *side = side.within(placement);
     }
 }
 
@@ -50,6 +49,7 @@ pub(super) fn targets_under(
 pub(crate) struct TooltipLayer {
     host: TooltipHost,
     side: TooltipSide,
+    pointer: Point,
     left_at: Option<Instant>,
     redraw: bool,
     drawn: Option<(String, Rect)>,
@@ -79,7 +79,7 @@ impl TooltipLayer {
     /// Returns the resolved text, the chip, every pixel it may paint and whether it is on screen yet.
     pub(crate) fn paint(
         &mut self,
-        current: Option<(Rect, String, TooltipSide)>,
+        mut current: Option<(Rect, String, TooltipSide)>,
         text: &mut TextRenderer,
         theme: &Theme,
         scene: &mut Scene,
@@ -88,6 +88,19 @@ impl TooltipLayer {
     ) -> Option<(String, Rect, Rect, bool)> {
         self.redraw = false;
         self.drawn = None;
+        // A moving gap can pass under a stationary pointer. Apply the
+        // same short grace period as for a pointer crossing a still gap.
+        if self.side.is_dock()
+            && let Some((label, anchor)) = self.host.visible()
+        {
+            if current.is_some() {
+                self.left_at = None;
+            } else if self.in_strip(anchor) {
+                self.left_at
+                    .get_or_insert_with(tilo_process_services::time::now);
+                current = Some((anchor, label.to_owned(), self.side));
+            }
+        }
         let painted = self
             .host
             .paint_shown(current, text, theme, scene, transform, viewport);
@@ -96,6 +109,16 @@ impl TooltipLayer {
             self.drawn = Some((text.clone(), *chip));
         }
         painted
+    }
+
+    /// A dock can move a different shortcut under a stationary pointer.
+    pub(crate) fn probe(&self) -> Option<Point> {
+        let (_, anchor) = self.visible()?;
+        Some(if self.side.is_dock() {
+            self.pointer
+        } else {
+            anchor.center()
+        })
     }
 
     /// The painted tooltip: its text and where its chip stands (logical).
@@ -128,6 +151,16 @@ impl TooltipLayer {
         went
     }
 
+    fn in_strip(&self, anchor: Rect) -> bool {
+        let reach = (anchor.width().min(anchor.height()) * 0.5).min(16.0);
+        let strip = if self.side.beside() {
+            anchor.inflate(0.0, reach)
+        } else {
+            anchor.inflate(reach, 0.0)
+        };
+        strip.contains(self.pointer)
+    }
+
     /// Settle the pointer over `target`, or off any tooltip, at `now`.
     pub(crate) fn on_pointer(
         &mut self,
@@ -135,18 +168,14 @@ impl TooltipLayer {
         target: Option<(Rect, String, TooltipSide)>,
         now: Instant,
     ) -> bool {
+        self.pointer = point;
         let expired = self.expire_gap(now);
         if target.is_none()
             && let Some((_, anchor)) = self.host.visible()
         {
             // Keep a painted hint only along its row or rail. Leaving across
             // the short axis, or moving into the workspace, hides it at once.
-            let reach = (anchor.width().min(anchor.height()) * 0.5).min(16.0);
-            let strip = match self.side {
-                TooltipSide::Below => anchor.inflate(reach, 0.0),
-                TooltipSide::Beside => anchor.inflate(0.0, reach),
-            };
-            if strip.contains(point) && !anchor.contains(point) {
+            if self.in_strip(anchor) && !anchor.contains(point) {
                 // Multiple samples in the gutter must not postpone dismissal.
                 self.left_at.get_or_insert(now);
                 return false;
@@ -154,6 +183,15 @@ impl TooltipLayer {
         }
         self.left_at = None;
         let target = target.map(|(anchor, label, side)| {
+            if self.side.is_dock() != side.is_dock() {
+                // Match the web dock's discovery delay. Keep ordinary
+                // hints on the slower dwell when leaving the shelf.
+                self.host.set_dwell(if side.is_dock() {
+                    Duration::from_millis(190)
+                } else {
+                    crate::widget::tooltip::HOVER_DWELL
+                });
+            }
             self.side = side;
             (anchor, label)
         });

@@ -1083,6 +1083,58 @@ fn a_crowded_dock_opens_around_the_hovered_tile_without_scrolling() {
 }
 
 #[test]
+fn a_moving_shelf_names_the_tile_currently_under_the_pointer() {
+    use tilo_process_services::time::testing::with_monotonic_time;
+
+    let mut driver = shelf_driver(Theme::dark().with_reduce_motion(false));
+    let first = driver.targets()["t1"].center();
+    driver.hover_at(first.x, first.y);
+    assert!(settle(&mut driver, &mut Vec::new()));
+    let start = Instant::now();
+    // Stop just inside the next face. As the wave catches up a
+    // neighbour may reach the pointer without another mouse event.
+    let next = driver.targets()["t2"];
+    let point = Point::new(next.x1 - 2.0, next.center().y);
+    with_monotonic_time(start, || driver.hover_at(point.x, point.y));
+    for ms in [16, 32, 48, 64, 96, 144, 240, 400] {
+        with_monotonic_time(start + Duration::from_millis(ms), || {
+            driver.poll_frame().unwrap();
+            let tiles = driver.targets();
+            if let Some(i) = (0..5).find(|i| tiles[&format!("t{i}")].contains(point)) {
+                let (label, _) = driver.drawn_tooltip().expect("the shelf remains named");
+                assert_eq!(label, format!("Tile {i}"), "at {ms} ms");
+            }
+        });
+    }
+}
+
+#[test]
+fn resting_on_a_dock_tile_names_it_promptly_without_followup_motion() {
+    use tilo_process_services::time::testing::with_monotonic_time;
+
+    let mut driver = crowded_shelf_with(Theme::light().with_reduce_motion(true));
+    let tile = driver.targets()["t2"];
+    let point = tile.center();
+    let start = Instant::now();
+    with_monotonic_time(start, || driver.hover_at(point.x, point.y));
+    assert!(driver.drawn_tooltip().is_none());
+    let wake = driver.next_frame().expect("a single wake for discovery");
+    assert!(wake > start + Duration::from_millis(100));
+    assert!(wake < start + Duration::from_millis(250));
+    with_monotonic_time(wake, || {
+        assert!(driver.poll_frame().unwrap());
+    });
+    // Reduced motion still permits a fade. Its first frame is transparent.
+    with_monotonic_time(wake + Duration::from_millis(200), || {
+        driver.poll_frame().unwrap();
+        let (name, chip) = driver.drawn_tooltip().expect("resting label");
+        assert_eq!(name, "Tile 2");
+        assert!(chip.y1 + 10.0 <= tile.y0, "{chip:?} against {tile:?}");
+        assert!(driver.next_frame().is_none());
+    });
+}
+
+#[test]
 fn a_dock_label_survives_crossing_the_gap_but_not_parking_in_it() {
     use tilo_process_services::time::testing::with_monotonic_time;
 
