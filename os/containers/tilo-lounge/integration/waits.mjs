@@ -57,6 +57,13 @@ export const shellMetrics = {width: SHELL.width, height: SHELL.height, deviceSca
  * joining (6), an answer crossing to another person's page (4). */
 export const stepLimit = n => n * STEP_MS;
 
+// Evaluated in the page. Read both from one document, also while a reload
+// is replacing its controls. A missing or empty offer keeps the wait pending.
+export function readyOffer(doc) {
+  if (doc.getElementById('first-screen')?.dataset.setup !== 'ready') return '';
+  return doc.getElementById('first-screen-offer')?.textContent ?? '';
+}
+
 // An unresponsive renderer may be waiting for a private browser dialog.
 export async function canCapture(tab) {
   return !tab.privateRecovery && await tab.evaluate(

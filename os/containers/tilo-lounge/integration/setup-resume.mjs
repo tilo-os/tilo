@@ -36,7 +36,7 @@ import {mkdirSync, writeFileSync} from 'node:fs';
 import {join} from 'node:path';
 import {launch, sleep} from '../../../../tools/web/chrome.mjs';
 import {agentComputer} from './agent-computer.mjs';
-import {stepLimit, shellMetrics, machine} from './waits.mjs';
+import {readyOffer, stepLimit, shellMetrics, machine} from './waits.mjs';
 import {clock} from './timing.mjs';
 
 const [site, server, tiloBin, out] = process.argv.slice(2);
@@ -258,11 +258,12 @@ const clipboardText = tab => tab.evaluate(
 // the person is still deciding — and the prompt once it is on the screen. The
 // button is there once the entry let the tab in; a press before then lands
 // nowhere.
+const offer = tab => until(tab, `(${readyOffer})(document)`);
 const makePrompt = async tab => {
-  await until(tab, `document.documentElement.dataset.firstScreen === ''
-    && getComputedStyle(document.getElementById('first-screen')).display !== 'none'`);
-  await click(tab, 'first-screen-agent');
-  return until(tab, `document.getElementById('first-screen')?.dataset.setup === 'ready' && document.getElementById('first-screen-offer').textContent`);
+  if (!await until(tab, `document.documentElement.dataset.firstScreen === ''
+    && getComputedStyle(document.getElementById('first-screen')).display !== 'none'`)) return null;
+  if (!await click(tab, 'first-screen-agent')) return null;
+  return offer(tab);
 };
 // What a click on Copy wrote: the prompt the clipboard holds once it no longer
 // holds what it held before the click. The page writes the clipboard inside
@@ -335,30 +336,30 @@ let frame = await firstFrame(tab, 'case 1: the first page, from navigation to it
 // A browser the site knows nothing of is not shown the setup ahead of its
 // entry's answer (first-screen.inline.js): the screen is held at the first frame,
 // and shown once the entry let the person in.
-check(frame.step === null && frame.held, '1. a browser new here holds the first screen at its first frame, until the entry answers', JSON.stringify(frame));
+if (!check(frame.step === null && frame.held, '1. a browser new here holds the first screen at its first frame, until the entry answers', JSON.stringify(frame))) await finish();
 // Nothing of the person's is made while they are still deciding: the button
 // offers the prompt, and pressing it makes the code — and with it, on the
 // host, the workspace the code names.
 const offering = await until(tab, `document.documentElement.dataset.firstScreen === ''
   && getComputedStyle(document.getElementById('first-screen')).display !== 'none'`);
-check(offering, '1. the first screen offers to set up', await pageText(tab));
+if (!check(offering, '1. the first screen offers to set up', await pageText(tab))) await finish();
 const idle = await tab.evaluate(`document.getElementById('first-screen')?.dataset.setup === undefined`);
-check(idle, '1. nothing is made before the person asks for it', JSON.stringify(await where(tab)));
+if (!check(idle, '1. nothing is made before the person asks for it', JSON.stringify(await where(tab)))) await finish();
 const ready = await makePrompt(tab);
-check(ready, '1. the press that asks for it makes the prompt, and shows it', await pageText(tab));
+if (!check(ready, '1. the press that asks for it makes the prompt, and shows it', await pageText(tab))) await finish();
 // The cause of the bug: the page joins the Lounge behind the first screen,
 // which writes memberships. Wait for that, then reload.
 const joined = await until(tab, `!!localStorage.getItem('tilo-host-memberships')`, stepLimit(3));
-check(joined, '1. the Lounge let the tab in behind the first screen (memberships kept)');
+if (!check(joined, '1. the Lounge let the tab in behind the first screen (memberships kept)')) await finish();
 await reload(tab);
 frame = await firstFrame(tab);
-check(frame.step === '' && frame.offer === ready, '1. reloaded before copy: the start, with the same prompt, at the first frame', JSON.stringify(frame));
-check(!await inLounge(tab), '1. reloaded before copy: not in the Lounge');
+if (!check(frame.step === '' && frame.offer === ready, '1. reloaded before copy: the start, with the same prompt, at the first frame', JSON.stringify(frame))) await finish();
+if (!check(!await inLounge(tab), '1. reloaded before copy: not in the Lounge')) await finish();
 shot(tab, 'resume-1-before-copy');
 
 // 2. After copy.
-await until(tab, `document.getElementById('first-screen')?.dataset.setup === 'ready'`);
-const shown = await tab.evaluate(`document.getElementById('first-screen-offer').textContent`);
+const shown = await offer(tab);
+if (!check(shown && shown === ready, '2. the same setup prompt is ready before copy')) await finish();
 const prompt = await copy(tab, 'first-screen-agent');
 check(prompt && prompt === shown, '2. the click copies the prompt shown', `${prompt} / ${shown}`);
 await reload(tab);
@@ -466,7 +467,7 @@ const later = await browser.context();
 tab = await tabIn(later, 'closed-mid-way');
 mark('case 6: the tab opened');
 await tab.navigate(site);
-await makePrompt(tab);
+if (!check(await makePrompt(tab), '6. the setup prompt is ready before copy')) await finish();
 const promptC = await copy(tab, 'first-screen-agent');
 const agentC = login(codeOf(promptC), computer('two'));
 // The screen cannot say the agent logged in before the agent did, and on a
@@ -497,7 +498,7 @@ const third = await browser.context();
 tab = await tabIn(third, 'expiry');
 mark('case 7: the tab opened');
 await tab.navigate(site);
-await makePrompt(tab);
+if (!check(await makePrompt(tab), '7. the setup prompt is ready before copy')) await finish();
 const promptD = await copy(tab, 'first-screen-agent');
 // The page makes the next code beside the copy, and the expired screen the
 // reload shows is that one: a slow host makes it after the copy returns, so the
@@ -535,6 +536,7 @@ tab = await tabIn(quick, 'login-at-once');
 mark('case 9: the tab opened');
 await tab.navigate(site);
 const offerE = await makePrompt(tab);
+if (!check(offerE, '9. the setup prompt is ready before use')) await finish();
 const agentE = login(codeOf(offerE), computer('four'));
 report.admittedBeforeQuickAgent = await tab.evaluate(`!!localStorage.getItem('tilo-host-memberships')`);
 console.log(`9. tilo login started ${report.admittedBeforeQuickAgent ? 'after' : 'before'} the Lounge let the tab in`);

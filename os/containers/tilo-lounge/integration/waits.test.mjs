@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {reloaded} from './waits.mjs';
+import {readyOffer, reloaded} from './waits.mjs';
 
 /** A tab reloading in `turns` reads: the document it loads answers as arrived
  * once its page is drawn (`data-arrival`, a page element), never by its own
@@ -77,4 +77,21 @@ test('a document that never reloads times out instead of judging the old page', 
   let clock = 0;
   const how = await reloaded(tab, {pause: async ms => { clock += ms; }, now: () => clock, timeoutMs: 1_000});
   assert.equal(how, 'timeout');
+});
+
+test('setup requires a ready screen and its offer in the same document', () => {
+  const nodes = new Map();
+  const doc = {getElementById: id => nodes.get(id)};
+  const screen = {dataset: {setup: 'ready'}};
+  nodes.set('first-screen', screen);
+  assert.equal(readyOffer(doc), '');
+  nodes.set('first-screen-offer', {textContent: ''});
+  assert.equal(readyOffer(doc), '');
+  nodes.set('first-screen-offer', {textContent: 'Example'});
+  screen.dataset.setup = 'waiting';
+  assert.equal(readyOffer(doc), '');
+  screen.dataset.setup = 'ready';
+  assert.equal(readyOffer(doc), 'Example');
+  nodes.clear();
+  assert.equal(readyOffer(doc), '');
 });
