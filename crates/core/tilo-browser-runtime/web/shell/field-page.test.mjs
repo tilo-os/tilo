@@ -8717,3 +8717,67 @@ test('a style choice follows the selected note line between plain and styled edi
   })));
   assert.deepEqual(await tab.evaluate('[document.activeElement.selectionStart,document.activeElement.selectionEnd]'), [6,12]);
 });
+
+test('hosted Assistant takes an early multiline draft once, after composition finishes', async t => {
+  const tab = await hostedConversationFixture(t);
+  const css = readFileSync(new URL('../../../tilo-runtime/src/device/keep/web/page/questions.css', import.meta.url), 'utf8');
+  await tab.send('Emulation.setDeviceMetricsOverride', {width:360,height:560,deviceScaleFactor:1,mobile:true});
+  await tab.send('Emulation.setTouchEmulationEnabled', {enabled:true});
+  await tab.evaluate(`(async () => {
+    document.head.appendChild(document.createElement('style')).textContent = ${JSON.stringify(css)};
+    const {openingDraft} = await import(window.hostedURL);
+    window.page = document.body.appendChild(document.createElement('div'));
+    window.calls = [];
+    window.draft = openingDraft(page, {app:'assistant'}, field => calls.push([field.dataset.p,field.value]));
+    draft.waiting('opening');
+    window.input = document.querySelector('.tilo-opening textarea');
+    input.focus();
+  })()`);
+  await tab.send('Input.insertText', {text:'Check the plan\nand the dates'});
+  assert.deepEqual(await tab.evaluate(`(() => {
+    draft.waiting('loading');
+    input.setSelectionRange(6,14,'backward');
+    input.dispatchEvent(new CompositionEvent('compositionstart'));
+    page.innerHTML = '<section data-w="Docked"><main><textarea data-p="11" data-a="value" data-w="RichInput">Earlier</textarea></main>' +
+      '<footer><textarea data-p="12" data-a="value" data-w="RichInput"></textarea></footer></section>';
+    draft.shown('so.tilo.assistant');
+    return [draft.pending, input === document.activeElement, calls.length, document.body.scrollWidth <= innerWidth];
+  })()`), [true,true,0,true]);
+  await tab.evaluate("input.dispatchEvent(new CompositionEvent('compositionend'))");
+  assert.deepEqual(await tab.evaluate(`(() => {
+    draft.shown('so.tilo.assistant');
+    const field = document.activeElement;
+    return [calls, draft.pending, input.isConnected, field.dataset.p, field.selectionDirection,
+      field.value.slice(field.selectionStart,field.selectionEnd),page.querySelector('main textarea').value];
+  })()`), [[['12','Check the plan\nand the dates']],false,false,'12','backward','the plan','Earlier']);
+});
+
+test('hosted Assistant keeps early words local across refusal, conflicting drafts and navigation', async t => {
+  const tab = await hostedConversationFixture(t);
+  const cases = await tab.evaluate(`(async () => {
+    const {openingDraft} = await import(window.hostedURL);
+    const page = document.body.appendChild(document.createElement('div'));
+    const calls = [];
+    const results = [];
+    for (const reason of ['failed','other app','changed chat','already started','archived','ambiguous']) {
+      const draft = openingDraft(page,{app:'so.tilo.assistant'}, field => calls.push(field.value));
+      draft.waiting('opening');
+      const local = document.querySelector('.tilo-opening textarea');
+      local.value = 'My question';
+      const field = '<textarea data-w="RichInput" data-a="value" data-p="12"></textarea>';
+      page.innerHTML = '<section data-w="Docked"><main></main><footer>' + field +
+        (reason === 'ambiguous' ? field : '') + '</footer></section>';
+      const other = page.querySelector('textarea');
+      other.value = reason === 'already started' ? 'Other draft' : '';
+      if (reason === 'archived') other.readOnly = true;
+      if (reason === 'changed chat') history.replaceState({},'', '/w/home/assistant/other');
+      if (reason === 'failed') draft.failed();
+      else draft.shown(reason === 'other app' ? 'so.tilo.chat' : 'so.tilo.assistant');
+      results.push([draft.pending,local.value,other.value, calls.length]);
+      document.querySelector('.tilo-opening button:last-child')?.click();
+    }
+    return results;
+  })()`);
+  assert.deepEqual(cases, Array.from({length:6}, (_, index) =>
+    [true,'My question',index === 3 ? 'Other draft' : '',0]));
+});

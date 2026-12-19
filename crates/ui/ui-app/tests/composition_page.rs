@@ -576,3 +576,27 @@ fn code_rows_share_a_scroll_surface_and_copy_action_only_inside_the_same_fence()
         assert_eq!(html.contains("data-a=\"edit\""), !read_only);
     }
 }
+
+#[test]
+fn a_hosted_composer_receives_the_opening_draft_as_an_edit() {
+    let input = tilo_rich_edit::RichInput::new("draft", Default::default(), "Ask", "Ask");
+    let mut frame = framed(Box::new(input), (560, 96));
+    let mut page = Page::new();
+    let html = page.render(&shown(&mut frame));
+    let id = number_of(&html, "data-a=\"value\"");
+    let field = opening_tag(&html, id).unwrap();
+    assert!(
+        field.contains("textarea") && field.contains("data-w=\"RichInput\""),
+        "{html}"
+    );
+    let path = page.path(id).expect("composer").to_owned();
+    frame
+        .perform_semantic_named(
+            &path,
+            None,
+            &tilo_ui_base::a11y::Action::SetValue("Check the plan\nand the dates".into()),
+        )
+        .unwrap();
+    let html = page.render(&shown(&mut frame));
+    assert!(html.contains("Check the plan\nand the dates"), "{html}");
+}

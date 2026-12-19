@@ -970,6 +970,115 @@ export function followConversations(page) {
   };
 }
 
+// This textarea belongs to the tab until the first conversation arrives.
+// Keep it outside the patched page so loading keys or finishing an IME
+// candidate never destroys the selection or sends an intermediate value.
+export function openingDraft(page, address, typed) {
+  const assistant = app => app === 'assistant' || app === 'so.tilo.assistant';
+  if (!assistant(address.app) || self !== top) return null;
+  const route = location.pathname;
+  const panel = document.createElement('section');
+  panel.className = 'tilo-opening';
+  panel.innerHTML = `<div>
+    <h1>What can I help with?</h1>
+    <div class="tilo-opening-box">
+      <textarea rows="2" aria-label="Ask your assistant" placeholder="Ask your assistant" autocomplete="off"></textarea>
+      <div class="tilo-opening-bar">
+        <span role="status"></span>
+        <button type="button" hidden>Copy draft</button>
+        <button type="button" hidden>Discard</button>
+      </div>
+    </div>
+  </div>`;
+  const input = panel.querySelector('textarea');
+  const status = panel.querySelector('[role=status]');
+  const [copy, dismiss] = panel.querySelectorAll('button');
+  let composing = false, ready = false, closed = false;
+  const close = () => {
+    closed = true;
+    panel.remove();
+    input.value = '';
+  };
+  const keep = () => {
+    ready = false;
+    if (!input.value && !composing) return close();
+    panel.classList.add('local');
+    status.textContent = 'Unsent draft';
+    copy.hidden = dismiss.hidden = false;
+  };
+  copy.onclick = async () => {
+    try {
+      await navigator.clipboard.writeText(input.value);
+      status.textContent = 'Copied';
+    } catch {
+      input.focus();
+      input.select();
+      status.textContent = 'Select Copy to keep your draft';
+    }
+  };
+  dismiss.onclick = close;
+  input.addEventListener('input', () => {
+    if (!copy.hidden) status.textContent = 'Unsent draft';
+  });
+  const handoff = () => {
+    if (closed || !ready || composing) return;
+    const active = document.activeElement === input;
+    if (!active && !input.value) return close();
+    // A transcript may contain other editable messages. Only the composer
+    // in the fixed foot of a single, visible conversation is a destination.
+    const fields = [...page.querySelectorAll(
+      '[data-w="Docked"] > :not(:first-child) textarea[data-w="RichInput"][data-a=value][data-p]'
+    )].filter(field => !field.disabled && !field.readOnly && !field.closest('[inert],[aria-hidden=true]')
+      && field.getClientRects().length && getComputedStyle(field).visibility === 'visible');
+    const [field] = fields;
+    if (location.pathname !== route || fields.length !== 1 || field.value || field.closest('dialog,[role=dialog]')) {
+      keep();
+      return;
+    }
+    if (input.value) {
+      field.value = input.value;
+      field.setSelectionRange(input.selectionStart, input.selectionEnd, input.selectionDirection);
+      typed(field);
+    }
+    close();
+    if (active) field.focus({preventScroll:true});
+    if (matchMedia('(prefers-reduced-motion: no-preference)').matches) {
+      field.animate([{opacity:.65, translate:'0 4px'}, {opacity:1, translate:'0 0'}],
+        {duration:160, easing:'cubic-bezier(.2,.8,.2,1)'});
+    }
+  };
+  input.addEventListener('compositionstart', () => { composing = true; });
+  input.addEventListener('compositionend', () => {
+    composing = false;
+    queueMicrotask(handoff);
+  });
+  return {
+    get pending() { return !closed && (composing || !!input.value); },
+    get focused() { return document.activeElement === input; },
+    waiting(state) {
+      if (closed) return false;
+      ready = false;
+      panel.classList.remove('local');
+      copy.hidden = dismiss.hidden = true;
+      status.textContent = state === 'loading' ? 'Loading workspace keys…' : 'Connecting…';
+      if (!panel.isConnected) {
+        page.before(panel);
+        if (document.activeElement === document.body && !matchMedia('(pointer:coarse)').matches) {
+          input.focus({preventScroll:true});
+        }
+      }
+      return true;
+    },
+    failed() { if (!closed) keep(); },
+    shown(app) {
+      if (closed || panel.classList.contains('local')) return;
+      if (!assistant(app)) return keep();
+      ready = true;
+      handoff();
+    },
+  };
+}
+
 function start() {
   const config = JSON.parse(document.getElementById('tilo-page-config').textContent);
   const page = document.getElementById('tilo-page');
@@ -1148,10 +1257,12 @@ function start() {
   };
   addEventListener('pagehide', closeCalls);
 
+  const draft = openingDraft(page, config.address, field => typed(field));
   const say = (state, problem = null) => {
     page.dataset.state = state;
     page.replaceChildren();
     if (state === 'opening' || state === 'loading') {
+      if (draft?.waiting(state)) return;
       const wrap = document.createElement('div');
       wrap.className = 'tilo-state-wait';
       const spin = document.createElement('span');
@@ -1166,6 +1277,7 @@ function start() {
       page.append(wrap);
       return;
     }
+    draft?.failed();
     const info = typeof problem === 'string'
       ? describePageProblem('unknown', {refusal: {unavailable: problem}, address: config.address, link: config.link})
       : (problem ?? describePageProblem('unknown', {address: config.address, link: config.link}));
@@ -1247,6 +1359,7 @@ function start() {
   // Automatically hand over to browser-as-peer once when the server cannot
   // render this workspace (store-only E2EE copy, or a browser without WebTransport).
   const tryBrowserPeerFallback = reason => {
+    if (draft?.pending) return false;
     try {
       if (sessionStorage.getItem(fallbackKey)) return false;
       sessionStorage.setItem(fallbackKey, reason);
@@ -1822,7 +1935,7 @@ function start() {
     const focused = page.querySelector('[autofocus]') ?? (focus && page.querySelector(`[data-p="${focus}"]`));
     if (!focused || !editing(focused) || document.activeElement === focused) return;
     const active = document.activeElement;
-    if (active?.closest('.tilo-result') || (active && page.contains(active) && editing(active))) return;
+    if (draft?.focused || active?.closest('.tilo-result') || (active && page.contains(active) && editing(active))) return;
     focused.focus({preventScroll: true});
   };
 
@@ -1950,6 +2063,7 @@ function start() {
     const kept = held && page.querySelector(held.key);
     if (kept && (kept.dataset.a === 'value' || kept.dataset.a === 'edit')) typed(kept);
     follow();
+    draft?.shown(app);
     armBrowserRows();
     copyOffered();
     // The view came whole: the page asks for the look this browser reads pages in, if it has

@@ -49,3 +49,123 @@
         padding-bottom: max(20px, env(safe-area-inset-bottom));
     }
 }
+
+/* A local draft can be started before the page's font and layout arrive. */
+@font-face {
+    font-family: "Tilo Opening";
+    font-weight: 400 700;
+    font-display: swap;
+    src: url("/fonts/TiloSans-Latin.woff2") format("woff2");
+}
+.tilo-opening {
+    position: fixed;
+    inset: 0;
+    z-index: 10;
+    display: grid;
+    place-items: center;
+    overflow: auto;
+    padding: clamp(16px, 4vw, 36px);
+    background: var(--tp-bg);
+    color: var(--tp-ink);
+    font: 400 16px/1.5 "Tilo Sans", "Tilo Opening", system-ui, sans-serif;
+}
+.tilo-opening > div {
+    width: min(100%, 660px);
+    min-width: 0;
+    padding-bottom: 8dvh;
+}
+.tilo-opening h1 {
+    margin: 0 0 22px;
+    font-size: clamp(24px, 4vw, 32px);
+    font-weight: 550;
+    letter-spacing: -.035em;
+    text-align: center;
+    line-height: 1.2;
+}
+.tilo-opening-box {
+    border-radius: 20px;
+    background: var(--tp-well);
+    border: 1px solid var(--tp-edge);
+    padding: 16px 18px 12px;
+    box-shadow: 0 4px 16px #0000000a, 0 1px 3px #00000008;
+}
+.tilo-opening-box:focus-within {
+    border-color: var(--tp-core);
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--tp-core) 11%, transparent), 0 6px 18px #00000009;
+}
+.tilo-opening textarea {
+    display: block;
+    box-sizing: border-box;
+    min-height: 3em;
+    max-height: 32dvh;
+    field-sizing: content;
+    width: 100%;
+    padding: 0;
+    margin: 0;
+    resize: none;
+    background: transparent;
+    color: inherit;
+    caret-color: var(--tp-core);
+    font: inherit;
+    border: none;
+    outline: none;
+}
+.tilo-opening textarea::placeholder { color: var(--tp-muted); }
+.tilo-opening-bar {
+    margin-top: 12px;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+    font-size: 13px;
+    color: var(--tp-muted);
+}
+.tilo-opening-bar span { margin-right: auto; }
+.tilo-opening:not(.local) [role=status]::before {
+    content: "";
+    display: inline-block;
+    background: var(--tp-core);
+    width: 7px;
+    height: 7px;
+    margin: 0 8px 1px 0;
+    border-radius: 50%;
+}
+.tilo-opening.local {
+    inset: 0 0 auto;
+    padding: 12px;
+    background: transparent;
+    pointer-events: none;
+}
+.tilo-opening.local:has(+ #tilo-page[data-state="refused"]) { position: relative; }
+.tilo-opening.local + #tilo-page[data-state="refused"] { min-height: auto; }
+.tilo-opening.local > div { padding: 0; pointer-events: auto; }
+.tilo-opening.local h1 { display: none; }
+.tilo-opening.local textarea { max-height: 16dvh; }
+.tilo-opening button {
+    background: var(--tp-hover);
+    color: var(--tp-ink);
+    border: none;
+    padding: 8px 12px;
+    min-height: 36px;
+    border-radius: 10px;
+    cursor: pointer;
+    font: inherit;
+    font-weight: 550;
+}
+.tilo-opening button:first-of-type {
+    background: var(--tp-primary);
+    color: var(--tp-primary-ink);
+}
+.tilo-opening button:hover { opacity: .85; }
+@media (pointer: coarse) {
+    .tilo-opening button { min-height: 44px; }
+}
+@media (prefers-reduced-motion: no-preference) {
+    .tilo-opening:not(.local) [role=status]::before {
+        animation: tilo-connecting 900ms ease-in-out infinite alternate;
+    }
+    .tilo-opening-box { transition: border-color 140ms, box-shadow 140ms; }
+    .tilo-opening button { transition: transform 120ms ease, opacity 120ms ease; }
+    .tilo-opening button:active { transform: scale(.97); }
+    @keyframes tilo-connecting { from { opacity: .32; } to { opacity: 1; } }
+}
