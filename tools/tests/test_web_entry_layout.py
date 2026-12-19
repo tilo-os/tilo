@@ -8,6 +8,7 @@ then over the runtime's own modules, to check the graph the shipped entry module
 """
 import hashlib
 import json
+import os
 import pathlib
 import re
 import shutil
@@ -35,6 +36,41 @@ def graph_functions():
     namespace = {'re': re, 'os': __import__('os'), 'pathlib': pathlib}
     exec(compile(textwrap.dedent(SOURCE[start:end]), str(LAYOUT), 'exec'), namespace)
     return namespace
+
+
+class AppBundles(unittest.TestCase):
+    def test_dependency_files_are_stable_across_hash_seeds(self):
+        # Run the page builder's Python collector without building WASM or fetching fonts.
+        page = ROOT / 'crates/lang/tilolang-web/build-page.sh'
+        collector = page.read_text().split("""python3 - "$out" <<'PY'\n""", 1)[1].split('\nPY\n', 1)[0]
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            sources = {}
+            for name, imports in {
+                'desk': ['notes', 'tasks', 'notes'],
+                'notes': ['common'],
+                'tasks': ['common'],
+                'common': [],
+                'unrelated': [],
+            }.items():
+                path = root / 'apps/tl' / name / 'app.tl'
+                path.parent.mkdir(parents=True)
+                source = f'app so.tilo.{name} "{name}"\n' + ''.join(
+                    f'use so.tilo.{dep}\n' for dep in imports)
+                path.write_text(source)
+                sources[name] = (path.relative_to(root).as_posix(), source)
+
+            def collect(seed):
+                out = root / seed
+                (out / 'apps').mkdir(parents=True)
+                subprocess.run([sys.executable, '-', str(out)], input=collector, text=True,
+                               cwd=root, env=dict(os.environ, PYTHONHASHSEED=seed), check=True)
+                return (out / 'apps/desk.json').read_bytes()
+
+            first = collect('1')
+            self.assertEqual(first, collect('2'))
+            self.assertEqual(json.loads(first, object_pairs_hook=list),
+                             [sources[name] for name in ('desk', 'notes', 'common', 'tasks')])
 
 
 class Layout(unittest.TestCase):

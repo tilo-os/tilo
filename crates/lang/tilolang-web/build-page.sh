@@ -74,7 +74,9 @@ for slug, pmap in sorted(pkg_files.items()):
         if p.endswith(".tl"):
             for um in re.finditer(r'^\s*use\s+([\w.-]+)', txt, re.M):
                 uses.add(um.group(1))
-    direct_uses[slug] = uses
+    # The stack pops the last import first. Visit siblings by id so the file map
+    # and the startup package that embeds it have stable key order across builds.
+    direct_uses[slug] = sorted(uses, reverse=True)
 
 index = [app_meta[s] for s in sorted(app_meta)]
 (out / "apps-index.json").write_text(json.dumps(index, ensure_ascii=False), encoding="utf-8")
