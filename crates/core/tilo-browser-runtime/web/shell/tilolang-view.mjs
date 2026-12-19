@@ -4756,6 +4756,7 @@ export function mountTilolangApp({
   let hydrateQueued = false;
   let hydratePromise = null;
   let lastRenderedHtml = '';
+  let modalOpener;
   let replyModels = null;
   let navEpoch = 0;
   let documentReady = false, initialized = false;
@@ -6889,7 +6890,9 @@ export function mountTilolangApp({
     audio?.refresh();
     tickLiveWidgets();
     enableEditableBlocks();
-    const autoInput = surface.querySelector('input[autofocus]:not([data-autofocused="1"]), textarea[autofocus]:not([data-autofocused="1"])');
+    const modal = html.includes('w-modal-backdrop') && surface.querySelector('.w-modal-backdrop .w-modal');
+    if (modal && modalOpener === undefined) modalOpener = surface.contains(active) ? active : null;
+    const autoInput = (modal || surface).querySelector('input[autofocus]:not([data-autofocused="1"]), textarea[autofocus]:not([data-autofocused="1"])');
     if (autoInput) {
       autoInput.dataset.autofocused = '1';
       try {
@@ -6898,6 +6901,14 @@ export function mountTilolangApp({
           autoInput.select();
         }
       } catch {}
+    }
+    if (modal && !modal.contains(doc.activeElement)) {
+      const title = modal.querySelector('.w-modal-title') ?? modal;
+      title.tabIndex = -1;
+      title.focus({preventScroll:true});
+    } else if (!modal && modalOpener !== undefined) {
+      if (!autoInput && surface.contains(modalOpener)) modalOpener.focus({preventScroll:true});
+      modalOpener = undefined;
     }
     positionOpenMenus();
     if (drawer) {
@@ -8203,7 +8214,7 @@ export function mountTilolangApp({
         if (focusables.length > 0) {
           const first = focusables[0];
           const last = focusables[focusables.length - 1];
-          if (ev.shiftKey && (doc.activeElement === first || !modal.contains(doc.activeElement))) {
+          if (ev.shiftKey && (doc.activeElement === first || !focusables.includes(doc.activeElement))) {
             ev.preventDefault();
             last.focus();
             return;

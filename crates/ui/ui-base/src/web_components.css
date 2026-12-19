@@ -220,6 +220,7 @@ html, body {
 }
 
 /* The draft and its attached tools form one focusable surface. */
+.w-card:has(> .w-card-body > textarea.w-rich-input[data-submit]),
 .w-docked-foot .w-col:has(> .w-row > textarea.w-rich-input):has(> .w-row + .w-row) {
   background: color-mix(in srgb, var(--tilo-raised) 32%, var(--tilo-ground));
   border: 1px solid var(--tilo-field-edge, var(--tilo-border));
@@ -231,6 +232,7 @@ html, body {
     transition: border-color var(--tilo-fade) ease, box-shadow var(--tilo-fade) ease;
   }
 }
+.w-card:has(> .w-card-body > textarea.w-rich-input[data-submit]):focus-within,
 .w-docked-foot .w-col:has(> .w-row > textarea.w-rich-input):has(> .w-row + .w-row):focus-within {
   border-color: var(--tilo-focus);
   box-shadow: var(--draft-shadow), 0 0 0 3px color-mix(in srgb, var(--tilo-focus) 13%, transparent);
@@ -450,6 +452,7 @@ html, body {
   & > :is(textarea, button) { scroll-margin-block: 16px; }
   &:not(:focus-within) { box-shadow: none; }
 }
+.w-card-body > textarea.w-rich-input[data-submit],
 .w-docked-foot textarea.w-input,
 .w-row > textarea.w-rich-input:where([data-submit]:has(+ .w-btn.icon-only)) {
   resize: none;
@@ -1183,6 +1186,27 @@ html, body {
 .w-docked:has(> .w-docked-content .w-empty.inline + .w-col > .w-btn[data-fill]) {
   reading-flow: flex-visual;
 }
+/* The first question and the continuing conversation use the same draft surface. */
+.w-scroll.fill > .w-col:has(> .w-col > .w-empty.inline + .w-card > .w-card-body > textarea.w-rich-input[data-submit]) {
+  min-height: 100%;
+  justify-content: safe center;
+  & > .w-col { width: 100%; }
+}
+.w-empty.inline:has(+ .w-card > .w-card-body > textarea.w-rich-input[data-submit]) {
+  & .w-empty-icon {
+    width: 52px; height: 52px; border-radius: 32%;
+    & .tilo-glyph { width: 62%; height: 62%; }
+  }
+  & .w-empty-title { font-size: clamp(22px, 4vw, 30px); letter-spacing: -.03em; line-height: 1.2; }
+}
+.w-card-body:has(> textarea.w-rich-input[data-submit]) {
+  & > textarea.w-rich-input { padding: 8px; min-height: 68px; font-size: 16px; }
+  & > .w-row > .w-btn { border-radius: 999px; min-height: 38px; }
+  & > .w-row > .w-btn.plain {
+    background: var(--tilo-hover);
+    &:hover { background: var(--tilo-selected); }
+  }
+}
 /* In a roomy conversation, keep the first draft next to the question.
    Leave the editor mounted when the first message arrives or the keyboard
    shrinks the pane. Short panes retain the pinned footer. */
@@ -1203,6 +1227,7 @@ html, body {
       background: color-mix(in srgb, currentColor 8%, transparent);
     }
   }
+  .w-docked-content:has(> .w-col > .w-col:only-child > .w-empty.inline + .w-col:empty),
   .w-docked-content:has(> .w-col > .w-col:only-child > .w-empty.inline + .w-col > .w-btn[data-fill]) {
     &, & > .w-col, & > .w-col > .w-col { display: contents; }
     & .w-spacer { display: none; }
@@ -3909,6 +3934,32 @@ button.w-change-mark {
   display: flex;
   flex-direction: column;
   gap: 14px;
+}
+/* A choice list has a single surface. Keep its controls in reach on short screens. */
+.w-modal:has(.w-swapped) {
+  max-height: calc(100% - 8px);
+  & .w-modal-body { min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+  & .w-card:has(.w-list-row) { padding: 0; border: 0; background: transparent; }
+  & .w-list-row.interactive { min-height: 50px; padding-inline: 8px; }
+  & .w-list-row .tilo-glyph:first-child { width: 21px; height: 21px; }
+  & .w-modal-title { font-size: 20px; letter-spacing: -.02em; }
+  & .w-modal-title[tabindex="-1"]:focus { outline: none; }
+  & [data-model-device] { align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 12px; }
+  & [data-model-device] select { max-width: 65%; }
+  @media (prefers-reduced-motion: no-preference) {
+    transition: opacity var(--tilo-fade) ease, translate var(--tilo-move) var(--tilo-settle);
+    @starting-style { opacity: 0; translate: 0 12px; }
+  }
+}
+@media (max-width: 520px) {
+  .w-modal-backdrop:has(.w-swapped) {
+    align-items: flex-end;
+    padding: 12px 0 0;
+    & .w-modal {
+      border-radius: 24px 24px 0 0;
+      padding-bottom: max(20px, env(safe-area-inset-bottom));
+    }
+  }
 }
 .w-modal-title { margin: 0; font-size: 16px; font-weight: 600; }
 .w-modal-desc { margin: 0; font-size: 13.5px; color: var(--tilo-text-dim); }

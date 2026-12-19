@@ -2143,56 +2143,70 @@ view supervision_pane(
 view making(a: Assistant, draft: State<RichText>, p: models.ModelProviders) {
     state trouble: Text = ""
     state choosing: Bool = false
+    state dismissed: Bool = false
+    state sign_in: Text = ""
     let ready = has_model(p)
+    let show_picker = not ready
+        and (choosing or not dismissed and p.providers.any(x -> needs_key(x)))
+    let close_picker = set(choosing, false).then(set(dismissed, true))
     ui.Scroll(fill_height: true, centre: true, reveals_focus: true) {
-        stack(gap: .group, padding: .group, align: .center, fill) {
+        stack(gap: .group, padding: .related, align: .center, fill) {
             stack(gap: .group, align: .stretch, max: 1rem * (space.width - 4.0).min(40.0)) {
-                ui.Text("What would you like to do?", role: .title)
-                if ready {
-                    rich_input(bind: draft, placeholder: "Ask anything") {
-                        on submit: {
-                            let result = make_assistant(a)
-                            set(trouble, result)
-                        }
-                    }
-                } else {
-                    rich_input(bind: draft, placeholder: "Ask anything") {
-                        on submit: set(choosing, true)
-                    }
-                }
-                if ready {
-                    row(gap: .related, align: .center, wrap: true) {
-                        ui.Button("Models & keys", icon: .settings, role: .plain) {
-                            on press: open_model_settings(a)
-                        }
-                        spacer
-                        ui.Button("Start chat", icon: .sparkles, role: .primary) {
-                            on press: {
+                ui.EmptyState("What would you like to do?", icon: .sparkles, inline: true)
+                ui.Card {
+                    if ready {
+                        rich_input(bind: draft, placeholder: "Ask anything") {
+                            on submit: {
                                 let result = make_assistant(a)
                                 set(trouble, result)
                             }
-                        } as set_up
-                    }
-                    if trouble != "" {
-                        ui.Text(
-                            "You couldn’t start a chat. Check your workspace permissions.",
-                            role: .caption,
-                        )
-                    }
-                } else if choosing or p.providers.any(x -> needs_key(x)) {
-                    setup(a, p)
-                } else {
-                    row(gap: .related, align: .center, wrap: true) {
-                        ui.Text(
-                            "Connect an account or API key to send messages.",
-                            role: .caption,
-                            secondary: true,
-                            fill: 1.0,
-                        )
-                        ui.Button("Choose a model", icon: .sparkles, role: .primary) {
-                            on press: set(choosing, true)
+                        }
+                    } else {
+                        rich_input(bind: draft, placeholder: "Ask anything") {
+                            on submit: set(choosing, true)
                         }
                     }
+                    row(gap: .related, align: .center, wrap: true) {
+                        if ready {
+                            ui.Button("Models & keys", icon: .settings, role: .plain) {
+                                on press: open_model_settings(a)
+                            }
+                            spacer
+                            ui.Button("Start chat", icon: .arrow_right, role: .primary) {
+                                on press: {
+                                    let result = make_assistant(a)
+                                    set(trouble, result)
+                                }
+                            } as set_up
+                        } else {
+                            ui.Button("Choose a model", icon: .chevron_down, role: .plain) {
+                                on press: set(choosing, true)
+                            }
+                        }
+                    }
+                }
+                if trouble != "" {
+                    ui.Text(
+                        "You couldn’t start a chat. Check your workspace permissions.",
+                        role: .caption,
+                    )
+                }
+            }
+            if show_picker {
+                ui.ModalDialog(title: "Connect a model", open: show_picker, secondary: "Close") {
+                    on act_secondary: if sign_in != "" {
+                        models
+                            .cancel_sign_in(signIn: sign_in)
+                            .then(set(sign_in, ""))
+                            .then(close_picker)
+                    } else { close_picker }
+                    on dismiss: if sign_in != "" {
+                        models
+                            .cancel_sign_in(signIn: sign_in)
+                            .then(set(sign_in, ""))
+                            .then(close_picker)
+                    } else { close_picker }
+                    setup(a, p, sign_in)
                 }
             }
         }
@@ -3810,6 +3824,7 @@ fn recent_turns(said: List<chat.Message>) -> List<host.Invoked> {
 }
 
 view model_management(a: Assistant, p: models.ModelProviders) {
+    state sign_in: Text = ""
     state key_for: Text = ""
     state key: Text = ""
     state feedback: Text = ""
@@ -3912,7 +3927,7 @@ view model_management(a: Assistant, p: models.ModelProviders) {
                 }
             }
             ui.Section("Connect a provider") {
-                setup(a, p, onboarding: false)
+                setup(a, p, sign_in, onboarding: false)
             }
         }
     }
@@ -3950,8 +3965,7 @@ action copy_sign_in_code(code: Text) uses clipboard (icon: .copy, label: "Copy c
 /// Setting up the model the assistant answers with, in the window itself: signing in to an account
 /// the person already pays for, or keeping an API key. Everything is kept where Settings keeps it,
 /// through the same actions, and Settings has every other choice.
-view setup(a: Assistant, p: models.ModelProviders, onboarding: Bool = true) {
-    state sign_in: Text = ""
+view setup(a: Assistant, p: models.ModelProviders, sign_in: State<Text>, onboarding: Bool = true) {
     state check_number: Int = 0
     state sign_in_code: Text = ""
     state sign_in_page: Text = ""

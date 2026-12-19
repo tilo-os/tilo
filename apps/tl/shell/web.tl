@@ -56,7 +56,10 @@ view web(a: Layout) {
             // The workspace reserves its own view controls outside this rail.
             // Fit the pins between the workspace, apps, search and profile controls.
             let room = space.width * space.rem
-            let count = ((room - 180.0) / 44.0).max(0.0).min(4.0).to_int()
+            let count = ((room - 176.0) / 60.0)
+                .max(0.0)
+                .min(if room < 440.0 { 1.0 } else { 4.0 })
+                .to_int()
             row(gap: .tight, padding: .tight, align: .center, distribute: .between, fill) {
                 web_workspace_menu(a, icon_only: true)
                 for item in pinned.take(count) {
