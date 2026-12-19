@@ -350,7 +350,7 @@ impl WebRender for TextInput {
             .or_else(|| ctx.binding_text())
             .unwrap_or_else(|| props.value.state.get());
         let read_only = props.read_only || (props.text.is_some() && !ctx.has_binding());
-        let multiline = props.lines.is_some_and(|n| n > 1);
+        let multiline = !props.secret && props.lines.is_some_and(|n| n > 1);
         let mut cls = String::from("w-input");
         if props.title {
             cls.push_str(" title");
@@ -423,7 +423,9 @@ impl WebRender for TextInput {
             if hint.is_some() && (props.entry || ctx.has_event("begin")) {
                 cls.push_str(" entry");
             }
-            if hint.is_some() {
+            if props.secret {
+                out.push_str(r#"<div class="w-input-hint w-secret">"#);
+            } else if hint.is_some() {
                 out.push_str("<div class=\"w-input-hint\">");
             }
             let input_type = if props.secret { "password" } else { "text" };
@@ -433,6 +435,9 @@ impl WebRender for TextInput {
             out.push_str(" data-a=\"edit\"");
             if ctx.has_event("submit") {
                 out.push_str(" data-submit=\"1\"");
+            }
+            if props.secret {
+                out.push_str(r#" spellcheck="false" autocapitalize="off" autocorrect="off""#);
             }
             let _ = write!(out, " value=\"{}\"", escape(&val));
             if let Some(ph) = props.placeholder.as_deref() {
@@ -453,6 +458,30 @@ impl WebRender for TextInput {
             out.push('>');
             if let Some(icon) = hint {
                 out.push_str(&ctx.icon_svg(icon));
+            }
+            if props.secret {
+                use tilo_ui_base::i18n::widget_text;
+                use tilo_ui_base::icons::Icon;
+
+                let disabled = if props.enabled { "" } else { " disabled" };
+                let _ = write!(
+                    out,
+                    r#"<button type="button" class="w-secret-toggle"{disabled}>"#
+                );
+                for (label, icon) in [
+                    ("text-input-show-password", Icon::Eye),
+                    ("text-input-hide-password", Icon::EyeOff),
+                ] {
+                    let name = escape(&widget_text(label));
+                    let _ = write!(
+                        out,
+                        r#"<span role="img" aria-label="{name}" title="{name}">{}</span>"#,
+                        ctx.icon_svg(icon)
+                    );
+                }
+                out.push_str("</button>");
+            }
+            if hint.is_some() || props.secret {
                 out.push_str("</div>");
             }
         }

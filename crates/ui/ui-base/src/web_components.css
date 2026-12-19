@@ -1481,6 +1481,7 @@ html, body {
   transition: border-color var(--tilo-fade, 120ms) ease, box-shadow var(--tilo-fade, 120ms) ease;
 }
 .w-input { width: 100%; }
+.w-input::placeholder { color: var(--tilo-text-dim); opacity: 1; }
 .w-input-hint { position: relative; width: 100%; container-type: inline-size; }
 .w-input-hint > svg { display: none; pointer-events: none; }
 @media (forced-colors: none) and (prefers-contrast: no-preference) {
@@ -1489,11 +1490,44 @@ html, body {
   }
 }
 @container (min-width: 10em) {
-  .w-input-hint > input:placeholder-shown:not(:focus) { padding-inline-start: 32px; }
+  .w-input-hint:has(> svg) > input:placeholder-shown:not(:focus) { padding-inline-start: 32px; }
   .w-input-hint > input:placeholder-shown:not(:focus) + svg {
     display: block; position: absolute; inset-inline-start: 10px; top: 50%;
     transform: translateY(-50%); width: 14px; height: 14px; color: var(--tilo-text-dim);
   }
+}
+.w-secret { --peek: 40px; }
+.w-secret > input.w-input { padding-inline-end: var(--peek); }
+.w-secret > input::-ms-reveal { display: none; }
+.w-secret-toggle {
+  position: absolute; inset-block: 0; inset-inline-end: 0; width: var(--peek);
+  display: grid; place-items: center; padding: 0; border: none;
+  color: var(--tilo-text-dim); background: transparent; cursor: pointer;
+  border-radius: var(--tilo-control-radius, 8px);
+}
+.w-secret-toggle:focus-visible { outline: 2px solid var(--tilo-accent); outline-offset: -4px; }
+.w-secret-toggle:disabled { opacity: .45; cursor: default; }
+.w-secret-toggle > span {
+  display: grid; place-items: center; border-radius: 50%; width: 28px; height: 28px;
+  transition: background-color var(--tilo-fade, 120ms) ease;
+}
+.w-secret-toggle > span > svg { width: 17px; height: 17px; }
+.w-secret > input[type=password] ~ button > :last-child,
+.w-secret > input[type=text] ~ button > :first-child { display: none; }
+.w-secret > input[type=text] ~ button { color: var(--tilo-accent); }
+@media (hover: hover) {
+  .w-secret-toggle:enabled:hover > span { background: color-mix(in srgb, currentColor 10%, transparent); }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .w-secret-toggle > span > svg {
+    transition: scale var(--tilo-fade, 120ms) ease;
+    @starting-style { scale: .8; }
+  }
+  .w-secret-toggle:enabled:active svg { scale: .85; }
+}
+@media (pointer: coarse) {
+  .w-secret { --peek: 46px; }
+  .w-secret > input.w-input { min-height: 44px; font-size: 16px; }
 }
 .w-input.title {
   font-size: 22px;
@@ -3502,9 +3536,11 @@ button.w-change-mark {
 .w-empty.error:is(.inline, :only-child) :is(.w-empty-msg, .w-empty-icon) {
   color: var(--tilo-danger);
 }
-.w-empty.introduction + .w-row > .w-col:has(> input.w-input),
-.w-scroll.fill > .w-col:has(> .w-spacer:first-child) > .w-empty.inline + .w-col:has(> input.w-input) {
-  & > input.w-input { box-sizing: border-box; min-height: 46px; padding-inline: 14px; font-size: 16px; }
+.w-empty.introduction + .w-row > .w-col:has(> input.w-input, > .w-secret),
+.w-scroll.fill > .w-col:has(> .w-spacer:first-child) > .w-empty.inline + .w-col:has(> input.w-input, > .w-secret) {
+  & > input.w-input, & > .w-secret > input.w-input {
+    box-sizing: border-box; min-height: 46px; padding-inline: 14px var(--peek, 14px); font-size: 16px;
+  }
   & > .w-btn[data-fill] { justify-content: center; }
   & > .w-btn.plain { min-height: 40px; height: auto; white-space: normal; }
 }

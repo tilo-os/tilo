@@ -458,6 +458,9 @@ function identifyMessage(tools) {
   else tools.dataset.excerpt = line.length > 160 ? line.slice(0, 159).replace(/[\uD800-\uDBFF]$/, '') + '…' : line;
 }
 
+// Disclosure belongs to a single focused DOM control, never to app state.
+const visibleSecrets = new WeakMap();
+
 function morphNode(existing, next, activeEl, preserveInputValue) {
   if (existing.nodeType === 3 || existing.nodeType === 8) {
     // Setting nodeValue resets both selection endpoints in a live answer.
@@ -532,7 +535,13 @@ function morphNode(existing, next, activeEl, preserveInputValue) {
     if (attr === 'contenteditable' && existing.dataset?.a === 'edit') continue;
     if (!nextNames.has(attr)) existing.removeAttribute(attr);
   }
+  if (existing.tagName === 'INPUT' && visibleSecrets.has(existing) &&
+      (next.type !== 'password' || next.disabled || next.dataset.k !== existing.dataset.k ||
+       (next.value !== existing.value && next.value !== (existing._tiloAppVal ?? existing.defaultValue)))) {
+    visibleSecrets.get(existing)();
+  }
   for (const attr of nextNames) {
+    if (attr === 'type' && visibleSecrets.has(existing)) continue;
     // These groups start expanded. A live update must respect a fold, too.
     if (attr === 'open' && existing.matches('.w-nav-disclosure, .w-list-group')) continue;
     if (attr === 'value' && (existing.tagName === 'INPUT' || existing.tagName === 'TEXTAREA')) {
@@ -543,7 +552,10 @@ function morphNode(existing, next, activeEl, preserveInputValue) {
       existing._tiloAppVal = nextVal;
       const clearedByApp = nextVal === '' && prevAppVal !== '' && !preserveInputValue && !existing.dataset.inputEvent;
       if ((!isFocusedInput && (!preserveInputValue || existing.value === '')) || clearedByApp) {
-        if (existing.value !== nextVal) existing.value = nextVal;
+        if (existing.value !== nextVal) {
+          visibleSecrets.get(existing)?.();
+          existing.value = nextVal;
+        }
       }
       continue;
     }
@@ -4594,7 +4606,7 @@ export function mountTilolangApp({
     documentView.changed(current);
   }
 
-  const recordEditor = 'textarea[data-record], input[data-record]:is(:not([type]), [type=text], [type=search], [type=tel], [type=url], [type=email])';
+  const recordEditor = 'textarea[data-record], input[data-record]:not(.w-secret > input):is(:not([type]), [type=text], [type=search], [type=tel], [type=url], [type=email])';
   let lastEditorKey = null;
 
   function activeRecordControl() {
@@ -6815,7 +6827,36 @@ export function mountTilolangApp({
     }
   }, true);
 
+  let revealed = null;
+  function maskSecret() {
+    if (!revealed) return;
+    visibleSecrets.delete(revealed);
+    revealed.type = 'password';
+    revealed = null;
+    doc.defaultView.removeEventListener('blur', maskSecret);
+    doc.defaultView.removeEventListener('pagehide', maskSecret);
+    doc.removeEventListener('visibilitychange', maskSecret);
+  }
+
   surface.addEventListener('click', ev => {
+    const toggle = ev.target.closest?.('.w-secret-toggle');
+    if (toggle) {
+      ev.stopPropagation();
+      const input = toggle.parentElement.querySelector('input');
+      if (!input || input.disabled || toggle.disabled) return;
+      const hide = visibleSecrets.has(input);
+      maskSecret();
+      if (hide) return;
+      if (doc.activeElement !== input) toggle.focus({preventScroll: true});
+      if (!toggle.parentElement?.contains(doc.activeElement)) return;
+      revealed = input;
+      visibleSecrets.set(input, maskSecret);
+      input.type = 'text';
+      doc.defaultView.addEventListener('blur', maskSecret);
+      doc.defaultView.addEventListener('pagehide', maskSecret);
+      doc.addEventListener('visibilitychange', maskSecret);
+      return;
+    }
     const heading = ev.target.closest?.('.w-list-group[open] > summary');
     if (heading) revealOverviewRow(heading);
     const navToggle = ev.target.closest?.('[data-tree-toggle]');
@@ -7183,6 +7224,13 @@ export function mountTilolangApp({
   let activeDrag = null;
   surface.addEventListener('pointerdown', ev => {
     if (ev.button !== 0) return;
+
+    const toggle = ev.target.closest?.('.w-secret-toggle');
+    if (toggle) {
+      // Keep the cursor and mobile keyboard in the field during a peek.
+      if (doc.activeElement === toggle.parentElement.querySelector('input')) ev.preventDefault();
+      return;
+    }
 
     // Capture the selection on blur before the pointer can move it.
     // Some browsers leave the editor focused on toolbar presses.
@@ -7629,7 +7677,8 @@ export function mountTilolangApp({
     }
   }, true);
 
-  surface.addEventListener('focusout', ({target}) => {
+  surface.addEventListener('focusout', ({target, relatedTarget}) => {
+    if (revealed && !revealed.parentElement?.contains(relatedTarget)) maskSecret();
     rememberParagraph(target);
     flushPendingEditPressed();
     target = boundEditor(target);
@@ -7653,6 +7702,12 @@ export function mountTilolangApp({
     // The IME owns Enter and Escape while a candidate is being chosen.
     // Some browsers finish composition before dispatching the final keydown.
     if (ev.isComposing || ev.keyCode === 229 || ev.defaultPrevented) return;
+    if (ev.key === 'Escape' && revealed) {
+      maskSecret();
+      ev.preventDefault();
+      ev.stopPropagation();
+      return;
+    }
     if (ev.target.matches?.('.has-agenda > .w-month-date')) moveMonthFocus(ev);
     if (ev.defaultPrevented) return;
     treeKey(ev);
@@ -8179,6 +8234,7 @@ export function mountTilolangApp({
     },
     dispose() {
       disposed = true;
+      maskSecret();
       clearAddressNotice();
       copies.dispose();
       replyModels?.dispose();

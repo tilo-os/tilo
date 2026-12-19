@@ -10087,3 +10087,61 @@ test('the live Browser confirmation disappears when the session changes for the 
   await tab.evaluate('endSession.abort()');
   assert.ok(await tab.evaluate('!input() && !source.isConnected && !views.readings().length'));
 });
+
+test('checking a secret keeps the selection and masks it again outside the field', async t => {
+  const tab = await fixture(t, `
+    export default function init() {}
+    export function web_open_app() {
+      window.actions = [];
+      return JSON.stringify({ok:true, handle:1, body:
+        '<div class="w-secret"><input type="password" data-k="key" data-a="edit" value="sample">' +
+        '<button type="button" class="w-secret-toggle">Show</button></div><button id="other">Next</button>'});
+    }
+    export function web_act(handle, raw) { actions.push(raw); return '{"ok":true}'; }
+    export function web_close_app() {}
+  `);
+  const pos = await tab.evaluate(`(async () => {
+    const {mountTilolangApp, morphChildren} = await import('/shell/tilolang-view.mjs');
+    await new Promise(onReady => window.pane = mountTilolangApp({
+      container: document.body, appDir: 'apps/tl/assistant', appId: 'so.tilo.assistant',
+      client: {onChanges() { return () => {}; }}, onReady,
+    }));
+    window.field = document.querySelector('.w-secret input');
+    window.toggle = document.querySelector('.w-secret-toggle');
+    const template = field.parentElement.cloneNode(true);
+    window.paint = value => {
+      template.firstChild.defaultValue = value;
+      morphChildren(field.parentElement, template.cloneNode(true), document.activeElement, false);
+    };
+    field.focus();
+    field.setSelectionRange(1, 4);
+    const rect = toggle.getBoundingClientRect();
+    return {x:rect.x + rect.width / 2, y:rect.y + rect.height / 2};
+  })()`);
+  for (const type of ['mousePressed', 'mouseReleased']) {
+    await tab.send('Input.dispatchMouseEvent', {...pos, type, button:'left', clickCount:1});
+  }
+  assert.deepEqual(await tab.evaluate(`(() => {
+    paint('sample');
+    return [field.type, document.activeElement === field, field.selectionStart, field.selectionEnd, actions.length];
+  })()`), ['text', true, 1, 4, 0]);
+  await tab.send('Input.dispatchKeyEvent', {type:'keyDown', key:'Escape', code:'Escape'});
+  assert.equal(await tab.evaluate('field.type'), 'password');
+  assert.deepEqual(await tab.evaluate(`(() => {
+    toggle.focus();
+    toggle.click();
+    const states = [field.type];
+    field.focus();
+    states.push(field.type);
+    document.querySelector('#other').focus();
+    states.push(field.type);
+    toggle.click();
+    paint('replacement');
+    states.push(field.type, field.value);
+    toggle.click();
+    window.dispatchEvent(new Event('blur'));
+    states.push(field.type);
+    pane.dispose();
+    return states;
+  })()`), ['text', 'text', 'password', 'password', 'replacement', 'password']);
+});
