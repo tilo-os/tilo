@@ -522,6 +522,8 @@ final class EngineTests: XCTestCase {
           } else if(action === 'distill' && Object.keys(args).join() === 'holdIntro' && args.holdIntro === false && reply.introHeld) {
             if(!window.allowRelease) throw Object.assign(Error('no release'),{code:'not_permitted'});
             window.reply = ready;
+            if (window.allowRelease === 'partial') return {state:'succeeded',invocation:'test',output:{value:{}}};
+            if (window.allowRelease === 'refused') throw Object.assign(Error('no release'),{code:'not_permitted'});
           } else if (action !== 'status' || args) throw Error('unexpected write');
           const value = reply;
           if (delay) await new Promise(resolve => { window.release = resolve; });
@@ -617,11 +619,27 @@ final class EngineTests: XCTestCase {
         XCTAssertEqual(refused, "status,status,distill,status")
         XCTAssertFalse(coordinator.currentState.hasCompletedOnboardingStep)
         XCTAssertEqual(activations, 2)
+        // A concurrent release can make the read look ready even when this
+        // client's own release was denied or returned no usable receipt.
+        for mode in ["partial", "refused"] {
+            try await run("window.reply = {...ready,introHeld:true}; window.allowRelease = '\(mode)'; window.calls = []")
+            connect()
+            try await settled()
+            await coordinator.completeOnboardingStep()
+            XCTAssertFalse(coordinator.currentState.hasCompletedOnboardingStep)
+            XCTAssertEqual(coordinator.currentState.contextCheck, .unavailable)
+            XCTAssertEqual(activations, 2)
+            let afterFailure = try await said("return calls.join(',')")
+            XCTAssertEqual(afterFailure, "status,status,distill,status")
+        }
+        try await run("window.reply = {...ready,introHeld:true}; window.calls = []")
+        connect()
+        try await settled()
         try await run("window.allowRelease = true")
         await coordinator.completeOnboardingStep()
         XCTAssertTrue(coordinator.currentState.hasCompletedOnboardingStep)
         let releaseCalls = try await said("return calls.join(',')")
-        XCTAssertEqual(releaseCalls, "status,status,distill,status,status,distill,status")
+        XCTAssertEqual(releaseCalls, "status,status,distill,status")
     }
 
     func testMacReviewRechecksPrimaryAfterRetryAndRequiresMatchingBriefingRevisions() async throws {
@@ -678,6 +696,22 @@ final class EngineTests: XCTestCase {
         await coordinator.refreshRemoteStatus()
         XCTAssertTrue(coordinator.currentState.isBriefingReady)
         XCTAssertEqual(starts, 1)
+
+        // Only the laptop changes. The other device keeps its own revision.
+        try await run("""
+            const [studio, oldLaptop] = ready.devices;
+            window.reply = {...ready,briefingReady:false,distillationPending:true,distillationStage:'review',
+                devices:[studio,{...oldLaptop,contentHash:'v5',distilledHash:'',distillationPending:true}]}
+            """)
+        await coordinator.refreshRemoteStatus()
+        XCTAssertTrue(coordinator.currentState.isAnalyzing)
+        XCTAssertFalse(coordinator.currentState.isBriefingReady)
+        XCTAssertEqual(starts, 1)
+        try await run("window.reply = {...ready,devices:[{...ready.devices[1],contentHash:'v5',distilledHash:'v5'},ready.devices[0]]}")
+        coordinator.handleSignedIn(personID: "owner", workspaceID: "ws-1", verifyPrimary: { active })
+        try await until("both current revisions on reconnect") { coordinator.currentState.isBriefingReady }
+        XCTAssertEqual(starts, 2)
+        try await coordinator.retryReview(attempt)
         let writes = try await said("return JSON.stringify(writes)")
         XCTAssertEqual(writes, #"[["distill",{"retryId":"first"}]]"#)
     }

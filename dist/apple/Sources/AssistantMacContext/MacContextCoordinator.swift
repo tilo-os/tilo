@@ -431,9 +431,12 @@ public final class MacContextCoordinator {
         guard state.canReleaseIntroduction else { return }
         let receipt = try? await scope.hold(false, using: engine)
         guard current == scope else { return }
-        readingStatus = false
-        await refreshRemoteStatus()
-        if current == scope, receipt?.introHeld == false, state.allowsLocalContext, state.isBriefingReady {
+        let released = receipt.map {
+            $0.briefingReady && !$0.distillationPending && $0.distillationStage != "failed" &&
+                MacContextScope.check($0) == nil
+        } ?? false
+        await reconcileStatus(in: scope, afterFailedRelease: !released)
+        if current == scope, released, state.allowsLocalContext, state.isBriefingReady {
             finishOnboarding()
         }
     }
@@ -1115,6 +1118,10 @@ public final class MacContextCoordinator {
         guard let scope = current, !readingStatus, retryingReview == nil, !state.isScanning else { return }
         readingStatus = true
         defer { if session == scope { readingStatus = false } }
+        await reconcileStatus(in: scope)
+    }
+
+    private func reconcileStatus(in scope: MacContextScope, afterFailedRelease: Bool = false) async {
         let revision = statusRevision
         let status = try? await scope.status(using: engine)
         guard current == scope, statusRevision == revision else { return }
@@ -1123,6 +1130,9 @@ public final class MacContextCoordinator {
             return
         }
         guard current == scope, statusRevision == revision else { return }
+        // A concurrent release can make a read look ready without confirming
+        // our write. Keep a verified hold actionable, otherwise require a check.
+        guard !afterFailedRelease || status.introHeld else { unavailable(); return }
         let starting = state.contextCheck == .checking
         applyRemoteStatus(status)
         if state.allowsLocalContext, !localStarted {
