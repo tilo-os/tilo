@@ -8922,6 +8922,79 @@ test('a captured dock grip shows the shell scale in the editor until release or 
   }
 });
 
+test('Assistant reveals the first view of the current result, including refusals', async t => {
+  const tab = await hostedConversationFixture(t, {hostedResult:
+    '<!doctype html><div id="tilo-page" data-state="opening"><div class="tilo-state-wait">Opening Writer…</div></div>'});
+  await tab.evaluate(`(async () => {
+    const {conversationResults, resourceLinks} = await import(window.hostedURL);
+    const page = document.body.appendChild(document.createElement('div'));
+    page.id = 'tilo-page';
+    page.innerHTML = '<div class="tilo-view"><a data-resource="tl:so.tilo.word-processor:root/plan.html">Plan</a>' +
+      '<a data-resource="tl:so.tilo.word-processor:root/notes.html">Notes</a></div>';
+    resourceLinks(page, 'home');
+    const results = conversationResults(page,{workspace:'home',app:'assistant'});
+    addEventListener('popstate', results.restore);
+    window.links = page.querySelectorAll('a');
+    window.panel = () => document.querySelector('.tilo-result:not([inert])');
+    window.frame = () => panel().querySelector('iframe');
+    window.root = () => frame().contentDocument.getElementById('tilo-page');
+    window.paint = () => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => done(true))));
+  })()`);
+  for (const reduced of [false, true]) {
+    await tab.send('Emulation.setDeviceMetricsOverride', {width:reduced ? 390 : 1200,height:640,deviceScaleFactor:1,mobile:false});
+    await tab.send('Emulation.setEmulatedMedia', {features:[
+      {name:'prefers-reduced-motion',value:reduced ? 'reduce' : 'no-preference'},
+    ]});
+    const opening = () => tab.waitFor("panel()?.querySelector('[role=status]').textContent === 'Opening Writer…'", {timeout:5000});
+    await tab.evaluate('links[0].click()');
+    await opening();
+    await tab.evaluate(`(() => {
+      window.oldRoot = root();
+      oldRoot.dataset.state = 'loading';
+      oldRoot.firstChild.textContent = 'Loading workspace keys…';
+    })()`);
+    await tab.waitFor("panel().querySelector('[role=status]').textContent === 'Loading workspace keys…'");
+    if (reduced) await tab.evaluate("panel().querySelector('.show-chat').click()");
+    await tab.evaluate('links[1].click()');
+    await opening();
+    assert.equal(await tab.evaluate(`(async () => {
+      oldRoot.removeAttribute('data-state');
+      await paint();
+      return panel().ariaBusy === 'true' && getComputedStyle(frame()).opacity === '0';
+    })()`), true);
+    const reveal = await tab.evaluate(`(async () => {
+      const current = root();
+      current.removeAttribute('data-state');
+      current.innerHTML = '<textarea>Notes</textarea>';
+      current.firstChild.focus();
+      await Promise.resolve();
+      const motion = frame().getAnimations();
+      const moving = motion.some(a => a.transitionProperty === 'opacity');
+      await Promise.allSettled(motion.map(a => a.finished));
+      return [moving, getComputedStyle(frame()).opacity, panel().ariaBusy,
+        frame().contentDocument.activeElement === current.firstChild];
+    })()`);
+    assert.deepEqual(reveal, [!reduced, '1', null, true]);
+    if (reduced) await tab.evaluate("panel().querySelector('.show-chat').click()");
+    await tab.evaluate('links[0].click()');
+    await opening();
+    if (reduced) await tab.evaluate("panel().querySelector('.show-chat').click()");
+    await tab.evaluate(`(() => {
+      root().dataset.state = 'refused';
+      root().innerHTML = '<button>Try again</button>';
+    })()`);
+    await tab.waitFor("!panel().ariaBusy", {timeout:5000});
+    if (reduced) {
+      assert.equal(await tab.evaluate("getComputedStyle(frame()).visibility"), 'hidden');
+      await tab.evaluate("panel().querySelector('.show-work').click()");
+    }
+    await tab.evaluate('Promise.allSettled(frame().getAnimations().map(a => a.finished)).then(() => true)');
+    assert.equal(await tab.evaluate("!frame().inert && getComputedStyle(frame()).opacity === '1' && root().firstChild.offsetHeight > 0"), true);
+    await tab.evaluate('history.back()');
+    await tab.waitFor("!document.querySelector('.tilo-result')");
+  }
+});
+
 test('Assistant follows the open document and keeps the split when switching results', async t => {
   const tab = await hostedConversationFixture(t, {hostedResult:'<!doctype html><textarea>Plan</textarea>'});
   await tab.send('Emulation.setDeviceMetricsOverride', {width:1200,height:700,deviceScaleFactor:1,mobile:false});

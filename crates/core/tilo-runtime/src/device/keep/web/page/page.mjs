@@ -698,6 +698,20 @@ export function conversationResults(page, address) {
   if (!['assistant', 'so.tilo.assistant'].includes(address.app) || self !== top) return null;
   const narrow = matchMedia('(max-width: 899px)');
   let panel, opener, leaving, parentPath, expanded, conversation;
+  // Loading the frame only fetches the host. Its first view can arrive
+  // several round trips later, after the workspace has opened its keys.
+  const waiting = new MutationObserver(([entry]) => present(entry.target));
+  const present = root => {
+    if (root?.matches('[data-state="opening"],[data-state="loading"]')) {
+      panel.querySelector('.result-wait').textContent = root.querySelector('.tilo-state-wait')?.textContent ?? '';
+      waiting.observe(root, {attributes:true, attributeFilter:['data-state']});
+      return;
+    }
+    // A refusal has its own actions. Reveal it just like a ready editor.
+    waiting.disconnect();
+    panel.querySelector('.result-wait').textContent = '';
+    panel.removeAttribute('aria-busy');
+  };
   // Browser scroll anchoring usually tracks the first visible paragraph.
   // Rewrapping that paragraph can carry the reference out of sight. Keep
   // its line steady only while visible and reading back through history.
@@ -781,6 +795,7 @@ export function conversationResults(page, address) {
     if (!panel) return;
     const restore = panel.contains(document.activeElement);
     const old = panel;
+    waiting.disconnect();
     split.stopDrag();
     panel = null;
     matchReference();
@@ -825,10 +840,13 @@ export function conversationResults(page, address) {
     const frame = document.createElement('iframe');
     describe(frame, href, label);
     frame.src = href;
+    waiting.disconnect();
+    panel.querySelector('.result-wait').textContent = '';
     panel.setAttribute('aria-busy', 'true');
     frame.addEventListener('load', () => {
       if (!frame.isConnected || frame.parentElement !== panel) return;
-      panel.removeAttribute('aria-busy');
+      waiting.disconnect();
+      present(frame.contentDocument?.getElementById('tilo-page'));
       frame.contentDocument?.addEventListener('keydown', escape);
     });
     frame.addEventListener('tilo-view-change', event => {
@@ -875,7 +893,10 @@ export function conversationResults(page, address) {
     panel.querySelector('.expand-work').onclick = () => { conversation = false; expanded = !expanded; fit(); };
     const close = panel.querySelector('header > button:last-child');
     close.addEventListener('click', () => history.back());
-    panel.append(divider);
+    const status = document.createElement('div');
+    status.className = 'result-wait';
+    status.setAttribute('role', 'status');
+    panel.append(status, divider);
     load(result);
     page.after(panel);
     window.addEventListener('resize', fit);

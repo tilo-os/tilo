@@ -454,6 +454,15 @@ textarea.tilo-field{padding:8px 12px;scrollbar-width:none;field-sizing:content;o
 .tilo-result :is(a,button):active {background:var(--tilo-press);}
 .tilo-result :is(a,button):focus-visible {outline:2px solid var(--tilo-focus);}
 .tilo-result iframe {width:100%;min-height:0;flex:1;border:none;background:var(--tilo-ground);}
+/* The preview owns the loading surface until the app has a view.
+   Keep the editor laid out at its final size for the first measurement. */
+.tilo-result[aria-busy] iframe {opacity:0;pointer-events:none;}
+.tilo-result[aria-busy]:not([data-chat]) {background:var(--tilo-ground);}
+.tilo-result .result-wait {
+  position:absolute;inset-inline:24px;top:50%;text-align:center;
+  color:var(--tilo-text-dim);pointer-events:none;
+}
+.tilo-result .result-wait:empty,.tilo-result[data-chat] .result-wait {display:none;}
 @media (pointer:coarse) {
   .tilo-result-divider {width:28px;inset-inline-start:-15px;}
   .tilo-result-divider::after {inset-inline:12px;}
@@ -504,6 +513,9 @@ textarea.tilo-field{padding:8px 12px;scrollbar-width:none;field-sizing:content;o
   .tilo-result iframe {
     transition:opacity var(--tilo-fade,120ms),transform var(--tilo-move,180ms) var(--tilo-settle,ease-out),visibility 0s;
   }
+  .tilo-result[aria-busy] iframe {transform:translateY(6px);transition:none;}
+  .tilo-result .result-wait {animation:tilo-result-wait var(--tilo-fade,120ms) 240ms backwards;}
+  @keyframes tilo-result-wait {from {opacity:0;}}
   @starting-style { .tilo-result iframe {opacity:0;transform:translateY(6px);} }
 
   @media (max-width:899px) {
