@@ -3092,9 +3092,9 @@ view working_hint(
             } else {
                 std.say("The assistant couldn't finish this reply.")
             }
-            stack(gap: .tight, padding: .related) {
+            stack(gap: .related, padding: .related, align: .center) {
                 ui.EmptyState(reason, icon: .triangle_alert, error: true, inline: true)
-                row(gap: .tight, align: .center, wrap: true) {
+                row(gap: .related, align: .center, wrap: true) {
                     ui.Button("Retry", icon: .refresh, role: .primary, size: .small) {
                         on press: host
                             .retry(ft.record)
@@ -3115,7 +3115,7 @@ view working_hint(
                 if ag.state == .paused {
                 } else if not has_model(models.models) {
                     // The paused banner in the foot explains why no reply is coming.
-                    stack(gap: .tight, padding: .related) {
+                    stack(gap: .related, padding: .related, align: .center) {
                         ui.EmptyState(
                             "No AI model is connected",
                             icon: .triangle_alert,
@@ -3123,7 +3123,7 @@ view working_hint(
                             error: true,
                             inline: true,
                         )
-                        row(gap: .tight, align: .center, wrap: true) {
+                        row(gap: .related, align: .center, wrap: true) {
                             ui.Button(
                                 "Switch model",
                                 icon: .sparkles,
@@ -3139,15 +3139,15 @@ view working_hint(
                         }
                     }
                 } else if pending_timed_out == scope {
-                    stack(gap: .tight, padding: .related) {
+                    stack(gap: .related, padding: .related, align: .center) {
                         ui.EmptyState(
                             "No response arrived yet",
                             icon: .triangle_alert,
-                            message: "The model may be unreachable or busy. You can retry or switch models.",
+                            message: "Your message is in the chat. Retrying sends it again.",
                             error: true,
                             inline: true,
                         )
-                        row(gap: .tight, align: .center, wrap: true) {
+                        row(gap: .related, align: .center, wrap: true) {
                             ui.Button("Retry", icon: .refresh, role: .primary, size: .small) {
                                 on press: if let th = thread {
                                     chat

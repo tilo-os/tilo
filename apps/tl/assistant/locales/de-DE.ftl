@@ -309,7 +309,7 @@ d-t6uhjun5 = Arbeitsbereich
     .w-no-ai-model-is-connected = Kein KI-Modell verbunden
     .w-connect-or-enable-a-model-provider = Verbinde oder aktiviere einen Modellanbieter, damit der Assistent antworten kann.
     .w-no-response-arrived-yet = Noch keine Antwort eingetroffen
-    .w-the-model-may-be-unreachable-or = Das Modell ist möglicherweise nicht erreichbar oder ausgelastet. Du kannst es erneut versuchen oder das Modell wechseln.
+    .w-your-message-is-in-the-chat = Deine Nachricht steht im Chat. Bei einem erneuten Versuch wird sie noch einmal gesendet.
     .w-dismiss = Schließen
     .w-turn-output = Ausgabe des Durchlaufs
 
