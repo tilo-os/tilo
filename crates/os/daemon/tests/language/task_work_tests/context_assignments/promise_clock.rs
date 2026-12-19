@@ -82,13 +82,17 @@ fn assessment(due: i64, status: &str, immediate: bool) -> Reply {
 }
 
 pub(super) async fn reviewed(host: &Host) -> Vec<OpenLoopItem> {
+    reviewed_in(host, host.workspace()).await
+}
+
+pub(super) async fn reviewed_in(host: &Host, workspace: &str) -> Vec<OpenLoopItem> {
     let daemon = host.daemon();
     let services = PersonServices::of(daemon.workspaces());
     let person = daemon.workspaces().device_cert().user_public_key;
     let mut changes = services.device_context_changes();
     tilo_test_env::within("the signed upload to finish analysis", async {
         loop {
-            let status = services.person_device_context_status(&person, Some(host.workspace()));
+            let status = services.person_device_context_status(&person, Some(workspace));
             assert_ne!(status.distillation_stage.as_deref(), Some("failed"));
             if !status.distillation_pending && status.distillation_stage.as_deref() == Some("ready")
             {
@@ -363,13 +367,17 @@ fn two_promises_due_together_get_distinct_drafts_in_one_review() {
 }
 
 pub(super) async fn failed_review(host: &Host) {
+    failed_review_in(host, host.workspace()).await;
+}
+
+pub(super) async fn failed_review_in(host: &Host, workspace: &str) {
     let daemon = host.daemon();
     let services = PersonServices::of(daemon.workspaces());
     let person = daemon.workspaces().device_person();
     let mut changes = services.device_context_changes();
     tilo_test_env::within("a malformed answer to fail the scheduled review", async {
         loop {
-            let status = services.person_device_context_status(&person, Some(host.workspace()));
+            let status = services.person_device_context_status(&person, Some(workspace));
             if status.distillation_stage.as_deref() == Some("failed") {
                 assert!(!status.briefing_ready);
                 break;

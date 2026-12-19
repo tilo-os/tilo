@@ -109,12 +109,16 @@ fn task_action(resource: &str, action: &str) -> RemoteActionTarget {
 /// Observe persistence without a client. Only after Tasks has committed the
 /// expected transition does another owner device connect to retrieve it.
 async fn on_return(host: &Host, phase: &str, previous: Option<&str>) -> Value {
+    on_return_in(host, host.workspace(), phase, previous).await
+}
+
+async fn on_return_in(host: &Host, workspace: &str, phase: &str, previous: Option<&str>) -> Value {
     let deadline = tilo_test_env::hang_deadline();
     let daemon = host.daemon();
     let task = loop {
         let rows = daemon
             .workspaces()
-            .store_found(host.workspace(), Query::of(TASK, 2))
+            .store_found(workspace, Query::of(TASK, 2))
             .await
             .unwrap();
         assert!(rows.len() <= 1, "the assistant duplicated the task");
@@ -131,7 +135,7 @@ async fn on_return(host: &Host, phase: &str, previous: Option<&str>) -> Value {
         );
         tokio::time::sleep(Duration::from_millis(50)).await;
     };
-    let reader = host.member("Returning owner", host.workspace()).await;
+    let reader = host.member("Returning owner", workspace).await;
     let recent = call(
         &reader,
         task_action("tl:so.tilo.tasks", "recent_assignments"),
@@ -170,10 +174,19 @@ async fn on_return(host: &Host, phase: &str, previous: Option<&str>) -> Value {
 }
 
 async fn enable_drafts(host: &Host, owner: &Member) -> Arc<WhileAway> {
-    let create = RemoteActionTarget::workspace_governance(host.workspace(), WORKSPACE_AGENT_CREATE);
+    enable_drafts_in(host, host.workspace(), owner).await
+}
+
+async fn enable_drafts_in(host: &Host, workspace: &str, owner: &Member) -> Arc<WhileAway> {
+    let create = RemoteActionTarget::workspace_governance(workspace, WORKSPACE_AGENT_CREATE);
     call(owner, create, json!({"name":"Scout","id":"scout"})).await;
     let model = Arc::new(WhileAway {
-        script: host.scripted_models([]),
+        script: if workspace == host.workspace() {
+            host.scripted_models([])
+        } else {
+            paired_reviews::link_fieldwork_model(host, workspace).await;
+            ScriptedProvider::answering([])
+        },
         connected: Mutex::new(()),
         started: Notify::new(),
     });

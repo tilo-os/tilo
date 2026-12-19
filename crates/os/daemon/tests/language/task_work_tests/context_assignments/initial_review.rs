@@ -24,21 +24,33 @@ fn snapshot(note: &str) -> Value {
 }
 
 fn balance(host: &Host) -> (u64, u64) {
+    balance_in(host, host.workspace())
+}
+
+fn balance_in(host: &Host, workspace: &str) -> (u64, u64) {
     let day = Spender {
-        workspace: host.workspace().to_owned(),
+        workspace: workspace.to_owned(),
         agent: "scout".into(),
         name: "Scout".into(),
         day: tilo_app_host::agents::today(),
         limit_micros: None,
     };
-    let model = PersonServices::of(host.daemon().workspaces()).workspace_model(
-        WorkspaceId::parse(host.workspace()).unwrap(),
-        Interaction::OneShot,
-    );
+    let model = PersonServices::of(host.daemon().workspaces())
+        .workspace_model(WorkspaceId::parse(workspace).unwrap(), Interaction::OneShot);
     (model.try_spent_by(&day).unwrap(), model.reserved_by(&day))
 }
 
 async fn observe(host: &Host, owner: &Member, label: &str, script: &ScriptedProvider) -> Value {
+    observe_in(host, host.workspace(), owner, label, script).await
+}
+
+async fn observe_in(
+    host: &Host,
+    workspace: &str,
+    owner: &Member,
+    label: &str,
+    script: &ScriptedProvider,
+) -> Value {
     let status = call(owner, context::target(context::STATUS), json!({})).await;
     let loops = call(
         owner,
@@ -46,7 +58,7 @@ async fn observe(host: &Host, owner: &Member, label: &str, script: &ScriptedProv
         json!({"includeClosed":true}),
     )
     .await;
-    let (spent, reserved) = balance(host);
+    let (spent, reserved) = balance_in(host, workspace);
     let device = &status["devices"][0];
     println!(
         "OBS {}",
@@ -70,6 +82,16 @@ async fn close(owner: Member) {
 }
 
 async fn upload(host: &Host, owner: Member, model: &WhileAway, raw: &str) -> Value {
+    upload_in(host, host.workspace(), owner, model, raw).await
+}
+
+async fn upload_in(
+    host: &Host,
+    workspace: &str,
+    owner: Member,
+    model: &WhileAway,
+    raw: &str,
+) -> Value {
     let hold = model.connected.lock().await;
     model.script.then(Reply::text(raw).costing(37));
     let receipt = call(&owner, context::target(context::SYNC), snapshot(ORDER)).await;
@@ -77,7 +99,7 @@ async fn upload(host: &Host, owner: Member, model: &WhileAway, raw: &str) -> Val
     tilo_test_env::within("the initial provider dispatch", model.started.notified()).await;
     close(owner).await;
     drop(hold);
-    failed_review(host).await;
+    super::promise_clock::failed_review_in(host, workspace).await;
     receipt["devices"][0]["contentHash"].clone()
 }
 
@@ -448,8 +470,10 @@ fn a_due_promise_can_finish_without_acknowledging_a_failed_upload() {
         let process = OwnProcess::of_a_test_in_its_own_process();
         let now = tilo_clock::unix_now_ms_i64();
         let _initial = pin(process, now);
-        let owner = host.member("Notebook", host.workspace()).await;
-        let model = enable_drafts(&host, &owner).await;
+        let workspace = super::paired_reviews::create_fieldwork(&host).await;
+        let workspace = workspace.as_str();
+        let owner = host.member("Notebook", workspace).await;
+        let model = super::enable_drafts_in(&host, workspace, &owner).await;
         let due = now.saturating_add(600_000);
         let promise = format!(
             "I will update you by {} even if the survey is pending.",
@@ -462,15 +486,16 @@ fn a_due_promise_can_finish_without_acknowledging_a_failed_upload() {
         );
         model.script.then(report.clone());
         call(&owner, context::target(context::SYNC), source.clone()).await;
-        let items = reviewed(&host).await;
+        let items = super::promise_clock::reviewed_in(&host, workspace).await;
         assert_eq!(items[0].review_at_ms, Some(due));
         source["enabledSources"] = json!(["mail", "notes"]);
         source["sections"]["notes"] = snapshot(ORDER)["sections"]["notes"].take();
         model.script.then(Reply::text("{}").costing(37));
         call(&owner, context::target(context::SYNC), source).await;
-        failed_review(&host).await;
-        let before = observe(
+        super::promise_clock::failed_review_in(&host, workspace).await;
+        let before = observe_in(
             &host,
+            workspace,
             &owner,
             "pending with a future promise",
             &model.script,
@@ -479,21 +504,28 @@ fn a_due_promise_can_finish_without_acknowledging_a_failed_upload() {
         assert!(before["retryId"].is_string());
         close(owner).await;
         restart(&host, &model).await;
-        let owner = host.member("Owner", host.workspace()).await;
+        let owner = host.member("Owner", workspace).await;
         let _later = pin(process, due);
         model.script.then(report.costing(11));
         model
             .script
             .then(Reply::text(r#"{"draft":"Leon, the survey is still pending."}"#).costing(3));
         call(&owner, context::target(context::DISTILL), json!({})).await;
-        let task = on_return(&host, "in_review", None).await;
+        let task = super::on_return_in(&host, workspace, "in_review", None).await;
         assert_eq!(task["anchor"], items[0].id);
         assert_eq!(task["finding"], "Leon, the survey is still pending.");
-        let after = observe(&host, &owner, "independent promise finished", &model.script).await;
+        let after = observe_in(
+            &host,
+            workspace,
+            &owner,
+            "independent promise finished",
+            &model.script,
+        )
+        .await;
         assert_eq!(after["distillationPending"], true);
         assert_eq!(after["devices"][0]["distilledHash"], "");
         assert_eq!(after["retryId"], before["retryId"]);
-        let (_member, _) = host.other_person("Survey partner", host.workspace()).await;
+        super::sharing::add_editor(&host, workspace, "Survey partner").await;
         let shared = call(&owner, context::target(context::STATUS), json!({})).await;
         assert!(shared.get("retryId").is_none());
         reject(
@@ -614,21 +646,29 @@ fn sharing_the_workspace_drops_a_valid_actionable_retry_answer() {
 
 fn share_while_retrying(response: Reply) {
     host::run(move |host| async move {
-        let owner = host.member("Notebook", host.workspace()).await;
-        let model = enable_drafts(&host, &owner).await;
-        upload(&host, owner, &model, "{}").await;
-        let owner = host.member("Owner", host.workspace()).await;
-        let failed = observe(&host, &owner, "before sharing", &model.script).await;
+        let workspace = super::paired_reviews::create_fieldwork(&host).await;
+        let workspace = workspace.as_str();
+        let owner = host.member("Notebook", workspace).await;
+        let model = super::enable_drafts_in(&host, workspace, &owner).await;
+        upload_in(&host, workspace, owner, &model, "{}").await;
+        let owner = host.member("Owner", workspace).await;
+        let failed = observe_in(&host, workspace, &owner, "before sharing", &model.script).await;
         let args = json!({"retryId":failed["retryId"]});
         let gate = model.connected.lock().await;
         model.script.then(response.costing(13));
         call(&owner, context::target(context::DISTILL), args.clone()).await;
         tilo_test_env::within("the retry to reach the provider", model.started.notified()).await;
-        let (partner, _) = host.other_person("Survey partner", host.workspace()).await;
-        close(partner).await;
+        super::sharing::add_editor(&host, workspace, "Survey partner").await;
         drop(gate);
-        failed_review(&host).await;
-        let shared = observe(&host, &owner, "shared while retrying", &model.script).await;
+        super::promise_clock::failed_review_in(&host, workspace).await;
+        let shared = observe_in(
+            &host,
+            workspace,
+            &owner,
+            "shared while retrying",
+            &model.script,
+        )
+        .await;
         assert!(shared.get("retryId").is_none());
         assert_eq!(shared["distillationPending"], true);
         assert_eq!(shared["lifeSummary"], failed["lifeSummary"]);
@@ -636,8 +676,8 @@ fn share_while_retrying(response: Reply) {
         reject(&owner, args.clone(), "shared").await;
         close(owner).await;
         restart(&host, &model).await;
-        let owner = host.member("Owner", host.workspace()).await;
-        let after = observe(&host, &owner, "shared on restart", &model.script).await;
+        let owner = host.member("Owner", workspace).await;
+        let after = observe_in(&host, workspace, &owner, "shared on restart", &model.script).await;
         assert!(after.get("retryId").is_none());
         assert_eq!(after["distillationPending"], true);
         assert_eq!(after["devices"][0]["distilledHash"], "");
@@ -651,11 +691,13 @@ fn share_while_retrying(response: Reply) {
         let tasks = host
             .daemon()
             .workspaces()
-            .store_found(host.workspace(), super::Query::of(super::TASK, 2))
+            .store_found(workspace, super::Query::of(super::TASK, 2))
             .await
             .unwrap()
             .len();
-        let workers = super::late_changes::attempts(&host).await.len();
+        let workers = super::late_changes::attempts_in(&host, workspace)
+            .await
+            .len();
         println!(
             "OBS {}",
             json!({"step":"shared output","active":active,"tasks":tasks,"workers":workers})
@@ -665,15 +707,12 @@ fn share_while_retrying(response: Reply) {
         let services = PersonServices::of(host.daemon().workspaces());
         assert!(
             services
-                .person_pending_device_distillation(
-                    &services.device_person(),
-                    Some(host.workspace())
-                )
+                .person_pending_device_distillation(&services.device_person(), Some(workspace))
                 .await
                 .is_none()
         );
         assert_eq!(model.script.asked().len(), 2);
-        assert_eq!(balance(&host), (50, 0));
+        assert_eq!(balance_in(&host, workspace), (50, 0));
     });
 }
 

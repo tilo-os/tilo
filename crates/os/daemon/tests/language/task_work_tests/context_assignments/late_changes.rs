@@ -50,13 +50,21 @@ impl ModelProvider for FirstWorker {
 }
 
 pub(super) async fn settled_scan(host: &Host, previous: Option<&str>) -> (String, OpenLoopItem) {
+    settled_scan_in(host, host.workspace(), previous).await
+}
+
+pub(super) async fn settled_scan_in(
+    host: &Host,
+    workspace: &str,
+    previous: Option<&str>,
+) -> (String, OpenLoopItem) {
     let daemon = host.daemon();
     let services = PersonServices::of(daemon.workspaces());
     let person = daemon.workspaces().device_cert().user_public_key;
     let mut changes = services.device_context_changes();
     tilo_test_env::within("the changed note to finish analysis", async {
         loop {
-            let status = services.person_device_context_status(&person, Some(host.workspace()));
+            let status = services.person_device_context_status(&person, Some(workspace));
             assert_ne!(status.distillation_stage.as_deref(), Some("failed"));
             if let [device] = status.devices.as_slice()
                 && previous != Some(device.content_hash.as_str())
@@ -75,9 +83,13 @@ pub(super) async fn settled_scan(host: &Host, previous: Option<&str>) -> (String
 }
 
 pub(super) async fn attempts(host: &Host) -> Vec<Indexed> {
+    attempts_in(host, host.workspace()).await
+}
+
+pub(super) async fn attempts_in(host: &Host, workspace: &str) -> Vec<Indexed> {
     host.daemon()
         .workspaces()
-        .store_found(host.workspace(), Query::of("tl.so.tilo.tasks.Attempt", 3))
+        .store_found(workspace, Query::of("tl.so.tilo.tasks.Attempt", 3))
         .await
         .unwrap()
         .into_iter()

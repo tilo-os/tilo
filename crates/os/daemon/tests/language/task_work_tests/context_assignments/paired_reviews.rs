@@ -22,7 +22,7 @@ const SECOND: &str = "Update Leon about the wetland survey";
 const RESULT: &str = "Leon, we are still waiting for the wetland survey results.";
 const MODEL: &str = "fieldwork-script";
 
-pub(super) async fn fieldwork(host: &Host) -> String {
+pub(super) async fn create_fieldwork(host: &Host) -> String {
     let (status, made) = host
         .key("Workspace manager")
         .post(
@@ -36,10 +36,13 @@ pub(super) async fn fieldwork(host: &Host) -> String {
         .unwrap()
         .to_owned();
     assert_ne!(workspace, host.workspace());
-    let owner = host.member("Field notebook", &workspace).await;
-    let provider = PersonServices::of(host.daemon().workspaces())
+    workspace
+}
+
+pub(super) async fn link_fieldwork_model(host: &Host, workspace: &str) -> String {
+    PersonServices::of(host.daemon().workspaces())
         .link_model_for(
-            &workspace,
+            workspace,
             &Linking {
                 name: "Fieldwork",
                 protocol: ProviderProtocol::OpenAiCompatible,
@@ -50,7 +53,13 @@ pub(super) async fn fieldwork(host: &Host) -> String {
             true,
         )
         .await
-        .unwrap();
+        .unwrap()
+}
+
+pub(super) async fn fieldwork(host: &Host) -> String {
+    let workspace = create_fieldwork(host).await;
+    let owner = host.member("Field notebook", &workspace).await;
+    let provider = link_fieldwork_model(host, &workspace).await;
     call(
         &owner,
         RemoteActionTarget::workspace_governance(&workspace, WORKSPACE_AGENT_CREATE),

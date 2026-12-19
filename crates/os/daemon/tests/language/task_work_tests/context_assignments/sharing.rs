@@ -12,8 +12,8 @@ use tilo_workspace_service::agent_shortcuts;
 use tokio::sync::Notify;
 
 use super::facts::{QUESTION, REQUEST, discovery, note};
-use super::late_changes::{FirstWorker, attempts, settled_scan};
-use super::{Host, Member, Query, TASKS, call, context, enable_drafts, host, task_action};
+use super::late_changes::{FirstWorker, attempts_in, settled_scan_in};
+use super::{Host, Member, Query, TASKS, call, context, enable_drafts_in, host, task_action};
 
 const PRIVATE: &str = "Juniper family reunion";
 
@@ -23,26 +23,27 @@ enum Share {
 }
 
 // Save the same shortcut that creating Scout installs, changing only its pause.
-async fn pause(host: &Host, paused: bool) {
+async fn pause(host: &Host, workspace: &str, paused: bool) {
     let mut shortcut = agent_shortcuts::triggers("scout", host.person(), "Scout");
     shortcut.paused = paused;
     host.daemon()
         .workspaces()
-        .change_own_shortcuts(host.workspace(), ShortcutChange::Save(Box::new(shortcut)))
+        .change_own_shortcuts(workspace, ShortcutChange::Save(Box::new(shortcut)))
         .await
         .unwrap();
 }
 
-async fn add_editor(host: &Host) {
+pub(super) async fn add_editor(host: &Host, workspace: &str, label: &str) {
     let daemon = host.daemon();
     let ws = daemon.workspaces();
     let person = ws.device_cert().user_public_key;
-    assert!(owns_workspace(ws, &person, host.workspace()).await);
-    let (editor, id) = host.other_person("Lab editor", host.workspace()).await;
-    let (_, people) = ws.membership(host.workspace()).await.unwrap();
+    assert_ne!(workspace, host.workspace());
+    assert!(owns_workspace(ws, &person, workspace).await);
+    let (editor, id) = host.other_person(label, workspace).await;
+    let (_, people) = ws.membership(workspace).await.unwrap();
     let member = &people[&hex::encode(id)];
     assert!(!member.removed && !member.banned && member.role == "editor");
-    assert!(!owns_workspace(ws, &person, host.workspace()).await);
+    assert!(!owns_workspace(ws, &person, workspace).await);
     editor.endpoint().close().await;
 }
 
@@ -52,13 +53,19 @@ async fn status(owner: &Member, task: &str) -> Value {
     serde_json::from_str(raw.as_str().unwrap()).unwrap()
 }
 
-async fn settle(host: &Host, owner: &Member, task: &str, worker: &FirstWorker) -> (Indexed, Value) {
+async fn settle(
+    host: &Host,
+    workspace: &str,
+    owner: &Member,
+    task: &str,
+    worker: &FirstWorker,
+) -> (Indexed, Value) {
     let daemon = host.daemon();
     let mut writes = daemon.workspaces().document_writes();
     worker.release.notify_one();
     tilo_test_env::within("Tasks to settle the worker's receipt", async {
         loop {
-            let mut rows = attempts(host).await;
+            let mut rows = attempts_in(host, workspace).await;
             assert_eq!(rows.len(), 1);
             if rows[0].scalar("finished") != Scalar::Null {
                 // The task and the receipt may be observed on separate writes.
@@ -113,9 +120,14 @@ fn assert_settled(receipt: &Indexed, result: &Value, active: &Value, early: bool
 }
 
 async fn share(host: &Host, when: Share) {
-    let mut owner = host.member("Laboratory", host.workspace()).await;
+    let workspace = super::paired_reviews::create_fieldwork(host).await;
+    let workspace = workspace.as_str();
+    let mut owner = host.member("Laboratory", workspace).await;
     let worker = Arc::new(FirstWorker {
-        script: enable_drafts(host, &owner).await.script.clone(),
+        script: enable_drafts_in(host, workspace, &owner)
+            .await
+            .script
+            .clone(),
         hold: AtomicBool::new(true),
         drafting: Notify::new(),
         release: Notify::new(),
@@ -123,12 +135,12 @@ async fn share(host: &Host, when: Share) {
     let early = matches!(when, Share::BeforeTake);
     if early {
         // Start with the saved pause so a previously armed trigger cannot race it.
-        pause(host, true).await;
+        pause(host, workspace, true).await;
         owner.endpoint().close().await;
         drop(owner);
         host.daemon().workspaces().stop();
         host.restart().await;
-        owner = host.member("Laboratory", host.workspace()).await;
+        owner = host.member("Laboratory", workspace).await;
     }
     PersonServices::of(host.daemon().workspaces()).answer_models_with(worker.clone());
     worker
@@ -147,16 +159,16 @@ async fn share(host: &Host, when: Share) {
     )
     .await;
     assert_eq!(synced["hasContext"], true);
-    let (_, item) = settled_scan(host, None).await;
+    let (_, item) = settled_scan_in(host, workspace, None).await;
     let link = item
         .linked_task
         .expect("the private scan submitted an assignment");
     let task = &link.task_id;
     if early {
-        assert!(attempts(host).await.is_empty());
+        assert!(attempts_in(host, workspace).await.is_empty());
         assert_eq!(status(&owner, task).await["state"], "offered");
-        add_editor(host).await;
-        pause(host, false).await;
+        add_editor(host, workspace, "Lab editor").await;
+        pause(host, workspace, false).await;
     }
 
     tilo_test_env::within(
@@ -171,10 +183,10 @@ async fn share(host: &Host, when: Share) {
     assert_eq!(active["anchor"], item.id);
     assert_eq!(active["revision"], link.evidence_hash);
     if !early {
-        add_editor(host).await;
+        add_editor(host, workspace, "Lab editor").await;
     }
 
-    let (receipt, result) = settle(host, &owner, task, &worker).await;
+    let (receipt, result) = settle(host, workspace, &owner, task, &worker).await;
     assert_settled(&receipt, &result, &active, early);
     let calls = worker.script.asked();
     assert_eq!(calls.len(), 2);
@@ -192,7 +204,7 @@ async fn share(host: &Host, when: Share) {
         .daemon()
         .workspaces()
         .store_found(
-            host.workspace(),
+            workspace,
             Query::of("tl.so.tilo.lang.discussion.Comment", 1),
         )
         .await
