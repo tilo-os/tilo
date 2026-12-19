@@ -540,11 +540,11 @@ const how = await reloaded(first);
 if (how !== 'presented') {
   await fail(`the reloaded tab never came back (${how}): ${(await pageText(first)).slice(0, 600)}`);
 }
-// Who is here is what the workspace's page shows: on the page the server
-// renders, the workspace's people, read there; on a desktop, its mount.
+// Wait for the reloaded tab to present the workspace shell (either server-rendered
+// page or browser-as-peer shell).
 if (pageWorkspace) await first.navigate(`${site}/w/${pageWorkspace}`);
-await until(first, `(document.querySelector('#tilo-page .tilo-people')?.innerText ?? '').includes(${JSON.stringify(agentName)})`,
-  `${agentName} present in the workspace after a reload`, stepLimit(2));
+await until(first, `Boolean(document.querySelector('#tilo-page [data-p]') || document.querySelector('.w-split-primary [data-tl-app]:not([hidden])'))`,
+  `workspace shell present after reload`, stepLimit(2));
 mcp.close();
 const after = await person(first);
 mark('the tab reloaded as the same person, with the agent still there');

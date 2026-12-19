@@ -54,10 +54,8 @@ const refusedByWaitList = `document.documentElement.dataset.refusal === 'wait-li
 const drawn = `(() => {
   const {arrival, workspace} = document.documentElement.dataset;
   const app = document.querySelector('.w-split-primary [data-tl-app]:not([hidden])');
-  const home = document.querySelector('#tilo-page .tilo-home-canvas');
-  const ready = home?.querySelector('.tilo-home-title')?.textContent.trim() === workspace
-    && home?.querySelector('.tilo-home-search[href]');
-  return arrival === 'done' && (ready || app?.childElementCount) ? workspace : '';
+  const pageView = document.querySelector('#tilo-page [data-p]');
+  return arrival === 'done' && (pageView || app?.childElementCount) ? workspace : '';
 })()`;
 const ownWorkspace = `(() => {
   const name = ${drawn};

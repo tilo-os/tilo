@@ -918,19 +918,11 @@ async fn a_member_opens_searches_and_acts_on_pages_the_device_serves() {
         .await
         .unwrap()
         .unwrap();
+    // The workspace's front page opens its shell view directly, with no hand-coded launcher HTML.
     assert!(
         home.body
-            .contains(&format!("href=\"/w/{workspace_id}/notes\"")),
-        "the front page opens Notes: {}",
-        home.body
-    );
-    // Beside them, the workspace's desktop: its place at once, and the desktop's view whole, in
-    // the look the browser asks for, once its window drew.
-    assert!(
-        home.body.contains(
-            "<main class=\"tilo-home-canvas-view\"><div class=\"tilo-view\" data-p=\"0\"></div>"
-        ),
-        "the front page keeps the desktop's place: {}",
+            .contains("<div class=\"tilo-view\" data-p=\"0\">the desktop</div>"),
+        "the front page opens the shell directly: {}",
         home.body
     );
     let drawn = pages
@@ -938,20 +930,13 @@ async fn a_member_opens_searches_and_acts_on_pages_the_device_serves() {
         .await
         .unwrap()
         .unwrap()
-        .expect("the front page draws whole once its desktop is there");
+        .expect("the front page draws whole in the requested appearance");
     assert!(
-        drawn.body.contains(
-            "<main class=\"tilo-home-canvas-view\"><div class=\"tilo-view\" data-p=\"0\">\
-             the desktop</div>"
-        ) && drawn
+        drawn
             .body
-            .contains(&format!("href=\"/w/{workspace_id}/notes\"")),
-        "the desktop stands beside the side, numbered from its own root: {}",
+            .contains("<div class=\"tilo-view\" data-p=\"0\">the desktop</div>"),
+        "the front page redraws the shell view in the requested appearance: {}",
         drawn.body
-    );
-    assert!(
-        home.body.contains("/search\""),
-        "and the workspace's search"
     );
 
     let search = pages

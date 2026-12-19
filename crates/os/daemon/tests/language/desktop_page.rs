@@ -921,9 +921,8 @@ fn the_empty_notebooks_own_new_note_makes_the_first_note() {
     });
 }
 
-/// The workspace's front page is its desktop with a side beside it: the window open on her
-/// computer stands there with its own page in its well, numbered as on the desktop's page, and
-/// closes from there; the side leads to search and to the apps she opens.
+/// The workspace's front page is its shell view directly: the window open on her
+/// computer stands there with its own page in its well, and closes from there.
 #[test]
 fn the_front_page_carries_the_workspaces_desktop() {
     host::run_with(&["shell", "tasks"], |host| async move {
@@ -932,15 +931,10 @@ fn the_front_page_carries_the_workspaces_desktop() {
         computer.open_first(host.person(), (TASKS, "Tasks")).await;
 
         let page = Page::at(&daemon, &workspace, &browser(&host, &workspace).await, "").await;
-        let body = &page.opened.body;
         assert!(
-            body.contains(&format!("href=\"/w/{workspace}/search\""))
-                && body.contains(&format!("href=\"/w/{workspace}/tasks\"")),
-            "the side leads to search and to Tasks: {body}"
-        );
-        assert!(
-            body.contains("<main class=\"tilo-home-canvas-view\">"),
-            "the desktop stands beside the side: {body}"
+            !page.opened.body.contains("tilo-home"),
+            "no hand-coded front-page wrapper: {}",
+            page.opened.body
         );
         let tasks_page = format!("src=\"/w/{workspace}/tasks");
         let shown = page

@@ -217,31 +217,13 @@ try {
 
   await arrive({label: 'first'});
 
-  // The workspace's own page, before any app: who is in the workspace, and who
-  // of them is here now.
+  // The workspace's own page opens the shell view directly (no hand-coded
+  // front-page wrapper).
   await openPage('home', '');
   await look('00-home');
-  const people = JSON.parse(await tab.evaluate(`(() => {
-    const section = document.querySelector('#tilo-page .tilo-people');
-    return JSON.stringify({
-      count: section?.querySelector('.tilo-people-count')?.textContent ?? null,
-      rows: [...(section?.querySelectorAll('.tilo-person') ?? [])].map(row => ({
-        name: row.querySelector('.tilo-person-name')?.textContent ?? '',
-        role: row.querySelector('.tilo-person-kind')?.textContent ?? '',
-        present: row.hasAttribute('data-present'),
-      })),
-    });
-  })()`));
-  step('00-home people', people);
-  if (!people.rows.length) problems.push('the workspace page lists no people');
-  // Who is here is the live session's to say, and a page that says "0 here"
-  // while someone reads it is wrong: the count stands only when it counts
-  // someone, and it counts what the rows mark.
-  const counted = /^\d+ here$/.exec(people.count ?? '');
-  const marked = people.rows.filter(row => row.present).length;
-  if (people.count !== 'People' && (!counted || Number(counted[0].split(' ')[0]) !== marked)) {
-    problems.push(`the workspace page says ${JSON.stringify(people.count)} of ${marked} people marked here`);
-  }
+  const homeReady = await tab.evaluate(`Boolean(document.querySelector('#tilo-page [data-p]') || document.querySelector('.w-split-primary [data-tl-app]:not([hidden])'))`);
+  step('00-home ready', {homeReady});
+  if (!homeReady) problems.push('the workspace page did not open a view');
 
   // The system's search, as the workspace answers it: a field that takes the
   // caret, every app under it, and the apps narrowing as a person types. The

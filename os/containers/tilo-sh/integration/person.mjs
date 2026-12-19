@@ -330,17 +330,14 @@ if (passkey) {
     hasResidentKey: true, hasUserVerification: true, isUserVerified: true, hasPrf: true}});
   if (added.error) await finish(1, `no virtual authenticator: ${added.error.message}`);
   const serverOrigin = new URL(server).origin;
-  // The workspace's search, as a person reaches it: the page's way in, typed
-  // into, narrowed to the rows that keep this browser's identity.
+  // The workspace's search, as a person reaches it: opened directly on
+  // `/w/<workspace>/search`, narrowed to the rows that keep this browser's identity.
   const searchForPasskey = async () => {
-    await until(`(() => {
-      if (document.querySelector('#tilo-page .tilo-search-field')) return true;
-      const home = document.querySelector('#tilo-page .tilo-home-search');
-      if (!home || home.dataset.pressed) return false;
-      home.dataset.pressed = '1';
-      home.click();
-      return false;
-    })()`, 'the page’s search opening');
+    const searchUrl = `${serverOrigin}/w/${membership.workspace}/search`;
+    if (!(await tab.evaluate(`Boolean(document.querySelector('#tilo-page .tilo-search-field'))`))) {
+      await tab.navigate(searchUrl);
+    }
+    await until(`Boolean(document.querySelector('#tilo-page .tilo-search-field'))`, 'the page’s search opening');
     await until(`(() => {
       const field = document.querySelector('#tilo-page .tilo-search-field');
       if (!field) return false;
