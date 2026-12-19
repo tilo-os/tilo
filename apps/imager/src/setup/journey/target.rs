@@ -17,8 +17,12 @@ use ui::{
 
 use super::{Commands, InstallerPreviewEffect};
 use crate::layout;
+use crate::release::{T14S_LCD, T14S_OLED, XPS_9345, YOGA_7X};
 use crate::setup::strings::{t, t_args};
 use crate::setup::support_report_view::model_label;
+
+const PANEL_NEEDED: &str = "installer-preview-target-thinkpad-panel";
+const NO_IMAGE: &str = "installer-preview-target-payload-missing";
 
 const FIELD_IDS: [(&str, &str); 5] = [
     ("manufacturer", "installer.target.manufacturer"),
@@ -77,12 +81,31 @@ fn select_profile(
     {
         return Err("installer-preview-target-apple-silicon");
     }
-    if lenovo && model.eq_ignore_ascii_case("83ED") {
-        return if architecture == "aarch64" {
-            Ok("lenovo-83ed")
+    let dell = vendor.eq_ignore_ascii_case("Dell") || vendor.eq_ignore_ascii_case("Dell Inc.");
+    let yoga = lenovo && model.eq_ignore_ascii_case("83ED");
+    let thinkpad = lenovo && model.eq_ignore_ascii_case("21N1");
+    let xps = dell && model.eq_ignore_ascii_case("XPS 13 9345");
+    if yoga || thinkpad || xps {
+        if architecture != "aarch64" {
+            return Err("installer-preview-target-snapdragon-architecture");
+        }
+        // A running device tree is not evidence of the installed panel.
+        // Require an explicit variant and reject conflicting board identities.
+        let (profile, compatible) = if yoga {
+            (YOGA_7X, "lenovo,yoga-slim7x")
+        } else if xps {
+            (XPS_9345, "dell,xps13-9345")
+        } else if variant.trim().eq_ignore_ascii_case("LCD") {
+            (T14S_LCD, "lenovo,thinkpad-t14s-lcd")
+        } else if variant.trim().eq_ignore_ascii_case("OLED") {
+            (T14S_OLED, "lenovo,thinkpad-t14s-oled")
         } else {
-            Err("installer-preview-target-yoga-architecture")
+            return Err(PANEL_NEEDED);
         };
+        if board_id.contains(',') && board_id != compatible {
+            return Err("installer-preview-target-board-conflict");
+        }
+        return Ok(profile);
     }
 
     // The product alone can rule out generic media. Only an exact
@@ -133,6 +156,15 @@ fn needs_snapdragon_image(architecture: &str, vendor: &str, model: &str) -> bool
         ],
         _ => &[],
     };
+    // Some SMBIOS products append a configuration code to the machine type.
+    // Never treat those as generic, or infer the panel from that suffix.
+    if brand == "lenovo"
+        && product.get(..4).is_some_and(|prefix| {
+            prefix.eq_ignore_ascii_case("21N1") || prefix.eq_ignore_ascii_case("83ED")
+        })
+    {
+        return true;
+    }
     names.iter().any(|name| product.eq_ignore_ascii_case(name))
 }
 
@@ -219,7 +251,7 @@ impl Target {
         Ok(())
     }
 
-    fn media_profile(&self) -> Result<&'static str, &'static str> {
+    pub(super) fn media_profile(&self) -> Result<&'static str, &'static str> {
         match &self.report {
             Some(report) => report_profile(report),
             None => select_profile(
@@ -233,10 +265,23 @@ impl Target {
         }
     }
 
+    // Resolve dedicated media before collecting setup details. Don't ask
+    // someone to inspect their panel if neither image is in this release.
     pub(super) fn media_destination(&self) -> Result<super::MediaDestination, &'static str> {
+        let architecture = self.architecture();
+        let requested = self.media_profile();
+        let profiles: &[&str] = match requested {
+            Ok("generic") => &[],
+            Ok(ref profile) => std::slice::from_ref(profile),
+            Err(PANEL_NEEDED) => &[T14S_LCD, T14S_OLED],
+            Err(reason) => return Err(reason),
+        };
+        if !profiles.is_empty() && !crate::release::has_media(architecture, profiles)? {
+            return Err(NO_IMAGE);
+        }
         Ok(super::MediaDestination::Target {
-            architecture: self.architecture().to_owned(),
-            profile: self.media_profile()?,
+            architecture: architecture.to_owned(),
+            profile: requested?,
         })
     }
 
@@ -244,27 +289,32 @@ impl Target {
         &self,
         delivery: super::machine::Delivery,
     ) -> Result<(), &'static str> {
-        let dedicated = self.media_profile()? != "generic";
-        // A local image remains an option for an ordinary native installation.
-        if !dedicated && self.architecture() == host_architecture() {
+        let destination = self.media_destination()?;
+        // Dedicated media were checked above. A local image remains an
+        // option for an ordinary native installation.
+        if self.architecture() == host_architecture()
+            || !matches!(
+                destination,
+                super::MediaDestination::Target {
+                    profile: "generic",
+                    ..
+                }
+            )
+        {
             return Ok(());
         }
         let unsupported = "installer-preview-target-report-unsupported-architecture";
-        let media = self
-            .media_destination()?
-            .releases()
-            .map_err(|_| unsupported)?;
-        if !media.is_empty() {
+        if !destination.releases().map_err(|_| unsupported)?.is_empty() {
             return Ok(());
         }
-        if !dedicated && delivery != super::machine::Delivery::Usb {
+        if delivery != super::machine::Delivery::Usb {
             let internal = crate::release::bundled_internal_releases_for_arch(self.architecture())
                 .map_err(|_| unsupported)?;
             if !internal.is_empty() {
                 return Ok(());
             }
         }
-        Err("installer-preview-target-payload-missing")
+        Err(NO_IMAGE)
     }
 
     pub(super) fn effective_report(&self) -> Option<SupportReport> {
@@ -272,7 +322,7 @@ impl Target {
     }
 
     pub(super) fn blocking_reason(&self) -> Option<&'static str> {
-        if let Err(reason) = self.media_profile() {
+        if let Err(reason) = self.media_destination() {
             return Some(reason);
         }
         self.report
@@ -560,7 +610,7 @@ impl Target {
 
     pub(super) fn report_heading(&self) -> String {
         if let Some(report) = &self.report
-            && report_profile(report).is_err()
+            && self.media_destination().is_err()
             && let Some(name) = model_label(report)
         {
             return name;
@@ -570,7 +620,7 @@ impl Target {
 
     pub(super) fn page(&self, commands: &Commands) -> Column {
         let mut body = layout::stack().with_rhythm(Rhythm::Sibling);
-        let media = self.media_profile();
+        let media = self.media_destination();
         if let Err(reason) = media {
             body = body.push(Box::new(
                 Text::new(&t(reason))

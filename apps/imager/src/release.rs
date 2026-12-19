@@ -15,6 +15,13 @@ use crate::verified_cache::{Cache, message as cache_message};
 
 const BUNDLED_CATALOG: &str = include_str!(concat!(env!("OUT_DIR"), "/release-catalog.json"));
 
+// These media include model-specific ARM boot files. A profile name is
+// never enough to make a release for another architecture usable.
+pub(crate) const YOGA_7X: &str = "lenovo-83ed";
+pub(crate) const XPS_9345: &str = "dell-xps13-9345";
+pub(crate) const T14S_LCD: &str = "lenovo-21n1-lcd";
+pub(crate) const T14S_OLED: &str = "lenovo-21n1-oled";
+
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Catalog {
@@ -345,7 +352,8 @@ fn parse_catalog(raw: &str) -> Result<Catalog, String> {
             CatalogRelease::Media(media) => {
                 let profile = media.hardware_profile.as_str();
                 if !valid_hardware_profile(profile)
-                    || (profile == "lenovo-83ed" && media.arch != "aarch64")
+                    || (matches!(profile, YOGA_7X | XPS_9345 | T14S_LCD | T14S_OLED)
+                        && media.arch != "aarch64")
                     || !identities.insert((media.arch.as_str(), profile))
                 {
                     return Err("Invalid or duplicate architecture and hardware profile.".into());
@@ -522,6 +530,22 @@ impl MediaDestination {
             }
         }
     }
+}
+
+/// The bundled catalog is immutable. Target validation runs while typing,
+/// so index its verified images once instead of parsing it on each edit.
+#[cfg(feature = "installation")]
+pub(crate) fn has_media(architecture: &str, profiles: &[&str]) -> Result<bool, &'static str> {
+    static IMAGES: std::sync::OnceLock<Result<Vec<TiloRelease>, String>> =
+        std::sync::OnceLock::new();
+    let images = IMAGES
+        .get_or_init(|| MediaDestination::Unspecified.releases())
+        .as_ref()
+        .map_err(|_| "imager-setup-error-download-catalog")?;
+    Ok(images.iter().any(|release| {
+        release.architecture == architecture
+            && profiles.contains(&release.hardware_profile.as_str())
+    }))
 }
 
 pub fn bundled_releases() -> Result<Vec<TiloRelease>, String> {
@@ -1041,8 +1065,16 @@ mod tests {
                         assert_eq!(offered.len(), 1);
                         assert_eq!(offered[0].selection_id(), expected.selection_id());
                     }
-                    assert!(target("lenovo-83ed")
-                        .select_from(&catalog_with_both_architectures()).unwrap().is_empty());
+                    for profile in ["lenovo-83ed", "dell-xps13-9345", "lenovo-21n1-lcd", "lenovo-21n1-oled"] {
+                        let mut catalog = catalog_with_hardware_variant();
+                        catalog["releases"][2]["hardware_profile"] = profile.into();
+                        let media = target(profile).select_from(&catalog.to_string()).unwrap();
+                        assert_eq!(media.len(), 1);
+                        assert_eq!(media[0].hardware_profile, profile);
+                        assert!(target(profile).select_from(&catalog_with_both_architectures()).unwrap().is_empty());
+                        catalog["releases"][2]["arch"] = "x86_64".into();
+                        assert!(target(profile).select_from(&catalog.to_string()).is_err());
+                    }
                 }
                 let board = releases[1].to_source();
                 assert!(board.name.contains("lenovo-83ed only"));

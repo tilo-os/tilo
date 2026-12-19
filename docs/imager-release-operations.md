@@ -71,6 +71,32 @@ names x86-64 at write confirmation. Repeat for ARM64. Check that guided
 setup with a known destination offers only that destination’s architecture.
 Booting Tilo on a particular model still requires separate verification.
 
+### Check a Snapdragon destination
+
+Choose **On another computer** on an x86-64 host and import an ARM64 report.
+Check the model against the [hardware profiles](../os/hardware/README.md#build-a-development-disk-for-a-spare-ssd).
+Only a matching installer in the bundled release catalog can be offered.
+An external development disk is a separate artifact.
+
+| Manufacturer and model | Required panel information | Installer profile |
+| --- | --- | --- |
+| Dell or Dell Inc., XPS 13 9345 | None | `dell-xps13-9345` |
+| Lenovo 83ED | None | `lenovo-83ed` |
+| Lenovo 21N1 | LCD | `lenovo-21n1-lcd` |
+| Lenovo 21N1 | OLED | `lenovo-21n1-oled` |
+
+Try a catalog with only generic ARM64 media first. Setup should stop on
+the destination page, before asking for personal details. With a dedicated
+installer present, check that its profile survives through write confirmation.
+For a 21N1 with an unknown panel, leave the variant blank. Even if the
+catalog contains only one panel, setup must never choose it by elimination.
+Confirm the panel with Lenovo before entering LCD or OLED.
+
+On the laptop itself, an architecture-only internal bundle must leave the
+disk, firmware and Windows startup settings untouched. To inspect the
+compact check screen in both themes, run
+`t test imager-journey-screenshots --input screens=check`.
+
 ## Check first login before building a disk
 
 Run `t cargo test --locked -p tilo-session --test it_layout setup_walk::keyboard_defers_media_and_takes_the_tour`

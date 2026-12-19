@@ -578,7 +578,7 @@ tilo_test_env::scenario! {
             ("Apple", "Mac mini (M4, 2024)", "", "installer-preview-target-apple-silicon"),
             ("Apple", "Mac mini", "Apple M4 Pro", "installer-preview-target-apple-silicon"),
             ("Raspberry Pi", "5 Model B", "D0", "installer-preview-target-sd-board"),
-            ("Dell", "XPS 13 9345", "OLED", "installer-preview-target-snapdragon"),
+            ("Dell", "XPS 13 9345", "OLED", "installer-preview-target-snapdragon-architecture"),
             ("Dell Inc.", "Latitude 7455", "", "installer-preview-target-snapdragon"),
             ("Dell Inc.", "Dell Latitude 7455", "", "installer-preview-target-snapdragon"),
             ("HP", "HP OmniBook X 14-fe0", "", "installer-preview-target-snapdragon"),
@@ -591,9 +591,9 @@ tilo_test_env::scenario! {
             ("ASUS", "Vivobook", "Snapdragon X", "installer-preview-target-snapdragon"),
             ("HP", "OmniBook", "X1E-78-100", "installer-preview-target-snapdragon"),
             ("Microsoft", "Surface Pro", "X1P64100", "installer-preview-target-snapdragon"),
-            ("Lenovo", "21N1", "LCD", "installer-preview-target-snapdragon"),
+            ("Lenovo", "21N1", "LCD", "installer-preview-target-snapdragon-architecture"),
             ("Lenovo", "Lenovo 83ED", "", "installer-preview-target-snapdragon"),
-            ("Lenovo", "83ED", "Yoga Slim 7x", "installer-preview-target-yoga-architecture"),
+            ("Lenovo", "83ED", "Yoga Slim 7x", "installer-preview-target-snapdragon-architecture"),
         ] {
             setup.target.set_fields(vendor, model, variant, "", "");
             assert_eq!(setup.apply(InstallerPreviewEffect::ContinuePreview), Err(reason));
@@ -658,7 +658,12 @@ tilo_test_env::scenario! {
             ("Medion", "SPRCHRGD 14 S1", "", "installer-preview-target-snapdragon"),
             ("Microsoft Corporation", "Surface Laptop, 7th Edition", "", "installer-preview-target-snapdragon"),
             ("Microsoft", "Surface Pro 11", "", "installer-preview-target-snapdragon"),
-            ("Dell Inc.", "XPS 13 9345", "OLED", "installer-preview-target-snapdragon"),
+            ("Dell Inc.", "XPS 13 9345", "OLED", "installer-preview-target-payload-missing"),
+            ("Lenovo", "21N1", "Snapdragon X", "installer-preview-target-payload-missing"),
+            ("Lenovo", "21N1", "LCD", "installer-preview-target-payload-missing"),
+            ("Lenovo", "21N1", "OLED", "installer-preview-target-payload-missing"),
+            ("Lenovo", "83ED", "Yoga Slim 7x", "installer-preview-target-payload-missing"),
+            ("Lenovo", "21N1CTO1WW", "", "installer-preview-target-snapdragon"),
             ("Dell Inc.", "Latitude 7455", "Snapdragon(R) X Elite", "installer-preview-target-snapdragon"),
         ] {
             let mut scan = report(Some("aarch64"), vec![supported_graphics()]);
@@ -678,26 +683,28 @@ tilo_test_env::scenario! {
         let mut setup = preview();
         setup.target.set_fields("Lenovo", "83ED", "Yoga Slim 7x", "", "");
         setup.target.set_architecture("aarch64".into()).unwrap();
-        let yoga = super::MediaDestination::Target {
-            architecture: "aarch64".into(),
-            profile: "lenovo-83ed",
-        };
-        assert_eq!(setup.target.media_destination().unwrap(), yoga);
+        assert_eq!(setup.target.media_profile(), Ok("lenovo-83ed"));
         let mut laptop = report(Some("aarch64"), vec![supported_graphics()]);
-        let generic = super::MediaDestination::Target {
-            architecture: "aarch64".into(),
-            profile: "generic",
-        };
-        for (vendor, model, expected) in [
-            ("LENOVO", "83ED2", &generic),
-            ("Other", "83ED", &generic),
-            ("LENOVO", "83ED", &yoga),
+        for (vendor, model, variant, expected) in [
+            ("LENOVO", "83ED2", "", Err("installer-preview-target-snapdragon")),
+            ("Other", "83ED", "", Ok("generic")),
+            ("LENOVO", "83ED", "", Ok("lenovo-83ed")),
+            ("Dell Inc.", "XPS 13 9345", "", Ok("dell-xps13-9345")),
+            ("Dell", "XPS 13 9345", "Snapdragon X Elite", Ok("dell-xps13-9345")),
+            ("LENOVO", "21N1", "LCD", Ok("lenovo-21n1-lcd")),
+            ("Lenovo", "21n1", "oled", Ok("lenovo-21n1-oled")),
+            ("Lenovo", "21N1", "Snapdragon X", Err("installer-preview-target-thinkpad-panel")),
         ] {
             laptop.identity.manufacturer = Some(vendor.into());
             laptop.identity.model = Some(model.into());
+            laptop.identity.variant = (!variant.is_empty()).then(|| variant.into());
             setup.target.import_bytes(None, &laptop.to_json().unwrap()).unwrap();
-            assert_eq!(&setup.target.media_destination().unwrap(), expected);
+            assert_eq!(setup.target.media_profile(), expected);
         }
+        laptop.identity.variant = Some("LCD".into());
+        laptop.identity.board = Some("lenovo,thinkpad-t14s-oled".into());
+        setup.target.import_bytes(None, &laptop.to_json().unwrap()).unwrap();
+        assert_eq!(setup.target.blocking_reason(), Some("installer-preview-target-board-conflict"));
     }
 
     phase a_medium_for_another_architecture_never_falls_back_to_this_ones_payload;

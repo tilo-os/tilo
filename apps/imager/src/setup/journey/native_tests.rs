@@ -918,7 +918,7 @@ tilo_test_env::scenario! {
             wait_for(setup, "the host scan finished", |s| s.support_report.is_some());
             assert!(!setup.check_ready());
             assert!(!setup.internal_install.offers_full_os());
-            assert_eq!(setup.internal_readiness_text(), t("installer-preview-target-snapdragon"));
+            assert_eq!(setup.internal_readiness_text(), t("installer-preview-target-dedicated-media"));
             let actions = setup.internal_projection().availability;
             assert!(!actions.install && !actions.firmware_settings && !actions.disable_fast_startup);
             let root = composition(setup);
