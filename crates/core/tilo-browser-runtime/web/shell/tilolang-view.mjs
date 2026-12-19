@@ -7131,11 +7131,12 @@ export function mountTilolangApp({
         };
         // Keep nearby context in motion, but never fly through screens
         // of unrelated messages or ask for pages between two destinations.
+        const nearby = travel => motion.matches && travel >= 1 && travel <= pane.clientHeight * 1.5;
         const moveToTurn = (top, acrossPages = false) => {
           arrival?.cancel();
           const end = pane.scrollHeight - pane.clientHeight;
           const travel = Math.abs(Math.max(0, Math.min(top, end)) - pane.scrollTop);
-          const smooth = !acrossPages && motion.matches && travel >= 1 && travel <= pane.clientHeight * 1.5;
+          const smooth = !acrossPages && nearby(travel);
           pane.scrollTo({top, behavior:smooth ? 'smooth' : 'instant'});
           return smooth;
         };
@@ -7270,21 +7271,8 @@ export function mountTilolangApp({
             });
           }
         };
-        // Native smooth scrolling keeps its original destination even if
-        // more text arrives. Resume following only if we reached that point.
-        let latestTop;
         let activity;
-        const cancelJump = () => { latestTop = undefined; opening = activity = null; };
-        const finishJump = () => {
-          const target = latestTop;
-          latestTop = undefined;
-          opening = null;
-          if (target !== undefined && !state.later && Math.abs(pane.scrollTop - target) <= 1) {
-            state.pinned = true;
-            pin();
-            showJump();
-          }
-        };
+        const cancelJump = () => { opening = activity = null; };
         const go = event => {
           if (toggle && event.target.closest('.w-prompt-toggle') === toggle) {
             if (rail.hasAttribute('data-open')) closePrompts();
@@ -7310,34 +7298,42 @@ export function mountTilolangApp({
           }
           if (!action || !jump.dataset.show?.split(' ').includes(action)) return;
           cancelJump();
-          if (action === 'latest') selectedReply(pane)?.removeAllRanges();
-          if (action === 'latest' && state.later) {
+          if (action === 'latest') {
+            selectedReply(pane)?.removeAllRanges();
             arrival?.cancel();
-            sendWebCmd({kind:'history', key:list.dataset.k, start:Number(list.dataset.rowTotal)});
-            pane.scrollTop = pane.scrollHeight;
-            track();
+            if (state.later) {
+              sendWebCmd({kind:'history', key:list.dataset.k, start:Number(list.dataset.rowTotal)});
+              pane.scrollTop = pane.scrollHeight;
+              track();
+              return;
+            }
+            // Return directly across long threads. A nearby return uses
+            // the streaming spring so each new line updates its destination.
+            const end = pane.scrollHeight - pane.clientHeight;
+            const glide = nearby(end - pane.scrollTop);
+            followEnd = true;
+            state.pinned = true;
+            // Cancel any question navigation. An instant return may cross
+            // the unread marker, so place its row before measuring again.
+            pane.scrollTo({top:glide ? pane.scrollTop : end, behavior:'instant'});
+            showJump();
+            state.pinTop = pane.scrollTop;
+            pin(glide);
             return;
           }
-          const acrossPages = action === 'unread' && !state.marker;
+          if (action !== 'unread') return;
+          stopGlide();
+          const acrossPages = !state.marker;
           if (acrossPages) {
             sendWebCmd({kind:'history', key:list.dataset.k, target:'unread'});
             if (!list.isConnected || !state.marker) return;
           }
-          const top = action === 'unread' && state.marker
-            ? pane.scrollTop + state.marker.getBoundingClientRect().top - pane.getBoundingClientRect().top - 12
-            : pane.scrollHeight;
-          if (action === 'latest') {
-            followEnd = true;
-            latestTop = pane.scrollHeight - pane.clientHeight;
-          }
+          const top = pane.scrollTop + state.marker.getBoundingClientRect().top - pane.getBoundingClientRect().top - 12;
           if (!moveToTurn(top, acrossPages)) {
-            if (action === 'latest') finishJump();
-            else {
-              track();
-              if (motion.matches && state.marker) arrival = state.marker.animate(
-                [{opacity:0.35, transform:'translateY(-4px)'}, {opacity:1, transform:'none'}],
-                {duration:170, easing:'cubic-bezier(.2,.8,.2,1)'});
-            }
+            track();
+            if (motion.matches) arrival = state.marker.animate(
+              [{opacity:0.35, transform:'translateY(-4px)'}, {opacity:1, transform:'none'}],
+              {duration:170, easing:'cubic-bezier(.2,.8,.2,1)'});
           }
         };
         // A turn near the composer may open almost entirely below the
@@ -7401,7 +7397,7 @@ export function mountTilolangApp({
         const motion = win.matchMedia('(prefers-reduced-motion: no-preference)');
         const {follow, stop:stopGlide} = replyMotion(pane, motion, track);
         let previousReply, width, height;
-        const pin = () => {
+        const pin = (returning = false) => {
           const reply = list.lastElementChild;
           const w = pane.clientWidth, h = pane.clientHeight;
           if (toggle && rail.hasAttribute('data-open') && !toggle.offsetWidth) closePrompts();
@@ -7432,9 +7428,9 @@ export function mountTilolangApp({
           // before this resize. Respect that movement even with motion off.
           // A shorter reply clamping the offset to its new end stays pinned.
           if (same && from < state.pinTop - 1 && to > from + 1) return track();
-          follow(state, to, same && reply?.matches('.w-msg[data-agent]'));
+          follow(state, to, returning || (same && reply?.matches('.w-msg[data-agent]')), returning);
         };
-        const resize = new ResizeObserver(pin);
+        const resize = new ResizeObserver(() => pin());
         state = {list, last, pinned: true, refresh, dispose() {
           activity = null;
           resize.disconnect();
@@ -7449,7 +7445,6 @@ export function mountTilolangApp({
           rail?.removeEventListener('pointerout', resetPrompt);
           rail?.removeEventListener('focusout', resetPrompt);
           pane.removeEventListener('scroll', track);
-          pane.removeEventListener('scrollend', finishJump);
           pane.removeEventListener('wheel', cancelJump);
           pane.removeEventListener('pointerdown', cancelJump);
           list.removeEventListener('click', readHere, true);
@@ -7462,7 +7457,6 @@ export function mountTilolangApp({
         rail?.addEventListener('pointerout', resetPrompt);
         rail?.addEventListener('focusout', resetPrompt);
         pane.addEventListener('scroll', track, {passive: true});
-        pane.addEventListener('scrollend', finishJump);
         pane.addEventListener('wheel', cancelJump, {passive:true});
         pane.addEventListener('pointerdown', cancelJump, {passive:true});
         list.addEventListener('click', readHere, true);

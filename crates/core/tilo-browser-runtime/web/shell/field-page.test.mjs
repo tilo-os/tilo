@@ -8205,6 +8205,38 @@ test('streamed Assistant lines settle together and yield to the reader', async t
             }
             bursts.push({hz, steps, gap:gap()});
           }
+          // Start near the end and stream ten lines into the same reply
+          // during the return. The old destination must not become a stop
+          // followed by a single jump over the entire new chunk.
+          const latest = app.surface.querySelector('[data-jump="latest"]');
+          pane.scrollTop -= 220;
+          await tick(); await tick();
+          let previous = pane.scrollTop;
+          latest.click();
+          const steps = [];
+          for (let i = 0; i < 30; i++) {
+            if (i === 4) write(lines += 10);
+            now += 1000 / 60;
+            await tick();
+            steps.push(pane.scrollTop - previous);
+            previous = pane.scrollTop;
+          }
+          bursts.push({returning:true, steps, gap:gap()});
+          // A reader can change direction before the next resize callback.
+          pane.scrollTop -= 220;
+          await tick(); await tick();
+          latest.click();
+          now += 32;
+          await tick();
+          pane.scrollTop -= 80;
+          const interrupted = pane.scrollTop;
+          write(++lines);
+          now += 32;
+          await tick(); await tick();
+          const yielded = pane.scrollTop === interrupted && latest.offsetWidth > 0;
+          if (!yielded) throw Error('return to latest overrode a manual scroll');
+          pane.scrollTop = pane.scrollHeight;
+          await tick(); await tick();
         } finally {
           window.requestAnimationFrame = request;
           delete performance.now;
@@ -8226,7 +8258,9 @@ test('streamed Assistant lines settle together and yield to the reader', async t
       assert.ok(burst.steps.every(step => step >= 0), JSON.stringify(burst));
       // No single-frame skip of even half the batch. Reduced motion
       // should expose the new lines immediately instead.
-      assert.equal(Math.max(...burst.steps) >= 72, reduced, JSON.stringify(burst));
+      const limit = burst.returning ? 120 : 72;
+      assert.equal(Math.max(...burst.steps) >= limit, reduced, JSON.stringify(burst));
+      if (burst.returning) assert.ok(burst.steps.reduce((a,b) => a+b,0) > 360, JSON.stringify(burst));
     }
   }
 });
