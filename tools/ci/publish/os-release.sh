@@ -355,24 +355,21 @@ cmd_publish() {
 }
 
 cmd_reproduce() {
-  local compiled=$1 out=$2 layer image expected built root=$scratch/os
+  local compiled=$1 out=$2 expected built root=$scratch/os
   expected=$(cat "/target/os/$arch/$(image_dir)/digest")
   rm -rf "$out" "$root"
-  mkdir -p "$out" "$root/$arch"
-  cp -a "$compiled" "$root/$arch/compiled-release"
-  run_layer() { TILO_OS_ROOT=$root TILO_OS_FLAVOUR=release TILO_OS_BOARD=$board bash os/image/build-layer.sh "$@"; }
-  run_layer base "$arch" "$root/$arch/base"
-  for image in $(python3 -I -c 'import tomllib; print(" ".join(i["name"] for i in tomllib.load(open("os/image/layers.toml","rb"))["image"]))'); do
-    run_layer image "$image" "$arch" "$root/$arch/$image"
-  done
-  for layer in $(python3 -I -c '
-import sys, tomllib
-board = sys.argv[1]
-print(" ".join((f"board-layers/{board}/" if board and l.get("board") else "release-layers/" if l.get("release") else "layers/")
-               + l["name"] for l in tomllib.load(open("os/image/layers.toml", "rb"))["layer"]))' "$board"); do
-    run_layer layer "${layer##*/}" "$arch" "$root/$arch/$layer"
-  done
-  run_layer compose "$arch" "$out/image"
+  mkdir -p "$out" "$root/$arch" "$root/release-runtime"
+  # Share only the pinned inputs. The independent compile includes the greeter
+  # and Chromium, which the normal build supplies through separate checks.
+  cp /target/os/release-runtime/runtime-ref "$root/release-runtime/"
+  ln -s "/target/os/$arch/runtime-packages" "$root/$arch/runtime-packages"
+  compiled=$(realpath -e "$compiled")
+  ln -s "$compiled" "$root/$arch/compiled-release"
+  ln -s "$compiled" "$root/$arch/chromium"
+  bash os/image/compile.sh --apps "$compiled" "$root/$arch/compiled-release-apps"
+  bash os/image/compile.sh --image "$compiled" "$root/$arch/compiled-release-image"
+  TILO_OS_ROOT=$root TILO_OS_FLAVOUR=release TILO_OS_BOARD=$board \
+    bash os/image/build-layer.sh rebuild "$arch" "$out/image"
   built=$(cat "$out/image/digest")
   if [[ $built == "$expected" ]]; then
     printf 'ok    the independent rebuild of the %s release image is %s, byte for byte\n' "${board:-$arch}" "$built"

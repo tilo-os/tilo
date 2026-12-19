@@ -8002,7 +8002,11 @@ name = "os-release-reproduce-{arch}"
 # dnf installs from Fedora's mirrors, which are no fixed host list.
 egress = { to = ["0.0.0.0/0", "::/0"] }
 run = "bash tools/ci/publish/os-release.sh reproduce {arch} /target/os/{arch}/recompiled-release /target/publish/os-release/{arch}/reproduce"
-needs = ["os-release-recompile-{arch}", "os-release-image-{arch}", "image-rpms-{arch}", "os-assets", "signing-tools"]
+needs = [
+    "os-release-recompile-{arch}", "os-release-image-{arch}", "os-release-runtime",
+    "image-rpms-{arch}", "rpm-snapshot-{arch}", "runtime-package-bun-{arch}",
+    "os-assets", "signing-tools",
+]
 image = { check = "os-assembler-{arch}", path = "/target/os/{arch}/assembler/oci" }
 requires = ["arch={arch}", "disk-100g"]
 isolation = "vm"
@@ -8135,7 +8139,11 @@ name = "os-release-reproduce-{board}"
 # dnf installs from Fedora's mirrors, which are no fixed host list.
 egress = { to = ["0.0.0.0/0", "::/0"] }
 run = "bash tools/ci/publish/os-release.sh reproduce {board} /target/os/aarch64/recompiled-release /target/publish/os-release/{board}/reproduce"
-needs = ["os-release-recompile-aarch64", "os-release-image-{board}", "image-rpms-aarch64", "os-assets", "signing-tools"]
+needs = [
+    "os-release-recompile-aarch64", "os-release-image-{board}", "os-release-runtime",
+    "image-rpms-aarch64", "rpm-snapshot-aarch64", "runtime-package-bun-aarch64",
+    "os-assets", "signing-tools",
+]
 image = { check = "os-assembler-aarch64", path = "/target/os/aarch64/assembler/oci" }
 requires = ["arch=arm64", "disk-100g"]
 isolation = "vm"

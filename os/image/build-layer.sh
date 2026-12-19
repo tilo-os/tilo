@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # One action of the OS image (os/image/layers.toml), as t runs it.
 #
+#   build-layer.sh rebuild ARCH OUT              repeat the release actions in a fresh TILO_OS_ROOT
 #   build-layer.sh base ARCH OUT                 the pinned base as the registry serves it,
 #                                                into OUT/oci (no root)
 #   build-layer.sh image NAME ARCH OUT           an image action's targets (the OS builder,
@@ -580,6 +581,26 @@ PY
   rm -rf "$scratch/desktop-programs"
 }
 
+# Run each action in a fresh process, using the same paths its consumers
+# resolve in the distributed build. Extensions are separate downloads.
+cmd_rebuild() {
+  local name images layers
+  [[ $flavour == release && -n ${TILO_OS_ROOT:-} ]] || die "rebuild needs a separate release build directory"
+  images=$(python3 -I -c '
+import tomllib
+with open("os/image/layers.toml", "rb") as source:
+    print(" ".join(i["name"] for i in tomllib.load(source)["image"] if not i.get("extension")))')
+  layers=$(layers_in_order)
+  bash os/image/build-layer.sh base "$arch" "$os/base"
+  for name in $images; do
+    bash os/image/build-layer.sh image "$name" "$arch" "$(image_dir "$name")"
+  done
+  for name in $layers; do
+    bash os/image/build-layer.sh layer "$name" "$arch" "$(fragment_dir "$name")"
+  done
+  bash os/image/build-layer.sh compose "$arch" "$out"
+}
+
 layer_args=()
 flavour=${TILO_OS_FLAVOUR:-dev}
 case $flavour in
@@ -592,16 +613,17 @@ if [[ -n $board ]]; then
   [[ $flavour == release ]] || die "a board's image is built only for its release: TILO_OS_FLAVOUR=release"
   board_arch=$(python3 -I os/dev/hardware_profile.py --release-architecture "$board")
   case $1 in
-    base|compose) requested_arch=$2 ;;
+    base|compose|rebuild) requested_arch=$2 ;;
     image|layer) requested_arch=$3 ;;
     *) die "unknown board build action: $1" ;;
   esac
   [[ $board_arch == "$requested_arch" ]] || die "$board requires a native $board_arch image"
 fi
 case ${1:-} in
+  rebuild) arch=${2:?} out=${3:?} os=${TILO_OS_ROOT:?}/$arch; cmd_rebuild ;;
   base) arch=${2:?} out=${3:?} os=${TILO_OS_ROOT:-/target/os}/$arch; cmd_base ;;
   image) arch=${3:?} out=${4:?} os=${TILO_OS_ROOT:-/target/os}/$arch; cmd_image "${2:?}" ;;
   layer) arch=${3:?} out=${4:?} os=${TILO_OS_ROOT:-/target/os}/$arch; [[ $(uname -m) == "$arch" ]] || die "the $arch layers build natively"; cmd_layer "${2:?}" ;;
   compose) arch=${2:?} out=${3:?} os=${TILO_OS_ROOT:-/target/os}/$arch; cmd_compose ;;
-  *) die "usage: build-layer.sh base ARCH OUT | image NAME ARCH OUT | layer NAME ARCH OUT | compose ARCH OUT" ;;
+  *) die "usage: build-layer.sh rebuild ARCH OUT | base ARCH OUT | image NAME ARCH OUT | layer NAME ARCH OUT | compose ARCH OUT" ;;
 esac
