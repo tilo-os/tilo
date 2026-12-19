@@ -676,3 +676,86 @@ fn share_while_retrying(response: Reply) {
         assert_eq!(balance(&host), (50, 0));
     });
 }
+
+#[test]
+fn an_empty_review_of_a_promised_update_requires_an_owner_retry() {
+    host::run(|host| async move {
+        let owner = host.member("Notebook", host.workspace()).await;
+        let model = enable_drafts(&host, &owner).await;
+        let note = "I’ll follow up with the organizer about the Cedar\nworkbook order tomorrow.";
+        let empty = Reply::text(r#"{"callsToAction":[],"resolvedLoopIds":[]}"#);
+        super::update(owner, &model, note, &[empty]).await;
+        let reader = host.member("Returning owner", host.workspace()).await;
+        let mut changes = PersonServices::of(host.daemon().workspaces()).device_context_changes();
+        let status = tilo_test_env::within("the disconnected review to settle", async {
+            loop {
+                let status = call(&reader, context::target(context::STATUS), json!({})).await;
+                if matches!(
+                    status["distillationStage"].as_str(),
+                    Some("ready" | "failed")
+                ) {
+                    break status;
+                }
+                changes.changed().await.unwrap();
+            }
+        })
+        .await;
+        assert_eq!(status["distillationStage"], "failed");
+        assert_eq!(status["briefingReady"], false);
+        assert!(status["retryId"].is_string());
+        assert_eq!(model.script.asked().len(), 1);
+        assert!(
+            host.daemon()
+                .workspaces()
+                .store_found(
+                    host.workspace(),
+                    collab_types::store::Query::of(super::TASK, 1)
+                )
+                .await
+                .unwrap()
+                .is_empty()
+        );
+
+        model.script.then(review(note, None));
+        let draft = "Could you confirm the number of Cedar workbooks needed?";
+        model
+            .script
+            .then(Reply::text(&json!({"draft":draft}).to_string()));
+        let args = json!({"retryId":status["retryId"]});
+        call(&reader, context::target(context::DISTILL), args.clone()).await;
+        let result = on_return(&host, "in_review", None).await;
+        assert_eq!(result["finding"], draft);
+        reject(&reader, args, "already reviewed").await;
+        assert_eq!(model.script.asked().len(), 3);
+    });
+}
+
+#[test]
+fn a_wrapped_promise_in_an_automatic_draft_is_not_a_finding() {
+    host::run(|host| async move {
+        let owner = host.member("Notebook", host.workspace()).await;
+        let model = enable_drafts(&host, &owner).await;
+        let mut writes = host.daemon().workspaces().document_writes();
+        let reply = Reply::text(&json!({"draft":"We’ll\npay the invoice tomorrow."}).to_string());
+        super::update(owner, &model, ORDER, &[review(ORDER, None), reply]).await;
+        tilo_test_env::within("the unsupported draft to stop", async {
+            loop {
+                let attempts = super::late_changes::attempts(&host).await;
+                assert!(attempts.len() <= 1);
+                if let [attempt] = attempts.as_slice() {
+                    assert_eq!(attempt.scalar("finding").as_text(), None);
+                    if let Some(reason) = attempt.scalar("stopped").as_text() {
+                        assert_eq!(reason, "failed");
+                        break;
+                    }
+                }
+                assert_ne!(
+                    writes.recv().await,
+                    Err(tokio::sync::broadcast::error::RecvError::Closed)
+                );
+            }
+        })
+        .await;
+        assert_eq!(model.script.asked().len(), 2);
+    });
+}

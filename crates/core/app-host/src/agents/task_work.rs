@@ -869,9 +869,14 @@ fn draft_clocks(text: &str) -> impl Iterator<Item = Result<i32, ()>> + '_ {
 /// A suggestion, task title or earlier draft cannot authorize a new
 /// promise or prove an outcome. Keep questionable text out of Tasks.
 fn unsupported_claim(draft: &str, sources: &str) -> bool {
-    let words = draft.to_lowercase().replace('’', "'");
+    let words = draft
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .to_lowercase()
+        .replace('’', "'");
     let source = sources.to_lowercase().replace('’', "'");
-    for sentence in words.split(['.', '!', '?', '\n']) {
+    for sentence in words.split(['.', '!', '?']) {
         let sentence = sentence.trim();
         if sentence.is_empty() {
             continue;
@@ -881,6 +886,12 @@ fn unsupported_claim(draft: &str, sources: &str) -> bool {
             "we will ",
             "i'll ",
             "we'll ",
+            "i am going to ",
+            "we are going to ",
+            "i'm going to ",
+            "we're going to ",
+            "i guarantee ",
+            "we guarantee ",
             "i promise ",
             "we promise ",
             "you can count on ",
@@ -907,11 +918,26 @@ fn unsupported_claim(draft: &str, sources: &str) -> bool {
             "i have attached",
         ]
         .iter()
-        .any(|claim| sentence.contains(claim))
-            && !source
-                .lines()
-                .any(|line| line.trim_end_matches(['.', '!']).trim() == sentence)
-        {
+        .any(|claim| {
+            // Match a whole subject, including at the end of a short
+            // answer ("I will."). Keep outcome stems such as agree/agreed.
+            sentence
+                .match_indices(claim.trim_end())
+                .any(|(start, phrase)| {
+                    let after = sentence
+                        .get(start.saturating_add(phrase.len())..)
+                        .unwrap_or_default();
+                    !sentence
+                        .get(..start)
+                        .is_some_and(|s| s.ends_with(char::is_alphanumeric))
+                        && (!claim.ends_with(' ') || !after.starts_with(char::is_alphanumeric))
+                })
+        }) && !source.lines().any(|line| {
+            line.trim_end()
+                .trim_end_matches(['.', '!'])
+                .split_whitespace()
+                .eq(sentence.split_whitespace())
+        }) {
             return true;
         }
     }
@@ -1028,6 +1054,9 @@ impl AssignmentInput {
             .into_iter()
             .chain(self.clarifications.iter().map(|c| c.answer.as_str()))
             .chain(self.previous.iter().map(|edit| edit.answer.as_str()))
+            // Wraps within a passage are not boundaries between sources.
+            // Never join separate answers to authorize a new sentence.
+            .map(|passage| passage.replace(['\r', '\n'], " "))
             .collect::<Vec<_>>()
             .join("\n");
         Ok((self, Some(sources)))
@@ -1828,6 +1857,51 @@ mod tests {
     }
 
     #[test]
+    fn draft_promises_use_word_boundaries_and_survive_line_wraps() {
+        let source = "The taxi will arrive at noon.";
+        assert!(!unsupported_claim(
+            "The taxi will arrive at noon.",
+            "Pickup by taxi at noon."
+        ));
+        for draft in [
+            "Thanks, I  will book a replacement.",
+            "We’ll\nsend a replacement.",
+            "I’m going to confirm the order.",
+            "We are going to pay the invoice.",
+        ] {
+            assert!(unsupported_claim(draft, source), "{draft}");
+        }
+        assert!(!unsupported_claim(
+            "I will send the agenda.",
+            "I will send the agenda."
+        ));
+    }
+
+    #[test]
+    fn a_wrapped_reply_keeps_the_owners_words_without_adding_a_promise() {
+        let reply = "I’ll send the seating plan.";
+        assert!(!unsupported_claim("I’ll\nsend the seating plan.", reply));
+        assert!(!unsupported_claim(reply, "I'LL   send the seating plan."));
+        assert!(!unsupported_claim("The taxi will wait.", "Travel by taxi."));
+        for draft in [
+            "I will.",
+            "We guarantee the new price.",
+            "I’m going to\npay tomorrow.",
+            "WE WILL\tconfirm the venue.",
+            "I’ll send the seating plan and pay the deposit.",
+        ] {
+            assert!(unsupported_claim(draft, reply), "{draft}");
+        }
+        for source in [
+            "I’ll send the seating plan if the client approves.",
+            "The organizer wrote: ‘I’ll send the seating plan.’",
+            "I’ll send the seating plan?",
+        ] {
+            assert!(unsupported_claim(reply, source), "{source}");
+        }
+    }
+
+    #[test]
     fn an_automatic_draft_cannot_invent_approval_or_make_a_new_promise() {
         let source = "The survey is pending. Approval was requested.";
         for draft in [
@@ -2023,6 +2097,18 @@ mod tests {
         assert_eq!(input.handoff.unwrap().snapshot, original);
         assert_eq!(input.clarifications[0].answer, "Oak");
         assert_eq!(input.previous.unwrap().answer, "Tuesday");
+
+        let (_, wrapped) = read(r#"{"sources":[{"text":"I will send\nthe agenda."}]}"#).unwrap();
+        assert!(!unsupported_claim(
+            "I will send the agenda.",
+            &wrapped.unwrap()
+        ));
+        let (_, separate) =
+            read(r#"{"sources":[{"text":"I will send"},{"text":"the agenda."}]}"#).unwrap();
+        assert!(unsupported_claim(
+            "I will send the agenda.",
+            &separate.unwrap()
+        ));
     }
 
     fn task(title: &str) -> Task {

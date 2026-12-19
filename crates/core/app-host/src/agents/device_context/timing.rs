@@ -104,7 +104,7 @@ fn definite(prefix: &str) -> bool {
         })
 }
 
-fn contingent(text: &str) -> bool {
+pub(super) fn contingent(text: &str) -> bool {
     let mut last = "";
     for word in text
         .split(|c: char| !c.is_alphabetic())

@@ -6,6 +6,11 @@ use std::collections::HashSet;
 // A conservative contradiction check, never authority to create a task.
 // Read direct first-person statements, not questions or attributed quotations.
 pub(super) fn outstanding(text: &str) -> bool {
+    // A soft line break can split either the promise or its condition.
+    // Keep the existing line-based check for lists of explicit obligations.
+    if text.split_inclusive(['.', '!', '?']).any(direct_follow_up) {
+        return true;
+    }
     text.split_inclusive(['.', '!', '?', '\n']).any(|sentence| {
         let line = sentence
             .trim()
@@ -34,6 +39,35 @@ pub(super) fn outstanding(text: &str) -> bool {
                 })
             })
     })
+}
+
+fn direct_follow_up(sentence: &str) -> bool {
+    let line = sentence
+        .trim()
+        .trim_start_matches(['-', '*', '•'])
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .to_lowercase()
+        .replace('’', "'");
+    let Some(action) = line
+        .strip_prefix("i will ")
+        .or_else(|| line.strip_prefix("i'll "))
+    else {
+        return false;
+    };
+    if line.ends_with('?') || super::super::timing::contingent(&line) {
+        return false;
+    }
+    let mut words = action.trim_end_matches(['.', '!']).split_whitespace();
+    match (words.next(), words.next()) {
+        (Some("reply"), _) | (Some("follow"), Some("up")) => true,
+        (Some("get"), Some("back")) => words.next() == Some("to"),
+        (Some("let"), Some(_)) => words.next() == Some("know"),
+        (Some("report"), Some("to")) | (_, Some("no" | "nothing")) => false,
+        (Some("send" | "deliver" | "update" | "share" | "report"), Some(_)) => true,
+        _ => false,
+    }
 }
 
 impl DeterministicAudit {
@@ -154,6 +188,59 @@ impl DeterministicAudit {
 mod tests {
     use super::*;
     use tilo_actions::remote::person_device_context::NoteItem;
+
+    #[test]
+    fn an_empty_review_cannot_hide_a_direct_follow_up() {
+        for text in [
+            "I’ll follow up with the venue tomorrow.",
+            "I will send an update even if the results are pending.",
+            "I still owe the team a reply.",
+            "I owe the supplier a receipt for the materials provided.",
+        ] {
+            assert!(outstanding(text), "{text}");
+        }
+        for text in [
+            "I will reply if the venue accepts.",
+            "I’ll send an update unless the order is cancelled.",
+            "I will not send a reply.",
+            "I will be away tomorrow.",
+            "She said, ‘I will send a reply.’",
+            "I sent the team a reply.",
+        ] {
+            assert!(!outstanding(text), "{text}");
+        }
+    }
+
+    #[test]
+    fn a_review_reads_the_whole_promise_before_deciding_it_is_missing() {
+        for (text, expected) in [
+            ("I WILL\nsend the venue a revised plan.", true),
+            ("I’ll follow up.", true),
+            ("I’ll get back to the caterer by Friday.", true),
+            ("I will let you know either way.", true),
+            ("I will send the plan\nif the deposit clears.", false),
+            ("I’ll reply tomorrow\nunless the event is cancelled.", false),
+            ("The supplier wrote:\nI will send the plan tomorrow.", false),
+            ("“I will reply tomorrow,” she wrote.", false),
+            ("I will report to the front desk.", false),
+            ("I will send the estimate?", false),
+            ("I will send no further updates.", false),
+        ] {
+            let sections = DeviceContextSections {
+                notes: Some(vec![NoteItem {
+                    excerpt: text.into(),
+                    ..Default::default()
+                }]),
+                ..Default::default()
+            };
+            let audit = DeterministicAudit::analyze(&sections);
+            assert_eq!(
+                audit.grounded_review(&sections, &[], &DistillOutput::default(), "home", 1),
+                !expected,
+                "{text}"
+            );
+        }
+    }
 
     #[test]
     fn an_owed_result_is_not_a_completion_or_an_empty_review() {
