@@ -456,6 +456,20 @@ struct Ran {
     aref: ActionRef,
     result: Value,
     target: Option<String>,
+    /// An inline entry has already taken the new record as its binding.
+    editing_made: bool,
+}
+
+fn entry_edits_result(view: &RefCell<ViewInstance>, key: &str, name: &str, result: &Value) -> bool {
+    let Value::Ref(made) = result else {
+        return false;
+    };
+    name == "begin"
+        && view.borrow().begun_binding(key).is_some_and(|binding| {
+            binding
+                .field()
+                .is_some_and(|(target, _)| target == made.target.as_ref())
+        })
 }
 
 /// See the module docs.
@@ -3567,6 +3581,7 @@ impl Instance {
             Ok(InvokeOutcome::Done(result)) => {
                 *ran = action.map(|aref| Ran {
                     aref,
+                    editing_made: entry_edits_result(&view, key, name, &result),
                     result,
                     target,
                 });
@@ -3916,6 +3931,7 @@ impl Instance {
                     aref,
                     result,
                     target,
+                    editing_made: false,
                 });
                 Ok(())
             }
@@ -4340,6 +4356,7 @@ impl Instance {
             aref,
             result,
             target,
+            editing_made,
         } = ran;
         let Some(host) = self.host() else {
             return;
@@ -4385,7 +4402,9 @@ impl Instance {
         // what it made, as a search hit of it does: a page imported into the notebook stands
         // beside its tree. The app's own view decides; one with no place for it leaves the
         // window as it was.
-        if role != Some("primary") {
+        // Showing a record the entry is already editing would replace
+        // the parent and put the next character in a different control.
+        if role != Some("primary") && !editing_made {
             for made in made_resources(&result) {
                 self.pressed_shows.push((press, made.id_string()));
             }

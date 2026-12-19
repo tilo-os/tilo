@@ -1687,15 +1687,21 @@ mod task_detail_input {
         assert!(tilolang_web::web_close_app(h));
     }
 
-    #[test]
-    fn a_stale_task_gesture_cannot_follow_the_selected_row() {
+    fn drawn(reply: &Json) -> &str {
+        reply
+            .get("body")
+            .and_then(Json::as_str)
+            .expect("rendered view")
+    }
+
+    fn inbox_rows() -> (u32, String, String, String) {
         let page = open(
             &files_json(&app_files()),
             "apps/tl/tasks",
             r#"{"scenario":"an open inbox","width":1440,"height":900}"#,
         );
         let h = handle(&page);
-        let home = page["body"].as_str().expect("home");
+        let home = drawn(&page);
         let inbox = home
             .split_once(">Open inbox</span>")
             .expect("Inbox")
@@ -1704,7 +1710,7 @@ mod task_detail_input {
             .expect("shortcut")
             .1;
         let list = fire(h, inbox);
-        let rows = list["body"].as_str().expect("list");
+        let rows = drawn(&list);
         let list_key = attr(
             rows.split_once("class=\"w-vlist\"").expect("list").1,
             "data-k",
@@ -1715,13 +1721,226 @@ mod task_detail_input {
             .map(|row| attr(row, "data-k"));
         let first = keys.next().expect("first row");
         let second = keys.next().expect("second row");
+        (h, list_key.to_owned(), first.to_owned(), second.to_owned())
+    }
+
+    fn step_input(html: &str) -> &str {
+        html.split_once("placeholder=\"Add a subtask\"")
+            .expect("step entry")
+            .0
+            .rsplit_once("<input ")
+            .expect("text field")
+            .1
+    }
+
+    #[test]
+    fn an_unbound_subtask_edit_cannot_reappear_under_another_task() {
+        let (h, list_key, first, second) = inbox_rows();
+        let mut previous = String::new();
+        for (row, title, words) in [
+            (&first, "Return the library books", "Count maps"),
+            (&second, "Pick up the prints", "Pack frames"),
+            (&first, "Return the library books", ""),
+        ] {
+            let opened = command(
+                h,
+                &json!({"kind":"fire","event":"opened","key":list_key,"row":row}),
+            );
+            let body = drawn(&opened);
+            let parent = attr(control(body, "Enter task title"), "data-record");
+            assert_ne!(parent, previous);
+            previous = parent.to_owned();
+            assert!(body.contains(&format!(">{title}</textarea>")));
+            let step = step_input(body);
+            assert_eq!(attr(step, "data-record"), parent);
+            assert_eq!(attr(step, "value"), "");
+            assert!(!body.contains("Count maps") && !body.contains("Pack frames"));
+            if !words.is_empty() {
+                let key = attr(step, "data-k");
+                let reply = command(
+                    h,
+                    &json!({"kind":"edit","mode":"edit","key":key,"text":words}),
+                );
+                assert_eq!(reply["ok"], false);
+                assert!(reply.get("pressed").is_none());
+                assert!(reply["message"].as_str().expect("warning").contains("Copy"));
+            }
+            let back = command(h, &json!({"kind":"fire","event":"closed","key":list_key}));
+            assert_eq!(back["pressed"], json!([]));
+            let list = drawn(&back);
+            assert!(
+                list.contains("Return the library books") && list.contains("Pick up the prints")
+            );
+            assert!(!list.contains("Count maps") && !list.contains("Pack frames"));
+        }
+        assert!(tilolang_web::web_close_app(h));
+    }
+
+    #[test]
+    fn a_new_inbox_task_cannot_inherit_a_declined_step() {
+        let (h, list_key, first, _) = inbox_rows();
+        let reply = command(
+            h,
+            &json!({"kind":"fire","event":"opened","key":list_key,"row":first}),
+        );
+        let body = drawn(&reply);
+        let entry = step_input(body);
+        let refused = command(
+            h,
+            &json!({"kind":"edit","mode":"edit","key":attr(entry,"data-k"),"text":"Count maps"}),
+        );
+        assert_eq!(refused["ok"], false);
+        assert!(refused.get("pressed").is_none());
+        let add = body
+            .split("<input ")
+            .skip(1)
+            .filter_map(|s| s.split_once('>').map(|v| v.0))
+            .find(|tag| tag.contains("placeholder=\"New task\"") && tag.contains("data-submit"))
+            .expect("Inbox quick add");
+        let typed = edit(h, add, "Collect rain jackets");
+        assert_eq!(typed["pressed"], json!([]));
+        let created = command(
+            h,
+            &json!({"kind":"fire","event":"submit","key":attr(add,"data-k"),"value":"Collect rain jackets"}),
+        );
+        let calls = created["pressed"].as_array().expect("standalone task");
+        assert_eq!(calls.len(), 1);
+        assert_eq!(calls[0]["action"], "new_task");
+        assert_eq!(calls[0]["argument"]["title"], "Collect rain jackets");
+        let list = drawn(&created);
+        assert!(!list.contains("Count maps"));
+        let row = list
+            .split("class=\"w-list-item\"")
+            .skip(1)
+            .find(|row| row.contains("Collect rain jackets"))
+            .expect("new task in the list");
+        let opened = command(
+            h,
+            &json!({"kind":"fire","event":"opened","key":list_key,"row":attr(row,"data-k")}),
+        );
+        assert_eq!(opened["pressed"], json!([]));
+        let fresh = drawn(&opened);
+        assert!(fresh.contains(">Collect rain jackets</textarea>"));
+        let field = step_input(fresh);
+        assert_ne!(attr(field, "data-record"), attr(entry, "data-record"));
+        assert_eq!(attr(field, "value"), "");
+        assert!(!fresh.contains("Count maps"));
+        assert!(tilolang_web::web_close_app(h));
+    }
+
+    #[test]
+    fn a_begun_step_still_edits_the_child_title() {
+        let page = open(
+            &files_json(&app_files()),
+            "apps/tl/tasks",
+            r#"{"scenario":"a task's subtasks","width":320,"height":660}"#,
+        );
+        let h = handle(&page);
+        let body = drawn(&page);
+        let parent = attr(control(body, "Enter task title"), "data-record");
+        let entry = step_input(body);
+        let key = attr(entry, "data-k");
+        let start = command(
+            h,
+            &json!({"kind":"fire","key":key,"event":"begin","value":"C"}),
+        );
+        let calls = start["pressed"].as_array().expect("creation");
+        assert_eq!(calls.len(), 1);
+        assert_eq!(calls[0]["action"], "add_subtask");
+        assert_eq!(calls[0]["resource"], parent);
+        assert_eq!(calls[0]["argument"]["title"], "C");
+        let shown = drawn(&start);
+        assert_eq!(
+            attr(step_input(shown), "data-record"),
+            parent,
+            "same parent"
+        );
+        let next = edit(h, step_input(shown), "Count maps");
+        let edits = next["pressed"].as_array().expect("bound edit");
+        assert_eq!(edits.len(), 1);
+        assert_eq!(edits[0]["action"], "edit-text");
+        assert_ne!(edits[0]["resource"], parent);
+        assert_eq!(
+            edits[0]["argument"],
+            json!({"field":"oidkt4g5","value":"Count maps"})
+        );
+        let shown = drawn(&next);
+        assert!(shown.contains("Write the launch post") && shown.contains("Count maps"));
+        assert!(tilolang_web::web_close_app(h));
+    }
+
+    #[test]
+    fn a_previous_parent_never_supplies_a_binding_for_the_next_step() {
+        for via_back in [true, false] {
+            let (h, list_key, first, second) = inbox_rows();
+            let show = |row: &str| {
+                command(
+                    h,
+                    &json!({"kind":"fire","event":"opened","key":list_key,"row":row}),
+                )
+            };
+            let body = show(&first);
+            let first = drawn(&body);
+            let entry = step_input(first);
+            let key = attr(entry, "data-k");
+            let start = command(
+                h,
+                &json!({"kind":"fire","key":key,"event":"begin","value":"Count maps"}),
+            );
+            let parent = attr(control(first, "Enter task title"), "data-record");
+            assert_eq!(start["pressed"].as_array().expect("begin").len(), 1);
+            assert_eq!(start["pressed"][0]["resource"], parent);
+            assert_eq!(start["pressed"][0]["action"], "add_subtask");
+            // Editing in place must keep this entry on the same parent.
+            let begun = drawn(&start);
+            assert_eq!(attr(step_input(begun), "data-record"), parent);
+            let next = edit(h, step_input(begun), "Count maps carefully");
+            let edits = next["pressed"].as_array().expect("step edit");
+            assert_eq!(edits.len(), 1);
+            assert_ne!(edits[0]["resource"], parent);
+            assert_eq!(edits[0]["action"], "edit-text");
+            assert_eq!(
+                edits[0]["argument"],
+                json!({"field":"oidkt4g5","value":"Count maps carefully"})
+            );
+            let shown = drawn(&next);
+            assert!(
+                shown.contains("Return the library books")
+                    && shown.contains("Count maps carefully")
+            );
+            if via_back {
+                let back = command(h, &json!({"kind":"fire","event":"closed","key":list_key}));
+                assert_eq!(back["pressed"], json!([]));
+            }
+            let opened = show(&second);
+            let second = drawn(&opened);
+            assert!(second.contains(">Pick up the prints</textarea>"));
+            let field = step_input(second);
+            assert_eq!(
+                attr(field, "data-record"),
+                attr(control(second, "Enter task title"), "data-record")
+            );
+            assert_eq!(attr(field, "value"), "");
+            let offer = command(
+                h,
+                &json!({"kind":"edit","mode":"edit","key":attr(field,"data-k"),"text":"Pack frames"}),
+            );
+            assert_eq!(offer["ok"], false);
+            assert!(offer.get("pressed").is_none());
+            assert!(tilolang_web::web_close_app(h));
+        }
+    }
+
+    #[test]
+    fn a_stale_task_gesture_cannot_follow_the_selected_row() {
+        let (h, list_key, first, second) = inbox_rows();
         let open_row = |row: &str| {
             command(
                 h,
                 &json!({"kind":"fire","event":"opened","key":list_key,"row":row}),
             )
         };
-        let detail = open_row(second);
+        let detail = open_row(&second);
         let body = detail["body"].as_str().expect("task detail");
         let notes = control(body, "Add notes");
         let record = attr(notes, "data-record");
@@ -1731,7 +1950,7 @@ mod task_detail_input {
         assert_eq!(command(h, &wrong)["ok"], false);
         let edited = command(h, &stale);
         assert_eq!(edited["ok"], true);
-        let next = open_row(first);
+        let next = open_row(&first);
         let opened = next["body"].as_str().expect("second task");
         assert!(opened.contains(">Return the library books</textarea>"));
         let other = control(opened, "Add notes");
@@ -1747,7 +1966,7 @@ mod task_detail_input {
                 .expect("second task")
                 .contains("Check trail markers.")
         );
-        let returned = open_row(second);
+        let returned = open_row(&second);
         let shown = returned["body"].as_str().expect("original task");
         assert!(shown.contains(">Check trail markers.</textarea>"));
         assert_eq!(attr(control(shown, "Add notes"), "data-record"), record);

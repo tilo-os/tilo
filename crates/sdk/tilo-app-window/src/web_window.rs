@@ -2537,6 +2537,16 @@ impl WebHost for WebNodeHost<'_> {
     }
 
     fn target_record(&self) -> Option<&str> {
+        // A list can switch its open item without changing the enclosing
+        // window. Its entry belongs to the receiver of the begin action.
+        if let Some(owner) = self
+            .node
+            .events
+            .get("begin")
+            .and_then(|event| event.invokes.as_ref())
+        {
+            return Some(owner.resource.as_str());
+        }
         self.window
             .target_for(self.level)
             .map(|target| target.id.as_str())

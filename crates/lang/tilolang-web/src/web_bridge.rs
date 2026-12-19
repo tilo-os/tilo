@@ -1302,17 +1302,32 @@ impl WebUiPage {
             }
             "edit" => {
                 let text = val.unwrap_or("").to_owned();
-                let (level, is_rich_widget, slider) = self.window.find_node(key).map_or(
-                    (Level::Root, false, false),
-                    |(lvl, node)| {
+                let target = self.window.find_node(key);
+                // The same list control can appear under many parents. Before
+                // begin returns a binding, its text belongs to no record and
+                // must never enter the window's (level, key) value cache.
+                let entry = target.is_some_and(|(_, node)| {
+                    node.binding.is_none() && node.events.contains_key("begin")
+                });
+                if let Some((level, _)) = target
+                    && entry
+                    && self
+                        .protocol
+                        .instance
+                        .view(level)
+                        .is_none_or(|view| view.borrow().begun_binding(key).is_none())
+                {
+                    return Err("This entry wasn’t saved. Copy your text before leaving.".into());
+                }
+                let (level, is_rich_widget, slider) =
+                    target.map_or((Level::Root, false, false), |(lvl, node)| {
                         let rich = matches!(
                             node.kind.as_str(),
                             "RichInput" | "BlockEditor" | "ui.RichInput" | "ui.BlockEditor"
                         ) || node.kind.ends_with(".RichInput")
                             || node.kind.ends_with(".BlockEditor");
                         (lvl, rich, node.kind == "ui.Slider")
-                    },
-                );
+                    });
                 let prev_rich = match self.window.bound_value(level, key) {
                     Some(WireVal::Rich(r)) => Some(r.clone()),
                     _ => None,
@@ -1363,7 +1378,9 @@ impl WebUiPage {
                     } else {
                         WireVal::Text(text.clone())
                     };
-                    self.window.set_bound_local(level, key.to_owned(), preview);
+                    if !entry {
+                        self.window.set_bound_local(level, key.to_owned(), preview);
+                    }
                     if let Some(target) = self.window.target_for(level).cloned() {
                         self.send_app(ToApp::Edit {
                             level,

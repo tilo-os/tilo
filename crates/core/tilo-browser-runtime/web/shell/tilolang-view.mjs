@@ -512,6 +512,27 @@ function identifyMessage(tools) {
   else tools.dataset.excerpt = line.length > 160 ? line.slice(0, 159).replace(/[\uD800-\uDBFF]$/, '') + '…' : line;
 }
 
+// An unbound entry can reuse the same control key under a different
+// parent. Leave refused words available to copy only in the original DOM.
+const refusedEntries = new WeakSet();
+
+export function sendBoundEdit(el, sendWebCmd, note, origin) {
+  if (refusedEntries.has(el)) return;
+  const mode = el.dataset.bind || el.dataset.a;
+  const reply = sendWebCmd({
+    kind: 'edit',
+    level: el.dataset.lvl || 'root',
+    key: el.dataset.k,
+    text: el.value,
+    mode,
+    note: note ? origin : undefined,
+  }, {debounceForward: true, note, editor:el});
+  if (reply?.ok === false && mode === 'edit' && el.tagName === 'INPUT'
+      && el.classList?.contains('entry') && !el.dataset.field && !el.dataset.submit) {
+    refusedEntries.add(el);
+  }
+}
+
 // Disclosure belongs to a single focused DOM control, never to app state.
 const visibleSecrets = new WeakMap();
 const textDrafts = new WeakMap();
@@ -529,7 +550,7 @@ function morphNode(existing, next, activeEl, preserveInputValue) {
   if (keepsBrowserPage(existing, next)) return;
   // A reused control key can now edit a different record. Keep the caret and
   // local text only while the control still edits the same field.
-  if (existing.tagName !== next.tagName
+  if (existing.tagName !== next.tagName || refusedEntries.has(existing)
       || existing.dataset?.record !== next.dataset?.record
       || existing.dataset?.field !== next.dataset?.field) {
     existing.replaceWith(next);
@@ -5082,6 +5103,7 @@ export function mountTilolangApp({
     if (!address) return null;
     let first = null;
     for (const el of surface.querySelectorAll(recordEditor)) {
+      if (refusedEntries.has(el)) continue;
       // Chat binds the text to a private draft inside the conversation.
       // Both addresses are explicit, including across a provisional open.
       const conversation = resolvedAppId === 'so.tilo.chat' && el.matches('textarea.w-rich-input[data-submit]')
@@ -6352,7 +6374,8 @@ export function mountTilolangApp({
               if (shown.ok) {
                 if (typeof shown.body === 'string') applyWebBody(shown.body);
                 const pending = savedDraft && textDrafts.get(savedDraft.control);
-                if (savedDraft && receiver && p.opens && (pending || savedDraft.value || savedDraft.focused)) {
+                if (savedDraft && !refusedEntries.has(savedDraft.control) && receiver && p.opens
+                    && (pending || savedDraft.value || savedDraft.focused)) {
                   const nextEl = findRecordControl(receiver, savedDraft.control);
                   if (nextEl) {
                     // Only the exact queued edit follows the assigned receiver.
@@ -8830,14 +8853,7 @@ export function mountTilolangApp({
         textDrafts.set(el, note);
         if (sequence.refused) return refuseNote(note);
       }
-      sendWebCmd({
-        kind: 'edit',
-        level: el.dataset.lvl || 'root',
-        key: el.dataset.k,
-        text: el.value,
-        mode: bind,
-        note: note ? origin : undefined,
-      }, {debounceForward: true, note, editor:el});
+      sendBoundEdit(el, sendWebCmd, note, origin);
     } else if (el.dataset.inputEvent || el.dataset.ev) {
       sendWebCmd({
         kind: 'fire',

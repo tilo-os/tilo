@@ -24,6 +24,8 @@ import {
   issueWorkspaceInvitation,
   inviteWaitingPerson,
   mergePendingEdits,
+  morphChildren,
+  sendBoundEdit,
   paragraphOrigin,
   sendParagraph,
   parseTargetApp,
@@ -1678,4 +1680,39 @@ test('bound slider ignores late completions and reads from before settlement or 
   detached({text_scale:1.6}, () => assert.fail());
   controls.finish(last, true);
   assert.equal(input.value,'1.2');
+});
+
+test('a refused entry is available to copy but does not follow a reused list control', () => {
+  const entry = value => ({nodeType:1, tagName:'INPUT', value,
+    classList:{contains: type => type === 'entry'}, dataset:{k:'child', a:'edit', record:'root'}});
+  const first = entry('Count maps');
+  const next = entry('');
+  const parent = {childNodes:[first]};
+  first.replaceWith = node => { parent.childNodes[0] = node; };
+  const sent = [];
+  const refuse = cmd => { sent.push(cmd.text); return {ok:false}; };
+  sendBoundEdit(first, refuse);
+  assert.equal(first.value, 'Count maps');
+  first.value += ' tomorrow';
+  sendBoundEdit(first, refuse);
+  assert.deepEqual(sent, ['Count maps']);
+  morphChildren(parent, {childNodes:[next]}, first, true);
+  assert.equal(parent.childNodes[0], next);
+  assert.equal(next.value, '');
+  next.value = 'Pack frames';
+  sendBoundEdit(next, refuse);
+  assert.deepEqual(sent, ['Count maps', 'Pack frames']);
+  // A normal bound title can be corrected after a validation refusal.
+  const title = entry('Hike');
+  title.dataset.field = 'title';
+  sendBoundEdit(title, refuse);
+  title.value = 'Hike on Saturday';
+  sendBoundEdit(title, (cmd, options) => {
+    assert.equal(options.editor, title);
+    assert.equal(options.debounceForward, true);
+    assert.equal(cmd.mode, 'edit');
+    sent.push(cmd.text);
+    return {ok:true};
+  });
+  assert.deepEqual(sent.slice(-2), ['Hike', 'Hike on Saturday']);
 });

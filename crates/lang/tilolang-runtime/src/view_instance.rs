@@ -530,7 +530,20 @@ impl ViewInstance {
         // gathers now: the last turn's waiting errors are done with.
         self.core.foreign.borrow_mut().take_waiting();
         self.live.place_asks = self.place_asks.get();
+        // Reusing a control key does not keep a child bound after its
+        // parent leaves the view or another action takes over that key.
+        let entries: Vec<_> = self
+            .begun
+            .borrow()
+            .keys()
+            .map(|key| (key.clone(), self.event_action(key, "begin")))
+            .collect();
         let mut patches = self.live.poll(&self.core)?;
+        for (key, action) in entries {
+            if action.is_none() || self.event_action(&key, "begin") != action {
+                self.begun.get_mut().remove(&key);
+            }
+        }
         if asked {
             let asks = self.live.place_asks;
             crate::view::stamp_asks(&mut self.live.tree, asks, &mut Vec::new(), &mut patches);
