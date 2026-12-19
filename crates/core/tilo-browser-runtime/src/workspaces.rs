@@ -249,6 +249,14 @@ impl WasmPeer {
 }
 
 impl WasmPeer {
+    async fn listed_workspace(&self, id: &str) -> Result<Value, JsError> {
+        let list = workspace_list(self.workspaces_request(WorkspacesRequest::List).await?)?;
+        match list.iter().find(|held| held.workspace == id) {
+            Some(held) => Ok(workspace(held)),
+            None => Err(js_error("the server does not hold this workspace")),
+        }
+    }
+
     /// Write `change` to the people of the workspace `id` names as this page's device, and wait
     /// for its host to hold it.
     async fn govern(&self, id: &str, change: tilo_action_policy::Change) -> Result<(), JsError> {
@@ -343,13 +351,7 @@ impl WasmPeer {
                     .await?;
                 Value::String(invitation_text(reply)?)
             }
-            "list" => {
-                let list = workspace_list(self.workspaces_request(WorkspacesRequest::List).await?)?;
-                match list.iter().find(|held| held.workspace == id) {
-                    Some(held) => workspace(held),
-                    None => return Err(js_error("the server does not hold this workspace")),
-                }
-            }
+            "list" => self.listed_workspace(&id).await?,
             // Whether the workspace lets this page's person invite here: the question its
             // governance decides inviting by, asked before anything only an inviter may see.
             "mayInvite" => {
@@ -377,11 +379,7 @@ impl WasmPeer {
             // the workspace as the host lists it once it holds the change.
             "setRole" | "remove" | "ban" | "unban" => {
                 self.govern(&id, args.about_member(op)?).await?;
-                let list = workspace_list(self.workspaces_request(WorkspacesRequest::List).await?)?;
-                match list.iter().find(|held| held.workspace == id) {
-                    Some(held) => workspace(held),
-                    None => return Err(js_error("the server does not hold this workspace")),
-                }
+                self.listed_workspace(&id).await?
             }
             other => return Err(js_error(format!("no such request: {other}"))),
         };
