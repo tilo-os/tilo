@@ -292,6 +292,18 @@ tilo_test_env::scenario! {
         write(root.path(), path, "xunlong,orangepi-3b\0rockchip,rk3566\0");
         assert!(!linux::probe_root(root.path()).identity.is_specific());
 
+        for (board, soc, label) in [
+            ("xunlong,orangepi-5", "rk3588s", "Orange Pi 5"),
+            ("xunlong,orangepi-5-plus", "rk3588", "Orange Pi 5 Plus"),
+            ("radxa,rock-5b", "rk3588", "Radxa ROCK 5B"),
+        ] {
+            write(root.path(), path, &format!("{board}\0rockchip,{soc}\0"));
+            let bytes = linux::probe_root(root.path()).to_json().unwrap();
+            let identity = SupportReport::import_json(&bytes).unwrap().identity;
+            assert_eq!(identity.board.as_deref(), Some(board));
+            assert_eq!(identity.label(), label);
+        }
+
         // A generic family or a fallback must never identify a specific model.
         for invalid in ["unknown,board\0raspberrypi,5-model-b\0", "raspberrypi,400", "brcm,bcm2712\0"] {
             write(root.path(), path, invalid);

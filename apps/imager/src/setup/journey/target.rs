@@ -67,6 +67,8 @@ fn select_profile(
     .any(|s| vendor.eq_ignore_ascii_case(s))
         || board_id.starts_with("raspberrypi,")
         || board_id.starts_with("xunlong,orangepi-")
+        || board_id.starts_with("radxa,rock-")
+        || (vendor.eq_ignore_ascii_case("Radxa") && model.to_ascii_lowercase().starts_with("rock"))
     {
         return Err("installer-preview-target-sd-board");
     }

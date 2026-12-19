@@ -629,7 +629,13 @@ tilo_test_env::scenario! {
         assert_eq!(setup.open_media_writer(), Err("installer-preview-target-snapdragon"));
         assert!(media.get().is_none());
         setup.apply(InstallerPreviewEffect::ClearTargetHardwareReport).unwrap();
-        for board in ["raspberrypi,3-model-b-plus", "xunlong,orangepi-3b-v2.1"] {
+        for board in [
+            "raspberrypi,3-model-b-plus",
+            "xunlong,orangepi-3b-v2.1",
+            "xunlong,orangepi-5",
+            "xunlong,orangepi-5-plus",
+            "radxa,rock-5b",
+        ] {
             let mut scan = report(Some("aarch64"), vec![supported_graphics()]);
             scan.identity.board = Some(board.into());
             setup.target.import_bytes(None, &scan.to_json().unwrap()).unwrap();
@@ -640,13 +646,14 @@ tilo_test_env::scenario! {
         for (vendor, model, variant, reason) in [
             ("Raspberry Pi", "5 Model B", "D0", "installer-preview-target-sd-board"),
             ("Orange Pi", "3B", "v2.1", "installer-preview-target-sd-board"),
+            ("Radxa", "ROCK 5B", "", "installer-preview-target-sd-board"),
             ("Dell Inc.", "XPS 13 9345", "OLED", "installer-preview-target-snapdragon"),
             ("Dell Inc.", "Latitude 7455", "Snapdragon(R) X Elite", "installer-preview-target-snapdragon"),
         ] {
             let mut scan = report(Some("aarch64"), vec![supported_graphics()]);
             scan.identity.manufacturer = Some(vendor.into());
             scan.identity.model = Some(model.into());
-            scan.identity.variant = Some(variant.into());
+            scan.identity.variant = (!variant.is_empty()).then(|| variant.into());
             setup.target.import_bytes(None, &scan.to_json().unwrap()).unwrap();
             assert_eq!(setup.apply(InstallerPreviewEffect::ContinuePreview), Err(reason));
             assert_eq!(setup.open_media_writer(), Err(reason));

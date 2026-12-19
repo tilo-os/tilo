@@ -164,6 +164,9 @@ fn identify_platform(identity: &mut RawIdentity, compatible: &[u8]) {
             "raspberrypi,5-model-b-d0" => ("Raspberry Pi", "5 Model B (D0)"),
             "xunlong,orangepi-3b-v1.1" => ("Orange Pi", "3B v1.1"),
             "xunlong,orangepi-3b-v2.1" => ("Orange Pi", "3B v2.1"),
+            "xunlong,orangepi-5" => ("Orange Pi", "5"),
+            "xunlong,orangepi-5-plus" => ("Orange Pi", "5 Plus"),
+            "radxa,rock-5b" => ("Radxa", "ROCK 5B"),
             _ => return,
         }
     };
