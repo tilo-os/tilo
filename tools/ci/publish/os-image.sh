@@ -30,6 +30,9 @@
 #                                  left in IN, as an OCI layout in OUT/oci, with OUT/digest, OUT/revision
 #                                  and OUT/board; the Lenovo's audio stack checked inside it; and
 #                                  its flashable disk in OUT/disk
+#   os-image.sh board-disk BOARD IN OUT
+#                                  the same disk, with the local manifest digest instead
+#                                  of exporting a second, publishable copy of the OS
 #
 # They run in the OS assembler image (os/image/assembler.Containerfile), which has podman and
 # the tools build-image.sh verifies its inputs with; a guest without them installs them first.
@@ -328,7 +331,7 @@ case ${1:-} in
     printf '%s\n' "$RPMS_REF" > "$out/rpms-ref"
     rm -rf "$built"
     ;;
-  board)
+  board|board-disk)
     board=${2:?usage: os-image.sh board BOARD IN OUT}
     in=${3:?}
     out=${4:?}
@@ -345,8 +348,19 @@ case ${1:-} in
     # The board image's update origin: the tag os-board-publish.sh pushes it under.
     phase build
     build_board "$board" localhost/tilo-vm:ci "registry.tilo.so/tilo/tilo-vm:main-${revision:0:7}-$board"
-    phase save
-    save_image localhost/tilo-board:ci "$out" "$revision"
+    if [[ $1 == board-disk ]]; then
+      # This disk installs directly from local storage. Hash that manifest
+      # before installation without recompressing every layer for publication.
+      phase manifest
+      mkdir -p "$out"
+      digest=$(skopeo inspect --format '{{.Digest}}' containers-storage:localhost/tilo-board:ci)
+      [[ $digest =~ ^sha256:[0-9a-f]{64}$ ]] || die "$board: missing local image digest"
+      printf '%s\n' "$digest" > "$out/digest"
+      printf '%s\n' "$revision" > "$out/revision"
+    else
+      phase save
+      save_image localhost/tilo-board:ci "$out" "$revision"
+    fi
     printf '%s\n' "$board" > "$out/board"
     if [[ $board == lenovo-83ed ]]; then
       # Its sound card needs the topology, DSP firmware and UCM profile in the image; booting
@@ -359,5 +373,5 @@ case ${1:-} in
     phase disk
     install_board_disk "$board" localhost/tilo-board:ci "$out/disk"
     ;;
-  *) die 'usage: os-image.sh dev|dev-disk ARCH IN OUT COMPILED | dev-packages ARCH BELOW OUT | board BOARD IN OUT' ;;
+  *) die 'usage: os-image.sh dev|dev-disk ARCH IN OUT COMPILED | dev-packages ARCH BELOW OUT | board|board-disk BOARD IN OUT' ;;
 esac

@@ -8353,7 +8353,7 @@ default = false
 
 [[check]]
 name = "os-apple-{model}"
-run = "bash tools/ci/publish/os-image.sh board apple-{model} /target/os/aarch64/apple-base /target/os/aarch64/apple-disks/{model}"
+run = "bash tools/ci/publish/os-image.sh board-disk apple-{model} /target/os/aarch64/apple-base /target/os/aarch64/apple-disks/{model}"
 needs = ["kernel-apple-16k-boot", "image-rpms-aarch64", "rpm-snapshot-aarch64", "os-apple-base-aarch64", "os-assets-boards", "signing-tools"]
 egress = { to = ["0.0.0.0/0", "::/0"] }
 image = { check = "os-assembler-aarch64", path = "/target/os/aarch64/assembler/oci" }
