@@ -4714,6 +4714,69 @@ test('narrow document pages reverse to the same tools and keyboard focus follows
   assert.equal(await tab.evaluate('document.activeElement.textContent'), '7');
 });
 
+test('a conversation menu follows its scroller, fits short windows and returns focus to More', async t => {
+  const css = readFileSync(new URL('../../../../ui/ui-base/src/web_components.css', import.meta.url), 'utf8');
+  const html = open => '<div id="threads" style="overflow:auto;height:160px;transform:translateY(8px)">' +
+    '<div style="height:600px;padding:100px 0 0 90px">' +
+    '<button id="more" data-menu-toggle="thread" aria-label="More">…</button>' +
+    (open ? '<div role="menu" class="w-menu-popup w-ctx-popup" data-menu-for="thread">' +
+      ['Rename','Share','Archive','Delete'].map(label => '<button class="w-menu-item" role="menuitem">' +
+        label + '</button>').join('') + '</div>' : '') + '</div></div>';
+  const tab = await fixture(t, `
+    export default function init() {}
+    const pages = ${JSON.stringify([html(false),html(true)])};
+    export function web_open_app() {
+      return JSON.stringify({ok:true, handle:1, body:pages[0], css:${JSON.stringify(css)}});
+    }
+    export function web_act(handle, raw) {
+      return JSON.stringify({ok:true, body:pages[+(JSON.parse(raw).kind === 'menu_toggle')]});
+    }
+    export function web_close_app() {}
+  `);
+  const size = height => tab.send('Emulation.setDeviceMetricsOverride',
+    {width:320, height, deviceScaleFactor:1, mobile:false});
+  await size(440);
+  await tab.send('Emulation.setEmulatedMedia', {features:[{name:'prefers-reduced-motion',value:'no-preference'}]});
+  const animated = await tab.evaluate(`(async () => {
+    const {mountTilolangApp} = await import('/shell/tilolang-view.mjs');
+    await new Promise(onReady => window.pane = mountTilolangApp({container:document.body,
+      appDir:'apps/tl/assistant', appId:'so.tilo.assistant', client:{onChanges(){return ()=>{};}}, onReady}));
+    window.openActions = () => {
+      more.focus();
+      more.click();
+      window.actions = document.querySelector('[role=menu]');
+      return actions.getAnimations().map(a => a.transitionProperty);
+    };
+    return openActions();
+  })()`);
+  assert.ok(animated.includes('scale') && animated.includes('opacity'));
+  await tab.evaluate('Promise.all(actions.getAnimations().map(a => a.finished)).then(() => true)');
+  assert.ok(await tab.evaluate(`(() => {
+    const r = actions.getBoundingClientRect();
+    return r.bottom > threads.getBoundingClientRect().bottom &&
+      document.elementFromPoint(r.left + 24, r.bottom - 18).textContent === 'Delete';
+  })()`));
+  await tab.evaluate('threads.scrollTop = 40');
+  await tab.waitFor('Math.abs(actions.getBoundingClientRect().top - more.getBoundingClientRect().bottom - 6) < 1');
+  await tab.evaluate('threads.scrollTop = 200');
+  await tab.waitFor("getComputedStyle(actions).visibility === 'hidden'");
+  await tab.evaluate('threads.scrollTop = 0');
+  await tab.waitFor("getComputedStyle(actions).visibility === 'visible'");
+  await size(190);
+  await tab.waitFor('actions.getBoundingClientRect().bottom <= more.getBoundingClientRect().top - 5 && actions.getBoundingClientRect().top >= 8');
+  const key = key => tab.send('Input.dispatchKeyEvent', {type:'keyDown', key, code:key});
+  await key('ArrowDown');
+  await key('End');
+  assert.equal(await tab.evaluate('document.activeElement.textContent'), 'Delete');
+  await key('Home');
+  assert.equal(await tab.evaluate('document.activeElement.textContent'), 'Rename');
+  await key('Escape');
+  await tab.waitFor('!actions.isConnected && document.activeElement === more');
+  await tab.send('Emulation.setEmulatedMedia', {features:[{name:'prefers-reduced-motion',value:'reduce'}]});
+  assert.deepEqual(await tab.evaluate('openActions()'), []);
+  await tab.evaluate('pane.dispose()');
+});
+
 test('a style menu stays below its tool without disturbing toolbar paging', async t => {
   const css = readFileSync(new URL('../../../../ui/ui-base/src/web_components.css', import.meta.url), 'utf8');
   const html = open => '<div style="transform:translate(72px,40px) scale(.85);transform-origin:top left">' +

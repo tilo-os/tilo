@@ -606,7 +606,8 @@ function morphNode(existing, next, activeEl, preserveInputValue) {
     if (attr === 'disabled' && existing.classList.contains('w-tool-page')) continue;
     if ((attr === 'data-paged' || attr === 'data-slots') && existing.classList.contains('document-tools')) continue;
     if ((attr === 'data-show' || attr === 'data-step-visible') && existing.classList.contains('w-history-jump')) continue;
-    if (attr === 'popover' && existing.matches('.w-msg > .w-hover-toolbar')) continue;
+    if (attr === 'popover' && (existing.matches('.w-msg > .w-hover-toolbar') ||
+        (next.matches('.w-ctx-popup[data-menu-for]') && next.dataset.menuFor === existing.dataset.menuFor))) continue;
     if (attr === 'data-sidebar-collapsed' || attr === 'data-drawer-open' || attr === 'data-restoring') continue;
     if (attr === 'contenteditable' && existing.dataset?.a === 'edit') continue;
     if (!nextNames.has(attr)) existing.removeAttribute(attr);
@@ -6797,10 +6798,87 @@ export function mountTilolangApp({
     menu.style.top = `${Math.round(top)}px`;
   }
 
+  // Keep the menu beside its trigger in the DOM for keyboard navigation,
+  // but paint it above transformed windows and clipped toolbar scrollports.
+  const menuAnchors = new Map();
+  function watchMenu(menu, trigger, pointer) {
+    const win = doc.defaultView;
+    const events = new AbortController();
+    const {signal} = events;
+    const viewport = win.visualViewport;
+    let frame;
+    let clipped = false;
+    function place() {
+      if (!menu.isConnected) return;
+      const rect = trigger?.getBoundingClientRect();
+      const x = viewport?.offsetLeft ?? 0, y = viewport?.offsetTop ?? 0;
+      const right = x + (viewport?.width ?? win.innerWidth) - 8;
+      const bottom = y + (viewport?.height ?? win.innerHeight) - 8;
+      if (!pointer && (clipped || !rect?.width || !rect.height || rect.bottom < y ||
+          rect.top > bottom + 8 || rect.right < x || rect.left > right + 8)) {
+        menu.style.visibility = 'hidden';
+        return;
+      }
+      menu.style.visibility = '';
+      if (menu.showPopover && !menu.matches(':popover-open')) {
+        menu.popover = 'manual';
+        menu.showPopover();
+      }
+      // A software keyboard can shrink the visual viewport independently
+      // of CSS viewport units. Keep the trigger visible and scroll long menus.
+      menu.style.setProperty('--menu-width', Math.max(0, right - x - 8) + 'px');
+      const width = menu.offsetWidth;
+      const rail = !pointer && !trigger.closest('.w-toolbar') && rect.left < x + 64 &&
+        rect.width <= 48 && rect.right + width + 8 <= right && rect.top + menu.scrollHeight <= bottom;
+      const anchorX = pointer?.x ?? (rail ? rect.right + 8 : rect.left);
+      const anchorY = pointer?.y ?? (rail ? rect.top : rect.bottom + 6);
+      const above = pointer ? pointer.y : rect.top - 6;
+      const belowRoom = bottom - anchorY;
+      const aboveRoom = above - y - 8;
+      const flip = !rail && aboveRoom > belowRoom && menu.scrollHeight + 2 > belowRoom;
+      menu.style.setProperty('--menu-room', Math.max(0, flip ? aboveRoom : belowRoom) + 'px');
+      // Measure the settled bounds so opening motion cannot shift the menu.
+      const height = menu.offsetHeight;
+      const left = Math.max(x + 8, Math.min(anchorX, right - width));
+      const top = Math.max(y + 8, Math.min(flip ? above - height : anchorY, bottom - height));
+      const origin = (pointer?.x ?? (rail ? rect.right : rect.left + rect.width / 2)) - left;
+      menu.style.transformOrigin = Math.max(0, Math.min(origin, width)) + 'px ' + (flip ? 'bottom' : 'top');
+      placeMenu(menu, left, top);
+    }
+    function schedule(event) {
+      if (frame || (event?.target?.nodeType && menu.contains(event.target))) return;
+      frame = win.requestAnimationFrame(() => { frame = 0; place(); });
+    }
+    const visible = new win.IntersectionObserver(([entry]) => {
+      clipped = !entry.isIntersecting;
+      schedule();
+    });
+    if (!pointer && trigger) visible.observe(trigger);
+    const observer = new win.ResizeObserver(schedule);
+    observer.observe(menu);
+    if (trigger) observer.observe(trigger);
+    win.addEventListener('resize', schedule, {signal});
+    doc.addEventListener('scroll', schedule, {signal, capture:true, passive:true});
+    viewport?.addEventListener('resize', schedule, {signal});
+    viewport?.addEventListener('scroll', schedule, {signal});
+    return {trigger, pointer, place, dispose() {
+      events.abort();
+      observer.disconnect();
+      visible.disconnect();
+      win.cancelAnimationFrame(frame);
+    }};
+  }
+
   function positionOpenMenus() {
     const floating = webRail && positionRailMenu();
-    const vw = globalThis.innerWidth || 1280;
-    const vh = globalThis.innerHeight || 800;
+    const vw = doc.defaultView.innerWidth;
+    const vh = doc.defaultView.innerHeight;
+    for (const [menu, state] of menuAnchors) {
+      if (!surface.contains(menu) || !menu.matches('.w-ctx-popup[data-menu-for]')) {
+        state.dispose();
+        menuAnchors.delete(menu);
+      }
+    }
     const open = new Set(surface.querySelectorAll(
       ':is(.w-msg, .w-docked-foot) .w-row > .w-menu-wrap.open > .w-popover-body[data-side="above"]'));
     for (const [popover, panel] of panels) {
@@ -6822,37 +6900,23 @@ export function mountTilolangApp({
     for (const menu of surface.querySelectorAll('.w-menu-popup[data-menu-for], .w-menu-wrap.open > .w-menu-popup')) {
       if (menu === floating) continue;
       const key = menu.dataset?.menuFor;
-      if (key && menu.classList.contains('w-ctx-popup') && ctxMenuAnchor && ctxMenuAnchor.key === key) {
-        const mw = Math.max(196, menu.offsetWidth || 216);
-        const mh = Math.min(400, menu.offsetHeight || 220);
-        let left = ctxMenuAnchor.x;
-        let top = ctxMenuAnchor.y;
-        if (left + mw > vw - 8) left = Math.max(8, vw - mw - 8);
-        if (top + mh > vh - 8) top = Math.max(8, vh - mh - 8);
-        placeMenu(menu, left, top);
-        continue;
-      }
       const trigger = key
         ? (
           surface.querySelector(`[data-menu-toggle="${CSS.escape(key)}"]`)
           ?? surface.querySelector(`[data-ctx-menu="${CSS.escape(key)}"]`)
         )
         : menu.closest('.w-menu-wrap')?.querySelector('[data-a="menu_toggle"], [data-menu-toggle]');
-      if (!trigger) continue;
-      const tr = trigger.getBoundingClientRect?.();
-      if (!tr || (tr.width === 0 && tr.height === 0)) continue;
-      if (key) {
-        const bounds = menu.getBoundingClientRect();
-        const mw = bounds.width || 240;
-        const mh = bounds.height || 260;
-        const inLeftRail = !trigger.closest('.w-toolbar') && tr.left < 64 && tr.width <= 48 && vh - tr.bottom > 64;
-        let left = inLeftRail ? tr.right + 8 : tr.left;
-        let top = inLeftRail ? tr.top : tr.bottom + 6;
-        if (left + mw > vw - 8) left = Math.max(8, vw - mw - 8);
-        if (top + mh > vh - 8) top = Math.max(8, tr.top - mh - 6);
-        placeMenu(menu, left, top);
-      } else {
-        const rect = menu.getBoundingClientRect?.();
+      if (key && menu.classList.contains('w-ctx-popup')) {
+        const pointer = ctxMenuAnchor?.key === key ? ctxMenuAnchor : null;
+        const previous = menuAnchors.get(menu);
+        if (!previous || previous.trigger !== trigger || previous.pointer !== pointer) {
+          previous?.dispose();
+          menuAnchors.set(menu, watchMenu(menu, trigger, pointer));
+        }
+        menuAnchors.get(menu).place();
+      } else if (trigger) {
+        const tr = trigger.getBoundingClientRect();
+        const rect = menu.getBoundingClientRect();
         if (rect && rect.right > vw - 8) {
           menu.style.left = 'auto';
           menu.style.right = '0';
@@ -9081,6 +9145,7 @@ export function mountTilolangApp({
     if (ev.key === 'Escape' && surface.querySelector('.w-menu-wrap.open, .w-menu-popup[data-menu-for]')) {
       ev.preventDefault();
       const trigger = railMenu?.menu.parentElement.querySelector('button[data-a=menu_toggle]')
+        ?? menuAnchors.get(ev.target.closest('.w-ctx-popup'))?.trigger
         ?? surface.querySelector('.w-toolbar > button[data-menu-toggle][aria-expanded=true]');
       ctxMenuAnchor = null;
       sendWebCmd({kind: 'menu_close'});
@@ -9100,16 +9165,18 @@ export function mountTilolangApp({
         return;
       }
     }
-    if (ev.key === 'ArrowDown' || ev.key === 'ArrowUp') {
-      const menu = surface.querySelector('.w-menu-wrap.open > .w-menu-popup, .w-menu-popup[data-menu-for]')
+    const menuEnd = (ev.key === 'Home' || ev.key === 'End') && ev.target.matches('button, summary')
+      ? ev.target.closest('.w-menu-popup') : null;
+    if (menuEnd || ev.key === 'ArrowDown' || ev.key === 'ArrowUp') {
+      const menu = menuEnd ?? surface.querySelector('.w-menu-wrap.open > .w-menu-popup, .w-menu-popup[data-menu-for]')
         ?? surface.querySelector('details.w-overflow-menu[open] > .w-menu-popup');
       const items = menu ? [...menu.querySelectorAll('button:enabled, .w-menu-group > summary')]
         .filter(item => !item.matches('details.w-menu-group:not([open]) button')) : [];
       if (items.length > 0) {
         ev.preventDefault();
         const idx = items.indexOf(doc.activeElement);
-        const nextIdx = ev.key === 'ArrowDown'
-          ? (idx + 1) % items.length
+        const nextIdx = ev.key === 'Home' ? 0 : ev.key === 'End' ? items.length - 1
+          : ev.key === 'ArrowDown' ? (idx + 1) % items.length
           : (idx <= 0 ? items.length - 1 : idx - 1);
         items[nextIdx]?.focus();
         return;
@@ -9659,6 +9726,8 @@ export function mountTilolangApp({
       following.clear();
       for (const panel of panels.values()) panel.dispose();
       panels.clear();
+      for (const anchor of menuAnchors.values()) anchor.dispose();
+      menuAnchors.clear();
       emojiPicker?.close();
       flights?.dispose();
       pictures?.dispose();
