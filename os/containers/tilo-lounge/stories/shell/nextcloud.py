@@ -217,26 +217,55 @@ CONNECTED_PAGE = ("Account connected", "now be connected")
 SIGN_IN_STEPS = CONNECT_PAGE + LOGIN_FORM + GRANT_PAGE + CONNECTED_PAGE
 
 
-def page_owner(one):
-    """The person and the one focused Browser page in their held workspace."""
-    session = one.session
-    windows = session.windows(BROWSER)
-    if len(windows) != 1 or windows[0]["app_id"] != BROWSER or windows[0]["active"] is not True:
-        raise Failed("expected one focused Browser window")
-    window, = windows
-    state = session.state_dump()
-    workspace = window_workspace(session, window, state=state)
-    own = state["peers"]["own"]
-    actor = own["publisher"], own["user"]
-    if own["agent"] is not False or not all(isinstance(part, str) and part.strip() for part in actor):
-        raise Failed("missing Browser reader")
-    return workspace, window["resource"], window["item"], actor, window["window"], window["tab"]
+def page_owner(one, operation):
+    """Bind the visible Browser to the held layout and the current person.
+
+    Only fixed stages may leave this check. Window titles, layout ids and
+    control failures can contain private data even before the first page read.
+    """
+    check = "missing Browser window"
+    try:
+        session = one.session
+        windows = session.windows(BROWSER)
+        if not isinstance(windows, list) or not windows:
+            raise _UnverifiedPage(check)
+        if len(windows) != 1:
+            raise _UnverifiedPage("ambiguous Browser windows")
+        window, = windows
+        check = "unverified Browser window identity"
+        if window["app_id"] != BROWSER:
+            raise _UnverifiedPage(check)
+        if window["active"] is not True:
+            raise _UnverifiedPage("Browser window not focused")
+        check = "Browser surface not visible"
+        surface = window["surface"]
+        if surface["mapped"] is not True or surface["covered_by"] != []:
+            raise _UnverifiedPage(check)
+        # The page host answers an outline independently of the compositor's
+        # next buffer. Keep the stricter presentation check for interactions.
+        if operation != "read-page" and (surface["buffer"]["attached"] is not True
+                                         or surface["clip"] is not None):
+            raise _UnverifiedPage(check)
+        check = "unverified Browser workspace binding"
+        state = session.state_dump()
+        workspace = window_workspace(session, window, state=state)
+        check = "missing Browser reader"
+        own = state["peers"]["own"]
+        actor = own["publisher"], own["user"]
+        if own["agent"] is not False or not all(isinstance(part, str) and part.strip() for part in actor):
+            raise _UnverifiedPage(check)
+        check = "missing Browser page binding"
+        return workspace, window["resource"], window["item"], actor, window["window"], window["tab"]
+    except _UnverifiedPage:
+        raise
+    except (Failed, KeyError, TypeError, AttributeError, ValueError, IndexError):
+        raise _UnverifiedPage(check) from None
 
 
 def page_action(one, operation: str, owner=None) -> dict | None:
     """Resolve the exact page in view. A package, a matching title or a sibling cannot stand in."""
     if owner is None:
-        owner = page_owner(one)
+        owner = page_owner(one, operation)
     workspace, shown, item = owner[:3]
     peer, rows = live_listing(one.session, BROWSER, workspace)
     # Only the observation uses Browser's ordinary read. Never translate a legacy
@@ -257,6 +286,8 @@ def page_action(one, operation: str, owner=None) -> dict | None:
     contract = action["contract"]
     if (not isinstance(resource, str)
             or not re.fullmatch(r"tl:so\.tilo\.browser:[^/\s]+(?:/[^/\s]+)*", resource)
+            # Browser's root is a Browser, never the Page that offers read_page.
+            or re.fullmatch(r"tl:so\.tilo\.browser:root-[^/]+", resource)
             or shown not in (None, resource) or item not in (None, resource)
             or row["resource"]["id"] != resource or row["resource"]["kind"] != PAGE
             or action["resource_kind"] != PAGE
@@ -270,7 +301,7 @@ def page_action(one, operation: str, owner=None) -> dict | None:
             or not isinstance(action["params"], list)
             or any(param.get("required", False) is not False for param in action["params"])):
         raise Failed("expected an ordinary Browser page read")
-    if page_owner(one) != owner:
+    if page_owner(one, operation) != owner:
         raise Failed("the Browser page or its action changed")
     return row
 
@@ -291,9 +322,9 @@ def on_page(one, operation: str, args: dict | None = None):
         raise Failed("unknown Browser operation")
     if operation == "read-page" and args is not None:
         raise Failed("expected a page outline without arguments")
-    check = "unverified Browser window or reader"
+    owner = page_owner(one, operation)
+    check = "unverified Browser page control"
     try:
-        owner = page_owner(one)
         if operation == "read-page":
             # The caller already polls for the page's words within its own deadline.
             check = "unverified live Browser page action"

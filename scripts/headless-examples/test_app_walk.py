@@ -877,12 +877,12 @@ class BrowserStory(unittest.TestCase):
         with self.assertRaises(walk.Failed) as failure:
             self.wait_for_page(1)
         self.assertEqual(str(failure.exception), "Could not verify the Nextcloud sign-in page "
-                                                "(unverified Browser window or reader)")
+                                                "(missing Browser window)")
         self.assertEqual(len(self.calls), 1)
 
     def test_page_wait_distinguishes_an_unavailable_reader_offer_and_outline(self):
         for obj, change, reason, reads in (
-            (self.state, {"peers": None}, "unverified Browser window or reader", 0),
+            (self.state, {"peers": None}, "missing Browser reader", 0),
             (self.page, {"providers": []}, "unverified live Browser page action", 0),
             (self.page, {"rows": [self.row, self.row]}, "unverified live Browser page action", 0),
             (self.page, {"rows": []}, "no page read offered", 0),
@@ -896,6 +896,84 @@ class BrowserStory(unittest.TestCase):
                 self.assertEqual(str(failure.exception),
                                  f"Could not verify the Nextcloud sign-in page ({reason})")
                 self.assertEqual(len(self.calls), reads)
+
+    def test_browser_poll_reports_only_the_failed_binding_stage(self):
+        # The window carries a display label. Only the held tab can supply its workspace id.
+        # Even a label that looks exactly like another held workspace id is not an id.
+        self.window["workspace"] = OTHER_WORKSPACE
+        self.window["title"] = "https://example.invalid/private"
+        self.state["workspace_tree"]["workspaces"].append({"id": OTHER_WORKSPACE, "strips": []})
+        self.state["held_workspaces"].append({"workspace": OTHER_WORKSPACE})
+        self.value = {"ok": True, "outline": "Grant access"}
+        surface = self.window["surface"]
+        for obj, change, stage in (
+            (self.window, {"app_id": "browser"}, "unverified Browser window identity"),
+            (self.window, {"active": False}, "Browser window not focused"),
+            (surface, {"mapped": False}, "Browser surface not visible"),
+            (surface, {"covered_by": [[0, 0, 400, 300]]}, "Browser surface not visible"),
+            (self.window, {"tab": 42}, "unverified Browser workspace binding"),
+            (self.state, {"held_workspaces": []}, "unverified Browser workspace binding"),
+            (self.state["peers"]["own"], {"user": None}, "missing Browser reader"),
+        ):
+            with self.subTest(stage=stage), mock.patch.dict(obj, change):
+                with self.assertRaises(walk.Failed) as failure:
+                    self.wait_for_page()
+                self.assertEqual(str(failure.exception),
+                                 f"Could not verify the Nextcloud sign-in page ({stage})")
+        self.windows.append(dict(self.window, active=False, tab=6))
+        with self.assertRaisesRegex(walk.Failed, "ambiguous Browser windows"):
+            self.wait_for_page()
+        self.windows.pop()
+        self.assertEqual(self.calls, [])
+        self.assertEqual(self.wait_for_page(), "Grant access")
+        self.assertEqual(len(self.calls), 1)
+
+    def test_browser_outline_is_independent_of_presentation_but_controls_are_not(self):
+        self.value = {"ok": True, "outline": "Grant access"}
+        for change in ({"buffer": None}, {"buffer": {"attached": False}},
+                       {"clip": [0, 0, 400, 300]}):
+            with self.subTest(change=change), mock.patch.dict(self.window["surface"], change):
+                self.calls.clear()
+                self.assertEqual(self.wait_for_page(), "Grant access")
+                with mock.patch.object(self.story, "until") as wait, self.assertRaises(walk.Failed):
+                    self.story.on_page(self.one, "find-page-element", {"name": "Example"})
+                wait.assert_not_called()
+                self.assertEqual([call["target"]["address"]["action"] for call in self.calls],
+                                 ["read_page"])
+
+    def test_browser_poll_hides_transport_details_and_rechecks_the_visible_reader(self):
+        with mock.patch.object(self.session, "state_dump", side_effect=walk.Failed(
+                f"https://example.invalid/private account=Orchard secret=fictional {WORKSPACE}")):
+            with self.assertRaises(walk.Failed) as failure:
+                self.wait_for_page()
+            self.assertEqual(str(failure.exception), "Could not verify the Nextcloud sign-in page "
+                             "(unverified Browser workspace binding)")
+        self.assertEqual(self.calls, [])
+
+        def covered(request):
+            reply = self.control(request)
+            if "Invoke" in request.get("message", {}):
+                self.window["surface"]["covered_by"] = [[0, 0, 400, 300]]
+            return reply
+
+        self.session.control = covered
+        self.value = {"ok": True, "outline": "Grant access"}
+        with self.assertRaisesRegex(walk.Failed, "could not reverify the Browser page"):
+            self.wait_for_page()
+        self.assertEqual(len(self.calls), 1)
+
+    def test_browser_poll_rejects_a_reader_change_during_the_read(self):
+        def switched(request):
+            reply = self.control(request)
+            if "Invoke" in request.get("message", {}):
+                self.state["peers"]["own"]["publisher"] = "other-device"
+            return reply
+
+        self.session.control = switched
+        self.value = {"ok": True, "outline": "Grant access"}
+        with self.assertRaisesRegex(walk.Failed, "could not reverify the Browser page"):
+            self.wait_for_page()
+        self.assertEqual(len(self.calls), 1)
 
     def test_page_wait_requires_a_fresh_receipt_even_when_the_words_match(self):
         def delayed(request):
@@ -991,12 +1069,27 @@ class BrowserStory(unittest.TestCase):
 
     def test_a_page_without_a_saved_address_rejects_an_alias_even_with_matching_metadata(self):
         self.window["resource"] = None
-        for resource in ("", "browser.page", "tl:so.tilo.browser", "tl:so.tilo.other:story-page"):
+        browser = HERE.parents[1] / "apps/tl/browser"
+        source = (browser / "app.tl").read_text()
+        self.assertRegex(source, r"(?m)^root browser: Browser$")
+        self.assertRegex(source, r"action read_page\(\s*p: Page,")
+        root_type = re.search(r"(?m)^Browser = (\w+)$", (browser / "app.ids").read_text())[1]
+        root = f"tl:so.tilo.browser:root-{root_type}"
+        for resource in ("", "browser.page", "tl:so.tilo.browser", root,
+                         "tl:so.tilo.browser:root-other", "tl:so.tilo.other:story-page"):
             self.row["resource"]["id"] = resource
             self.row["action"]["address"]["resource"] = resource
             self.row["action"]["semantic_identity"]["key"] = resource
             self.assertEqual(self.story.page_says(self.one), "")
         self.assertEqual(self.calls, [])
+
+        # A Page below the root is still a separate resource.
+        child = f"{root}/story-page"
+        self.row["resource"]["id"] = child
+        self.row["action"]["address"]["resource"] = child
+        self.row["action"]["semantic_identity"]["key"] = child
+        self.assertEqual(self.story.page_says(self.one), "First section")
+        self.assertEqual(self.calls[0]["target"]["address"]["resource"], child)
 
     def test_refused_page_read_exposes_no_private_text(self):
         def refused(request):
