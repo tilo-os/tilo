@@ -2835,7 +2835,7 @@ impl HostedWorkspace {
         device: &super::MemberDevice,
         app: &str,
         writes: &[tilo_resource_store::Written],
-        action: Option<&collab_types::WorkspaceCommit>,
+        context: DraftContext<'_>,
     ) -> Result<Vec<collab_types::SignedOp>, Unkept> {
         let now = tilo_clock::wall();
         let write = writes.first().ok_or("a resource write writes no change")?;
@@ -2912,19 +2912,22 @@ impl HostedWorkspace {
                 founding,
                 snapshot,
                 sealed: Some(&keys),
-                commit: action,
+                commit: context.action,
                 running_version: true,
                 now: tilo_clock::wall(),
             },
         )
         .map_err(|error| error.to_string())?;
-        // A change larger than one frame is drafted as segments, each a write of its own, and
-        // each names the kinds the change writes.
-        let kinds: collab_types::claim::RecordKinds = writes
-            .iter()
-            .map(|write| (write.change.hash().0, self.resources.written_kinds(write)))
-            .filter(|(_, kinds)| !kinds.is_empty())
-            .collect();
+        // A split frame still names the kinds of the whole change.
+        let kinds = if let Some(history) = context.history {
+            history.kinds(&mut self.resources.store.lock(), writes)?
+        } else {
+            writes
+                .iter()
+                .map(|w| (w.change.hash().0, self.resources.written_kinds(w)))
+                .filter(|(_, kinds)| !kinds.is_empty())
+                .collect()
+        };
         // Signed once, where it is numbered: a drafted envelope is signed by nothing that
         // reads it before [`Self::admit_resource_write`] numbers it, and numbering signs what
         // the reserved sequence changed.
@@ -3480,7 +3483,7 @@ impl Workspaces {
                 &mut candidate,
                 device,
                 app,
-                (std::slice::from_ref(write), None),
+                (std::slice::from_ref(write), DraftContext::default()),
             )
             .await?;
         let kept = if still_live(hosted) {
@@ -3510,10 +3513,7 @@ impl Workspaces {
         candidate: &mut tilo_peer_state::StatePeer,
         device: &super::MemberDevice,
         app: &str,
-        (writes, action): (
-            &[tilo_resource_store::Written],
-            Option<&collab_types::WorkspaceCommit>,
-        ),
+        (writes, context): (&[tilo_resource_store::Written], DraftContext<'_>),
     ) -> Result<
         (
             Vec<collab_types::SignedOp>,
@@ -3527,7 +3527,7 @@ impl Workspaces {
         let now = tilo_clock::wall();
         hosted.may_start(author, (app, document), now)?;
         let mut envelopes = hosted
-            .draft_resource_document(candidate, device, app, writes, action)
+            .draft_resource_document(candidate, device, app, writes, context)
             .instrument(tracing::trace_span!("records.seal"))
             .await?;
         let line = (hosted.workspace_id(), app, document.as_str(), author);
@@ -3545,7 +3545,7 @@ impl Workspaces {
                 hosted,
                 candidate,
                 (app, author, now),
-                (writes, action),
+                (writes, context.action),
                 envelopes,
             )
             .await;
@@ -5273,9 +5273,11 @@ impl Workspaces {
         }
 
         // A batch the store refuses a step of writes none of its steps.
+        let history = HistoryMove::of(&command);
         let writes = tilo_resource_store::wire::draft(&mut self.store_of(&mut hosted), command)
             .map_err(|refused| refused.error.to_string())?;
-        self.keep_writes(hosted, device, app, writes, None).await
+        self.keep_draft(hosted, device, app, writes, None, history.as_ref())
+            .await
     }
 
     /// Check `writes` against the store as [`Self::check_batch_here`] does, unless they are one
@@ -5399,14 +5401,27 @@ impl Workspaces {
     /// [`Unkept::Keys`] when a write needs keys this device does not hold yet, before any of
     /// them is kept: the caller lets the lock go, waits for them and drafts the writes again
     /// ([`write_with_keys`]).
-    #[tracing::instrument(level = "trace", name = "records.keep_writes", skip_all)]
     pub(super) async fn keep_writes(
+        &self,
+        hosted: tokio::sync::OwnedMutexGuard<HostedWorkspace>,
+        device: std::sync::Arc<super::MemberDevice>,
+        app: &str,
+        writes: Vec<tilo_resource_store::Written>,
+        action: Option<collab_types::WorkspaceCommit>,
+    ) -> Result<collab_types::store::wire::Reply, Unkept> {
+        self.keep_draft(hosted, device, app, writes, action, None)
+            .await
+    }
+
+    #[tracing::instrument(level = "trace", name = "records.keep_writes", skip_all)]
+    async fn keep_draft(
         &self,
         mut hosted: tokio::sync::OwnedMutexGuard<HostedWorkspace>,
         device: std::sync::Arc<super::MemberDevice>,
         app: &str,
         mut writes: Vec<tilo_resource_store::Written>,
         action: Option<collab_types::WorkspaceCommit>,
+        history: Option<&HistoryMove>,
     ) -> Result<collab_types::store::wire::Reply, Unkept> {
         let app = app.to_owned();
         by_document(&mut writes);
@@ -5468,7 +5483,10 @@ impl Workspaces {
                 &device,
                 &app,
                 (&apps, &batches),
-                action.as_ref(),
+                DraftContext {
+                    action: action.as_ref(),
+                    history,
+                },
             )
             .instrument(tracing::trace_span!("records.admit"))
             .await?;
@@ -5591,7 +5609,7 @@ impl Workspaces {
         device: &super::MemberDevice,
         app: &str,
         (apps, batches): (&[String], &[&[tilo_resource_store::Written]]),
-        action: Option<&collab_types::WorkspaceCommit>,
+        context: DraftContext<'_>,
     ) -> Result<Vec<Vec<neighbour_wire::NeighbourMsg>>, Unkept> {
         let mut requests = Vec::with_capacity(batches.len());
         for (at, batch) in batches.iter().enumerate() {
@@ -5601,7 +5619,7 @@ impl Workspaces {
                     candidate,
                     device,
                     apps.get(at).map_or(app, String::as_str),
-                    (batch, action),
+                    (batch, context),
                 )
                 .await;
             match admitted {
@@ -5774,6 +5792,155 @@ impl Workspaces {
             }
         }
     }
+}
+
+/// Only a successful store draft spanning multiple requested steps can supply
+/// these links. A stamp on an ordinary write is no evidence of an inverse.
+struct HistoryMove {
+    invocation: String,
+    steps: Vec<String>,
+    actor: Option<tilo_actions::Acting>,
+}
+
+#[derive(Clone, Copy, Default)]
+struct DraftContext<'a> {
+    action: Option<&'a collab_types::WorkspaceCommit>,
+    history: Option<&'a HistoryMove>,
+}
+
+const UNIDENTIFIED: &str = "the write does not identify every record kind it changes";
+
+impl HistoryMove {
+    #[cfg(any(feature = "apps", feature = "agents"))]
+    fn of(command: &collab_types::store::wire::Command) -> Option<Self> {
+        let collab_types::store::wire::Command::UndoMany { invocations, stamp } = command else {
+            return None;
+        };
+        // A single step can split into several writes, including the removal
+        // or restoration of a child. The store verifies and attributes each
+        // target of that split. Only inverses of separate steps need to look
+        // through a staged predecessor to identify an unnamed field edit.
+        if invocations.len() < 2 {
+            return None;
+        }
+        Some(Self {
+            invocation: stamp.invocation.clone(),
+            steps: invocations.clone(),
+            actor: collab_types::claim::stamp_invoker(stamp).ok(),
+        })
+    }
+
+    /// The caller holds one store guard for the individual reads and the joint
+    /// resolution. The result owns its kinds and needs no lock during admission.
+    fn kinds(
+        &self,
+        store: &mut Store,
+        writes: &[tilo_resource_store::Written],
+    ) -> Result<collab_types::claim::RecordKinds, &'static str> {
+        let first = writes.first().ok_or(UNIDENTIFIED)?;
+        if writes
+            .iter()
+            .any(|w| w.doc != first.doc || w.readers != first.readers)
+        {
+            return Err(UNIDENTIFIED);
+        }
+        let known: collab_types::claim::RecordKinds = writes
+            .iter()
+            .map(|w| (w.change.hash().0, store.written_kinds(w)))
+            .filter(|(_, kinds)| !kinds.is_empty())
+            .collect();
+        if writes.len() < 2 || known.len() == writes.len() {
+            return Ok(known);
+        }
+        let held = store.document(&first.doc).ok_or(UNIDENTIFIED)?;
+        if first.change.deps() != held.get_heads()
+            || store.index().readers(&first.doc) != Some(first.readers.as_str())
+        {
+            return Err(UNIDENTIFIED);
+        }
+        let changes = self.ordered(held, writes)?;
+        let (resolved, missing) =
+            collab_types::claim::store_record_kinds_placed(&first.doc, Some(held), &changes);
+        if !missing.is_empty()
+            || resolved.len() != changes.len()
+            || known
+                .iter()
+                .any(|(hash, set)| resolved.get(hash) != Some(set))
+        {
+            return Err(UNIDENTIFIED);
+        }
+        Ok(resolved)
+    }
+
+    fn ordered(
+        &self,
+        held: &Automerge,
+        writes: &[tilo_resource_store::Written],
+    ) -> Result<Vec<AmChange>, &'static str> {
+        let actor = self.actor.as_ref().ok_or(UNIDENTIFIED)?;
+        let mut changes = Vec::with_capacity(writes.len());
+        let mut remaining = self.steps.iter();
+        for write in writes {
+            let stamp = collab_types::Stamp::of(&write.change).ok_or(UNIDENTIFIED)?;
+            let link = stamp.undoes.as_deref().ok_or(UNIDENTIFIED)?;
+            let target = stamp.context.as_ref().and_then(|c| c.resource.as_ref());
+            if self.invocation.is_empty()
+                || stamp.invocation != self.invocation
+                || link.is_empty()
+                || link == self.invocation
+                || !remaining.any(|step| step == link)
+                || &collab_types::claim::stamp_invoker(&stamp).map_err(|_| UNIDENTIFIED)? != actor
+                || changes
+                    .last()
+                    .is_some_and(|prev: &AmChange| write.change.deps() != [prev.hash()])
+                || !identified_fields(held, write, target)
+            {
+                return Err(UNIDENTIFIED);
+            }
+            changes.push(write.change.clone());
+        }
+        Ok(changes)
+    }
+}
+
+/// Only edits of existing fields can borrow a staged predecessor's placement.
+/// Neither a missing row nor conflicting kinds can be filled from a call.
+fn identified_fields(
+    held: &Automerge,
+    write: &tilo_resource_store::Written,
+    target: Option<&tilo_actions::ActionResource>,
+) -> bool {
+    let Some(touched) = collab_types::touch::touches(held, &write.doc, &write.change) else {
+        return false;
+    };
+    if touched.readers.is_some() || touched.resources.is_empty() {
+        return false;
+    }
+    touched.resources.iter().all(|(id, part)| {
+        let key = format!("{}{id}", collab_types::claim::STORE_RECORD);
+        let Ok(rows) = held.get_all(ROOT, key) else {
+            return false;
+        };
+        let [(_, row)] = rows.as_slice() else {
+            return false;
+        };
+        let Ok(kinds) = held.get_all(row, collab_types::claim::STORE_RECORD_KIND) else {
+            return false;
+        };
+        let [(value, _)] = kinds.as_slice() else {
+            return false;
+        };
+        let Some(kind) = value.as_str().filter(|k| !k.is_empty()) else {
+            return false;
+        };
+        !part.made
+            && !part.removed
+            && !part.placed
+            && part.retyped_from.is_none()
+            && !part.fields.is_empty()
+            && part.kind.as_deref() == Some(kind)
+            && target.is_none_or(|r| r.id == *id && r.kind == kind)
+    })
 }
 
 /// Whether `writes`, `whole` when they are no part of an action whose other writes come apart, are
@@ -7313,6 +7480,117 @@ fn made_already(
 // the members around it (`agents`, for the device the sealed fixtures make).
 #[cfg(all(test, feature = "apps", feature = "agents"))]
 mod tests;
+
+#[cfg(all(test, any(feature = "apps", feature = "agents")))]
+mod history_kind_tests {
+    use super::{HistoryMove, Store, UNIDENTIFIED};
+    use collab_types::store::{Cell, Resource, wire::Command};
+    use std::collections::{BTreeMap, BTreeSet};
+    use tilo_resource_store::{Stamp, wire};
+
+    fn call(verb: &str, invocation: &str) -> Stamp {
+        Stamp {
+            invoker: "09".repeat(32),
+            verb: verb.to_owned(),
+            invocation: invocation.to_owned(),
+            ..Stamp::default()
+        }
+    }
+
+    fn note(title: &str, topic: &str) -> Resource {
+        Resource {
+            parent: Some("notebook".to_owned()),
+            readers: "*".to_owned(),
+            order: None,
+            fields: BTreeMap::from([
+                ("title".to_owned(), Cell::One(title.into())),
+                ("topic".to_owned(), Cell::One(topic.into())),
+            ]),
+            read: None,
+        }
+    }
+
+    #[test]
+    fn history_kinds_require_the_exact_draft_and_held_predecessor() {
+        let mut store = Store::new("5d2e7c1a-9b3f-4e8d-a6c4-1f0b2e3d4c5a");
+        for (verb, step, title, topic) in [
+            ("make", "start", "Walk", ""),
+            ("retitle", "one", "Bay", ""),
+            ("tag", "two", "Bay", "Hiking"),
+        ] {
+            store
+                .put("Note", "lantern", note(title, topic), &call(verb, step))
+                .unwrap();
+        }
+        let command = Command::UndoMany {
+            invocations: vec!["two".into(), "one".into()],
+            stamp: call("$undo", "back"),
+        };
+        let history = HistoryMove::of(&command).unwrap();
+        let writes = wire::draft(&mut store, command).unwrap();
+        let [first, second] = writes.as_slice() else {
+            panic!("each invocation has one inverse");
+        };
+        let doc = &first.doc;
+        let before = store.document(doc).unwrap().save();
+        let index = store.snapshot(doc).unwrap();
+        assert!(store.written_kinds(second).is_empty());
+        let expected = writes
+            .iter()
+            .map(|w| (w.change.hash().0, BTreeSet::from(["Note".to_owned()])))
+            .collect();
+        assert_eq!(history.kinds(&mut store, &writes), Ok(expected));
+        let refused = |history: &HistoryMove, store: &mut Store, batch: &[_]| {
+            assert_eq!(history.kinds(store, batch), Err(UNIDENTIFIED));
+        };
+        let wrong = tilo_actions::ActionResource {
+            id: "lantern".into(),
+            kind: "Tag".into(),
+            label: String::new(),
+        };
+        let held = store.document(doc).unwrap();
+        assert!(!super::identified_fields(held, second, Some(&wrong)));
+        assert!(!super::identified_fields(
+            &automerge::Automerge::new(),
+            second,
+            None
+        ));
+        let mut other = writes.clone();
+        other[1].readers = "other".into();
+        refused(&history, &mut store, &other);
+        other[1] = second.clone();
+        other[1].doc = "*/elsewhere#0".into();
+        refused(&history, &mut store, &other);
+        refused(&history, &mut store, &[second.clone(), first.clone()]);
+        refused(&history, &mut store, &[first.clone(), first.clone()]);
+        for mut stamp in [call("$undo", "back"), call("$undo", "elsewhere")] {
+            if stamp.invocation == "back" {
+                stamp.invoker = "10".repeat(32);
+            }
+            let other = HistoryMove::of(&Command::UndoMany {
+                invocations: history.steps.clone(),
+                stamp,
+            })
+            .unwrap();
+            refused(&other, &mut store, &writes);
+        }
+        assert_eq!(store.document(doc).unwrap().save(), before);
+        assert_eq!(store.snapshot(doc).unwrap(), index);
+        store
+            .put(
+                "Note",
+                "lantern",
+                note("Later", "Hiking"),
+                &call("retitle", "three"),
+            )
+            .unwrap();
+        let later = store.document(doc).unwrap().save();
+        let index = store.snapshot(doc).unwrap();
+        refused(&history, &mut store, &writes);
+        assert_eq!(store.document(doc).unwrap().save(), later);
+        assert_eq!(store.snapshot(doc).unwrap(), index);
+    }
+}
 
 // The origin's write is the platform's own, and no app action makes it: a test of who may
 // author one, and where, without a workspace's whole governance around it.

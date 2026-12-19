@@ -2265,4 +2265,433 @@ action ran(b: Bridge, at: Text) {
             );
         }
     }
+
+    type NoteFields = std::collections::BTreeMap<
+        (String, String),
+        std::collections::BTreeMap<String, serde_json::Value>,
+    >;
+
+    fn notes_snapshot(o: &mut crate::records::Opened) -> Result<NoteFields, String> {
+        use tilolang_tilo::runtime::{
+            ResourceRef,
+            store::{FieldSpec, Store, field_json},
+        };
+        let root = o.open_root()?;
+        let store = o.host().store();
+        let types = store
+            .kinds()
+            .types()
+            .filter(|t| t.app == "so.tilo.notes")
+            .cloned()
+            .collect::<Vec<_>>();
+        let mut all = std::collections::BTreeMap::new();
+        for ty in types {
+            let mut ids = store.resources_of(&ty.id).map_err(|_| "list".to_owned())?;
+            if ty.id == root.ty && !ids.contains(&root.id_string()) {
+                ids.push(root.id_string());
+            }
+            for id in ids {
+                let at = ResourceRef::parse_id(&id, ty.id.clone()).ok_or("invalid record id")?;
+                let mut fields = std::collections::BTreeMap::new();
+                for (key, field) in &ty.fields {
+                    let v = store
+                        .read(
+                            &at,
+                            &FieldSpec {
+                                id: key.clone(),
+                                kind: field.kind,
+                            },
+                        )
+                        .map_err(|_| format!("read {}.{}", ty.name, field.name))?;
+                    fields.insert(field.name.clone(), field_json(&v));
+                }
+                all.insert((ty.name.clone(), id), fields);
+            }
+        }
+        if !store.pending_effects().is_empty() {
+            return Err("Notes has pending effects".to_owned());
+        }
+        Ok(all)
+    }
+
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    enum TagCase {
+        Existing,
+        First,
+        FirstThenRetitle,
+    }
+
+    fn note_resource(
+        packs: &crate::records::Packages,
+        (kind, id): &(String, String),
+    ) -> tilolang_tilo::runtime::ResourceRef {
+        let ty = packs
+            .0
+            .last()
+            .unwrap()
+            .meta
+            .types
+            .iter()
+            .find(|t| t.name == *kind)
+            .unwrap();
+        tilolang_tilo::runtime::ResourceRef::parse_id(id, ty.id.clone()).unwrap()
+    }
+
+    fn check_text(value: &serde_json::Value, expected: &str) {
+        let fields = value.as_object().unwrap();
+        assert_eq!(fields.len(), 1);
+        assert_eq!(fields.values().next().unwrap(), expected);
+    }
+
+    fn check_tag_effects(
+        prior: &NoteFields,
+        after: &NoteFields,
+        note: &(String, String),
+        case: TagCase,
+    ) {
+        let existing = case == TagCase::Existing;
+        let tags = |s: &NoteFields| s.keys().filter(|(kind, _)| kind == "Tag").count();
+        assert_eq!(tags(prior), if existing { 2 } else { 1 });
+        assert_eq!(tags(after), 2);
+        assert_eq!(prior[note]["tags"], serde_json::json!({"keys": []}));
+        assert_eq!(after[note]["tags"], serde_json::json!({"keys": ["Hiking"]}));
+        check_text(&prior[note]["title"], "Lantern plan");
+        let mut expected = prior.clone();
+        let fields = expected.get_mut(note).unwrap();
+        fields.insert("tags".into(), after[note]["tags"].clone());
+        if existing {
+            check_text(&after[note]["title"], "Bay route");
+            fields.insert("title".into(), after[note]["title"].clone());
+        } else {
+            let (tag, row) = after.iter().find(|(k, _)| !prior.contains_key(*k)).unwrap();
+            assert_eq!(tag.0, "Tag");
+            check_text(&row["name"], "Hiking");
+            expected.insert(tag.clone(), row.clone());
+            let book = prior.keys().find(|(kind, _)| kind == "Notebook").unwrap();
+            let listing = expected.get_mut(book).unwrap().get_mut("tags").unwrap();
+            let items = listing["items"].as_array_mut().unwrap();
+            assert_eq!(items.len(), 1);
+            items.push(tilolang_tilo::runtime::store::item_of(&tag.1).into());
+        }
+        assert_eq!(expected, *after);
+    }
+
+    async fn edit_tagged_note(
+        ws: &Workspaces,
+        team: &str,
+        packs: &crate::records::Packages,
+        person: &str,
+        who: &tilo_actions::Actor,
+        case: TagCase,
+    ) -> (tilolang_tilo::runtime::ResourceRef, NoteFields, NoteFields) {
+        use tilolang_tilo::runtime::Value;
+        let package = "so.tilo.notes";
+        macro_rules! invoke {
+            ($act:literal,$args:expr) => {{
+                let actor = who.clone();
+                with_tl_record(ws, team, packs, (who.clone(), person), move |o| {
+                    let root = o.open_root()?;
+                    o.invoke(&actor, (package, $act), ($args)(root), None)
+                        .map(drop)
+                })
+                .await
+            }};
+        }
+        let existing = case == TagCase::Existing;
+        invoke!("new_note", |root| vec![
+            Value::resource(&root),
+            Value::text(if existing {
+                "Lantern plan"
+            } else {
+                "Juniper plan"
+            }),
+            Value::text("Walk south"),
+            Value::none(),
+            Value::none()
+        ])
+        .unwrap();
+        let snapshot = || with_tl_record(ws, team, packs, (who.clone(), person), notes_snapshot);
+        let initial = snapshot().await.unwrap();
+        let key = initial.keys().find(|(kind, _)| kind == "Note").unwrap();
+        let note = note_resource(packs, key);
+        if !existing {
+            let target = note.clone();
+            invoke!("retitle", |_| vec![
+                Value::resource(&target),
+                Value::text("Lantern plan")
+            ])
+            .unwrap();
+        }
+        invoke!("new_tag", |root| vec![
+            Value::resource(&root),
+            Value::text("Orchard")
+        ])
+        .unwrap();
+        if existing {
+            invoke!("new_tag", |root| vec![
+                Value::resource(&root),
+                Value::text("Hiking")
+            ])
+            .unwrap();
+        }
+        let prior = snapshot().await.unwrap();
+        let target = note.clone();
+        if existing {
+            invoke!("retitle", |_| vec![
+                Value::resource(&target),
+                Value::text("Bay route")
+            ])
+            .unwrap();
+        } else {
+            assert!(invoke!("tag", |_| vec![Value::resource(&target), Value::text(" ")]).is_err());
+            assert_eq!(snapshot().await.unwrap(), prior);
+        }
+        let tagged = note.clone();
+        invoke!("tag", |_| vec![
+            Value::resource(&tagged),
+            Value::text("Hiking")
+        ])
+        .unwrap();
+        let after = snapshot().await.unwrap();
+        check_tag_effects(&prior, &after, key, case);
+        (note, prior, after)
+    }
+
+    fn check_note_history(
+        packs: &crate::records::Packages,
+        note: &tilolang_tilo::runtime::ResourceRef,
+        who: &tilo_actions::Actor,
+        versions: &[tilolang_tilo::runtime::store::Version],
+        expected_steps: u32,
+    ) {
+        let mut steps = std::collections::BTreeSet::new();
+        let mut edits = Vec::new();
+        for version in versions {
+            if version.action == tilolang_tilo::runtime::store::STEP_ACTION {
+                assert!(steps.insert(&version.change));
+            } else if let Some(name) = packs.action_name(&version.action)
+                && matches!(name.as_str(), "retitle" | "tag")
+            {
+                edits.push(name);
+            } else {
+                continue;
+            }
+            assert_eq!(version.who.as_ref(), Some(who));
+            assert_eq!(version.resource, note.id_string());
+            assert!(!version.change.is_empty());
+        }
+        edits.sort();
+        assert_eq!(edits, ["retitle", "tag"]);
+        assert_eq!(steps.len(), usize::try_from(expected_steps).unwrap());
+    }
+
+    fn check_note_move(
+        result: Result<u32, String>,
+        saved: &NoteFields,
+        states: (&NoteFields, &NoteFields),
+        case: TagCase,
+        redo: bool,
+    ) {
+        let (prior, after) = states;
+        let (before, next) = if redo { (prior, after) } else { (after, prior) };
+        if let Err(error) = &result {
+            assert_eq!(saved, before);
+            let step = if redo { "Redo" } else { "Undo" };
+            let why = if error.contains("claims no kind") {
+                "missing kind claim"
+            } else if error.contains("identify every record kind") {
+                "incomplete record kinds"
+            } else {
+                "other refusal"
+            };
+            panic!("{step} refused with records unchanged ({why})");
+        }
+        let two = case == TagCase::Existing && !redo;
+        assert_eq!(result.unwrap(), if two { 2 } else { 1 });
+        assert_eq!(saved, next);
+    }
+
+    fn keep_later_title(
+        note: &tilolang_tilo::runtime::ResourceRef,
+        prior: &mut NoteFields,
+        after: &mut NoteFields,
+        later: &NoteFields,
+    ) {
+        let key = ("Note".to_owned(), note.id_string());
+        let title = &later[&key]["title"];
+        check_text(title, "New route");
+        for fields in [prior, &mut *after] {
+            fields
+                .get_mut(&key)
+                .unwrap()
+                .insert("title".into(), title.clone());
+        }
+        assert_eq!(later, after);
+    }
+
+    // A first use changes the Note and creates a Tag under the same invocation.
+    // Reusing a Tag instead follows an independent retitle of the same Note.
+    fn first_tag_invocation(
+        o: &crate::records::Opened,
+        packs: &crate::records::Packages,
+        who: &tilo_actions::Actor,
+        note: &tilolang_tilo::runtime::ResourceRef,
+        tag: &tilolang_tilo::runtime::ResourceRef,
+    ) -> String {
+        use tilolang_tilo::runtime::store::Store as _;
+        let mut invocation = None;
+        for (at, action, kind) in [(note, "tag", "changed"), (tag, "new_tag", "created")] {
+            let expected = packs.action_id(action).unwrap();
+            let versions = o.host().store().versions(at).unwrap();
+            let mut matching = versions.iter().filter(|v| v.action == expected);
+            let version = matching.next().unwrap();
+            assert!(matching.next().is_none());
+            assert_eq!(version.who.as_ref(), Some(who));
+            assert_eq!(version.resource, at.id_string());
+            assert_eq!(version.kind.word(), kind);
+            assert!(!version.change.is_empty());
+            let step = version.invocation.as_ref().unwrap();
+            assert!(!step.is_empty());
+            assert_eq!(invocation.get_or_insert_with(|| step.clone()), step);
+        }
+        invocation.unwrap()
+    }
+
+    fn move_note(
+        o: &crate::records::Opened,
+        who: &tilo_actions::Actor,
+        case: TagCase,
+        linked: Option<&str>,
+        redo: bool,
+    ) -> Result<u32, String> {
+        let store = o.host().store();
+        match (case, redo) {
+            (TagCase::Existing, false) => store.undo_steps(2, Some(who)),
+            (TagCase::Existing, true) => store.redo_steps(1, Some(who)),
+            (TagCase::First, false) => store.undo_last(Some(who)).map(u32::from),
+            (TagCase::FirstThenRetitle, false) => store.undo_own(linked.unwrap(), who).map(|()| 1),
+            (_, true) => store.redo_last(Some(who)).map(u32::from),
+        }
+        .map_err(|e| e.to_string())
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn two_note_edits_undo_and_redo_as_one_move_after_reopen() {
+        note_history(TagCase::Existing).await;
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn first_tag_cross_last() {
+        note_history(TagCase::First).await;
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn first_tag_cross_later_title() {
+        note_history(TagCase::FirstThenRetitle).await;
+    }
+
+    fn notes_packages() -> crate::records::Packages {
+        let apps = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../apps/tl");
+        let (built, platform) = tilolang_tilo::platform::compile(
+            &apps.join("notes"),
+            std::slice::from_ref(&apps),
+            &mut tilolang_tilo::tilolang::OsEntropy::default(),
+        )
+        .unwrap();
+        crate::records::Packages::of(built.into_iter().map(|b| b.compiled).collect(), &platform)
+    }
+
+    async fn note_history(case: TagCase) {
+        use tilo_workspace_service::workspaces::fixtures::test_host_holding;
+        use tilolang_tilo::runtime::{Value, store::Store as _};
+        tilo_workspace_service::workspaces::fixtures::decide_as_a_daemon();
+        let packs = notes_packages();
+        let app = packs.app().to_owned();
+        let dir = tempfile::tempdir().unwrap();
+        let (key_device, owner) = hosting_device();
+        let keys = Arc::default();
+        let server = test_host_holding(dir.path(), &key_device, &owner, Arc::clone(&keys)).await;
+        let ws = server.workspaces().clone();
+        ws.provide_tilolang(crate::host()).unwrap();
+        tilo_app_host::test_support::decide_record_reads(&ws);
+        ws.declare_package_surface(&app, &packs.surface(&app).unwrap());
+        let team = ws.create("Juniper").await.unwrap().workspace;
+        tilo_workspace_service::workspaces::fixtures::install_app(&ws, &team, &app)
+            .await
+            .unwrap();
+        let person = hex::encode(owner.user_public_key);
+        let who = member(tilo_actions::MemberId::person(person.clone()));
+        let (note, mut prior, mut after) =
+            edit_tagged_note(&ws, &team, &packs, &person, &who, case).await;
+        drop(ws);
+        server.shutdown().await;
+        macro_rules! work {
+            ($ws:expr,$task:expr) => {
+                with_tl_record(&$ws, &team, &packs, (who.clone(), &person), $task).await
+            };
+        }
+        for (phase, expected_steps) in [0, 2, 4].into_iter().enumerate() {
+            let server =
+                test_host_holding(dir.path(), &key_device, &owner, Arc::clone(&keys)).await;
+            let ws = server.workspaces().clone();
+            ws.provide_tilolang(crate::host()).unwrap();
+            tilo_app_host::test_support::decide_record_reads(&ws);
+            ws.declare_package_surface(&app, &packs.surface(&app).unwrap());
+            ws.workspace(&team).await.unwrap();
+            let redo = phase == 1;
+            let stored = work!(ws, notes_snapshot).unwrap();
+            assert_eq!(&stored, if redo { &prior } else { &after });
+            let at = note.clone();
+            let mut linked = None;
+            if case == TagCase::Existing {
+                let versions = work!(ws, move |o| {
+                    o.host().store().versions(&at).map_err(|e| e.to_string())
+                })
+                .unwrap();
+                check_note_history(&packs, &note, &who, &versions, expected_steps);
+            } else if phase == 0 {
+                let new_tag = after.keys().find(|k| !prior.contains_key(*k)).unwrap();
+                let tag = note_resource(&packs, new_tag);
+                let packages = packs.clone();
+                let by = who.clone();
+                linked = Some(
+                    work!(ws, move |o| Ok(first_tag_invocation(
+                        o, &packages, &by, &at, &tag
+                    )))
+                    .unwrap(),
+                );
+                if case == TagCase::FirstThenRetitle {
+                    let by = who.clone();
+                    let at = note.clone();
+                    work!(ws, move |o| {
+                        let args = vec![Value::resource(&at), Value::text("New route")];
+                        o.invoke(&by, ("so.tilo.notes", "retitle"), args, None)
+                            .map(drop)
+                    })
+                    .unwrap();
+                    let later = work!(ws, notes_snapshot).unwrap();
+                    keep_later_title(&note, &mut prior, &mut after, &later);
+                }
+            }
+            if phase < 2 {
+                let by = who.clone();
+                let step = linked.clone();
+                let count = work!(ws, move |o| move_note(o, &by, case, step.as_deref(), redo));
+                let saved = work!(ws, notes_snapshot).unwrap();
+                check_note_move(count, &saved, (&prior, &after), case, redo);
+                if !redo && let Some(original) = linked {
+                    let by = who.clone();
+                    let twice = work!(ws, move |o| {
+                        o.host()
+                            .store()
+                            .undo_own(&original, &by)
+                            .map_err(|e| e.to_string())
+                    });
+                    assert!(twice.is_err());
+                    assert_eq!(work!(ws, notes_snapshot).unwrap(), saved);
+                }
+            }
+            server.shutdown().await;
+        }
+    }
 }
