@@ -188,6 +188,22 @@ export const WINDOW_TABS_CSS = `
 
 /** The same desktop.window and desktop:chrome actions the shell emits.
  * Only mounted local windows in this group are valid action receivers. */
+export function focusLauncherTab(groups, pressed, activate) {
+  const resource = String(pressed.resource ?? '').replace(/^tl:so\.tilo\.session:/, '');
+  const owners = [];
+  for (const [slug, group] of groups) {
+    for (const tab of group.readings?.(true) ?? []) {
+      if (tab.opens_tabs && resource === 'desktop:tab:' + tab.key) owners.push([slug, group]);
+    }
+  }
+  if (owners.length !== 1) return false;
+  const [[slug, group]] = owners;
+  activate(slug);
+  // Activation can remount a group or retire its session. The normal
+  // session handler rechecks visibility, admission and the live key.
+  return groups.get(slug) === group && group.session({...pressed, action:'focus'});
+}
+
 export function mountWindowGroup({container, client, app, locale, saved, mount, changed, dispatch, mayOpen}) {
   const doc = container.ownerDocument, win = doc.defaultView, peer = client.peer;
   const group = 'web-' + win.crypto.randomUUID();
@@ -290,12 +306,12 @@ export function mountWindowGroup({container, client, app, locale, saved, mount, 
     const name = url ? say('from', 'From { $site }', {site:new URL(url).host}) : say('new', 'New tab');
     return tab.number + ' · ' + name;
   }
-  function readings() {
-    if (!usable()) return [];
+  function readings(forLauncher = false) {
+    if (disposed || !allowed() || (!visible && !forLauncher)) return [];
     let behind = 0;
     return tabs.map(tab => ({
       key:tab.key, group_key:group, title:caption(tab), opens_tabs:true,
-      tab_index:tab === current ? 0 : ++behind, focused:tab === current,
+      tab_index:tab === current ? 0 : ++behind, focused:visible && tab === current,
     }));
   }
   function canRepeat(tab) {

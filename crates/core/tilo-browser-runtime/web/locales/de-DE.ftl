@@ -212,6 +212,7 @@ stage-close = Zweite Ansicht schließen
 stage-resize = Größe der Ansichten ändern
 stage-unavailable = Dieser Eintrag ist nicht verfügbar. Prüfe deinen Zugriff oder versuche es erneut.
 window-tabs = Tabs
+window-unavailable = Dieses Fenster ist nicht verfügbar.
 window-new = Neuer Tab
 window-close = Tab { $name } schließen
 window-from = Von { $site }

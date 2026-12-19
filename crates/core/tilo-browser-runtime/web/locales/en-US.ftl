@@ -219,6 +219,7 @@ stage-close = Close side view
 stage-resize = Resize views
 stage-unavailable = This item is unavailable. Check your access or try again.
 window-tabs = Tabs
+window-unavailable = This window is unavailable.
 window-new = New tab
 window-close = Close tab { $name }
 window-from = From { $site }

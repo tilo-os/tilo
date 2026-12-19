@@ -9327,6 +9327,61 @@ test('Browser keeps the trusted focused address through submit dispatch', async 
   assert.deepEqual(await tab.evaluate('[submissions, document.querySelector("iframe").src === location.origin + "/index.html"]'), [2, true]);
 });
 
+
+test('mounted shell searches Browser from Notes and restores exact tab focus', async t => {
+  const tab = await fixture(t, `
+    let id = 0;
+    export default function init() {}
+    export function web_open_app(_, path) {
+      return JSON.stringify({ok:true,handle:++id,body:path.endsWith('/browser') ?
+        '<input class="w-input" data-record="page" data-k="start" data-submit="1" data-a="edit">' : '<nav></nav>'});
+    }
+    export function web_act(_,raw) {
+      const cmd = JSON.parse(raw);
+      if (cmd.key !== 'restore') return '{"ok":true}';
+      return JSON.stringify({ok:true,pressed:[{app:'so.tilo.session',action:'focus',
+        workspace:window.scope, resource:'desktop:tab:' + window.want}]});
+    }
+    export function web_set_reading(_,name,raw) {
+      if (name === 'session:windows') window.rows = JSON.parse(raw).all;
+      if (name === 'desktop:overlays' && JSON.parse(raw).here === 'launcher')
+        return JSON.stringify({ok:true,body:'<button data-ev="press" data-k="restore">Restore</button>'});
+      return '{"ok":true}';
+    }
+    export function web_close_app() {}
+  `, {'apps/tl/browser/app.tl':'app so.tilo.browser "Browser" ()',
+      'apps/tl/shell/app.tl':'app so.tilo.shell "Shell" ()',
+      'apps/tl/notes/app.tl':'app so.tilo.notes "Notes" ()'});
+  await tab.evaluate(`(async () => {
+    const {mountWebShell} = await import('/shell/host.mjs');
+    const workspace = 'meadow';
+    const peer = {workspace,userPublicKey:'reader',resourceScope:{workspace,hostDevice:'host',origin:location.origin},
+      getSnapshot:()=>({deviceId:'here',phase:'ready',health:{transport:{phase:'connected',authenticated:true}}}),
+      actions:{catalogue:async()=>({rows:[]}),read:async(app,key)=>key==='workspace/members' ?
+        {value:{people:[{actor:{member:{person:'reader'}},removed:false,role:'owner'}]}} : {records:[]}}};
+    window.shell = mountWebShell({peer,route:{app:'browser'}});
+  })()`);
+  await tab.waitFor('window.rows?.some(row=>row.opens_tabs)',{timeout:5000});
+  await tab.evaluate('window.want=rows[0].key; document.querySelector(".w-window-bar > button.w-window-icon").focus()');
+  await tab.send('Input.dispatchKeyEvent',{type:'keyDown',key:'Enter',code:'Enter',windowsVirtualKeyCode:13,text:'\r'});
+  await tab.waitFor('rows.length===2',{timeout:5000});
+  await tab.evaluate('shell.openApp("notes")');
+  await tab.waitFor('rows.length===1 && rows[0].origin_app==="notes"',{timeout:5000});
+  await tab.send('Input.dispatchKeyEvent',{type:'rawKeyDown',key:'k',modifiers:2});
+  await tab.waitFor('document.querySelector("[data-k=restore]")',{timeout:5000});
+  assert.deepEqual(await tab.evaluate('rows.map(r=>[r.origin_app,r.focused])'),[['notes',true],['browser',false],['browser',false]]);
+  await tab.evaluate('window.scope="retired"; document.querySelector("[data-k=restore]").click()');
+  await tab.evaluate('new Promise(resolve => requestAnimationFrame(() => resolve(true)))');
+  assert.equal(await tab.evaluate('rows.find(r=>r.focused)?.origin_app'), 'notes');
+  await tab.evaluate('window.scope="meadow"; window.live=want; window.want="closed"; document.querySelector("[data-k=restore]").click()');
+  await tab.waitFor('document.body.innerText.includes("This window is unavailable.")',{timeout:5000});
+  assert.equal(await tab.evaluate('rows.find(r=>r.focused)?.origin_app'), 'notes');
+  await tab.evaluate('window.want=live; document.querySelector("[data-k=restore]").click()');
+  await tab.waitFor('document.activeElement.id===want && document.activeElement.ariaSelected==="true"',{timeout:5000});
+  assert.equal(await tab.evaluate('rows.find(r=>r.focused)?.key===want'),true);
+  await tab.evaluate('shell.dispose()');
+});
+
 async function browserTabs(t, sandbox = '', {barWithoutNotice = false} = {}) {
   const tab = await fixture(t, `
     let id = 0;
@@ -12872,4 +12927,42 @@ test('workspace notices never hold up a page or follow a later operation, owner 
   assert.match(notices.denied, /Mitglieder.*Eigentümer/);
   assert.match(notices.offline, /Mitglieder.*Verbindung/);
   assert.deepEqual(await tab.evaluate('[notices.length, writes]'), [2,0]);
+});
+
+test('global launcher focuses a live background tab by key and rejects stale or ambiguous owners', async t => {
+  const {tab, key} = await browserTabs(t);
+  await tab.evaluate('newTab().focus()');
+  await key('Enter');
+  await tab.waitFor('views.readings().length === 2', {timeout:5000});
+  assert.deepEqual(await tab.evaluate(`(async () => {
+    const {focusLauncherTab} = await import('/shell/window-tabs.mjs');
+    const [first, second] = views.readings();
+    const groups = new Map([['browser', views], ['notes', {}]]);
+    const press = {resource:'tl:so.tilo.session:desktop:tab:' + first.key};
+    let activations = 0;
+    window.choose = () => focusLauncherTab(groups, press, () => {
+      ++activations;
+      views.setVisible(true);
+    });
+    views.setVisible(false);
+    const rows = views.readings(true);
+    const hidden = [views.readings().length, rows.length, rows.some(row => row.focused),
+      views.session({...press, action:'focus'})];
+    groups.set('duplicate', {readings:() => [{...first, title:second.title}]});
+    const ambiguous = choose();
+    groups.delete('duplicate');
+    groups.set('other', {readings:() => [{...first, key:'other'}]});
+    const chosen = choose();
+    const focused = views.readings().find(row => row.focused)?.key === first.key &&
+      document.activeElement === document.querySelector('.w-window-tab [role=tab][aria-selected=true]');
+    views.session({...press, action:'close-tab'});
+    views.setVisible(false);
+    const stale = choose();
+    recheck();
+    const pending = views.readings(true).length;
+    answer(false);
+    return [...hidden, ambiguous, chosen, focused, stale, activations, pending];
+  })()`), [0, 2, false, false, false, true, true, false, 1, 0]);
+  await tab.waitFor('document.querySelector(".w-window-bar").hidden', {timeout:5000});
+  assert.deepEqual(await tab.evaluate('[views.readings(true).length, choose()]'), [0, false]);
 });

@@ -6,13 +6,13 @@
  * live to the workspace `peer` via `client.mjs`.
  */
 
-import {arrivalLocale} from '../arrival.mjs';
+import {arrivalLocale, localeMessages, localized} from '../arrival.mjs';
 import {createWorkspaceClient, normalizeAppId} from './client.mjs';
 import {openWorkspaceCommand, workspaceCommands} from './workspace-commands.mjs';
 import {openNativeEditor} from './native-editor.mjs';
 import {followVisibleViewport} from './visible-viewport.mjs';
 import {workspaceStage, STAGE_CSS} from './stage.mjs';
-import {keepQuestion, mountWindowGroup, takeWindowGroup, WINDOW_TABS_CSS} from './window-tabs.mjs';
+import {focusLauncherTab, keepQuestion, mountWindowGroup, takeWindowGroup, WINDOW_TABS_CSS} from './window-tabs.mjs';
 import {sharedPages, SHARED_PAGES_CSS} from './shared-pages.mjs';
 import {
   applyAccentToken,
@@ -1158,7 +1158,9 @@ export function mountWebShell({
       ++searchSeq;
       clearSearch();
     }
+    const refreshWindows = overlayHere === 'launcher' || surface === 'launcher';
     overlayHere = surface;
+    if (refreshWindows) publishWindows();
     railSlot.toggleAttribute('data-launcher', surface === 'apps' || surface === 'launcher');
     // The rail covers both panes. Neither may take the keyboard while the
     // launcher is visible, even if a pending edit finishes underneath it.
@@ -1304,56 +1306,64 @@ export function mountWebShell({
     return `apps/tl/${slug}`;
   }
 
+  function windowRows(slug, tabs) {
+    const active = installedApps.find(app => resolveAppDir(app.key) === resolveAppDir(slug));
+    const activeAppId = active?.key ?? (slug === 'files' ? 'so.tilo.file-explorer' : `so.tilo.${slug}`);
+    return tabs.map((tab, index) => ({
+      key: 'web-active',
+      title: active?.name ?? slug,
+      origin_app: slug,
+      app_key: activeAppId,
+      icon: iconForApp(slug),
+      strip: '',
+      strip_key: '',
+      workspace: client.workspaceName || entry?.workspaceName || 'Workspace',
+      workspace_key: client.workspace || activePeer?.workspace || '',
+      group_key: 'web-active',
+      tab_index: 0,
+      share: 1.0,
+      elsewhere: false,
+      device: '',
+      device_name: '',
+      place: index + 1,
+      recency: 0,
+      focused: true,
+      preview: 'live',
+      width: 0,
+      height: 0,
+      not_responding: false,
+      attention: false,
+      busy: false,
+      modified: false,
+      presence: [],
+      fullscreen: false,
+      floating: false,
+      renameable: false,
+      opens_tabs: false,
+      controls_desktop: false,
+      display_id: 'web',
+      bar_location: '',
+      resource: '',
+      bar_field: '',
+      bar_typing: false,
+      find: null,
+      bar: null,
+      author: null,
+      ended: null,
+      ...tab,
+    }));
+  }
+
   function publishWindows() {
     const slug = activeSlug;
     const windows = mountedApps.get(slug)?.readings?.();
-    const active = installedApps.find(app => resolveAppDir(app.key) === resolveAppDir(slug));
-    const activeAppId = active?.key ?? (slug === 'files' ? 'so.tilo.file-explorer' : `so.tilo.${slug}`);
-    shellHandle?.setReading('session:windows', {
-      all: (windows?.length ? windows : [{}]).map((tab, index) => ({
-        key: 'web-active',
-        title: active?.name ?? slug,
-        origin_app: slug,
-        app_key: activeAppId,
-        icon: iconForApp(slug),
-        strip: '',
-        strip_key: '',
-        workspace: client.workspaceName || entry?.workspaceName || 'Workspace',
-        workspace_key: client.workspace || activePeer?.workspace || '',
-        group_key: 'web-active',
-        tab_index: 0,
-        share: 1.0,
-        elsewhere: false,
-        device: '',
-        device_name: '',
-        place: index + 1,
-        recency: 0,
-        focused: true,
-        preview: 'live',
-        width: 0,
-        height: 0,
-        not_responding: false,
-        attention: false,
-        busy: false,
-        modified: false,
-        presence: [],
-        fullscreen: false,
-        floating: false,
-        renameable: false,
-        opens_tabs: false,
-        controls_desktop: false,
-        display_id: 'web',
-        bar_location: '',
-        resource: '',
-        bar_field: '',
-        bar_typing: false,
-        find: null,
-        bar: null,
-        author: null,
-        ended: null,
-        ...tab,
-      })),
-    });
+    const all = windowRows(slug, windows?.length ? windows : [{}]);
+    if (overlayHere === 'launcher') {
+      for (const [other, group] of mountedApps) {
+        if (other !== slug && group.readings) all.push(...windowRows(other, group.readings(true)));
+      }
+    }
+    shellHandle?.setReading('session:windows', {all});
     const front = windows?.find(tab => tab.focused);
     if (windows) {
       const app = installedApps.find(a => resolveAppDir(a.key) === resolveAppDir(slug));
@@ -1505,7 +1515,7 @@ export function mountWebShell({
           return matches?.length === 1 && matches[0].removed === false &&
             ['owner', 'moderator', 'editor'].includes(matches[0].role);
         },
-        changed() { if (activeSlug === slug && mountedApps.has(slug)) publishWindows(); },
+        changed() { if ((activeSlug === slug || overlayHere === 'launcher') && mountedApps.has(slug)) publishWindows(); },
       }) : mount(splitPrimary);
       if (tabbed) savedGroup = null;
       mountedApps.set(slug, h);
@@ -1623,14 +1633,17 @@ export function mountWebShell({
   // An app's request to put something beside it still opens the side pane.
   function desktopAction(pressed, event) {
     const action = String(pressed?.action || '').replace(/_/g, '-');
-    if (mountedApps.get(activeSlug)?.session?.({...pressed, action}, event)) {
-      if (action === 'focus' && overlayHere === 'launcher') {
-        // The selected tab could not take focus while the app was inert.
-        setOverlay('none');
-        splitPrimary.querySelector('.w-window-tab [role=tab][aria-selected="true"]')?.focus({preventScroll: true});
-      }
+    if (action === 'focus' && overlayHere === 'launcher') {
+      const focused = focusLauncherTab(mountedApps, pressed, slug => {
+        if (slug === activeSlug) setOverlay('none');
+        else openApp(slug);
+      });
+      if (!focused) void localeMessages(globalThis, locale).then(messages => {
+        showToast(localized(messages, 'window-unavailable', 'This window is unavailable.'));
+      });
       return true;
     }
+    if (mountedApps.get(activeSlug)?.session?.({...pressed, action}, event)) return true;
     if (['focus', 'close-tab', 'bar-back', 'bar-forward'].includes(action) ||
         (action === 'open-app' && typeof pressed.argument?.beside === 'string' && pressed.argument.beside)) return true;
     return handleSessionAction(pressed);
