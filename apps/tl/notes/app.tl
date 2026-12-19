@@ -1808,24 +1808,22 @@ template view note_tools(n: Note, format_ask: State<Option<Text>>, asked: State<
             on press: set(asked, asked + 1).then(set(format_ask, "numbers:{asked + 1}"))
         }
         ui.ToolbarSeparator()
-        ui.ToolbarButton(
-            if n.pinned { "Unpin" } else { "Pin" },
-            icon: if n.pinned { .pin_off } else { .pin },
-            toggled: n.pinned,
-            priority: 6,
-        ) {
-            on press: pin(n)
-        }
-        ui.ToolbarButton(
-            if n.archived { "Restore" } else { "Archive" },
-            icon: .archive,
-            toggled: n.archived,
-            priority: 5,
-        ) {
-            on press: archive(n)
-        }
-        ui.ToolbarButton("Copy link", icon: .link, priority: 4) {
-            on press: copy_link(n)
+        ui.ToolbarButton("Note actions", icon: .ellipsis_vertical, priority: 10) {
+            menu: {
+                ui.MenuItem("Copy link", icon: .link) {
+                    on choose: copy_link(n)
+                }
+                ui.MenuItem(
+                    if n.pinned { "Unpin" } else { "Pin" },
+                    icon: if n.pinned { .pin_off } else { .pin },
+                ) {
+                    on choose: pin(n)
+                }
+                ui.MenuSeparator()
+                ui.MenuItem(if n.archived { "Restore" } else { "Archive" }, icon: .archive) {
+                    on choose: archive(n)
+                }
+            }
         }
     }
 }
@@ -2022,6 +2020,9 @@ view note_details(n: Note) {
     // arrival is a move, which the line says rather than naming it a day it was written.
     let made_said = if n.service == "" { "Created" } else { "Moved here" }
     row(gap: .related, align: .center, wrap: true) {
+        if n.pinned {
+            ui.Icon(.pin, size: .small, secondary: true)
+        }
         // A page brought over from another service says where it came from and whose words
         // it is, once, before the facts of this notebook: it was not made here.
         if n.service != "" {

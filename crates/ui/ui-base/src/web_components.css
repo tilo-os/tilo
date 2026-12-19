@@ -4942,6 +4942,10 @@ button.w-quote-lines:hover .w-quote-body { color: inherit; }
       position: absolute; width: 1px; height: 1px; clip-path: inset(50%);
     }
   }
+  .w-nav-head.shares-document.document-tools[data-carries] > .w-nav-head-lead:empty {
+    display: block; order: 1; align-self: stretch; touch-action: none;
+    flex: 0 0 clamp(0px, 100% - 280px, 56px);
+  }
   .w-nav-head.shares-document,
   .w-window-body > .w-layer > .w-nav-shell:not(.has-sidebar,.has-overview) > .w-nav-columns > .w-nav-main > .w-nav-head:has(> .w-nav-head-lead:empty + .w-toolbar) {
     height: 56px; padding-inline: var(--window-insets); justify-content: start; gap: 0;

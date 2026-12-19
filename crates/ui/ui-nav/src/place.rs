@@ -1101,6 +1101,13 @@ fn place_header(
         } else {
             (start, room)
         };
+        // Leave a continuous patch of the window bar to lift the document.
+        // Give it back on narrow panes before displacing the primary tools.
+        let spare = if toolbar && column == Column::Content && g.window_controls.width() > 0.0 {
+            spare - (spare - 5.0 * line).clamp(0.0, line)
+        } else {
+            spare
+        };
         let (lw, lh) = measure(ctx, index, Some(spare))?;
         if let Some(slot) = placed.get_mut(index) {
             let width = if column == Column::Content && inputs.content_control {

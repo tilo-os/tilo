@@ -1819,6 +1819,9 @@ function composePageHeaders(root) {
       if (docHead?.querySelector(':scope > .w-nav-head-lead:empty + .w-toolbar')) {
         bar.classList.add('shares-document');
         docHead.classList.add('shares-document');
+        // The merged bar covers just the controls. Let the free space
+        // around the document tools carry the window too.
+        if (bar.dataset.carries) docHead.dataset.carries = bar.dataset.carries;
       }
     }
     if (!shell.matches('.overview-only')) continue;
@@ -3108,6 +3111,9 @@ function canvasMotion(surface, send) {
         const pan = !fixed && e.button === 1;
         const pin = pan ? null : e.target.closest('.w-map-pin');
         const handle = pan ? null : e.target.closest('[data-carries]');
+        // Keep horizontal swipes inside a touch toolbar available for paging.
+        if (e.pointerType === 'touch' && handle?.classList.contains('shares-document')
+            && e.target.closest('.w-toolbar')) return;
         const resize = pan ? null : e.target.closest('.w-pin-grip');
         if (pin && ((!handle && !resize) || e.target.closest('button,input,a,textarea,[contenteditable]'))) {
           if (!fixed && e.pointerType === 'touch' && e.isPrimary) pendingTouch = {id:e.pointerId, at:start};
@@ -6754,6 +6760,22 @@ export function mountTilolangApp({
     return menu;
   }
 
+  // A transformed desktop or canvas becomes the containing block for
+  // fixed menus. Both trigger bounds and pointer anchors are viewport
+  // coordinates. Convert once, after checking the viewport edges.
+  function placeMenu(menu, left, top) {
+    const parent = menu.offsetParent;
+    if (parent && menu.classList.contains('w-ctx-popup')) {
+      const box = parent.getBoundingClientRect();
+      if (box.width && box.height) {
+        left = (left - box.left) * parent.offsetWidth / box.width - parent.clientLeft + parent.scrollLeft;
+        top = (top - box.top) * parent.offsetHeight / box.height - parent.clientTop + parent.scrollTop;
+      }
+    }
+    menu.style.left = `${Math.round(left)}px`;
+    menu.style.top = `${Math.round(top)}px`;
+  }
+
   function positionOpenMenus() {
     const floating = webRail && positionRailMenu();
     const vw = globalThis.innerWidth || 1280;
@@ -6786,8 +6808,7 @@ export function mountTilolangApp({
         let top = ctxMenuAnchor.y;
         if (left + mw > vw - 8) left = Math.max(8, vw - mw - 8);
         if (top + mh > vh - 8) top = Math.max(8, vh - mh - 8);
-        menu.style.left = `${Math.round(left)}px`;
-        menu.style.top = `${Math.round(top)}px`;
+        placeMenu(menu, left, top);
         continue;
       }
       const trigger = key
@@ -6800,15 +6821,15 @@ export function mountTilolangApp({
       const tr = trigger.getBoundingClientRect?.();
       if (!tr || (tr.width === 0 && tr.height === 0)) continue;
       if (key) {
-        const mw = Math.max(224, menu.offsetWidth || 240);
-        const mh = Math.min(400, menu.offsetHeight || 260);
+        const bounds = menu.getBoundingClientRect();
+        const mw = bounds.width || 240;
+        const mh = bounds.height || 260;
         const inLeftRail = !trigger.closest('.w-toolbar') && tr.left < 64 && tr.width <= 48 && vh - tr.bottom > 64;
         let left = inLeftRail ? tr.right + 8 : tr.left;
         let top = inLeftRail ? tr.top : tr.bottom + 6;
         if (left + mw > vw - 8) left = Math.max(8, vw - mw - 8);
         if (top + mh > vh - 8) top = Math.max(8, tr.top - mh - 6);
-        menu.style.left = `${Math.round(left)}px`;
-        menu.style.top = `${Math.round(top)}px`;
+        placeMenu(menu, left, top);
       } else {
         const rect = menu.getBoundingClientRect?.();
         if (rect && rect.right > vw - 8) {

@@ -4716,13 +4716,14 @@ test('narrow document pages reverse to the same tools and keyboard focus follows
 
 test('a style menu stays below its tool without disturbing toolbar paging', async t => {
   const css = readFileSync(new URL('../../../../ui/ui-base/src/web_components.css', import.meta.url), 'utf8');
-  const html = open => '<header class="w-nav-head" style="width:320px"><div class="w-toolbar" role="toolbar">' +
+  const html = open => '<div style="transform:translate(72px,40px) scale(.85);transform-origin:top left">' +
+    '<header class="w-nav-head" style="width:320px"><div class="w-toolbar" role="toolbar">' +
     '<button class="w-btn plain small icon-only" data-k="style" data-a="menu_toggle" data-menu-toggle="style" ' +
     'aria-haspopup="menu" aria-expanded="' + open + '">T</button>' +
     (open ? '<div class="w-menu-popup w-ctx-popup" role="menu" data-menu-for="style">' +
       '<button role="menuitem" class="w-menu-item">Body text</button>' +
       '<button role="menuitem" class="w-menu-item">Heading 1</button></div>' : '') +
-    '<button class="w-btn plain small icon-only">B</button>'.repeat(14) + '</div></header>';
+    '<button class="w-btn plain small icon-only">B</button>'.repeat(14) + '</div></header></div>';
   const tab = await fixture(t, `
     export default function init() {}
     const body = ${JSON.stringify([html(false),html(true)])};
@@ -4747,7 +4748,8 @@ test('a style menu stays below its tool without disturbing toolbar paging', asyn
   assert.ok(await tab.evaluate(`(() => {
     const rect = document.querySelector('[data-menu-for]').getBoundingClientRect();
     return styleTool.isConnected && !!styleTool.closest('[data-paged]') &&
-      rect.top >= styleTool.getBoundingClientRect().bottom &&
+      Math.abs(rect.top - styleTool.getBoundingClientRect().bottom - 6) <= 1 &&
+      Math.abs(rect.left - styleTool.getBoundingClientRect().left) <= 1 &&
       !!document.elementFromPoint(rect.left + 24, rect.top + 20).closest('[role=menuitem]');
   })()`));
   await tab.send('Input.dispatchKeyEvent',{type:'keyDown',key:'ArrowDown',code:'ArrowDown'});
@@ -4950,6 +4952,53 @@ test('covered window controls stay behind the front document until their window 
   await tab.evaluate("document.querySelector('.w-map-pins').append(document.querySelector('.canvas-pin'))");
   await click();
   assert.deepEqual(await tab.evaluate('hits'), ['note','close']);
+});
+
+test('a merged document header moves its window from the free space beside the tools', async t => {
+  const css = readFileSync(new URL('../../../../ui/ui-base/src/web_components.css', import.meta.url), 'utf8');
+  const body = '<div class="w-layer" style="width:860px;height:440px;flex:none">' +
+    '<div class="w-map canvas" data-fixed data-k="desk" tabindex="0" data-drop>' +
+    '<div class="w-map-pins"><div class="w-map-pin canvas-pin" data-item="note" style="left:40px;top:30px;width:680px;height:310px">' +
+    '<section class="w-window-frame focused"><header class="w-window-bar" data-carries="frame">' +
+    '<span class="w-window-title">Notes</span><div class="w-row"><button class="w-btn">×</button></div></header>' +
+    '<div class="w-window-body"><div class="w-layer"><div class="w-nav-shell"><div class="w-nav-columns">' +
+    '<main class="w-nav-main"><header class="w-nav-head"><div class="w-nav-head-lead"></div><div class="w-toolbar">' +
+    '<button class="w-btn icon-only">B</button>'.repeat(9) +
+    '</div></header><div class="w-nav-content">Document</div></main></div></div></div></div></section></div></div></div></div>';
+  const tab = await fixture(t, `
+    export default function init() {}
+    const body = ${JSON.stringify(body)};
+    export function web_open_app() {
+      window.commands = [];
+      return JSON.stringify({ok:true, handle:1, body, css:${JSON.stringify(css)}});
+    }
+    export function web_act(handle, raw) {
+      window.commands.push(JSON.parse(raw));
+      return JSON.stringify({ok:true, body});
+    }
+    export function web_close_app() {}
+  `);
+  await tab.evaluate(`(async () => {
+    const {mountTilolangApp} = await import('/shell/tilolang-view.mjs');
+    await new Promise(onReady => window.pane = mountTilolangApp({container:document.body,
+      appDir:'apps/tl/shell', appId:'so.tilo.shell', client:{onChanges(){return ()=>{};}}, onReady}));
+  })()`);
+  for (const leading of [false,true]) {
+    const {x,y,width,height,clear} = await tab.evaluate(`(() => {
+      const frame = document.querySelector('.w-window-frame');
+      frame.classList.toggle('controls-leading', ${leading});
+      const handle = frame.querySelector('.w-nav-head-lead');
+      const r = handle.getBoundingClientRect();
+      const x = r.left+r.width/2, y = r.top+r.height/2;
+      return {x,y,width:r.width,height:r.height,clear:document.elementFromPoint(x,y)===handle};
+    })()`);
+    assert.ok(clear && width >= 44 && height >= 36, JSON.stringify({width,height,clear}));
+    for (const type of ['mousePressed','mouseMoved','mouseReleased']) {
+      await tab.send('Input.dispatchMouseEvent', {type, button:'left', buttons:type==='mouseReleased'?0:1,
+        x:x+(type==='mousePressed'?0:30), y:y+(type==='mousePressed'?0:20), clickCount:1});
+    }
+    assert.deepEqual(await tab.evaluate('commands.pop()?.value'), [70,50]);
+  }
 });
 
 test('fixed desktop drags stop at the work area and commit the visible geometry', async t => {
