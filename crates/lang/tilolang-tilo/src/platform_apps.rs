@@ -109,6 +109,14 @@ fn session_section(target: &crate::runtime::ResourceRef) -> bool {
     target.ty.split('#').next() == Some(crate::platform::SECTIONS_APP)
 }
 
+/// A workspace directory is a live list of actionable entries. Only the
+/// current publisher can say that the list is empty.
+fn workspace_folder(target: &crate::runtime::ResourceRef) -> bool {
+    target.ty == "tilo.workspace#Folder"
+        && target.item.is_none()
+        && target.doc.starts_with("files/folder~")
+}
+
 /// The platform's roots one window reads: the packages its bundle `use`s, and each root followed
 /// from where the session publishes it.
 #[derive(Default)]
@@ -319,9 +327,8 @@ impl Roots {
         if host.reads_in_workspace(target) {
             return;
         }
-        // A section of Settings is the session's reading alone: a `{}` seeded here would be a
-        // second copy that a read could mistake for what the person set.
-        if session_section(target) {
+        // A seeded `{}` could pass for the person's settings or an empty folder.
+        if session_section(target) || workspace_folder(target) {
             return;
         }
         // A listing lists nothing before its app publishes anything: an empty listing, never a
@@ -511,12 +518,17 @@ impl Roots {
         let refused = self.refused.clone();
         self.followed.retain(|(target, _)| {
             let id = target.id_string();
-            declared.contains(&id) || refused.contains(&id) || reads(target)
+            let keep = declared.contains(&id) || refused.contains(&id) || reads(target);
+            if !keep && workspace_folder(target) {
+                self.pending_since.remove(&id);
+                runtime.forget_reading(target);
+            }
+            keep
         });
         moved
     }
 
-    /// A followed root that answered nothing: it keeps what it held until [`PENDING_WAIT`]
+    /// A followed root that answered nothing: most keep what they held until [`PENDING_WAIT`]
     /// passes, and is said unreadable then, so a view shows what could not be read instead of
     /// the defaults a device with nothing to show reads as. Whether that moved its reading.
     fn unanswered(
@@ -533,6 +545,17 @@ impl Roots {
         match pending_since.get(&id) {
             None => {
                 pending_since.insert(id, now);
+                // A stale row would still offer a press. Withdraw it at once,
+                // leaving the watch in place to deliver its next answer.
+                if workspace_folder(target) && runtime.holds_reading(target) {
+                    let unknown = unreadable_reading("the folder has no current reading");
+                    return runtime
+                        .set_reading(target, &unknown)
+                        .unwrap_or_else(|error| {
+                            tracing::warn!(%error, "a pending folder could not be withdrawn");
+                            false
+                        });
+                }
                 false
             }
             Some(since) if now.saturating_duration_since(*since) >= PENDING_WAIT => {
@@ -625,6 +648,82 @@ mod tests {
         assert!(!roots.read(&host, |_| true));
         let (reading, _) = host.runtime().reading(&members).expect("still readable");
         assert_eq!(reading["people"][0]["name"], "Ada");
+    }
+
+    fn folder_watch(next: Option<Seen>) -> (Host, Roots, crate::runtime::ResourceRef) {
+        struct Answer(std::sync::Mutex<Option<Seen>>);
+        impl Reading for Answer {
+            fn latest(&self) -> Option<Seen> {
+                self.0.lock().unwrap().take()
+            }
+        }
+        let host = Host::open(
+            ResourceStore::in_memory(),
+            Actor::from(MemberId::person("ada")),
+            None,
+            || None,
+        )
+        .unwrap();
+        let target = crate::runtime::ResourceRef::parse_id(
+            "files/folder~Trip/Notes",
+            "tilo.workspace#Folder",
+        )
+        .unwrap();
+        let reading = Answer(std::sync::Mutex::new(next));
+        let roots = Roots {
+            followed: vec![(target.clone(), Box::new(reading))],
+            wake: Some(tilo_rt::wake::WakeHandle::default()),
+            ..Roots::default()
+        };
+        assert!(host.runtime().reading(&target).is_none());
+        assert_eq!(
+            host.runtime().take_wanted(),
+            [(target.id_string(), target.ty.clone())]
+        );
+        Roots::seed(&host, &target);
+        assert!(!host.runtime().holds_reading(&target));
+        host.runtime()
+            .set_reading(
+                &target,
+                r#"{"folder":"Trip/Notes","entries":[{"name":"draft.pdf"}]}"#,
+            )
+            .unwrap();
+        (host, roots, target)
+    }
+
+    #[test]
+    fn a_pending_folder_withdraws_its_previous_entries_without_refusing_the_watch() {
+        let (host, mut roots, target) = folder_watch(Some(Seen::Pending));
+        assert!(roots.read(&host, |_| true));
+        let (held, _) = host.runtime().reading(&target).unwrap();
+        assert!(held.get(UNREADABLE).is_some());
+        assert!(held.get("entries").is_none());
+        assert!(!roots.refused.contains(&target.id_string()));
+        assert_eq!(roots.followed.len(), 1);
+    }
+
+    #[test]
+    fn returning_to_a_folder_asks_for_a_current_reading() {
+        let (host, mut roots, target) = folder_watch(None);
+        roots.read(&host, |_| false);
+        assert!(roots.followed.is_empty());
+        assert!(host.runtime().reading(&target).is_none());
+        assert_eq!(
+            host.runtime().take_wanted(),
+            [(target.id_string(), target.ty)]
+        );
+    }
+
+    #[test]
+    fn leaving_a_refused_folder_does_not_ask_for_it_again() {
+        let (host, mut roots, target) = folder_watch(Some(Seen::Unreadable("refused".into())));
+        assert!(roots.read(&host, |_| false));
+        assert!(roots.refused.contains(&target.id_string()));
+        assert_eq!(roots.followed.len(), 1);
+        let (held, _) = host.runtime().reading(&target).unwrap();
+        assert_eq!(held[UNREADABLE], "refused");
+        assert!(held.get("entries").is_none());
+        assert!(host.runtime().take_wanted().is_empty());
     }
 
     /// A root no service answers is not a wait that never ends: past the wait it is said

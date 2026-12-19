@@ -657,6 +657,12 @@ impl Runtime {
         self.core.foreign.borrow().holds(target)
     }
 
+    /// Release a foreign reading after its last view and its watch have gone.
+    /// The next view to read it will ask the host to follow it again.
+    pub fn forget_reading(&self, target: &ResourceRef) {
+        self.core.foreign.borrow_mut().forget_reading(target);
+    }
+
     /// The reading of `target`, a resource of an app this runtime does not run, as the
     /// session's watch last saw it: the JSON its service read. Views that read a field of it
     /// run again at the next poll. Whether it differs from the reading held before: `false`

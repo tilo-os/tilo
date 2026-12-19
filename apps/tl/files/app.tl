@@ -532,6 +532,11 @@ action changed(f: Files) uses files, time {
 /// person does. The window draws the reading itself, never this.
 agents action sync_tree(f: Files, path: Text) {
     let s = f.sessions.first() ?? f.sessions.insert(Session())
+    // A timer or a recovery press may still name the folder just left.
+    // Only reconcile the current reading. The workspace owns the watch.
+    if path != s.here or not workspace_place(path) {
+        return
+    }
     let listing = s.listings.find(l -> l.path == path) ?? s.listings.insert(Listing(path: path))
     hold_entries(listing, f, "workspace")
 }
@@ -672,7 +677,10 @@ agents action hold_entries(l: Listing, files: Files, source: Text) uses files, t
 action preview_step(f: Files) uses files, image {
     let s = f.sessions.first() ?? f.sessions.insert(Session())
     if let l = place_listing(s) {
-        let waiting = l.entries.filter(
+        let entries = if workspace_place(s.here) {
+            visible_entries(s)
+        } else { l.entries.map(e -> e) }
+        let waiting = entries.filter(
             e -> not e.folder and is_previewable(e.name) and not preview_fresh(s, e),
         )
         for e in waiting.take(6) {
@@ -725,8 +733,10 @@ fn preview_fresh(s: Session, e: Entry) -> Bool {
 }
 
 /// Whether the folder shown holds an entry with no preview of it as it stands now.
-fn previews_waiting(s: Session) -> Bool {
-    if let l = place_listing(s) {
+fn previews_waiting(s: Session, visible: List<Entry>) -> Bool {
+    if workspace_place(s.here) {
+        visible.any(e -> not e.folder and is_previewable(e.name) and not preview_fresh(s, e))
+    } else if let l = place_listing(s) {
         l.entries.any(e -> not e.folder and is_previewable(e.name) and not preview_fresh(s, e))
     } else { false }
 }
@@ -944,7 +954,7 @@ action put_into(
 /// folder itself, so a hidden one is never overwritten.
 fn names_in(folder: Text) -> List<Text> {
     if workspace_place(folder) {
-        workspace_folder(folder).entries.map(e -> e.name)
+        workspace_entries(folder).map(e -> e.name)
     } else {
         match File.list(folder) {
             .ok(found) => found.map(e -> e.name),
@@ -966,17 +976,28 @@ action answer_clash(f: Files, answer: Text) uses files, time {
     }
 }
 
-/// The entry at `path` as this window reads it: what the folder shown lists, or the workspace's
-/// own reading of its tree.
+/// Only a row this window still shows can answer a late press. A workspace's
+/// mirrored listing can be a refresh behind the folder that drew the row.
 fn entry_at(f: Files, s: Session, path: Text) -> Option<Entry> {
-    match place_entry(f, path) {
-        .some(held) => held,
-        .none => {
-            if workspace_place(s.here) {
-                workspace_entries(s.here).find(e -> e.path == path)
-            } else { .none }
-        }
+    if not workspace_place(s.here) {
+        return place_entry(f, path)
     }
+    let rows = visible_entries(s)
+    if not s.columns or parent_of(path) == s.here {
+        return rows.find(e -> e.path == path)
+    }
+    // Columns show the parent and the selected subfolder only while the
+    // current folder has visible rows.
+    if rows.is_empty() {
+        return .none
+    }
+    let parent = parent_of(path)
+    let active = active_path(s, selected_rows(s, rows).map(e -> e.path))
+    if not at_top(f) and parent == parent_of(s.here)
+        or parent == active and rows.any(e -> e.folder and e.path == active) {
+        return workspace_entries(parent).find(e -> e.path == path and (s.hidden or not e.hidden))
+    }
+    .none
 }
 
 /// The workspace in front, as its governance names it: what its files are shared and kept in.
@@ -1005,6 +1026,9 @@ action start_share(f: Files, path: Text) uses files {
 action share_with(f: Files, being: Actor, role: Text) uses files {
     let s = f.sessions.first() ?? f.sessions.insert(Session())
     if s.sharing == "" {
+        return
+    }
+    if not workspace_place(s.here) or entry_at(f, s, s.sharing) == .none {
         return
     }
     workspace.share_file(
@@ -1394,7 +1418,11 @@ fn row_paths(chosen: List<Text>, path: Text) -> List<Text> {
 /// The folders a "Move to…", "Copy to…" or "Extract to…" row offers: the folders beside the
 /// entries, the places the sidebar knows, and the person's favorites.
 fn destinations(f: Files, s: Session) -> List<Destination> {
-    let beside = if let l = place_listing(s) {
+    let beside = if workspace_place(s.here) {
+        workspace_entries(s.here)
+            .filter(e -> e.folder and (s.hidden or not e.hidden))
+            .map(e -> Destination(name: e.name, path: e.path))
+    } else if let l = place_listing(s) {
         l.entries.filter(e -> e.folder).map(e -> Destination(name: e.name, path: e.path))
     } else { [] }
     let places = f.places
@@ -1417,6 +1445,9 @@ action send_nearby(f: Files, nearby: Text) uses files {
 /// person at the other end chooses where it lands, so nothing arrives unasked.
 action send_entry(f: Files, path: Text, target: NearbyDevice) uses files {
     let s = f.sessions.first() ?? f.sessions.insert(Session())
+    if workspace_place(path) and entry_at(f, s, path) == .none {
+        return
+    }
     device.send(device.nearby_send, items: [path], device: target.handle)
     s.notice = ""
 }
@@ -1644,11 +1675,15 @@ action zoom_reset(f: Files) (icon: .maximize, label: "Actual size") {
 /// asked only for what the person picked on this device.
 action open_entry(f: Files, path: Text) uses files, time {
     let s = f.sessions.first() ?? f.sessions.insert(Session())
-    let found = match entry_of(path) {
-        .ok(entry) => entry,
-        .err(why) => {
-            s.notice = "Couldn’t open “{name_of(path)}”: {why}"
-            return
+    let found = if folder_place(s.here) and workspace_place(path) {
+        entry_at(f, s, path)
+    } else {
+        match entry_of(path) {
+            .ok(entry) => entry,
+            .err(why) => {
+                s.notice = "Couldn’t open “{name_of(path)}”: {why}"
+                return
+            }
         }
     }
     if let e = found {
@@ -1685,6 +1720,9 @@ action find_openers(f: Files, path: Text) uses files {
 action open_with(f: Files, chosen: Text) uses files {
     let s = f.sessions.first() ?? f.sessions.insert(Session())
     if s.opening == "" {
+        return
+    }
+    if workspace_place(s.opening) and entry_at(f, s, s.opening) == .none {
         return
     }
     match tool.open_with(s.opening, chosen) {
@@ -1735,6 +1773,9 @@ action run_shortcut(f: Files, label: Text, address: Text, argument: Text) {
     let path = s.running
     s.running = ""
     if path == "" {
+        return
+    }
+    if workspace_place(path) and entry_at(f, s, path) == .none {
         return
     }
     match json.parse("\{" + json.encode(argument) + ":" + json.encode(path) + "\}") {
@@ -1840,12 +1881,16 @@ action extract_entry(f: Files, path: Text) uses files, time {
 /// read into the inspector beside the list.
 action touch_entry(f: Files, path: Text) uses files, time {
     let s = f.sessions.first() ?? f.sessions.insert(Session())
-    let found = match entry_of(path) {
-        .ok(entry) => entry,
-        .err(_) => .none,
+    let found = if folder_place(s.here) and workspace_place(path) {
+        entry_at(f, s, path)
+    } else {
+        match entry_of(path) {
+            .ok(entry) => entry,
+            .err(_) => .none,
+        }
     }
-    s.selected = path
     if let e = found {
+        s.selected = path
         if e.folder {
             go(f, e.path)
         } else {
@@ -3063,8 +3108,11 @@ fn folder_shown(l: Listing) -> List<Entry> {
 /// The folder of the workspace's tree at `path`, as the workspace publishes it: what it holds and
 /// where its next page starts, followed as the tree changes. The view reads it as it draws, so
 /// the window shows the workspace's folder, never a copy a keystroke old.
-fn workspace_folder(path: Text) -> workspace.Folder {
-    resource("files/folder~{path}", of: workspace.Folder)
+fn workspace_folder(path: Text) -> Option<workspace.Folder> {
+    let folder = resource("files/folder~{path}", of: workspace.Folder)
+    // unreadable also covers a first reading that has yet to arrive. Only a
+    // matching folder can report a human-readable error or an empty list.
+    if unreadable(folder) != .none or folder.folder != path { .none } else { .some(folder) }
 }
 
 /// What the workspace's trash holds, as the workspace publishes it from its tree: each entry by
@@ -3078,17 +3126,22 @@ fn workspace_trash() -> List<Entry> {
 
 /// What the folder of the workspace's tree at `path` holds, as this window's entries.
 fn workspace_entries(path: Text) -> List<Entry> {
-    let folder = workspace_folder(path)
-    folder.entries.map(
-        e -> Entry(
-            name: e.name,
-            path: e.path,
-            folder: e.kind == "folder",
-            size: e.size ?? 0,
-            modified: e.changed,
-            hidden: e.name.starts_with("."),
-        ),
-    )
+    if let folder = workspace_folder(path) {
+        if folder.error != "" {
+            return []
+        }
+        return folder.entries.map(
+            e -> Entry(
+                name: e.name,
+                path: e.path,
+                folder: e.kind == "folder",
+                size: e.size ?? 0,
+                modified: e.changed,
+                hidden: e.name.starts_with("."),
+            ),
+        )
+    }
+    []
 }
 
 /// The sort key of one entry as text, so a folder orders the way the person asked whatever it
@@ -3178,10 +3231,13 @@ view folder_contents(f: Files) {
     state name: Text = ""
     if let s = f.sessions.first() {
         let entries = visible_entries(s)
-        if previews_waiting(s) {
+        let tree = workspace_place(s.here)
+        let folder = if tree { workspace_folder(s.here) } else { .none }
+        let unavailable = if let current = folder { current.error != "" } else { tree }
+        if previews_waiting(s, entries) {
             every 1s: preview_step(f)
         }
-        if workspace_place(s.here) {
+        if tree {
             every 1s: sync_tree(f, s.here)
         }
         // The list supplies its own column gutters, including the space above its first row.
@@ -3198,12 +3254,19 @@ view folder_contents(f: Files) {
                     }
                 }
             }
-            if naming != "" or s.opening != "" {
+            let editing = naming != ""
+                and (not tree
+                    or naming == "new"
+                    or naming == "new-file"
+                    or entries.any(e -> e.path == naming))
+            let opening = s.opening != ""
+                and (not workspace_place(s.opening) or entries.any(e -> e.path == s.opening))
+            if not unavailable and (editing or opening) {
                 stack(gap: .related, padding: .section) {
-                    if naming != "" {
+                    if editing {
                         naming_row(f, s, naming, name)
                     }
-                    if s.opening != "" {
+                    if opening {
                         openers_row(f, s)
                     }
                 }
@@ -3214,16 +3277,20 @@ view folder_contents(f: Files) {
                 applications(f)
             } else if s.here == "shared" {
                 shared_files(f, s)
-            } else if workspace_place(s.here) and workspace_folder(s.here).error != "" {
+            } else if unavailable {
                 ui.EmptyState(
-                    "Couldn’t open “{name_of(s.here)}”",
+                    if folder == .none {
+                        "Contents of “{name_of(s.here)}” not yet available"
+                    } else {
+                        "Couldn’t open “{name_of(s.here)}”"
+                    },
                     icon: .folder,
-                    message: workspace_folder(s.here).error,
-                    action: "Try again",
-                    error: true,
+                    message: if let current = folder { current.error } else { "" },
+                    action: if folder == .none { "Refresh" } else { "Try again" },
+                    error: folder != .none,
                     inline: true,
                 ) {
-                    on act: refresh(f)
+                    on act: sync_tree(f, s.here)
                 }
             } else if entries.is_empty() {
                 ui.EmptyState(
@@ -3326,12 +3393,14 @@ view files(f: Files) {
     state name: Text = ""
     if let s = f.sessions.first() {
         let tree = workspace_place(s.here)
+        let folder = if tree { workspace_folder(s.here) } else { .none }
+        let unavailable = if let current = folder { current.error != "" } else { tree }
         let listing = place_listing(s)
         let visible = visible_entries(s)
         let chosen = selected_rows(s, visible)
         let picked: Option<Entry> = if chosen.len() == 1 { chosen.first() } else { .none }
         // The previews of the pictures in the folder shown fill in while the window shows it.
-        if previews_waiting(s) {
+        if previews_waiting(s, visible) {
             every 1s: preview_step(f)
         }
         // The entries of the workspace's folder in front follow the tree while the window shows
@@ -3477,16 +3546,23 @@ view files(f: Files) {
                     if let c = s.cloud {
                         cloud_panel(f, s, c)
                     }
-                    if s.sharing != "" {
+                    if s.sharing != "" and tree and visible.any(e -> e.path == s.sharing) {
                         share_row(f, s)
                     }
-                    if naming != "" {
+                    if not unavailable
+                        and naming != ""
+                        and (not tree
+                            or naming == "new"
+                            or naming == "new-file"
+                            or visible.any(e -> e.path == naming)) {
                         naming_row(f, s, naming, name)
                     }
-                    if s.opening != "" {
+                    if s.opening != ""
+                        and (not workspace_place(s.opening) or visible.any(e -> e.path == s.opening)) {
                         openers_row(f, s)
                     }
-                    if s.running != "" {
+                    if s.running != ""
+                        and (not workspace_place(s.running) or visible.any(e -> e.path == s.running)) {
                         runners_row(f, s)
                     }
                     if s.here == "trash" and not visible.is_empty() {
@@ -3499,17 +3575,19 @@ view files(f: Files) {
                     } else if s.here == "shared" {
                         shared_files(f, s)
                     } else if tree {
-                        // A folder that cannot be read says why; one whose reading is still on
-                        // its way reads as the folder it has not filled yet.
-                        if workspace_folder(s.here).error != "" {
+                        if unavailable {
                             ui.EmptyState(
-                                "Couldn’t open “{name_of(s.here)}”",
+                                if folder == .none {
+                                    "Contents of “{name_of(s.here)}” not yet available"
+                                } else {
+                                    "Couldn’t open “{name_of(s.here)}”"
+                                },
                                 icon: .folder,
-                                message: workspace_folder(s.here).error,
-                                action: "Try again",
-                                error: true,
+                                message: if let current = folder { current.error } else { "" },
+                                action: if folder == .none { "Refresh" } else { "Try again" },
+                                error: folder != .none,
                             ) {
-                                on act: refresh(f)
+                                on act: sync_tree(f, s.here)
                             }
                         } else if visible.is_empty() {
                             ui.EmptyState("This folder is empty", icon: .folder)
@@ -3567,7 +3645,9 @@ view files(f: Files) {
                         ui.EmptyState("Reading “{name_of(s.here)}”…", icon: .folder)
                     }
                     // Keep the file under the pointer when selection changes.
-                    if folder_place(s.here) and (not chosen.is_empty() or not s.carrying.is_empty()) {
+                    if not unavailable
+                        and folder_place(s.here)
+                        and (not chosen.is_empty() or not s.carrying.is_empty()) {
                         // Empty states take their natural height. A populated list already
                         // fills the space between the path and the action bar.
                         if visible.is_empty() {
@@ -4311,6 +4391,14 @@ view naming_row(f: Files, s: Session, naming: State<Text>, name: State<Text>) {
 /// Does what the name asked of the person is for: makes the folder or the file, or renames the
 /// entry.
 action name_it(f: Files, naming: Text, typed: Text) uses files, time {
+    if let s = f.sessions.first() {
+        if workspace_place(s.here)
+            and naming != "new"
+            and naming != "new-file"
+            and entry_at(f, s, naming) == .none {
+            return
+        }
+    }
     if naming == "new" {
         new_folder(f, typed)
     } else if naming == "new-file" { new_file(f, typed) } else { rename_entry(f, naming, typed) }

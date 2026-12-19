@@ -193,8 +193,7 @@ fn as_shown(mut listing: Value) -> Value {
 fn encoded(reading: Result<Value, String>, folder: &str) -> Option<Vec<u8>> {
     let value = match reading {
         Ok(value) => value,
-        // A folder that does not read says why in its own field: a view draws that reason,
-        // where a reading that has not arrived yet reads as the folder it has not filled.
+        // A folder that does not read says why in its own field, without a list of entries.
         Err(why) => serde_json::json!({ "folder": folder, "error": why }),
     };
     match serde_json::to_vec(&value) {
@@ -552,6 +551,8 @@ mod tests {
 
     struct Folders {
         tree: Arc<Tree>,
+        online: std::sync::atomic::AtomicBool,
+        writes: tokio::sync::broadcast::Sender<ResourceWrite>,
     }
 
     impl Folders {
@@ -560,6 +561,8 @@ mod tests {
             let mut workspace = Workspace::new(WorkspaceId::parse(&id).unwrap(), "Home");
             workspace.policy = policy;
             Self {
+                online: std::sync::atomic::AtomicBool::new(true),
+                writes: tokio::sync::broadcast::channel(1).0,
                 tree: Arc::new(Tree {
                     workspace,
                     entries,
@@ -578,6 +581,7 @@ mod tests {
             let tree = Arc::into_inner(folders.tree).unwrap();
             Self {
                 tree: Arc::new(Tree { trashed, ..tree }),
+                ..folders
             }
         }
     }
@@ -592,12 +596,13 @@ mod tests {
         }
 
         fn puts(&self) -> Option<Arc<dyn FilesTreePuts>> {
-            Some(self.tree.clone() as Arc<dyn FilesTreePuts>)
+            self.online
+                .load(Ordering::Relaxed)
+                .then(|| self.tree.clone() as Arc<dyn FilesTreePuts>)
         }
 
         fn writes(&self) -> tokio::sync::broadcast::Receiver<ResourceWrite> {
-            let (_send, received) = tokio::sync::broadcast::channel(1);
-            received
+            self.writes.subscribe()
         }
 
         fn person(&self) -> String {
@@ -1205,6 +1210,56 @@ mod tests {
             .unwrap()
             .unwrap()
             .0
+    }
+
+    /// The same open folder loses its entries when the tree becomes unavailable,
+    /// then shows them again when the service publishes a new reading.
+    #[tokio::test]
+    async fn a_folder_watch_withdraws_entries_and_recovers() {
+        let (id, _, folders) = read_by_the_devices_person();
+        let folders = Arc::new(folders);
+        let readings = published(&(folders.clone() as Arc<dyn super::Folders>));
+        let (sink, mut events) = mpsc::unbounded_channel();
+        let address = "files/folder~Trip";
+        let watch = readings.watch(&caller(&id), address, sink).unwrap();
+        for (index, online) in [true, false, true].into_iter().enumerate() {
+            if index != 0 {
+                folders.online.store(online, Ordering::Relaxed);
+                folders
+                    .writes
+                    .send(ResourceWrite {
+                        workspace: id.clone(),
+                        app: FILES_APP.into(),
+                        record: tree::chunk_document_id(0),
+                        together: Arc::default(),
+                    })
+                    .unwrap();
+            }
+            let event = tokio::time::timeout(tilo_test_env::hang_bound(), events.recv())
+                .await
+                .unwrap()
+                .unwrap();
+            let runtime_collab::wire::Event::Reading {
+                resource,
+                reading: Some(bytes),
+                ..
+            } = event
+            else {
+                panic!("expected a published folder reading");
+            };
+            assert_eq!(resource, address);
+            let held: Value = serde_json::from_slice(&bytes).unwrap();
+            assert_eq!(held["folder"], "Trip");
+            if online {
+                assert_eq!(entry_paths(&held), ["Trip/notes.md", "Trip/other.md"]);
+            } else {
+                assert_eq!(
+                    held,
+                    serde_json::json!({"folder":"Trip", "error":crate::i18n::t("files-not-served")})
+                );
+            }
+        }
+        readings.unwatch(watch);
     }
 
     /// The revision the first reading a watch over `resource` delivers carries.

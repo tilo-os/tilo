@@ -595,6 +595,19 @@ impl Foreign {
             .map(|(json, _)| (json.clone(), generation))
     }
 
+    /// A watch ended with no readers. Forget its answer, including any items
+    /// read through it, so a later view asks for a fresh reading.
+    pub(crate) fn forget_reading(&mut self, target: &ResourceRef) {
+        let mut keys = self.standing_in(target);
+        keys.push(Self::key(target));
+        for key in keys {
+            self.readings.remove(&key);
+            self.by_key.remove(&key);
+            self.wanted.remove(&key);
+            self.asked.remove(&key);
+        }
+    }
+
     /// Forget every reading of the app `app`'s resources, and what was asked of them: nothing
     /// here shows that app any more.
     pub(crate) fn forget_app(&mut self, app: &str) {

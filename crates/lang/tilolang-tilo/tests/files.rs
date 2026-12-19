@@ -3534,6 +3534,328 @@ fn publish_root_files(host: &Host, names: &[&str]) {
         .unwrap();
 }
 
+fn files_view(app: &Files, name: &str) -> ViewInstance {
+    let package = app.host.package("so.tilo.file-explorer").unwrap();
+    let id = &package
+        .meta
+        .views
+        .iter()
+        .find(|v| v.name == name)
+        .unwrap()
+        .id;
+    app.host
+        .runtime()
+        .open_view(&me(), id, vec![app.root_value()])
+        .unwrap()
+}
+
+fn assert_unavailable_folder(list: &mut ViewInstance, detail: &str) {
+    let failed = !detail.is_empty();
+    let (title, action) = if failed {
+        ("Couldn’t open “Files”", "Try again")
+    } else {
+        ("Contents of “Files” not yet available", "Refresh")
+    };
+    list.poll_patches().unwrap();
+    let words = shown(list);
+    assert!(words.iter().any(|w| w == title), "{words:?}");
+    assert!(!words.iter().any(|w| w == "This folder is empty"));
+    assert!(
+        !words
+            .iter()
+            .any(|w| w.contains("draft.pdf") || w.contains("private diagnostic"))
+    );
+    assert!(list.tree().of_kind("ui.VirtualList").is_empty());
+    let states = list.tree().of_kind("ui.EmptyState");
+    let state = states
+        .iter()
+        .find(|state| state.props.get("title") == Some(&Value::text(title)))
+        .unwrap();
+    assert_eq!(state.props.get("action"), Some(&Value::text(action)));
+    assert_eq!(state.props.get("message"), Some(&Value::text(detail)));
+    assert_eq!(state.props.get("error"), Some(&Value::Bool(failed)));
+}
+
+/// Losing a reading withdraws even the selected row, the canvas preview and
+/// a late command from that row. A new answer reaches the same open views.
+#[test]
+fn workspace_folder_loss_and_recovery() {
+    let app = Files::new();
+    let folder = reading("workspace_folder");
+    publish_root_files(&app.host, &["draft.pdf"]);
+    app.call("arrive", vec![app.root_value()]);
+    app.call(
+        "choose",
+        vec![
+            app.root_value(),
+            Value::List(vec![Files::text("draft.pdf")]),
+        ],
+    );
+    let mut window = app.window();
+    let mut canvas = files_view(&app, "folder_contents");
+    let mut preview = files_view(&app, "selection_preview");
+    let publish = |answer: &serde_json::Value| {
+        app.host
+            .runtime()
+            .set_reading(&folder, &answer.to_string())
+            .unwrap();
+    };
+    let stale = serde_json::json!([{"id":"n1","name":"draft.pdf","path":"draft.pdf",
+        "kind":"file","size":620,"changed":"2026-12-19T04:52:52Z"}]);
+    let clipboard = carried(&app);
+    for unavailable in [
+        serde_json::json!({tilolang_runtime::store::UNREADABLE: "private diagnostic"}),
+        serde_json::json!({"folder":"","error":"Folder temporarily unavailable","entries":stale}),
+        serde_json::json!({"folder":"Other","entries":stale}),
+    ] {
+        for shown in [&mut window, &mut canvas, &mut preview] {
+            shown.poll_patches().unwrap();
+            assert!(has(shown, "draft.pdf"));
+        }
+        let detail = unavailable
+            .get("error")
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or_default();
+        publish(&unavailable);
+        for list in [&mut window, &mut canvas] {
+            assert_unavailable_folder(list, detail);
+        }
+        preview.poll_patches().unwrap();
+        assert!(!has(&mut preview, "draft.pdf"));
+        assert_eq!(
+            app.call("selected_entries", vec![app.root_value()]),
+            Value::List(vec![])
+        );
+        app.call(
+            "key_on",
+            vec![
+                app.root_value(),
+                Files::text("draft.pdf"),
+                Files::text("Ctrl+C"),
+            ],
+        );
+        assert_eq!(carried(&app), clipboard);
+        app.call(
+            "open_entry",
+            vec![app.root_value(), Files::text("draft.pdf")],
+        );
+        assert!(collected(&app, "recent", "name").is_empty());
+        publish_root_files(&app.host, &["draft.pdf"]);
+    }
+    app.call(
+        "open_entry",
+        vec![app.root_value(), Files::text("draft.pdf")],
+    );
+    assert_eq!(
+        collected(&app, "recent", "name"),
+        [serde_json::json!("draft.pdf")]
+    );
+    app.call(
+        "find_openers",
+        vec![app.root_value(), Files::text("draft.pdf")],
+    );
+    window.poll_patches().unwrap();
+    assert!(has(&mut window, "Open “draft.pdf” with"));
+    let opener = window
+        .tree()
+        .of_kind("ui.Button")
+        .into_iter()
+        .find(|button| button.props.get("label") == Some(&Value::text("Word Processor")))
+        .unwrap();
+    let held = window.event_action_now(&opener.key, "press").unwrap();
+    publish_root_files(&app.host, &[]);
+    for list in [&mut window, &mut canvas] {
+        list.poll_patches().unwrap();
+        assert!(has(list, "This folder is empty"));
+        assert!(!has(list, "Couldn’t open “Files”"));
+        assert!(!shown(list).iter().any(|w| w.contains("draft.pdf")));
+    }
+    let previous = collected(&app, "sessions", "notice");
+    window.invoke(&held).unwrap();
+    assert_eq!(collected(&app, "sessions", "notice"), previous);
+    assert_eq!(
+        collected(&app, "sessions", "opening"),
+        [serde_json::json!("draft.pdf")]
+    );
+}
+
+/// A recovery press reconciles the watch that drew it. A retained press
+/// from the previous folder must leave the current folder's selection alone.
+#[test]
+fn workspace_recovery_stays_with_its_folder() {
+    let app = Files::new();
+    app.call("arrive", vec![app.root_value()]);
+    let mut window = app.window();
+    let mut canvas = files_view(&app, "folder_contents");
+    let retry = |view: &mut ViewInstance, path: &str| {
+        view.poll_patches().unwrap();
+        let state = view
+            .tree()
+            .of_kind("ui.EmptyState")
+            .into_iter()
+            .find(|n| n.props.get("action") == Some(&Value::text("Try again")))
+            .unwrap();
+        let press = view.event_action_now(&state.key, "act").unwrap();
+        assert_eq!(press.args, [app.root_value(), Files::text(path)]);
+        press
+    };
+    app.host
+        .runtime()
+        .set_reading(
+            &reading("workspace_folder"),
+            r#"{"folder":"","error":"Offline"}"#,
+        )
+        .unwrap();
+    let old = retry(&mut window, "");
+    let old_canvas = retry(&mut canvas, "");
+    set_workspace_folder(
+        &app,
+        "Plans",
+        r#"{"id":"n1","name":"map.pdf","path":"Plans/map.pdf","kind":"file","size":12,"changed":"2026-12-19T04:54:52Z"}"#,
+    );
+    app.call("go", vec![app.root_value(), Files::text("Plans")]);
+    app.call(
+        "choose",
+        vec![
+            app.root_value(),
+            Value::List(vec![Files::text("Plans/map.pdf")]),
+        ],
+    );
+    let plans = ResourceRef::parse_id("files/folder~Plans", "tilo.workspace#Folder").unwrap();
+    app.host
+        .runtime()
+        .set_reading(&plans, r#"{"folder":"Plans","error":"Offline"}"#)
+        .unwrap();
+    let here = retry(&mut window, "Plans");
+    let here_canvas = retry(&mut canvas, "Plans");
+    let before = app.sent.calls().len();
+    window.invoke(&old).unwrap();
+    canvas.invoke(&old_canvas).unwrap();
+    assert_eq!(
+        collected(&app, "sessions", "selected"),
+        [serde_json::json!("Plans/map.pdf")]
+    );
+    window.invoke(&here).unwrap();
+    assert_eq!(
+        collected(&app, "sessions", "selected"),
+        [serde_json::json!("")]
+    );
+    canvas.invoke(&here_canvas).unwrap();
+    assert_eq!(app.sent.calls().len(), before);
+    for view in [&mut window, &mut canvas] {
+        view.poll_patches().unwrap();
+        assert!(has(view, "Couldn’t open “Plans”"));
+    }
+}
+
+#[test]
+fn workspace_folder_messages_follow_the_language_in_both_layouts() {
+    use tilo_ui_base::i18n::I18nManager;
+    let german = tilolang::messages::module_catalogue(include_str!(
+        "../../../../apps/tl/files/locales/de-DE.ftl"
+    ));
+    I18nManager::install("en-US", "de-DE", &[("en-US", ""), ("de-DE", &german)]).unwrap();
+    let app = Files::new();
+    app.host.set_words(crate::common::ToolkitWords);
+    app.call("arrive", vec![app.root_value()]);
+    let mut window = app.window();
+    let mut canvas = files_view(&app, "folder_contents");
+    for (answer, title, action) in [
+        (None, "noch nicht verfügbar", "Aktualisieren"),
+        (
+            Some(r#"{"folder":"","error":"Dienst nicht erreichbar"}"#),
+            "konnte nicht geöffnet werden",
+            "Erneut versuchen",
+        ),
+        (
+            Some(r#"{"folder":"","entries":[]}"#),
+            "Dieser Ordner ist leer",
+            "",
+        ),
+    ] {
+        if let Some(value) = answer {
+            app.host
+                .runtime()
+                .set_reading(&reading("workspace_folder"), value)
+                .unwrap();
+        }
+        for view in [&mut window, &mut canvas] {
+            view.poll_patches().unwrap();
+            let states = view.tree().of_kind("ui.EmptyState");
+            let state = states.iter().find(|state| matches!(state.props.get("title"),Some(Value::Text(s)) if s.contains(title)))
+                .unwrap_or_else(|| panic!("missing {title}: {states:?}"));
+            if !action.is_empty() {
+                assert_eq!(state.props.get("action"), Some(&Value::text(action)));
+            }
+        }
+    }
+}
+
+#[test]
+fn workspace_columns_only_open_visible_neighbours() {
+    let app = Files::new();
+    set_workspace_folder(
+        &app,
+        "",
+        r#"{"id":"n1","name":"Plans","path":"Plans","kind":"folder","changed":"2026-12-19T04:52:52Z"}"#,
+    );
+    set_workspace_folder(
+        &app,
+        "Plans",
+        r#"{"id":"n2","name":"later.pdf","path":"Plans/later.pdf","kind":"file","size":5,"changed":"2026-12-19T04:52:52Z"}"#,
+    );
+    app.call("arrive", vec![app.root_value()]);
+    app.call("choose_view", vec![app.root_value(), Value::Int(2)]);
+    let mut window = app.window();
+    let open = |path| app.call("open_entry", vec![app.root_value(), Files::text(path)]);
+    let recent = || collected(&app, "recent", "name");
+    open("Plans/later.pdf");
+    assert!(recent().is_empty());
+    app.call(
+        "choose",
+        vec![app.root_value(), Value::List(vec![Files::text("Plans")])],
+    );
+    window.poll_patches().unwrap();
+    assert!(has(&mut window, "later.pdf"));
+    open("Plans/later.pdf");
+    assert_eq!(recent(), [serde_json::json!("later.pdf")]);
+
+    app.call("choose_view", vec![app.root_value(), Value::Int(0)]);
+    app.call(
+        "go",
+        vec![app.root_value(), Files::text("Plans"), Value::Bool(false)],
+    );
+    publish_root_files(&app.host, &["late-root.pdf"]);
+    window.poll_patches().unwrap();
+    assert!(has(&mut window, "later.pdf"));
+    assert!(!has(&mut window, "late-root.pdf"));
+    open("late-root.pdf");
+    assert_eq!(recent().len(), 1);
+    app.call("choose_view", vec![app.root_value(), Value::Int(2)]);
+    window.poll_patches().unwrap();
+    assert!(has(&mut window, "late-root.pdf"));
+    let plans = ResourceRef::parse_id("files/folder~Plans", "tilo.workspace#Folder").unwrap();
+    app.host
+        .runtime()
+        .set_reading(&plans, r#"{"folder":"Plans","error":"Offline"}"#)
+        .unwrap();
+    window.poll_patches().unwrap();
+    assert!(has(&mut window, "Couldn’t open “Plans”"));
+    assert!(!has(&mut window, "late-root.pdf"));
+    open("late-root.pdf");
+    assert_eq!(recent().len(), 1);
+    set_workspace_folder(
+        &app,
+        "Plans",
+        r#"{"id":"n3","name":"new.pdf","path":"Plans/new.pdf","kind":"file","size":5,"changed":"2026-12-19T04:54:52Z"}"#,
+    );
+    window.poll_patches().unwrap();
+    assert!(has(&mut window, "new.pdf"));
+    assert!(!has(&mut window, "later.pdf"));
+    open("late-root.pdf");
+    assert_eq!(recent().len(), 2);
+}
+
 /// A workspace reading can arrive after Files has published the first entry's actions.
 /// The open window follows the folder without a click or another action to refresh it.
 #[cfg(target_os = "linux")]
