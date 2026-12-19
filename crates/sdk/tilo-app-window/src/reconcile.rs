@@ -793,6 +793,10 @@ fn placement_in(
     if let Some(height) = length(child, "height") {
         fit.height.min = Some(height);
         fit.height.max = Some(height);
+    } else if parent.kind == "ui.Card" && child.kind != "row" && composer_with_tools(parent) {
+        // A first question has room for a second line before the tools.
+        // Keep the height open so a longer draft can grow with the text.
+        fit.height.min = Some(Length::Rem(4.5));
     }
     let span = match prop(child, "span") {
         Some(Value::Int(span)) => u16::try_from(*span).unwrap_or(1).max(1),
