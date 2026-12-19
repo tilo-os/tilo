@@ -130,6 +130,17 @@ async function exercise(tab, url, origin, strip, requests) {
     }
     assert.fail('Not keyboard reachable: ' + selector);
   }
+  // Cancellation belongs to the same address field that received the edit.
+  // Leave the linked page, the form and the accepted starting address alone.
+  await tab.evaluate('address().focus(); address().select()');
+  const draft = origin + '/not-submitted';
+  await tab.send('Input.insertText',{text:draft});
+  await tab.evaluate('address().dispatchEvent(new KeyboardEvent("keydown",{key:"Escape",bubbles:true}))');
+  assert.equal(await tab.evaluate('address().value'), draft);
+  await key(tab,'Escape');
+  assert.equal(await tab.evaluate('address().value'), origin + '/garden');
+  assert.ok(await tab.evaluate('frame() === original && selected() === originalTab'));
+  await check();
   for (const section of ['History','Bookmarks']) {
     if (section === 'History') {
       await press('button("Library")');

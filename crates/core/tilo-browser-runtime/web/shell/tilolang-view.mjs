@@ -6795,6 +6795,12 @@ export function mountTilolangApp({
   // Only a local edit of this field can supply a missing scheme. Rebinding
   // a record or filling the control from a patch cannot grant that intent.
   const addressEdits = new WeakMap();
+  function currentAddressEdit(field, edit) {
+    return edit && field === addressField() && windowBar.selected() &&
+      edit.owner === windowBar.draftOwner() && edit.session === client.peer.actions &&
+      field.value === edit.value && field.dataset.record === edit.record &&
+      field.dataset.k === edit.k && field.dataset.lvl === edit.lvl;
+  }
   let addressNotice;
   function clearAddressNotice() {
     addressNotice?.close?.();
@@ -8293,6 +8299,23 @@ export function mountTilolangApp({
         return;
       }
     }
+    if (ev.key === 'Escape' && ev.target === addressField() && addressEdits.has(ev.target)) {
+      if (!ev.isTrusted || ev.isComposing || ev.keyCode === 229 || ev.repeat) return;
+      ev.preventDefault();
+      flushPendingEditPressed();
+      const field = ev.target, edit = addressEdits.get(field);
+      if (field !== doc.activeElement || !currentAddressEdit(field, edit)) return;
+      // The focused editor normally keeps its draft across a redraw. Let
+      // the Browser's cancel action supply the submitted address again.
+      field.blur();
+      if (!currentAddressEdit(field, edit)) return;
+      const result = sendWebCmd({kind:'fire', level:edit.lvl || 'root', key:edit.k, event:'cancel'});
+      if (result?.ok) {
+        addressEdits.delete(field);
+        clearAddressNotice();
+      }
+      return;
+    }
     if (ev.key === 'Escape' && ev.target?.dataset?.acCancel === 'true') {
       ev.preventDefault();
       sendWebCmd({
@@ -8328,10 +8351,7 @@ export function mountTilolangApp({
       if (ev.isTrusted && addressEdits.has(field)) {
         const edit = addressEdits.get(field);
         // A replaced draft must not fall through as a new explicit URL.
-        if (!edit || field !== doc.activeElement || field !== addressField() || !windowBar.selected() ||
-            edit.owner !== windowBar.draftOwner() || edit.session !== client.peer.actions ||
-            field.value !== edit.value || field.dataset.record !== edit.record ||
-            field.dataset.k !== edit.k || field.dataset.lvl !== edit.lvl) return;
+        if (field !== doc.activeElement || !currentAddressEdit(field, edit)) return;
         addressEdits.delete(field);
         const address = browserSiteAddress(edit.value);
         if (address) return editAndSubmitAddress(field, address);
