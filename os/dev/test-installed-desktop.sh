@@ -9,8 +9,9 @@
 # test-only minting or bypass enters the image.
 #
 # Usage: os/dev/test-installed-desktop.sh DISK_QCOW2 [--out DIR] [--display gl|2d]
-#                                         [--base-digest sha256:...] [--admin-only|--call-only|--notes-only|--history-only|--input-only|--updates-only]
+#                                         [--base-digest sha256:...] [--admin-only|--call-only|--flatpak-only|--notes-only|--history-only|--input-only|--updates-only]
 # --admin-only stops after first use and the device admin actions.
+# --flatpak-only installs, opens and removes a Flathub app.
 # --call-only starts a call from search in the new workspace.
 # --notes-only also creates a note and checks saving, nesting and pasting an image.
 # --updates-only exercises packaged launches, updates and rollback.
@@ -33,7 +34,7 @@ base_digest=""
 focus=
 while [ "$#" -gt 0 ]; do
   case "$1" in
-    --admin-only|--call-only|--notes-only|--history-only|--input-only|--updates-only) focus=$1; shift ;;
+    --admin-only|--call-only|--flatpak-only|--notes-only|--history-only|--input-only|--updates-only) focus=$1; shift ;;
     --out) out="${2:?--out needs a directory}"; shift 2 ;;
     --display) display="${2:?--display needs gl or 2d}"; shift 2 ;;
     --base-digest) base_digest="${2:?--base-digest needs a digest}"; shift 2 ;;
@@ -445,6 +446,11 @@ check_updates() {
   VM_KEYS="$vm" RUNNER="$vm ssh" "$repo/os/tests/booted_app_update.sh"
 }
 
+check_flatpak() {
+  at 'a Flathub app through this desktop'
+  VM_KEYS="$vm" RUNNER="$vm ssh" "$repo/os/tests/booted_flatpak_lifecycle.sh"
+}
+
 start_call() {
   at "starting a call from search"
   # A new private workspace has no call card. The workspace action is still in search.
@@ -458,6 +464,8 @@ if [[ -n $focus ]]; then
   fi
   if [[ $focus == --call-only ]]; then
     start_call
+  elif [[ $focus == --flatpak-only ]]; then
+    check_flatpak
   else
     admin_actions
   fi
@@ -621,10 +629,6 @@ at "the dev VM's status"
 "$dev_dir/check-dev-vm.sh" --arch "$arch" ${base_digest:+--base-digest "$base_digest"}
 check_updates
 
-# A real Flathub app through the whole Flatpak path of this signed-in desktop:
-# found by search, installed with its runtime, opened, and removed keeping its
-# data and dropping the runtime nothing uses any more.
-at 'a Flathub app through this desktop'
-RUNNER="$vm ssh" "$repo/os/tests/booted_flatpak_lifecycle.sh"
+check_flatpak
 printf 'PASS\n' > "$out/verdict.txt"
 note "the installed desktop passed"

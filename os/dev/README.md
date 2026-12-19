@@ -291,6 +291,7 @@ check runs on a native KVM worker.
 | History and startup | `t test os-acceptance-lean-aarch64 --input tracks=history` | Reopen a long note, inspect its history and measure startup |
 | Keyboard and touch | `t test os-acceptance-lean-aarch64 --input tracks=input` | Hot-plug a keyboard, type by touch, lock and unlock |
 | App updates and Store | `t test os-acceptance-lean-aarch64 --input tracks=updates` | Update and roll back Notes, check runtime compatibility and run the management commands’ help in Terminal |
+| Flathub | `t test os-acceptance-lean-aarch64 --input tracks=flatpak` | Review processor compatibility, install and open an app, then uninstall it and check its data |
 | Installed desktop | `t test os-acceptance-lean-aarch64 --input tracks=desktop` | Check the boot entries and run the desktop journeys in one session, including the browser, App Store and Flatpak |
 | Installer, encryption or first login | `t test installer-cycle-aarch64` | Install the development image onto an empty virtual disk, cold boot, unlock and check the desktop |
 | Distribution disk or partition handling | `t test medium/cycle-aarch64` | Exercise erase, prepared alongside and guided alongside on the release medium |

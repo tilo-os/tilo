@@ -1737,7 +1737,9 @@ def main() -> int:
         help="open an installed app in the session; print its window (BUS@PATH) and pid",
     )
     opener.add_argument("app_name")
-    opener.add_argument("--package", help="launch this package id directly through tilo open")
+    source = opener.add_mutually_exclusive_group()
+    source.add_argument("--result", help="choose this search result to open the named app")
+    source.add_argument("--package", help="launch this package id directly through tilo open")
     closer = sub.add_parser("close-window", help="close a hosted package and verify its window disappears")
     closer.add_argument("bus")
     closer.add_argument("app_id")
@@ -1835,7 +1837,9 @@ def main() -> int:
     try:
         address = atspi_address()
         if args.command == "open":
-            bus_name, pid = open_in_session(address, args.app_name, package=args.package)
+            bus_name, pid = open_in_session(
+                address, args.app_name, action=args.result, package=args.package,
+            )
             print(f"{bus_name} {pid}")
             return 0
         if args.command == "close-window":
