@@ -230,6 +230,12 @@ export function formatFriendlyError(action, raw) {
     .replace(/^abort:\s*/i, '')
     .trim();
   if (!text) return 'Something went wrong. Please try again.';
+  if (/can't read this workspace's private records/i.test(text)) {
+    return 'This device doesn’t have access to your private conversation.';
+  }
+  if (/RetryLater\(AppSurface\)|waiting for the app surface/i.test(text)) {
+    return 'This device is missing the app version used by the workspace.';
+  }
   if (/not permitted|may not invoke|permission denied|forbidden|unauthorized|access denied/i.test(text)) {
     return 'You don’t have permission to do that in this workspace.';
   }
@@ -4732,6 +4738,7 @@ export function mountTilolangApp({
   // conversation. Its local write_to can roll back (including the composer's
   // clear) even when the signed workspace accepts the same press.
   const pendingQuestions = new WeakMap();
+  let sendFailure;
 
   // Only the main, window-owned question. Thread and sub-agent drafts
   // have their own resources. Never copy a form, key or message edit.
@@ -4930,6 +4937,9 @@ export function mountTilolangApp({
     if (pendingQuestions.get(field) !== draft) return;
     pendingQuestions.delete(field);
     field.removeAttribute('aria-busy');
+    // A suspended composer owns its state until web_answer_call. Only
+    // older windows need the manual clear or restoration below.
+    if (draft.deferred) return;
     if (!sameSession(draft) || !surface.contains(field)
         || field.dataset.k !== key || field.dataset.record !== record
         || field.value !== (sent ? text : '')) return;
@@ -5752,7 +5762,10 @@ export function mountTilolangApp({
         }
         const friendly = formatFriendlyError(p.action, err?.message ?? err);
         await answerPendingCall(p.call_id, {ok: false, error: friendly});
-        if (!surface.querySelector('.w-notice')) onToast(friendly);
+        if (p._question && sameSession(p._question)) {
+          sendFailure?.close?.();
+          sendFailure = onToast({title: 'Message not sent', body: friendly});
+        } else if (!surface.querySelector('.w-notice')) onToast(friendly);
       } finally {
         if (p._startAssistant) startingAssistant = false;
       }
@@ -6843,7 +6856,10 @@ export function mountTilolangApp({
           const direct = provider === 'so.tilo.chat' &&
             (p.action === 'write_to' || p.action === 'send_with_files');
           const thread = provider === 'so.tilo.assistant' && p.action === 'ask_in_thread';
-          if (!p.call_id && (direct || thread) && question.text && p.argument?.body === question.text) {
+          if ((direct || thread) && question.text && p.argument?.body === question.text) {
+            sendFailure?.close?.();
+            sendFailure = null;
+            question.deferred = !!p.call_id;
             pendingQuestions.set(question.field, question);
             question.field.setAttribute('aria-busy', 'true');
             p._question = question;
@@ -8428,6 +8444,7 @@ export function mountTilolangApp({
     dispose() {
       disposed = true;
       maskSecret();
+      sendFailure?.close?.();
       clearAddressNotice();
       copies.dispose();
       replyModels?.dispose();

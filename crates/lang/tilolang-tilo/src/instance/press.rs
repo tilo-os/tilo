@@ -258,8 +258,20 @@ impl super::Instance {
     #[must_use]
     pub fn submission(&self, action: &ActionRef) -> Option<(ActionAddress, serde_json::Value)> {
         let action = action.acting();
-        action.from.as_ref()?;
+        if action.from.is_none() && self.app() != "so.tilo.assistant" {
+            return None;
+        }
         let press = call(&self.host()?, action)?;
+        // A direct question has no source document. Wait for the workspace
+        // before displaying a private message even on the first turn.
+        if action.from.is_none()
+            && !matches!(
+                press.address.action.as_str(),
+                "write_to" | "send_with_files" | "ask_in_thread"
+            )
+        {
+            return None;
+        }
         let InvokeArgument::Json(args) = press.fill(&std::collections::BTreeMap::new()).ok()?
         else {
             return None;

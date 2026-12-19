@@ -151,6 +151,11 @@ struct Followup {
     draft: Option<(StateKey, u64)>,
 }
 
+struct Submission {
+    draft: (StateKey, u64),
+    changes: Vec<(StateKey, u64, Value)>,
+}
+
 pub struct ViewInstance {
     core: Rc<Core>,
     live: Live,
@@ -172,7 +177,7 @@ pub struct ViewInstance {
     then_waiting: RefCell<Vec<(crate::ids::RunId, Followup)>>,
     /// A composer whose submission runs on the workspace. Remember only the
     /// slot and its generation, never a second copy of a person's draft.
-    submitting: RefCell<HashMap<String, (StateKey, u64)>>,
+    submitting: RefCell<HashMap<String, Submission>>,
     /// Handler continuations (`let x = foreign.action(); ...`) suspended waiting on a foreign
     /// call's typed answer: `(call_id, answer_steps_aref, gesture)`.
     answer_waiting: RefCell<Vec<(String, ActionRef, Option<String>)>>,
@@ -1740,15 +1745,38 @@ impl ViewInstance {
         let [Value::Action(send), Value::Action(clear)] = action.args.as_slice() else {
             return None;
         };
-        if action.action != THEN_ACTION || send.from.is_none() || clear.action != SET_ACTION {
+        if action.action != THEN_ACTION {
             return None;
         }
-        let (key, generation) = self.draft_clear(clear)?;
+        let draft = self.draft_clear(clear)?;
         let mut pending = self.submitting.borrow_mut();
-        if pending.values().any(|(k, g)| *k == key && *g == generation) {
+        if pending.values().any(|entry| entry.draft == draft) {
             return Some(false);
         }
-        pending.insert(call.to_owned(), (key, generation));
+        // A composer can also reset a quoted reply or its progress indicator.
+        // Defer only state assignments, never another resource action.
+        let mut changes = Vec::new();
+        let mut steps = vec![clear, send];
+        let mut first = true;
+        while let Some(step) = steps.pop() {
+            if step.action == THEN_ACTION {
+                let [Value::Action(left), Value::Action(right)] = step.args.as_slice() else {
+                    return None;
+                };
+                steps.extend([right, left]);
+            } else if first {
+                first = false;
+            } else if step.action == SET_ACTION {
+                let (key, value) = Self::set_slot(step).ok()?;
+                let generation = self.core.view_states.borrow().generation(&key);
+                // Multiple assignments in this chain are one edit per slot.
+                changes.retain(|(previous, _, _)| previous != &key);
+                changes.push((key, generation, value.clone()));
+            } else {
+                return None;
+            }
+        }
+        pending.insert(call.to_owned(), Submission { draft, changes });
         Some(true)
     }
 
@@ -1770,10 +1798,14 @@ impl ViewInstance {
         call_id: &str,
         answer: Option<Value>,
     ) -> Result<Option<InvokeOutcome>, RuntimeError> {
-        if let Some((key, generation)) = self.submitting.borrow_mut().remove(call_id) {
+        if let Some(submission) = self.submitting.borrow_mut().remove(call_id) {
             let mut states = self.core.view_states.borrow_mut();
-            if answer.is_some() && states.generation(&key) == generation {
-                states.write(key, Value::Rich(crate::rich::RichValue::default()));
+            if answer.is_some() {
+                for (key, generation, value) in submission.changes {
+                    if states.generation(&key) == generation {
+                        states.write(key, value);
+                    }
+                }
             }
             return Ok(Some(InvokeOutcome::Done(Value::Unit)));
         }

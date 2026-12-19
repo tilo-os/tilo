@@ -2017,7 +2017,9 @@ default view window for Root
 action comment(r: Root, body: RichText) { r.last = body }
 view window(r: Root) {
     state draft: RichText = RichText("")
-    std.composer(draft, "Comment", comment(r, draft).made_from(r))
+    state status: Text = "Unsent"
+    ui.Text(status)
+    std.composer(draft, "Comment", comment(r, draft).made_from(r).then(set(status, "Delivered")))
 }
 "#});
         let parse = |raw: String| {
@@ -2052,6 +2054,7 @@ view window(r: Root) {
         };
         edit("Mint");
         let first = submit();
+        assert!(first["body"].as_str().unwrap().contains("Unsent"));
         let call = &first["pressed"][0];
         assert!(
             call["argument"]["$from"]["ref"]
@@ -2068,6 +2071,7 @@ view window(r: Root) {
                 .contains("Mint")
         );
         let retry = submit();
+        assert!(retry["body"].as_str().unwrap().contains("Unsent"));
         edit("Thyme");
         assert!(
             answer(&retry, true)["body"]
@@ -2076,6 +2080,7 @@ view window(r: Root) {
                 .contains("Thyme")
         );
         let last = submit();
+        assert!(last["body"].as_str().unwrap().contains("Delivered"));
         assert!(
             !answer(&last, true)["body"]
                 .as_str()

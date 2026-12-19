@@ -801,6 +801,7 @@ test('a direct question follows its signed result without consuming later input'
   await tab.evaluate('settle(false)');
   await tab.waitFor('notices.length === 1');
   assert.deepEqual(await tab.evaluate('[field.value, field.ariaBusy]'), ['Next', null]);
+  assert.equal(await tab.evaluate('notices[0].title'), 'Message not sent');
   await tab.evaluate('window.thread = true');
   await type(' chat');
   await tab.waitFor('!!document.querySelector("textarea[data-field]")');
