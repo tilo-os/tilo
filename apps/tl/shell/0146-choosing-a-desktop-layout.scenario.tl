@@ -16,5 +16,10 @@ scenario "choosing a desktop layout" {
     }
     a_note_place(a, writing, 0)
     a.front = writing
-    edit_desktop(shell, "layout")
+    stage(device.windows, device.Windows(all: writing_windows().all.take(1)))
+    let s = shell
+    s.dock_items.insert(DockItem(key: "so.tilo.mail", title: "Mail", icon: "mail", badge: 3))
+    s.dock_items.insert(DockItem(key: "so.tilo.chat", title: "Chat", icon: "message-square"))
+    s.dock_items.insert(DockItem(key: "so.tilo.files", title: "Files", icon: "folder"))
+    edit_desktop(s, "layout")
 }

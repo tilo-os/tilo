@@ -718,6 +718,8 @@ d-ojscef66 = Dock
     .w-dock = dock
 
 d-lwre5gd7 = Dock-Lauf
+    .w-dock = Dock
+    .w-dock-2 = Dock
     .w-resize-dock = Dockgröße ändern
     .w-edit-desktop = Schreibtisch bearbeiten
     .w-close = Schließen

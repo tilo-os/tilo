@@ -984,6 +984,30 @@ fn files_ink(shell: &StagedWindow, start: Rect) -> u32 {
         .sum::<u32>()
 }
 
+#[test]
+fn editing_the_taskbar_keeps_pins_and_running_apps_in_place() {
+    let mut shell = StagedWindow::staged(
+        "choosing a desktop layout",
+        (1280, 800),
+        tilo_ui_base::Theme::dark().with_reduce_motion(true),
+    );
+    settle(&mut shell);
+    let editing = dock(&shell);
+    assert_eq!(editing.len(), 5, "launcher, three pins and the open note");
+    assert!(editor_grip(shell.harness.root_widget(), true).is_some());
+    shell.press("Preview");
+    settle(&mut shell);
+    assert!(editor_grip(shell.harness.root_widget(), true).is_none());
+    let preview = dock(&shell);
+    assert_eq!(preview.len(), editing.len());
+    for (before, after) in editing.iter().zip(&preview) {
+        assert!(
+            (before.center().x - after.center().x).abs() <= 1.0,
+            "the editor shifted a shortcut: {before:?} to {after:?}"
+        );
+    }
+}
+
 /// Moving between windows also moves the taskbar when the next app is
 /// outside its viewport. Minimizing there must bring the restore tile back.
 #[test]

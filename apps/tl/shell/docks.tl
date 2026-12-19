@@ -20,6 +20,8 @@ view dock(s: Shell, compact_width: Float, span: Float) {
                     editor_handle(s, "dock", s.id(), "Dock")
                     dock_run(s, compact_width, span)
                 }
+            } else if s.dock_fit == .full {
+                dock_run(s, compact_width, span)
             } else {
                 row(align: .center) {
                     editor_handle(s, "dock", s.id(), "Dock")
@@ -117,15 +119,24 @@ view dock_grip(
     // A divider between groups, a short grip at each end of a single group.
     // Match the resting tiles on every edge. Magnification lifts only the
     // icons, while a resize moves the rails with the centre of the shelf.
-    let breadth = if cap { 12.0 } else { 16.0 }
+    // The full taskbar has a tool beside the move handle, not a separator
+    // between icons. Give it a broad target and two horizontal resize rails.
+    let tool = extra == .none and s.dock_fit == .full and not side
+    let horizontal = side or tool
+    let breadth = if tool { 40.0 } else if cap { 12.0 } else { 16.0 }
     // Both ends follow the size. Only the captured end opens its rails.
     let active = start > 0.0 and preview > 0.0
     let face = dock_face(dock_button_size(s, extra))
     let extent = (face * if preview > 0.0 { preview } else { scale }).max(36.0)
     let aimed = hovered != .none
-    let stroke = if active { 2.0 } else if aimed { 1.5 } else if cap { 2.5 } else { 1.0 } / breadth
-    let length = if active { 0.8 } else if aimed { 0.54 } else if cap { 0.3 } else { 0.62 }
-    let split = if active { 0.17 } else if aimed { 0.12 } else { 0.0 }
+    let thickness = if active { 2.0 } else if aimed or tool { 1.5 } else if cap { 2.5 } else { 1.0 }
+    let stroke = thickness / if tool { extent } else { breadth }
+    let length = if tool {
+        if aimed or active { 0.55 } else { 0.4 }
+    } else if active { 0.8 } else if aimed { 0.54 } else if cap { 0.3 } else { 0.62 }
+    let split = if tool {
+        if active { 5.0 } else if aimed { 4.0 } else { 2.5 } / extent
+    } else if active { 0.17 } else if aimed { 0.12 } else { 0.0 }
     // Keep the last shape unpainted. It receives hover across the entire
     // handle, including the space between the rails as they separate.
     ui.Drawing(
@@ -135,17 +146,19 @@ view dock_grip(
                     ui.Shape.rect(x: 0.0, y: 0.0, w: 1.0, h: 1.0, fill: .none, stroke: .none)
                 } else {
                     ui.Shape.rect(
-                        x: if side {
+                        x: if horizontal {
                             (1.0 - length) / 2.0
                         } else { 0.5 + i * split - stroke / 2.0 },
-                        y: if side {
+                        y: if horizontal {
                             0.5 + i * split - stroke / 2.0
                         } else { (1.0 - length) / 2.0 },
-                        w: if side { length } else { stroke },
-                        h: if side { stroke } else { length },
+                        w: if horizontal { length } else { stroke },
+                        h: if horizontal { stroke } else { length },
                         round: 0.5,
                         fill: .some(
-                            if active { .accent } else if aimed { .muted } else { .track },
+                            if active {
+                                .accent
+                            } else if aimed or tool { .muted } else { .track },
                         ),
                     )
                 },
@@ -323,7 +336,14 @@ view dock_run(s: Shell, compact_width: Float, span: Float) {
             and space.width
                 > 28.0 + (reserve - 144.0) * 2.0 / space.rem + tiles.to_float() * 4.0 * s.dock_scale
         row(fill, gap: if fitting or centered { .none } else { .sibling }, align: .center) {
-            if centered {
+            // Balance the move and resize controls against the tray. Opening
+            // the inspector must not move a centred app under the pointer.
+            if s.editing != "" and compact_width == 0.0 {
+                row(gap: .tight, align: .center, fill: if centered { 1 } else { 0 }) {
+                    editor_handle(s, "dock", s.id(), "Dock")
+                    dock_grip(s, preview)
+                }
+            } else if centered {
                 spacer()
             } else if not fitting {
                 stack(min: 6dp) {
@@ -392,9 +412,6 @@ view dock_run(s: Shell, compact_width: Float, span: Float) {
                     dock_running_tiles(s, running, front, preview: shown)
                     if compact_width == 0.0 and not held.is_empty() {
                         minimized_windows(held, shown)
-                    }
-                    if s.editing != "" and compact_width == 0.0 {
-                        dock_grip(s, preview)
                     }
                 }
             }
