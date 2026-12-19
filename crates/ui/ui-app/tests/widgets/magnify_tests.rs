@@ -1083,6 +1083,52 @@ fn a_crowded_dock_opens_around_the_hovered_tile_without_scrolling() {
 }
 
 #[test]
+fn a_dock_label_survives_crossing_the_gap_but_not_parking_in_it() {
+    use tilo_process_services::time::testing::with_monotonic_time;
+
+    for reduced in [false, true] {
+        let mut driver = crowded_shelf_with(Theme::dark().with_reduce_motion(reduced));
+        driver.relayout();
+        let start = driver.targets()["t2"].center();
+        driver.hover_at(start.x, start.y);
+        assert!(settle(&mut driver, &mut Vec::new()));
+        let label = |d: &Driver| d.drawn_tooltip().map(|(text, _)| text.to_owned());
+        assert_eq!(label(&driver).as_deref(), Some("Tile 2"));
+        let left = driver.targets()["t2"];
+        let right = driver.targets()["t3"];
+        let gap = f64::midpoint(left.x1, right.x0);
+        assert!(left.x1 < right.x0, "{left:?} {right:?}");
+        let begin = Instant::now();
+        let at = |ms| begin + Duration::from_millis(ms);
+        with_monotonic_time(begin, || {
+            driver.hover_at(gap, start.y);
+            assert_eq!(label(&driver).as_deref(), Some("Tile 2"));
+        });
+        with_monotonic_time(at(25), || {
+            driver.hover_at(right.center().x, start.y);
+            assert_eq!(label(&driver).as_deref(), Some("Tile 3"));
+        });
+        if reduced {
+            // With stationary icons the host should sleep until one deadline,
+            // even if more pointer samples arrive in the same gutter.
+            with_monotonic_time(at(40), || driver.hover_at(gap, start.y));
+            let wake = driver.next_frame().expect("the gap has an expiry");
+            assert!(wake > at(40) && wake < at(240));
+            with_monotonic_time(at(60), || driver.hover_at(gap + 0.1, start.y));
+            assert_eq!(driver.next_frame(), Some(wake));
+            with_monotonic_time(wake, || {
+                driver.poll_frame().unwrap();
+                assert!(driver.drawn_tooltip().is_none());
+                assert!(driver.next_frame().is_none());
+            });
+        } else {
+            with_monotonic_time(at(40), || driver.hover_at(right.center().x, 4.0));
+            assert!(driver.drawn_tooltip().is_none());
+        }
+    }
+}
+
+#[test]
 fn a_wheel_moves_the_dock_under_a_stationary_pointer() {
     let mut driver = crowded_shelf();
     let home = driver.targets()["t2"];

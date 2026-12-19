@@ -1041,9 +1041,7 @@ impl App {
             let logical = Point::new(position.x / scale, position.y / scale);
             let hit_test = phases.start();
             let desired = app.resolve_cursor(logical).unwrap_or(CursorIcon::Default);
-            let target = app
-                .tooltip_target_at(logical)
-                .map(|(rect, label, _)| (rect, label));
+            let target = app.tooltip_target_at(logical);
             phases.finish(InputPhase::HitTest, hit_test);
             if app.input.current_cursor != desired {
                 app.input.current_cursor = desired;
@@ -1054,7 +1052,7 @@ impl App {
             if app
                 .input
                 .tooltips
-                .on_pointer(target, tilo_process_services::time::now())
+                .on_pointer(logical, target, tilo_process_services::time::now())
             {
                 window.request_redraw();
             }
@@ -1233,7 +1231,7 @@ impl App {
         }
         [
             self.root_widget.next_wake_deadline(),
-            self.input.tooltips.reveal_at(),
+            self.input.tooltips.next_wake(),
             self.held_input_deadline(),
         ]
         .into_iter()

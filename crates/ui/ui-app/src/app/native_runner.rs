@@ -4505,12 +4505,11 @@ impl ApplicationHandler<UserEvent> for AppHandler {
             && scheduled_deadline
                 .is_some_and(|deadline| deadline <= tilo_process_services::time::now());
 
-        // A hover tooltip is not motion, so it reveals even under
-        // reduce-motion. Its dwell is a wait: the loop sleeps until the
-        // reveal is due (`scheduled_deadline`) and paints once then.
-        let tooltip_reveal = app.input.tooltips.reveal_at();
+        // Sleep through the hover dwell or a brief gap between controls.
+        // Both deadlines still apply with reduced motion enabled.
+        let tooltip_wake = app.input.tooltips.next_wake();
         let tooltip_pending =
-            tooltip_reveal.is_some_and(|at| at <= tilo_ui_base::motion::frame_now());
+            tooltip_wake.is_some_and(|at| at <= tilo_ui_base::motion::frame_now());
         if tooltip_pending {
             request_primary_redraw();
         }
@@ -4533,7 +4532,7 @@ impl ApplicationHandler<UserEvent> for AppHandler {
         let scheduled_deadline = scheduled_deadline
             .into_iter()
             .chain(spinner_pose.filter(|_| !spinner_due))
-            .chain(tooltip_reveal.filter(|_| !tooltip_pending))
+            .chain(tooltip_wake.filter(|_| !tooltip_pending))
             .chain(self.widgets_change_at)
             .chain(self.held_frame)
             .min();
