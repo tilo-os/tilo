@@ -243,10 +243,20 @@ pub(crate) struct Events {
     paste: tilo_ui_base::component::Event,
 }
 
+/// Natural widths survive scrolling and resizing. Only spare space changes on resize.
+#[derive(Default)]
+struct Preview {
+    style: Option<TextStyle>,
+    padding: f64,
+    widths: HashMap<u32, f64>,
+    extra: f64,
+}
+
 /// A sheet drawn as a grid of cells.
 pub struct Sheet {
     rect: Rect,
     metrics: Metrics,
+    preview: Option<Box<Preview>>,
     /// What the sheet is, for assistive technology.
     name: Option<String>,
     columns: u32,
@@ -316,6 +326,7 @@ impl Sheet {
             name: None,
             columns: 26,
             rows: 200,
+            preview: None,
             widths: HashMap::new(),
             heights: HashMap::new(),
             cells: HashMap::new(),
@@ -360,6 +371,7 @@ impl Sheet {
             answered,
             peers,
             editable,
+            preview,
             select,
             edit,
             resized_column,
@@ -380,6 +392,13 @@ impl Sheet {
             paste,
         };
         let mut changed = false;
+        let preview = preview && !editable;
+        if preview != self.preview.is_some() || (preview && self.name != name) {
+            self.scroll_x = 0.0;
+            self.scroll_y = 0.0;
+            self.preview = preview.then(Box::default);
+            changed = true;
+        }
         if self.name != name {
             self.name = name;
             changed = true;
@@ -434,6 +453,9 @@ impl Sheet {
             self.cells = cells;
             self.revision = self.revision.wrapping_add(1);
             changed = true;
+        }
+        if changed && let Some(preview) = &mut self.preview {
+            preview.style = None;
         }
         let addresses = |list: Vec<String>| -> HashSet<Addr> {
             list.iter()
@@ -515,19 +537,68 @@ impl Sheet {
         )
     }
 
-    fn column_x(&self, column: u32) -> f64 {
-        let mut x = 0.0;
-        for index in 0..column {
-            x += self
-                .widths
-                .get(&index)
-                .copied()
-                .unwrap_or_else(|| self.metrics.col_w());
+    fn fit_preview(&mut self, tr: &mut TextRenderer, theme: &Theme) {
+        let Some(preview) = &mut self.preview else {
+            return;
+        };
+        let style = theme.text(TextRole::Body);
+        let padding = self.metrics.cell_pad() * 2.0 + 2.0;
+        if preview.style.as_ref() != Some(&style)
+            || (preview.padding - padding).abs() > f64::EPSILON
+        {
+            preview.widths.clear();
+            let mut bold = style.clone();
+            bold.weight = TextWeight::Bold;
+            let em = f64::from(style.size);
+            // Sample at most the first screenful supported by the web renderer.
+            for column in 0..self.columns.min(26) {
+                if self.widths.contains_key(&column) {
+                    continue;
+                }
+                let mut width = 3.5 * em;
+                let limit = 18.0 * em;
+                for row in 0..self.rows.min(60) {
+                    let Some(cell) = self.cells.get(&(column, row)) else {
+                        continue;
+                    };
+                    if cell.text.len() > 256 {
+                        width = limit;
+                        break;
+                    }
+                    let font = if cell.bold { &bold } else { &style };
+                    width =
+                        width.max(f64::from(tr.measure_style(&cell.text, None, font).0) + padding);
+                    if width >= limit {
+                        break;
+                    }
+                }
+                preview.widths.insert(column, width.min(limit).ceil());
+            }
+            preview.style = Some(style);
+            preview.padding = padding;
         }
-        x
+        preview.extra = 0.0;
+        let spare = (self.viewport().width() - self.column_x(self.columns)).max(0.0);
+        if let Some(preview) = &mut self.preview {
+            let count = u32::try_from(preview.widths.len()).unwrap_or(0);
+            preview.extra = (spare / f64::from(count.max(1))).floor();
+        }
+        let (x, y) = self.max_scroll();
+        self.scroll_x = self.scroll_x.clamp(0.0, x);
+        self.scroll_y = self.scroll_y.clamp(0.0, y);
+    }
+
+    fn column_x(&self, column: u32) -> f64 {
+        if self.preview.is_none() && self.widths.is_empty() {
+            return f64::from(column) * self.metrics.col_w();
+        }
+        (0..column).map(|index| self.column_w(index)).sum()
     }
 
     fn row_y(&self, row: u32) -> f64 {
+        if self.heights.is_empty() {
+            return f64::from(row) * self.metrics.row_h();
+        }
         let mut y = 0.0;
         for index in 0..row {
             y += self
@@ -540,6 +611,11 @@ impl Sheet {
     }
 
     fn column_w(&self, column: u32) -> f64 {
+        if let Some(preview) = &self.preview
+            && let Some(width) = preview.widths.get(&column)
+        {
+            return width + preview.extra;
+        }
         self.widths
             .get(&column)
             .copied()
@@ -555,11 +631,17 @@ impl Sheet {
 
     /// The strip the column headers take.
     fn header_h(&self) -> f64 {
+        if self.preview.is_some() {
+            return 0.0;
+        }
         self.metrics.header_h()
     }
 
     /// The strip the row headers take.
     fn header_w(&self) -> f64 {
+        if self.preview.is_some() {
+            return 0.0;
+        }
         self.metrics.row_header_w()
     }
 
@@ -576,6 +658,24 @@ impl Sheet {
     /// The body's box minus the scrollbars' gutter.
     fn viewport(&self) -> Rect {
         let body = self.body();
+        if self.preview.is_some() {
+            let width = self.column_x(self.columns);
+            let height = self.row_y(self.rows);
+            let mut viewport = body;
+            // One scrollbar can make the other necessary.
+            if height > body.height() {
+                viewport.x1 -= self.metrics.gutter;
+            }
+            if width > viewport.width() {
+                viewport.y1 -= self.metrics.gutter;
+            }
+            if height > viewport.height() {
+                viewport.x1 = body.x1 - self.metrics.gutter;
+            }
+            viewport.x1 = viewport.x1.max(body.x0);
+            viewport.y1 = viewport.y1.max(body.y0);
+            return viewport;
+        }
         Rect::new(
             body.x0,
             body.y0,
@@ -796,7 +896,8 @@ impl Sheet {
     }
 
     /// Scroll by the wheel.
-    fn wheel(&mut self, delta: &winit::event::MouseScrollDelta, modifiers: Modifiers) {
+    fn wheel(&mut self, delta: &winit::event::MouseScrollDelta, modifiers: Modifiers) -> bool {
+        let before = (self.scroll_x, self.scroll_y);
         let (dx, dy) = match delta {
             winit::event::MouseScrollDelta::LineDelta(x, y) => {
                 (f64::from(*x) * 48.0, f64::from(*y) * 48.0)
@@ -813,7 +914,9 @@ impl Sheet {
         let (max_x, max_y) = self.max_scroll();
         self.scroll_x = self.scroll_x.clamp(0.0, max_x);
         self.scroll_y = self.scroll_y.clamp(0.0, max_y);
-        self.dirty = true;
+        let moved = before != (self.scroll_x, self.scroll_y);
+        self.dirty |= moved;
+        moved
     }
 
     /// The keys the grid handles itself, before the window takes them.
@@ -1183,6 +1286,7 @@ impl Widget for Sheet {
             self.metrics.column_width,
             self.metrics.row_height,
         );
+        self.fit_preview(text_renderer, theme);
         self.visible = self.visible_lines();
         let colors = &theme.tokens.colors;
         let mut ctx = PaintCtx::new(scene, transform, text_renderer, theme);
@@ -1206,7 +1310,15 @@ impl Widget for Sheet {
                 }
             }
         }
-        // The cells.
+        // Clip once, keeping text anchored to its cell as it crosses the viewport.
+        // Remeasuring the visible fragment would make labels slide and re-elide on scroll.
+        let clip = if self.preview.is_some() {
+            self.viewport()
+        } else {
+            body
+        };
+        ctx.scene
+            .push_clip_layer(Fill::NonZero, ctx.transform, &clip);
         let style = theme.text(TextRole::Body);
         for row in rows.clone() {
             for column in columns.clone() {
@@ -1214,10 +1326,9 @@ impl Widget for Sheet {
                 let Some(cell) = self.cells.get(&addr) else {
                     continue;
                 };
-                let Some(rect) = Some(self.cell_rect(addr).intersect(body)) else {
-                    continue;
-                };
-                if rect.width() <= 0.0 || rect.height() <= 0.0 {
+                let rect = self.cell_rect(addr);
+                let visible = rect.intersect(clip);
+                if visible.width() <= 0.0 || visible.height() <= 0.0 {
                     continue;
                 }
                 if cell.text.is_empty() {
@@ -1231,12 +1342,15 @@ impl Widget for Sheet {
                 {
                     continue;
                 }
-                self.draw_text(&mut ctx, &cell.text, &style, cell, rect, body);
+                self.draw_text(&mut ctx, &cell.text, &style, cell, rect);
             }
         }
+        ctx.scene.pop_layer();
         self.draw_editor(&mut ctx, theme);
         self.draw_lines(&mut ctx, theme, &columns, &rows);
-        self.draw_headers(&mut ctx, theme, &columns, &rows);
+        if self.preview.is_none() {
+            self.draw_headers(&mut ctx, theme, &columns, &rows);
+        }
         self.draw_found(&mut ctx, theme, &columns, &rows);
         self.draw_selection(&mut ctx, theme);
         self.draw_bars(&mut ctx, theme);
@@ -1444,8 +1558,7 @@ impl Widget for Sheet {
                 }
             },
             WindowEvent::MouseWheel { delta, .. } => {
-                self.wheel(delta, *ctx.modifiers);
-                *ctx.handled = true;
+                *ctx.handled |= self.wheel(delta, *ctx.modifiers) || self.preview.is_none();
             }
             WindowEvent::Ime(Ime::Commit(text)) if self.focused => {
                 if let Some(editing) = self.editing.as_mut() {
@@ -1537,17 +1650,11 @@ impl Sheet {
         style: &TextStyle,
         cell: &SheetCell,
         rect: Rect,
-        body: Rect,
     ) {
         let pad = self.metrics.cell_pad();
         let right = matches!(cell.kind, CellKind::Number) || matches!(cell.kind, CellKind::Bool);
         let left = rect.x0 + pad;
-        let right_edge = rect.x1.min(body.x1) - pad;
-        let room = if right {
-            rect.width() - 2.0 * pad
-        } else {
-            right_edge - left
-        };
+        let room = rect.width() - 2.0 * pad;
         if room <= 1.0 {
             return;
         }
@@ -1556,6 +1663,14 @@ impl Sheet {
             reason = "a cell's width is inside f32's exact range"
         )]
         let room = room as f32;
+        let mut bold;
+        let style = if cell.bold {
+            bold = style.clone();
+            bold.weight = TextWeight::Bold;
+            &bold
+        } else {
+            style
+        };
         let shown = ctx.text.elide_to_width_style(text, room, style);
         let (width, height) = ctx.text.measure_style(&shown, None, style);
         let top = rect.y0 + (rect.height() - f64::from(height)) / 2.0;
@@ -1569,11 +1684,7 @@ impl Sheet {
         } else {
             ctx.theme.tokens.colors.text_primary
         };
-        let mut style = style.clone();
-        if cell.bold {
-            style.weight = TextWeight::Bold;
-        }
-        ctx.text(&shown, &style, color, Point::new(x, top), None);
+        ctx.text(&shown, style, color, Point::new(x, top), None);
     }
 
     /// The editor's own field, over the cell it edits.
@@ -1608,10 +1719,24 @@ impl Sheet {
         columns: &std::ops::Range<u32>,
         rows: &std::ops::Range<u32>,
     ) {
-        let body = self.body();
+        let preview = self.preview.is_some();
+        let body = if preview {
+            self.viewport()
+        } else {
+            self.body()
+        };
         let color = tilo_ui_base::surface::edge_on(theme.tokens.colors.surfaces.content);
         let stroke = Stroke::new(1.0);
-        for &column in &columns.clone().collect::<Vec<_>>() {
+        let bottom = if preview {
+            body.y1.min(body.y0 + self.row_y(self.rows) - self.scroll_y)
+        } else {
+            body.y1
+        };
+        // An excerpt uses internal separators only, without a partial outer frame.
+        for column in columns.clone() {
+            if preview && column + 1 == self.columns {
+                break;
+            }
             let x = (body.x0 + self.column_x(column) + self.column_w(column) - self.scroll_x)
                 .round()
                 + 0.5;
@@ -1621,11 +1746,14 @@ impl Sheet {
                     ctx.transform,
                     color,
                     None,
-                    &Line::new((x, body.y0), (x, body.y1)),
+                    &Line::new((x, body.y0), (x, bottom)),
                 );
             }
         }
-        for &row in &rows.clone().collect::<Vec<_>>() {
+        for row in rows.clone() {
+            if preview && row + 1 == self.rows {
+                break;
+            }
             let y = (body.y0 + self.row_y(row) + self.row_h(row) - self.scroll_y).round() + 0.5;
             if (body.y0..=body.y1).contains(&y) {
                 ctx.scene.stroke(
@@ -2066,6 +2194,45 @@ mod window_tests {
     /// A window's search reaches a sheet where it stands: it finds the cells in reading order,
     /// shows each match, and a replacement is written through the edit event an in-cell edit
     /// fires.
+    #[test]
+    fn a_preview_fits_short_columns_and_recovers_from_scrolling_after_resize() {
+        let mut sheet = Sheet::new();
+        sheet.set_props(crate::widget::SheetProps {
+            preview: true,
+            columns: 3,
+            rows: 2,
+            cells: vec![
+                cell("A1", "Time"),
+                cell("B1", "Depth (m)"),
+                cell("C1", "Location"),
+                cell("A2", "10:00"),
+                cell("B2", "1.24"),
+                cell("C2", "Pier, east"),
+            ],
+            ..Default::default()
+        });
+        let mut text = tilo_ui_base::font_catalog::fixture_renderer();
+        let mut render = |sheet: &mut Sheet, width| {
+            sheet.rect = Rect::new(0.0, 0.0, width, 128.0);
+            sheet.draw(&mut tilo_ui_base::draw::DrawCtx::new(
+                &mut vello::Scene::new(),
+                vello::kurbo::Affine::IDENTITY,
+                &mut text,
+                &Theme::dark(),
+                tilo_ui_base::presence::PresenceCtx::default().draw_env(),
+            ));
+        };
+        render(&mut sheet, 120.0);
+        sheet.reveal((2, 1));
+        assert!(sheet.scroll_x > 0.0);
+        let location = sheet.cell_rect((2, 1)).center();
+        assert_eq!(sheet.cell_at(location), Some((2, 1)));
+        render(&mut sheet, 236.0);
+        assert_eq!(sheet.max_scroll(), (0.0, 0.0));
+        assert_eq!(sheet.cell_at(Point::new(4.0, 4.0)), Some((0, 0)));
+        assert_eq!(sheet.cell_at(Point::new(230.0, 4.0)), Some((2, 0)));
+    }
+
     #[test]
     fn a_window_s_search_finds_cells_in_reading_order_and_replaces_them() {
         let queue: tilo_ui_base::Intents<Fired> = tilo_ui_base::Intents::default();

@@ -272,6 +272,8 @@ pub struct SheetProps {
     pub peers: Vec<Peer>,
     /// It takes edits; read-only when not.
     pub editable: bool,
+    /// Fit a read-only excerpt to its contents and omit spreadsheet coordinates.
+    pub preview: bool,
     /// The cells chosen changed: carries them, as `A1` or `A1:B2`.
     #[component(event(value = String))]
     pub select: Event,

@@ -5068,7 +5068,7 @@ view table_excerpt(sample: TableSample, e: Entry) {
         name: .some(e.name),
         columns: sample.columns,
         rows: sample.rows,
-        column_width: .some(94.0),
+        preview: true,
         row_height: .some(28.0),
         sizes: [],
         cells: sample.cells.map(c -> .cell(cell: c.address, text: c.text)),
@@ -5083,7 +5083,7 @@ view file_excerpt(s: Session, e: Entry) {
     let thumbnail = picture_url(s, e)
     if s.previewed == e.path and s.table != .none {
         if let sample = s.table {
-            layers(aspect: 1.2) {
+            layers(height: (sample.rows.to_float().min(8.0) * 28.0 + 16.0) * 1dp) {
                 table_excerpt(sample, e)
             }
         }

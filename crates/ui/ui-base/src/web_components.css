@@ -5327,6 +5327,7 @@ button.w-quote-lines:hover .w-quote-body { color: inherit; }
 .w-sheet[aria-readonly="true"] .w-sheet-cell:not([data-ev]) {
   max-width: 20em; overflow: hidden; text-overflow: ellipsis; cursor: text; user-select: text;
 }
+.w-sheet[data-preview] .w-sheet-cell { min-width: 3.5em; }
 .w-sheet-cell.bold { font-weight: 600; }
 .w-sheet-cell.num { text-align: right; font-variant-numeric: tabular-nums; }
 .w-sheet-cell.selected { outline: 2px solid var(--tilo-accent); outline-offset: -2px; background: var(--tilo-selected); }

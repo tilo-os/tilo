@@ -4020,6 +4020,11 @@
           "name": "editable",
           "doc": "It takes edits; read-only when not.",
           "type": "bool"
+        },
+        {
+          "name": "preview",
+          "doc": "Fit a read-only excerpt to its contents and omit spreadsheet coordinates.",
+          "type": "bool"
         }
       ],
       "events": [

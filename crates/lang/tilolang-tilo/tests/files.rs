@@ -2063,9 +2063,15 @@ fn a_large_table_previews_complete_records_and_leaves_with_the_selection() {
         .runtime()
         .open_view(&me(), "2iqjwbud", vec![app.root_value()])
         .expect("the selection preview opens");
-    assert_eq!(nodes_of(&mut canvas, "ui.Sheet").len(), 1);
+    let previews = nodes_of(&mut canvas, "ui.Sheet");
+    assert_eq!(previews.len(), 1);
+    assert!(matches!(
+        previews[0].props.get("preview"),
+        Some(Value::Bool(true))
+    ));
     let grids = nodes_of(&mut app.window(), "ui.Sheet");
     let grid = grids.first().expect("the inspector shows a grid");
+    assert!(matches!(grid.props.get("preview"), Some(Value::Bool(true))));
     assert!(matches!(
         grid.props.get("editable"),
         Some(Value::Bool(false))

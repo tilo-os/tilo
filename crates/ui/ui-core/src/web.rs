@@ -1561,7 +1561,11 @@ impl WebRender for Stepper {
 impl WebRender for Sheet {
     fn render_web(props: SheetProps, ctx: &mut WebRenderCtx<'_>, out: &mut String) {
         let sel = props.selection.as_deref().unwrap_or("");
+        let preview = props.preview && !props.editable;
         out.push_str("<div class=\"w-sheet\" role=\"grid\"");
+        if preview {
+            out.push_str(" data-preview");
+        }
         if !props.editable {
             out.push_str(" aria-readonly=\"true\"");
         }
@@ -1600,18 +1604,26 @@ impl WebRender for Sheet {
         let selectable = ctx.has_event("select");
         let rows = props.rows.clamp(1, 60) as usize;
         let cols = props.columns.clamp(1, 26) as usize;
-        out.push_str("<div class=\"w-sheet-scroll\"><table class=\"w-sheet-table\"><thead><tr><th class=\"w-sheet-corner\"></th>");
-        for c in 0..cols {
-            let col_letter = char::from(b'A' + (c as u8 % 26));
-            let _ = write!(out, "<th scope=\"col\">{col_letter}</th>");
+        out.push_str("<div class=\"w-sheet-scroll\"><table class=\"w-sheet-table\">");
+        if !preview {
+            out.push_str("<thead><tr><th class=\"w-sheet-corner\"></th>");
+            for c in 0..cols {
+                let col_letter = char::from(b'A' + (c as u8 % 26));
+                let _ = write!(out, "<th scope=\"col\">{col_letter}</th>");
+            }
+            out.push_str("</tr></thead>");
         }
-        out.push_str("</tr></thead><tbody>");
+        out.push_str("<tbody>");
         for r in 0..rows {
-            let _ = write!(
-                out,
-                "<tr><th scope=\"row\" class=\"w-sheet-rowhdr\">{}</th>",
-                r + 1
-            );
+            if preview {
+                out.push_str("<tr>");
+            } else {
+                let _ = write!(
+                    out,
+                    "<tr><th scope=\"row\" class=\"w-sheet-rowhdr\">{}</th>",
+                    r + 1
+                );
+            }
             for c in 0..cols {
                 let col_letter = char::from(b'A' + (c as u8 % 26));
                 let addr = format!("{col_letter}{}", r + 1);
