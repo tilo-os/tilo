@@ -1618,14 +1618,18 @@ function start() {
     return at < 0 ? '/' : location.pathname.slice(0, at + 1);
   };
   const fallbackKey = `tilo-browser-peer-fallback:${config.address.workspace}`;
-  // Automatically hand over to browser-as-peer once when the server cannot
-  // render this workspace (store-only E2EE copy, no WebTransport, or non-WebCrypto
-  // device key). Uses clean canonical `#/w/…` URLs — never a query param.
+  const FALLBACK_LOOP_WINDOW_MS = 10_000;
+  // Automatically hand over to browser-as-peer when the server cannot render
+  // this page (store-only E2EE copy, app not hosted here, no WebTransport, or
+  // non-WebCrypto device key), guarding only against rapid redirect loops.
+  // Uses clean canonical `#/w/…` URLs — never a query param.
   const tryBrowserPeerFallback = reason => {
     if (draft?.pending) return false;
+    const now = Date.now();
     try {
-      if (sessionStorage.getItem(fallbackKey)) return false;
-      sessionStorage.setItem(fallbackKey, reason);
+      const prev = Number(sessionStorage.getItem(fallbackKey));
+      if (Number.isFinite(prev) && prev > 0 && now - prev < FALLBACK_LOOP_WINDOW_MS) return false;
+      sessionStorage.setItem(fallbackKey, String(now));
     } catch { /* No storage: still allow one hand-off. */ }
     rememberBrowserPeerWorkspace(config.address.workspace);
     location.replace(browserPeerUrl(config.address, {base: entryBase()}));

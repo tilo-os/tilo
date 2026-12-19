@@ -495,6 +495,10 @@ async function openWorkspacePage(page) {
   }
   const {peer, route = null, entry = null} = page;
   if (!peer || !globalThis.document?.body?.appendChild || !document.head?.appendChild) return;
+  const mountedWorkspace = route?.target?.scope?.workspace ?? peer.workspaceId ?? null;
+  if (mountedWorkspace) {
+    try { sessionStorage.removeItem(`tilo-browser-peer-fallback:${mountedWorkspace}`); } catch { /* ignore */ }
+  }
   const {mountWebShell} = await import('./shell/host.mjs');
   const canUseServerPeer = Boolean(!nativeHostPresent() && serverPageUrl({entry, route}));
   mountWebShell({
