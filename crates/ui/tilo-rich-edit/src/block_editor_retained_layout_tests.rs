@@ -1575,3 +1575,32 @@ fn text_shown_to_be_read_says_it_is_read_only() {
         "an editable block exposes move up/down, change type, and indent/outdent controls"
     );
 }
+
+#[test]
+fn a_short_read_only_paragraph_hugs_its_words_after_a_wide_layout() {
+    let mut fixture = RetainedEditor::with_editor(
+        BlockEditor::new()
+            .with_wrap_lines(true)
+            .with_read_only(true)
+            .with_flush_text(),
+        480.0,
+        1.0,
+        vec![Block::paragraph("What can you do?")],
+    );
+    fixture.frame();
+    let mut leaf = BlockStackLeaf {
+        editor: std::ptr::from_mut(fixture.editor.as_mut()),
+    };
+    let size = leaf.measure(
+        Size {
+            width: None,
+            height: None,
+        },
+        Size {
+            width: taffy::AvailableSpace::MaxContent,
+            height: taffy::AvailableSpace::MaxContent,
+        },
+        &mut fixture.text,
+    );
+    assert!(size.width > 60.0 && size.width < 200.0, "{size:?}");
+}

@@ -23,6 +23,27 @@ impl BlockEditor {
         text_renderer: &mut TextRenderer,
     ) -> Size<f32> {
         self.settle_restack();
+        // A short read-only paragraph can hug its words in a dialogue or
+        // other content-sized row. Bound the shaping work on a width probe.
+        // Keep the normal reading measure for documents and embedded views.
+        let natural = if known.width.is_none()
+            && matches!(available.width, taffy::AvailableSpace::MaxContent)
+            && self.read_only
+            && self.flush
+            && let [block] = self.blocks.as_slice()
+            && matches!(block.kind, super::BlockKind::Paragraph)
+            && block.nesting == 0
+            && block.style == super::ParagraphStyle::default()
+            && block.line.marks().is_empty()
+            && (1..=512).contains(&block.text().len())
+            && self.access_row_is_plain(block)
+        {
+            let style = block.line.inner().line_style(self.layout_theme.text_scale);
+            let (advance, _) = text_renderer.measure_style(block.text(), None, &style);
+            Some(advance.ceil().min(self.assumed_line_width()))
+        } else {
+            None
+        };
         let definite = known.width.or(match available.width {
             taffy::AvailableSpace::Definite(width) => Some(width),
             _ => None,
@@ -47,14 +68,14 @@ impl BlockEditor {
             (None, Some(_)) if self.stack.tops.len() == self.blocks.len() => {
                 return Size {
                     width: if self.stack.measured {
-                        self.assumed_line_width()
+                        natural.unwrap_or_else(|| self.assumed_line_width())
                     } else {
                         0.0
                     },
                     height: self.stack.total,
                 };
             }
-            (None, _) => self.assumed_line_width(),
+            (None, _) => natural.unwrap_or_else(|| self.assumed_line_width()),
         };
         self.stack_blocks(width, Some(text_renderer));
         Size {
