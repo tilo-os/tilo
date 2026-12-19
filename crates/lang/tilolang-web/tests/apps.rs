@@ -3116,6 +3116,67 @@ fn chat_compact_tools_send_formatting_to_the_draft() {
 }
 
 #[test]
+fn compact_browser_menu_opens_the_chosen_library_section() {
+    let files = files_json(&app_files());
+    for (locale, bookmarks, history, saved, visited) in [
+        (
+            "en-US",
+            "Bookmarks",
+            "History",
+            "No bookmarks yet",
+            "No pages visited yet",
+        ),
+        (
+            "de-DE",
+            "Lesezeichen",
+            "Verlauf",
+            "Noch keine Lesezeichen",
+            "Noch keine Seiten besucht",
+        ),
+    ] {
+        for width in [390, 412] {
+            for (command, destination, other) in
+                [(bookmarks, saved, visited), (history, visited, saved)]
+            {
+                let options = serde_json::json!({
+                    "width":width, "height":844, "scenario":"", "viewerId":"ada", "locale":locale
+                });
+                let page = open(&files, "apps/tl/browser", &options.to_string());
+                let h = handle(&page);
+                let html = page["body"].as_str().expect("browser page");
+                assert!(!html.contains(destination));
+                let header = html
+                    .split_once(r#"<header class="w-nav-head">"#)
+                    .and_then(|(_, rest)| rest.split_once("</header>"))
+                    .expect("compact page header")
+                    .0;
+                let anchor = r#"<details class="w-overflow-menu">"#;
+                assert_eq!(header.matches(anchor).count(), 1);
+                let menu = header
+                    .split_once(anchor)
+                    .and_then(|(_, rest)| rest.split_once("</details>"))
+                    .expect("the page's More menu")
+                    .0;
+                let label = format!("<span>{command}</span>");
+                assert_eq!(
+                    menu.matches(&label).count(),
+                    1,
+                    "{locale} {width} {command}"
+                );
+                let row = button_with_label(menu, &label);
+                assert!(row.contains(r#"role="menuitem""#) && row.contains(r#"data-ev="choose""#));
+                assert!(!row.contains(" disabled"));
+                let opened = fire(h, row);
+                let body = opened["body"].as_str().expect("library");
+                assert!(body.contains(&format!(r#"<h1 class="w-nav-title">{command}</h1>"#)));
+                assert!(body.contains(destination) && !body.contains(other));
+                assert!(tilolang_web::app_close(h));
+            }
+        }
+    }
+}
+
+#[test]
 fn browser_offers_recovery_only_for_the_locally_submitted_starting_address() {
     let files = files_json(&app_files());
     let opened = open(

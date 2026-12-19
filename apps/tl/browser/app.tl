@@ -4143,10 +4143,8 @@ view page_view(p: Page) {
                 page_actions(b, p)
             }
             menu: {
-                stack {
-                    ui.ContextMenu {
-                        page_commands(b, p, zoom, reading, compact, inset, roomy)
-                    }
+                ui.ContextMenu {
+                    page_commands(b, p, zoom, reading, compact, inset, roomy)
                 }
             }
             content: {
