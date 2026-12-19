@@ -1,5 +1,5 @@
 app so.tilo.api-tester "API Tester" (
-    icon: .globe,
+    icon: .send,
     category: .development,
     tagline: "Sends HTTP requests and shows the responses",
     keywords: ["postman", "insomnia", "rest", "http", "requests", "endpoint", "graphql", "api", "client", "debug", "test", "rest-client", "schnittstelle", "anfragen", "api testen"],

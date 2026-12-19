@@ -326,6 +326,9 @@ d-g7yuomid = Das Aufgaben-Teil entfernen
 d-gqoxv77q = Notizbuchsymbol für Notizen
     .doc = Angeheftete Verknüpfungen zu Notizen erhalten das neue Notizbuchsymbol, wenn sie noch das alte Standardsymbol verwenden.
 
+d-qrbvbd5n = Eindeutige Symbole im Dock
+    .doc = Ersetzt in allen Docks einmalig alte Standardsymbole. Eigene Symbole und die Reihenfolge der Verknüpfungen bleiben erhalten.
+
 d-eanbdi6l = Dieses Layout verwenden
     .doc = Verwendet die Vorgabe `layout`: jede Einstellung, die sie nennt, auf einmal.
 

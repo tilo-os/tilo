@@ -314,6 +314,67 @@ migration action notes_notebook(s: Shell) {
     }
 }
 
+/// Update the old package and desktop defaults once, leaving custom artwork
+/// and the person's order alone, including on additional docks.
+migration action distinct_dock_icons(s: Shell) {
+    for item in saved_shortcuts(s, .none) + s.docks.flat_map(d -> saved_shortcuts(s, .some(d))) {
+        if item.key == "so.tilo.activity" and item.icon == "clock" {
+            item.icon = "history"
+        }
+        if item.key == "so.tilo.api-tester" and item.icon == "globe" {
+            item.icon = "send"
+        }
+        if item.key == "so.tilo.canvas" and item.icon == "image" {
+            item.icon = "pen-tool"
+        }
+        if item.key == "so.tilo.captures" and item.icon == "camera" {
+            item.icon = "scan-line"
+        }
+        if item.key == "so.tilo.chat" and item.icon == "message-circle" {
+            item.icon = "message-square"
+        }
+        if item.key == "so.tilo.disk-usage" and item.icon == "hard-drive" {
+            item.icon = "chart-pie"
+        }
+        if item.key == "so.tilo.ebook" and item.icon == "file-text" {
+            item.icon = "book-open"
+        }
+        if item.key == "so.tilo.hex-editor" and item.icon == "file-code" {
+            item.icon = "file-search"
+        }
+        if item.key == "so.tilo.logs" and item.icon == "file-text" {
+            item.icon = "list"
+        }
+        if item.key == "so.tilo.scratchpad" and item.icon == "file-text" {
+            item.icon = "sticky-note"
+        }
+        if item.key == "so.tilo.tube" and item.icon == "film" {
+            item.icon = "circle-play"
+        }
+        if item.key == "so.tilo.video" and item.icon == "film" {
+            item.icon = "list-video"
+        }
+        if item.key == "so.tilo.activity" and item.icon == "activity" {
+            item.icon = "history"
+        }
+        if item.key == "so.tilo.canvas" and item.icon == "app-window" {
+            item.icon = "pen-tool"
+        }
+        if item.key == "so.tilo.ebook" and item.icon == "file" {
+            item.icon = "book-open"
+        }
+        if item.key == "so.tilo.messages" and item.icon == "message-square" {
+            item.icon = "message-circle"
+        }
+        if item.key == "so.tilo.snippets" and item.icon == "code" {
+            item.icon = "square-pen"
+        }
+        if item.key == "so.tilo.code-editor" and item.icon == "code" {
+            item.icon = "file-code"
+        }
+    }
+}
+
 /// Uses the preset `layout`: every setting it names at once. The result is exactly that preset,
 /// so the picker shows it chosen and "custom" is off.
 action apply(s: Shell, layout: ChromePreset) (icon: .layout_grid, label: "Use this layout") {

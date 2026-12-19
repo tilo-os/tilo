@@ -1,5 +1,5 @@
 app so.tilo.chat "Chat" (
-    icon: .message_circle,
+    icon: .message_square,
     category: .network,
     tagline: "Workspaces for messages, calls and shared work",
     keywords: ["messenger", "instant messaging", "conversation", "assistant", "personal assistant", "my agent", "main chat", "sub-agents", "supervision", "ai", "llm", "bot", "ai assistant", "copilot", "search the web", "look up online", "read a web page", "assistent", "ki", "künstliche intelligenz", "kuenstliche intelligenz", "helfer", "websuche", "internetsuche", "seite abrufen", "unterhaltung", "plaudern", "gespräch", "gespraech", "kommunikation", "nachrichtendienst"],

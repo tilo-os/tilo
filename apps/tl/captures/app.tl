@@ -1,5 +1,5 @@
 app so.tilo.captures "Captures" (
-    icon: .camera,
+    icon: .scan_line,
     category: .system,
     tagline: "Screenshots, recordings and the last half minute, from what is on screen",
     keywords: ["capture", "captures", "screenshot", "screenshots", "screen recording", "record", "recording", "replay", "clip", "annotation", "markup", "snipping", "print screen", "aufnahme", "aufnahmen", "bildschirmfoto", "bildschirmfotos", "bildschirmaufnahme", "aufnehmen", "markieren"],

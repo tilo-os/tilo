@@ -1,5 +1,5 @@
 app so.tilo.disk-usage "Disk Usage Analyzer" (
-    icon: .hard_drive,
+    icon: .chart_pie,
     category: .system,
     tagline: "Shows which folders and files take up space",
     keywords: ["disk space", "storage", "space", "large files", "cleanup", "clean up", "free space", "what takes space", "disk usage analyzer", "baobab", "filelight", "speicherplatz", "festplattenplatz", "platz", "belegt", "aufräumen", "aufraeumen", "große dateien", "grosse dateien", "speicherbelegung"],

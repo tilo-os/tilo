@@ -1,5 +1,5 @@
 app so.tilo.ebook "Books" (
-    icon: .file_text,
+    icon: .book_open,
     category: .office,
     tagline: "Reads EPUB books, keeping your place",
     keywords: ["book", "books", "ebook", "ebooks", "epub", "read", "reading", "reader", "novel", "library", "highlights", "annotations", "buch", "buecher", "bücher", "lesen", "roman", "bibliothek", "mobi", "apple books", "ibooks", "lesegerät", "lesegeraet", "e-reader", "leser"],

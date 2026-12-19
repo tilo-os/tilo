@@ -1,5 +1,5 @@
 app so.tilo.tube "YouTube" (
-    icon: .film,
+    icon: .circle_play,
     category: .multimedia,
     tagline: "Browses and plays YouTube videos",
     keywords: ["youtube", "video", "videos", "streaming", "watch", "channel", "channels", "subscriptions", "creators", "trending", "filme", "videos ansehen", "kanäle", "kanaele", "kanal", "schauen", "mediathek", "anschauen", "abos", "videoportal"],

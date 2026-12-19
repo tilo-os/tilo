@@ -1,5 +1,5 @@
 app so.tilo.hex-editor "Hex Editor" (
-    icon: .file_code,
+    icon: .file_search,
     category: .development,
     tagline: "Reads and changes a file's bytes",
     keywords: ["hex editor", "hex", "bytes", "binary", "binary editor", "editor", "disk", "byte", "hexdump", "ghex", "okteta", "hexadezimal", "binär", "hexadecimal", "binaer", "bytes bearbeiten"],

@@ -1,5 +1,5 @@
 app so.tilo.activity "Activity" (
-    icon: .clock,
+    icon: .history,
     category: .office,
     tagline: "What changed in your workspace, and who changed it",
     keywords: ["history", "activity", "changes", "undo", "replay", "work sessions", "who changed", "verlauf", "änderungen"],

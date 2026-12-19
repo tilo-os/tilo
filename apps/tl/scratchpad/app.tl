@@ -1,5 +1,5 @@
 app so.tilo.scratchpad "Scratchpad" (
-    icon: .file_text,
+    icon: .sticky_note,
     category: .office,
     tagline: "Text you need only for a moment",
     keywords: ["scratch", "notepad", "quick note", "jot", "temporary", "sticky notes", "draft", "scribble", "notiz", "notizzettel", "schmierzettel", "schnellnotiz", "entwurf", "notizblock", "kritzelblock", "haftnotizen"],
