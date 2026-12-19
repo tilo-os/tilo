@@ -11,7 +11,8 @@ checks that it prints the output shown under [Output](#output).
 
 ## Dependencies
 
-A new Cargo project needs the compiler, the runtime and, to print the view, `serde_json`:
+A new Cargo project needs the compiler, the runtime, a resource store and `serde_json` to print
+the view. Use the same release series for all three tilolang crates.
 
 <!-- file: Cargo.toml -->
 ```toml
@@ -24,7 +25,7 @@ edition = "2024"
 tilolang = "0.5"
 tilolang-runtime = "0.5"
 # The device's store the runtime keeps its resources in.
-tilolang-tilo = "0.1"
+tilolang-tilo = "0.5"
 serde_json = "1"
 ```
 

@@ -7,6 +7,7 @@ import io
 import json
 import os
 from pathlib import Path
+import runpy
 import tarfile
 import tempfile
 import subprocess
@@ -559,6 +560,17 @@ class OversizeTests(unittest.TestCase):
             self.assertIn("big:", over[0])
             self.assertLess(over[0].index("assets/font.ttf"), over[0].index("src/lib.rs"), "biggest first")
             self.assertEqual(check.too_big({"big": crate}), [], "under crates.io's own limit")
+
+
+class EmbeddingGuideTests(unittest.TestCase):
+    def test_the_store_is_packaged_at_the_compiler_and_runtime_version(self):
+        proof = runpy.run_path(str(SCRIPT.with_name("published_crates_proof.py")))
+        example = proof["PROOFS"]["embedding"]
+        manifest = proof["program"](check.REPO / example.guide).files["Cargo.toml"]
+        compiler = proof["asked_version"](manifest, "tilolang")
+        for crate in ("tilolang-runtime", "tilolang-tilo"):
+            self.assertIn(crate, example.crates)
+            self.assertEqual(proof["asked_version"](manifest, crate), compiler)
 
 
 class ReleaseVersionTests(unittest.TestCase):

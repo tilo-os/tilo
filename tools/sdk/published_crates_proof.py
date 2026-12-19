@@ -74,7 +74,9 @@ class Proof:
 
 PROOFS = {
     # Compile a tilolang package, run an action on its resource, read it back and build its view.
-    "embedding": Proof(guide="docs/tilolang/embedding.md", crates=("tilolang", "tilolang-runtime")),
+    "embedding": Proof(
+        guide="docs/tilolang/embedding.md", crates=("tilolang", "tilolang-runtime", "tilolang-tilo")
+    ),
     # Lay out a window's shared components and press its button in the toolkit's headless host.
     "tilo-ui": Proof(guide="docs/tilolang/tilo-ui.md", crates=("tilo-ui-app",), args=("--headless",)),
     # The window the runner's README shows, as crates.io shows it.
