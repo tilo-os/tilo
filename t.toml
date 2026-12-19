@@ -8004,7 +8004,7 @@ name = "os-release-reproduce-{arch}"
 egress = { to = ["0.0.0.0/0", "::/0"] }
 run = "bash tools/ci/publish/os-release.sh reproduce {arch} /target/os/{arch}/recompiled-release /target/publish/os-release/{arch}/reproduce"
 needs = [
-    "os-release-recompile-{arch}", "os-release-image-{arch}", "os-payload-release-{arch}",
+    "os-fonts", "os-release-recompile-{arch}", "os-release-image-{arch}", "os-payload-release-{arch}",
     "image-rpms-{arch}", "rpm-snapshot-{arch}",
     "os-assets", "signing-tools",
 ]
@@ -8140,7 +8140,7 @@ name = "os-release-reproduce-{board}"
 egress = { to = ["0.0.0.0/0", "::/0"] }
 run = "bash tools/ci/publish/os-release.sh reproduce {board} /target/os/aarch64/recompiled-release /target/publish/os-release/{board}/reproduce"
 needs = [
-    "os-release-recompile-aarch64", "os-release-image-{board}", "os-payload-release-aarch64",
+    "os-fonts", "os-release-recompile-aarch64", "os-release-image-{board}", "os-payload-release-aarch64",
     "image-rpms-aarch64", "rpm-snapshot-aarch64",
     "os-assets", "signing-tools",
 ]
@@ -8643,6 +8643,16 @@ run = "python3 -I tools/font-catalog.py seed crates/ui/ui-core/assets/fonts /tar
 outputs = ["/target/font-seed/**"]
 default = false
 
+# One read-only build context for the boot theme and runtime on every CPU.
+[[check]]
+name = "os-fonts"
+run = "python3 -I tools/font-catalog.py prepare crates/ui/ui-core/assets/fonts /target/os/fonts/out/fonts --scope os --offline"
+env = { TILO_FONT_IMAGE_SEED = "/target/font-seed" }
+needs = ["font-seed"]
+requires = ["arch=any"]
+outputs = ["/target/os/fonts/out/fonts/**"]
+default = false
+
 [[check]]
 name = "signing-tools"
 # Downloads checked against the SHA-256 or SHA-512 its sources pin; GitHub sends them on to CDN hosts no fixed list names.
@@ -8866,11 +8876,9 @@ default = false
 
 [[check]]
 name = "os-layer-system-x86_64"
-# The system layer prepares the font catalog, whose faces tools/font-catalog.py fetches from
-# tilo's package store by the SHA-256 the catalog pins.
 egress = { to = ["registry.tilo.so:443", "code.tilo.so:443", "tilo-oci-registry-125650147312-us-west-2.s3.us-west-2.amazonaws.com:443"], pinned = true }
 run = "bash os/image/build-layer.sh layer system x86_64 /target/os/x86_64/layers/system"
-needs = ["os-base-x86_64", "os-assets-system-x86_64", "signing-tools", "image-rpms-x86_64", "rpm-snapshot-x86_64", "os-layer-packages-x86_64", "os-layer-kernel-x86_64", "os-builder-x86_64"]
+needs = ["os-fonts", "os-base-x86_64", "os-assets-system-x86_64", "signing-tools", "image-rpms-x86_64", "rpm-snapshot-x86_64", "os-layer-packages-x86_64", "os-layer-kernel-x86_64", "os-builder-x86_64"]
 image = { check = "os-assembler-x86_64", path = "/target/os/x86_64/assembler/oci" }
 requires = ["arch=x86_64", "disk-100g"]
 isolation = "vm"
@@ -8967,7 +8975,7 @@ on = ["schedule:15 */6 * * *", "idle:240m", "stable"]
 # keeps an image break on main's board on a busy day, when t never has room for idle work.
 egress = { to = ["registry.tilo.so:443", "code.tilo.so:443", "tilo-oci-registry-125650147312-us-west-2.s3.us-west-2.amazonaws.com:443"], pinned = true }
 run = "bash os/image/build-layer.sh image payload {arch} /target/os/{arch}/payload"
-needs = ["os-base-{arch}", "signing-tools", "image-rpms-{arch}", "rpm-snapshot-{arch}", "os-builder-{arch}", "os-compiled-apps-{arch}", "os-chromium-{arch}", "runtime-package-bun-{arch}", "os-assets-runtime-bun-{arch}"]
+needs = ["os-fonts", "os-base-{arch}", "signing-tools", "image-rpms-{arch}", "rpm-snapshot-{arch}", "os-builder-{arch}", "os-compiled-apps-{arch}", "os-chromium-{arch}", "runtime-package-bun-{arch}", "os-assets-runtime-bun-{arch}"]
 image = { check = "os-assembler-{arch}", path = "/target/os/{arch}/assembler/oci" }
 requires = ["arch={arch}", "disk-100g"]
 isolation = "vm"
@@ -8995,7 +9003,7 @@ default = false
 name = "os-payload-release-{arch}"
 egress = { to = ["registry.tilo.so:443", "code.tilo.so:443", "tilo-oci-registry-125650147312-us-west-2.s3.us-west-2.amazonaws.com:443"], pinned = true }
 run = "bash os/image/build-layer.sh release-payload {arch}"
-needs = ["os-release-runtime", "os-release-recompile-{arch}", "os-base-{arch}", "signing-tools", "image-rpms-{arch}", "rpm-snapshot-{arch}", "os-builder-{arch}", "os-compiled-apps-release-{arch}", "os-chromium-{arch}", "runtime-package-bun-{arch}", "os-assets-runtime-bun-{arch}"]
+needs = ["os-fonts", "os-release-runtime", "os-release-recompile-{arch}", "os-base-{arch}", "signing-tools", "image-rpms-{arch}", "rpm-snapshot-{arch}", "os-builder-{arch}", "os-compiled-apps-release-{arch}", "os-chromium-{arch}", "runtime-package-bun-{arch}", "os-assets-runtime-bun-{arch}"]
 image = { check = "os-assembler-{arch}", path = "/target/os/{arch}/assembler/oci" }
 env = { TILO_OS_FLAVOUR = "release" }
 requires = ["arch={arch}", "disk-100g"]
@@ -9011,7 +9019,7 @@ arch = ["x86_64", "aarch64"]
 [[check]]
 name = "os-preview-payload-{arch}"
 run = "bash os/image/build-layer.sh preview-payload {arch}"
-needs = ["image-env-runtime-preview", "os-base-{arch}", "signing-tools", "image-rpms-{arch}", "rpm-snapshot-{arch}", "os-builder-{arch}", "os-compiled-apps-release-{arch}", "os-chromium-{arch}", "runtime-package-bun-{arch}", "os-assets-runtime-bun-{arch}"]
+needs = ["os-fonts", "image-env-runtime-preview", "os-base-{arch}", "signing-tools", "image-rpms-{arch}", "rpm-snapshot-{arch}", "os-builder-{arch}", "os-compiled-apps-release-{arch}", "os-chromium-{arch}", "runtime-package-bun-{arch}", "os-assets-runtime-bun-{arch}"]
 image = { check = "os-assembler-{arch}", path = "/target/os/{arch}/assembler/oci" }
 env = { TILO_OS_FLAVOUR = "release" }
 requires = ["arch={arch}", "disk-100g"]
@@ -9307,11 +9315,9 @@ default = false
 
 [[check]]
 name = "os-layer-system-aarch64"
-# The system layer prepares the font catalog, whose faces tools/font-catalog.py fetches from
-# tilo's package store by the SHA-256 the catalog pins.
 egress = { to = ["registry.tilo.so:443", "code.tilo.so:443", "tilo-oci-registry-125650147312-us-west-2.s3.us-west-2.amazonaws.com:443"], pinned = true }
 run = "bash os/image/build-layer.sh layer system aarch64 /target/os/aarch64/layers/system"
-needs = ["os-base-aarch64", "os-assets-system-aarch64", "signing-tools", "image-rpms-aarch64", "rpm-snapshot-aarch64", "os-layer-packages-aarch64", "os-layer-kernel-aarch64", "os-builder-aarch64"]
+needs = ["os-fonts", "os-base-aarch64", "os-assets-system-aarch64", "signing-tools", "image-rpms-aarch64", "rpm-snapshot-aarch64", "os-layer-packages-aarch64", "os-layer-kernel-aarch64", "os-builder-aarch64"]
 image = { check = "os-assembler-aarch64", path = "/target/os/aarch64/assembler/oci" }
 requires = ["arch=arm64", "disk-100g"]
 isolation = "vm"
@@ -9426,11 +9432,9 @@ default = false
 
 [[check]]
 name = "os-layer-system-release-snapdragon"
-# The system layer prepares the font catalog, whose faces tools/font-catalog.py fetches from
-# tilo's package store by the SHA-256 the catalog pins.
 egress = { to = ["registry.tilo.so:443", "code.tilo.so:443", "tilo-oci-registry-125650147312-us-west-2.s3.us-west-2.amazonaws.com:443"], pinned = true }
 run = "bash os/image/build-layer.sh layer system aarch64 /target/os/aarch64/platform-layers/snapdragon/system"
-needs = ["os-base-aarch64", "os-assets-system-aarch64", "signing-tools", "image-rpms-aarch64", "rpm-snapshot-aarch64", "os-layer-packages-aarch64", "os-layer-kernel-release-snapdragon", "os-builder-aarch64"]
+needs = ["os-fonts", "os-base-aarch64", "os-assets-system-aarch64", "signing-tools", "image-rpms-aarch64", "rpm-snapshot-aarch64", "os-layer-packages-aarch64", "os-layer-kernel-release-snapdragon", "os-builder-aarch64"]
 image = { check = "os-assembler-aarch64", path = "/target/os/aarch64/assembler/oci" }
 env = { TILO_OS_FLAVOUR = "release", TILO_OS_PLATFORM = "snapdragon" }
 requires = ["arch=arm64", "disk-100g"]

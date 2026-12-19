@@ -51,7 +51,7 @@ given = ["builder:builder-base"]
 # release packs its own, from its own compile.
 name = "payload"
 targets = ["native-builder-payload", "runtime-image-payload"]
-given = ["builder:builder-base", "compiled-apps"]
+given = ["os-fonts", "builder:builder-base", "compiled-apps"]
 release = true
 
 [[image]]
@@ -98,7 +98,7 @@ platform = true
 name = "system"
 piece = "system"
 target = "system"
-given = ["builder:builder-base"]
+given = ["os-fonts", "builder:builder-base"]
 platform = true
 
 [[layer]]

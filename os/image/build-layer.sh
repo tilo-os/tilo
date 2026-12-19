@@ -396,6 +396,12 @@ load_given() {
           export TILO_LANGUAGE_RUNTIMES=$os/runtime-packages
         fi
         continue ;;
+      os-fonts)
+        # The boot theme and the runtime both mount /out/fonts. The
+        # standalone Containerfile builds this stage from the same catalog.
+        layer_args+=(--build-context "os-fonts=/target/os/fonts")
+        given+=os-fonts,
+        continue ;;
       component-files)
         [[ -n ${TILO_COMPILED:-} ]] || die "component-files is installed from the compiled tree: give compiled before it"
         components=1
