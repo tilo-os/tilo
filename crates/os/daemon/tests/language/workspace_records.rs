@@ -32,6 +32,183 @@ fn field(result: &Value, name: &str) -> Value {
 /// Discussion's package id: the system's comments on any resource of the workspace.
 const DISCUSSION: &str = "so.tilo.lang.discussion";
 
+/// One stdio client owns the person's directory walk for the whole conversation.
+struct PersonMcp {
+    child: std::process::Child,
+    answers: std::sync::mpsc::Receiver<Value>,
+    id: u64,
+}
+
+impl PersonMcp {
+    fn open(profile: &std::path::Path) -> Self {
+        use std::io::{BufRead as _, BufReader};
+        use std::process::Stdio;
+        use tilo_test_env::SpawnUnderEnvLock as _;
+
+        let cli = tilo_test_env::sibling_binary("tilo-cli", "tilo");
+        let mut child = std::process::Command::new(cli)
+            .env(tilo_machine::DAEMON_PROFILE_VAR, profile)
+            .args(["mcp", "--as-me"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn_locked()
+            .unwrap();
+        let output = BufReader::new(child.stdout.take().unwrap());
+        let (send, answers) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            for line in output.lines() {
+                let answer = serde_json::from_str(&line.unwrap()).unwrap();
+                if send.send(answer).is_err() {
+                    break;
+                }
+            }
+        });
+        let mut client = Self {
+            child,
+            answers,
+            id: 0,
+        };
+        let init = client.request("initialize", &json!({}));
+        assert_eq!(init["serverInfo"]["name"], "tilo");
+        client
+    }
+
+    fn request(&mut self, method: &str, params: &Value) -> Value {
+        use std::io::Write as _;
+        self.id += 1;
+        let request = json!({"jsonrpc":"2.0","id":self.id,"method":method,"params":params});
+        writeln!(self.child.stdin.as_mut().unwrap(), "{request}").unwrap();
+        let answer = tilo_test_env::recv(method, &self.answers);
+        assert_eq!(answer["id"], self.id);
+        assert!(
+            answer.get("error").is_none(),
+            "{method} failed: {}",
+            answer["error"]["data"]["reason"]
+        );
+        answer["result"].clone()
+    }
+
+    fn tool(&mut self, name: &str, arguments: &Value) -> Value {
+        let reply = self.request("tools/call", &json!({"name":name,"arguments":arguments}));
+        let answer = &reply["structuredContent"];
+        assert_eq!(
+            reply["isError"], false,
+            "{name}: {}",
+            answer["error"]["code"]
+        );
+        answer.clone()
+    }
+
+    fn new_note(&mut self, args: &Value) -> Value {
+        let made = self.tool(
+            "tilo_do",
+            &json!({"path":"so.tilo.notes#new_note","args":args}),
+        );
+        assert_eq!(made["status"], "ok");
+        made["result"].clone()
+    }
+}
+
+impl Drop for PersonMcp {
+    fn drop(&mut self) {
+        drop(self.child.stdin.take());
+        if std::thread::panicking() {
+            let _ = self.child.kill();
+        }
+        let _ = self.child.wait();
+    }
+}
+
+/// The first note puts a notebook alongside the package, both labelled Notes.
+/// Ask the advertised action before any lookup by the notebook's stable key.
+#[test]
+fn the_person_can_call_the_notebook_read_just_listed() {
+    host::in_own_process(|profile| {
+        tilo_runtime::cli::decide_against_installed_surfaces();
+        tilo_runtime::device::capabilities::mount(tilo_daemon::capabilities());
+        let _running = tilo_runtime::daemon::Running::start(profile).unwrap();
+        let mut client = PersonMcp::open(profile);
+        let list = json!({"path":"so.tilo.notes","kind":"resources","limit":100});
+        let initial = client.tool("tilo_ls", &list);
+        assert_eq!(initial["rows"].as_array().unwrap().len(), 1);
+        assert_eq!(initial["rows"][0]["name"], "Notes");
+        assert_eq!(initial["rows"][0]["id"], "tl:so.tilo.notes");
+        assert_eq!(initial["rows"][0]["reads"], false);
+
+        let parent = client.new_note(&json!({"title":"Seed library"}));
+        let child = client.new_note(&json!({"title":"West table","parent":parent}));
+        let leaf = child["id"].as_str().unwrap().rsplit('/').next().unwrap();
+        let saved = client.tool(
+            "tilo_read",
+            &json!({"path":format!("so.tilo.notes/{leaf}")}),
+        );
+        assert_eq!(saved["fields"]["id"], child["id"]);
+        assert_eq!(saved["fields"]["fields"]["title"], "West table");
+        let before = client.tool("tilo_ls", &list);
+        let note = client.new_note(&json!({"title":"Count packets","body":"Three trays"}));
+        let after = client.tool("tilo_ls", &list);
+        let rows = after["rows"].as_array().unwrap();
+        let root = rows.iter().find(|row| row["name"] == "Notes").unwrap();
+        assert_eq!(root["reads"], true);
+        assert!(root["kind"].as_str().unwrap().ends_with("Notebook"));
+        let package = rows.iter().find(|row| row["name"] == "Notes 2").unwrap();
+        assert_eq!(package["id"], "tl:so.tilo.notes");
+        assert_eq!(package["reads"], false);
+        assert_ne!(root["key"], package["key"]);
+        assert!(
+            before["rows"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|r| r["name"] == "Notes" && r["key"] == root["key"])
+        );
+
+        let path = "so.tilo.notes/Notes#read";
+        let offered = client.tool(
+            "tilo_ls",
+            &json!({"path":path,"kind":"actions","limit":100}),
+        );
+        let [read] = offered["actions"].as_array().unwrap().as_slice() else {
+            panic!("one declared action");
+        };
+        assert_eq!(read["id"], "read");
+        assert_eq!(read["kind"], "read");
+        let params = read["params"].as_array().unwrap();
+        assert_eq!(params.len(), 5);
+        for name in ["version", "field", "where", "after", "limit"] {
+            assert!(
+                params
+                    .iter()
+                    .any(|p| p["name"] == name && p["required"] == false)
+            );
+        }
+
+        let key = root["key"]
+            .as_str()
+            .unwrap()
+            .strip_prefix("tl:so.tilo.notes:")
+            .unwrap();
+        let keyed = format!("so.tilo.notes/{key}#read");
+        let mut query = |path: &str, title: &str, limit: u64| {
+            let args = json!({"field":"notes","where":{"title":title},"limit":limit});
+            let answer = client.tool("tilo_do", &json!({"path":path,"args":args}));
+            assert_eq!(answer["status"], "ok");
+            answer["result"]["fields"]["notes"].clone()
+        };
+        for (address, limit) in [(path, 100), (keyed.as_str(), 10), (path, 100)] {
+            let page = query(address, "Count packets", limit);
+            assert_eq!(page["count"], 1);
+            assert_eq!(page["items"].as_array().unwrap().len(), 1);
+            assert_eq!(page["items"][0]["id"], note["id"]);
+            assert_eq!(page["items"][0]["fields"]["title"], "Count packets");
+            assert_eq!(page["items"][0]["fields"]["body"], "Three trays");
+        }
+        let empty = query(path, "No such packet", 100);
+        assert_eq!(empty["count"], 0);
+        assert_eq!(empty["items"], json!([]));
+    });
+}
+
 /// A tracker's create, answered by the device's own agent, answers the issue it made, and it
 /// reads back there; a second create answers its own.
 #[test]

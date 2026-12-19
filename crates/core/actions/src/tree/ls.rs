@@ -840,7 +840,14 @@ impl<P: ActionProvider + Sync + Clone + Send + 'static> Walk<P> {
                 opens: false,
             });
         };
-        let mut levels = self.levels_kept(&provider);
+        // Resolve an explicit resource read from the same live directory as its listing.
+        // The first write can put a notebook called Notes ahead of the package called
+        // Notes. The old level still answers that name, but with the wrong resource.
+        let mut levels = if action == "read" && !below_app(parsed).is_empty() {
+            super::Levels::new()
+        } else {
+            self.levels_kept(&provider)
+        };
         let resolved = if !pinned && below_app(parsed).is_empty() {
             // An action named on an app several services publish is the one the app's listing
             // shows by that name: the services merged, the newest first, its own actions before
