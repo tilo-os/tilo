@@ -397,6 +397,7 @@ struct Inner {
     /// what a reader of this instance's own writes tells a change by. Undo and redo read the
     /// record's history, never a list kept here.
     last_write: RefCell<Option<String>>,
+    write_count: StdCell<u64>,
     /// The items written into collections from here since a reader last took them
     /// ([`ResourceStore::take_inserted`]).
     inserted: RefCell<Vec<String>>,
@@ -808,6 +809,7 @@ impl ResourceStore {
                 refused: RefCell::default(),
                 watches: RefCell::default(),
                 last_write: RefCell::default(),
+                write_count: StdCell::default(),
                 inserted: RefCell::default(),
                 now: RefCell::new(Rc::new(crate::clock::system_time)),
             }),
@@ -1321,7 +1323,7 @@ impl ResourceStore {
             stamp,
         })?;
         // The person's own step: their next undo, read from the record's history, takes it back.
-        *self.inner.last_write.borrow_mut() = Some(own.clone());
+        self.note_written(&own);
         self.moved_by(invoker);
         Ok(own)
     }
@@ -1594,9 +1596,20 @@ impl ResourceStore {
         Some(invocation)
     }
 
-    /// The invocation of the last change written from here, when one was since this store
-    /// opened. A window reads it to tell its own write from nothing having happened; undo and
-    /// redo read the record's history, which every replica agrees on.
+    fn note_written(&self, invocation: &str) {
+        *self.inner.last_write.borrow_mut() = Some(invocation.to_owned());
+        self.inner
+            .write_count
+            .set(self.write_count().wrapping_add(1));
+    }
+
+    /// Consecutive writes can share an undo invocation. Count each accepted write
+    /// so the window can distinguish a successful save from a no-op.
+    pub(crate) fn write_count(&self) -> u64 {
+        self.inner.write_count.get()
+    }
+
+    /// The invocation of the last change written from here since this store opened.
     #[must_use]
     pub fn last_written(&self) -> Option<String> {
         self.inner.last_write.borrow().clone()
@@ -3142,7 +3155,7 @@ impl ResourceStore {
         match self.command(command) {
             Ok(_) => {
                 if let Some(last) = invocations.last() {
-                    *self.inner.last_write.borrow_mut() = Some(last.clone());
+                    self.note_written(last);
                 }
                 // A rebased rich edit can include another writer's changes.
                 // Fetch that content on its next read instead of caching the plan.

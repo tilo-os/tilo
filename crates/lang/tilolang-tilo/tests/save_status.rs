@@ -699,3 +699,146 @@ fn retry_a_form_only_while_the_same_completed_arguments_are_present() {
         }
     }
 }
+
+const TASKS: &str = "so.tilo.tasks";
+
+fn priority_window() -> (Instance, End, Rc<Writes>) {
+    use crate::fixtures::TASKS_SET;
+    let (near, far) = pair();
+    let (store, writes) = refusing_store();
+    let mut instance = Instance::new(
+        Config {
+            app: TASKS.into(),
+            me: "ada".into(),
+            mode: Mode::Live,
+            device: None,
+            store,
+            root: RootView::default(),
+            sink: None,
+            link_home: None,
+        },
+        Rc::new(
+            crate::common::StaticPlatform::with_loader(|host| {
+                crate::fixtures::load_packages(host, TASKS_SET);
+                0
+            })
+            .with_now("2026-11-28T09:00:00Z"),
+        ),
+        Rc::new(tilolang_tilo::names::Installed),
+        Box::new(near),
+    );
+    instance.sync();
+    (instance, far, writes)
+}
+
+fn priority_key(node: &tilolang_runtime::UiNode) -> Option<String> {
+    if node
+        .binding
+        .as_ref()
+        .and_then(|b| b.field())
+        .is_some_and(|(_, id)| id == "4sriymst")
+    {
+        return Some(node.key.clone());
+    }
+    node.children.iter().find_map(priority_key)
+}
+
+#[test]
+fn retry_priority_keeps_the_normalized_argument() {
+    use crate::fixtures::{action_id, target};
+    use tilo_render_protocol::patch::ResourceRef;
+    use tilolang_runtime::{InvokeOutcome, Value};
+    let (mut instance, mut far, writes) = priority_window();
+    let host = instance.host().unwrap();
+    let mut args = vec![Value::resource(&host.root_of(TASKS).unwrap())];
+    args.resize(6, Value::none());
+    args.push(Value::text("Receive crates"));
+    let id = action_id(&host.package(TASKS).unwrap().meta, "new_task");
+    let InvokeOutcome::Done(v) = host
+        .runtime()
+        .invoke_action(&crate::common::ada(), (id.as_str(), args))
+        .unwrap()
+    else {
+        panic!("task")
+    };
+    let task = target(&v);
+    let at = ResourceRef {
+        id: task.id_string(),
+        ty: task.ty.clone(),
+    };
+    instance.update();
+    tell(
+        &mut instance,
+        &mut far,
+        ToApp::Open {
+            resource: at.clone(),
+        },
+    );
+    let (level, key) = [
+        (Level::Detail, instance.detail_tree()),
+        (Level::Root, instance.root_tree()),
+    ]
+    .into_iter()
+    .find_map(|(level, tree)| Some((level, priority_key(&tree?)?)))
+    .expect("priority menu");
+    instance.record_press_calls();
+    let _ = instance.take_pressed();
+    let mut high = None;
+    for (choice, name, fail) in [
+        ("clxahlh2", "high", false),
+        ("mq2uqfpl", "low", false),
+        ("clxahlh2", "high", true),
+    ] {
+        let before = writes.offered.get();
+        let _ = told(&mut far);
+        writes.break_off.set(fail);
+        tell(
+            &mut instance,
+            &mut far,
+            ToApp::Edit {
+                level,
+                target: at.clone(),
+                key: key.clone(),
+                text: choice.to_owned(),
+                taken_at: None,
+            },
+        );
+        if fail {
+            assert!(matches!(
+                saves(&told(&mut far)).last(),
+                Some(SaveStatus::Failed(_))
+            ));
+            assert!(instance.take_pressed().is_empty());
+            writes.break_off.set(false);
+            tell(&mut instance, &mut far, ToApp::SaveAgain);
+            assert_eq!(saves(&told(&mut far)).last(), Some(&SaveStatus::Saved));
+        }
+        let mut calls = instance.take_pressed();
+        assert_eq!(calls.len(), 1);
+        let call = calls.pop().unwrap();
+        let tilo_actions::remote::InvokeArgument::Json(map) = call.argument else {
+            panic!("argument")
+        };
+        assert_eq!(
+            serde_json::Value::Object(map.clone()),
+            serde_json::json!({"field":"4sriymst","value":name})
+        );
+        if fail {
+            assert_eq!(high, Some((call.address, map)));
+        } else if name == "high" {
+            high = Some((call.address, map));
+        }
+        let Value::Enum(case) = host.runtime().read(&task, "priority").unwrap() else {
+            panic!("priority")
+        };
+        assert_eq!(case.variant, choice);
+        let expected = before
+            .checked_add(1)
+            .and_then(|n| n.checked_add(u32::from(fail)))
+            .expect("the edit and any retry must fit the write count");
+        assert_eq!(writes.offered.get(), expected);
+        tell(&mut instance, &mut far, ToApp::SaveAgain);
+        assert_eq!(writes.offered.get(), expected);
+        assert!(instance.take_pressed().is_empty());
+    }
+}

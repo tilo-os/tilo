@@ -724,8 +724,8 @@ pub struct Instance {
     /// An act under way that may write, and the status it found: what the status goes back to
     /// when the act wrote nothing.
     save_live: Option<SavingAct>,
-    /// The invocation of the store's last write the window was told of.
-    save_written: Option<String>,
+    /// The store's accepted write count when the window last heard a save land.
+    save_written: u64,
     /// The act whose write the store refused, kept for the person's Retry
     /// ([`ToApp::SaveAgain`]): the same act runs once per press, and a second refusal stands.
     refused: Option<Box<Retry>>,
@@ -872,7 +872,7 @@ impl Instance {
             told_undoable: None,
             save_failed: None,
             save_live: None,
-            save_written: None,
+            save_written: 0,
             refused: None,
             retry_act: None,
             retry_destination: None,
@@ -2768,7 +2768,7 @@ impl Instance {
             self.tell_save(ui::SaveStatus::Saving);
             return;
         }
-        let written = self.store.last_written();
+        let written = self.store.write_count();
         if written != self.save_written {
             self.save_written = written;
             self.save_failed = None;

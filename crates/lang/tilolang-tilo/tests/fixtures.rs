@@ -213,7 +213,7 @@ impl Invoker for Dispatch {
 /// Nextest starts a process for each test, so without the cache every test compiled the same app
 /// sources again. The cache stands under the build tree's temporary directory and is named by the
 /// sources, the ids and the program that compiles them, so another build's entries are never read.
-fn load_packages(host: &Host, packages: &[(&str, &str)]) -> Vec<Package> {
+pub(crate) fn load_packages(host: &Host, packages: &[(&str, &str)]) -> Vec<Package> {
     compiled_packages(packages)
         .iter()
         .map(|compiled| host.load_compiled(compiled).expect("the package loads"))
