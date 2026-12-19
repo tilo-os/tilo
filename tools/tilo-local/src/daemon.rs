@@ -453,6 +453,15 @@ fn start(
             fs::write(&cfg_path, cfg)
                 .map_err(|error| format!("{}: {error}", cfg_path.display()))?;
         }
+        // Use the checkout's built-in apps. The default registry can name
+        // a different release whose records this development host cannot serve.
+        // Keep any catalogue the developer chose for this profile.
+        let registries = profile.join("registries.toml");
+        match fs::File::create_new(&registries) {
+            Ok(_) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
+            Err(error) => return Err(format!("{}: {error}", registries.display())),
+        }
         // This development host and its browser share a loopback interface.
         // A remote host must never assume it can receive a browser callback.
         cmd.env("TILO_CHATGPT_LOCAL_HOST", state.join("chatgpt-host-id"))
@@ -461,8 +470,7 @@ fn start(
             .env(
                 "TILO_SERVER_ALLOWED_ORIGINS",
                 "http://127.0.0.1:24190,http://localhost:24190",
-            )
-            .env("TILO_WORKSPACE_REGISTRIES", "{\"registries\":[]}");
+            );
     }
     let mut child = cmd
         .spawn()
