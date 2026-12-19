@@ -338,9 +338,15 @@ tools/ci/publish/os-release.sh at a time:
   it holds the keys. `apply` verifies those signatures against the pinned
   keys, adds them under `/boot`, installs the image once more to prove the seal holds,
   and writes its SPDX SBOM and SLSA provenance.
-- `reproduce` builds the release image again in one step, every action
-  from a compile without caches, and must get the same
-  digest; a difference fails it with a report of where the images differ.
+- Each architecture also compiles from scratch with compiler caches disabled.
+  One isolated VM packages the two builds separately with layer reuse disabled.
+  It generates a temporary key for each publisher (apps, native runtime and
+  browser) and uses the same keys for both passes so signatures can match.
+  Private keys stay in the VM. These keys cannot sign an OS release.
+- `reproduce` uses the second payload and fresh layers to rebuild each image.
+  The complete image digest must match the first build. A mismatch fails the
+  check and produces a report of where the images differ. Preview builds
+  skip this second pass.
 - `index` joins the two native archives offline. For each platform it checks
   the child manifest digest, generation, base and kernel against that build’s
   provenance. The index records each architecture’s kernel and frozen RPM

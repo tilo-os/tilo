@@ -376,15 +376,11 @@ cmd_reproduce() {
   local compiled=$1 out=$2 expected built root=$scratch/os
   expected=$(cat "/target/os/$arch/$(image_dir)/digest")
   rm -rf "$out" "$root"
-  mkdir -p "$out" "$root/$arch" "$root/release-runtime"
-  # Share only the pinned inputs. The independent compile includes the greeter
-  # and Chromium, which the normal build supplies through separate checks.
-  cp /target/os/release-runtime/runtime-ref "$root/release-runtime/"
-  ln -s "/target/os/$arch/runtime-packages" "$root/$arch/runtime-packages"
+  mkdir -p "$out" "$root/$arch"
+  # The independent compile includes the greeter. Its apps and browser
+  # were packed by os-payload-release in the same guest as the first set.
   compiled=$(realpath -e "$compiled")
   ln -s "$compiled" "$root/$arch/compiled-release"
-  ln -s "$compiled" "$root/$arch/chromium"
-  bash os/image/compile.sh --apps "$compiled" "$root/$arch/compiled-release-apps"
   bash os/image/compile.sh --image "$compiled" "$root/$arch/compiled-release-image"
   TILO_OS_ROOT=$root TILO_OS_FLAVOUR=release TILO_OS_BOARD=$board \
     bash os/image/build-layer.sh rebuild "$arch" "$out/image"

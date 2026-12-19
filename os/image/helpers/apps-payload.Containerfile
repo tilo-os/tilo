@@ -35,16 +35,10 @@ RUN if [ "${TILO_PREBUILT_APPS}" = 1 ]; then \
 # /usr/lib/tilo-runtime/<release>+native.<digest>/ that the launcher can find
 # without a post-boot `app runtime install`.
 #
-# The runtimes and the apps are signed by the identity in the
-# `publisher_identity` secret when the build is given one, else by one
-# generated for this build and discarded once they are signed. A development
-# image is given the development identity (os/image/build-layer.sh), the RFC
-# 8032 test-vector key it already trusts as its owner, so packing the same
-# files signs the same bytes and the payload is the same in every build; a
-# release generates its own. The publisher's pubkey is baked into
-# /usr/share/tilo/runtime-bundle-trusted-publishers.txt so the launcher's
-# signature-verify step accepts this bake. Secrets are not part of the layer
-# cache key and never enter a layer.
+# A release packs both independent compiles in one guest. Each publisher
+# (apps, native runtime, browser) signs both builds with its own temporary
+# identity. Development supplies its test identity for all three. A standalone
+# build generates its keys here. Only public keys and signatures ship.
 # The release every app manifest under apps/ declares
 # (`runtime = "tilo-runtime/<release>"`). The bundle baked here is one build of
 # it, named by its ABI: `/usr/lib/tilo-runtime/<release>+native.<digest>/`,
@@ -89,7 +83,7 @@ ENV SOURCE_DATE_EPOCH=${SOURCE_DATE_EPOCH}
 # on first use rather than at exec. The closure check then loads every bundled
 # object and thin app the way the launcher does, with only the bundle's lib/
 # on LD_LIBRARY_PATH.
-RUN --mount=type=secret,id=publisher_identity \
+RUN --mount=type=secret,id=runtime_publisher_identity \
     --mount=type=bind,source=os/scripts/verify-runtime-bundle-closure.sh,target=/usr/local/libexec/tilo-verify-runtime-bundle-closure.sh,ro \
     --mount=type=bind,source=tools/font-catalog.py,target=/usr/local/libexec/tilo-font-catalog.py,ro \
     --mount=type=bind,source=os/scripts/collect-runtime-dependencies.py,target=/usr/local/libexec/tilo-collect-runtime-dependencies.py,ro \
@@ -112,8 +106,8 @@ RUN --mount=type=secret,id=publisher_identity \
         "/usr/lib/tilo-runtime/$(cat /out/runtime-version)"; \
     else \
       test -d /out/fonts \
-      && if [ -s /run/secrets/publisher_identity ]; then \
-           cp /run/secrets/publisher_identity /out/runtime-bundle-identity.json; \
+      && if [ -s /run/secrets/runtime_publisher_identity ]; then \
+           cp /run/secrets/runtime_publisher_identity /out/runtime-bundle-identity.json; \
          else \
            /out/tilo-runtime-bundle key generate --out /out/runtime-bundle-identity.json; \
          fi \
@@ -175,7 +169,7 @@ RUN --mount=type=secret,id=publisher_identity \
 # which a compile keeping its build directory leaves out (os/dev/build-image.sh).
 ARG TILO_BROWSER_RUNTIME_PUBLISHER=""
 ARG CHROMIUM_RUNTIME_VERSION
-RUN --mount=type=secret,id=publisher_identity \
+RUN --mount=type=secret,id=browser_publisher_identity \
     --mount=type=bind,from=chromium-engine,source=/,target=/run/tilo-chromium,ro \
     --mount=type=bind,source=crates/engines/tilo-webview/src/chromium/runtime.rs,target=/run/tilo-chromium-runtime.rs,ro \
     : > /out/browser-runtime-publisher.hex \
@@ -185,8 +179,8 @@ RUN --mount=type=secret,id=publisher_identity \
          && test -n "$pinned" \
          && test "$pinned" = "${CHROMIUM_RUNTIME_VERSION}" \
          && test -x /run/tilo-chromium/chromium-engine/chromium/tilo-chromium-host \
-         && if [ -s /run/secrets/publisher_identity ]; then \
-              identity=/run/secrets/publisher_identity; \
+         && if [ -s /run/secrets/browser_publisher_identity ]; then \
+              identity=/run/secrets/browser_publisher_identity; \
             else \
               test -z "$TILO_BROWSER_RUNTIME_PUBLISHER" \
               && /out/tilo-runtime-bundle key generate --out /out/browser-runtime-identity.json \

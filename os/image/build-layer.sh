@@ -4,6 +4,7 @@
 #   build-layer.sh rebuild ARCH OUT              repeat the release actions in a fresh TILO_OS_ROOT
 #   build-layer.sh base ARCH OUT                 the pinned base as the registry serves it,
 #                                                into OUT/oci (no root)
+#   build-layer.sh release-payload ARCH          pack both native compiles with one set of ephemeral keys
 #   build-layer.sh image NAME ARCH OUT           an image action's targets (the OS builder,
 #                                                the side builds), each into OUT/<target>/oci
 #   build-layer.sh layer NAME ARCH OUT           a layer action: its piece's target built
@@ -419,7 +420,7 @@ load_given() {
 }
 
 cmd_image() {
-  local name=$1 target
+  local name=$1
   guest_devices
   reads_rpms "$name" || rpms_read=0
   build_env
@@ -429,7 +430,7 @@ cmd_image() {
   layer_args+=(--build-arg BASE_REF=localhost/tilo-base:pinned)
   if [[ $flavour == dev ]]; then
     printf '{"secret_key_hex":"%s"}\n' "$dev_owner_secret" > "$scratch/publisher.json"
-    layer_args+=(--secret "id=publisher_identity,src=$scratch/publisher.json")
+    publisher_secrets "$scratch/publisher.json" "$scratch/publisher.json" "$scratch/publisher.json"
   elif [[ $name == payload && ${2:-} == preview ]]; then
     # Only the isolated preview action can use the disposable publisher.
     # Pull the native child of the same two-platform archive we would publish.
@@ -447,6 +448,22 @@ cmd_image() {
     export ENV_RUNTIME_REF
     layer_args+=(--build-arg TILO_REQUIRE_ENV_RUNTIME=1)
   fi
+  if [[ ${2:-} == pair ]]; then
+    . os/image/release-payload.sh
+    pack_release_pair
+  else
+    export_targets "$name" "$out"
+  fi
+}
+
+publisher_secrets() {
+  layer_args+=(--secret "id=publisher_identity,src=$1"
+               --secret "id=runtime_publisher_identity,src=$2"
+               --secret "id=browser_publisher_identity,src=$3")
+}
+
+export_targets() {
+  local name=$1 out=$2 target
   for target in $(layer_field "$name" targets); do
     image=localhost/tilo-image:$name-$target
     phase "build-$target"
@@ -607,6 +624,12 @@ with open("os/image/layers.toml", "rb") as source:
   layers=$(layers_in_order)
   bash os/image/build-layer.sh base "$arch" "$os/base"
   for name in $images; do
+    # The cold payload is packed independently, beside the first one so
+    # temporary private keys never cross a job boundary.
+    if [[ $name == payload ]]; then
+      ln -sT "/target/os/$arch/recompiled-payload" "$(image_dir payload)"
+      continue
+    fi
     bash os/image/build-layer.sh image "$name" "$arch" "$(image_dir "$name")"
   done
   for name in $layers; do
@@ -642,14 +665,18 @@ fi
 case ${1:-} in
   rebuild) arch=${2:?} out=${3:?} os=${TILO_OS_ROOT:?}/$arch; cmd_rebuild ;;
   base) arch=${2:?} out=${3:?} os=${TILO_OS_ROOT:-/target/os}/$arch; cmd_base ;;
-  preview-payload)
+  release-payload|preview-payload)
     arch=${2:?}
-    [[ $flavour == release && -z $board && $(uname -m) == "$arch" ]] || die "preview needs native release binaries"
+    [[ $flavour == release && -z $board && $(uname -m) == "$arch" ]] || die "payload needs native release binaries"
     os=/target/os/$arch
-    out=$os/preview-payload
-    cmd_image payload preview ;;
+    if [[ $1 == release-payload ]]; then
+      cmd_image payload pair
+    else
+      out=$os/preview-payload
+      cmd_image payload preview
+    fi ;;
   image) arch=${3:?} out=${4:?} os=${TILO_OS_ROOT:-/target/os}/$arch; cmd_image "${2:?}" ;;
   layer) arch=${3:?} out=${4:?} os=${TILO_OS_ROOT:-/target/os}/$arch; [[ $(uname -m) == "$arch" ]] || die "the $arch layers build natively"; cmd_layer "${2:?}" ;;
   compose) arch=${2:?} out=${3:?} os=${TILO_OS_ROOT:-/target/os}/$arch; cmd_compose ;;
-  *) die "usage: build-layer.sh rebuild ARCH OUT | base ARCH OUT | preview-payload ARCH | image NAME ARCH OUT | layer NAME ARCH OUT | compose ARCH OUT" ;;
+  *) die "usage: build-layer.sh rebuild ARCH OUT | base ARCH OUT | release-payload ARCH | preview-payload ARCH | image NAME ARCH OUT | layer NAME ARCH OUT | compose ARCH OUT" ;;
 esac
