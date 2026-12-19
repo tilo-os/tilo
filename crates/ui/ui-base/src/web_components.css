@@ -1182,6 +1182,22 @@ html, body {
    Leave the editor mounted when the first message arrives or the keyboard
    shrinks the pane. Short panes retain the pinned footer. */
 @container draft-pane (height >= 500px) {
+  .w-docked-content .w-empty.inline + .w-col > .w-btn[data-fill] {
+    /* Keep the draft as the one outlined field. The prompts below it
+       share a leading edge, with a small mark for each kind of work. */
+    &.secondary:not(:hover, :active, :focus-visible) {
+      background: transparent;
+      border-color: transparent;
+      box-shadow: none;
+    }
+    &.secondary > .tilo-glyph {
+      box-sizing: content-box;
+      padding: 6px;
+      border-radius: 10px;
+      color: var(--tilo-accent-ink, var(--tilo-accent));
+      background: color-mix(in srgb, currentColor 8%, transparent);
+    }
+  }
   .w-docked-content:has(> .w-col > .w-col:only-child > .w-empty.inline + .w-col > .w-btn[data-fill]) {
     &, & > .w-col, & > .w-col > .w-col { display: contents; }
     & .w-spacer { display: none; }
@@ -1267,10 +1283,14 @@ html, body {
   }
   @media (prefers-reduced-motion: no-preference) {
     & > .tilo-glyph {
-      transition: translate var(--tilo-move) var(--tilo-settle), color var(--tilo-fade) ease;
+      transition: translate var(--tilo-move) var(--tilo-settle), color var(--tilo-fade) ease,
+                  background-color var(--tilo-fade) ease;
     }
     @media (hover: hover) {
       &:hover:enabled > .tilo-glyph { translate: 0 -2px; }
+      &.secondary:hover:enabled > .tilo-glyph {
+        background: color-mix(in srgb, currentColor 14%, transparent);
+      }
     }
   }
 }
