@@ -254,3 +254,26 @@ fn a_corner_action_preserves_the_height_of_a_wrapped_caption() {
         "{heights:?}"
     );
 }
+
+#[test]
+fn an_icon_card_keeps_the_row_inside_the_trailing_edge() {
+    use tilo_ui_base::component::Described as _;
+
+    let row = crate::widget::ListRow::new("task", "Pick up the prints").disclosure();
+    let mut card = Card::from_props(
+        "tasks",
+        CardProps {
+            title: Some("Tasks".into()),
+            icon: Some(Icon::Plus),
+            body: vec![Box::new(row)],
+            ..CardProps::default()
+        },
+    );
+    for width in [260.0, 560.0] {
+        crate::test_support::host_solve(&mut card, width, 220.0);
+        let header = card.parts.children[0].get_rect();
+        let body = card.parts.children[1].get_rect();
+        assert!(body.x0 > header.x0 && body.width() > 0.0);
+        assert!((body.x1 - header.x1).abs() <= 1.0, "{body:?}, {header:?}");
+    }
+}

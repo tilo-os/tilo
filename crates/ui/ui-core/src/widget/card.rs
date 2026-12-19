@@ -739,6 +739,16 @@ impl Card {
     }
 }
 
+// Grid percentages resolve against the whole track. A full-width part
+// with a leading margin would push its trailing controls past the card.
+// Stretch within the remaining space and preserve explicitly sized parts.
+fn fit_inset_part(style: &mut Style) {
+    if style.size.width == percent(1.0_f32) {
+        style.size.width = auto();
+        style.justify_self = Some(taffy::AlignItems::Stretch);
+    }
+}
+
 impl Widget for Card {
     fn holds_parts(&self) -> bool {
         true
@@ -866,6 +876,7 @@ impl Widget for Card {
                     let mut style = style.clone();
                     style.margin.left = length(inset);
                     style.margin.right = length(inset);
+                    fit_inset_part(&mut style);
                     if index == 0 {
                         style.margin.top = length(inset);
                     } else {
@@ -884,6 +895,7 @@ impl Widget for Card {
         {
             let mut style = style.clone();
             style.margin.left = length(tilo_ui_base::num::f32_of_f64(m.text_inset(true)));
+            fit_inset_part(&mut style);
             let _ = taffy.set_style(body, style);
         }
         map.insert(node, std::ptr::from_mut::<dyn Widget>(self));
