@@ -654,12 +654,7 @@ action open_app(app_name: Text) {
             let before = m.engine.ops();
             m.call(
                 "begin",
-                vec![
-                    Value::resource(&m.root),
-                    Value::resource(&local),
-                    job,
-                    Value::text(&input),
-                ],
+                vec![Value::resource(&local), job, Value::text(&input)],
             );
             assert!(
                 m.text(&local, "failed")

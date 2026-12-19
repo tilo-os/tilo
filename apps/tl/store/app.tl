@@ -748,7 +748,8 @@ action reading_done(s: Store, j: host.Job) uses web {
 
 /// The job an app's change is, as far as the engine has got: its row says where it stands, and
 /// what it made is read once it ends.
-action change_done(s: Store, a: App, j: host.Job) {
+action change_done(a: App, j: host.Job) {
+    let s = root Store
     a.job = ""
     a.progress = ""
     if j.state == .done {
@@ -877,7 +878,7 @@ fn change_failure(a: App) -> Text {
 }
 
 /// A job the engine started for `a`, or why it did not start.
-action begin(s: Store, a: App, job: AppJob, ask: Text) {
+action begin(a: App, job: AppJob, ask: Text) {
     if change_runs(a) {
         return
     }
@@ -896,13 +897,13 @@ action begin(s: Store, a: App, job: AppJob, ask: Text) {
     let said = progress_word(job, a)
     a.notice = ""
     let started = match job {
-        .install => engine.start("install", ask, done: j -> change_done(s, a, j)),
-        .update => engine.start("update", ask, done: j -> change_done(s, a, j)),
-        .install_runtime => engine.start("install-runtime", ask, done: j -> change_done(s, a, j)),
-        .uninstall => engine.start("uninstall", ask, done: j -> change_done(s, a, j)),
-        .pin => engine.start("pin", ask, done: j -> change_done(s, a, j)),
-        .unpin => engine.start("unpin", ask, done: j -> change_done(s, a, j)),
-        .add_bot => engine.start("add-bot", ask, done: j -> change_done(s, a, j)),
+        .install => engine.start("install", ask, done: j -> change_done(a, j)),
+        .update => engine.start("update", ask, done: j -> change_done(a, j)),
+        .install_runtime => engine.start("install-runtime", ask, done: j -> change_done(a, j)),
+        .uninstall => engine.start("uninstall", ask, done: j -> change_done(a, j)),
+        .pin => engine.start("pin", ask, done: j -> change_done(a, j)),
+        .unpin => engine.start("unpin", ask, done: j -> change_done(a, j)),
+        .add_bot => engine.start("add-bot", ask, done: j -> change_done(a, j)),
     }
     match started {
         .ok(id) => {
@@ -962,7 +963,7 @@ action read_offer(
 /// Reads one app's page: what its source says about it.
 action show_details(s: Store, a: App) uses web {
     if a.origin == "flathub" {
-        read_flathub_details(s, a)
+        read_flathub_details(a)
         return
     }
     match engine.call("details", json.encode(OneAsk(identity: a.identity))) {
@@ -1155,7 +1156,7 @@ fn flathub_item(s: Store, hit: json.Value) -> Option<Item> {
 }
 
 /// What one Flathub app's page reads: its own AppStream document and what its build asks for.
-action read_flathub_details(s: Store, a: App) uses web {
+action read_flathub_details(a: App) uses web {
     let language = locale_language()
     let appstream = web.get("https://flathub.org/api/v2/appstream/{a.identity}?locale={language}")
     if not appstream.ok {
@@ -1752,45 +1753,39 @@ action browse(s: Store, r: Remote) (icon: .search) {
 // ---------------------------------------------------------------- changing apps
 action get(a: App) (label: "Get", icon: .download) {
     require a.trouble == "" a.trouble
-    let st = root Store
-    begin(st, a, .install, json.encode(change_of(a, "install")))
+    begin(a, .install, json.encode(change_of(a, "install")))
 }
 
 /// Updates an app the workspace runs to the newest version its source offers.
 action update(a: App) (label: "Update", icon: .arrow_down) {
     require a.trouble == "" a.trouble
-    let st = root Store
-    begin(st, a, .update, json.encode(change_of(a, "update")))
+    begin(a, .update, json.encode(change_of(a, "update")))
 }
 
 /// Installs the runtime an app needs, once its page reviewed the exact signed offer.
 action install_runtime(a: App) (label: "Install the signed runtime", icon: .download) {
     require a.runtime != "" "This app names no runtime"
     require a.trouble == "" a.trouble
-    let st = root Store
-    begin(st, a, .install_runtime, json.encode(change_of(a, "install-runtime")))
+    begin(a, .install_runtime, json.encode(change_of(a, "install-runtime")))
 }
 
 /// Removes an app from this workspace.
 action remove(a: App) (label: "Uninstall", icon: .trash) {
     require a.fetched == "" or a.user_managed "This app belongs to the computer. Ask its administrator to remove it."
-    let st = root Store
-    begin(st, a, .uninstall, json.encode(change_of(a, "uninstall")))
+    begin(a, .uninstall, json.encode(change_of(a, "uninstall")))
 }
 
 /// Keeps this workspace's version of an app, so it is never cleaned up when unused.
 action pin(a: App) (label: "Keep this version", icon: .pin) {
     require can_pin(a) "This app has no version to keep"
-    let st = root Store
     a.pinned = true
-    begin(st, a, .pin, json.encode(change_of(a, "pin")))
+    begin(a, .pin, json.encode(change_of(a, "pin")))
 }
 
 /// Lets this workspace's unused version of an app be cleaned up again.
 action unpin(a: App) (label: "Allow updates", icon: .pin_off) {
-    let st = root Store
     a.pinned = false
-    begin(st, a, .unpin, json.encode(change_of(a, "unpin")))
+    begin(a, .unpin, json.encode(change_of(a, "unpin")))
 }
 
 /// Stops the change running for an app, keeping what it did until then. A change this computer
@@ -1897,7 +1892,7 @@ action update_all(s: Store) (label: "Update all apps", icon: .arrow_down) {
 /// the triggers the program declares.
 action add_bot(s: Store, a: App) (label: "Add to this workspace…", icon: .bot) {
     require a.bot "Only a directory bot is added to a workspace"
-    begin(s, a, .add_bot, json.encode(OneAsk(identity: a.identity, registry: a.registry)))
+    begin(a, .add_bot, json.encode(OneAsk(identity: a.identity, registry: a.registry)))
 }
 
 /// Blocks an app: it then appears nowhere in the Store or in search, and cannot be opened or
@@ -2028,7 +2023,7 @@ action install_reviewed(s: Store) (label: "Install reviewed package", icon: .dow
             file: if let f = s.reviewed_file { f.url } else { "" },
         )
         found.notice = ""
-        match engine.start("install", json.encode(change), done: j -> change_done(s, found, j)) {
+        match engine.start("install", json.encode(change), done: j -> change_done(found, j)) {
             .ok(id) => {
                 found.job = id
                 found.progress = progress_word(.install, found)

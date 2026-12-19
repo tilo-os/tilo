@@ -883,12 +883,10 @@ d-gwtrq5yk = Lesen fertig
 
 d-gwtrq5yk-j = J
 
-d-mkrs77sc = Änderung fertig
+d-uumu2lxx = Änderung fertig
     .doc = Der Auftrag, den die Änderung einer App ist, so weit die Engine gekommen ist: seine Zeile sagt, wo er steht, und was er gemacht hat, wird gelesen, sobald er endet.
 
-d-mkrs77sc-a = A
-
-d-mkrs77sc-j = J
+d-uumu2lxx-j = J
 
 d-banfx2pr = Lesen beginnen
     .doc = Ein Auftrag, der den Katalog selbst ändert statt einer App, verfolgt wie das Lesen: sein Ende liest die Quellen erneut, sodass ein neues Repository oder eine Aktualisierung von allem ankommt.
@@ -897,15 +895,13 @@ d-banfx2pr-job = Auftrag
 
 d-banfx2pr-ask = Anfrage
 
-d-emblroed = Beginnen
+d-awfdl45i = Beginnen
     .doc = Ein Auftrag, den die Engine für `a` gestartet hat, oder warum sie keinen gestartet hat.
     .w-review-this-exact-package-before-installing = Prüfe genau dieses Paket, bevor du es installierst
 
-d-emblroed-a = A
+d-awfdl45i-job = Auftrag
 
-d-emblroed-job = Auftrag
-
-d-emblroed-ask = Anfrage
+d-awfdl45i-ask = Anfrage
 
 d-s3xf57z2 = App lesen
     .doc = Liest eine App, wie sie jetzt steht: was der Arbeitsbereich ausführt, was der Computer geladen hat und das neueste Angebot ihrer Quelle.
@@ -944,12 +940,10 @@ d-f6v4i37d = Flathub-Seite
     .doc = Liest eine Seite mit Apps und gibt die Seitenzahl des Ergebnisses zurück.
     .w-flathub-s-catalogue-could-not-be = Flathubs Katalog konnte nicht gelesen werden: { $why }
 
-d-ij4f6k4m = Flathub-Angaben lesen
+d-c5ldtdq3 = Flathub-Angaben lesen
     .doc = Was die Seite einer Flathub-App liest: ihr eigenes AppStream-Dokument und was ihr Build verlangt.
     .w-flathub-did-not-answer-for = Flathub antwortete nicht für { $name }
     .w-flathub-s-answer-for-could-not = Flathubs Antwort für { $name } konnte nicht gelesen werden
-
-d-ij4f6k4m-a = A
 
 d-jb2fqpim = Text aufnehmen
     .doc = Eine App, wie eine Quelle sie schrieb, gelesen und an ihrem Platz behalten: eine App, die dieser Arbeitsbereich schon kannte, behält, was die Person an ihr angesehen hat.

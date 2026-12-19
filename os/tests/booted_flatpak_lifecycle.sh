@@ -85,8 +85,9 @@ press Install
 started=$SECONDS
 deadline=$((SECONDS + 900))
 until has_app "$APP"; do
-  if on "$ATSPI names '$store_bus'" | tr -d '\r' | grep -Fx 'Could not finish' >/dev/null; then
-    die "The Store reported that installation failed: $(on "$ATSPI names '$store_bus'" | tail -24)"
+  names=$(on "$ATSPI names '$store_bus'" | tr -d '\r') || die "Lost the Store during installation"
+  if failure=$(grep -Ex 'Could not finish|Save failed(: .*)?' <<<"$names"); then
+    die "The Store could not install $APP: $failure"
   fi
   [ "$SECONDS" -lt "$deadline" ] || die "$APP was not installed within 900 s"
   sleep 5
