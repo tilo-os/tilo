@@ -68,7 +68,17 @@ export async function launcherStarts(tab, url) {
     window.pending = [];
     mountWebShell({peer: {
       workspace: 'studio', userPublicKey: 'a'.repeat(64),
-      actions: {listResources: () => new Promise(resolve => pending.push(resolve))},
+      getSnapshot: () => ({phase: 'ready'}),
+      actions: {once(target, {needle}) {
+        if (target.provider !== 'tilo.search' || target.address.resource !== 'search' ||
+            target.address.action !== 'find' || !needle) throw new Error('Unexpected action');
+        return new Promise(resolve => pending.push((label, id) => resolve({
+          state: 'succeeded', output: {value: [{
+            workspace: 'studio', app: 'so.tilo.notes', kind: 'record', open: 'open',
+            resource: 'tl:so.tilo.notes:root-book/' + id, label,
+          }]},
+        })));
+      }},
     }});
     window.rail = document.querySelector('.tilo-web-rail');
     window.field = () => rail.querySelector('.w-autocomplete input');
@@ -120,7 +130,7 @@ export async function launcherStarts(tab, url) {
   }
   await until(tab, "pending.length && document.activeElement.matches('.w-chip')", 'Tab reaching the Apps filter');
   await tab.evaluate(`window.chip = document.activeElement;
-    pending.shift()([{title: 'Brown', app: 'so.tilo.notes', record: 'brown'}]);`);
+    pending.shift()('Brown', 'brown');`);
   await until(tab, "rail.innerText.includes('Brown')", 'the delayed workspace row');
   assert.ok(await tab.evaluate('chip === document.activeElement'));
   // Activating a filter changes the available choices, including when a
@@ -149,7 +159,7 @@ export async function launcherStarts(tab, url) {
   await tab.send('Input.insertText', {text: 'brow'});
   await until(tab, 'pending.length > 0', 'a second request');
   await press('Apps');
-  await tab.evaluate("pending.shift()([{title:'Brown', app:'so.tilo.notes', record:'brown'}])");
+  await tab.evaluate("pending.shift()('Brown', 'brown')");
   await until(tab, "!!trigger('Workspace')", 'a late filter becoming available');
   assert.ok(await tab.evaluate("!rail.innerText.includes('Brown') && rail.innerText.includes('Browser')"));
   await press('Apps');
@@ -158,7 +168,7 @@ export async function launcherStarts(tab, url) {
   await tab.send('Input.insertText', {text: 's'});
   await until(tab, 'pending.length > 0', 'a new query');
   await press('All apps');
-  await tab.evaluate("pending.shift()([{title:'Browser draft', app:'so.tilo.notes', record:'brown'}])");
+  await tab.evaluate("pending.shift()('Browser draft', 'brown')");
   await key(tab, 'End');
   await until(tab, `(() => {
     const last = rows().at(-1);
@@ -178,7 +188,7 @@ export async function launcherStarts(tab, url) {
     return item.contains(document.elementFromPoint(r.x + 12, r.y + r.height / 2));
   })()`), 'the highlighted app is visible in the short panel');
   await tab.evaluate(`window.choice = document.activeElement;
-    pending.shift()([{title: 'Cake', app: 'so.tilo.notes', record: 'cake'}]);`);
+    pending.shift()('Cake', 'cake');`);
   await until(tab, "rail.innerText.includes('Cake')", 'a new result group');
   assert.ok(await tab.evaluate('choice === document.activeElement'));
   await key(tab, 'Escape');
