@@ -813,6 +813,9 @@ pub struct Map {
     /// The camera the region last laid the places out about: one that moved since carries every
     /// place with it rather than gliding it there.
     followed: Rc<Cell<Option<MapCamera>>>,
+    /// While the canvas is untouched the first place fits the current viewport,
+    /// including when a small sizing pass precedes the actual desktop layout.
+    opening: Rc<Cell<Option<PinPlace>>>,
     /// The motion the person allows, as the theme the map was last built under says it.
     motion: tilo_ui_base::tokens::EffectiveMotion,
     /// Something of the map moved on the last frame: the frame after lays it out once more, so
@@ -933,6 +936,7 @@ struct Lens {
     camera: MapCamera,
     shown: MapCamera,
     followed: Option<MapCamera>,
+    opening: Option<PinPlace>,
     glide: Option<tilo_ui_base::motion::ScrollTo>,
     rect: Rect,
     placed: HashMap<String, tilo_ui_base::motion::Placed>,
@@ -971,6 +975,7 @@ impl Drop for Map {
                 camera: self.camera,
                 shown: self.shown.get(),
                 followed: self.followed.get(),
+                opening: self.opening.get(),
                 glide: self.glide,
                 rect: self.rect,
                 placed: std::mem::take(&mut *self.placed.borrow_mut()),
@@ -1028,6 +1033,7 @@ impl Map {
             glide: None,
             shown: Rc::default(),
             followed: Rc::default(),
+            opening: Rc::default(),
             motion: tilo_ui_base::tokens::EffectiveMotion::default(),
             moved: false,
             name: String::new(),
@@ -1091,6 +1097,7 @@ impl Map {
 
     /// Look with `camera`: where the person left the canvas on this device.
     pub fn set_camera(&mut self, camera: MapCamera) {
+        self.opening.set(None);
         self.dirty = true;
         // The person moved the lens themselves: the camera no longer keeps their answer in view.
         self.answer = None;
@@ -1185,6 +1192,9 @@ impl Map {
         self.camera = lens.camera;
         self.shown.set(lens.shown);
         self.followed.set(lens.followed);
+        if self.pins.iter().map(|(key, _, _)| key).eq(&lens.pins) {
+            self.opening.set(lens.opening);
+        }
         self.glide = lens.glide;
         // The room the places stand in was laid out last frame: a place that arrived is shown in
         // it before this layout places it.
@@ -1541,6 +1551,7 @@ impl Map {
     /// sees where it stands among the rest; a still theme or reduced motion lands. Nothing in the
     /// layout moves.
     fn pan_to(&mut self, camera: MapCamera) {
+        self.opening.set(None);
         let now = tilo_ui_base::motion::frame_now();
         let view = Vec2::new(self.rect.width().max(1.0), self.rect.height().max(1.0));
         let along = |at: Point| Vec2::new(at.x, at.y);
@@ -1623,6 +1634,7 @@ impl Map {
         // glide of the camera lays the places out again without building the region again.
         let shown = Rc::clone(&self.shown);
         let followed = Rc::clone(&self.followed);
+        let opening = Rc::clone(&self.opening);
         let centre = Rc::clone(&self.centre);
         let centred = Rc::clone(&self.centred);
         // A map of the world lays its pins out at the size the view gave them on screen, centred
@@ -1658,28 +1670,18 @@ impl Map {
                     }
                     None => centre.set(Some((at, zoom))),
                 }
-            } else if canvas
-                && followed.get().is_none()
-                && shown.get().same(MapCamera::default())
-                && let Some(first) = places.borrow().first()
-                && (first.band > 0.0 || first.grows)
-            {
-                // On a small screen open with the first place in reach. The
-                // handle keeps its screen height even as the content scales.
-                let inset = 12.0;
-                let width = f64::from(available.width) - 2.0 * inset;
-                let height = f64::from(available.height) - first.band - 2.0 * inset;
-                let zoom = (width / first.width.max(1.0))
-                    .min(height / first.height.unwrap_or(1.0).max(1.0))
-                    .clamp(MAP_ZOOM_MIN, 1.0);
-                if width > 0.0 && height > 0.0 && zoom < 1.0 {
-                    let camera = MapCamera {
-                        origin: Point::new(
-                            first.x - inset / zoom,
-                            first.y - (inset + first.band) / zoom,
-                        ),
-                        zoom,
-                    };
+            } else if canvas {
+                let first = places.borrow().first().copied();
+                if followed.get().is_none() && shown.get().same(MapCamera::default()) {
+                    opening.set(first.filter(|p| p.band > 0.0 || p.grows));
+                } else if first != opening.get() {
+                    // Moving or resizing a card must not move the camera with it.
+                    opening.set(None);
+                }
+                if let Some(place) = opening.get()
+                    && let Some(camera) = opening_camera(place, available)
+                    && !shown.get().same(camera)
+                {
                     shown.set(camera);
                     centred.set(Some(camera));
                 }
@@ -1866,6 +1868,32 @@ fn zoom_limits(world: bool) -> (f64, f64) {
     } else {
         (MAP_ZOOM_MIN, MAP_ZOOM_MAX)
     }
+}
+
+/// Fit a canvas card without enlarging it. Its handle stays at screen size.
+fn opening_camera(place: PinPlace, available: Size<f32>) -> Option<MapCamera> {
+    let inset = 12.0;
+    let width = f64::from(available.width) - 2.0 * inset;
+    let height = f64::from(available.height) - place.band - 2.0 * inset;
+    if width <= 0.0 || height <= 0.0 {
+        return None;
+    }
+    let w = place.width.max(1.0);
+    let h = place.height.unwrap_or(1.0).max(1.0);
+    let zoom = (width / w).min(height / h).clamp(MAP_ZOOM_MIN, 1.0);
+    // Keep the saved margins wherever they fit, including when the viewport
+    // grows back to full size. Pan only far enough to reveal the handle.
+    let axis = |at: f64, low: f64, room: f64, size: f64| {
+        let start = (at * zoom).clamp(low, low + (room - size * zoom).max(0.0));
+        at - start / zoom
+    };
+    Some(MapCamera {
+        origin: Point::new(
+            axis(place.x, inset, width, w),
+            axis(place.y, inset + place.band, height, h),
+        ),
+        zoom,
+    })
 }
 
 /// The camera centred on `at` (canvas pixels) in a viewport of `size`, at `zoom` within the

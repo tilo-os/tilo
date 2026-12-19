@@ -43,6 +43,54 @@ fn a_desktop_keeps_restored_windows_in_reach_without_moving_the_canvas() {
 }
 
 #[test]
+fn opening_fit_tracks_the_viewport_until_the_person_navigates() {
+    let mut folder = place(40., 80., 500., 360., false);
+    folder.band = band_of(true);
+    let mut preview = place(580., 80., 560., 430., false);
+    preview.band = folder.band;
+    let mut map = Map::from_props(
+        "work",
+        MapProps {
+            ground: true,
+            ..MapProps::default()
+        },
+    )
+    .pin(
+        "folder",
+        folder,
+        Box::new(tilo_ui_base::widget::Spacer::new()),
+    )
+    .pin(
+        "preview",
+        preview,
+        Box::new(tilo_ui_base::widget::Spacer::new()),
+    );
+    let mut text = tilo_ui_base::font_catalog::fixture_renderer();
+    let mut resize = |map: &mut Map, width| {
+        tilo_ui_base::widget::layout::lay_out_detached(
+            map,
+            Rect::new(0., 0., width, 800.),
+            &Theme::dark(),
+            &mut text,
+        )
+        .expect("the map lays out");
+    };
+    resize(&mut map, 320.);
+    assert!(map.laid.borrow()["folder"].x1 < 320.);
+    resize(&mut map, 1280.);
+    assert_eq!(map.laid.borrow()["preview"].x0, 580.);
+    assert_eq!(map.laid.borrow()["folder"].width(), 500.);
+    resize(&mut map, 390.);
+    assert!((map.laid.borrow()["folder"].width() - 366.).abs() < 0.01);
+    assert_eq!(map.canvas_places()["folder"], folder);
+    let mut camera = map.camera();
+    camera.origin.x += 90.;
+    map.set_camera(camera);
+    resize(&mut map, 1280.);
+    assert!(map.camera().same(camera));
+}
+
+#[test]
 fn opening_a_wide_place_keeps_the_handle_in_reach_and_respects_later_pans() {
     let mut first = place(40., 80., 1000., 700., false);
     first.band = band_of(true);

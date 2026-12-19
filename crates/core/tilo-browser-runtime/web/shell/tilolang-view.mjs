@@ -2874,27 +2874,48 @@ function canvasMotion(surface, send) {
     const fixed = map.hasAttribute('data-fixed');
     const accepts = event => map.hasAttribute('data-' + event);
     const points = new Map();
-    let x = 0, y = 0, scale = fixed ? 1 : Number(map.dataset.zoom) || 1;
-    let gesture, raf, outline, flight, pendingTouch;
+    const initialScale = fixed ? 1 : Number(map.dataset.zoom) || 1;
+    let gesture, raf, outline, flight, pendingTouch, opening;
     const reduced = win.matchMedia('(prefers-reduced-motion: reduce)');
     const pins = ':scope > .w-map-pins > .canvas-pin';
-    // Keep the leading place reachable on small screens without changing
-    // the size or position shared with other devices.
-    const first = map.querySelector(pins);
-    if (!fixed && first && band(first) && map.clientWidth && map.clientHeight) {
-      scale = Math.max(.2, Math.min(scale, (map.clientWidth-24)/first.offsetWidth,
+    const fits = pin => !fixed && (pin?.hasAttribute('data-grows') ||
+      pin?.querySelector(':scope > .w-canvas-place > .w-place-controls'));
+    function home() {
+      const first = map.querySelector(pins);
+      if (!fits(first) || !map.clientWidth || !map.clientHeight) return [0,0,initialScale];
+      const scale = Math.max(.2, Math.min(initialScale, (map.clientWidth-24)/first.offsetWidth,
         (map.clientHeight-24)/first.offsetHeight));
       const inset = (room, size, start) =>
         Math.max(12, Math.min(start * scale, room - 12 - size * scale)) - start * scale;
-      x = inset(map.clientWidth, first.offsetWidth, first.offsetLeft);
-      y = inset(map.clientHeight, first.offsetHeight, first.offsetTop);
+      return [inset(map.clientWidth, first.offsetWidth, first.offsetLeft),
+        inset(map.clientHeight, first.offsetHeight, first.offsetTop), scale];
     }
-    const home = [x,y,scale];
+    let [x,y,scale] = home();
+    function leaveOpening() {
+      opening?.disconnect();
+      opening = null;
+    }
+    // A hidden pane can acquire its real size after mount. Follow the viewport
+    // only until navigation or a change to the leading card's saved rectangle.
+    const first = map.querySelector(pins);
+    if (fits(first)) {
+      const rectangle = first.style.cssText;
+      opening = new win.ResizeObserver(() => {
+        if (!opening || map.querySelector(pins) !== first || first.style.cssText !== rectangle) {
+          leaveOpening();
+          return;
+        }
+        [x,y,scale] = home();
+        paint();
+      });
+      opening.observe(map);
+    }
     function stopFlight() {
       if (flight) win.cancelAnimationFrame(flight.frame);
       flight = null;
     }
     function glide(target) {
+      leaveOpening();
       stopFlight();
       const start = [x,y,scale], began = win.performance.now();
       function tick(now) {
@@ -2913,7 +2934,7 @@ function canvasMotion(surface, send) {
         right = Math.max(right, pin.offsetLeft + pin.offsetWidth);
         bottom = Math.max(bottom, pin.offsetTop + pin.offsetHeight);
       }
-      if (!Number.isFinite(left)) return home;
+      if (!Number.isFinite(left)) return home();
       const fit = Math.max(.2, Math.min(1, (map.clientWidth-48)/(right-left),
         (map.clientHeight-48)/(bottom-top)));
       return [(map.clientWidth-(left+right)*fit)/2, (map.clientHeight-(top+bottom)*fit)/2, fit];
@@ -2979,6 +3000,7 @@ function canvasMotion(surface, send) {
       if (!magnify && e.target.closest('.w-map-pin')) return;
       e.preventDefault();
       if (gesture) return;
+      leaveOpening();
       stopFlight();
       const unit = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? map.clientHeight : 1;
       const at = position(e);
@@ -2991,7 +3013,7 @@ function canvasMotion(surface, send) {
       const [u,v,z] = flight?.target || [x,y,scale];
       const step = {ArrowLeft:[80,0], ArrowRight:[-80,0], ArrowUp:[0,80], ArrowDown:[0,-80]}[e.key];
       if (step) glide([u+step[0], v+step[1], z]);
-      else if (e.key === 'Home') glide(home);
+      else if (e.key === 'Home') glide(home());
       else if (e.key === 'f' || e.key === 'F' || e.key === '!') glide(overview());
       else if (['+','=','-','0'].includes(e.key)) {
         const next = e.key === '0' ? 1 : Math.min(3, Math.max(.2, z * (e.key === '-' ? .8 : 1.25)));
@@ -3058,6 +3080,7 @@ function canvasMotion(surface, send) {
       const g = gesture;
       const dx = at[0]-g.start[0], dy = at[1]-g.start[1];
       if (!g.moved && Math.hypot(dx,dy) < 4) return;
+      if (opening && g.mode !== 'frame') leaveOpening();
       g.moved = true;
       points.set(e.pointerId, at);
       if (g.mode === 'pan') {
@@ -3107,7 +3130,7 @@ function canvasMotion(surface, send) {
       if (pendingTouch?.id === e.pointerId) pendingTouch = null;
       if (points.has(e.pointerId) && (e.type === 'pointercancel' || e.target === map)) cancel();
     });
-    return {paint, dispose() { stopFlight(); cancel(); controller.abort(); win.cancelAnimationFrame(raf); }};
+    return {paint, dispose() { leaveOpening(); stopFlight(); cancel(); controller.abort(); win.cancelAnimationFrame(raf); }};
   }
   return {
     refresh() {

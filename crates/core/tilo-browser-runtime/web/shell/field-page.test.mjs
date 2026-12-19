@@ -4936,6 +4936,43 @@ test('fixed desktop drags stop at the work area and commit the visible geometry'
   assert.deepEqual(await tab.evaluate('commands.at(-1).value'), ['note',[420,270]]);
 });
 
+test('canvas fits the settled viewport until navigation and Home uses the current size', async t => {
+  const css = readFileSync(new URL('../../../../ui/ui-base/src/web_components.css', import.meta.url), 'utf8');
+  const tab = await fixture(t, `
+    export default function init() {}
+    export function web_open_app() {
+      const body = '<div class="w-map canvas ground" data-k="room" tabindex="0" style="width:320px;height:600px;flex:none">' +
+        '<div class="w-map-pins"><div class="w-map-pin canvas-pin" data-item="folder" style="position:absolute;left:40px;top:48px;width:500px;height:392px">' +
+        '<section class="w-canvas-place"><header class="w-place-controls">Files</header></section></div></div></div>';
+      return JSON.stringify({ok:true, handle:1, body});
+    }
+    export function web_close_app() {}
+  `);
+  await tab.send('Emulation.setEmulatedMedia', {features:[{name:'prefers-reduced-motion',value:'reduce'}]});
+  await tab.evaluate(`(async () => {
+    const {mountTilolangApp} = await import('/shell/tilolang-view.mjs');
+    const style = document.createElement('style');
+    style.textContent = ${JSON.stringify(css)} + 'body { width:1280px; height:800px; }';
+    document.head.appendChild(style);
+    await new Promise(onReady => {
+      window.pane = mountTilolangApp({container:document.body, appDir:'apps/tl/shell',
+        appId:'so.tilo.shell', client:{onChanges(){return ()=>{};}}, onReady});
+    });
+  })()`);
+  const bounds = action => tab.evaluate(`(async () => {
+    const map = document.querySelector('.w-map');
+    ${action}
+    await new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)));
+    const card = map.querySelector('.canvas-pin').getBoundingClientRect();
+    return [Math.round(card.x - map.getBoundingClientRect().x), Math.round(card.width)];
+  })()`);
+  assert.deepEqual(await bounds(''), [12,296]);
+  assert.deepEqual(await bounds("map.style.width = '1280px';"), [40,500]);
+  assert.deepEqual(await bounds("map.dispatchEvent(new WheelEvent('wheel',{deltaX:80}));"), [-40,500]);
+  assert.deepEqual(await bounds("map.style.width = '390px';"), [-40,500]);
+  assert.deepEqual(await bounds("map.dispatchEvent(new KeyboardEvent('keydown',{key:'Home'}));"), [12,366]);
+});
+
 test('canvas gestures keep camera changes local and send logical coordinates through the shell', async t => {
   const css = readFileSync(new URL('../../../../ui/ui-base/src/web_components.css', import.meta.url), 'utf8');
   const tab = await fixture(t, `
