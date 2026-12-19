@@ -250,12 +250,13 @@ async function nativeSession(answer, running = () => true) {
   const runtime = certifiedBySite(fakeRuntime());
   runtime.hostInfo = async () => siteNamed();
   runtime.hostRefusal = error => error;
-  const sent = [], released = [];
+  const sent = [], released = [], destinations = [];
   const start = runtime.WasmPeer.start;
   runtime.WasmPeer.start = (...args) => Object.assign(start(...args), {
     transport: 'connected', authenticated: true,
     releaseAction(workspace, id) { released.push([workspace, id]); return running(id); },
-    async actionMessage(workspace, person, message) {
+    async actionMessage(workspace, person, message, computer) {
+      destinations.push(computer);
       const request = JSON.parse(message);
       sent.push(request);
       assert.equal(workspace, WORKSPACE);
@@ -267,8 +268,31 @@ async function nativeSession(answer, running = () => true) {
   const peer = await connect(options(runtime, memoryStore(), {voice: false, live: false}));
   const entry = deviceEntry({peer});
   assert.equal(entry.snapshotCancellation, true);
-  return {entry, peer, runtime, sent, released};
+  return {entry, peer, runtime, sent, released, destinations};
 }
+
+test('only this person’s paired chat and models use their computer, including stop and status', async () => {
+  const descriptor = Object.getOwnPropertyDescriptor(globalThis, 'sessionStorage');
+  const device = 'ac'.repeat(32);
+  const scope = `tilo-agent-setup-device:${'bb'.repeat(32)}:${WORKSPACE}`;
+  try {
+    Object.defineProperty(globalThis, 'sessionStorage', {configurable: true,
+      value: {getItem: key => key === scope ? device : null}});
+    const {peer, destinations} = await nativeSession(({Invoke, Observe}) => Invoke
+      ? receipt(Invoke.invocation)
+      : update(Observe.invocation, {state: 'cancelled'}));
+    const invoke = provider => peer.actions.invoke({provider, address: {resource: 'one', action: 'send'}}, {});
+    const chat = invoke('so.tilo.chat');
+    await chat.done;
+    assert.equal((await chat.cancel()).state, 'cancelled');
+    await invoke('tilo.models').done;
+    await invoke('so.tilo.files').done;
+    assert.deepEqual(destinations, [device, device, device, device, undefined]);
+  } finally {
+    if (descriptor) Object.defineProperty(globalThis, 'sessionStorage', descriptor);
+    else delete globalThis.sessionStorage;
+  }
+});
 
 test('aborting a protected call stops only its own accepted invocation, never a second one or a completed one', async () => {
   const held = new Map();

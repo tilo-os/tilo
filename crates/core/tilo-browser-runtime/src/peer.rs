@@ -1370,7 +1370,21 @@ impl WasmPeer {
             .map_err(js_error)
     }
 
-    /// Only a device the workspace lists as this person's, reached through their session.
+    /// Bind private actions to the computer this person paired. Recheck
+    /// membership for each request, including requests after a reconnect.
+    fn own_computer(&self, workspace: &str, computer: [u8; 32]) -> Result<[u8; 32], JsError> {
+        let person = hex::encode(self.own_cert.user_public_key);
+        if self
+            .handle
+            .workspace_devices(workspace)
+            .get(&hex::encode(computer))
+            != Some(&person)
+        {
+            return Err(js_error("Your computer hasn’t joined this workspace yet."));
+        }
+        Ok(computer)
+    }
+
     async fn agent_request(
         &self,
         workspace: WorkspaceId,
@@ -1380,16 +1394,7 @@ impl WasmPeer {
         use tilo_actions::remote::{Caller, ReceiptStatus};
         self.revocation.ensure_active().map_err(js_error)?;
         let person = hex::encode(self.own_cert.user_public_key);
-        if self
-            .handle
-            .workspace_devices(&workspace.to_string())
-            .get(&hex::encode(computer))
-            != Some(&person)
-        {
-            return Err(js_error(
-                "the computer has not joined this workspace as you",
-            ));
-        }
+        self.own_computer(&workspace.to_string(), computer)?;
         // The current workspace tells us which computer joined. The program's
         // question and its answer belong to the person's own workspace, even
         // when the computer keeps no local copy of the one on screen.
@@ -2481,11 +2486,16 @@ impl WasmPeer {
         workspace: &str,
         person: &str,
         message: String,
+        computer: Option<String>,
     ) -> Result<String, JsError> {
         use tilo_actions::remote::RemoteActionMessage as Msg;
         self.revocation.ensure_active().map_err(js_error)?;
         let number = workspace_id(workspace)?;
-        let api = crate::peer_sync::actions_of(self.id, number)
+        let device = computer
+            .as_deref()
+            .map(|key| self.own_computer(workspace, device_key(key)?))
+            .transpose()?;
+        let api = crate::peer_sync::actions_to(self.id, number, device)
             .ok_or_else(|| js_error("this page holds no session with a host"))?;
         let caller =
             tilo_actions::remote::Caller::local_person(person.to_owned()).in_workspace(workspace);

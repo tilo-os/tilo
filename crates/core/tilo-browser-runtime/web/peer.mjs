@@ -1215,12 +1215,44 @@ async function connect({
       return Object.assign(new ActionsError(refused.code, refused.message), {refusal: refused.refusal ?? null});
     };
 
-    /** Ask the workspace's host `message` (a `RemoteActionMessage`) and answer what it said. */
+    // Pairing selects the person's computer for this tab's conversations
+    // and model settings. The peer checks the certificate on every call.
+    // Pin the destination for the session, including observes and cancellation.
+    const computer = (() => {
+      try {
+        const key = globalThis.sessionStorage?.getItem(`tilo-agent-setup-device:${userPublicKey}:${workspace}`);
+        if (/^[a-f0-9]{64}$/.test(key)) return key;
+      } catch { /* No pairing in this tab. */ }
+    })();
+    const onComputer = new Set();
+    function destination(message) {
+      if (!computer) return undefined;
+      const call = message.Invoke;
+      const id = message.Observe?.invocation ?? message.Cancel?.invocation;
+      if (id && onComputer.has(id)) return computer;
+      const read = message.ResourceRead?.read;
+      const target = call?.target ?? message.CatalogueRequest?.query;
+      const app = read?.app ?? target?.provider;
+      if (app === 'so.tilo.chat' || app === 'store:so.tilo.chat' || app === 'tilo.models' ||
+          (app === 'tilo.workspace' && target?.address?.resource === `workspace.permissions:${workspace}/models`)) {
+        if (call) onComputer.add(call.invocation);
+        return computer;
+      }
+    }
+
     async function ask(message) {
       try {
-        const response = peer.actionMessage(workspace, userPublicKey, JSON.stringify(message));
+        const device = destination(message);
+        const id = message.Invoke?.invocation ?? message.Observe?.invocation;
+        const response = peer.actionMessage(workspace, userPublicKey, JSON.stringify(message), device);
         message = null; // A wait for admission needs no copy of the input.
-        return JSON.parse(await response);
+        const answer = JSON.parse(await response);
+        if (device && id) {
+          const status = answer.Receipt?.status;
+          const state = stateOf(answer.Update?.state?.update);
+          if ((status && status !== 'Accepted') || TERMINAL.has(state?.state)) onComputer.delete(id);
+        }
+        return answer;
       } catch (error) {
         throw new ActionsError('unavailable', String(error?.message ?? error));
       }

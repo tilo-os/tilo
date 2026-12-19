@@ -1842,11 +1842,12 @@ function ticketCodes({origin, identity}) {
             // Signed over the question as the host asked it, and handed back as signed.
             const approved = await peer.approveAsked(person, memberText(statusText, 'asked'));
             await call(TICKET_ANSWER, `{"id":${JSON.stringify(saved.follow)},"approved":${approved}}`);
-            // The workspace opens a new page. Keep only the public key this
-            // tab just certified so it can listen for the first tool launch.
+            // The workspace opens a new page. Keep only the device this
+            // tab just certified, scoped to this person and workspace.
             try {
               const device = hex(JSON.parse(approved).cert.device_public_key);
-              sessionStorage.setItem('tilo-agent-setup-device', JSON.stringify({device, until: Date.now() + 600_000}));
+              if (saved.workspace) sessionStorage.setItem(
+                `tilo-agent-setup-device:${person.userPublicKey}:${saved.workspace}`, device);
             } catch { /* Storage can be unavailable in a private tab. */ }
           } catch (error) {
             console.warn('first screen: approving your agent', error);
@@ -1867,7 +1868,7 @@ function ticketCodes({origin, identity}) {
     async create(workspace, name) {
       const minted = await call(TICKET_ISSUE, {user: identity.userPublicKey, workspace, name: name ?? null,
         site: globalThis.location?.origin ?? null});
-      return answerer(kept(minted.ticket, minted.id, 'login'));
+      return answerer({...kept(minted.ticket, minted.id, 'login'), workspace});
     },
     async createSignIn() {
       const {wasm} = await signingIn();
