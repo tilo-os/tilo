@@ -580,6 +580,8 @@ tilo_test_env::scenario! {
             ("Raspberry Pi", "5 Model B", "D0", "installer-preview-target-sd-board"),
             ("Dell", "XPS 13 9345", "OLED", "installer-preview-target-snapdragon"),
             ("Dell Inc.", "Latitude 7455", "", "installer-preview-target-snapdragon"),
+            ("Dell Inc.", "Dell Latitude 7455", "", "installer-preview-target-snapdragon"),
+            ("HP", "HP OmniBook X 14-fe0", "", "installer-preview-target-snapdragon"),
             ("Dell", "Inspiron 14 Plus 7441", "", "installer-preview-target-snapdragon"),
             ("Microsoft", "Surface Laptop", "Snapdragon® X Elite", "installer-preview-target-snapdragon"),
             ("ASUS", "Vivobook S 15 S5507QA_S5507QA", "", "installer-preview-target-snapdragon"),
@@ -589,6 +591,7 @@ tilo_test_env::scenario! {
             ("HP", "OmniBook", "X1E-78-100", "installer-preview-target-snapdragon"),
             ("Microsoft", "Surface Pro", "X1P64100", "installer-preview-target-snapdragon"),
             ("Lenovo", "21N1", "LCD", "installer-preview-target-snapdragon"),
+            ("Lenovo", "Lenovo 83ED", "", "installer-preview-target-snapdragon"),
             ("Lenovo", "83ED", "Yoga Slim 7x", "installer-preview-target-yoga-architecture"),
         ] {
             setup.target.set_fields(vendor, model, variant, "", "");
@@ -607,7 +610,7 @@ tilo_test_env::scenario! {
         assert_eq!(setup.target.blocking_reason(), Some("installer-preview-target-snapdragon"));
         setup.target.set_fields("ASUS", "Vivobook S 15", "Intel", "", "");
         assert!(setup.target.ready());
-        setup.target.set_fields("Dell", "XPS 13 9340", "Intel", "", "");
+        setup.target.set_fields("Dell", "Dell XPS 13 9340", "Intel", "", "");
         assert!(setup.target.ready());
         setup.target.set_fields("Lenovo", "ThinkPad X1", "Snapdragon X65 modem", "", "");
         assert!(setup.target.ready());

@@ -86,16 +86,25 @@ fn select_profile(
     // A board-only report may have no processor name. The product can
     // rule out generic media without identifying a panel or authorizing a write.
     let dell = vendor.eq_ignore_ascii_case("Dell") || vendor.eq_ignore_ascii_case("Dell Inc.");
+    // People often paste the full product name into the model field.
+    // Strip only the matching brand, keeping the model comparison exact.
+    let brand = if dell { "Dell" } else { vendor };
+    let product = match model.split_once(' ') {
+        Some((prefix, name)) if prefix.eq_ignore_ascii_case(brand) => name.trim_start(),
+        _ => model,
+    };
     if (dell
         && ["XPS 13 9345", "Latitude 7455", "Inspiron 14 Plus 7441"]
             .iter()
-            .any(|name| model.eq_ignore_ascii_case(name)))
+            .any(|name| product.eq_ignore_ascii_case(name)))
         || (vendor.eq_ignore_ascii_case("HP")
-            && ["OmniBook X 14-fe0", "HP OmniBook X 14-fe0xxx"]
+            && ["OmniBook X 14-fe0", "OmniBook X 14-fe0xxx"]
                 .iter()
-                .any(|name| model.eq_ignore_ascii_case(name)))
+                .any(|name| product.eq_ignore_ascii_case(name)))
         || (lenovo
-            && (model.eq_ignore_ascii_case("21N1") || model.eq_ignore_ascii_case("Yoga Slim 7x")))
+            && ["21N1", "83ED", "Yoga Slim 7x"]
+                .iter()
+                .any(|name| product.eq_ignore_ascii_case(name)))
         || [model, variant, board, sku].iter().any(|s| {
             hardware_report::names_snapdragon_x(s)
                 || (architecture == "aarch64" && s.to_ascii_lowercase().contains("snapdragon"))
