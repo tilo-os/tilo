@@ -1,0 +1,5 @@
+reason = "Settings expanded account sign-in, workspace access controls and Assistant setup since the link version 5 measurement. The signed x86_64 package measured 2,015,232 bytes against 1,966,080. Allow one 64 KiB step for the 48 KiB overage."
+run = "rdeaf128b1c"
+
+[apps."so.tilo.settings"]
+x86_64 = 65536
