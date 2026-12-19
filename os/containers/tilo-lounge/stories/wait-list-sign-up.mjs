@@ -28,7 +28,6 @@ if (!site || !out) {
 }
 const stack = process.env.STORY_STACK ?? '';
 const mailDir = `${process.env.TILO_SH_STATE ?? ''}/mail`;
-const hostOrigin = new URL(site).origin;
 const STRANGER = 'ada@example.org';
 const HOST = 'Lin';
 
@@ -50,27 +49,26 @@ const fail = message => { throw new Error(message); };
 const {search} = searcher({until, failed: fail, dump: async () => {}});
 const arrived = `['done', 'stopped'].includes(document.documentElement.dataset.arrival)`;
 const refusedByWaitList = `document.documentElement.dataset.refusal === 'wait-list'`;
-// Wait for the real shell and its active app. Personal recovery words are
-// private until explicitly requested, including on a first visit.
+// An invitation can land on the workspace page or in the web shell.
+// Both announce arrival once drawn. Check the destination on screen too.
 const drawn = `(() => {
   const {arrival, workspace} = document.documentElement.dataset;
   const app = document.querySelector('.w-split-primary [data-tl-app]:not([hidden])');
-  return arrival === 'done' && app?.childElementCount ? workspace : '';
+  const home = document.querySelector('#tilo-page .tilo-home-canvas');
+  const ready = home?.querySelector('.tilo-home-title')?.textContent.trim() === workspace
+    && home?.querySelector('.tilo-home-search[href]');
+  return arrival === 'done' && (ready || app?.childElementCount) ? workspace : '';
 })()`;
 const ownWorkspace = `(() => {
   const name = ${drawn};
   return name && !/lounge/i.test(name) ? name : '';
-})()`;
-const enteredLounge = `(() => {
-  try { return JSON.parse(globalThis.localStorage.getItem('tilo-host-memberships') ?? '{}')[${JSON.stringify(hostOrigin)}]?.workspace ?? ''; }
-  catch { return ''; }
 })()`;
 const chordOf = async tab => (await tab.evaluate('/Mac/.test(navigator.platform)')) ? 4 : 2;
 
 const story = recorder({id: 'wait-list-sign-up', out, logs});
 let error = null;
 try {
-  const ada = await story.person('Ada');
+  const ada = await story.person('Ada', {firstScreen: true});
   const lin = await story.person(HOST);
 
   await story.step('A stranger opens Tilo and leaves their address on the wait list', async () => {
@@ -113,6 +111,16 @@ try {
     await story.web.warmLoad(ada);
     await until(ada.tab, `document.documentElement.dataset.waitList === 'listed'`, 'the confirmed address again', stepLimit(4));
     story.timing('Ada’s page again, to the confirmed wait list', Date.now() - began);
+
+    // Someone who already has Tilo can still sign in here. Back must
+    // return to their confirmed address without submitting it again.
+    await ada.tab.evaluate("document.getElementById('arrival-sign-in-open').click()");
+    await until(ada.tab, `document.querySelector('#first-screen[data-mode="sign-in"] #first-screen-back')?.getClientRects().length`,
+      'sign-in from the public entry', stepLimit(8));
+    await ada.tab.evaluate("document.getElementById('first-screen-back').click()");
+    await until(ada.tab, `!document.documentElement.hasAttribute('data-first-screen') &&
+      document.documentElement.dataset.waitList === 'listed' && document.getElementById('arrival-wait-done').getClientRects().length`,
+      'Back to the confirmed address', stepLimit(3));
   });
 
   await story.step(`The host opens the Lounge and becomes its owner`, async () => {
@@ -145,14 +153,23 @@ try {
     // A person arriving for the first time gives their name, so the people
     // they ask in know who did.
     await search(lin.tab, await chordOf(lin.tab), 'set your name', 'Set your name');
-    await until(lin.tab, `!!document.querySelector('input[name=display-name]')`, 'the name form', stepLimit(4));
-    await lin.tab.evaluate(`(() => {
-      const input = document.querySelector('input[name=display-name]');
+    const field = 'dialog[open] input[name=display-name], #tilo-page .tilo-search-form input[name=name]';
+    await until(lin.tab, `!!document.querySelector('${field}')`, 'the name form', stepLimit(4));
+    const onPage = await lin.tab.evaluate(`(() => {
+      const input = document.querySelector('${field}');
       input.value = ${JSON.stringify(HOST)};
       input.dispatchEvent(new Event('input', {bubbles: true}));
       input.closest('form').querySelector('button[type=submit]').click();
+      return input.name === 'name';
     })()`);
-    await until(lin.tab, '!document.querySelector("input[name=display-name]")', 'the name kept', stepLimit(6));
+    await until(lin.tab, `!document.querySelector('${field}')`, 'the name form closing', stepLimit(6));
+    if (onPage) {
+      const result = await until(lin.tab, `(() => {
+        const said = document.querySelector('#tilo-page .tilo-search-notice')?.textContent.trim();
+        return said?.startsWith('Running ') ? '' : said;
+      })()`, 'the name kept', stepLimit(4));
+      if (!result.startsWith('Set your name: Done.')) fail(`the host's name was refused: ${result}`);
+    }
     console.log(`the host is in the Lounge and goes by ${HOST}`);
   });
 

@@ -52,6 +52,9 @@ class Layout(unittest.TestCase):
         # among them), two of those two more, and one of those a fourth; the rest
         # is what a module may mention without importing.
         modules = {
+            'public-entry.mjs': "import './wait-list.mjs';\n"
+                                "const desktop = () => import('./entry-page.mjs');\n",
+            'wait-list.mjs': "export const form = 1;\n",
             'entry-page.mjs': "import {a} from './host.mjs';\n"
                               "export * from './arrival.mjs';\n"
                               "const lazy = () => import('./never-preloaded.mjs');\n"
@@ -120,6 +123,7 @@ class Layout(unittest.TestCase):
     # page's own modulepreload of the entry module, then the modules it imports,
     # each level in import order. Dynamic imports, comments and strings name no
     # module.
+    PUBLIC = ('public-entry.mjs', 'wait-list.mjs')
     EXPECTED = ('entry-page.mjs', 'host.mjs', 'arrival.mjs', 'entry.mjs', 'peer.mjs',
                 'session/peer.mjs', 'session/live.mjs', 'table.mjs', 'desktop.mjs',
                 'session/buffers.mjs')
@@ -130,7 +134,7 @@ class Layout(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stderr)
             version = result.stdout.strip()
             self.assertEqual(self.hints(site, 'index.html'),
-                             [f'./v/{version}/{name}' for name in self.EXPECTED])
+                             [f'./v/{version}/{name}' for name in self.PUBLIC])
 
     def test_every_script_a_page_loads_is_a_file_of_the_site(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -168,7 +172,8 @@ class Layout(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             result, site = self.lay_out(pathlib.Path(directory))
             self.assertEqual(result.returncode, 0, result.stderr)
-            hints = ''.join(self.hints(site, 'index.html'))
+            self.assertNotIn('entry-page.mjs', ''.join(self.hints(site, 'index.html')))
+            hints = ''.join(self.hints(site, 'app/index.html'))
             self.assertNotIn('never-preloaded', hints)
             self.assertNotIn('in-a-comment', hints)
             self.assertNotIn('in-a-string', hints)
@@ -181,7 +186,7 @@ class Layout(unittest.TestCase):
             wasm = text.index('rel="preload"')
             for hint in self.hints(site, 'index.html'):
                 self.assertLess(wasm, text.index(hint))
-            self.assertEqual(len(set(self.hints(site, 'index.html'))), len(self.EXPECTED))
+            self.assertEqual(len(set(self.hints(site, 'index.html'))), len(self.PUBLIC))
 
     def test_the_sign_in_page_starts_its_own_module_and_loads_no_desktop(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -251,7 +256,7 @@ class Layout(unittest.TestCase):
                 bundle = self.bundle(root / name.replace('/', '-'))
                 page = bundle / name
                 text = page.read_text()
-                marker = "from './entry-page.mjs';" if name == 'index.html' else "from '../entry-page.mjs';"
+                marker = "from './public-entry.mjs';" if name == 'index.html' else "from '../entry-page.mjs';"
                 text = text.replace(marker, statement)
                 page.write_text(text)
                 result = subprocess.run([sys.executable, '-I', str(LAYOUT), str(bundle),

@@ -17,11 +17,11 @@
  * like anyone else.
  */
 import {AdmissionError} from './admission.mjs';
-import {refusalCopy, entryLinkTarget, localeMessages, localeMessagesSoon, localized, refusedByHost, startArrival, stoppedInside, visitorLocale} from './arrival.mjs';
+import {refusalCopy, localeMessages, localeMessagesSoon, localized, refusedByHost, startArrival, stoppedInside, visitorLocale} from './arrival.mjs';
 import {servedVersion} from './bundle-update.mjs';
-import {mountWaitList} from './wait-list.mjs';
+import {loadPage, offerFront, offerInvite, offerWaitList} from './public-entry.mjs';
 import {boot, grammar} from './entry.mjs';
-import {readEntry, serverPageUrl} from './entry.mjs';
+import {serverPageUrl} from './entry.mjs';
 import {loadRuntime} from './host.mjs';
 import {connectPeer, forgetDeviceCertificate, httpsPost, identityProfile, inspectInvitation, invitedServer, joinWorkspace, openInvitation, profileDevice, withDeviceKey} from './peer.mjs';
 import {attachNativeHost, nativeHostPresent} from './native-host.mjs';
@@ -475,7 +475,7 @@ async function openWorkspacePage(page) {
   mountWebShell({peer, route, entry, onShowRecoveryWords: () => showPersonalRecoveryWords({peer})});
 }
 
-export async function startEntryPage({mode}) {
+export async function startEntryPage({mode, signInRequested = false}) {
   const status = document.getElementById('status');
   const query = new URLSearchParams(location.search);
   const embed = query.get('embed') === '1';
@@ -523,7 +523,7 @@ export async function startEntryPage({mode}) {
   };
   // The directory can answer after a countdown has already started.
   // Once the wait list is in use, leave the next attempt to the visitor.
-  if (mode === 'desktop' && !embed) void offerFront().then(shown => {
+  if (mode === 'desktop' && !embed && !('front' in root)) void offerFront().then(shown => {
     if (!shown) return;
     reconnect.stop();
     // The form now precedes the controls. Keep a focused action in view,
@@ -1202,7 +1202,7 @@ export async function startEntryPage({mode}) {
       // it is: a sign-in with the person's agent pairs here and opens a
       // workspace of theirs, never the home it was not let into.
       const turnedAway = visitedAt ?? admitting?.entry?.home ?? null;
-      offerRefusal({messages, language, named, error, workspace: turnedAway, runtime, link: admitting?.link,
+      offerRefusal({messages, language, signInRequested, named, error, workspace: turnedAway, runtime, link: admitting?.link,
         home: homeAdmissionWorkspace(admitting?.entry) ?? entryWorkspace(turnedAway), pair: pairSignIn(turnedAway)});
       handBack('arrival-refusal-heading');
       // Its answer, not a failure of this page to report as an uncaught
@@ -1305,22 +1305,6 @@ function choiceUrl(choice, entry, link) {
   return link.format({mode: 'desktop', target: {scope: {kind: 'workspace', host: choice.origin, workspace: choice.workspace}}});
 }
 
-/**
- * Load `url` as a new page. Only the fragment differs between workspaces under
- * one entry, so that is written as a new history entry and the page loads
- * again: every workspace is admitted by a page of its own.
- */
-function loadPage(url) {
-  const next = new URL(url, location.href);
-  const here = new URL(location.href);
-  if (next.origin === here.origin && next.pathname === here.pathname && next.search === here.search) {
-    history.pushState(null, '', next.href);
-    location.reload();
-  } else {
-    location.assign(next.href);
-  }
-}
-
 /** The bundle version this page runs, for the reconnect screen's details. */
 const PAGE_BUILD = servedVersion(import.meta.url)?.version ?? 'development';
 
@@ -1357,7 +1341,7 @@ function signedInByPasskey() {
  * loads again and joins as them, and a member gets in), and the field to
  * paste an invite or pairing link into, opened in this tab.
  */
-function offerRefusal({messages, language, named, error, workspace, runtime, link, home = null, pair = null, signIn = false, waitList: offered = null}) {
+function offerRefusal({messages, language, signInRequested = false, named, error, workspace, runtime, link, home = null, pair = null, signIn = false, waitList: offered = null}) {
   const entry = document.getElementById('arrival-refusal');
   // The first screen of a first visit is not for someone the entry turns
   // away: it asks them to set an agent up in a workspace they are not in. It
@@ -1367,12 +1351,7 @@ function offerRefusal({messages, language, named, error, workspace, runtime, lin
   // at a host that turned them away, and asking would only be refused.
   firstScreen?.close();
   document.documentElement.removeAttribute('data-first-screen');
-  const form = document.getElementById('arrival-invite');
-  const toggle = document.getElementById('arrival-invite-toggle');
-  const field = document.getElementById('arrival-invite-link');
-  const problem = document.getElementById('arrival-invite-error');
-  if (!entry || !form || !toggle || !field || !problem) return;
-  const say = (key, english, args) => localized(messages, key, english, args);
+  if (!entry) return;
   // The wait list the entry's refusal named, or the one a sign-in screen offers.
   const kept = offered ?? (error?.entry?.waitList && workspace?.admission
     ? {workspace, contact: error.entry.contact, mail: error.entry.mail === true} : null);
@@ -1387,93 +1366,9 @@ function offerRefusal({messages, language, named, error, workspace, runtime, lin
   }
   if (kept && !shown) offerWaitList({workspace: kept.workspace, contact: kept.contact, mail: kept.mail === true, messages, language});
   // Signing in from a link comes back to the link; at the site's entry, to a workspace of their own.
-  offerSignIn({workspace, named, messages, runtime, link, home, pair, stay: signIn});
-  // The link that lets someone in, an invitation or a pairing from a device
-  // of theirs: behind a small toggle beside the wait list; shown where it is
-  // the only way in.
-  toggle.textContent = say('arrival-invite-toggle', 'Have an invite link?');
-  field.placeholder = say('arrival-invite-placeholder', 'Paste an invite or pairing link');
-  field.setAttribute('aria-label', say('arrival-invite-link', 'Invite or pairing link'));
-  form.querySelector('button').textContent = say('arrival-invite-open', 'Open');
-  form.hidden = waitList;
-  toggle.addEventListener('click', () => {
-    form.hidden = !form.hidden;
-    toggle.setAttribute('aria-expanded', String(!form.hidden));
-    if (!form.hidden) field.focus();
-  });
-  form.addEventListener('submit', event => {
-    event.preventDefault();
-    const target = entryLinkTarget(field.value);
-    problem.textContent = target ? '' : say('arrival-invite-not-a-link', 'That isn’t an invite or pairing link. Paste the whole link.');
-    if (target) loadPage(target);
-  });
+  offerSignIn({workspace, named, messages, runtime, link, home, pair, stay: signIn, signInRequested});
+  if (!shown) offerInvite({waitList, messages});
   document.documentElement.dataset.refusal = waitList ? 'wait-list' : 'invite';
-}
-
-/**
- * A first visit to the site itself (`data-first-screen-hold`: this browser
- * kept no membership, no workspace and no setup, and the address names no
- * workspace), at a site whose home workspace takes people by invitation and
- * keeps a wait list: the site's entry (`#arrival-refusal`), what Tilo is and
- * the wait list, as soon as the site's `entry.json` and its server's
- * directory answer, instead of after the runtime loaded and the home's
- * entry refused it. The page goes on loading behind it: once the entry
- * refuses it, `offerRefusal` adds the ways to sign in (`data-front` keeps them
- * hidden until then); a browser let in after all opens its desktop over it.
- * Resolves to whether it showed.
- */
-async function offerFront() {
-  const root = document.documentElement;
-  if (!('firstScreenHold' in root.dataset)) return false;
-  try {
-    const {home} = await readEntry({mode: 'desktop', location});
-    if (!home?.admission) return false;
-    const listing = (await publicListings(home.host.origin))
-      .find(listed => home.admission.includes(`/directory/${encodeURIComponent(listed.workspace)}/`));
-    if (!listing?.invitationOnly || !listing.waitList) return false;
-    const language = visitorLocale();
-    const messages = await localeMessagesSoon(1000, globalThis, language);
-    // The runtime got there first: the entry it showed stands.
-    if (root.dataset.arrival === 'stopped' || root.dataset.arrival === 'done') return false;
-    const copy = refusalCopy({waitList: true, messages});
-    document.getElementById('arrival-refusal-heading').textContent = copy.heading;
-    document.getElementById('arrival-refusal-body').textContent = copy.body;
-    document.getElementById('status').textContent = `${copy.heading}. ${copy.body}`;
-    root.dataset.refusal = 'wait-list';
-    root.dataset.front = '';
-    offerWaitList({workspace: home, contact: listing.waitList.contact, mail: listing.waitList.mail, messages, language});
-    return true;
-  } catch (error) {
-    // The site's entry comes as before, once the runtime asked it.
-    console.warn('the site’s entry was not read ahead of the runtime:', error?.message ?? error);
-    return false;
-  }
-}
-
-/** The entry's wait list (wait-list.mjs): an email field that leaves
- * the address at the host's entry, where it stands once it took it, this
- * browser's way to take it off again, and where questions go (`contact`).
- * An entry that mails (`mail`) sends links back to this page: one that
- * confirms the address (`?wait-list-confirm=`) or takes it off
- * (`?wait-list-remove=`), done here and taken out of the address bar. */
-function offerWaitList({workspace, contact, mail, messages, language}) {
-  const form = document.getElementById('arrival-wait');
-  const elements = {form, submit: form?.querySelector('button')};
-  for (const [name, id] of [['email', 'arrival-wait-email'], ['done', 'arrival-wait-done'], ['againLine', 'arrival-wait-again-line'],
-    ['againPrompt', 'arrival-wait-again-prompt'], ['again', 'arrival-wait-again'], ['change', 'arrival-wait-change'],
-    ['leave', 'arrival-wait-leave'], ['note', 'arrival-wait-note'], ['contact', 'arrival-wait-contact']]) {
-    elements[name] = document.getElementById(id);
-  }
-  if (Object.values(elements).some(element => !element)) return;
-  const url = new URL(location.href);
-  const arrival = {confirm: url.searchParams.get('wait-list-confirm'), remove: url.searchParams.get('wait-list-remove')};
-  if (arrival.confirm || arrival.remove) {
-    url.searchParams.delete('wait-list-confirm');
-    url.searchParams.delete('wait-list-remove');
-    history.replaceState(history.state, '', url);
-  }
-  mountWaitList({elements, root: document.documentElement, workspace, contact, mail,
-    arrival: arrival.confirm || arrival.remove ? arrival : null, messages, language});
 }
 
 /**
@@ -1487,7 +1382,7 @@ function offerWaitList({workspace, contact, mail, messages, language}) {
  * shared desktop. A member gets in; anyone else is told this identity is not
  * in `named` yet, with the wait list still there.
  */
-export function offerSignIn({workspace, named, messages, runtime, link, home = null, pair = null, stay = false}) {
+export function offerSignIn({workspace, named, messages, runtime, link, home = null, pair = null, stay = false, signInRequested = false}) {
   const say = (key, english, args) => localized(messages, key, english, args);
   const open = document.getElementById('arrival-sign-in-open');
   const note = document.getElementById('arrival-sign-in-note');
@@ -1519,14 +1414,16 @@ export function offerSignIn({workspace, named, messages, runtime, link, home = n
     // The page loads again as them: from a link, that link.
     location.reload();
   };
-  open.addEventListener('click', () => {
+  const show = () => {
     note.textContent = '';
     const screen = openSignIn(document, {onBack: () => open.focus(), passkey: withPasskey});
     if (!screen) return;
     if (withPasskey) screen.offerSignIn(passkey);
     if (withAgent) screen.offerAgentSignIn(async () => ({...await tickets.createSignIn(), signIn}));
     else screen.unavailable({code: 'no-codes'});
-  });
+  };
+  open.addEventListener('click', show);
+  if (signInRequested) show();
 }
 
 /** Whether this browser can open an identity kept with a passkey. */

@@ -77,11 +77,15 @@ try{
  var hint=document.querySelector('link[rel="preload"][href$="tilo_browser_runtime_bg.wasm"]');
  if(!hint)return;
  // Only the desktop entry gates its preload. A remembered membership
- // may let entry.mjs open the hosted workspace without this runtime.
+ // may open a hosted workspace, and a fresh browser may only need
+ // the public wait list. Both decide before fetching the runtime.
  if(hint.media==='not all'){
   try{
    if(['','#','#/'].includes(location.hash)&&!Object.keys(globalThis.__tiloLinkSecrets||{}).length&&
-      new URLSearchParams(location.search).get('peer')!=='browser'&&localStorage.getItem('tilo-host-memberships')){
+      new URLSearchParams(location.search).get('peer')!=='browser'&&
+      (localStorage.getItem('tilo-host-memberships')||
+       (typeof globalThis.indexedDB?.databases==='function'&&!localStorage.getItem('tilo-setup')&&
+        !localStorage.getItem('tilo-entered-workspaces')))){
     globalThis.__tiloStartModule=null;
     return;
    }

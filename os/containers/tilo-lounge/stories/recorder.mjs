@@ -25,7 +25,7 @@ import {closeSync, copyFileSync, existsSync, mkdirSync, openSync, readFileSync, 
 import {join} from 'node:path';
 import {launch, sleep} from '../../../../tools/web/chrome.mjs';
 import {shellMetrics} from '../integration/waits.mjs';
-import {recordLoading, returning} from '../integration/shell.mjs';
+import {recordLoading} from '../integration/shell.mjs';
 
 /** What stopped a story: the step's own failure, already recorded. */
 export class StoryStopped extends Error {}
@@ -106,7 +106,7 @@ export function recorder({id, out, logs = []}) {
    * recorded frame by frame as the browser draws it. `share` puts them in a
    * browser the story already started, in a fresh profile of its own (a
    * context), for a check whose node starts no more than one more. */
-  const person = async (name, {share = false} = {}) => {
+  const person = async (name, {share = false, firstScreen = false} = {}) => {
     // A synthetic microphone and no prompt for it: the people here can be
     // called.
     let launched = share ? browsers.at(-1) : undefined;
@@ -114,9 +114,10 @@ export function recorder({id, out, logs = []}) {
       launched = await launch({media: true});
       browsers.push(launched);
     }
-    const tab = share ? await launched.tab({context: await launched.context()}) : await launched.tab();
+    // Chrome marks setup complete by default. A first visit must see the
+    // public entry before the browser has a setup record or an identity.
+    const tab = await launched.tab({firstScreen, context: share ? await launched.context() : undefined});
     await tab.send('Emulation.setDeviceMetricsOverride', shellMetrics).catch(() => {});
-    await returning(tab);
     await recordLoading(launched, tab);
     const frames = join(out, 'frames', slug(name));
     mkdirSync(frames, {recursive: true});

@@ -24,7 +24,7 @@
  * removal requests go; without one, nothing.
  */
 import {DESKTOP_LANGUAGE, localized, waitListFailure} from './arrival.mjs';
-import {confirmWaitList, leaveOnWaitList, leaveWaitList, waitListing, waitListStatus} from './workspaces.mjs';
+import {confirmWaitList, leaveOnWaitList, leaveWaitList, waitListing, waitListStatus} from './public-directory.mjs';
 
 /** Where the contact goes in its line, which is split there to link it. */
 const CONTACT_AT = '\u0000';

@@ -135,7 +135,7 @@ if (assets / 'tilolang-web').is_dir():
 # (so a page laid out without this step still starts at once). A bundle built
 # for a site that serves no sign-in page — an app's own — carries none, and is
 # laid out without one.
-pages = {'index.html': './entry-page.mjs', 'app/index.html': '../entry-page.mjs',
+pages = {'index.html': './public-entry.mjs', 'app/index.html': '../entry-page.mjs',
          'sign-in.html': './sign-in.mjs'}
 pages = {page: entry for page, entry in pages.items() if (assets / page).is_file()}
 # The files served at the top, beside which the pages are written: the pages

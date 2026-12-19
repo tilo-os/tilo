@@ -25,11 +25,11 @@ test('every entry page starts compiling the runtime module right after the scrub
 });
 
 /** Run the inline script on a page holding `href` as the runtime's preload. */
-function runCompile({href = 'https://tilo.example/v/1/pkg/tilo_browser_runtime_bg.wasm', streaming = true, media, search = '', hash = '', kept = null} = {}) {
+function runCompile({href = 'https://tilo.example/v/1/pkg/tilo_browser_runtime_bg.wasm', streaming = true, media, search = '', hash = '', kept = null, indexedDB} = {}) {
   const fetched = [];
   const compiled = [];
   const context = {
-    location: {search, hash}, URLSearchParams,
+    location: {search, hash}, URLSearchParams, indexedDB,
     localStorage: {getItem: key => key === 'tilo-host-memberships' ? kept : null},
     document: {querySelector: selector => (selector.includes('tilo_browser_runtime_bg.wasm') && href ? {href, media} : null)},
     fetch: (url, init) => { fetched.push([url, init]); return Promise.resolve({url}); },
@@ -85,6 +85,13 @@ function fixture({startModule} = {}) {
   else globalThis.__tiloStartModule = startModule;
   return {steps, release: () => release()};
 }
+
+test('a fresh desktop can check the public directory before downloading WebAssembly', () => {
+  const visit = {media: 'not all', indexedDB: {databases: async () => []}};
+  assert.deepEqual(runCompile(visit).fetched, []);
+  assert.equal(runCompile({...visit, hash: '#/file'}).fetched.length, 1);
+  assert.equal(runCompile({...visit, search: '?peer=browser'}).fetched.length, 1);
+});
 
 test('a returning hosted visit skips both speculative starts and still supports a browser fallback', async () => {
   const returning = {media:'not all', kept:'{"https://tilo.example":{"workspace":"home"}}'};
