@@ -42,6 +42,25 @@ pub(super) fn outstanding(text: &str) -> bool {
 }
 
 fn direct_follow_up(sentence: &str) -> bool {
+    // A heading can precede a marked commitment without a full stop.
+    // Keep an attribution or condition attached, as well as soft wraps.
+    if promised_action(sentence) {
+        return true;
+    }
+    if let Some((heading, body)) = sentence.trim().split_once('\n')
+        && !heading.trim_end().ends_with(':')
+        && !super::super::timing::contingent(heading)
+        && body
+            .trim_start()
+            .strip_prefix(['-', '*', '•'])
+            .is_some_and(|text| text.starts_with(char::is_whitespace))
+    {
+        return promised_action(body);
+    }
+    false
+}
+
+fn promised_action(sentence: &str) -> bool {
     let line = sentence
         .trim()
         .trim_start_matches(['-', '*', '•'])
@@ -216,6 +235,19 @@ mod tests {
         for (text, expected) in [
             ("I WILL\nsend the venue a revised plan.", true),
             ("I’ll follow up.", true),
+            ("I’ll reply.", true),
+            ("The venue needs an answer. I’ll reply.", true),
+            ("The venue needs an answer. I’ll follow up.", true),
+            ("I’ll reply\n- The taxi will arrive.", true),
+            ("If the venue agrees\n- I’ll reply.", false),
+            ("I’ll reply\n- if the venue agrees.", false),
+            ("Venue booking\n- I’ll reply?", false),
+            ("Venue booking\n- I’ll reply\nif the deposit clears.", false),
+            ("Venue booking\n- “I’ll reply.”", false),
+            ("The supplier wrote:\n- I’ll reply.", false),
+            ("Venue booking\n- The taxi will arrive.", false),
+            ("Venue booking\n- I’ll reply.", true),
+            ("Venue booking\n• I’ll follow up.", true),
             ("I’ll get back to the caterer by Friday.", true),
             ("I will let you know either way.", true),
             ("I will send the plan\nif the deposit clears.", false),
