@@ -884,3 +884,176 @@ fn scoped_find_keeps_each_task_address() {
         }
     });
 }
+
+/// A literal title can also be the suffix that a listing gives its neighbour.
+#[test]
+fn literal_numbered_notes_keep_their_own_addresses() {
+    host::run_deciding(&[], |host| async move {
+        let agent = host.agent();
+        let create = "so.tilo.notes#new_note";
+        let parent = made_ref(&agent, create, json!({"title":"Town Hall"})).await;
+        let mut notes = Vec::new();
+        for (title, body, nested) in [
+            ("Cue", "North entrance", false),
+            ("Cue", "South stage", true),
+            ("Cue 2", "Literal number", false),
+            ("Café", "West entrance", false),
+            ("Café", "East stage", true),
+            ("Café 2", "Literal accent", false),
+        ] {
+            let at = nested.then_some(&parent);
+            let note = made_ref(
+                &agent,
+                create,
+                json!({"title":title,"parent":at,"body":body}),
+            )
+            .await;
+            notes.push((note, title, body));
+        }
+        let mut saved = Vec::new();
+        for moved in [false, true] {
+            if moved {
+                let r=agent.tool_structured("tilo_do",&json!({"path":"so.tilo.notes#move_after","args":{"moved":notes[0].0,"n":notes[2].0}})).await;
+                assert_eq!(r["structuredContent"]["status"], "ok");
+            }
+            let mut whole = Vec::new();
+            for limit in [100, 1] {
+                let mut cursor = serde_json::Value::Null;
+                let mut rows = Vec::new();
+                for _ in 0..15 {
+                    let page = agent
+                        .tool_structured(
+                            "tilo_ls",
+                            &json!({"kind":"resources","path":NOTES,"limit":limit,"cursor":cursor}),
+                        )
+                        .await;
+                    let content = &page["structuredContent"];
+                    for row in content["rows"].as_array().unwrap() {
+                        if let Some((note, title, body)) = notes.iter().find(|(note, _, _)| {
+                            row["id"] == format!("tl:{NOTES}:{}", note["id"].as_str().unwrap())
+                        }) {
+                            assert_eq!(row["label"], *title);
+                            let path = row["path"].as_str().unwrap().to_owned();
+                            rows.push((note["id"].clone(), path, *body));
+                        }
+                    }
+                    cursor = content["next_cursor"].clone();
+                    if cursor.is_null() {
+                        break;
+                    }
+                }
+                assert!(cursor.is_null());
+                assert_eq!(rows.len(), notes.len());
+                if limit == 100 {
+                    whole = rows;
+                } else {
+                    assert_eq!(rows, whole);
+                }
+            }
+            if moved {
+                assert_ne!(whole, saved);
+            }
+            let fresh = host.agent();
+            for (id, path, body) in whole.iter().chain(&saved) {
+                for session in [&agent, &fresh] {
+                    let r = session
+                        .tool_structured("tilo_read", &json!({"path":path}))
+                        .await;
+                    let fields = &r["structuredContent"]["fields"];
+                    assert_eq!(fields["id"], *id, "FIND {body} via {path}");
+                    assert_eq!(fields["fields"]["body"], *body);
+                }
+            }
+            for query in ["Cue", "Café"] {
+                let hits = tilo_test_env::within("all three note titles reach search", async {
+                    loop {
+                        let r = fresh
+                            .tool_structured("tilo_find", &json!({"query":query,"app":NOTES}))
+                            .await;
+                        let hits = r["structuredContent"]["hits"].as_array().unwrap();
+                        if hits.len() >= 3 {
+                            break hits.clone();
+                        }
+                        tokio::time::sleep(Duration::from_millis(50)).await;
+                    }
+                })
+                .await;
+                assert_eq!(hits.len(), 3);
+                let mut seen = std::collections::HashSet::new();
+                for hit in hits {
+                    let r = fresh
+                        .tool_structured("tilo_read", &json!({"path":hit["path"]}))
+                        .await;
+                    let record = &r["structuredContent"]["fields"];
+                    let id = record["id"].as_str().unwrap();
+                    assert!(seen.insert(id.to_owned()));
+                    let (_, title, body) =
+                        notes.iter().find(|(note, _, _)| note["id"] == id).unwrap();
+                    assert!(title.starts_with(query));
+                    assert_eq!(hit["label"], *title);
+                    assert_eq!(record["fields"]["title"], *title);
+                    assert_eq!(record["fields"]["body"], *body);
+                }
+            }
+            saved = whole;
+        }
+    });
+}
+
+/// Two different uploads of the same filename and heading create distinct notes.
+#[test]
+fn imported_revisions_keep_their_own_addresses() {
+    use crate::language::files_support::{Session, put};
+
+    host::run_deciding(&[], |host| async move {
+        let agent = host.agent();
+        let mut revisions = Vec::new();
+        for body in ["Ten folding chairs", "Twelve folding chairs"] {
+            let bytes = format!("# Room sheet\n\n{body}");
+            let content = put(&Session::Agent(&agent), host.workspace(), bytes.as_bytes()).await;
+            let file = json!({"content":content,"name":"Room sheet.md","media":"text/markdown","size":bytes.len()});
+            let note = made_ref(
+                &agent,
+                "so.tilo.notes#import_markdown",
+                json!({"file":file}),
+            )
+            .await;
+            revisions.push((note, body));
+        }
+        assert_ne!(revisions[0].0["id"], revisions[1].0["id"]);
+        let list = agent
+            .tool_structured("tilo_ls", &json!({"path":NOTES,"kind":"resources"}))
+            .await;
+        let rows: Vec<_> = list["structuredContent"]["rows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|row| row["label"] == "Room sheet")
+            .collect();
+        assert_eq!(rows.len(), 2);
+        let fresh = host.agent();
+        for (note, body) in revisions {
+            let id = note["id"].as_str().unwrap();
+            let row = rows
+                .iter()
+                .find(|row| row["id"] == format!("tl:{NOTES}:{id}"))
+                .unwrap();
+            let key = format!("{NOTES}/{}", id.rsplit('/').next().unwrap());
+            let keyed = agent
+                .tool_structured("tilo_read", &json!({"path":key}))
+                .await;
+            assert_eq!(keyed["structuredContent"]["fields"]["id"], id);
+            for path in [&row["path"], &keyed["structuredContent"]["path"]] {
+                for session in [&agent, &fresh] {
+                    let r = session
+                        .tool_structured("tilo_read", &json!({"path":path}))
+                        .await;
+                    let record = &r["structuredContent"]["fields"];
+                    assert_eq!(record["id"], id);
+                    assert_eq!(record["fields"]["title"], "Room sheet");
+                    assert_eq!(record["fields"]["body"], body);
+                }
+            }
+        }
+    });
+}

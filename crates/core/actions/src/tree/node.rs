@@ -184,6 +184,12 @@ impl Node {
         same(&self.key) || same(&self.id) || same(key_tail) || same(self.token())
     }
 
+    /// A published item's address must also work outside this page and
+    /// after a reorder. A numbered display name can itself be a real title.
+    pub(super) fn item_segment(&self) -> Option<String> {
+        (self.id.starts_with("tl:") && self.id.contains('/')).then(|| path_name(&self.id))
+    }
+
     /// The name that goes in a path: its label when it tells it apart from
     /// `siblings`, else its key's last part (`body`), else its key.
     pub fn name(&self, siblings: &[Node]) -> String {
@@ -216,7 +222,13 @@ impl Node {
             // The one a title names first keeps it; the others wear their
             // place among them, which the path accepts back.
             if twin && self.ordinal > 1 {
-                return path_name(&format!("{label} {}", self.ordinal));
+                let numbered = format!("{label} {}", self.ordinal);
+                if siblings.titled(&numbered).next().is_some()
+                    && let Some(segment) = self.item_segment()
+                {
+                    return segment;
+                }
+                return path_name(&numbered);
             }
             return path_name(label);
         }

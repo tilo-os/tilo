@@ -134,11 +134,10 @@ impl<P: ActionProvider + Sync + Clone + Send + 'static> Walk<P> {
         // An item found by its id can be the sole row in a partial directory.
         // Its ordinal there says nothing about which sibling owns its title.
         // Keep the exact published key as one segment, as a keyed read does.
-        if found.resource.starts_with("tl:")
-            && found.resource.contains('/')
-            && here.id == found.resource
+        if here.id == found.resource
+            && let Some(segment) = here.item_segment()
         {
-            return Some((super::path_name(&here.id), kind));
+            return Some((segment, kind));
         }
         let mut names: Vec<String> = Vec::new();
         for _ in 0..DEEP_READS {

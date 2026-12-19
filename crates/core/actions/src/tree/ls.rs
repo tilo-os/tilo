@@ -246,8 +246,10 @@ pub fn action_named(action: &ActionDescriptor) -> ActionRow {
 /// option, a choice): those are part of their parent's read and name no resource, so a walk that
 /// reads resources one by one reads only the rows that say so.
 fn row_of(node: &Node, parent: &str, name: &str, kind: &str, reads: bool) -> Row {
+    let item = node.item_segment();
+    let segment = item.as_deref().unwrap_or(name);
     Row {
-        path: format!("{parent}/{name}"),
+        path: format!("{parent}/{segment}"),
         name: name.to_owned(),
         id: Some(node.id.clone()),
         key: Some(node.key.clone()),
