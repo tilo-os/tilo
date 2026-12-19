@@ -598,6 +598,9 @@ def load_definition(name, directory=PROFILES_DIR):
         if definition["devicetree"] is not None or definition.get("arm64_page_size_kib") != 16:
             raise ValueError("Apple USB boot needs a firmware device tree and a 16 KiB kernel")
         definition["id"] = name
+        # These Macs share a kernel and the firmware supplies the tree. Seal
+        # the selected profile into the UKI so an export can check it offline.
+        definition.setdefault("kernel_args", []).append(f"tilo.hardware={name}")
     return definition
 
 

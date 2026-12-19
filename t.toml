@@ -8356,7 +8356,10 @@ git = true
 timeout_secs = 10800
 default = false
 [check.matrix]
-model = ["j274", "j473"]
+model = [
+  "j274", "j293", "j313", "j456", "j457", "j314s", "j316s", "j314c", "j316c", "j375c", "j375d",
+  "j413", "j415", "j473", "j493", "j414s", "j416s", "j474s", "j414c", "j416c", "j475c", "j180d", "j475d",
+]
 
 [[check]]
 name = "os-apple-usb-{model}"
@@ -8368,7 +8371,10 @@ outputs = ["/target/os/aarch64/apple-usb/{model}/**"]
 timeout_secs = 1800
 default = false
 [check.matrix]
-model = ["j274", "j473"]
+model = [
+  "j274", "j293", "j313", "j456", "j457", "j314s", "j316s", "j314c", "j316c", "j375c", "j375d",
+  "j413", "j415", "j473", "j493", "j414s", "j416s", "j474s", "j414c", "j416c", "j475c", "j180d", "j475d",
+]
 
 [[check]]
 name = "os-board-size-{board}"

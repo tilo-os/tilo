@@ -59,6 +59,9 @@ def verify_uki(board, stage, image, kernel, *, medium):
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._+-]*", version):
         raise ValueError("missing or invalid kernel version in UKI")
     if apple:
+        models = [token for token in tokens if token.partition("=")[0] == "tilo.hardware"]
+        if models != [f"tilo.hardware={board}"]:
+            raise ValueError(f"installed UKI does not identify the requested Mac profile {board}")
         # m1n1 supplies a per-machine tree. A static tree would discard the
         # firmware fixups even if it happened to name the same model.
         if ".dtb" in sections or ".dtbauto" in sections:

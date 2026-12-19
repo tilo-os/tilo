@@ -17,8 +17,9 @@ kernel = b"Apple test kernel"
 (root / "secureboot").mkdir()
 (root / "secureboot/vmlinuz").write_bytes(kernel)
 apple = [(b".uname", b"7.2.apple16k\0")]
-(root / "apple.efi").write_bytes(synthetic_uki("aarch64", kernel=kernel, extra_sections=apple))
-(root / "static.efi").write_bytes(synthetic_uki("aarch64", kernel=kernel, extra_sections=apple + [(b".dtb", b"static")]))
+cmdline = f"tilo.generation=7 tilo.hardware=apple-j274 composefs={SEAL}".encode() + b"\0"
+(root / "apple.efi").write_bytes(synthetic_uki("aarch64", cmdline, kernel=kernel, extra_sections=apple))
+(root / "static.efi").write_bytes(synthetic_uki("aarch64", cmdline, kernel=kernel, extra_sections=apple + [(b".dtb", b"static")]))
 PY
 raw=$work/disk.img
 truncate -s 100M "$raw"
@@ -50,6 +51,15 @@ mcopy -o -i "$esp" "$work/apple.efi" "::$uki"
 qemu-img convert -f raw -O qcow2 "$raw" "$work/disk/disk.qcow2"
 bash tools/ci/publish/board-media.sh usb apple-j274 "$work" "$work/apple" "$work"
 zstd -dc "$work/apple/tilo-dev-apple-j274.img.zst" | cmp "$raw" -
+# The MacBook Air and Mac mini share the M1 kernel. Relabelling the export
+# directory must not be enough to turn one into the other.
+echo apple-j313 > "$work/board"
+if bash tools/ci/publish/board-media.sh usb apple-j313 "$work" "$work/air" "$work" 2>"$work/error"; then
+  echo 'exported a Mac mini disk as a MacBook Air' >&2
+  exit 1
+fi
+grep -Fq 'requested Mac profile apple-j313' "$work/error"
+test ! -e "$work/air"
 for failure in static mismatch; do
   mkdir "$work/$failure"
   if [[ $failure == static ]]; then

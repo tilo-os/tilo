@@ -143,6 +143,8 @@ class HardwareProfileTest(unittest.TestCase):
                 prepare.prepare_profile(profile, self.root, self.kver, self.firmware,
                                         target_update_ref=TARGET_REF)
                 self.assertEqual(hardware_profile.read_profile(self.root)["id"], profile)
+                args = tomllib.loads((self.root / prepare.KARGS_PATH).read_text())["kargs"]
+                self.assertIn(f"tilo.hardware={profile}", args)
                 self.assertIsNone(hardware_profile.resolve_profile(self.root, self.kver, "aarch64"))
 
         before = self.snapshot()
