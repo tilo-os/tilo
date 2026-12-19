@@ -5705,6 +5705,9 @@ dialog.w-emoji-pane {
     &:is(:hover,:focus-within) > .w-dock-miniature { border-color: Highlight; }
   }
 }
+/* A reorder slot stays still while a neighbour can move across it.
+   Hit the transformed magnifier, never the empty slot over its face. */
+.ts-tl-host .w-drag-run > [data-run-item]:has(> .w-layer > .w-magnify) { pointer-events: none; }
 /* Keep the running indicator with its icon. Neither moves the rest box
    that the pointer wave measures. */
 .ts-tl-host :is(.w-drag-run, .w-chrome-body) .w-layer:has(> .w-magnify) {

@@ -3482,7 +3482,10 @@ function dockMotion(surface, followDock) {
     // selected icon instead of pointing at the neighbouring app.
     const anchor = side ? center - metrics.y + sy - dy : center - metrics.x + sx - dx;
     hint.style.setProperty('--tip', Math.round(anchor) + 'px');
-    hint.style.translate = dx + 'px ' + dy + 'px';
+    // Fractional scale and dock zoom can settle between device pixels.
+    // Keep the label's text sharp without rounding the moving tiles.
+    const ratio = win.devicePixelRatio;
+    hint.style.translate = Math.round(dx * ratio) / ratio + 'px ' + Math.round(dy * ratio) / ratio + 'px';
   }
   function showHint() {
     hintFrame = null;
@@ -3801,8 +3804,8 @@ function dockMotion(surface, followDock) {
       const band = vertical && body?.parentElement.matches('.w-layer > .w-col[data-at="center"]')
         ? body.parentElement : surface;
       const host = band.getBoundingClientRect();
-      const start = bounds ? (vertical ? bounds.top - host.top : bounds.left - host.left) : 0;
-      const end = bounds ? (vertical ? host.bottom - bounds.bottom : host.right - bounds.right) : 0;
+      const start = bounds ? Math.max(0, (vertical ? bounds.top - host.top : bounds.left - host.left) - 4) : 0;
+      const end = bounds ? Math.max(0, (vertical ? host.bottom - bounds.bottom : host.right - bounds.right) - 4) : 0;
       const stretch = body?.classList.contains('rounded') && run.firstElementChild?.[span] <= run[span];
       const fade = win.getComputedStyle(run).getPropertyValue('--tilo-fade').trim() || '130ms';
       const duration = parseFloat(fade) * (fade.endsWith('ms') ? 1 : 1000);
@@ -3812,14 +3815,20 @@ function dockMotion(surface, followDock) {
       const bleed = stretch && body.hasAttribute('data-glass')
         ? Math.ceil(items.reduce((peak,item) => Math.max(peak,item.extent * item.grow), 0) * 2.5) : 0;
       const split = grips.find(g => g.gap > 0 && g.gap < items.length)?.gap;
-      // For a divided shelf spend the gaps before expanding by more than
-      // one button. Otherwise every distant app travels a full slot as
-      // the peak passes from the pinned group to the running group.
-      const divider = split > 0 ? Math.min(items[split - 1].extent - items[split - 1].inset,
-        items[split].extent - items[split].inset) : Infinity;
-      return {vertical, items, grips, split, body, hasHandle, balance:geometry?.vertical === vertical ? geometry.balance : undefined,
-        start: Math.max(0, start - 4), end: Math.max(0, end - 4),
-        stretch, slack, divider, bleed, size: body?.[span], duration};
+      // A jump starts on a painted face that has already moved away
+      // from its rest position. Leave a margin inside half the narrowest
+      // button for the return trip. Let neighbouring icons rise in a
+      // narrower wave rather than taking all the lift from its peak.
+      const packed = stretch && (split > 0 || run.querySelector('.w-drag-run[data-reorder]'));
+      const support = packed ? 1.5 : 2.25;
+      const travel = packed ? .4 * items.reduce((min, item) =>
+        Math.min(min, item.extent - item.inset), Infinity) : Infinity;
+      const available = Math.min(start + end, travel);
+      const growth = Math.min(available + slack, 2 * travel);
+      return {vertical, items, grips, split, body, hasHandle, available, growth, support, travel,
+        balance:geometry?.vertical === vertical ? geometry.balance : undefined,
+        start, end,
+        stretch, slack, bleed, size: body?.[span], duration};
     }
     // A shell patch replaces inline styles. Reapply a held wave without
     // advancing it or remeasuring the handle under the pointer.
@@ -3912,7 +3921,7 @@ function dockMotion(surface, followDock) {
         }
         const distance = Math.abs(axis - item.center);
         // Same compact, twice-differentiable curve as Magnify::target.
-        const t = item.extent ? Math.max(0, 1 - distance / (2.25 * item.extent)) : 0;
+        const t = item.extent ? Math.max(0, 1 - distance / (geometry.support * item.extent)) : 0;
         const wanted = item.grow * t ** 3 * (10 + t * (6 * t - 15));
         // Keep the highlight in place while an outgoing face settles.
         // A jump to a distant tile must not swing its light across the icon.
@@ -3926,9 +3935,8 @@ function dockMotion(surface, followDock) {
       // empty inset around buttons before limiting growth. Never shrink a
       // button or take space from the grip or a live preview.
       const room = stretch && size && requested > 0;
-      const available = Math.min(start + end, geometry.divider);
-      const squeeze = room && slack ? Math.min(1, Math.max(0, (requested - available) / slack)) : 0;
-      const gain = room ? Math.min(1, (available + slack) / requested) : 1;
+      const gain = room ? Math.min(1, geometry.growth / requested) : 1;
+      const squeeze = room && slack ? Math.min(1, Math.max(0, (requested * gain - geometry.available) / slack)) : 0;
       let extraSpace = 0, tracked;
       for (const item of items) {
         item.lift = item.weight * strength * gain;
@@ -3953,9 +3961,9 @@ function dockMotion(surface, followDock) {
       // A divider between pinned and running apps can travel farther than
       // half a slot. Keep it clear of both resting centres on a fast jump,
       // spending only the space the floating shelf actually has.
-      if (room && Number.isFinite(geometry.divider)) {
+      if (room && geometry.split > 0) {
         const before = items[geometry.split].start;
-        const limit = geometry.divider * .4;
+        const limit = geometry.travel;
         const gripShift = Math.max(-limit, Math.min(limit, offset + before));
         offset = Math.max(-start, Math.min(end - extraSpace, gripShift - before));
       }

@@ -3150,6 +3150,50 @@ test('both dock resize handles stay outside the magnified icons and can still be
   }
 });
 
+test('a jump to the painted centre of a dock shortcut keeps that app under the pointer', async t => {
+  const tab = await dockFixture(t);
+  for (const compact of [true, false]) {
+    const vertical = !compact;
+    await tab.evaluate(`(() => {
+      const row = document.querySelectorAll('.w-drag-run')[+${vertical}];
+      row.setAttribute('data-reorder','');
+      row.toggleAttribute('data-gapless', ${compact});
+      const grip = row.querySelector('[data-drag-start]');
+      if (${compact}) grip.remove();
+      else row.children[4].before(grip);
+      for (const tile of row.querySelectorAll('.w-layer')) {
+        const slot = document.createElement('div');
+        slot.className = 'w-part';
+        slot.dataset.runItem = tile.querySelector('button').dataset.k;
+        tile.before(slot);
+        slot.append(tile);
+        tile.querySelector('.w-magnify').style.setProperty('--grow', '.65');
+        tile.querySelector('button').classList.add('large');
+      }
+      row.closest('.w-chrome-body').style.marginInline = 'auto';
+      window.apps = [...row.querySelectorAll('button')];
+      window.center = el => {
+        const r = el.getBoundingClientRect();
+        return {x:Math.round(r.x+r.width/2),y:Math.round(r.y+r.height/2)};
+      };
+    })()`);
+    for (const i of [1,3,2,0,4]) {
+      const point = await tab.evaluate('center(apps[' + i + '])');
+      await tab.send('Input.dispatchMouseEvent', {type:'mouseMoved', ...point});
+      await settledDock(tab, vertical);
+      assert.deepEqual(await tab.evaluate(`apps.map(b => {
+        const {x,y} = center(b);
+        return b.contains(document.elementFromPoint(x,y));
+      })`), [true,true,true,true,true]);
+      for (const type of ['mousePressed','mouseReleased']) {
+        await tab.send('Input.dispatchMouseEvent', {type, ...point, button:'left',
+          buttons:type === 'mousePressed' ? 1 : 0, clickCount:1});
+      }
+      assert.deepEqual(await tab.evaluate('window.dockClicks?.splice(0)'), ['app' + i]);
+    }
+  }
+});
+
 test('a dock divider stays clear of the first running app when jumping from a pinned app', async t => {
   const tab = await dockFixture(t);
   const [pinned, running] = await tab.evaluate(`(() => {
