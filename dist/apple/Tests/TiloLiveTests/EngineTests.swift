@@ -624,6 +624,64 @@ final class EngineTests: XCTestCase {
         XCTAssertEqual(releaseCalls, "status,status,distill,status,status,distill,status")
     }
 
+    func testMacReviewRechecksPrimaryAfterRetryAndRequiresMatchingBriefingRevisions() async throws {
+        let suite = "tilo.context.reconcile.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        var active = true, starts = 0
+        let coordinator = MacContextCoordinator(engine: engine, defaults: defaults, startLocal: { _ in starts += 1 })
+        defer { coordinator.suspend() }
+        try await run(#"""
+        location.hash = '#/w/ws-1/so.tilo.chat';
+        const mac = {deviceId:'studio',presentSources:['notes'],contentHash:'v2',distilledHash:'v2',distillationPending:false};
+        const laptop = {...mac,deviceId:'laptop',contentHash:'v4',distilledHash:'v4'};
+        window.ready = {hasContext:true,devices:[mac,laptop],lifeSummary:'Fictional launch plan',
+                        distillationPending:false,briefingReady:true,introHeld:false};
+        window.reply = {...ready,devices:[mac,{...laptop,distilledHash:'v3'}]};
+        window.failure = {...ready,devices:[mac,{...laptop,distillationPending:true,distilledHash:''}],
+                          distillationPending:true,distillationStage:'failed',briefingReady:false,retryId:'first'};
+        window.writes = [];
+        tiloNativeHost.device({person:'owner',workspace:'ws-1',async invoke({address:{action}},args) {
+            if (action !== 'status') {
+                writes.push([action,args]);
+                await new Promise(resolve => { window.ack = resolve; });
+            }
+            return {state:'succeeded',invocation:'review',output:{value:reply}};
+        }});
+        enter()
+        """#)
+        try await until("signed in") { if case .open = self.engine.state { true } else { false } }
+        coordinator.handleSignedIn(personID: "owner", workspaceID: "ws-1", verifyPrimary: { active })
+        try await until("mixed status read") { coordinator.currentState.contextCheck != .checking }
+        XCTAssertEqual(coordinator.currentState.contextCheck, .unavailable)
+        XCTAssertFalse(coordinator.currentState.isBriefingReady)
+        XCTAssertEqual(starts, 0)
+        try await run("window.reply = failure")
+        await coordinator.refreshRemoteStatus()
+        let attempt = try XCTUnwrap(coordinator.currentState.reviewRetry)
+        let retry = Task { try await coordinator.retryReview(attempt) }
+        try await until("retry submitted") { (try? await self.said("return typeof window.ack")) == "function" }
+        active = false
+        try await run("window.reply = {...failure,retryId:'second'}; ack()")
+        try await retry.value
+        XCTAssertEqual(coordinator.currentState.contextCheck, .unavailable)
+        XCTAssertNil(coordinator.currentState.reviewRetry)
+        XCTAssertTrue(coordinator.currentState.lifeSummary.isEmpty)
+        active = true
+        try await run("window.reply = {...failure,retryId:null,distillationDetail:'Analysis is on hold. The original private workspace has not been verified.'}")
+        await coordinator.refreshRemoteStatus()
+        XCTAssertTrue(coordinator.currentState.analysisFailed)
+        XCTAssertNil(coordinator.currentState.reviewRetry)
+        XCTAssertFalse(coordinator.currentState.allowsLocalContext)
+        try await coordinator.retryReview(attempt)
+        try await run("window.reply = ready")
+        await coordinator.refreshRemoteStatus()
+        XCTAssertTrue(coordinator.currentState.isBriefingReady)
+        XCTAssertEqual(starts, 1)
+        let writes = try await said("return JSON.stringify(writes)")
+        XCTAssertEqual(writes, #"[["distill",{"retryId":"first"}]]"#)
+    }
+
     func testMacReviewOnlyRetriesTheDisplayedOwnersAttemptAndRereadsOnRefusal() async throws {
         try await run(#"""
         location.hash = '#/w/ws-1/so.tilo.chat';

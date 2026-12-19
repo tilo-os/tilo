@@ -68,7 +68,7 @@ struct MacContextScope: Equatable {
         guard status.hasContext, status.briefingReady,
               status.distillationStage == nil || status.distillationStage == "ready",
               !status.lifeSummary.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-              status.devices.allSatisfy({ $0.presentSources.isEmpty || (!$0.contentHash.isEmpty && $0.contentHash != "uploading" && !$0.distilledHash.isEmpty) })
+              status.devices.allSatisfy({ $0.presentSources.isEmpty || (!$0.contentHash.isEmpty && $0.contentHash != "uploading" && $0.distilledHash == $0.contentHash) })
         else { return .unavailable }
         return status.introHeld ? .held : nil
     }
@@ -83,7 +83,7 @@ struct MacContextScope: Equatable {
     /// already have changed the review, so read back the same owner's status once.
     @MainActor
     func retryReview(_ attempt: MacReviewRetry, using engine: TiloEngine, isCurrent: () -> Bool,
-                     update: (DeviceContextStatusDTO) -> Void) async throws {
+                     update: @MainActor (DeviceContextStatusDTO) async -> Void) async throws {
         guard session == attempt.session, isCurrent(), matches(engine.state) else { return }
         do {
             _ = try await engine.distillDeviceContext(retryId: attempt.id, person: person, workspace: workspace)
@@ -91,13 +91,13 @@ struct MacContextScope: Equatable {
             guard isCurrent() else { return }
             let latest = try? await engine.deviceContextStatus(person: person, workspace: workspace)
             guard isCurrent() else { return }
-            if let latest { update(latest) }
+            if let latest { await update(latest) }
             throw error
         }
         guard isCurrent() else { return }
         let latest = try await engine.deviceContextStatus(person: person, workspace: workspace)
         guard isCurrent() else { return }
-        update(latest)
+        await update(latest)
     }
 
     func selected(in defaults: UserDefaults) -> Set<MacContextSource> {
@@ -1159,6 +1159,10 @@ public final class MacContextCoordinator {
         try await scope.retryReview(attempt, using: engine, isCurrent: {
             current == scope && statusRevision == revision && !state.isScanning
         }) { status in
+            // A receipt can outlive the primary's activation on the same page.
+            // Revalidate after the read on both success and refusal. The defer
+            // above clears unverified results only for the original session.
+            guard await verifyPrimary(), current == scope, statusRevision == revision else { return }
             applyRemoteStatus(status)
             if state.isAnalyzing { pollDistillationCompletion() }
         }

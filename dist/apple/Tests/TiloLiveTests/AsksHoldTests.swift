@@ -142,6 +142,9 @@ final class AsksHoldTests: XCTestCase {
               case 'so.tilo.assistant/assistant.context status':
                 if (!window.contextStatus) noSuch();
                 return done(await window.contextStatus());
+              case 'so.tilo.assistant/assistant.context distill':
+                if (!window.retryContext) noSuch();
+                return done(await window.retryContext(argument));
               case 'chat read':
                 if (!window.agents) noSuch();
                 return done({agents: window.agents});
@@ -404,6 +407,52 @@ final class AsksHoldTests: XCTestCase {
               (k.startsWith('so.tilo.assistant/assistant.context ') && !k.endsWith(' status'))).join(',')
             """)
         XCTAssertEqual(writes, "")
+    }
+
+    func testMacPauseWhileRetryIsAwaitingItsReceiptStopsTheOriginalPrimary() async throws {
+        try await start()
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        let coordinator = MacContextCoordinator(engine: source.engine, defaults: defaults, startLocal: { _ in
+            XCTFail("No local work during a stopped review")
+        })
+        source.macContextCoordinator = coordinator
+        defer { coordinator.suspend() }
+        try await enter("""
+            window.agents = [kept('primary')];
+            window.review = {devices:[{deviceId:'studio',presentSources:['notes'],contentHash:'v2',distillationPending:true}],
+                hasContext:true,distillationPending:true,briefingReady:false,introHeld:true,lifeSummary:'',
+                distillationStage:'failed',retryId:'first'};
+            window.contextStatus = () => review;
+            window.retryContext = args => new Promise(resolve => {
+                window.submitted = args;
+                window.ack = () => resolve(review);
+            });
+            """)
+        try await until("owner offered retry") { coordinator.currentState.reviewRetry != nil }
+        let first = try XCTUnwrap(coordinator.currentState.reviewRetry)
+        let request = Task { try await self.source.retryMacReview(first) }
+        try await until("awaiting receipt") { (try? await self.page("return typeof window.ack")) == "function" }
+        try await inPage("""
+            window.agents = [kept('primary',{state:'paused'}),kept('secondary')];
+            window.review = {...review,retryId:'second'};
+            ack()
+            """)
+        try await request.value
+        XCTAssertNil(source.recipient)
+        XCTAssertNil(coordinator.currentState.reviewRetry)
+        try await until("paused after acknowledgement") { self.setups.last == .assistantStopped(.paused) }
+        try await inPage("window.agents = [kept('primary')]; window.review = {...review,retryId:null}")
+        try await source.makeAssistant()
+        try await until("current primary and held analysis") { coordinator.currentState.analysisFailed }
+        XCTAssertNil(coordinator.currentState.reviewRetry)
+        try await source.retryMacReview(first)
+        let payload = try await page("return JSON.stringify(window.submitted)")
+        XCTAssertEqual(payload, #"{"retryId":"first"}"#)
+        let writes = try await page("""
+            return window.asks.filter(k=>['chat create-agent','chat answer-for','chat retire-agent'].includes(k) ||
+              (k.startsWith('so.tilo.assistant/assistant.context ') && !k.endsWith(' status'))).join(',')
+            """)
+        XCTAssertEqual(writes, "so.tilo.assistant/assistant.context distill")
     }
 
     func testPausedOwnerSurvivesReconnectAndEmptyRosterOnLaterLaunch() async throws {
