@@ -224,3 +224,7 @@ window-address-wait = Adresse nicht geöffnet. Drücke die Eingabetaste erneut, 
 
 assistant-model-device = Modelle auf
 assistant-device-failed = Der Computer konnte in diesem Tab nicht gewechselt werden.
+assistant-send = Senden
+assistant-start-chat = Chat starten
+assistant-starting-chat = Chat wird gestartet…
+assistant-review-draft = Das Gespräch hat sich geändert. Prüfe deinen Entwurf vor dem Senden.

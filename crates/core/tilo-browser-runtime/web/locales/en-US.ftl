@@ -231,3 +231,7 @@ window-address-wait = Address not opened. Press Enter again when the tabs are av
 
 assistant-model-device = Models on
 assistant-device-failed = Couldn’t switch computers in this tab.
+assistant-send = Send
+assistant-start-chat = Start chat
+assistant-starting-chat = Starting chat…
+assistant-review-draft = The conversation changed. Review your draft before sending.

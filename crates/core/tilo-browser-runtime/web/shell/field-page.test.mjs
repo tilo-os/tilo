@@ -10581,6 +10581,79 @@ test('reload restores only the same member’s unsent Assistant question', async
   assert.equal(await tab.evaluate('field().value'), '');
 });
 
+test('a first question follows only the verified new assistant and the unchanged draft', async t => {
+  const tab = await fixture(t, `
+    export default function init() {}
+    let draft = '', ready = false;
+    function draw(pressed = []) {
+      const field = '<textarea class="w-rich-input" data-submit="1" data-a="edit" data-k="ask" data-record="root-a">' + draft + '</textarea>';
+      const button = '<button class="w-btn primary" data-k="start" data-ev="press" data-record="root-a"><span>Start chat</span></button>';
+      return JSON.stringify({ok:true, handle:1, pressed, body:ready
+        ? '<div class="w-docked-foot">' + field + '</div>'
+        : '<div class="w-card-body">' + field + '<div class="w-row">' + button + '</div></div>'});
+    }
+    export function web_open_app() { draft = ''; ready = false; return draw(); }
+    export function web_close_app() {}
+    export function web_act(_, raw) {
+      const cmd = JSON.parse(raw);
+      if (cmd.kind === 'edit') draft = cmd.text;
+      if (cmd.kind !== 'fire') return draw();
+      if (!ready) return draw([{call_id:'make', app:'tilo.workspace', action:'create-agent', argument:{name:'Assistant'}}]);
+      return draw([{call_id:'ask', resource:'tl:so.tilo.chat:root-chat', action:'write_to',
+        argument:{who:{agent:{id:window.recipient, person:'ada'}}, body:draft}}]);
+    }
+    export function web_answer_call(_, id, raw) {
+      const answer = JSON.parse(raw);
+      if (id === 'make') ready = answer.ok;
+      if (id === 'ask' && answer.ok) draft = '';
+      return draw();
+    }
+  `);
+  await tab.evaluate(`(async () => {
+    const {mountTilolangApp} = await import('/shell/tilolang-view.mjs');
+    window.begin = async () => {
+      window.pane?.dispose();
+      window.calls = [];
+      window.gate = Promise.withResolvers();
+      window.recipient = 'new';
+      const peer = {workspace:'garden',userPublicKey:'ada',actions:{},membership:{finishAssistant:async () => gate.promise}};
+      const client = {workspace:'garden',peer,onChanges(){return ()=>{};},
+        async invoke(app, action, arg) {
+          calls.push([action,arg.body ?? '']);
+          return {value:{agent:'new'}};
+        },
+        async read(_, record) {
+          if (record === 'workspace/members') return {value:{people:[{actor:{member:{person:'ada'}}}]}};
+          return {value:{agents:[{id:'new', name:'Assistant', acts_for:'ada'}]}};
+        }};
+      await new Promise(onReady => window.pane = mountTilolangApp({client, container:document.body,
+        appDir:'apps/tl/assistant', appId:'so.tilo.assistant', onReady}));
+      window.field = () => pane.surface.querySelector('textarea');
+      field().focus();
+    };
+  })()`);
+  for (const mode of ['edit','switch','send']) {
+    await tab.evaluate('begin()');
+    await tab.send('Input.insertText', {text:'Question'});
+    await tab.waitFor("pane.surface.querySelector('button').textContent === 'Send'");
+    const key = {key:'Enter', code:'Enter', windowsVirtualKeyCode:13};
+    for (let i = 0; i < 2; i++) {
+      await tab.send('Input.dispatchKeyEvent', {...key, type:'keyDown', text:'\\r'});
+      await tab.send('Input.dispatchKeyEvent', {...key, type:'keyUp'});
+    }
+    await tab.waitFor('calls.length > 0');
+    if (mode === 'edit') await tab.send('Input.insertText', {text:' revised'});
+    if (mode === 'switch') await tab.evaluate("recipient = 'another'");
+    await tab.evaluate('gate.resolve()');
+    await tab.waitFor("!!pane.surface.querySelector('.w-docked-foot')");
+    await tab.evaluate('new Promise(resolve => requestAnimationFrame(() => resolve(true)))');
+    assert.deepEqual(await tab.evaluate('[calls,field().value]'), [
+      [['create-agent',''], ...(mode === 'send' ? [['write_to','Question']] : [])],
+      mode === 'edit' ? 'Question revised' : mode === 'send' ? '' : 'Question',
+    ], mode);
+  }
+});
+
 test('Assistant setup signs only the agent this press made for the current member', async t => {
   const tab = await fixture(t, `
     export default function init() {}

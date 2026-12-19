@@ -5111,6 +5111,7 @@ export function mountTilolangApp({
   // and consumes the private draft. Typing never sends a draft to the host.
   const checkingSend = new WeakSet();
   async function activate(control, cmd, {submitted = null} = {}) {
+    if (startingAssistant && firstComposer()?.field === control) return;
     if (cmd.event === 'submit' && control.matches('input.entry[type=text][data-record]')) {
       const entry = {control, record: control.dataset.record, text: control.value};
       sendWebCmd(cmd, {entry, submitted});
@@ -5407,7 +5408,70 @@ export function mountTilolangApp({
   /** Forward every typed action pressed inside the `.tl` view to the live workspace. */
   let forwardChain = Promise.resolve();
   let modelSignIn = null;
-  let startingAssistant = false;
+  let startingAssistant = null;
+  let firstSendMessages;
+  // With a model connected, the first Enter or Send can both create the
+  // assistant and submit through the ordinary conversation composer. An
+  // empty Start chat, a provider connection or a restored draft never sends.
+  function firstComposer() {
+    const field = questionField();
+    const card = field?.closest('.w-card-body');
+    const button = card?.querySelector(':scope > .w-row > button.primary[data-ev="press"]');
+    if (!button || !client?.peer?.membership?.finishAssistant) return null;
+    return {field, button};
+  }
+  async function labelFirstSend() {
+    const opening = firstComposer();
+    if (!opening) return;
+    const {field, button} = opening;
+    const label = button.querySelector('span');
+    if (!label) return;
+    const language = locale;
+    firstSendMessages ??= localeMessagesSoon(1500, globalThis, language || undefined);
+    const messages = await firstSendMessages;
+    if (language !== locale || !surface.contains(field) || !surface.contains(button)) return;
+    const writing = Boolean(field.value.trim());
+    button.toggleAttribute('data-submit-question', writing);
+    button.disabled = !!startingAssistant;
+    label.textContent = startingAssistant
+      ? localized(messages, 'assistant-starting-chat', 'Starting chat…')
+      : writing ? localized(messages, 'assistant-send', 'Send')
+        : localized(messages, 'assistant-start-chat', 'Start chat');
+  }
+
+  async function sendOpeningQuestion(start, agent, answer) {
+    if (!start.text || !sameSession(start)) return;
+    const changed = async () => {
+      const messages = await firstSendMessages;
+      if (sameSession(start)) onToast(localized(messages, 'assistant-review-draft',
+        'The conversation changed. Review your draft before sending.'));
+    };
+    await hydrateFromWorkspace({force:true});
+    const field = questionField();
+    if (!start.text || !sameSession(start) || start.peer.actions !== start.actions ||
+        start.actions?.retired?.aborted || navEpoch !== start.epoch) return;
+    if (!field?.closest('.w-docked-foot') || field.value !== start.text ||
+        field.dataset.record !== start.record) return changed();
+    // Resolve the typed submission in the newly mounted window. A concurrent
+    // change of main assistant must never redirect this private question.
+    const key = field.dataset.k;
+    const result = JSON.parse(engine.mod.web_act(handle, JSON.stringify({
+      kind:'fire', event:'submit', key, level:field.dataset.lvl || 'root', value:start.text,
+    })));
+    const [call] = result.pressed ?? [];
+    const recipient = call?.argument?.who?.agent;
+    if (!result.ok || result.pressed?.length !== 1 || !call?.call_id ||
+        parseTargetApp(call, resolvedAppId) !== 'so.tilo.chat' || call.action !== 'write_to' ||
+        recipient?.id !== agent || recipient.person !== start.person ||
+        call.argument.body !== start.text || call.argument.reply_to || call.argument.attachments?.length) {
+      for (const pending of result.pressed ?? []) await answer(pending.call_id, {ok:false, error:'Conversation changed'});
+      return changed();
+    }
+    call._question = {...start, field, key, deferred:true};
+    pendingQuestions.set(field, call._question);
+    field.setAttribute('aria-busy', 'true');
+    await runForwardPressed([call]);
+  }
 
   // A remote host can create the record but cannot sign membership or
   // triggers as its caller. Check the actual result against both readings.
@@ -5855,6 +5919,7 @@ export function mountTilolangApp({
           ? {value: data, resources: createdResources}
           : data;
         await answerPendingCall(p.call_id, {ok: true, output: callOutput});
+        if (p._startAssistant?.text) await sendOpeningQuestion(p._startAssistant, data.agent, answerPendingCall);
         if (!p.call_id && (!provisionalAddr || receiver) && createdResources.length > 0 && !disposed && engine && handle != null) {
           const stillOnCreated = p._navEpoch == null || navEpoch === p._navEpoch;
           const savedDraft = await hydrateCreated(stillOnCreated && receiver
@@ -5925,7 +5990,10 @@ export function mountTilolangApp({
           sendFailure = onToast({title: 'Message not sent', body: friendly});
         } else if (!surface.querySelector('.w-notice')) onToast(friendly);
       } finally {
-        if (p._startAssistant) startingAssistant = false;
+        if (p._startAssistant) {
+          startingAssistant = null;
+          void labelFirstSend();
+        }
       }
     }
     if (invokedWorkspace) scheduleHydrate(120);
@@ -6940,6 +7008,7 @@ export function mountTilolangApp({
     audio?.refresh();
     tickLiveWidgets();
     enableEditableBlocks();
+    if (resolvedAppId === 'so.tilo.assistant' && html.includes('w-card-body')) void labelFirstSend();
     if (resolvedAppId === 'so.tilo.assistant' && html.includes('data-swap="choose"')) {
       const choices = surface.querySelector('.w-swapped[data-swap="choose"]');
       if (choices) void offerModelComputer(choices);
@@ -7011,9 +7080,15 @@ export function mountTilolangApp({
               normalizeActionName(call.action) === 'create-agent' && call.argument?.name === 'Assistant' &&
               client?.peer?.membership?.finishAssistant) {
             if (startingAssistant) return null;
-            startingAssistant = true;
             const {peer, workspace} = client;
-            call._startAssistant = {peer, workspace, person:peer.userPublicKey, actions:peer.actions};
+            const opening = firstComposer();
+            const submit = opening && (gesture === opening.field ||
+              (gesture === opening.button && opening.button.hasAttribute('data-submit-question')));
+            const field = submit ? opening.field : null;
+            startingAssistant = {peer, workspace, person:peer.userPublicKey, actions:peer.actions,
+              epoch:navEpoch, record:field?.dataset.record, text:field?.value.trim() ? field.value : null};
+            call._startAssistant = startingAssistant;
+            void labelFirstSend();
           }
           // Reserve the tab during activation, before the server creates
           // the authorization URL. A blocked popup leaves the ordinary link.
@@ -7960,6 +8035,8 @@ export function mountTilolangApp({
       el.value = el.value.replaceAll('\n', ' ');
       el.setSelectionRange(selectionStart, selectionEnd, selectionDirection);
     }
+    if (startingAssistant) startingAssistant.text = null;
+    if (resolvedAppId === 'so.tilo.assistant' && el.matches?.('textarea.w-rich-input')) void labelFirstSend();
     if (pendingQuestions.delete(el)) el.removeAttribute('aria-busy');
     if (el?.matches?.(recordEditor)) lastEditorKey = el.dataset.k;
     if (el?.tagName === 'TEXTAREA' && (el.hasAttribute?.('data-autogrow') || el.closest?.('.w-docked-foot'))) {
@@ -8641,6 +8718,8 @@ export function mountTilolangApp({
     },
     setLocale(next) {
       locale = next;
+      firstSendMessages = null;
+      modelComputers = null;
       if (disposed || !engine || handle == null || !engine.mod.web_set_locale) return;
       const res = JSON.parse(engine.mod.web_set_locale(handle, locale));
       if (res.ok && typeof res.body === 'string') applyWebBody(res.body);
