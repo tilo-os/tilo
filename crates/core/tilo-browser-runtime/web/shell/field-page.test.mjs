@@ -10189,16 +10189,27 @@ test('Browser keeps the trusted focused address through submit dispatch', async 
 });
 
 
-test('mounted shell searches Browser from Notes and restores exact tab focus', async t => {
+async function browserShell(t, recovery = false) {
   const tab = await fixture(t, `
     let id = 0;
+    const address = '<input class="w-input" data-record="page" data-k="start" data-submit="1" data-a="edit">';
+    const field = ${recovery} ? '<header class="w-nav-head">' + address + '</header>' : address;
     export default function init() {}
     export function web_open_app(_, path) {
       return JSON.stringify({ok:true,handle:++id,body:path.endsWith('/browser') ?
-        '<input class="w-input" data-record="page" data-k="start" data-submit="1" data-a="edit">' : '<nav></nav>'});
+        field : ${recovery} && path.endsWith('/notes') ?
+          '<div class="w-col" style="flex:1"><main class="w-nav-main"><button class="w-btn">Notes</button></main></div>' : '<nav></nav>'});
     }
     export function web_act(_,raw) {
       const cmd = JSON.parse(raw);
+      if (${recovery} && cmd.key === 'start' && cmd.event === 'submit') {
+        (window.sent ??= []).push(cmd.value);
+        const help = '<details class="w-disclosure dense"><summary class="w-disclosure-header">Startadresse</summary>'
+          + '<dl class="w-prop-row"><dt>Adresse</dt><dd>' + cmd.value + '</dd></dl>'
+          + '<button data-copy-text="' + cmd.value + '">Kopieren</button></details>';
+        const page = '<div class="w-webview"><iframe class="w-webview-frame" sandbox src="' + cmd.value + '"></iframe></div>';
+        return JSON.stringify({ok:true,body:field + '<div class="w-col" style="flex:1;gap:0">' + help + page + '</div>'});
+      }
       if (cmd.key !== 'restore') return '{"ok":true}';
       return JSON.stringify({ok:true,pressed:[{app:'so.tilo.session',action:'focus',
         workspace:window.scope, resource:'desktop:tab:' + window.want}]});
@@ -10223,6 +10234,121 @@ test('mounted shell searches Browser from Notes and restores exact tab focus', a
     window.shell = mountWebShell({peer,route:{app:'browser'}});
   })()`);
   await tab.waitFor('window.rows?.some(row=>row.opens_tabs)',{timeout:5000});
+  return tab;
+}
+
+test('short Browser windows keep a usable document and require confirmation for a fresh visit', async t => {
+  const requests = [];
+  const site = createServer((req,res) => {
+    requests.push(req.url);
+    res.writeHead(200, {'Content-Type':'text/html','Cache-Control':'no-store'});
+    res.end('<form><input aria-label="Ferry"></form><p style="height:1200px">Island</p>');
+  });
+  await new Promise(resolve => site.listen(0,'127.0.0.1',resolve));
+  t.after(() => new Promise(resolve => site.close(resolve)));
+  const path = '/island?' + 'ferry'.repeat(50);
+  const url = 'http://127.0.0.1:' + site.address().port + path;
+  const tab = await browserShell(t, true);
+  const resize = (width,height) => tab.send('Emulation.setDeviceMetricsOverride',
+    {width,height,deviceScaleFactor:1,mobile:false});
+  const enter = async selector => {
+    await tab.evaluate(selector + '.focus()');
+    await tab.send('Input.dispatchKeyEvent',{type:'keyDown',key:'Enter',code:'Enter',windowsVirtualKeyCode:13,text:'\r'});
+    await tab.send('Input.dispatchKeyEvent',{type:'keyUp',key:'Enter',code:'Enter',windowsVirtualKeyCode:13});
+  };
+  const css = readFileSync(new URL('../../../../ui/ui-base/src/web_components.css', import.meta.url), 'utf8');
+  await resize(320,240);
+  await tab.evaluate(`document.head.appendChild(document.createElement('style')).textContent = ${JSON.stringify(css)};
+    window.el = s => document.querySelector(s);
+    window.address = el('.w-window-panel input');
+    window.hit = node => {
+      const r = node.getBoundingClientRect();
+      return r.width > 0 && r.height > 0 && node.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2));
+    };
+    shell.setLocale('de-DE')`);
+  await tab.waitFor("el('.w-window-bar > button.w-window-icon').title === 'Neuer Tab'");
+  await tab.evaluate("window.address = el('.w-window-panel input'); address.focus()");
+  await tab.send('Input.insertText',{text:url});
+  await enter('address');
+  await tab.waitFor('!!el(".w-webview-frame")',{timeout:5000});
+  await t.waitFor(() => assert.deepEqual(requests,[path]));
+  await tab.evaluate(`window.address = el('.w-window-panel input'); window.live = el('.w-webview-frame');
+    window.again = el('.w-window-again');
+    window.helpRow = el('.w-window-panel details.w-disclosure');
+    address.focus()`);
+  const samples = [];
+  for (const [width,height,open] of [[320,240,false],[420,740,false],[980,260,false],[420,240,true],[320,240,false]]) {
+    await resize(width,height);
+    const sample = await tab.evaluate(`(async () => {
+      helpRow.open = ${open};
+      await new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)));
+      const h = node => node.getBoundingClientRect().height;
+      return {width:innerWidth,height:innerHeight,visual:visualViewport.height,
+        rail:h(el('.tilo-web-rail')),bar:h(el('.w-window-bar')),header:h(address.closest('.w-nav-head')),
+        disclosure:h(helpRow),page:h(live),label:again.getAttribute('aria-label'),tooltip:again.title,
+        text:again.innerText.trim(),same:live === el('.w-webview-frame'),focused:document.activeElement === address,
+        reachable:[live,address,again,el('.w-window-bar > button.w-window-icon'),
+          el('[role=tab][aria-selected=true]'),helpRow.querySelector('summary')].every(hit)};
+    })()`);
+    t.diagnostic(JSON.stringify(sample));
+    assert.deepEqual([sample.width,sample.height],[width,height]);
+    samples.push(sample);
+  }
+  assert.deepEqual(requests,[path]);
+  assert.deepEqual(await tab.evaluate('sent'),[url]);
+  // Gather stock and candidate measurements before enforcing the new layout.
+  for (const row of samples) {
+    assert.equal(row.visual,row.height);
+    assert.ok(row.same && row.focused && row.reachable, JSON.stringify(row));
+    if (row.width <= 420) assert.equal(row.rail,56);
+    assert.ok(row.page >= (row.height > 320 ? 440 : 36), JSON.stringify(row));
+    assert.equal(row.label,'Startadresse in neuem Tab öffnen…');
+    assert.equal(row.tooltip,row.label);
+    assert.equal(row.text,row.height > 320 || row.width > 768 ? row.label : '');
+  }
+  const english = 'Open starting address in a new tab…';
+  // Resolve the active bar on each observation. untilTruthy has its own
+  // "again" flag, so a bare global of that name never reads the button.
+  const repeat = "document.querySelector('.w-window-group:not([hidden]) > .w-window-bar > .w-window-again')";
+  try {
+    await tab.evaluate("shell.setLocale('en-US')");
+    await tab.waitFor(`${repeat}?.title === ${JSON.stringify(english)}`, {timeout:5000});
+    assert.deepEqual(await tab.evaluate(`(() => {
+      const button = ${repeat};
+      return [button.getAttribute('aria-label'),button.textContent,button === window.again,
+        hit(button),button.disabled,document.activeElement === address];
+    })()`), [english,english,true,true,false,true]);
+  } catch (error) {
+    t.diagnostic(JSON.stringify(await tab.evaluate(`(() => {
+      const button = ${repeat};
+      return {requested:'en-US',lang:document.documentElement.lang,newTab:el('.w-window-bar > button.w-window-icon')?.title,
+        same:button === window.again,originalConnected:window.again.isConnected,connected:button?.isConnected,
+        name:button?.getAttribute('aria-label'),tooltip:button?.title,text:button?.textContent,
+        hidden:button?.hidden,disabled:button?.disabled,reachable:!!button && hit(button)};
+    })()`)));
+    throw error;
+  }
+  await tab.evaluate(repeat + '.click()');
+  assert.equal(await tab.evaluate('rows.length'),1);
+  await enter(repeat);
+  await tab.waitFor("rows.length === 2 && el('.w-window-resume:enabled')",{timeout:5000});
+  assert.ok(await tab.evaluate("hit(el('.w-window-resume')) && !hit(live)"));
+  assert.deepEqual(requests,[path]);
+  assert.deepEqual(await tab.evaluate('sent'),[url]);
+  await enter("el('.w-window-resume')");
+  await t.waitFor(() => assert.deepEqual(requests,[path,path]));
+  await enter("el('.w-window-tab [role=tab]')");
+  await tab.waitFor('hit(live)');
+  assert.deepEqual(await tab.evaluate('sent'),[url,url]);
+  await tab.evaluate('shell.openApp("notes")');
+  await tab.waitFor('rows.length === 1 && rows[0].origin_app === "notes"');
+  assert.ok(await tab.evaluate("!hit(live) && hit(el('.w-split-primary .w-nav-main .w-btn'))"));
+  assert.deepEqual(requests,[path,path]);
+  await tab.evaluate('shell.dispose()');
+});
+
+test('mounted shell searches Browser from Notes and restores exact tab focus', async t => {
+  const tab = await browserShell(t);
   await tab.evaluate('window.want=rows[0].key; document.querySelector(".w-window-bar > button.w-window-icon").focus()');
   await tab.send('Input.dispatchKeyEvent',{type:'keyDown',key:'Enter',code:'Enter',windowsVirtualKeyCode:13,text:'\r'});
   await tab.waitFor('rows.length===2',{timeout:5000});

@@ -123,7 +123,27 @@ export const WINDOW_TABS_CSS = `
 .w-window-group > .w-window-bar[hidden], .w-window-group > .w-window-bar [hidden] { display: none !important; }
 /* Collapsing a live frame to display:none can reset its document scroll.
    Keep only parked Browser pages laid out, outside the active panel flow. */
-.w-window-group:has(.w-webview-frame) { display: grid; grid-template: auto minmax(0, 1fr) / minmax(0, 1fr); }
+.w-window-group:has(.w-webview-frame) {
+  display: grid; grid-template: auto minmax(0, 1fr) / minmax(0, 1fr);
+  container: browser-pane / size; height: 100%;
+}
+/* The keyboard and rail can leave a short pane in a tall window. Keep
+   the duplicate-tab action on the strip, never abbreviate confirmation. */
+@container browser-pane (max-height: 20rem) {
+  /* Only the narrow strip wraps this action onto a second row. */
+  @container (max-width: 520px) {
+    .w-window-group > .w-window-bar > button.w-window-again {
+      order: 0; flex: none; width: 44px; min-height: 44px; padding: 0;
+    }
+    .w-window-again > span { display: none; }
+    .w-window-again::before {
+      content: '↗'; display: inline-grid; place-items: center;
+      width: 20px; height: 17px; border: 2px solid currentColor;
+      border-radius: 5px 5px 2px 2px; font: bold 16px/1 sans-serif;
+      vertical-align: middle;
+    }
+  }
+}
 .w-window-group > .w-window-panel { grid-area: 2 / 1; }
 .w-window-group[aria-busy=true] .w-webview-frame { visibility: hidden; pointer-events: none; }
 .w-window-group > .w-window-panel[hidden]:has(.w-webview-frame) {
@@ -164,7 +184,7 @@ export const WINDOW_TABS_CSS = `
 }
 .w-window-group > .w-window-bar button:disabled { cursor: default; opacity: .4; }
 .w-window-group > .w-window-bar button:enabled:hover { background: var(--tilo-selected, var(--tilo-raised)); }
-.w-window-group > .w-window-bar button:focus-visible { outline: 2px solid var(--tilo-accent); outline-offset: -2px; }
+.w-window-group > .w-window-bar button:focus-visible { outline: 2px solid var(--tilo-focus, var(--tilo-accent, currentColor)); outline-offset: -2px; }
 .w-window-group > .w-window-bar .w-window-icon { display: grid; place-items: center; font-size: 20px; line-height: 1; }
 .w-window-tabs .w-window-tab .w-window-title {
   font-size: 13px; font-weight: 500; text-align: start; justify-content: start;
@@ -250,6 +270,7 @@ export function mountWindowGroup({container, client, app, locale, saved, mount, 
   // activation in that tab can submit the previously accepted address.
   let offer;
   const again = add(bar, 'button', 'again');
+  const againText = add(again, 'span', 'again-text');
   again.onclick = event => {
     const source = current;
     if (!event.isTrusted || again.hidden || !source) return;
@@ -345,7 +366,10 @@ export function mountWindowGroup({container, client, app, locale, saved, mount, 
     forward.disabled = !enabled || !at(current, 1);
     again.hidden = !enabled || !canRepeat(current);
     const againLabel = say('again', 'Open starting address in a new tab…');
-    if (again.textContent !== againLabel) again.textContent = againLabel;
+    if (againText.textContent !== againLabel) {
+      againText.textContent = againLabel;
+      label(again, againLabel);
+    }
     resume.hidden = !current.resume && !offer;
     resume.disabled = !enabled || !current.view?.addressReady();
     resume.textContent = current.resume ? say('resume', 'Open { $site }/', {site:current.resume}) : '';
