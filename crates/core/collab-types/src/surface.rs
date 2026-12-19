@@ -856,6 +856,118 @@ writes = ["document", "comments.*"]
         }
     }
 
+    fn reply_stamp(verb: &str, id: &str) -> crate::Stamp {
+        crate::Stamp {
+            verb: verb.into(),
+            invoker: crate::Stamp::by(&tilo_member_types::Actor::Member(
+                tilo_member_types::MemberId::Person(
+                    tilo_member_types::PersonId::parse(&"ab".repeat(32)).unwrap(),
+                ),
+            )),
+            invocation: "send-1".into(),
+            context: Some(Box::new(tilo_actions::ActionContext {
+                resource: Some(tilo_actions::ActionResource {
+                    kind: "Message".into(),
+                    id: id.into(),
+                    label: String::new(),
+                }),
+                ..Default::default()
+            })),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn a_readonly_reply_can_only_be_initialized_by_its_granted_producer() {
+        use crate::claim::ChangeClaim;
+        use crate::receipt::{Allows, Receipt, ReceiptRefusal, check_claims};
+        use automerge::{
+            AutoCommit, ObjType, ROOT, ReadDoc,
+            transaction::{CommitOptions, Transactable},
+        };
+        let json = canonical(&serde_json::json!({"resources":[
+            {"kind":"Conversation","label":"Conversation","version":1,"verbs":[
+                {"id":"post","label":"Send","kind":"undoable","returns":{"type":{"resource":"Message"}}}
+            ]},
+            {"kind":"Message","label":"Message","version":1,"fields":[
+                {"path":"body","stored":"value","type":"text","readonly":true}
+            ],"verbs":[{"id":"$create","label":"Create","kind":"undoable","writes":["record"]}]}
+        ]}));
+        let hash = *blake3::hash(json.as_bytes()).as_bytes();
+        let source = ContentSurfaces::new(move |_, _| Some(json.as_bytes().to_vec()));
+        let doc = WrittenDocument {
+            workspace: "w",
+            app: "chat",
+            document: "*/root/chat#0",
+        };
+        let surface = source.surface(&doc, Some("Message"), Some(&hash)).unwrap();
+        let mut held = AutoCommit::new();
+        let old = held.put_object(ROOT, "r:root/old", ObjType::Map).unwrap();
+        held.put(&old, "k", "Message").unwrap();
+        held.put(&old, "p", "root/chat").unwrap();
+        let fields = held.put_object(&old, "f", ObjType::Map).unwrap();
+        held.put(&fields, "body", "The original").unwrap();
+        held.commit();
+        let decide = |id: &str, parent: &str, verb: &str, mixed: bool, allows: &Allows<'_>| {
+            let mut next = held.clone();
+            let new = next
+                .put_object(ROOT, format!("r:{id}"), ObjType::Map)
+                .unwrap();
+            next.put(&new, "k", "Message").unwrap();
+            next.put(&new, "p", parent).unwrap();
+            let body = next.put_object(&new, "f", ObjType::Map).unwrap();
+            next.put(&body, "body", "An answer").unwrap();
+            if mixed {
+                next.put(&fields, "body", "Changed").unwrap();
+            }
+            let stamp = reply_stamp(verb, id);
+            let hash = next
+                .commit_with(CommitOptions::default().with_message(stamp.message()))
+                .unwrap();
+            let change = next.get_change_by_hash(&hash).unwrap();
+            let read = crate::units::written(held.clone(), &change, &[]).unwrap();
+            let claim =
+                ChangeClaim::of_change(hash.0, change.message(), read.units.clone()).unwrap();
+            check_claims(
+                &[claim],
+                &doc,
+                Some(&[hash.0]),
+                Some(&|_| read.clone()),
+                None,
+                Some(&*surface),
+                allows,
+            )
+        };
+        let all: &Allows<'_> = &|_, _, _| true;
+        assert_eq!(
+            decide("root/new", "root/chat", "post", false, all),
+            Ok(Receipt::Admit)
+        );
+        for missing in ["field-edit", "$create", "post"] {
+            assert!(
+                matches!(
+                    decide("root/new", "root/chat", "post", false, &|_, node, _| !node
+                        .to_string()
+                        .contains(missing)),
+                    Err(ReceiptRefusal::NotGranted { .. })
+                ),
+                "{missing}"
+            );
+        }
+        for (id, parent, verb, mixed) in [
+            ("root/new", "root/chat", "post", true),
+            ("root/old", "root/chat", "post", false),
+            ("root/new", "root/other", "post", false),
+            ("other/new", "root/chat", "post", false),
+            ("root/new", "root/chat", "unknown", false),
+        ] {
+            assert!(matches!(
+                decide(id, parent, verb, mixed, all),
+                Err(ReceiptRefusal::OutsideFootprint { .. })
+            ));
+        }
+    }
+
     fn surfaces() -> (ContentSurfaces, [u8; 32]) {
         let kept = tilo_surface_compile::compile(FILE).expect("the fixture is a surface");
         let hash = *blake3::hash(kept.as_bytes()).as_bytes();

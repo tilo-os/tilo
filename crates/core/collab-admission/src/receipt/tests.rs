@@ -233,6 +233,7 @@ tilo_test_env::scenario! {
         let written = |_: &[u8; 32]| collab_types::units::Written {
             units: vec![comment("c1")],
             fields: Vec::new(),
+            inserted: None,
             added: Vec::new(),
         };
         assert_eq!(
@@ -481,6 +482,7 @@ fn calendar(claims: &[ChangeClaim], read: bool) -> Result<Receipt, ReceiptRefusa
             .collect(),
         units: units.to_vec(),
         fields: Vec::new(),
+        inserted: None,
     };
     calendar_read(claims, read.then_some(&wrote))
 }
@@ -563,6 +565,7 @@ tilo_test_env::scenario! {
         let made = |units: &[UnitPath]| collab_types::units::Written {
             units: units.to_vec(),
             fields: Vec::new(),
+            inserted: None,
             added: Vec::new(),
         };
         assert_eq!(
@@ -573,6 +576,7 @@ tilo_test_env::scenario! {
         let queued = |_: &[UnitPath]| collab_types::units::Written {
             units: vec![Vec::new(), uploads()],
             fields: Vec::new(),
+            inserted: None,
             added: vec![uploads()],
         };
         assert!(

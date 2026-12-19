@@ -427,6 +427,14 @@ fn published_kind(
     }
 }
 
+fn in_outbox(outboxes: &[UnitPath], units: &[UnitPath]) -> bool {
+    units.iter().any(|unit| {
+        outboxes
+            .iter()
+            .any(|outbox| crate::surface::covers(outbox, unit))
+    })
+}
+
 /// Whether a change queues work outside its record, and the outbox units that reaches: what a
 /// change put into an outbox reaches outside whatever its action, and one that queued nothing did
 /// not, though its action may queue. A receiver that read the change goes by the entries it put
@@ -437,13 +445,6 @@ fn queued_outside(
     read: Option<&crate::units::Written>,
     outboxes: &[UnitPath],
 ) -> (bool, Vec<UnitPath>) {
-    let in_outbox = |units: &[UnitPath]| {
-        units.iter().any(|unit| {
-            outboxes
-                .iter()
-                .any(|outbox| crate::surface::covers(outbox, unit))
-        })
-    };
     // A history step or a framework change may touch any unit, and its claim says so rather than
     // naming the entries it queued: what it really queued is left to the devices that open it, as
     // for a sealed op.
@@ -461,11 +462,11 @@ fn queued_outside(
         _ => false,
     };
     let queues = match read {
-        Some(read) => in_outbox(&read.added),
+        Some(read) => in_outbox(outboxes, &read.added),
         None if claims_any_unit || inside => false,
-        None => in_outbox(&claim.units),
+        None => in_outbox(outboxes, &claim.units),
     };
-    let footprint = if queues || in_outbox(&claim.units) {
+    let footprint = if queues || in_outbox(outboxes, &claim.units) {
         outboxes.to_vec()
     } else {
         Vec::new()
@@ -544,6 +545,49 @@ fn places_result(document: &WrittenDocument<'_>, surface: &dyn ReceiptSurface, v
         && surface.editable(&[])
 }
 
+/// A protected result cannot be edited wholesale. Its own creation verb can
+/// initialize it only when the receiver witnessed this exact insertion. The
+/// caller checks the edit grant as well as the producer's grant in both cases.
+fn admit_placement(
+    change: (Option<WrittenNodes<'_>>, &ChangeClaim),
+    target: (&str, &WrittenDocument<'_>),
+    surface: &dyn ReceiptSurface,
+    verb: &str,
+    read: Option<&crate::units::Written>,
+    allows: &Allows<'_>,
+) -> Result<bool, ReceiptRefusal> {
+    let (app, document) = target;
+    if places_result(document, surface, verb) {
+        return Ok(true);
+    }
+    let Some(insert) = read.and_then(|r| r.inserted.as_ref()) else {
+        return Ok(false);
+    };
+    if insert.kind != surface.kind()
+        || crate::placed_owner(document.document) != Some(&insert.parent)
+        || !surface.produced_by(verb)
+        || surface.verb(verb).is_some()
+        || surface.verb(tilo_actions::CREATE_ACTION) != Some((ActionKind::Undoable, None))
+    {
+        return Ok(false);
+    }
+    let create = ClaimedAction::Verb {
+        action: tilo_actions::ActionKey::new(app, surface.kind(), tilo_actions::CREATE_ACTION),
+        item: None,
+    };
+    if !surface.footprint(&create).contains(&Vec::new()) {
+        return Ok(false);
+    }
+    claim_allowed(
+        change,
+        target,
+        (surface, &create),
+        ActionKind::Undoable,
+        allows,
+    )?;
+    Ok(true)
+}
+
 /// Decide the claims of a received op on `record`.
 ///
 /// - `changes`: the hashes of the changes the payload carries, when the
@@ -583,13 +627,6 @@ pub fn check_claims(
         // record makes it, or an entry settled by whoever ran it, queues
         // nothing. One deciding a sealed op goes by its claim, and the
         // devices that open it check what it really queued.
-        let in_outbox = |units: &[UnitPath]| {
-            units.iter().any(|unit| {
-                outboxes
-                    .iter()
-                    .any(|outbox| crate::surface::covers(outbox, unit))
-            })
-        };
         let read = written.map(|written| written(&claim.change));
         let written_units = read.as_ref().map_or(&claim.units, |read| &read.units);
         // A change whose writes the receiver did not read (a sealed op, a record it does not
@@ -664,12 +701,21 @@ pub fn check_claims(
             // An action grant alone must never let its holder overwrite an
             // existing result. Check the edit grant on that record as well.
             match (store_verb, member) {
-                (Some(verb), ClaimedAction::Edit { .. })
-                    if places_result(document, surface, verb) =>
-                {
+                (Some(verb), ClaimedAction::Edit { path, .. }) => {
+                    if !path.is_empty()
+                        || !admit_placement(
+                            (nodes, claim),
+                            (app, document),
+                            surface,
+                            verb,
+                            read.as_ref(),
+                            allows,
+                        )?
+                    {
+                        continue;
+                    }
                     footprint.push(Vec::new());
                 }
-                (Some(_), ClaimedAction::Edit { .. }) => continue,
                 _ => footprint.extend(surface.footprint(member)),
             }
             claim_allowed(
@@ -689,10 +735,9 @@ pub fn check_claims(
         // An outbox is no unit a claim must name: what a change queued there
         // is judged above, as reaching outside, by what it wrote.
         if let Some(read) = read
-            && let Some(unit) = read
-                .units
-                .into_iter()
-                .find(|unit| !claim.units.contains(unit) && !in_outbox(std::slice::from_ref(unit)))
+            && let Some(unit) = read.units.into_iter().find(|unit| {
+                !claim.units.contains(unit) && !in_outbox(&outboxes, std::slice::from_ref(unit))
+            })
         {
             return Err(ReceiptRefusal::UnclaimedUnit(unit_label(&unit)));
         }

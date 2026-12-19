@@ -105,6 +105,94 @@ pub struct Written {
     /// change wrote under. A receiver that read the change judges these as the direct-edit verb
     /// judges a write of them; one that could not judges the record unit whole.
     pub fields: Vec<Vec<PathStep>>,
+    /// Present only when the receiver saw a single new child inserted in the store.
+    pub inserted: Option<InsertedRecord>,
+}
+
+/// Local evidence from the change and the receiver's own document. Never taken from a claim.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct InsertedRecord {
+    pub(crate) parent: String,
+    pub(crate) kind: String,
+}
+
+/// A visible insertion alone says nothing about writes hidden by conflicts. Check every
+/// operation: a single new map at the stamped key, then only objects this change made.
+fn insertion(
+    doc: &AutoCommit,
+    before: &[automerge::ChangeHash],
+    change: &Change,
+) -> Option<InsertedRecord> {
+    use crate::claim::{STORE_RECORD, STORE_RECORD_KIND};
+    use automerge::legacy::{Key, ObjectId, OpId, OpType};
+    use automerge::{ObjType, ROOT, ReadDoc, ScalarValue};
+
+    let (tilo_actions::stamp::Label::Stamp, stamp) = crate::Stamp::read(change.message()?)? else {
+        return None;
+    };
+    let target = stamp.context?.resource?;
+    let (root, item) = target.id.rsplit_once('/')?;
+    if root.is_empty() || item.is_empty() {
+        return None;
+    }
+    let key = format!("{STORE_RECORD}{}", target.id);
+    if !doc.get_all_at(ROOT, key.as_str(), before).ok()?.is_empty()
+        || doc.get_all(ROOT, key.as_str()).ok()?.len() != 1
+    {
+        return None;
+    }
+
+    let expanded = change.decode();
+    let mut made = std::collections::HashSet::new();
+    let mut parent = None;
+    let mut kind = None;
+    let record = OpId(expanded.start_op.get(), expanded.actor_id.clone());
+    for (op, counter) in expanded.operations.iter().zip(expanded.start_op.get()..) {
+        if !op.pred.is_empty() {
+            return None;
+        }
+        match &op.obj {
+            ObjectId::Root
+                if made.is_empty()
+                    && matches!(&op.key, Key::Map(name) if name == key.as_str())
+                    && matches!(op.action, OpType::Make(ObjType::Map)) => {}
+            ObjectId::Id(id) if made.contains(id) => {
+                if id == &record {
+                    let Key::Map(name) = &op.key else { return None };
+                    if name == STORE_RECORD_KIND || name == "p" {
+                        let OpType::Put(ScalarValue::Str(value)) = &op.action else {
+                            return None;
+                        };
+                        let slot = if name == STORE_RECORD_KIND {
+                            &mut kind
+                        } else {
+                            &mut parent
+                        };
+                        if slot.replace(value.to_string()).is_some() {
+                            return None;
+                        }
+                    }
+                }
+            }
+            _ => return None,
+        }
+        if matches!(op.action, OpType::Make(_)) {
+            made.insert(OpId(counter, expanded.actor_id.clone()));
+        }
+    }
+    let parent = parent?;
+    let kind = kind?;
+    // Sibling items share a document prefix. The parent is stored explicitly.
+    if kind != target.kind
+        || parent == target.id
+        || !(parent == root
+            || parent
+                .rsplit_once('/')
+                .is_some_and(|(doc, id)| doc == root && !id.is_empty()))
+    {
+        return None;
+    }
+    Some(InsertedRecord { parent, kind })
 }
 
 /// What `change` writes when applied to `before`, the record at the
@@ -165,6 +253,9 @@ fn applying(
         if !written.units.contains(&unit) {
             written.units.push(unit);
         }
+    }
+    if written.fields.iter().any(|path| matches!(path.as_slice(), [PathStep::Field(key)] if key.starts_with(crate::claim::STORE_RECORD))) {
+        written.inserted = insertion(doc, &before, change);
     }
     Ok(written)
 }
