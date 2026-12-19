@@ -198,6 +198,8 @@ test('global Search opens the selected Notes anchor even when titles match', asy
   await tab.waitFor(german, {timeout:5000});
   assert.deepEqual(await tab.evaluate('[window.reading.open, window.reading.searching, picks().map(b => b.innerText)]'),
     [true, false, ['Notes']]);
+  // Keep the compiled launcher's local suggestion selected as results arrive.
+  assert.equal(await tab.evaluate('reading.groups[0].rows[0].key'), 'applications:so.tilo.notes');
   await escape();
   await search('Packing');
   await tab.waitFor('picks().length === 2', {timeout:5000});

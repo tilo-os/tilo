@@ -1261,7 +1261,7 @@ export function mountWebShell({
     }
     if (appHits.length > 0) {
       const appRows = appHits.slice(0, 8).map(a =>
-        result({kind: 'app', app: a.key}, `app:${a.key}`, a.name, '', a.icon));
+        result({kind: 'app', app: a.key}, `applications:${a.key}`, a.name, '', a.icon));
       groups.push({kind: 'Apps', icon: 'layout-grid', rows: appRows});
     }
     // Keep filters on this query while its workspace results arrive. Only
