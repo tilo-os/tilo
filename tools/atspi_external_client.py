@@ -1811,6 +1811,10 @@ def main() -> int:
         launch.add_argument("label")
         launch.add_argument("app_name")
         launch.add_argument(
+            "--close-package", metavar="APP_ID",
+            help="close this package's only tab and verify that other windows stay open",
+        )
+        launch.add_argument(
             "--expect", action="append", default=[], metavar="NAME",
             help="an accessible name the app must expose after launch (repeatable)",
         )
@@ -1898,7 +1902,10 @@ def main() -> int:
             try:
                 check_launch(client, pid, args.app_name, tuple(args.expect))
             finally:
-                close_window(client, pid)
+                if args.close_package:
+                    close_package_window(client, args.close_package)
+                else:
+                    close_window(client, pid)
             print(f"AT-SPI external client passed: {args.command} {args.label!r} opened {args.app_name}")
             return 0
         scenarios = [s for s, _ in installed_scenarios(args.payload_root, args.runtime_root)]

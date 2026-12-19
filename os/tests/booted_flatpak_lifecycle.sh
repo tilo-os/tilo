@@ -70,8 +70,8 @@ on "cat > $ATSPI_DIR/installed-atspi-apps.sh && chmod 0700 $ATSPI_DIR/*" \
 # unrelated apps. The running search worker must pick up the new catalogue.
 on /usr/libexec/tilo-flathub-catalogue || die "could not refresh Flathub"
 if [[ $(on 'uname -m' | tr -d '\r') != x86_64 ]]; then
-  on "$ATSPI action '$X86_ONLY_NAME' '$STORE_NAME' --expect 'Only built for x86_64'" \
-    || die "Search did not explain why $X86_ONLY is unavailable"
+  on "$ATSPI action '$X86_ONLY_NAME' '$STORE_NAME' --expect 'Only built for x86_64' --close-package so.tilo.store" \
+    || die "Could not review and close the Store page for $X86_ONLY"
   has_app "$X86_ONLY" && die "$X86_ONLY was installed"
   ok "$X86_ONLY_NAME is discoverable and explains its processor requirement"
 fi
