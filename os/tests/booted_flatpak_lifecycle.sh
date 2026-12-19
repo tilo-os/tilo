@@ -87,7 +87,11 @@ deadline=$((SECONDS + 900))
 until has_app "$APP"; do
   names=$(on "$ATSPI names '$store_bus'" | tr -d '\r') || die "Lost the Store during installation"
   if failure=$(grep -Ex 'Could not finish|Save failed(: .*)?' <<<"$names"); then
-    die "The Store could not install $APP: $failure"
+    # The banner title alone doesn't say why the job failed. Read only
+    # this app's error, without dumping the workspace catalogue.
+    reason=$(on "timeout 10 tilo --json do store#read" |
+      jq -r --arg id "$APP" '.result.fields.apps.items[].fields | select(.identity == $id) | .failed // empty')
+    die "The Store could not install $APP: $failure${reason:+ — $reason}"
   fi
   [ "$SECONDS" -lt "$deadline" ] || die "$APP was not installed within 900 s"
   sleep 5
