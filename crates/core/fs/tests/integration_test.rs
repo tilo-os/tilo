@@ -1965,6 +1965,59 @@ async fn the_workspace_answers_only_the_account_it_is_presented_as() {
     .await;
 }
 
+fn text_editor_process(
+    proc_root: &std::path::Path,
+    pid: u32,
+    uid: u32,
+) -> tilo_fs::writer::WriterResolver {
+    let proc_dir = proc_root.join(pid.to_string());
+    std::fs::create_dir_all(&proc_dir).unwrap();
+    std::fs::write(proc_dir.join("stat"), task_stat(pid, 1)).unwrap();
+    std::fs::write(
+        proc_dir.join("cgroup"),
+        format!("0::/user.slice/user-{uid}.slice/user@{uid}.service/app.slice/app-flatpak-org.gnome.TextEditor-77.scope\n"),
+    )
+    .unwrap();
+    tilo_fs::writer::WriterResolver::new(proc_root.to_path_buf(), Vec::new())
+}
+
+fn task_stat(id: u32, start: u64) -> String {
+    format!("{id} (test) S 1 1 1 0 -1 0 0 0 0 0 0 0 0 0 20 0 1 0 {start} 0 0")
+}
+
+fn text_editor_thread(proc_root: &std::path::Path, pid: u32, tid: u32, uid: u32) {
+    let thread = proc_root.join(tid.to_string());
+    std::fs::create_dir_all(&thread).unwrap();
+    std::fs::write(
+        thread.join("status"),
+        format!("Name:\ttest\nTgid:\t{pid}\nUid:\t{uid}\t{uid}\t{uid}\t{uid}\n"),
+    )
+    .unwrap();
+    // FUSE names the calling thread. Its own start time must precede the request,
+    // even when the resolver already knows the process that owns it.
+    std::fs::write(thread.join("stat"), task_stat(tid, 5)).unwrap();
+}
+
+#[test]
+fn a_desktop_write_requires_the_calling_threads_start_time() {
+    use tilo_fs::writer::Writer;
+
+    let procs = tempdir().unwrap();
+    let (pid, tid) = (4200, 4201);
+    let writers = text_editor_process(procs.path(), pid, 1000);
+    text_editor_thread(procs.path(), pid, tid, 1000);
+    let editor = Writer::Program {
+        id: "org.gnome.TextEditor".into(),
+        name: "TextEditor".into(),
+    };
+    assert_eq!(writers.resolve_asked(tid, None, Some(6)), editor);
+    assert_eq!(writers.resolve_asked(tid, None, Some(4)), Writer::Unnamed);
+    std::fs::remove_file(procs.path().join(tid.to_string()).join("stat")).unwrap();
+    assert_eq!(writers.resolve_asked(tid, None, Some(6)), Writer::Unnamed);
+    text_editor_thread(procs.path(), pid, tid, 1000);
+    assert_eq!(writers.resolve_asked(tid, None, Some(7)), editor);
+}
+
 /// A write through the mount is named for the process the kernel says asked for it: here a
 /// desktop app, and an atomic save (a temporary file renamed over the original) is that app's
 /// too. The file's History lists its changes under the app.
@@ -1974,25 +2027,11 @@ async fn a_write_through_the_mount_is_named_for_the_program_that_made_it() {
     let store = Arc::new(ContentStore::memory());
     let namespace = Arc::new(Mutex::new(Namespace::new("writer-peer").unwrap()));
     let hydrator = Arc::new(Hydrator::new(store.clone()));
-    // This test process, as a desktop app would show it.
     let fake = tempdir().unwrap();
     let pid = std::process::id();
-    let proc_dir = fake.path().join("proc").join(pid.to_string());
-    std::fs::create_dir_all(&proc_dir).unwrap();
-    std::fs::write(
-        proc_dir.join("stat"),
-        format!("{pid} (test) S 1 1 1 0 -1 0 0 0 0 0 0 0 0 0 20 0 1 0 5 0 0"),
-    )
-    .unwrap();
-    std::fs::write(
-        proc_dir.join("cgroup"),
-        "0::/user.slice/user-1000.slice/user@1000.service/app.slice/app-flatpak-org.gnome.TextEditor-77.scope\n",
-    )
-    .unwrap();
-    let writers = Arc::new(tilo_fs::writer::WriterResolver::new(
-        fake.path().join("proc"),
-        Vec::new(),
-    ));
+    let threads = fake.path().join("proc");
+    let uid = rustix::process::geteuid().as_raw();
+    let writers = Arc::new(text_editor_process(&threads, pid, uid));
     let actor = fs_protocol::FileActor {
         person: collab_types::Ed25519PublicKey([0x41; 32]),
         device: collab_types::Ed25519PublicKey([0x52; 32]),
@@ -2009,18 +2048,9 @@ async fn a_write_through_the_mount_is_named_for_the_program_that_made_it() {
     let notes = mount_dir.path().join("notes.md");
     let written = notes.clone();
     let temporary = mount_dir.path().join(".notes.md.swp");
-    let threads = fake.path().join("proc");
     tokio::task::spawn_blocking(move || {
-        // FUSE names the thread that asks; the resolver finds its process.
-        let tid = rustix::thread::gettid().as_raw_nonzero().get();
-        let uid = rustix::process::geteuid().as_raw();
-        let thread = threads.join(tid.to_string());
-        std::fs::create_dir_all(&thread).unwrap();
-        std::fs::write(
-            thread.join("status"),
-            format!("Name:\ttest\nTgid:\t{pid}\nUid:\t{uid}\t{uid}\t{uid}\t{uid}\n"),
-        )
-        .unwrap();
+        let tid = u32::try_from(rustix::thread::gettid().as_raw_nonzero().get()).unwrap();
+        text_editor_thread(&threads, pid, tid, uid);
         std::fs::write(&written, b"# Notes\n").unwrap();
         std::fs::write(&temporary, b"# Notes\nsaved atomically\n").unwrap();
         std::fs::rename(&temporary, &written).unwrap();
