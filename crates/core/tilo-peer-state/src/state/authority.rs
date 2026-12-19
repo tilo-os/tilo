@@ -2922,6 +2922,9 @@ impl collab_types::ReceiptSurface for Both {
         let named = self.named.verb(action)?;
         (self.running.verb(action)? == named).then_some(named)
     }
+    fn produced_by(&self, action: &str) -> bool {
+        self.named.produced_by(action) && self.running.produced_by(action)
+    }
     fn action_name<'a>(&'a self, action: &str) -> Option<&'a str> {
         self.named.action_name(action)
     }

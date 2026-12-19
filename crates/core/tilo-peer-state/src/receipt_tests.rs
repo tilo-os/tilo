@@ -1985,7 +1985,7 @@ impl SurfaceSource for DevicesKind {
     ) -> Option<Arc<dyn ReceiptSurface>> {
         use tilo_workspace_service::workspaces::person_workspace::devices::Devices;
         let surface = tilo_resource::surface::surface_of::<Devices>();
-        Some(Arc::new(collab_types::surface::KindSurface(Arc::new(
+        Some(Arc::new(collab_types::surface::KindSurface::new(Arc::new(
             surface,
         ))))
     }
@@ -2115,7 +2115,7 @@ impl SurfaceSource for Published {
         let surface =
             serde_json::json!({ "kind": KIND, "label": "Test", "version": 1, "fields": self.0 });
         let surface = serde_json::from_value(surface).expect("a surface");
-        Some(Arc::new(collab_types::surface::KindSurface(Arc::new(
+        Some(Arc::new(collab_types::surface::KindSurface::new(Arc::new(
             surface,
         ))))
     }
@@ -2148,7 +2148,7 @@ impl SurfaceSource for ProbeFields {
             "verbs": [self.verbs],
         });
         let surface = serde_json::from_value(surface).expect("a surface");
-        Some(Arc::new(collab_types::surface::KindSurface(Arc::new(
+        Some(Arc::new(collab_types::surface::KindSurface::new(Arc::new(
             surface,
         ))))
     }
@@ -2246,7 +2246,7 @@ impl SurfaceSource for ArtworkKind {
         _: Option<&[u8; 32]>,
     ) -> Option<Arc<dyn ReceiptSurface>> {
         let surface = tilo_resource::surface::surface_of::<tilo_canvas_engine::model::Artwork>();
-        Some(Arc::new(collab_types::surface::KindSurface(Arc::new(
+        Some(Arc::new(collab_types::surface::KindSurface::new(Arc::new(
             surface,
         ))))
     }
@@ -2741,7 +2741,7 @@ impl SurfaceSource for NoticesVersioned {
             ],
         });
         let surface = serde_json::from_value(surface).expect("a surface");
-        Some(Arc::new(collab_types::surface::KindSurface(Arc::new(
+        Some(Arc::new(collab_types::surface::KindSurface::new(Arc::new(
             surface,
         ))))
     }
@@ -2808,7 +2808,7 @@ impl SurfaceSource for StatusBy {
             ],
         }))
         .expect("a surface");
-        Some(Arc::new(collab_types::surface::KindSurface(Arc::new(
+        Some(Arc::new(collab_types::surface::KindSurface::new(Arc::new(
             surface,
         ))))
     }
@@ -3000,7 +3000,7 @@ impl SurfaceSource for TerminalSession {
         _: Option<&str>,
         _: Option<&[u8; 32]>,
     ) -> Option<Arc<dyn ReceiptSurface>> {
-        Some(Arc::new(collab_types::surface::KindSurface(Arc::new(
+        Some(Arc::new(collab_types::surface::KindSurface::new(Arc::new(
             terminal_session(),
         ))))
     }

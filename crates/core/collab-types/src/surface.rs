@@ -255,7 +255,41 @@ pub use tilo_actions::surface::{field_editable, field_editable_at, record_unit_e
 
 /// One resource kind of a surface file, as receipt decides against it.
 #[derive(Clone, Debug)]
-pub struct KindSurface(pub Arc<Surface>);
+pub struct KindSurface {
+    resource: Arc<Surface>,
+    /// Store actions on other resources in the same file that return this kind.
+    producers: Vec<String>,
+}
+
+impl KindSurface {
+    /// A single declaration, with no other resources to produce it.
+    #[must_use]
+    pub fn new(resource: Arc<Surface>) -> Self {
+        Self {
+            resource,
+            producers: Vec::new(),
+        }
+    }
+
+    fn from_file(file: &SurfaceFile, resource: &Surface) -> Self {
+        let producers = file
+            .resources
+            .iter()
+            .filter(|owner| owner.kind != resource.kind)
+            .flat_map(|owner| &owner.verbs)
+            .filter(|verb| {
+                verb.kind == ActionKind::Undoable
+                    && matches!(verb.returns.as_ref().map(|answer| &answer.ty),
+                    Some(FieldType::Resource(kind)) if kind == &resource.kind)
+            })
+            .map(|verb| verb.id.clone())
+            .collect();
+        Self {
+            resource: Arc::new(resource.clone()),
+            producers,
+        }
+    }
+}
 
 /// The storage patterns of a surface's unit fields: the keys a write falls under from the
 /// record's root, `*` for any item, spelled as `tilo_resource::footprint` indexes them. A unit
@@ -323,26 +357,36 @@ impl KindSurface {
     /// Every unit of the resource, items as [`ANY_ITEM`], and the record.
     fn every_unit(&self) -> Vec<UnitPath> {
         let mut units = vec![Vec::new()];
-        units.extend(self.0.fields.iter().filter(|field| field.unit).map(unit_of));
+        units.extend(
+            self.resource
+                .fields
+                .iter()
+                .filter(|field| field.unit)
+                .map(unit_of),
+        );
         units
     }
 }
 
 impl ReceiptSurface for KindSurface {
     fn kind(&self) -> &str {
-        &self.0.kind
+        &self.resource.kind
     }
 
     fn verb(&self, action: &str) -> Option<(ActionKind, Option<String>)> {
-        self.0
+        self.resource
             .verbs
             .iter()
             .find(|verb| verb.id == action)
             .map(|verb| (verb.kind, verb.field.clone()))
     }
 
+    fn produced_by(&self, action: &str) -> bool {
+        self.producers.iter().any(|id| id == action)
+    }
+
     fn action_name<'a>(&'a self, action: &str) -> Option<&'a str> {
-        self.0
+        self.resource
             .verbs
             .iter()
             .find(|verb| verb.id == action)
@@ -356,27 +400,27 @@ impl ReceiptSurface for KindSurface {
             // one that could not refuses the edit whenever a read-only field sits anywhere in
             // it. A field kept as its own unit is not in the record unit, and the fields inside
             // such a unit are its own.
-            record_unit_editable(&self.0.fields)
+            record_unit_editable(&self.resource.fields)
         } else {
             // An edit inside a field (an outbox entry settled, a map's key) edits the field it
             // reaches, as the app offers it.
-            self.0.editable(path)
+            self.resource.editable(path)
         }
     }
 
     fn names_field(&self, path: &[PathStep]) -> bool {
         // A write of a root key the surface names no field for is judged by nothing it declares,
         // as at the store: only the fields it lists are its type's to guard.
-        tilo_actions::surface::field_at(&self.0.fields, path).is_some()
+        tilo_actions::surface::field_at(&self.resource.fields, path).is_some()
     }
 
     fn footprint(&self, action: &ClaimedAction) -> Vec<UnitPath> {
         match action {
             ClaimedAction::Verb { action, item } => {
-                self.0.footprint(&action.action, item.as_deref())
+                self.resource.footprint(&action.action, item.as_deref())
             }
             ClaimedAction::Edit { path, .. } if path.is_empty() => self.every_unit(),
-            ClaimedAction::Edit { path, .. } => vec![self.0.edit_unit(path)],
+            ClaimedAction::Edit { path, .. } => vec![self.resource.edit_unit(path)],
             ClaimedAction::Group(members) => {
                 // A store's change names the verb it was written under, and its whole-record
                 // edit bounds itself by the units that verb declares: the verb's own member
@@ -408,11 +452,11 @@ impl ReceiptSurface for KindSurface {
     }
 
     fn outboxes(&self) -> Vec<UnitPath> {
-        queue_units(&self.0.fields)
+        queue_units(&self.resource.fields)
     }
 
     fn units(&self) -> Vec<Vec<String>> {
-        unit_patterns(&self.0.fields)
+        unit_patterns(&self.resource.fields)
     }
 }
 
@@ -510,7 +554,7 @@ impl SurfaceSource for ContentSurfaces {
         let known = crate::app_surface::Surfaces::process();
         if let Some(kind) = kind.or_else(|| system_kind_of(known, document)) {
             if let Some(kept) = known.system_resource(document.app, kind) {
-                return Some(Arc::new(KindSurface(kept)));
+                return Some(Arc::new(KindSurface::new(kept)));
             }
             if known.keeps_system(kind) {
                 return None;
@@ -523,10 +567,10 @@ impl SurfaceSource for ContentSurfaces {
         }
         let file = self.file(document, named)?;
         let surface = match kind {
-            Some(kind) => file.resource(kind)?.clone(),
-            None => file.own_resource()?.clone(),
+            Some(kind) => file.resource(kind)?,
+            None => file.own_resource()?,
         };
-        let judged = Arc::new(KindSurface(Arc::new(surface)));
+        let judged = Arc::new(KindSurface::from_file(&file, surface));
         self.parsed
             .lock_recover()
             .judged
@@ -650,6 +694,75 @@ field = "comments"
 params = []
 writes = ["document", "comments.*"]
 "#;
+
+    #[test]
+    fn placing_a_returned_record_requires_its_own_edit_grant() {
+        use crate::claim::{ChangeClaim, name_record_kinds};
+        use crate::receipt::{Allows, Receipt, ReceiptRefusal, check_claims_by_kind};
+
+        let decide = |verb: &str, document: &str, readonly: bool, allows: &Allows<'_>| {
+            let json = canonical(&serde_json::json!({"resources": [
+                {"kind":"Notebook","label":"Notebook","version":1,"verbs":[
+                    {"id":"create","label":"New note","kind":"undoable","returns":{"type":{"resource":"Note"}}}
+                ]},
+                {"kind":"Note","label":"Note","version":1,"fields":[
+                    {"owner":"Note","path":"title","title":"Title","stored":"value","type":"text","readonly":readonly}
+                ]}
+            ]}));
+            let hash = *blake3::hash(json.as_bytes()).as_bytes();
+            let source = Arc::new(ContentSurfaces::new(move |_, _| {
+                Some(json.as_bytes().to_vec())
+            }));
+            let doc = WrittenDocument {
+                workspace: "w",
+                app: "notes",
+                document,
+            };
+            let mut claims = [ChangeClaim {
+                change: [1; 32],
+                action: ClaimedAction::store_write(verb),
+                units: vec![vec![]],
+                invoker: None,
+                call: None,
+            }];
+            name_record_kinds(
+                &mut claims,
+                &BTreeMap::from([([1; 32], ["Note".to_owned()].into())]),
+            );
+            if verb == "create" && !readonly && crate::placed_owner(document).is_some() {
+                let sender = crate::receipt::Surfaces::from_source(source.clone());
+                let sent = sender.with_footprints(&doc, None, Some(&hash), claims.to_vec());
+                assert_eq!(sent[0].units, claims[0].units);
+            }
+            check_claims_by_kind(
+                &claims,
+                &doc,
+                None,
+                false,
+                &|kind| source.surface(&doc, kind, Some(&hash)),
+                allows,
+            )
+        };
+        let allow: &Allows<'_> = &|_, _, _| true;
+        let placed = "*/notebook#0";
+        assert_eq!(decide("create", placed, false, allow), Ok(Receipt::Admit));
+        assert!(matches!(
+            decide("create", placed, false, &|_, node, _| !node
+                .to_string()
+                .contains("field-edit")),
+            Err(ReceiptRefusal::NotGranted { .. })
+        ));
+        for (verb, document, readonly) in [
+            ("other", placed, false),
+            ("create", placed, true),
+            ("create", "*/Note/one~0", false),
+        ] {
+            assert!(matches!(
+                decide(verb, document, readonly, allow),
+                Err(ReceiptRefusal::OutsideFootprint { .. })
+            ));
+        }
+    }
 
     fn surfaces() -> (ContentSurfaces, [u8; 32]) {
         let kept = tilo_surface_compile::compile(FILE).expect("the fixture is a surface");

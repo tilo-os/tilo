@@ -97,6 +97,10 @@ pub trait ReceiptSurface {
     /// tree (a comment verb under the comments it writes), or `None` when
     /// the app publishes no such verb.
     fn verb(&self, action: &str) -> Option<(ActionKind, Option<String>)>;
+    /// Whether another kind in this package declares an action returning this kind.
+    fn produced_by(&self, _action: &str) -> bool {
+        false
+    }
     /// The name the app publishes `action` under to the workspace's policy, where a change
     /// records its declaration id instead: a tilolang app keeps an action's id across a rename,
     /// while programs and grants name it as the catalogue publishes it. Its own id where the app
@@ -530,6 +534,16 @@ pub fn label(action: &ClaimedAction) -> String {
     }
 }
 
+/// A notebook's create action places a Note. The verb belongs to the
+/// notebook, so it declares no units on the Note. It can place the result
+/// only as an editable record, never write its separate content or units.
+fn places_result(document: &WrittenDocument<'_>, surface: &dyn ReceiptSurface, verb: &str) -> bool {
+    crate::placed_owner(document.document).is_some()
+        && surface.produced_by(verb)
+        && surface.verb(verb).is_none()
+        && surface.editable(&[])
+}
+
 /// Decide the claims of a received op on `record`.
 ///
 /// - `changes`: the hashes of the changes the payload carries, when the
@@ -647,10 +661,16 @@ pub fn check_claims(
                 ActionKind::Outside if queued_nothing => ActionKind::Undoable,
                 kind => kind,
             };
-            // A store's whole-record edit grants nothing beside its verb, and the group's
-            // footprint above bounds what it wrote.
-            if store_member && !matches!(member, ClaimedAction::Verb { .. }) {
-                continue;
+            // An action grant alone must never let its holder overwrite an
+            // existing result. Check the edit grant on that record as well.
+            match (store_verb, member) {
+                (Some(verb), ClaimedAction::Edit { .. })
+                    if places_result(document, surface, verb) =>
+                {
+                    footprint.push(Vec::new());
+                }
+                (Some(_), ClaimedAction::Edit { .. }) => continue,
+                _ => footprint.extend(surface.footprint(member)),
             }
             claim_allowed(
                 (nodes, claim),
@@ -659,7 +679,6 @@ pub fn check_claims(
                 kind,
                 allows,
             )?;
-            footprint.extend(surface.footprint(member));
         }
         if let Some(unit) = crate::surface::uncovered(&footprint, &claim.units) {
             return Err(ReceiptRefusal::OutsideFootprint {
@@ -767,6 +786,14 @@ impl Surfaces {
             };
             for member in group {
                 let units = footprints.entry(member.change).or_default();
+                if member
+                    .action
+                    .store_verb()
+                    .is_some_and(|verb| places_result(document, &*surface, verb))
+                    && !units.contains(&Vec::new())
+                {
+                    units.push(Vec::new());
+                }
                 for unit in surface.footprint(&member.action) {
                     if !units.contains(&unit) {
                         units.push(unit);
@@ -1692,6 +1719,9 @@ impl ReceiptSurface for AllowedUnits<'_> {
     }
     fn verb(&self, action: &str) -> Option<(ActionKind, Option<String>)> {
         self.of.verb(action)
+    }
+    fn produced_by(&self, action: &str) -> bool {
+        self.of.produced_by(action)
     }
     fn editable(&self, path: &[PathStep]) -> bool {
         self.of.editable(path)
