@@ -1283,6 +1283,248 @@ fn tasks_opens_the_latest_undated_task_directly_from_today() {
     assert!(tilolang_web::web_close_app(h));
 }
 
+mod task_detail_input {
+    use super::*;
+    use serde_json::json;
+
+    fn detail() -> (u32, String) {
+        let home = open(
+            &files_json(&app_files()),
+            "apps/tl/tasks",
+            r#"{"scenario":"an open inbox","width":1440,"height":900}"#,
+        );
+        let h = handle(&home);
+        let row = home
+            .get("body")
+            .expect("home")
+            .as_str()
+            .expect("Tasks home")
+            .split_once("class=\"w-list-row interactive\"")
+            .expect("recent task")
+            .1
+            .split_once('>')
+            .expect("row attributes")
+            .0;
+        let opened = fire(h, row);
+        let body = opened
+            .get("body")
+            .expect("detail")
+            .as_str()
+            .expect("detail page");
+        assert!(body.contains("Pick up the prints"));
+        (h, body.to_owned())
+    }
+
+    fn control<'a>(body: &'a str, placeholder: &str) -> &'a str {
+        body.split("<textarea ")
+            .skip(1)
+            .filter_map(|s| s.split_once('>').map(|v| v.0))
+            .find(|tag| tag.contains(&format!("placeholder=\"{placeholder}\"")))
+            .expect("bound detail control")
+    }
+
+    fn attr<'a>(tag: &'a str, name: &str) -> &'a str {
+        tag.split_once(&format!("{name}=\""))
+            .expect("bound attribute")
+            .1
+            .split_once('"')
+            .expect("attribute close")
+            .0
+    }
+
+    fn edit(h: u32, tag: &str, text: &str) -> Json {
+        let cmd = json!({"kind":"edit", "key":attr(tag, "data-k"), "text":text, "mode":"edit"});
+        let out = command(h, &cmd);
+        assert_eq!(out.get("ok"), Some(&Json::Bool(true)), "edit failed");
+        out
+    }
+
+    #[test]
+    fn title_keeps_every_suffix_for_the_same_task() {
+        let (h, mut body) = detail();
+        let initial = control(&body, "Enter task title");
+        assert!(initial.contains("data-single-line"));
+        let resource = attr(initial, "data-record").to_owned();
+        let field = attr(initial, "data-field").to_owned();
+        assert_eq!(field, "oidkt4g5");
+        let mut typed = String::new();
+        for ch in "Check the Aster shelter".chars() {
+            typed.push(ch);
+            let out = edit(h, control(&body, "Enter task title"), &typed);
+            body = out["body"].as_str().expect("render").to_owned();
+            assert!(body.contains(&format!(">{typed}</textarea>")));
+            let calls = out["pressed"].as_array().expect("outgoing actions");
+            assert_eq!(calls.len(), 1, "one title action at {typed}");
+            let call = calls.first().expect("title edit");
+            assert_eq!(call["resource"], resource);
+            assert_eq!(call["action"], "edit-text");
+            assert_eq!(call["argument"], json!({"field":field,"value":typed}));
+        }
+        assert!(tilolang_web::web_close_app(h));
+    }
+
+    fn command(h: u32, cmd: &Json) -> Json {
+        serde_json::from_str(&tilolang_web::web_act(h, &cmd.to_string())).expect("reply")
+    }
+
+    fn paragraph(tag: &str, before: &str, text: &str) -> Json {
+        json!({"kind":"edit", "key":attr(tag,"data-k"), "mode":"edit", "text":text,
+            "note":{"record":attr(tag,"data-record"),"field":attr(tag,"data-field"),"before":before}})
+    }
+
+    fn todo(h: u32, body: &str) -> Json {
+        let select = body
+            .split("<select ")
+            .skip(1)
+            .filter_map(|s| s.split_once("</select>").map(|v| v.0))
+            .find(|tag| tag.contains("aria-label=\"Status\""))
+            .expect("status");
+        assert!(select.contains("selected>Backlog</option>"));
+        let option = select
+            .split_once(">Todo</option>")
+            .expect("Todo")
+            .0
+            .rsplit_once("<option ")
+            .expect("option")
+            .1;
+        edit(h, select, attr(option, "value"))
+    }
+
+    #[test]
+    fn a_description_is_saved_before_moving_to_todo() {
+        let (h, first) = detail();
+        let title = control(&first, "Enter task title");
+        let resource = attr(title, "data-record");
+        let titled = edit(h, title, "Check the Aster shelter");
+        let notes = control(titled["body"].as_str().expect("detail"), "Add notes");
+        let text = "Check trail markers.";
+        assert_eq!(attr(notes, "data-field"), "ftjnco6i");
+        let written = command(h, &paragraph(notes, "", text));
+        let shown = written["body"].as_str().expect("detail");
+        assert!(shown.contains(text));
+        let moved = todo(h, shown);
+        let shown = moved["body"].as_str().expect("Todo");
+        assert!(shown.contains("selected>Todo</option>"));
+        assert!(shown.contains(">Check the Aster shelter</textarea>"));
+        assert!(shown.contains(text));
+        let call = &moved["pressed"][0];
+        assert_eq!(call["action"], "edit-text");
+        assert_eq!(
+            call["argument"],
+            json!({"field":"2xssorsk","value":"ecladcck"})
+        );
+        assert_eq!(call["resource"], resource);
+        assert_eq!(
+            written["pressed"],
+            json!([{"resource":resource,"action":"edit-block",
+            "argument":{"block":"ftjnco6i.0","before":"","text":text}}])
+        );
+        assert!(tilolang_web::web_close_app(h));
+    }
+
+    #[test]
+    fn a_visible_task_description_is_offered_to_its_own_record() {
+        let (h, body) = detail();
+        let title = control(&body, "Enter task title");
+        let record = attr(title, "data-record");
+        let titled = edit(h, title, "Check the Aster shelter");
+        let mut body = titled["body"].as_str().expect("task detail").to_owned();
+        let mut before = String::new();
+        for ch in "Look for the old blue sign at the fork.".chars() {
+            let notes = control(&body, "Add notes");
+            assert!(notes.contains("w-block-editor"));
+            let field = attr(notes, "data-field");
+            let text = format!("{before}{ch}");
+            let out = command(h, &paragraph(notes, &before, &text));
+            assert_eq!(out["ok"], true, "{}", out["message"]);
+            assert_eq!(
+                out["pressed"],
+                json!([{"resource":record,"action":"edit-block",
+                "argument":{"block":format!("{field}.0"), "before":before, "text":text}}])
+            );
+            body = out["body"].as_str().expect("render").to_owned();
+            assert!(body.contains(&format!(">{text}</textarea>")));
+            assert!(body.contains(">Check the Aster shelter</textarea>"));
+            before = text;
+        }
+        let notes = control(&body, "Add notes");
+        let second = command(h, &paragraph(notes, &before, "Check trail markers."));
+        assert_eq!(second["pressed"][0]["argument"]["before"], before);
+        assert_eq!(
+            second["pressed"][0]["argument"]["text"],
+            "Check trail markers."
+        );
+        assert!(tilolang_web::web_close_app(h));
+    }
+
+    #[test]
+    fn a_stale_task_gesture_cannot_follow_the_selected_row() {
+        let page = open(
+            &files_json(&app_files()),
+            "apps/tl/tasks",
+            r#"{"scenario":"an open inbox","width":1440,"height":900}"#,
+        );
+        let h = handle(&page);
+        let home = page["body"].as_str().expect("home");
+        let inbox = home
+            .split_once(">Open inbox</span>")
+            .expect("Inbox")
+            .0
+            .rsplit_once("<button")
+            .expect("shortcut")
+            .1;
+        let list = fire(h, inbox);
+        let rows = list["body"].as_str().expect("list");
+        let list_key = attr(
+            rows.split_once("class=\"w-vlist\"").expect("list").1,
+            "data-k",
+        );
+        let mut keys = rows
+            .split("class=\"w-list-item\"")
+            .skip(1)
+            .map(|row| attr(row, "data-k"));
+        let first = keys.next().expect("first row");
+        let second = keys.next().expect("second row");
+        let open_row = |row: &str| {
+            command(
+                h,
+                &json!({"kind":"fire","event":"opened","key":list_key,"row":row}),
+            )
+        };
+        let detail = open_row(second);
+        let body = detail["body"].as_str().expect("task detail");
+        let notes = control(body, "Add notes");
+        let record = attr(notes, "data-record");
+        let mut stale = paragraph(notes, "", "Check trail markers.");
+        let mut wrong = stale.clone();
+        wrong["note"]["field"] = attr(control(body, "Enter task title"), "data-field").into();
+        assert_eq!(command(h, &wrong)["ok"], false);
+        let edited = command(h, &stale);
+        assert_eq!(edited["ok"], true);
+        let next = open_row(first);
+        let opened = next["body"].as_str().expect("second task");
+        assert!(opened.contains(">Return the library books</textarea>"));
+        let other = control(opened, "Add notes");
+        assert_ne!(attr(other, "data-record"), record);
+        stale["key"] = attr(other, "data-k").into();
+        assert_eq!(command(h, &stale)["ok"], false);
+        let clean = command(h, &paragraph(other, "", ""));
+        assert_eq!(clean["ok"], true);
+        assert_eq!(clean["pressed"], json!([]));
+        assert!(
+            !clean["body"]
+                .as_str()
+                .expect("second task")
+                .contains("Check trail markers.")
+        );
+        let returned = open_row(second);
+        let shown = returned["body"].as_str().expect("original task");
+        assert!(shown.contains(">Check trail markers.</textarea>"));
+        assert_eq!(attr(control(shown, "Add notes"), "data-record"), record);
+        assert!(tilolang_web::web_close_app(h));
+    }
+}
+
 #[test]
 fn tasks_opens_a_live_inbox_row_and_returns_to_the_same_list() {
     let files = files_json(&app_files());

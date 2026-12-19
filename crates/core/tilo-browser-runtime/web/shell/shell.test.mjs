@@ -21,6 +21,8 @@ import {
   issueWorkspaceInvitation,
   inviteWaitingPerson,
   mergePendingEdits,
+  paragraphOrigin,
+  sendParagraph,
   parseTargetApp,
   resolveSettingsPane,
   refreshTimeWidgets,
@@ -65,6 +67,84 @@ test('mergePendingEdits coalesces same target and keeps distinct targets', () =>
   assert.equal(merged[0].resource, 'r2');
   assert.equal(merged[1].resource, 'r1');
   assert.equal(merged[1].argument.text, 'hello');
+});
+
+test('Tasks captures the displayed text of its bound note before typing', () => {
+  const record = 'tl:so.tilo.tasks:root-list/first';
+  const field = 'ftjnco6i';
+  const control = {dataset:{record, field}, value:'Look'};
+  const origin = paragraphOrigin('so.tilo.tasks', control);
+  control.value = 'Look for the old blue sign at the fork.';
+  assert.deepEqual(origin, {record, field, before:'Look'});
+  control.dataset.field = 'c5pgzhqt'; // Project.notes
+  assert.equal(paragraphOrigin('so.tilo.tasks', control), null);
+  assert.equal(paragraphOrigin('so.tilo.notes', control).before, control.value);
+});
+
+test('Tasks sends the final title and one qualified passage to the edited task', async () => {
+  const app = 'so.tilo.tasks';
+  const record = 'tl:so.tilo.tasks:root-list/first';
+  const field = 'ftjnco6i';
+  const body = 'Look for the old blue sign at the fork.';
+  const edit = text => ({action:'edit-text', resource:record, argument:{field:'oidkt4g5', value:text}});
+  const title = edit('Check the Aster shelter');
+  const draft = {field, record, sequence:{refused:false}};
+  const passage = (before, text) => ({action:'edit-block', resource:record, _note:draft,
+    argument:{block:field + '.0', before, text}});
+  const first = passage('', 'Look');
+  const suffix = passage('Look', body);
+  const pending = mergePendingEdits([edit('Check the Aster sh')], [title, first, suffix]);
+  // A separate gesture in between must keep the original action order.
+  assert.deepEqual(mergePendingEdits([first], [title, suffix]), [first, title, suffix]);
+  assert.deepEqual(pending, [title, passage('', body)]);
+  const sent = [];
+  const client = createWorkspaceClient({actions:{
+    async catalogue({provider, target}) { return {rows:[{provider, address:target}]}; },
+    async once(target, argument) {
+      sent.push([target.address, argument]);
+      return {state:'succeeded'};
+    },
+  }});
+  try {
+    await client.invoke(app, title.action, title.argument, {resource:record});
+    await sendParagraph(client, app, pending[1], record, () => true);
+    assert.deepEqual(sent, [
+      [{resource:record, action:'edit-text'}, title.argument],
+      [{resource:record, action:'edit-block'}, {block:record + '#' + field + '.0', before:'', text:body}],
+    ]);
+  } finally { client.dispose(); }
+});
+
+test('Tasks refuses a changed paragraph target and never retries a cancelled save', async () => {
+  const app = 'so.tilo.tasks';
+  const record = 'tl:so.tilo.tasks:root-list/first';
+  const field = 'ftjnco6i';
+  const p = {action:'edit-block', resource:record, _note:{field, record},
+    argument:{block:field + '.0', before:'', text:'Check trail markers.'}};
+  let receiver = 'tl:so.tilo.tasks:root-list/second';
+  let connected = true;
+  let switchWorkspace = false;
+  let sends = 0;
+  const client = createWorkspaceClient({actions:{
+    async catalogue({provider, target}) {
+      if (switchWorkspace) connected = false;
+      return {rows:[{provider, address:{...target, resource:receiver}}]};
+    },
+    async once() { sends++; return {state:'accepted', invocation:'local'}; },
+    async observe() { return {state:'cancelled', message:'Edit cancelled'}; },
+  }});
+  const save = () => sendParagraph(client, app, p, record, () => connected);
+  try {
+    await assert.rejects(save());
+    receiver = record;
+    switchWorkspace = true;
+    await assert.rejects(save());
+    assert.equal(sends, 0);
+    switchWorkspace = false;
+    connected = true;
+    await assert.rejects(save(), /Edit cancelled/);
+    assert.equal(sends, 1);
+  } finally { client.dispose(); }
 });
 
 test('one note can have several changed paragraphs and a title in the same save', () => {

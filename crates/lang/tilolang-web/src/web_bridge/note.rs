@@ -34,9 +34,12 @@ impl WebUiPage {
         let (level, node) = self.window.find_node(key).ok_or(CHANGED)?;
         let binding = node.binding.as_ref().ok_or(CHANGED)?;
         let instance = &self.protocol.instance;
-        if instance.app() != "so.tilo.notes"
-            || node.kind.rsplit('.').next() != Some("BlockEditor")
-            || binding.kind.as_deref() != Some("tl.so.tilo.notes.Note")
+        let body = match (instance.app(), binding.kind.as_deref()) {
+            ("so.tilo.notes", Some("tl.so.tilo.notes.Note")) => "body",
+            ("so.tilo.tasks", Some("tl.so.tilo.tasks.Task")) if heading.is_none() => "notes",
+            _ => return Err(CHANGED.to_owned()),
+        };
+        if node.kind.rsplit('.').next() != Some("BlockEditor")
             || self.window.active_form().is_some()
             || self.window.active_ask().is_some()
         {
@@ -54,7 +57,7 @@ impl WebUiPage {
             || view.borrow().capture_protected()
             || !host.reads_for(host.viewer())(&at)
             || !type_of(&host, &at.ty)
-                .is_some_and(|ty| ty.fields.iter().any(|f| f.id == field && f.name == "body"))
+                .is_some_and(|ty| ty.fields.iter().any(|f| f.id == field && f.name == body))
         {
             return Err(CHANGED.to_owned());
         }

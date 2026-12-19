@@ -5019,18 +5019,7 @@ export function mountTilolangApp({
     if (draft.sequence.refused) throw new Error(unsavedNote);
     const connected = () => draft.person && draft.workspace && sameSession(draft)
       && draft.peer.resourceScope?.workspace === draft.workspace;
-    if (!connected()) throw new Error('Notes is disconnected. Copy your edit before leaving.');
-    if (!resource.startsWith('tl:so.tilo.notes:') || !resource.includes('/')) {
-      throw new Error('The note changed. Copy your edit before reopening it.');
-    }
-    const target = await client.resolveTarget('so.tilo.notes', p.action, {resource});
-    if (!connected() || target?.provider !== 'so.tilo.notes'
-        || target.address?.resource !== resource || target.address.action !== p.action) {
-      throw new Error('You can’t save this note here. Copy your edit before leaving.');
-    }
-    // Creation can promote a provisional id. Qualify the paragraph only after
-    // resolving the final receiver, without rewriting any of its words.
-    return client.invoke(target, {...p.argument, block: `${resource}#${p.argument.block}`});
+    return sendParagraph(client, resolvedAppId, p, resource, connected);
   }
 
   function finishQuestion(draft, sent) {
@@ -7866,15 +7855,16 @@ export function mountTilolangApp({
       return;
     }
     const target = boundEditor(event.target);
-    if (resolvedAppId === 'so.tilo.notes' && target.matches?.(noteEditor)) {
-      if (retirePreviousNoteEditor()) {
-        event.preventDefault();
-        return;
-      }
-      deferredProse.delete(target);
-      deferredParagraphs.delete(target);
-      noteBefore.set(target, {record: target.dataset.record, field: target.dataset.field, before: target.value});
+    if (!target.matches?.(noteEditor)) return;
+    if (resolvedAppId === 'so.tilo.notes' && retirePreviousNoteEditor()) {
+      event.preventDefault();
+      return;
     }
+    const origin = paragraphOrigin(resolvedAppId, target);
+    if (!origin) return;
+    deferredProse.delete(target);
+    deferredParagraphs.delete(target);
+    noteBefore.set(target, origin);
   });
   surface.addEventListener('input', ev => {
     const el = boundEditor(ev.target);
@@ -7938,6 +7928,14 @@ export function mountTilolangApp({
     if (bind === 'splice' || bind === 'edit') {
       const origin = noteBefore.get(el);
       noteBefore.delete(el);
+      if (client?.peer && taskNotes(resolvedAppId, el.dataset.field) && el.matches(noteEditor)) {
+        // Never show a local-only rich edit when the browser supplied no base.
+        if (!origin || origin.record !== el.dataset.record || origin.field !== el.dataset.field) {
+          onToast(unsavedNote);
+          return;
+        }
+        if (origin.before === el.value) return;
+      }
       let note = null;
       if (origin && client?.peer) {
         const {peer, workspace} = client;
@@ -8943,6 +8941,33 @@ export async function hydratePlatformReadings({
       refused: '',
     });
   } catch {}
+}
+
+// Task.notes has a stable field id in apps/tl/tasks/app.ids. Project.notes
+// uses another field. The running package checks the actual type and binding.
+const taskNotes = (app, field) => app === 'so.tilo.tasks' && field === 'ftjnco6i';
+
+export function paragraphOrigin(app, control) {
+  const {record, field} = control.dataset;
+  if (app !== 'so.tilo.notes' && !taskNotes(app, field)) return null;
+  return {record, field, before:control.value};
+}
+
+export async function sendParagraph(client, app, p, resource, connected) {
+  if (!connected()) throw new Error('The workspace is disconnected. Copy your edit before leaving.');
+  if ((app !== 'so.tilo.notes' && (!taskNotes(app, p._note.field) || p.action !== 'edit-block'
+          || !p.argument.block.startsWith(p._note.field + '.') || p.resource !== p._note.record))
+      || !resource.startsWith(`tl:${app}:`) || !resource.includes('/')) {
+    throw new Error('The note changed. Copy your edit before reopening it.');
+  }
+  const target = await client.resolveTarget(app, p.action, {resource});
+  if (!connected() || target?.provider !== app
+      || target.address?.resource !== resource || target.address.action !== p.action) {
+    throw new Error('You can’t save this note here. Copy your edit before leaving.');
+  }
+  // Creation can promote a provisional id. Qualify the paragraph only after
+  // resolving the final receiver, without rewriting any of its words.
+  return client.invoke(target, {...p.argument, block: `${resource}#${p.argument.block}`});
 }
 
 /**

@@ -2266,6 +2266,154 @@ action ran(b: Bridge, at: Text) {
         }
     }
 
+    mod task_detail {
+        use super::*;
+        use serde_json::{Value, json};
+        use tilo_workspace_service::workspaces::fixtures::{
+            decide_as_a_daemon, install_app, test_host_holding,
+        };
+
+        const TITLE: &str = "Check the Aster shelter";
+        const BODY: &str = "Look for the old blue sign at the fork.";
+        const NEXT: &str = "Check trail markers.";
+
+        struct Detail<'a> {
+            ws: &'a Workspaces,
+            caller: &'a Caller,
+            record: String,
+        }
+
+        impl Detail<'_> {
+            async fn call(&self, action: &str, args: Value) -> Result<Option<Value>, String> {
+                let target = tilo_actions::remote::RemoteActionTarget {
+                    provider: TASKS.to_owned(),
+                    address: tilo_actions::ActionAddress::new(self.record.clone(), action),
+                };
+                let request = InvokeRequest::plain(target, args.as_object().unwrap().clone());
+                run_app(self.ws, self.caller, TASKS, request)
+                    .await
+                    .map(|out| out.value)
+            }
+
+            async fn fields(&self) -> Value {
+                let got = self.call("read", json!({})).await.unwrap().unwrap();
+                assert_eq!(got["kind"], "tl.so.tilo.tasks.Task");
+                got["fields"].clone()
+            }
+
+            async fn check(&self, title: &str, body: &str, status: &str) {
+                let fields = self.fields().await;
+                assert_eq!(fields["title"], title);
+                assert_eq!(fields["notes"], body);
+                assert_eq!(fields["status"]["variant"], status);
+            }
+
+            async fn change(&self) -> String {
+                let fields = built_in(TASKS).unwrap().unwrap().field_names("Task");
+                let field = |name| fields.iter().find(|(_, v)| v.as_str() == name).unwrap().0;
+                let block = format!("{}#{}.0", self.record, field("notes"));
+                // Keep the title editable when the previous prefix already reached storage.
+                for title in ["Check the Aster sh", TITLE] {
+                    self.call("edit-text", json!({"field":field("title"),"value":title}))
+                        .await
+                        .unwrap();
+                    self.check(title, "", "backlog").await;
+                }
+                self.call("edit-block", json!({"block":block,"before":"","text":BODY}))
+                    .await
+                    .unwrap();
+                self.check(TITLE, BODY, "backlog").await;
+                self.call(
+                    "edit-text",
+                    json!({"field":field("status"),"value":"ecladcck"}),
+                )
+                .await
+                .unwrap();
+                self.check(TITLE, BODY, "todo").await;
+                block
+            }
+
+            async fn replace_paragraph(&self, block: &str) {
+                self.call(
+                    "edit-block",
+                    json!({"block":block,"before":BODY,"text":NEXT}),
+                )
+                .await
+                .unwrap();
+                self.check(TITLE, NEXT, "todo").await;
+                let before = self.fields().await;
+                let stale = self
+                    .call(
+                        "edit-block",
+                        json!({"block":block,"before":BODY,"text":"Closed"}),
+                    )
+                    .await
+                    .unwrap_err();
+                assert!(stale.contains("passage changed"));
+                assert_eq!(self.fields().await, before);
+                self.check(TITLE, NEXT, "todo").await;
+            }
+        }
+
+        #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+        async fn paragraph_survives_status_change_and_reopening() {
+            decide_as_a_daemon();
+            let dir = tempfile::tempdir().unwrap();
+            let (device, owner) = hosting_device();
+            let keys = Arc::default();
+            let server = test_host_holding(dir.path(), &device, &owner, Arc::clone(&keys)).await;
+            let ws = server.workspaces();
+            let setup = |ws: &Workspaces| {
+                ws.provide_tilolang(crate::host()).unwrap();
+                tilo_app_host::test_support::decide_record_reads(ws);
+                declare(ws, TASKS);
+                register(ws);
+            };
+            setup(ws);
+            let team = ws.create("Aster").await.unwrap().workspace;
+            install_app(ws, &team, TASKS).await.unwrap();
+            let caller = Caller::authenticated(owner.user_public_key, owner.device_public_key)
+                .in_workspace(team.clone());
+            let made = calls::call(ws, &caller, TASKS, "new_task", json!({"title":"Check"}))
+                .await
+                .unwrap();
+            let record = made
+                .resources
+                .into_iter()
+                .find(|id| id.starts_with("tl:so.tilo.tasks:"))
+                .unwrap();
+            let task = Detail {
+                ws,
+                caller: &caller,
+                record: record.clone(),
+            };
+            task.check("Check", "", "backlog").await;
+            let block = task.change().await;
+            let mut saved = task.fields().await;
+            server.shutdown().await;
+
+            for expected in [BODY, NEXT] {
+                let server =
+                    test_host_holding(dir.path(), &device, &owner, Arc::clone(&keys)).await;
+                let ws = server.workspaces();
+                setup(ws);
+                ws.workspace(&team).await.unwrap();
+                let task = Detail {
+                    ws,
+                    caller: &caller,
+                    record: record.clone(),
+                };
+                task.check(TITLE, expected, "todo").await;
+                assert_eq!(task.fields().await, saved);
+                if expected == BODY {
+                    task.replace_paragraph(&block).await;
+                    saved = task.fields().await;
+                }
+                server.shutdown().await;
+            }
+        }
+    }
+
     type NoteFields = std::collections::BTreeMap<
         (String, String),
         std::collections::BTreeMap<String, serde_json::Value>,
