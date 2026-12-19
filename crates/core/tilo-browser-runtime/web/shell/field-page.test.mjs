@@ -5714,6 +5714,39 @@ async function hostedConversationFixture(t, options = {}) {
   return tab;
 }
 
+test('tree arrows and peer carets follow theme travel and reduced motion', async t => {
+  const tab = await hostedConversationFixture(t);
+  for (const reduced of [false,true]) {
+    await tab.send('Emulation.setEmulatedMedia', {features:[
+      {name:'prefers-reduced-motion',value:reduced ? 'reduce' : 'no-preference'},
+    ]});
+    for (const travel of [0, 50, 160]) {
+      const result = await tab.evaluate(`(async () => {
+        document.body.innerHTML = '<div class="tilo-view" style="--tilo-move:${travel}ms;--tilo-settle:ease-out">' +
+          '<div role="treeitem"><button data-t="fold:a"></button><button data-t="fold:b" dir="rtl"></button></div>' +
+          '<div class="tilo-presence-caret" style="left:2px"></div></div>';
+        const arrows = [...document.querySelectorAll('[data-t]')];
+        const caret = document.querySelector('.tilo-presence-caret');
+        const direction = b => {
+          const m = new DOMMatrix(getComputedStyle(b,'::before').transform);
+          return m.m11 < 0 ? 'left' : m.m12 < 0 ? 'right' : 'down';
+        };
+        const closed = arrows.map(direction);
+        caret.getBoundingClientRect();
+        for (const b of arrows) b.ariaExpanded = 'true';
+        caret.style.left = '60px';
+        const motion = [...arrows,caret].map(node => node.getAnimations({subtree:true})
+          .find(a => ['transform','left'].includes(a.transitionProperty)));
+        const times = motion.map(a => a?.effect.getTiming().duration ?? 0);
+        for (const a of motion) a?.finish();
+        return [closed,arrows.map(direction),times];
+      })()`);
+      const duration = reduced ? 0 : travel;
+      assert.deepEqual(result, [['right','left'],['down','down'],[duration,duration,Math.min(duration,70)]]);
+    }
+  }
+});
+
 test('switches keep their focus and travel inside the track in both reading directions', async t => {
   const tab = await hostedConversationFixture(t);
   await tab.send('Emulation.setTouchEmulationEnabled', {enabled:true});
