@@ -8,7 +8,7 @@ import tempfile
 import time
 import unittest
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'dev'))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'tools/tests'))
 from hang import HANG_BOUND  # noqa: E402
@@ -34,6 +34,59 @@ def request():
             'minimum_free_bytes': 1024**3, 'stage_timeout_seconds': 600,
             'signing_response_timeout_seconds': 1800, 'prediction_stage_timeout_seconds': 3600,
             'publish_repository': 'registry.tilo.so/tilo/tilo-development'}
+
+
+def wait_for_descendant_exit(stat):
+    deadline = time.monotonic() + HANG_BOUND
+    while time.monotonic() < deadline:
+        try:
+            row = stat.read_text()
+        except (FileNotFoundError, ProcessLookupError):
+            # The child can be reaped before open or while procfs serves the read.
+            return
+        # A process name can itself contain spaces and closing parentheses.
+        identity, state = row.rsplit(') ', 1)
+        if not identity.startswith(f'{stat.parent.name} ('):
+            raise ValueError('unexpected descendant stat identity')
+        status, parent, *_ = state.split()
+        if len(status) != 1 or not parent.isdecimal():
+            raise ValueError('malformed descendant stat')
+        if status == 'Z':
+            return
+        time.sleep(0.01)
+    raise AssertionError('descendant retained stdout after deadline')
+
+
+class DescendantExitTests(unittest.TestCase):
+    def test_reaped_before_or_during_read(self):
+        for error in (FileNotFoundError, ProcessLookupError):
+            with self.subTest(error=error):
+                stat = Mock(spec=Path)
+                stat.read_text.side_effect = error
+                wait_for_descendant_exit(stat)
+                stat.read_text.assert_called_once_with()
+
+    def test_live_child_must_stop(self):
+        stat = Mock(spec=Path)
+        stat.parent.name = '123'
+        stat.read_text.return_value = '123 (child) S 1'
+        with patch.object(time, 'monotonic', side_effect=[0, 0, HANG_BOUND]), patch.object(time, 'sleep'):
+            with self.assertRaisesRegex(AssertionError, 'retained stdout'):
+                wait_for_descendant_exit(stat)
+        stat.read_text.side_effect = ['123 (child) S 1', '123 (child) Z 1']
+        wait_for_descendant_exit(stat)
+
+    def test_unreadable_or_malformed_is_not_exit(self):
+        stat = Mock(spec=Path)
+        stat.parent.name = '123'
+        stat.read_text.side_effect = PermissionError
+        with self.assertRaises(PermissionError):
+            wait_for_descendant_exit(stat)
+        stat.read_text.side_effect = None
+        for row in ('not a stat row', '124 (other) Z 1', '123 (child) Z', '123 (child) Z bad'):
+            with self.subTest(row=row), self.assertRaises(ValueError):
+                stat.read_text.return_value = row
+                wait_for_descendant_exit(stat)
 
 
 class FinalizationTests(unittest.TestCase):
@@ -296,6 +349,20 @@ class FinalizationTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'publication must use'):
                 finalizer.validate_request(request() | {'new_target': repository + '@sha256:' + 'a' * 64})
 
+    def check_descendant_deadline(self):
+        pidfile = self.root / 'descendant.pid'
+        # The leader publishes its descendant, says so on stdout and exits;
+        # the stage clock runs out exactly then, never while a loaded
+        # runner is still starting the leader.
+        script = ('import os,subprocess,sys; p=subprocess.Popen([sys.executable,"-c","import time;time.sleep(3600)"]);'
+                  'open(sys.argv[1]+".pending","w").write(str(p.pid));os.replace(sys.argv[1]+".pending",sys.argv[1]);'
+                  'print("started",flush=True)')
+        clock = SimpleNamespace(monotonic=lambda: 1e9 if pidfile.exists() else 0.0)
+        with self.assertRaisesRegex(ValueError, 'deadline'), patch.object(finalizer, 'time', clock):
+            finalizer.run_bounded([sys.executable, '-c', script, str(pidfile)], dict(os.environ), HANG_BOUND)
+        pid = int(pidfile.read_text())
+        wait_for_descendant_exit(Path(f'/proc/{pid}/stat'))
+
     def test_deadlines_and_diagnostics(self):
         with self.subTest(phase="prediction_deadline_exceeds_signing_and_non_signing_budgets"):
             for change in ({'signing_response_timeout_seconds': 1801},
@@ -308,25 +375,7 @@ class FinalizationTests(unittest.TestCase):
                 'prediction_stage_timeout_seconds': 2401})['prediction_stage_timeout_seconds'], 2401)
         restart_fixture(self)
         with self.subTest(phase="timeout_kills_descendant_after_leader_exits"):
-            pidfile = self.root / 'descendant.pid'
-            # The leader publishes its descendant, says so on stdout and exits;
-            # the stage clock runs out exactly then, never while a loaded
-            # runner is still starting the leader.
-            script = ('import os,subprocess,sys; p=subprocess.Popen([sys.executable,"-c","import time;time.sleep(3600)"]);'
-                      'open(sys.argv[1]+".pending","w").write(str(p.pid));os.replace(sys.argv[1]+".pending",sys.argv[1]);'
-                      'print("started",flush=True)')
-            clock = SimpleNamespace(monotonic=lambda: 1e9 if pidfile.exists() else 0.0)
-            with self.assertRaisesRegex(ValueError, 'deadline'), patch.object(finalizer, 'time', clock):
-                finalizer.run_bounded([sys.executable, '-c', script, str(pidfile)], dict(os.environ), HANG_BOUND)
-            pid = int(pidfile.read_text())
-            deadline = time.monotonic() + HANG_BOUND
-            while time.monotonic() < deadline:
-                path = Path(f'/proc/{pid}/stat')
-                if not path.exists() or path.read_text().split()[2] == 'Z':
-                    break
-                time.sleep(0.01)
-            else:
-                self.fail('descendant retained stdout after deadline')
+            self.check_descendant_deadline()
         restart_fixture(self)
         with self.subTest(phase="failed_command_writes_bounded_sanitized_diagnostics"):
             q = request()
