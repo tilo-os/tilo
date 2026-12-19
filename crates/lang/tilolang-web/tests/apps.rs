@@ -87,6 +87,13 @@ fn open(files: &str, root: &str, options: &str) -> Json {
     serde_json::from_str(&tilolang_web::open_app(files, root, options)).expect("JSON answer")
 }
 
+fn button_with_label<'a>(body: &'a str, needle: &str) -> &'a str {
+    body.split("<button ")
+        .filter_map(|part| part.split_once("</button>").map(|(tag, _)| tag))
+        .find(|tag| tag.contains(needle))
+        .expect("labelled button")
+}
+
 fn fire(handle: u32, tag: &str) -> Json {
     let attr = |name: &str| {
         tag.split_once(&format!("{name}=\""))
@@ -1162,14 +1169,8 @@ fn assistant_surfaces_questions_before_busy_jobs_and_pages_older_results() {
 // Answer on the card, leave midway, then resume the same private
 // draft from the conversation and send it back on the card.
 fn answer_pending_job(h: u32, page: &str) {
-    fn button<'a>(body: &'a str, needle: &str) -> &'a str {
-        body.split("<button ")
-            .filter_map(|part| part.split_once("</button>").map(|(tag, _)| tag))
-            .find(|tag| tag.contains(needle))
-            .expect("job control")
-    }
     let press = |body: &str, needle| {
-        fire(h, button(body, needle))
+        fire(h, button_with_label(body, needle))
             .get("body")
             .and_then(Json::as_str)
             .expect("updated jobs")
@@ -1208,7 +1209,7 @@ fn answer_pending_job(h: u32, page: &str) {
     let jobs = press(&direct, r#"data-nav-key="/sub-agents""#);
     let resumed = press(&jobs, ">Reply<");
     assert!(resumed.contains(">Invited guests only.</textarea>"));
-    let control = button(&resumed, r#"aria-label="Send""#);
+    let control = button_with_label(&resumed, r#"aria-label="Send""#);
     assert!(control.contains(r#"data-send-to="tl:so.tilo.chat:"#));
     let sent = press(&resumed, r#"aria-label="Send""#);
     assert!(sent.contains("Reply sent"));
@@ -1223,8 +1224,16 @@ fn assistant_setup_has_one_window_header_and_one_set_of_commands() {
     let assistant = open(&files, "apps/tl/assistant", r#"{"width":390,"height":720}"#);
     assert_eq!(assistant["ok"], true, "{}", assistant["message"]);
     let html = assistant["body"].as_str().expect("setup page");
+    assert_eq!(html.matches(r#"<header class="w-nav-head">"#).count(), 1);
+    assert_eq!(html.matches(r#"class="w-overflow-menu""#).count(), 1);
+    let h = handle(&assistant);
+    assert!(html.contains("Ask anything") && !html.contains("GitHub Copilot"));
+    let choose = button_with_label(html, ">Choose a model<");
+    let picker = fire(h, choose);
+    let html = picker["body"].as_str().expect("model dialog");
+    assert!(html.contains("Connect a model"));
     for (name, method) in [
-        ("ChatGPT", "Sign in"),
+        ("Continue with ChatGPT", ""),
         ("GitHub Copilot", "Sign in"),
         ("Claude", "API key"),
         ("Gemini", "API key"),
@@ -1235,22 +1244,15 @@ fn assistant_setup_has_one_window_header_and_one_set_of_commands() {
         assert!(row.contains(r#"role="button""#));
         assert!(row.contains(r#"tabindex="0""#));
         let choice = after.split_once("w-row-chevron").expect("next step").0;
-        assert!(choice.contains(&format!(">{method}</span>")));
+        if !method.is_empty() {
+            assert!(choice.contains(&format!(">{method}</span>")));
+        }
     }
-    assert_eq!(html.matches(r#"<header class="w-nav-head">"#).count(), 1);
-    assert_eq!(html.matches(r#"class="w-overflow-menu""#).count(), 1);
-    let h = handle(&assistant);
     let key = assistant_models(h, false);
-    assert!(key.contains("Connect Test") && key.contains(r#"type="password""#));
+    assert!(key.contains("Your Test API key") && key.contains(r#"type="password""#));
     let ready = assistant_models(h, true);
-    assert!(ready.contains("Your assistant is almost ready"));
-    let settings = ready
-        .split_once(">Models &amp; API keys</button>")
-        .expect("model settings hint")
-        .0
-        .rsplit_once("<button")
-        .expect("hint is a button")
-        .1;
+    assert!(ready.contains("Start chat") && !ready.contains("Connect a model"));
+    let settings = button_with_label(&ready, ">Models &amp; keys<");
     let answer = fire(h, settings);
     let call = &answer["pressed"][0];
     assert_eq!(
