@@ -7952,6 +7952,133 @@ test('an overview opens its own row in a narrow pane and restores focus on Back'
     actions:[['check','check',null],['tasks','opened','row'],['tasks','closed',null]]});
 });
 
+test('a modal takes Tab in both directions and returns focus to its own opener', async t => {
+  const main = '<main><button data-k="help" data-ev="press">Keyboard shortcuts</button>' +
+    '<button data-k="sync" data-ev="press">Sync calendars</button>' +
+    '<button data-k="rename" data-ev="press">Rename</button></main>';
+  const tab = await fixture(t, `
+    export default function init() {}
+    let open = '', revision = 0;
+    function page() {
+      const title = open === 'help' ? 'Keyboard shortcuts' : 'Rename';
+      const content = open === 'help' ? '<div class="w-key-hints"><kbd>M</kbd> Month view</div>' :
+        '<input autofocus value="Harbor"><button hidden>Hidden</button><button disabled>Disabled</button>';
+      const dialog = '<div class="w-modal-backdrop"><div class="w-modal" role="dialog" aria-modal="true" data-k="' +
+        open + '-panel" aria-label="' + title + '"><h2>' + title + '</h2>' + content +
+        '<div class="w-modal-actions"><button data-ev="act_secondary" data-k="' + open +
+        '-panel" class="w-btn secondary">Close</button><button tabindex="-1">Other</button></div></div></div>';
+      return JSON.stringify({ok:true,handle:1,body:'<div class="w-root" data-rev="' + revision + '">' +
+        ${JSON.stringify(main)} + (open ? dialog : '') + '</div>'});
+    }
+    export function web_open_app() { return page(); }
+    export function web_set_locale() { revision++; return page(); }
+    export function web_act(_, raw) {
+      const {key,event} = JSON.parse(raw);
+      window.calls.push([key,event]);
+      if (event === 'press' && (key === 'help' || key === 'rename')) open = key;
+      else if (event === 'act_secondary' && key === open + '-panel') open = '';
+      return page();
+    }
+    export function web_close_app() {}
+  `);
+  await tab.evaluate(`(async () => {
+    const {mountTilolangApp} = await import('/shell/tilolang-view.mjs');
+    window.calls = [];
+    await new Promise(onReady => window.pane = mountTilolangApp({container:document.body,
+      appDir:'apps/tl/calendar', appId:'so.tilo.calendar', client:{onChanges(){return ()=>{};}}, onReady}));
+    window.openPanel = key => {
+      const button = pane.surface.querySelector('button[data-k="' + key + '"]');
+      button.focus();
+      button.click();
+    };
+    openPanel('help');
+  })()`);
+  const key = (key, modifiers = 0) => tab.send('Input.dispatchKeyEvent', {
+    type:'rawKeyDown', key, code:key, modifiers, windowsVirtualKeyCode:key === 'Tab' ? 9 : 27,
+  });
+  const focus = () => tab.evaluate('document.activeElement.dataset.k');
+  assert.equal(await focus(), 'help-panel');
+  await key('Tab');
+  assert.equal(await focus(), 'help-panel');
+  await key('Tab', 8);
+  assert.equal(await focus(), 'help-panel');
+  await key('Escape');
+  assert.equal(await focus(), 'help');
+  await tab.evaluate("openPanel('rename')");
+  assert.equal(await tab.evaluate('document.activeElement.tagName'), 'INPUT');
+  await tab.evaluate("document.activeElement.setSelectionRange(1,4); pane.setLocale('en')");
+  assert.deepEqual(await tab.evaluate('[document.activeElement.selectionStart, document.activeElement.selectionEnd]'), [1,4]);
+  await key('Tab', 8);
+  assert.equal(await focus(), 'rename-panel');
+  await key('Tab');
+  assert.equal(await tab.evaluate('document.activeElement.tagName'), 'INPUT');
+  await tab.evaluate("pane.surface.querySelector('.w-modal-actions .secondary').click()");
+  assert.equal(await focus(), 'rename');
+  assert.deepEqual(await tab.evaluate('window.calls'), [
+    ['help','press'], ['help-panel','act_secondary'], ['rename','press'], ['rename-panel','act_secondary'],
+  ]);
+  await tab.evaluate('pane.dispose()');
+});
+
+test('stacked dialogs preserve existing inert state and never return to a repurposed opener', async t => {
+  const tab = await fixture(t, `
+    export default function init() {}
+    let depth = 0, replaced = false;
+    function page() {
+      const dialog = (key, content) => '<div class="w-modal-backdrop"><div class="w-modal" role="dialog" aria-modal="true" data-k="' + key + '">' +
+        content + '<div class="w-modal-actions"><button data-k="' + key + '" class="secondary" data-ev="act_secondary">Close</button></div></div></div>';
+      return JSON.stringify({ok:true,handle:1,body:'<div class="w-root"><aside inert><button>Inactive</button></aside>' +
+        '<main><button data-k="start" data-ev="press" data-val="' + (replaced ? 'other' : 'details') + '">' +
+        (replaced ? 'Other' : 'Details') + '</button>' +
+        '<details class="w-overflow-menu"><summary data-k="summary">Options</summary>' +
+        '<button data-k="shortcuts" data-ev="press">Shortcuts</button></details></main>' +
+        (depth ? dialog('outer', '<button data-k="more" data-ev="press">More</button>') : '') +
+        (depth === 2 ? dialog('inner', '<button disabled>Disabled</button><button hidden>Hidden</button>') : '') + '</div>'});
+    }
+    export function web_open_app() { return page(); }
+    export function web_set_locale() { replaced = true; return page(); }
+    export function web_act(_, raw) {
+      const {key,event} = JSON.parse(raw);
+      window.calls.push(key);
+      if (event === 'press') depth++;
+      if (event === 'act_secondary') depth--;
+      return page();
+    }
+    export function web_close_app() {}
+  `);
+  await tab.evaluate(`(async () => {
+    const {mountTilolangApp} = await import('/shell/tilolang-view.mjs');
+    window.calls = [];
+    await new Promise(onReady => window.pane = mountTilolangApp({container:document.body,
+      appDir:'apps/tl/calendar', appId:'so.tilo.calendar', client:{onChanges(){return ()=>{};}}, onReady}));
+    window.choose = key => {
+      const el = pane.surface.querySelector('button[data-k="' + key + '"]');
+      el.focus();
+      el.click();
+    };
+    choose('start');
+    choose('more');
+  })()`);
+  const escape = () => tab.send('Input.dispatchKeyEvent', {
+    type:'rawKeyDown', key:'Escape', code:'Escape', windowsVirtualKeyCode:27,
+  });
+  const state = () => tab.evaluate(`[document.activeElement.dataset.k ?? '', pane.surface.querySelector('main').inert,
+    pane.surface.querySelector('aside').inert, pane.surface.querySelectorAll('.w-modal').length]`);
+  assert.deepEqual(await state(), ['inner',true,true,2]);
+  await escape();
+  assert.deepEqual(await state(), ['more',true,true,1]);
+  await escape();
+  assert.deepEqual(await state(), ['start',false,true,0]);
+  await tab.evaluate("pane.surface.querySelector('summary').click(); choose('shortcuts')");
+  await escape();
+  assert.deepEqual(await state(), ['summary',false,true,0]);
+  await tab.evaluate("choose('start'); pane.setLocale('en')");
+  await escape();
+  assert.deepEqual(await state(), ['',false,true,0]);
+  assert.deepEqual(await tab.evaluate('calls'), ['start','more','inner','outer','shortcuts','outer','start','outer']);
+  await tab.evaluate('pane.dispose()');
+});
+
 test('a narrow pane opens its own sidebar, keeps focus inside and releases it on close', async t => {
   const css = readFileSync(new URL('../../../../ui/ui-base/src/web_components.css', import.meta.url), 'utf8');
   const body = `<div class="w-nav-shell has-sidebar" style="width:390px;height:500px">

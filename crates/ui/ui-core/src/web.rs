@@ -2436,11 +2436,20 @@ impl WebRender for DeclaredInputHint {
 }
 
 impl WebRender for KeyHints {
-    fn render_web(_props: KeyHintsProps, ctx: &mut WebRenderCtx<'_>, out: &mut String) {
-        out.push_str("<div class=\"w-key-hints\"");
+    fn render_web(props: KeyHintsProps, ctx: &mut WebRenderCtx<'_>, out: &mut String) {
+        out.push_str(r#"<div class="w-key-hints" role="list""#);
         ctx.write_key_attr(out);
         out.push('>');
-        ctx.render_part("hints", out);
+        // KeyHint is a typed part. Its keys and label are properties, not child views.
+        for hint in props.hints {
+            let hint =
+                crate::widget::KeyHint::new(hint.keys.iter().map(String::as_str), hint.label);
+            out.push_str(r#"<div role="listitem">"#);
+            for key in hint.keys {
+                let _ = write!(out, r#"<kbd class="w-kbd">{}</kbd> "#, escape(&key));
+            }
+            let _ = write!(out, "<span>{}</span></div>", escape(&hint.label));
+        }
         out.push_str("</div>");
     }
 }

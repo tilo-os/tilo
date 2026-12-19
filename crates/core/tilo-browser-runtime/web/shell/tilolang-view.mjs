@@ -4765,7 +4765,6 @@ export function mountTilolangApp({
   let hydrateQueued = null;
   let hydratePromise = null;
   let lastRenderedHtml = '';
-  let modalOpener;
   let replyModels = null;
   let navEpoch = 0;
   let documentReady = false, initialized = false;
@@ -6900,6 +6899,88 @@ export function mountTilolangApp({
   let drawer = null;
   const drawerQuery = ':scope > .w-nav-columns > .w-nav-sidebar';
   const focusable = 'button:enabled, summary, [href], input:enabled, select:enabled, textarea:enabled, [tabindex]:not([tabindex="-1"])';
+  // Keep modality local to this app. The shell still owns its rail and launcher.
+  // WebWindow paints the app, then a form, then a confirmation, in that order.
+  let modal = null;
+  const origins = new WeakMap();
+  const blocked = [];
+  function visibleModal() {
+    return [...surface.querySelectorAll('.w-modal-backdrop > .w-modal')]
+      .findLast(panel => panel.getClientRects().length) ?? null;
+  }
+
+  function modalStops() {
+    return [...modal.querySelectorAll(focusable + ', [contenteditable="true"]')].filter(el =>
+      !el.matches(':disabled') && !el.closest('[inert]') && el.getClientRects().length &&
+      (el.tabIndex >= 0 || (el.isContentEditable && !el.hasAttribute('tabindex'))) &&
+      doc.defaultView.getComputedStyle(el).visibility === 'visible');
+  }
+
+  // A keyed button can be reused for a different action while its dialog is open.
+  function openerKey(el) {
+    const {record, field, ev, a, val, cmd} = el.dataset;
+    return JSON.stringify([controlKey(el), record, field, ev, a, val, cmd, el.getAttribute('href')]);
+  }
+
+  function beforeModalPaint(active, gesture) {
+    const previous = modal;
+    const owned = previous?.contains(active) || previous?.contains(gesture);
+    // WebKit can leave focus on the body when a button is clicked.
+    const trigger = gesture ?? active;
+    const opener = surface.contains(trigger)
+      ? {trigger, key:openerKey(trigger)} : null;
+    // Release only our own attributes before the renderer reconciles the next ones.
+    for (const node of blocked) node.inert = false;
+    blocked.length = 0;
+    return () => {
+      modal = visibleModal();
+      if (modal) {
+        if (!origins.has(modal) && opener && !modal.contains(trigger)) origins.set(modal, opener);
+        const body = modal.querySelector(':scope > .w-modal-body:has(.w-key-hints)');
+        if (body && body.scrollHeight > body.clientHeight) body.tabIndex = 0;
+        for (let child = modal.parentElement; child !== surface; child = child.parentElement) {
+          for (const node of child.parentElement.children) {
+            if (node === child || node.inert || node.matches('.w-notices')) continue;
+            node.inert = true;
+            blocked.push(node);
+          }
+        }
+      }
+      if (!doc.hasFocus() || surface.closest('[inert]') ||
+          (doc.activeElement !== doc.body && !surface.contains(doc.activeElement))) return;
+      if (previous && previous !== modal && owned) {
+        const origin = origins.get(previous);
+        if (origin && (modal ?? surface).contains(origin.trigger) &&
+            openerKey(origin.trigger) === origin.key) {
+          // A command in a collapsed toolbar menu is no longer focusable.
+          const summary = origin.trigger.closest('details.w-overflow-menu:not([open])')
+            ?.querySelector(':scope > summary');
+          (summary ?? origin.trigger).focus({preventScroll:true});
+        }
+      }
+      if (!modal || modal.contains(doc.activeElement)) return;
+      const stops = modalStops();
+      const title = modal.querySelector('.w-swapped') && modal.querySelector('.w-modal-title');
+      if (title) title.tabIndex = -1;
+      const cancel = stops.find(el => el.matches('.w-modal-actions > button.secondary'));
+      const first = stops.find(el => el.hasAttribute('autofocus')) ?? title ??
+        (modal.querySelector('.w-modal-actions > .destructive') ? cancel : stops[0]);
+      if (!first) modal.tabIndex = -1;
+      (first ?? modal).focus({preventScroll:true});
+    };
+  }
+
+  function modalTab(ev) {
+    const stops = modalStops();
+    const edge = ev.shiftKey ? stops[0] : stops.at(-1);
+    if (stops.includes(doc.activeElement) && doc.activeElement !== edge) return false;
+    ev.preventDefault();
+    const next = ev.shiftKey ? stops.at(-1) : stops[0];
+    if (!next) modal.tabIndex = -1;
+    (next ?? modal).focus();
+    return true;
+  }
+
   function closeDrawer(restore = true) {
     if (!drawer) return;
     const {shell, trigger, observer, swipe} = drawer;
@@ -7045,7 +7126,7 @@ export function mountTilolangApp({
     }
   }
 
-  function applyWebBody(html, {preserveInputValue = false, submitted = null} = {}) {
+  function applyWebBody(html, {preserveInputValue = false, submitted = null, gesture = null} = {}) {
     if (typeof html !== 'string') return;
     if (dateEdit && !liveDate(dateEdit)) {
       const {el} = dateEdit;
@@ -7059,6 +7140,8 @@ export function mountTilolangApp({
     historyFeed?.refresh();
     activity?.refresh();
     if (!submitted && html === lastRenderedHtml && surface.childNodes.length > 0) {
+      // A pane first painted while hidden can become visible with the same markup.
+      if (!modal && html.includes('w-modal-backdrop')) beforeModalPaint(doc.activeElement, gesture)();
       positionOpenMenus();
       reportDocument();
       return;
@@ -7075,6 +7158,8 @@ export function mountTilolangApp({
       ? draftPanel(firstDraft).getBoundingClientRect() : null;
     lastRenderedHtml = html;
     const active = doc.activeElement;
+    const finishModal = modal || html.includes('w-modal-backdrop')
+      ? beforeModalPaint(active, gesture) : null;
     if (!flights && (html.includes('data-flight-to') || html.includes('data-landing') || html.includes('w-magnify'))) {
       flights = windowFlights(surface, sendWebCmd);
     }
@@ -7185,10 +7270,9 @@ export function mountTilolangApp({
       const choices = surface.querySelector('.w-swapped[data-swap="choose"]');
       if (choices) void offerModelComputer(choices);
     }
-    const modal = html.includes('w-modal-backdrop') && surface.querySelector('.w-modal-backdrop .w-modal');
-    if (modal && modalOpener === undefined) modalOpener = surface.contains(active) ? active : null;
-    const autoInput = (modal || surface).querySelector('input[autofocus]:not([data-autofocused="1"]), textarea[autofocus]:not([data-autofocused="1"])');
-    if (autoInput) {
+    finishModal?.();
+    const autoInput = (modal ?? surface).querySelector('input[autofocus]:not([data-autofocused="1"]), textarea[autofocus]:not([data-autofocused="1"])');
+    if (autoInput && (!finishModal || doc.activeElement === autoInput)) {
       autoInput.dataset.autofocused = '1';
       try {
         autoInput.focus({preventScroll: true});
@@ -7196,14 +7280,6 @@ export function mountTilolangApp({
           autoInput.select();
         }
       } catch {}
-    }
-    if (modal && !modal.contains(doc.activeElement)) {
-      const title = modal.querySelector('.w-modal-title') ?? modal;
-      title.tabIndex = -1;
-      title.focus({preventScroll:true});
-    } else if (!modal && modalOpener !== undefined) {
-      if (!autoInput && surface.contains(modalOpener)) modalOpener.focus({preventScroll:true});
-      modalOpener = undefined;
     }
     positionOpenMenus();
     if (drawer) {
@@ -7327,7 +7403,7 @@ export function mountTilolangApp({
           if (noteDraft?.control === note.control) noteDraft = null;
           paragraphSelection = null;
         }
-        if (typeof res.body === 'string') applyWebBody(res.body, {submitted});
+        if (typeof res.body === 'string') applyWebBody(res.body, {submitted, gesture});
         if (selection && note) restoreParagraph(selection, note);
         const createsAndOpens = pressed.some(p => p && !p.call_id && p.opens);
         const afterRecord = activeRecordControl()?.dataset?.record ?? '';
@@ -8449,7 +8525,9 @@ export function mountTilolangApp({
       return;
     }
     if (ev.key === 'Escape') {
-      const openOverflow = surface.querySelector('details.w-overflow-menu[open]');
+      // A dialog can appear or close between app paints.
+      const panel = visibleModal();
+      const openOverflow = (panel ?? surface).querySelector('details.w-overflow-menu[open]');
       const nested = openOverflow?.querySelector('.w-menu-wrap.open > button');
       if (nested) {
         ev.preventDefault();
@@ -8463,8 +8541,9 @@ export function mountTilolangApp({
         openOverflow.querySelector('summary')?.focus();
         return;
       }
-      const modalBackdrop = surface.querySelector('.w-modal-backdrop');
-      if (modalBackdrop && dismissModalBackdrop(modalBackdrop)) {
+      if (panel && !panel.querySelector('.w-menu-wrap.open, .w-menu-popup[data-menu-for]')
+          && dismissModalBackdrop(panel.parentElement)) {
+        ev.stopPropagation();
         ev.preventDefault();
         return;
       }
@@ -8619,9 +8698,10 @@ export function mountTilolangApp({
   // Keyboard accessibility: Tab focus trap in modals, Tab indent in code editors, Enter/Space on custom interactive rows
   surface.addEventListener('keydown', ev => {
     if (ev.key === 'Tab') {
-      const modal = surface.querySelector('.w-modal-backdrop') ?? drawer?.shell.querySelector(drawerQuery);
-      if (modal) {
-        const focusables = [...modal.querySelectorAll(focusable)].filter(el => el.getClientRects().length);
+      if (modal && (ev.defaultPrevented || ev.isComposing || ev.keyCode === 229 || modalTab(ev))) return;
+      const sidebar = !modal && drawer?.shell.querySelector(drawerQuery);
+      if (sidebar) {
+        const focusables = [...sidebar.querySelectorAll(focusable)].filter(el => el.getClientRects().length);
         if (focusables.length > 0) {
           const first = focusables[0];
           const last = focusables[focusables.length - 1];

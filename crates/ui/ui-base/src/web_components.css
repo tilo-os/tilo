@@ -4025,6 +4025,18 @@ button.w-change-mark {
     }
   }
 }
+.w-key-hints { display: flex; flex-wrap: wrap; gap: 8px 16px; }
+.w-key-hints > [role="listitem"] {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.w-modal:has(.w-key-hints) { max-height: 100%; }
+.w-modal-body:has(.w-key-hints) { overflow: auto; }
+.w-modal .w-key-hints { flex-direction: column; flex-wrap: nowrap; }
 .w-modal-title { margin: 0; font-size: 16px; font-weight: 600; }
 .w-modal-desc { margin: 0; font-size: 13.5px; color: var(--tilo-text-dim); }
 .w-modal-actions { display: flex; justify-content: flex-end; gap: 8px; }

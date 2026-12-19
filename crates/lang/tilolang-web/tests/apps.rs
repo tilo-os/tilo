@@ -249,6 +249,53 @@ fn a_song_playing_plays_the_tone_the_package_ships() {
 }
 
 #[test]
+fn calendar_shortcuts_open_and_close_locally_with_their_key_legends() {
+    let answer = open(
+        &files_json(&app_files()),
+        "apps/tl/calendar",
+        r#"{"scenario":"a week of work","width":1050,"height":760}"#,
+    );
+    let page = handle(&answer);
+    let help = answer["body"]
+        .as_str()
+        .expect("calendar")
+        .split('<')
+        .find(|tag| {
+            tag.starts_with("button ") && tag.contains(r#"aria-label="Keyboard shortcuts""#)
+        })
+        .expect("shortcut button");
+    let opened = fire(page, help);
+    assert_eq!(opened["pressed"], serde_json::json!([]));
+    let dialog = opened["body"]
+        .as_str()
+        .expect("calendar with help")
+        .split_once(r#"role="dialog" aria-modal="true""#)
+        .expect("modal help")
+        .1;
+    let (body, actions) = dialog.split_once("w-modal-actions").expect("actions");
+    assert!(body.contains(r#"class="w-key-hints" role="list""#));
+    assert_eq!(body.matches(r#"role="listitem""#).count(), 13);
+    assert_eq!(body.matches(r#"<kbd class="w-kbd">"#).count(), 14);
+    assert!(body.contains(r#"<kbd class="w-kbd">M</kbd>"#));
+    assert!(body.contains("Month view"));
+    assert!(body.contains("Previous or next period"));
+    assert!(body.contains("Show this reference"));
+    let close = actions
+        .split('<')
+        .find(|tag| tag.starts_with("button ") && tag.contains(r#"data-ev="act_secondary""#))
+        .expect("Close");
+    let closed = fire(page, close);
+    assert_eq!(closed["pressed"], serde_json::json!([]));
+    assert!(
+        !closed["body"]
+            .as_str()
+            .expect("calendar")
+            .contains("w-modal-backdrop")
+    );
+    tilolang_web::app_close(page);
+}
+
+#[test]
 fn compact_calendar_keeps_a_visible_title_when_switching_to_day() {
     let files = files_json(&app_files());
     let answer = open(
