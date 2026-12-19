@@ -30,10 +30,11 @@ pub struct Placed {
     /// The control its arrival comes out of, and its departure goes back to, in its own coordinates:
     /// the dock icon or the search row the person pressed. `None` for a surface that grows where it
     /// stands.
-    control: Option<Point>,
+    control: Option<Rect>,
     /// Translation left to shed over the remaining share of this flight.
     /// Reuse the presence clock so a moving dock cannot postpone a departure.
     correction: Vec2,
+    scale_correction: f64,
     /// It takes its control from where the pointer was at its first placement: a window the person
     /// pressed for, which the pointer was on. Never for a surface a shortcut or an agent opened.
     pointer_control: bool,
@@ -52,6 +53,7 @@ impl Default for Placed {
             motion: EffectiveMotion::default(),
             control: None,
             correction: Vec2::ZERO,
+            scale_correction: 0.0,
             pointer_control: false,
             departing: false,
         }
@@ -93,15 +95,22 @@ impl Placed {
     /// was asked for from). `None` grows it where it stands.
     #[must_use]
     pub fn from_control(mut self, control: Option<Point>) -> Self {
-        self.control = control;
+        self.control = control.map(|at| Rect::from_points(at, at));
         self
     }
 
     /// [`Self::from_control`] for a surface told its control again (a shell's reading says where a
     /// window was asked for from): an empty answer keeps the control it has.
     pub fn set_control(&mut self, control: Option<Point>) {
-        let Some(next) = control else { return };
-        if self.control == control {
+        if let Some(at) = control {
+            self.set_landing(Rect::from_points(at, at));
+        }
+    }
+
+    /// Fit the surface inside a live preview. Moving or resizing it during a
+    /// flight must preserve both the centre and the size already on screen.
+    pub fn set_landing(&mut self, next: Rect) {
+        if self.control == Some(next) {
             return;
         }
         if let Some(previous) = self.control.replace(next)
@@ -113,7 +122,11 @@ impl Placed {
             // that displacement now and let it run out exactly at landing.
             let remaining = self.remaining(p);
             if remaining > 0.0 {
-                self.correction += (previous - next) * ((1.0 - p) / remaining);
+                let weight = (1.0 - p) / remaining;
+                self.correction += (previous.center() - next.center()) * weight;
+                self.scale_correction += (WindowMotion::landing_scale(self.target, previous)
+                    - WindowMotion::landing_scale(self.target, next))
+                    * weight;
             }
         }
     }
@@ -168,7 +181,7 @@ impl Placed {
             && self.control.is_none()
             && super::source::recent_input(now).is_some_and(|source| !source.lands_at_once())
         {
-            self.control = super::source::last_pointer();
+            self.control = super::source::last_pointer().map(|at| Rect::from_points(at, at));
         }
         // The first placement rests where it stands. A surface built up shows at rest (the first
         // paint shows the resting state), one built closed and asked to be up on its first frame
@@ -190,15 +203,18 @@ impl Placed {
         }
         if motion.reduced() {
             self.correction = Vec2::ZERO;
-        } else if self.correction != Vec2::ZERO && open != self.presence.is_open() {
-            // A reversal keeps the offset already on screen. A fresh flight
-            // starts at rest with no correction from the preceding one.
+            self.scale_correction = 0.0;
+        } else if open != self.presence.is_open() {
+            // Convert the corrections to the reversed clock. A fresh flight
+            // starts at rest with no carry from the preceding one.
             let remaining = self.remaining(self.progress(now));
-            self.correction = if remaining < 1.0 {
-                self.correction * (remaining / (1.0 - remaining))
+            let weight = if remaining < 1.0 {
+                remaining / (1.0 - remaining)
             } else {
-                Vec2::ZERO
+                0.0
             };
+            self.correction *= weight;
+            self.scale_correction *= weight;
         }
         self.presence.show(open, spec, motion, source, now);
         if (rect.x0 - self.target.x0).abs() > 0.5
@@ -253,7 +269,13 @@ impl Placed {
     pub fn pose(&self, rest: Rect, now: Instant) -> Pose {
         let progress = self.presence.progress(now);
         let content = match self.control {
-            Some(control) => WindowMotion::flying_pose(progress, rest, control, self.motion),
+            Some(control) => WindowMotion::flight_pose(
+                progress,
+                rest,
+                control,
+                self.motion,
+                self.scale_correction * self.remaining(progress),
+            ),
             None => WindowMotion::content_pose(progress, rest, self.motion),
         };
         let drawn = self.rect.get(now);
@@ -285,6 +307,7 @@ impl Placed {
         self.rect.snap(rect);
         self.presence.snap(open);
         self.correction = Vec2::ZERO;
+        self.scale_correction = 0.0;
     }
 
     /// The centre of where it is drawn at `now`, for a caller that anchors something to it.
@@ -335,6 +358,26 @@ mod tests {
     }
 
     #[test]
+    fn restoring_a_portrait_window_fits_its_preview_and_respects_reduced_motion() {
+        let now = crate::motion::frame_now();
+        let place = Rect::new(120.0, 40.0, 420.0, 640.0);
+        let preview = Rect::new(500.0, 720.0, 548.0, 744.0);
+        for motion in [EffectiveMotion::default(), reduced()] {
+            let mut window = Placed::closed();
+            window.set_landing(preview);
+            window.follow(place, true, motion, MotionSource::Pointer, now);
+            let start = window.pose(place, now).drawn_rect(place);
+            if motion.reduced() {
+                assert_eq!(start, place);
+            } else {
+                assert!((start.center() - preview.center()).hypot() < 0.1);
+                assert!((start.height() - preview.height()).abs() < 0.1);
+                assert!((start.width() - 12.0).abs() < 0.1);
+            }
+        }
+    }
+
+    #[test]
     fn reversing_a_redirected_departure_keeps_the_drawn_pose() {
         let _frame = crate::motion::pin_frame();
         let now = crate::motion::frame_now();
@@ -347,7 +390,7 @@ mod tests {
         let before = window.pose(place, mid);
         assert!(before.is_visible() && !before.is_rest());
         for target in [Point::new(360., 720.), Point::new(22., 300.)] {
-            window.set_control(Some(target));
+            window.set_landing(Rect::from_center_size(target, (44.0, 16.0)));
             let current = window.pose(place, mid);
             assert!((current.opacity - before.opacity).abs() < 0.001);
             for corner in [place.origin(), Point::new(place.x1, place.y1)] {
@@ -356,6 +399,9 @@ mod tests {
         }
         window.follow(place, true, motion, MotionSource::Pointer, mid);
         let returning = window.pose(place, mid);
+        assert!(
+            (returning.to_drawn(place.origin()) - before.to_drawn(place.origin())).hypot() < 0.1
+        );
         assert!(
             (returning.to_drawn(place.center()) - before.to_drawn(place.center())).hypot() < 0.1
         );

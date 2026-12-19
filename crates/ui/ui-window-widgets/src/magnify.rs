@@ -670,7 +670,7 @@ impl Widget for Magnify {
             } else {
                 rect
             };
-            target.place(taffy, landing.center());
+            target.place_bounds(taffy, landing);
         }
         let run = RUN.get();
         if let Some(tiles) = run.tiles {

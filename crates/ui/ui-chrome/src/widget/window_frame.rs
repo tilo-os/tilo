@@ -1602,8 +1602,11 @@ impl Decorator for WindowFrame {
         let now = tilo_ui_base::motion::frame_now();
         // Resolve once after layout. A repeated shell reading can still
         // carry the fallback centre while the dock has a measured tile.
-        self.placed
-            .set_control(self.flight.centre().or(self.fallback_control));
+        if let Some(preview) = self.flight.bounds() {
+            self.placed.set_landing(preview);
+        } else {
+            self.placed.set_control(self.fallback_control);
+        }
         self.placed.follow(
             rect,
             !self.leaving,
@@ -3062,9 +3065,10 @@ mod tests {
         let deadline = frame.placed.settles_at();
         let tile = tilo_ui_base::motion::Destination::new("note".to_owned());
         let landing = Point::new(72.0, 700.0);
-        tile.place(&taffy, landing);
+        tile.place_bounds(&taffy, Rect::from_center_size(landing, (42.0, 18.0)));
         let _ = drawn(&theme, &mut frame);
         let redirected = frame.placed.pose(rect, mid).drawn_rect(rect);
+        assert!((redirected.origin() - going.origin()).hypot() < 0.1);
         assert!((redirected.center() - going.center()).hypot() < 0.1);
         assert_eq!(deadline, frame.placed.settles_at());
         let _end = tilo_ui_base::motion::pin_frame_at(
@@ -3075,6 +3079,10 @@ mod tests {
             .pose(rect, tilo_ui_base::motion::frame_now())
             .drawn_rect(rect);
         assert!((end.center() - landing).hypot() < 0.1, "{end:?}");
+        assert!(
+            (end.width() - 24.0).abs() < 0.1 && (end.height() - 18.0).abs() < 0.1,
+            "{end:?}"
+        );
         assert!(Widget::needs_animation_frame(frame.as_ref()));
         let mut damage = Vec::new();
         Widget::collect_damage(frame.as_ref(), &mut damage);

@@ -866,25 +866,50 @@ impl WindowMotion {
     /// returns to where it was asked for. Reduced motion fades it in where it stands.
     #[must_use]
     pub fn flying_pose(progress: f64, rect: Rect, control: Point, motion: EffectiveMotion) -> Pose {
+        Self::flight_pose(
+            progress,
+            rect,
+            Rect::from_points(control, control),
+            motion,
+            0.0,
+        )
+    }
+
+    pub(super) fn landing_scale(rect: Rect, target: Rect) -> f64 {
+        if rect.width() <= 0.0 || rect.height() <= 0.0 {
+            return 1.0;
+        }
+        if target.width() > 0.0 && target.height() > 0.0 {
+            return (target.width() / rect.width())
+                .min(target.height() / rect.height())
+                .min(1.0);
+        }
+        // A pointer or an unmeasured control has only a centre.
+        let longest = rect.width().max(rect.height());
+        (longest * Self::FLY_START_SHARE)
+            .clamp(Self::FLY_START_MIN, Self::FLY_START_MAX)
+            .min(longest)
+            / longest
+    }
+
+    pub(super) fn flight_pose(
+        progress: f64,
+        rect: Rect,
+        target: Rect,
+        motion: EffectiveMotion,
+        correction: f64,
+    ) -> Pose {
         let p = progress.clamp(0.0, 1.0);
         if motion.reduced() || p >= 1.0 || rect.area() <= 1.0 {
             return Self::content_pose(p, rect, motion);
         }
-        // Preserve the window's aspect ratio even for a narrow inspector.
-        // A maximized window should still disappear into a single icon.
-        let longest = rect.width().max(rect.height());
-        let scale = (longest * Self::FLY_START_SHARE)
-            .clamp(Self::FLY_START_MIN, Self::FLY_START_MAX)
-            .min(longest)
-            / longest;
-        let start = Rect::from_center_size(control, rect.size() * scale);
-        let drawn = Zoom::rect_at(start, rect, p);
-        let sx = drawn.width() / rect.width().max(1.0);
-        let sy = drawn.height() / rect.height().max(1.0);
+        let scale = Self::landing_scale(rect, target);
+        let centre = target.center().lerp(rect.center(), p);
+        let size = (scale + (1.0 - scale) * p + correction).clamp(0.0, 1.0);
         Pose {
             opacity: unit_opacity(stage(p, 0.0, Self::FLY_OPAQUE_AT)),
-            transform: Affine::translate(drawn.center().to_vec2())
-                * Affine::scale_non_uniform(sx, sy)
+            transform: Affine::translate(centre.to_vec2())
+                * Affine::scale(size)
                 * Affine::translate(-rect.center().to_vec2()),
         }
     }

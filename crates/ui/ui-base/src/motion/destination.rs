@@ -1,13 +1,13 @@
 //! A dock item can be laid out after the frame flying into it. Publish the
-//! measured centre during layout and resolve it at paint, within one tree.
+//! measured bounds during layout and resolve it at paint, within one tree.
 use std::cell::RefCell;
 use std::rc::{Rc, Weak};
 use taffy::TaffyTree;
-use vello::kurbo::Point;
+use vello::kurbo::{Point, Rect};
 
 struct Target {
     name: String,
-    layout: std::cell::Cell<Option<(*const TaffyTree<()>, Point)>>,
+    layout: std::cell::Cell<Option<(*const TaffyTree<()>, Rect)>>,
 }
 
 thread_local! {
@@ -29,7 +29,12 @@ impl Destination {
     }
 
     pub fn place(&self, tree: &TaffyTree<()>, centre: Point) {
-        self.0.layout.set(Some((std::ptr::from_ref(tree), centre)));
+        self.place_bounds(tree, Rect::from_points(centre, centre));
+    }
+
+    /// Publish the picture's bounds, excluding the overlaid app badge.
+    pub fn place_bounds(&self, tree: &TaffyTree<()>, bounds: Rect) {
+        self.0.layout.set(Some((std::ptr::from_ref(tree), bounds)));
     }
 
     #[must_use]
@@ -71,12 +76,18 @@ impl Flight {
 
     #[must_use]
     pub fn centre(&self) -> Option<Point> {
+        self.bounds().map(|rect| rect.center())
+    }
+
+    /// The live landing area, or a zero-sized point for an unsized control.
+    #[must_use]
+    pub fn bounds(&self) -> Option<Rect> {
         let name = self.name.as_ref()?;
         let tree = self.tree?;
         TARGETS.with_borrow(|items| {
             items.iter().filter_map(Weak::upgrade).find_map(|item| {
-                let (owner, point) = item.layout.get()?;
-                (owner == tree && &item.name == name).then_some(point)
+                let (owner, bounds) = item.layout.get()?;
+                (owner == tree && &item.name == name).then_some(bounds)
             })
         })
     }
