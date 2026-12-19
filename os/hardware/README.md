@@ -170,6 +170,41 @@ The Yoga Slim 7x and ThinkPad T14s have different port hardware. Before claiming
 support, cold boot from each port on the laptop and confirm the external disk
 remains the root device after startup. Leave the internal Windows disk intact.
 
+#### Build a development disk for a spare SSD
+
+These are unencrypted development systems with a shared test account. Use
+disposable data and an isolated network. They do not install Tilo onto the
+laptop. Only try one if you can identify the exact model and panel.
+
+| Laptop | Board |
+| --- | --- |
+| Lenovo Yoga Slim 7x, 83ED | `lenovo-83ed` |
+| Lenovo ThinkPad T14s Gen 6, 21N1 LCD | `lenovo-21n1-lcd` |
+| Lenovo ThinkPad T14s Gen 6, 21N1 OLED | `lenovo-21n1-oled` |
+| Dell XPS 13 9345 | `dell-xps13-9345` |
+
+For example, for the ThinkPad with an LCD, use a fresh output directory and run
+
+```sh
+board=lenovo-21n1-lcd
+t outputs "os-board-usb-$board" --to ./laptop-build
+cd "laptop-build/target/publish/os-board-usb/$board"
+sha256sum -c SHA256SUMS
+zstd -d "tilo-dev-$board.img.zst"
+sha256sum -c "tilo-dev-$board.img.sha256"
+```
+
+Allow 64 GiB for the expanded disk plus space for the archive. The export
+checks the ARM64 fallback bootloader and compares the device tree embedded
+in the installed kernel image with the selected model's tree in the kernel
+build. The checksums detect corruption after export.
+
+Writing the image **erases the entire destination**. Use a spare external
+SSD of at least 64 GiB (a drive sold as 64 GB is too small). Confirm the
+drive's model and serial number before writing. Use the one-time firmware
+boot menu. If the firmware refuses the development image, leave its security
+settings in place and return to Windows.
+
 ### Lenovo Yoga Slim 7x
 
 The first registered profile, `lenovo-83ed`, describes the Lenovo Yoga Slim 7x.

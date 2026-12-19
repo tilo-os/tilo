@@ -8184,6 +8184,16 @@ requires = ["arch=x86_64"]
 timeout_secs = 180
 default = false
 
+# Check a swapped panel on the exported disk without compiling a desktop.
+[[check]]
+name = "os-snapdragon-boot"
+run = "bash os/tests/snapdragon_boot.sh /target/installer-efi/linux.efi"
+needs = ["installer-efi-aarch64"]
+image = { check = "image-os-vm-x86_64", path = "/target/publish/os-vm/x86_64/image.oci.tar" }
+requires = ["arch=x86_64"]
+timeout_secs = 180
+default = false
+
 # Offline account provisioning, independent of the full image and disk.
 [[check]]
 name = "os-disk-user"
@@ -8298,10 +8308,24 @@ default = false
 board = ["lenovo-83ed", "lenovo-21n1-lcd", "lenovo-21n1-oled", "dell-xps13-9345", "orangepi-3b-v1-1", "orangepi-3b-v2-1", "orangepi-5", "orangepi-5-plus", "rock-5b", "raspberry-pi-4b", "raspberry-pi-400", "raspberry-pi-cm4-io", "raspberry-pi-5", "raspberry-pi-5-d0"]
 
 # An SD card holds the installed development system, not a live installer.
+# External development systems only. Verify the installed UKI against the
+# matching kernel layer before exporting the bytes a disk writer will use.
+[[check]]
+name = "os-board-usb-{board}"
+run = "bash tools/ci/publish/board-media.sh usb {board} /target/publish/os-board/{board} /target/publish/os-board-usb/{board} /target/os/aarch64/layers/kernel"
+needs = ["os-board-{board}", "os-board-size-{board}", "os-layer-kernel-aarch64"]
+image = { check = "image-os-vm-x86_64", path = "/target/publish/os-vm/x86_64/image.oci.tar" }
+requires = ["arch=x86_64", "disk-100g"]
+outputs = ["/target/publish/os-board-usb/{board}/**"]
+timeout_secs = 1800
+default = false
+[check.matrix]
+board = ["lenovo-83ed", "lenovo-21n1-lcd", "lenovo-21n1-oled", "dell-xps13-9345"]
+
 # Keep the model-specific disk and its matching bootloader source together.
 [[check]]
 name = "os-board-sd-{board}"
-run = "bash tools/ci/publish/board-sd.sh {board} /target/publish/os-board/{board} /target/publish/os-board-sd/{board}"
+run = "bash tools/ci/publish/board-media.sh sd {board} /target/publish/os-board/{board} /target/publish/os-board-sd/{board}"
 needs = ["os-board-{board}", "os-board-size-{board}", "os-assets-boards"]
 image = { check = "image-os-vm-x86_64", path = "/target/publish/os-vm/x86_64/image.oci.tar" }
 requires = ["arch=x86_64", "disk-100g"]

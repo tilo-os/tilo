@@ -15,24 +15,27 @@ import development_boot as boot
 SEAL = 'a' * 128
 
 
-def synthetic_uki(architecture='x86_64', cmdline=None):
+def synthetic_uki(architecture='x86_64', cmdline=None, *, extra_sections=()):
     payloads = [(b'.linux', b'synthetic kernel, not executable'),
                 (b'.initrd', b'synthetic initramfs, not bootable'),
                 (b'.cmdline', cmdline or f'quiet tilo.generation=7 composefs={SEAL}'.encode() + b'\0')]
-    data = bytearray(2048)
+    payloads.extend(extra_sections)
+    headers = ((328 + 40 * len(payloads) + 511) // 512) * 512
+    data = bytearray(headers + 512 * len(payloads))
     data[:2] = b'MZ'
     struct.pack_into('<I', data, 0x3c, 64)
     data[64:68] = b'PE\0\0'
-    struct.pack_into('<HHIIIHH', data, 68, boot.loader.MACHINES[architecture], 3, 0, 0, 0, 240, 0x2022)
+    struct.pack_into('<HHIIIHH', data, 68, boot.loader.MACHINES[architecture], len(payloads), 0, 0, 0, 240, 0x2022)
     optional = 88
     struct.pack_into('<H', data, optional, 0x20b)
     struct.pack_into('<Q', data, optional + 24, 0x100000)
     struct.pack_into('<II', data, optional + 32, 4096, 512)
-    struct.pack_into('<II', data, optional + 56, 16384, 512)
+    struct.pack_into('<II', data, optional + 56, 4096 * (len(payloads) + 1), headers)
     struct.pack_into('<H', data, optional + 68, 10)
     struct.pack_into('<I', data, optional + 108, 16)
     for index, (name, value) in enumerate(payloads):
-        header, raw = 328 + index * 40, 512 + index * 512
+        assert len(value) <= 512
+        header, raw = 328 + index * 40, headers + index * 512
         data[header:header + 8] = name.ljust(8, b'\0')
         struct.pack_into('<IIII', data, header + 8, len(value), 4096 * (index + 1), 512, raw)
         struct.pack_into('<I', data, header + 36, 0x40000040)

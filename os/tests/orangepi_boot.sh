@@ -31,7 +31,7 @@ done
 
 export_disk() {
   qemu-img convert -f raw -O qcow2 "$raw" "$work/disk/disk.qcow2"
-  bash tools/ci/publish/board-sd.sh "$board" "$work" "$1"
+  bash tools/ci/publish/board-media.sh sd "$board" "$work" "$1"
 }
 printf 'licence\n' > "$loader/LICENSE.rkbin"
 read -r hash _ < <(sha256sum "$loader/LICENSE.rkbin")
@@ -73,7 +73,7 @@ for board in orangepi-5 rock-5b orangepi-5-plus orangepi-3b-v1-1 orangepi-3b-v2-
 done
 
 # The loader is shared, but the Linux device trees are revision-specific.
-if bash tools/ci/publish/board-sd.sh orangepi-3b-v1-1 "$work" "$work/bad" 2>"$work/log"; then
+if bash tools/ci/publish/board-media.sh sd orangepi-3b-v1-1 "$work" "$work/bad" 2>"$work/log"; then
   echo "accepted v2.1 disk as v1.1" >&2
   exit 1
 fi

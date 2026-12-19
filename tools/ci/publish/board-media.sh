@@ -1,19 +1,30 @@
 #!/usr/bin/env bash
-# A whole development system for a spare SD card. Never emit a live
+# A whole development system for a spare SD card or external SSD. Never emit a live
 # installer catalogue entry or a release receipt for these bytes.
 set -euo pipefail
-board=${1:?usage: board-sd.sh BOARD BOARD_OUTPUT OUT}
-input=${2:?}
-out=${3:?}
-config=$(python3 -I os/dev/sd-boot.py --rockchip-config "$board")
-[[ ( $board == raspberry-pi-* || -n $config ) && $board =~ ^[a-z0-9-]+$ && $(<"$input/board") == "$board" ]] ||
+medium=${1:?usage: board-media.sh sd|usb BOARD BOARD_OUTPUT OUT [KERNEL_LAYER]}
+board=${2:?}
+input=${3:?}
+out=${4:?}
+[[ $board =~ ^[a-z0-9-]+$ && $(<"$input/board") == "$board" ]] ||
   { echo "wrong board disk for $board" >&2; exit 1; }
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 mkdir "$work/esp"
 raw="tilo-dev-$board.img"
 qemu-img convert -f qcow2 -O raw "$input/disk/disk.qcow2" "$work/$raw"
-python3 -I os/dev/sd-boot.py "$board" "$work/esp" --verify-disk "$work/$raw"
+sources=()
+config=
+case "$medium" in
+  usb)
+    python3 -I os/dev/verify-snapdragon-usb.py "$board" "$work/esp" "$work/$raw" "${5:?missing kernel layer}"
+    ;;
+  sd)
+    python3 -I os/dev/sd-boot.py "$board" "$work/esp" --verify-disk "$work/$raw"
+    config=$(python3 -I os/dev/sd-boot.py --rockchip-config "$board")
+    ;;
+  *) echo "unknown board medium: $medium" >&2; exit 1 ;;
+esac
 
 if [[ -n $config ]]; then
   loader=$input/disk/rockchip
@@ -31,7 +42,7 @@ if [[ -n $config ]]; then
   source_archive license "$loader/LICENSE.rkbin"
   source_archive u-boot "$loader"/u-boot-*.tar.gz
   source_archive tfa "$loader"/arm-trusted-firmware-*.tar.gz
-else
+elif [[ $medium == sd ]]; then
   # Get the exact source name from the pinned binary package. The asset
   # manifest authenticates both downloads before either enters this build.
   cache=${TILO_GITHUB_ASSET_CACHE:-os/external-assets/cache}/boards

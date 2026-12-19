@@ -3,7 +3,6 @@
 
 import argparse
 import hashlib
-import importlib.util
 import json
 import os
 from pathlib import Path
@@ -12,6 +11,7 @@ import subprocess
 import sys
 
 DEV = Path(__file__).resolve().parent
+sys.path.insert(0, str(DEV))
 ASSETS = DEV.parent / "external-assets"
 RPM = "uboot-images-armv8-2026.04-2.fc44.noarch.rpm"
 PREFIX = "rpi-12eeaa1-"
@@ -85,34 +85,17 @@ def verified_files(board, stage):
     return files
 
 
-def verify_loader(loader):
-    if not loader.is_file() or loader.is_symlink() or not 0 < loader.stat().st_size <= 9 * 1024 * 1024:
-        raise ValueError("the ESP lacks the ARM64 fallback loader EFI/BOOT/BOOTAA64.EFI")
-    spec = importlib.util.spec_from_file_location("loader", DEV / "verify-development-loader.py")
-    verifier = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(verifier)
-    data, _ = verifier.envelope.normalized_image(loader, require_certificate=False)
-    verifier.require_native_application(data, "aarch64")
-
-
 def verify_disk(board, stage, disk):
     """Check the actual SD image without a loop device or a mounted filesystem."""
-    table = json.loads(subprocess.check_output(["sfdisk", "--json", disk]))["partitiontable"]
-    esps = [part for part in table["partitions"]
-            if part["type"].lower() == "c12a7328-f81f-11d2-ba4b-00a0c93ec93b"]
-    if table["label"] != "gpt" or table["unit"] != "sectors" or len(esps) != 1:
-        raise ValueError("expected one EFI system partition on a GPT disk")
-    image = f"{disk}@@{esps[0]['start'] * table['sectorsize']}"
-    loader = stage / "BOOTAA64.EFI"
-    subprocess.run(["mcopy", "-i", image, "::/EFI/BOOT/BOOTAA64.EFI", loader], check=True)
-    verify_loader(loader)
+    from arm64_esp import read_esp
+    image, sector_size, start = read_esp(disk, stage)
     if board in ROCKCHIP_BOARDS:
-        if table["sectorsize"] != 512 or esps[0]["start"] != 32768:
+        if sector_size != 512 or start != 32768:
             raise ValueError("Rockchip requires the EFI system partition at 16 MiB")
         return
     # Extract every root-level tree to catch a leftover for a different Pi.
     subprocess.run(["mcopy", "-i", image, "::/*.dtb", stage], check=True)
-    trees = {path.name.casefold() for path in stage.iterdir() if path != loader}
+    trees = {path.name.casefold() for path in stage.iterdir() if path.suffix.casefold() == ".dtb"}
     if trees != {name for name in BOARD_FILES[board] if name.endswith(".dtb")}:
         raise ValueError(f"unexpected device trees for {board}: {sorted(trees)}")
     for name in (*firmware(board), *UBOOT, "config.txt"):
@@ -124,6 +107,7 @@ def verify_disk(board, stage, disk):
 
 
 def install(board, stage, esp):
+    from arm64_esp import verify_loader
     files = verified_files(board, stage)
     verify_loader(esp / "EFI/BOOT/BOOTAA64.EFI")
     existing = {entry.name.casefold() for entry in esp.iterdir()}

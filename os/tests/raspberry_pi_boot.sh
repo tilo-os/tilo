@@ -102,7 +102,7 @@ PY
   printf '%s\n' "$board" > "$dir/board"
   printf 'test revision\n' > "$dir/revision"
   printf 'test digest\n' > "$dir/digest"
-  (cd "$repo" && bash tools/ci/publish/board-sd.sh "$board" "$dir" "$dir/export")
+  (cd "$repo" && bash tools/ci/publish/board-media.sh sd "$board" "$dir" "$dir/export")
   (cd "$dir/export" && sha256sum -c SHA256SUMS && test -s uboot-tools-*.src.rpm)
   zstd -dc "$dir/export/tilo-dev-$board.img.zst" | cmp "$disk" -
   mkdir "$dir/bad"

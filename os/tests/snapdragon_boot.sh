@@ -1,0 +1,48 @@
+#!/usr/bin/env bash
+# A shared model number must not allow the other panel's UKI through.
+set -euo pipefail
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+mkdir -p "$work/disk" "$work/blobs/sha256"
+python3 -I - "$work" <<'PY'
+import hashlib, io, json, struct, sys, tarfile
+from pathlib import Path
+
+sys.path.insert(0, "os/tests")
+from test_development_boot import synthetic_uki
+
+root = Path(sys.argv[1])
+with tarfile.open(root / "kernel.tar", "w") as archive:
+    for panel in ("-oled", ""):
+        dtb = struct.pack(">II", 0xd00dfeed, 40) + panel.encode().ljust(32, b"\0")
+        entry = tarfile.TarInfo(f"usr/lib/modules/7.2/dtb/qcom/x1e78100-lenovo-thinkpad-t14s{panel}.dtb")
+        entry.size = len(dtb)
+        archive.addfile(entry, io.BytesIO(dtb))
+        if not panel:
+            lcd = synthetic_uki("aarch64", extra_sections=[(b".dtb", dtb), (b".uname", b"7.2\0")])
+            (root / "lcd.efi").write_bytes(lcd)
+digest = hashlib.sha256((root / "kernel.tar").read_bytes()).hexdigest()
+(root / "kernel.tar").rename(root / "blobs/sha256" / digest)
+(root / "fragment.json").write_text(json.dumps({"layers": [{"digest": "sha256:" + digest}]}))
+PY
+raw=$work/disk.img
+truncate -s 100M "$raw"
+printf 'label: gpt\nstart=2048, size=196608, type=U\n' | sfdisk "$raw" >/dev/null
+esp="$raw@@1048576"
+mformat -F -i "$esp" -T 196608 ::
+mmd -i "$esp" ::/EFI ::/EFI/BOOT ::/EFI/Linux
+mcopy -i "$esp" "${1:?supply an ARM64 EFI application}" ::/EFI/BOOT/BOOTAA64.EFI
+mcopy -i "$esp" "$work/lcd.efi" ::/EFI/Linux/
+qemu-img convert -f raw -O qcow2 "$raw" "$work/disk/disk.qcow2"
+echo revision > "$work/revision"
+echo digest > "$work/digest"
+echo lenovo-21n1-lcd > "$work/board"
+bash tools/ci/publish/board-media.sh usb lenovo-21n1-lcd "$work" "$work/lcd" "$work"
+zstd -dc "$work/lcd/tilo-dev-lenovo-21n1-lcd.img.zst" | cmp "$raw" -
+echo lenovo-21n1-oled > "$work/board"
+if bash tools/ci/publish/board-media.sh usb lenovo-21n1-oled "$work" "$work/oled" "$work" 2>"$work/error"; then
+  echo 'exported the LCD disk as OLED' >&2
+  exit 1
+fi
+grep -Fq 'x1e78100-lenovo-thinkpad-t14s-oled.dtb' "$work/error"
+test ! -e "$work/oled"
