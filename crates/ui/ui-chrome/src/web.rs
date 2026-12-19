@@ -52,20 +52,25 @@ impl WebRender for ReactionStripWidget {
         let mut rows: Vec<_> = ReactionsProps::groups(props.reactions, props.emoji, props.by)
             .into_iter()
             .map(|(emoji, people)| {
+                let mine = people.iter().any(|person| {
+                    matches!(person.identity.member_id(),
+                        Some(tilo_actions::MemberId::Person(id)) if Some(id.as_str()) == ctx.viewer_id())
+                });
                 (
                     emoji,
+                    mine,
                     people.into_iter().map(|p| p.name).collect::<Vec<_>>(),
                 )
             })
             .collect();
         for (emoji, names) in ReactionsProps::relayed_names(props.relayed) {
-            if let Some((_, existing)) = rows.iter_mut().find(|(key, _)| *key == emoji) {
+            if let Some((_, _, existing)) = rows.iter_mut().find(|(key, _, _)| *key == emoji) {
                 existing.extend(names);
             } else {
-                rows.push((emoji, names));
+                rows.push((emoji, false, names));
             }
         }
-        for (emoji, names) in rows {
+        for (emoji, mine, names) in rows {
             if names.is_empty() {
                 continue;
             }
@@ -78,7 +83,7 @@ impl WebRender for ReactionStripWidget {
             }
             let _ = write!(
                 out,
-                r#" title="{}">{} <span>{}</span></button>"#,
+                r#" aria-pressed="{mine}" title="{}">{} <span>{}</span></button>"#,
                 escape(&names.join(", ")),
                 escape(&emoji),
                 names.len()

@@ -5052,6 +5052,35 @@ test('file clicks preview, extend the selection and activate on the second click
   ]);
 });
 
+test('reaction counts follow their own emoji through edits without moving keyboard focus', async t => {
+  const tab = await fixture(t);
+  assert.deepEqual(await tab.evaluate(`(async () => {
+    const {morphChildren} = await import('/shell/tilolang-view.mjs');
+    const strip = document.body.appendChild(document.createElement('div'));
+    const show = rows => {
+      const next = document.createElement('div');
+      for (const [emoji,count] of rows) {
+        const button = next.appendChild(document.createElement('button'));
+        button.className = 'w-reaction';
+        button.dataset.k = 'message.reactions';
+        button.dataset.val = emoji;
+        button.textContent = emoji;
+        button.appendChild(document.createElement('span')).textContent = count;
+      }
+      morphChildren(strip, next, document.activeElement, false);
+    };
+    show([['👍',1],['🎉',2]]);
+    const party = strip.lastChild;
+    party.focus();
+    show([['🎉',3],['👍',1]]);
+    const count = party.querySelector('span');
+    const pulse = count.getAnimations()[0];
+    show([['🎉',3]]);
+    return [document.activeElement === party, party.dataset.val, count.textContent,
+      !!pulse && count.getAnimations()[0] === pulse];
+  })()`), [true,'🎉','3',true]);
+});
+
 test('the emoji picker targets one live message and never fires on dismissal', async t => {
   const body = '<div class="w-msg" data-row="note"><button data-k="react" data-ev="pick" data-emoji-picker>Add reaction</button></div>';
   const tab = await fixture(t, `

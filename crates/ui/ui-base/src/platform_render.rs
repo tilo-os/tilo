@@ -55,6 +55,11 @@ impl RenderTarget {
 /// Implemented by the unified web window host (`tilo_app_window::web_window`), which drives
 /// the exact same `tilo_ui_base::component::Registry` as the native `AppWindow`.
 pub trait WebHost {
+    /// Signed-in person, when the host has a workspace identity.
+    fn viewer_id(&self) -> Option<&str> {
+        None
+    }
+
     /// Stable node key (`data-k`).
     fn key(&self) -> &str;
 
@@ -168,6 +173,12 @@ impl<'a> WebRenderCtx<'a> {
     #[must_use]
     pub fn key(&self) -> &str {
         self.host.key()
+    }
+
+    /// Signed-in person, when the host has a workspace identity.
+    #[must_use]
+    pub fn viewer_id(&self) -> Option<&str> {
+        self.host.viewer_id()
     }
 
     /// Write ` data-k="<escaped key>"` into `out`.

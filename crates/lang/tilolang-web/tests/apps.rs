@@ -2248,14 +2248,17 @@ fn chat_reactions_toggle_on_the_message_and_keep_the_other_people() {
     let initial = open(
         &files_json(&app_files()),
         "apps/tl/chat",
-        r#"{"scenario":"a team's channels","width":390,"height":844}"#,
+        r#"{"scenario":"a team's channels","viewerId":"robin","viewerName":"Leo","width":390,"height":844}"#,
     );
     let h = handle(&initial);
     let before = party(&initial);
     assert!(before.contains("Leo") && before.contains("Ada"), "{before}");
+    assert!(before.contains(r#"aria-pressed="false""#), "{before}");
     let joined = fire(h, before);
+    assert!(party(&joined).contains(r#"aria-pressed="true""#));
     assert!(party(&joined).contains(">3</span>"), "{}", party(&joined));
     let left = fire(h, party(&joined));
+    assert!(party(&left).contains(r#"aria-pressed="false""#));
     assert!(party(&left).contains(">2</span>"), "{}", party(&left));
     assert!(tilolang_web::app_close(h));
 }

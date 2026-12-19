@@ -2201,6 +2201,10 @@ impl WebNodeHost<'_> {
 }
 
 impl WebHost for WebNodeHost<'_> {
+    fn viewer_id(&self) -> Option<&str> {
+        self.window.viewer_id.as_deref()
+    }
+
     fn key(&self) -> &str {
         &self.node.key
     }

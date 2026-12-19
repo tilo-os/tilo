@@ -281,7 +281,7 @@ function formatDraft(field, command) {
 // focus when another group arrives or the selection changes.
 function controlKey(node) {
   const key = node.tagName + ':' + node.dataset.k;
-  return node.dataset.val !== undefined && node.matches('.w-seg, .w-ac-item, .w-chip')
+  return node.dataset.val !== undefined && node.matches('.w-seg, .w-ac-item, .w-chip, .w-reaction')
     ? key + ':' + node.dataset.val : key;
 }
 
@@ -428,7 +428,7 @@ function updateBadge(button, before, after) {
   }
   const doc = button.ownerDocument;
   if (doc.hidden || previous?.playState === 'running' || previous?.playState === 'paused') return;
-  const badge = button.querySelector(':scope > .w-badge, :scope > .w-dot');
+  const badge = button.querySelector(':scope > .w-badge, :scope > .w-dot, :scope.w-reaction > span');
   if (!badge?.animate) return;
   const reduced = doc.defaultView.matchMedia('(prefers-reduced-motion: reduce)');
   if (reduced.matches) return;
@@ -502,6 +502,8 @@ function morphNode(existing, next, activeEl, preserveInputValue) {
   );
   const changedBadge = existing.tagName === 'BUTTON' && existing.dataset.unread !== next.dataset.unread &&
     existing.dataset.icon === next.dataset.icon;
+  const reactionCount = existing.tagName === 'BUTTON' && existing.classList.contains('w-reaction')
+    && existing.lastElementChild?.textContent;
   const priorCount = changedBadge && existing.dataset.unread;
   const previousFormat = existing.dataset?.richFormat;
   const nextNames = new Set(next.getAttributeNames());
@@ -599,6 +601,9 @@ function morphNode(existing, next, activeEl, preserveInputValue) {
   const selected = existing.classList.contains('w-seg-group') && existing.querySelector(':scope > .w-seg.active');
   morphChildren(existing, next, activeEl, preserveInputValue);
   if (selected) moveSelection(existing, selected);
+  if (reactionCount && reactionCount !== existing.lastElementChild?.textContent) {
+    updateBadge(existing, reactionCount, existing.lastElementChild?.textContent);
+  }
   if (changedBadge) updateBadge(existing, priorCount, existing.dataset.unread);
 }
 
