@@ -175,16 +175,23 @@ async fn a_write_of_two_documents_notices_them_together() {
     let server = test_host(dir.path(), &key, &cert).await;
     let workspaces = server.workspaces().clone();
     crate::workspaces::fixtures::declare_app(&server, APP, &surface());
-    let created = workspaces.create("Notes").await.unwrap();
-    // The founding's own write of the apps it starts with lands after the make answers: the
-    // notices counted here are the action's alone.
-    crate::workspaces::fixtures::founding_apps_written(&workspaces, &created.workspace).await;
-    crate::workspaces::fixtures::install_app(&workspaces, &created.workspace, APP)
+    // The store sees the founding apps before their write is flushed and announced.
+    // Observe both setup actions on the same stream that will carry the batch.
+    let mut notices = workspaces.document_writes();
+    let workspace = workspaces.create("Notes").await.unwrap().workspace;
+    let mut expect_apps_write = async |step: &'static str| {
+        let notice = tilo_test_env::within(step, notices.recv()).await.unwrap();
+        assert_eq!(notice.workspace, workspace);
+        assert_eq!(notice.app, tilo_resource_store::apps::APP);
+        assert!(tilo_resource_store::apps::holds_records(&notice.record));
+        assert_eq!(notice.together.as_slice(), [notice.record]);
+    };
+    expect_apps_write("founding apps").await;
+    crate::workspaces::fixtures::install_app(&workspaces, &workspace, APP)
         .await
         .unwrap();
-    let workspace = created.workspace.clone();
+    expect_apps_write("installing the test app").await;
     let device = workspaces.signing_device();
-    let mut notices = workspaces.document_writes();
 
     let documents = {
         let state = workspaces.workspace(&workspace).await.unwrap();
@@ -195,8 +202,7 @@ async fn a_write_of_two_documents_notices_them_together() {
             let writes =
                 tilo_resource_store::wire::draft(&mut workspaces.store_of(&mut hosted), command)
                     .map_err(|refused| refused.error.to_string())?;
-            let documents: BTreeSet<String> =
-                writes.iter().map(|write| write.doc.clone()).collect();
+            let documents: Vec<_> = writes.iter().map(|write| write.doc.clone()).collect();
             workspaces
                 .keep_writes(hosted, std::sync::Arc::clone(device), APP, writes, None)
                 .await
@@ -205,27 +211,21 @@ async fn a_write_of_two_documents_notices_them_together() {
         .await
         .unwrap()
     };
-    let mut told = Vec::new();
-    while let Ok(notice) = notices.try_recv() {
-        told.push(notice);
+    assert_eq!(documents.len(), 2);
+    assert_ne!(documents[0], documents[1]);
+    let first = notices.try_recv().unwrap();
+    let second = notices.try_recv().unwrap();
+    assert!(std::sync::Arc::ptr_eq(&first.together, &second.together));
+    for (notice, document) in [first, second].iter().zip(&documents) {
+        assert_eq!(notice.workspace, workspace);
+        assert_eq!(notice.app, APP);
+        assert_eq!(&notice.record, document);
+        assert_eq!(notice.together.as_ref(), &documents);
     }
-    assert_eq!(
-        told.len(),
-        documents.len(),
-        "one notice for each document the action wrote: {told:?}"
-    );
-    for notice in &told {
-        assert!(
-            documents.contains(&notice.record),
-            "a document it wrote: {notice:?}"
-        );
-        let beside: BTreeSet<&String> = notice.together.iter().collect();
-        assert_eq!(
-            beside,
-            documents.iter().collect::<BTreeSet<_>>(),
-            "the notice names every document the action wrote: {notice:?}"
-        );
-    }
+    assert!(matches!(
+        notices.try_recv(),
+        Err(tokio::sync::broadcast::error::TryRecvError::Empty)
+    ));
 }
 
 /// One action writing many records of one document is one write of it: its changes go out in
