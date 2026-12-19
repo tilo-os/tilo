@@ -635,10 +635,16 @@ except ValueError:
       tl_inputs=(crates Cargo.toml Cargo.lock .cargo apps/tl/session/surface.json apps/tl/migrate-engine/surface.json)
       tl_stamp=""
       if [ -n "$tl_target" ]; then
-        tl_dirty=$(GIT_INDEX_FILE="$full_index" git -C "$root" status --porcelain -- "${tl_inputs[@]}" 2>/dev/null || true)
-        if [ -z "$tl_dirty" ]; then
-          tl_stamp=$(git -C "$root" rev-parse "${tl_inputs[@]/#/HEAD:}" 2>/dev/null | tr '\n' ':') || tl_stamp=""
-        fi
+        # Cargo reads the working tree. Only reuse a build if those inputs
+        # match the index, including on a retry with staged compiler changes.
+        # Hash Git's modes, blob ids and paths without reading every source.
+        tl_stamp=$(
+          export GIT_INDEX_FILE="$full_index"
+          git -C "$root" diff --quiet -- "${tl_inputs[@]}" || exit 1
+          untracked=$(git -C "$root" ls-files --others --exclude-standard -- "${tl_inputs[@]}") || exit 1
+          [ -z "$untracked" ] || exit 1
+          git -C "$root" ls-files --stage -z -- "${tl_inputs[@]}" | git hash-object --stdin
+        ) || tl_stamp=""
       fi
       tl_stamp_file="${tl_target:+$tl_target/debug/tilolang.tree-stamp}"
       if [ -n "$tl_stamp" ] && [ -x "$tl_target/debug/tilolang" ] && [ -f "$tl_stamp_file" ] \

@@ -262,6 +262,37 @@ chmod +x "$dir/tilolang"
         self.assertFalse((self.root / "fetched").exists())
         self.assertFalse(self.marked.exists())
 
+    def test_compiler_reuse_follows_the_staged_inputs_and_rejects_worktree_drift(self):
+        self.stage_package()
+        source = self.root / "crates/compiler/src/keywords.txt"
+        source.parent.mkdir(parents=True)
+        source.write_text("// first version\n", encoding="utf-8")
+        self.git("add", "crates")
+        builds = self.root / "builds"
+        self.cargo_saying(f"""echo built >> '{builds}'
+printf '#!/bin/sh\\nexit 0\\n' > '{self.stale}'
+chmod +x '{self.stale}'
+echo '{{"reason":"compiler-artifact","executable":"{self.stale}"}}'
+""")
+
+        def check(expected):
+            result = self.run_hook()
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(len(builds.read_text().splitlines()), expected)
+
+        check(1)
+        check(1)
+        source.write_text("// staged revision\n", encoding="utf-8")
+        self.git("add", "crates")
+        check(2)
+        source.write_text("// unstaged change\n", encoding="utf-8")
+        check(3)
+        self.git("restore", "--", "crates")
+        check(4)
+        check(4)
+        (source.parent / "extra.txt").touch()
+        check(5)
+
     def test_a_build_that_fails_uses_no_binary_an_earlier_build_left_and_refuses(self):
         self.cargo_saying("printf '%s\\n' 'error: the build cannot run' >&2\nexit 1\n")
         self.stage_package()
