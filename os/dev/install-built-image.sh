@@ -63,10 +63,19 @@ fi
 # ESP. TILO_ROCKCHIP_LOADER names the loader directory for an image built
 # elsewhere (TILO_SKIP_BUILD); the loader is rebuilt only when its pinned
 # sources change.
-if [[ $TILO_HARDWARE_PROFILE == orangepi-3b-v[12]-1 ]] || [ -n "${TILO_ROCKCHIP_LOADER:-}" ]; then
-  loader="${TILO_ROCKCHIP_LOADER:-$TILO_OUTPUT/orangepi-3b-loader}"
-  "$TILO_OS_DIR/dev/build-orangepi-uboot.sh" "$loader"
+rockchip_board=${TILO_DISK_ROCKCHIP:-$TILO_HARDWARE_PROFILE}
+rockchip_config=
+if [ "$rockchip_board" != generic ]; then
+  rockchip_config=$(python3 -I "$TILO_OS_DIR/dev/sd-boot.py" --rockchip-config "$rockchip_board")
+fi
+if [ -n "$rockchip_config" ]; then
+  loader="${TILO_ROCKCHIP_LOADER:-$TILO_OUTPUT/$rockchip_board-loader}"
+  podman run --rm --network none --entrypoint /usr/bin/cat "$TILO_IMAGE" /usr/lib/tilo/hardware-profile.json |
+    python3 -I "$TILO_OS_DIR/dev/sd-boot.py" "$rockchip_board" "$loader" --check-profile
+  "$TILO_OS_DIR/dev/build-orangepi-uboot.sh" "$loader" "$rockchip_board"
   disk_args+=(--boot-gap 16M --rockchip-loader "$loader")
+elif [ -n "${TILO_DISK_ROCKCHIP:-}${TILO_ROCKCHIP_LOADER:-}" ]; then
+  die "no Rockchip loader for $rockchip_board"
 fi
 
 # One install pass of exactly this image: its UKI is sealed first with the composefs digest

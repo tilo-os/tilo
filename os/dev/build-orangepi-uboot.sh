@@ -1,27 +1,40 @@
 #!/bin/bash
-# Build the Orange Pi 3B U-Boot images that the mask ROM loads from the SD card.
+# Build the Rockchip U-Boot images that the mask ROM loads from the SD card.
 #
 # idbloader.img is the Rockchip TPL plus SPL. u-boot.itb is U-Boot proper.
 # The TPL is Rockchip's DDR init blob, fetched and hash-checked here and never
-# committed. BL31 is upstream Trusted Firmware-A. U-Boot is mainline, and its
-# board detection selects the v1.1 or v2.1 device tree at boot.
+# committed. BL31 is upstream Trusted Firmware-A. U-Boot is mainline.
 set -euo pipefail
 
-out="${1:?usage: build-orangepi-uboot.sh OUTPUT_DIR}"
+out="${1:?usage: build-orangepi-uboot.sh OUTPUT_DIR BOARD}"
+board="${2:?missing Rockchip board}"
+config=$(python3 -I "$(dirname "$0")/sd-boot.py" --rockchip-config "$board")
 uboot_url=https://github.com/u-boot/u-boot/archive/refs/tags/v2026.07.tar.gz
 uboot_sha256=21463d6d4498768d01fa192f6027468c04480d0daa99cd546f9a75a4d9ec353c
 tfa_url=https://github.com/ARM-software/arm-trusted-firmware/archive/refs/tags/v2.14.0.tar.gz
 tfa_sha256=d44936677a63c5216ffc151ae7711d458c992ef159a9df271fd9429f0a1cb5e5
-ddr_url=https://github.com/rockchip-linux/rkbin/raw/master/bin/rk35/rk3566_ddr_1056MHz_v1.26.bin
-ddr_sha256=9966c21aadf00737ccecc2fad6fe3c902ff26956433029f70dfd759d4f60616a
+rkbin=https://raw.githubusercontent.com/rockchip-linux/rkbin/3e288fe814e059dd06833495f845cab04ac20a5c
+license_sha256=1b3cfbd212ef0e645b34aa6beee07343ce954a4f512338f12317ab297a9c9829
+case "$config" in
+  *-rk3566)
+    plat=rk3568
+    ddr=rk3566_ddr_1056MHz_v1.26.bin
+    ddr_sha256=9966c21aadf00737ccecc2fad6fe3c902ff26956433029f70dfd759d4f60616a ;;
+  *-rk3588|*-rk3588s)
+    plat=rk3588
+    ddr=rk3588_ddr_lp4_2112MHz_lp5_2400MHz_v1.24.bin
+    ddr_sha256=2853a0da7ab895af43d50615af73eccf0694115dd0202483ee1c93c9071a42c3 ;;
+  *) echo "no Rockchip loader for $board" >&2; exit 1 ;;
+esac
 
 mkdir -p "$out"
 out="$(cd "$out" && pwd)"
 stamp="$out/pins.sha256"
-expected="$(printf 'u-boot %s\ntfa %s\nddr %s\n' "$uboot_sha256" "$tfa_sha256" "$ddr_sha256")"
-if [ -s "$out/idbloader.img" ] && [ -s "$out/u-boot.itb" ] && [ -f "$stamp" ] \
+expected="$(printf 'config %s\nu-boot %s\ntfa %s\nddr %s\nlicense %s\n' \
+  "$config" "$uboot_sha256" "$tfa_sha256" "$ddr_sha256" "$license_sha256")"
+if [ -s "$out/LICENSE.rkbin" ] && [ -s "$out/idbloader.img" ] && [ -s "$out/u-boot.itb" ] && [ -f "$stamp" ] \
     && [ "$(cat "$stamp")" = "$expected" ]; then
-  printf 'Orange Pi U-Boot already matches the pinned sources in %s\n' "$out"
+  printf 'Rockchip U-Boot already matches the pinned sources in %s\n' "$out"
   exit 0
 fi
 
@@ -51,7 +64,7 @@ python3 -c 'import os, sysconfig; raise SystemExit(not os.path.exists(os.path.jo
 [ -f /usr/include/openssl/engine.h ] || missing="$missing openssl-devel-engine"
 [ -f /usr/include/gnutls/gnutls.h ] || missing="$missing gnutls-devel"
 if [ -n "$missing" ]; then
-  printf 'Orange Pi U-Boot build needs:%s\n' "$missing" >&2
+  printf 'Rockchip U-Boot build needs:%s\n' "$missing" >&2
   exit 1
 fi
 
@@ -67,19 +80,21 @@ fetch() {
 }
 fetch "$uboot_url" "$src/u-boot-v2026.07.tar.gz" "$uboot_sha256"
 fetch "$tfa_url" "$src/arm-trusted-firmware-v2.14.0.tar.gz" "$tfa_sha256"
-fetch "$ddr_url" "$src/rk3566_ddr_1056MHz_v1.26.bin" "$ddr_sha256"
+fetch "$rkbin/bin/rk35/$ddr" "$src/$ddr" "$ddr_sha256"
+fetch "$rkbin/LICENSE" "$out/LICENSE.rkbin" "$license_sha256"
 
+rm -f "$stamp"
 work="$out/build"
 rm -rf "$work"
 mkdir -p "$work"
 tar -xzf "$src/u-boot-v2026.07.tar.gz" -C "$work"
 tar -xzf "$src/arm-trusted-firmware-v2.14.0.tar.gz" -C "$work"
-make -C "$work/arm-trusted-firmware-2.14.0" CROSS_COMPILE="$tfa_cross" PLAT=rk3568 -j"$(nproc)" bl31
-export BL31="$work/arm-trusted-firmware-2.14.0/build/rk3568/release/bl31/bl31.elf"
-export ROCKCHIP_TPL="$src/rk3566_ddr_1056MHz_v1.26.bin"
-make -C "$work/u-boot-2026.07" CROSS_COMPILE="$uboot_cross" orangepi-3b-rk3566_defconfig
+make -C "$work/arm-trusted-firmware-2.14.0" CROSS_COMPILE="$tfa_cross" PLAT="$plat" -j"$(nproc)" bl31
+export BL31="$work/arm-trusted-firmware-2.14.0/build/$plat/release/bl31/bl31.elf"
+export ROCKCHIP_TPL="$src/$ddr"
+make -C "$work/u-boot-2026.07" CROSS_COMPILE="$uboot_cross" "${config}_defconfig"
 make -C "$work/u-boot-2026.07" CROSS_COMPILE="$uboot_cross" -j"$(nproc)"
 install -m 0644 "$work/u-boot-2026.07/idbloader.img" "$out/idbloader.img"
 install -m 0644 "$work/u-boot-2026.07/u-boot.itb" "$out/u-boot.itb"
 printf '%s\n' "$expected" > "$stamp"
-printf 'Orange Pi U-Boot written to %s\n' "$out"
+printf 'Rockchip U-Boot written to %s\n' "$out"

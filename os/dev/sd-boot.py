@@ -15,7 +15,14 @@ DEV = Path(__file__).resolve().parent
 ASSETS = DEV.parent / "external-assets"
 RPM = "uboot-images-armv8-2026.04-2.fc44.noarch.rpm"
 PREFIX = "rpi-12eeaa1-"
-ROCKCHIP_BOARDS = ("orangepi-3b-v1-1", "orangepi-3b-v2-1")
+# The two 3B revisions share a loader that detects the revision at boot.
+ROCKCHIP_BOARDS = {
+    "orangepi-3b-v1-1": "orangepi-3b-rk3566",
+    "orangepi-3b-v2-1": "orangepi-3b-rk3566",
+    "orangepi-5": "orangepi-5-rk3588s",
+    "orangepi-5-plus": "orangepi-5-plus-rk3588",
+    "rock-5b": "rock5b-rk3588",
+}
 BOARD_FILES = {
     "raspberry-pi-4b": ("start4.elf", "fixup4.dat", "bcm2711-rpi-4-b.dtb"),
     "raspberry-pi-400": ("start4.elf", "fixup4.dat", "bcm2711-rpi-400.dtb"),
@@ -101,7 +108,7 @@ def verify_disk(board, stage, disk):
     verify_loader(loader)
     if board in ROCKCHIP_BOARDS:
         if table["sectorsize"] != 512 or esps[0]["start"] != 32768:
-            raise ValueError("Orange Pi requires the EFI system partition at 16 MiB")
+            raise ValueError("Rockchip requires the EFI system partition at 16 MiB")
         return
     # Extract every root-level tree to catch a leftover for a different Pi.
     subprocess.run(["mcopy", "-i", image, "::/*.dtb", stage], check=True)
@@ -140,6 +147,10 @@ def install(board, stage, esp):
 
 
 def main():
+    # The image builder asks about every hardware profile, including PCs.
+    if len(sys.argv) == 3 and sys.argv[1] == "--rockchip-config":
+        print(ROCKCHIP_BOARDS.get(sys.argv[2], ""))
+        return
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("board", choices=[*BOARD_FILES, *ROCKCHIP_BOARDS])
     parser.add_argument("stage", type=Path)
@@ -148,13 +159,15 @@ def main():
     mode.add_argument("--install", type=Path, metavar="ESP")
     mode.add_argument("--check-profile", action="store_true", help="check the image profile on stdin before staging")
     args = parser.parse_args()
-    if args.board not in BOARD_FILES and args.verify_disk is None:
+    if args.board not in BOARD_FILES and args.verify_disk is None and not args.check_profile:
         parser.error("only Raspberry Pi firmware is staged on the ESP")
     if args.check_profile:
         profile = json.load(sys.stdin)
         if (not isinstance(profile, dict) or profile.get("schema_version") != 1
                 or profile.get("architecture") != "aarch64" or profile.get("id") != args.board):
             raise ValueError(f"the image is not built for {args.board}")
+        if args.board in ROCKCHIP_BOARDS:
+            return
     if args.verify_disk is not None:
         verify_disk(args.board, args.stage, args.verify_disk)
     elif args.install is None:

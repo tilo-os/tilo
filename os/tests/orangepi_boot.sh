@@ -26,20 +26,48 @@ for source in u-boot arm-trusted-firmware; do
   file=$loader/$source-test.tar.gz
   printf '%s\n' "$source" > "$file"
   read -r hash _ < <(sha256sum "$file")
-  printf '%s %s\n' "${source/arm-trusted-firmware/tfa}" "$hash" >> "$loader/pins.sha256"
+  printf '%s %s\n' "${source/arm-trusted-firmware/tfa}" "$hash" >> "$work/sources"
 done
 
 export_disk() {
   qemu-img convert -f raw -O qcow2 "$raw" "$work/disk/disk.qcow2"
   bash tools/ci/publish/board-sd.sh "$board" "$work" "$1"
 }
-for board in orangepi-3b-v1-1 orangepi-3b-v2-1; do
+printf 'licence\n' > "$loader/LICENSE.rkbin"
+read -r hash _ < <(sha256sum "$loader/LICENSE.rkbin")
+printf 'license %s\n' "$hash" >> "$work/sources"
+stage_loader() {
+  local config
+  config=$(python3 -I os/dev/sd-boot.py --rockchip-config "$1")
+  cp "$work/sources" "$loader/pins.sha256"
+  printf 'config %s\n' "$config" >> "$loader/pins.sha256"
+}
+
+# Same SoC, different wiring. Reject a mismatched image before installation
+# and a mismatched loader at export.
+board=orangepi-5-plus
+printf '%s\n' "$board" > "$work/board"
+stage_loader rock-5b
+if python3 -I os/dev/sd-boot.py "$board" "$loader" --check-profile 2>"$work/log" \
+    <<<'{"schema_version":1,"architecture":"aarch64","id":"rock-5b"}'; then
+  echo "accepted a ROCK 5B image for Orange Pi 5 Plus" >&2
+  exit 1
+fi
+grep -Fq "not built for $board" "$work/log"
+if export_disk "$work/bad" 2>"$work/log"; then
+  echo "accepted a ROCK 5B loader on Orange Pi 5 Plus" >&2
+  exit 1
+fi
+grep -Fq 'wrong loader' "$work/log"
+
+for board in orangepi-5 rock-5b orangepi-5-plus orangepi-3b-v1-1 orangepi-3b-v2-1; do
   printf '%s\n' "$board" > "$work/board"
+  stage_loader "$board"
   out=$work/export-$board
   export_disk "$out"
   (cd "$out" && sha256sum -c SHA256SUMS)
   zstd -dc "$out/tilo-dev-$board.img.zst" | cmp "$raw" -
-  for source in "$loader"/*.tar.gz; do
+  for source in "$loader"/*.tar.gz "$loader/LICENSE.rkbin"; do
     cmp "$source" "$out/${source##*/}"
   done
 done

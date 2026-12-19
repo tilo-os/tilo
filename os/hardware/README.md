@@ -543,7 +543,7 @@ SD export on a disposable disk. The real board build uses
 `os/dev/build-orangepi-uboot.sh` to build U-Boot and Trusted Firmware-A
 from pinned sources. The export includes both source archives and
 `pins.sha256`, which records their digests and the digest of the Rockchip
-DDR initialization blob.
+DDR initialization blob. The export includes its license in `LICENSE.rkbin`.
 
 The mask ROM reads `idbloader.img` at sector 64. U-Boot’s second stage
 (`u-boot.itb`) starts at sector 16384 inside the 15 MiB partition labelled
@@ -557,6 +557,40 @@ during U-Boot is expected. Verify HDMI, keyboard input, Ethernet and
 recovery with the original card. On v2.1 also verify Wi-Fi. Before using this disk for ongoing
 work, qualify cold boot and an authenticated update and rollback on the
 board, checking that the hardware profile, identity and data survive.
+
+## Orange Pi 5, Orange Pi 5 Plus and Radxa ROCK 5B
+
+Read the model printed on the board before downloading a disk. If the
+suffix differs, stop. For example, the ROCK 5B+ needs different boot
+files from the ROCK 5B. These development images have no physical boot
+qualification or signed update channel.
+
+| Printed model | Profile | Processor | Kernel device tree |
+| --- | --- | --- | --- |
+| Orange Pi 5 | `orangepi-5` | RK3588S | `rk3588s-orangepi-5.dtb` |
+| Orange Pi 5 Plus | `orangepi-5-plus` | RK3588 | `rk3588-orangepi-5-plus.dtb` |
+| Radxa ROCK 5B | `rock-5b` | RK3588 | `rk3588-rock-5b.dtb` |
+
+1. Follow the [development SD image instructions](#development-sd-images)
+   with the matching profile. Keep your working card for recovery.
+2. With power off, connect HDMI, a USB keyboard and wired Ethernet.
+   If you have a debug UART, capture the log from power-on at 1,500,000 baud.
+3. Boot from the spare card. Check the reported model and kernel profile,
+   then verify display, input and networking. If the board keeps starting
+   its existing system, check its boot order before changing anything.
+   Keep the onboard firmware intact.
+4. Power off, put the original card back and confirm recovery. Record
+   the board revision and RAM size alongside the boot results.
+
+For a quick loader build, run `t test os-rockchip-loader-rock-5b`
+or substitute the exact profile above. This compiles Trusted Firmware-A
+and U-Boot on ARM64 and reads the boot configurations from the resulting
+image without waiting for the desktop build. Use `t test os-orangepi-boot`
+to check disk layout and rejection of mismatched images and loaders.
+
+Each model uses a separate U-Boot configuration. The build checks the
+image profile before installing the loader. SD export verifies the
+configuration and reads back both stages from the finished disk.
 
 ## Lenovo wireless verification
 
@@ -865,8 +899,9 @@ line makes a stuck CPU panic.
 
 ### Development SD images
 
-Choose the exact profile from the Raspberry Pi table above or the
-[Orange Pi 3B table](#orange-pi-3b).
+Choose the exact profile from the Raspberry Pi table above, the
+[Orange Pi 3B table](#orange-pi-3b) or the
+[Orange Pi 5 and ROCK 5B table](#orange-pi-5-orange-pi-5-plus-and-radxa-rock-5b).
 Use a spare card of at least
 32 GB for the 16 GiB disk. **Writing the image erases the card.** This is a
 development system that runs from the card. It has no signed update channel.

@@ -5,7 +5,8 @@ set -euo pipefail
 board=${1:?usage: board-sd.sh BOARD BOARD_OUTPUT OUT}
 input=${2:?}
 out=${3:?}
-[[ ( $board == raspberry-pi-* || $board == orangepi-3b-v[12]-1 ) && $board =~ ^[a-z0-9-]+$ && $(<"$input/board") == "$board" ]] ||
+config=$(python3 -I os/dev/sd-boot.py --rockchip-config "$board")
+[[ ( $board == raspberry-pi-* || -n $config ) && $board =~ ^[a-z0-9-]+$ && $(<"$input/board") == "$board" ]] ||
   { echo "wrong board disk for $board" >&2; exit 1; }
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
@@ -14,8 +15,9 @@ raw="tilo-dev-$board.img"
 qemu-img convert -f qcow2 -O raw "$input/disk/disk.qcow2" "$work/$raw"
 python3 -I os/dev/sd-boot.py "$board" "$work/esp" --verify-disk "$work/$raw"
 
-if [[ $board == orangepi-3b-v[12]-1 ]]; then
+if [[ -n $config ]]; then
   loader=$input/disk/rockchip
+  grep -Fxq "config $config" "$loader/pins.sha256" || { echo "wrong loader for $board" >&2; exit 1; }
   python3 -I os/dev/install-rockchip-loader.py --verify-only "$work/$raw" \
     "$loader/idbloader.img" "$loader/u-boot.itb"
   sources=("$loader/pins.sha256")
@@ -26,6 +28,7 @@ if [[ $board == orangepi-3b-v[12]-1 ]]; then
     grep -Fxq "$pin $digest" "$loader/pins.sha256" || { echo "wrong source for $pin" >&2; exit 1; }
     sources+=("$2")
   }
+  source_archive license "$loader/LICENSE.rkbin"
   source_archive u-boot "$loader"/u-boot-*.tar.gz
   source_archive tfa "$loader"/arm-trusted-firmware-*.tar.gz
 else

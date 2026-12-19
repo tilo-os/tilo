@@ -147,22 +147,21 @@ rpms_snapshot() {
 
 # The flashable disk of the sealed board image NAME, into DIR/disk.qcow2, never
 # booted: installed as build-image.sh installs a dev disk, following tilo-vm:BOARD-ci, which
-# os-board-publish.sh moves. The Orange Pi's disk carries the loader its mask ROM reads in front
+# os-board-publish.sh moves. A Rockchip disk carries the loader its mask ROM reads in front
 # of the ESP (build-image.sh builds it with os/dev/build-orangepi-uboot.sh).
 # The Pi firmware starts U-Boot from the ESP. SD images grow on first boot.
 install_board_disk() {
-  local board=$1 name=$2 dir=$3 id size=64G loader= pi=
+  local board=$1 name=$2 dir=$3 id size=64G loader= pi= rockchip= config
+  config=$(python3 -I os/dev/sd-boot.py --rockchip-config "$board")
   id=$(podman image inspect --format '{{.Id}}' "$name")
   if [[ $board == raspberry-pi-* ]]; then
     size=16G pi=$board
     export TILO_ASSET_OFFLINE=1
     command -v rpm2archive >/dev/null || dnf install -y --setopt=install_weak_deps=False /usr/bin/rpm2archive
-  elif [[ $board == orangepi-3b-v[12]-1 ]]; then
+  elif [[ -n $config ]]; then
+    rockchip=$board
     size=16G loader=$scratch/rockchip-loader
-    rpm -q bc bison flex gcc make dtc swig python3-devel python3-pyelftools python3-setuptools \
-      gnutls-devel openssl-devel-engine >/dev/null 2>&1 \
-      || dnf install -y --setopt=install_weak_deps=False bc bison flex gcc make dtc swig python3-devel \
-        python3-pyelftools python3-setuptools gnutls-devel openssl-devel-engine >/dev/null
+    bash tools/ci/publish/rockchip-tools.sh
   fi
   rpm -q dosfstools btrfs-progs systemd-container binutils qemu-img >/dev/null 2>&1 \
     || dnf install -y --setopt=install_weak_deps=False dosfstools btrfs-progs systemd-container binutils qemu-img >/dev/null
@@ -171,7 +170,7 @@ install_board_disk() {
   TILO_EXPECT_SEALED_DIGEST=${board_cfs_digest:?} \
     TILO_IMAGE=$name TILO_SKIP_BUILD=1 TILO_DISTROBOX= TILO_OUTPUT=$scratch/board-disk \
     TILO_RUN=$scratch/board-disk-run TILO_TARGET_IMGREF=registry.tilo.so/tilo/tilo-vm:$board-ci \
-    TILO_DISK_SIZE=$size TILO_DISK_RASPBERRY_PI=$pi TILO_ROCKCHIP_LOADER=$loader TILO_QCOW2_COMPRESS=1 \
+    TILO_DISK_SIZE=$size TILO_DISK_RASPBERRY_PI=$pi TILO_DISK_ROCKCHIP=$rockchip TILO_ROCKCHIP_LOADER=$loader TILO_QCOW2_COMPRESS=1 \
     TMPDIR=/var/tmp bash os/dev/build-image.sh
   # The image was sealed with the digest install computes: an install that resealed it would
   # leave a disk of another image than the one published.
@@ -181,7 +180,7 @@ install_board_disk() {
   if [[ -n $loader ]]; then
     # Keep the exact loader pair for independent readback after conversion.
     mkdir "$dir/rockchip"
-    cp "$loader"/{idbloader.img,u-boot.itb,pins.sha256} "$dir/rockchip/"
+    cp "$loader"/{idbloader.img,u-boot.itb,pins.sha256,LICENSE.rkbin} "$dir/rockchip/"
     cp "$loader"/src/{u-boot-*.tar.gz,arm-trusted-firmware-*.tar.gz} "$dir/rockchip/"
   fi
 }

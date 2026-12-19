@@ -11,13 +11,16 @@ and the next boot loses it.
 
 ## Start from a spare microSD card
 
-Check the revision printed on the board. For an Orange Pi 3B, download
-only the matching development disk.
+Match the full model and revision printed on the board. A Plus or +
+suffix changes which boot files you need.
 
 | Board | Build and download |
 | --- | --- |
 | Orange Pi 3B v1.1 | `t outputs os-board-sd-orangepi-3b-v1-1 --to ./pi-v1-1` |
 | Orange Pi 3B v2.1 | `t outputs os-board-sd-orangepi-3b-v2-1 --to ./pi-v2-1` |
+| Orange Pi 5 | `t outputs os-board-sd-orangepi-5 --to ./orange-5` |
+| Orange Pi 5 Plus | `t outputs os-board-sd-orangepi-5-plus --to ./orange-5-plus` |
+| Radxa ROCK 5B | `t outputs os-board-sd-rock-5b --to ./rock-5b` |
 
 For a Raspberry Pi, choose the exact model and revision in
 `os/hardware/README.md` first.
