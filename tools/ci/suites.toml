@@ -969,6 +969,7 @@ inputs = [
   "crates/core/tilo-browser-runtime/web/shell/reading-copy.mjs",
   "crates/core/tilo-browser-runtime/web/shell/pane-divider.mjs",
   "crates/core/tilo-browser-runtime/web/shell/visible-viewport.mjs",
+  "crates/core/tilo-browser-runtime/web/shell/slider.mjs",
 ]
 readers = [
   "crates/core/tilo-runtime/src/device/environment_directory_tests.rs",
