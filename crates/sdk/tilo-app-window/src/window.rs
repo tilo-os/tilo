@@ -531,6 +531,8 @@ pub struct AppWindow {
     /// The window's view has placed the keyboard once: a focus request after that is no first
     /// view's. A view that stands without a field has placed none.
     first_view_over: bool,
+    /// The first page and field, while the shell hands over queued launch keys.
+    launch: LaunchTyping,
     typed: std::collections::VecDeque<Typed>,
     /// The field the window asked the keyboard into: what waits for the window's answer waits
     /// until the keyboard stands there, while the field does.
@@ -928,6 +930,7 @@ impl AppWindow {
             desk_press: None,
             kept_since: None,
             first_view_over: false,
+            launch: LaunchTyping::Inactive,
             typed: std::collections::VecDeque::new(),
             focus_asked: None,
             pointed_after: None,
@@ -997,7 +1000,11 @@ impl AppWindow {
     /// The app whose window this is, as its package names it: a picture-in-picture surface the
     /// window asks for mirrors that app's player.
     pub fn set_app_id(&mut self, app_id: impl Into<String>) {
-        self.app_id = app_id.into();
+        let app_id = app_id.into();
+        if !self.app_id.is_empty() && self.app_id != app_id {
+            self.cancel_launch();
+        }
+        self.app_id = app_id;
     }
 
     /// Report this page's save status to `report` instead of saying it in this window's bar: a
@@ -1816,6 +1823,13 @@ impl AppWindow {
         self.send_typed_into(opened_for_input);
         self.keep_page_focus();
         self.leave_editor_whose_record_changed();
+        if content
+            && let LaunchTyping::Pending(Some(original)) = &self.launch
+            && (self.detail.is_some()
+                || self.root.as_ref().and_then(launch_field).as_ref() != Some(original))
+        {
+            self.cancel_launch();
+        }
         if self.fired <= self.took {
             self.opened = None;
         }
@@ -1868,6 +1882,14 @@ impl AppWindow {
         };
         match level {
             Level::Root => {
+                if self.root.is_none()
+                    && page::shown_item_of(&view.tree).is_some()
+                    && content_nodes(&view.tree)
+                        .into_iter()
+                        .any(|node| first_bound_field(node).is_some())
+                {
+                    self.launch = LaunchTyping::Pending(launch_field(&view));
+                }
                 self.root = Some(view);
                 self.patched = None;
                 // What the window's own view showed in place is no part of a view that opened
@@ -1907,20 +1929,9 @@ impl AppWindow {
                 Level::Root => self.root.as_ref().map(|view| &view.tree),
                 Level::Detail => self.detail.as_ref().map(|view| &view.tree),
             };
-            let field = tree.and_then(|tree| {
-                fn first_field(node: &UiNode) -> Option<&UiNode> {
-                    if node.binding.is_some()
-                        && (node.kind == crate::adapter::kind("TextInput")
-                            || node.kind == crate::adapter::kind("RichInput"))
-                    {
-                        return Some(node);
-                    }
-                    node.children.iter().find_map(first_field)
-                }
-                match level {
-                    Level::Root => content_nodes(tree).into_iter().find_map(first_field),
-                    Level::Detail => first_field(tree),
-                }
+            let field = tree.and_then(|tree| match level {
+                Level::Root => content_nodes(tree).into_iter().find_map(first_bound_field),
+                Level::Detail => first_bound_field(tree),
             });
             if let Some(field) = field {
                 let field = field.key.clone();
@@ -3081,6 +3092,7 @@ impl AppWindow {
     /// desktop it was handed — ends with them, so nothing of the person's is held for a window
     /// that is gone.
     fn end_owed_work(&mut self) {
+        self.cancel_launch();
         self.took = self.fired;
         self.answer_for = None;
         self.answered_at = None;
@@ -4035,15 +4047,6 @@ impl AppWindow {
     /// once. What they typed before the press, or into a field they put the keyboard in since, is
     /// that field's, of the resource it showed.
     fn focus_opened(&mut self) {
-        fn first_field(node: &UiNode) -> Option<&UiNode> {
-            if node.binding.is_some()
-                && (node.kind == crate::adapter::kind("TextInput")
-                    || node.kind == crate::adapter::kind("RichInput"))
-            {
-                return Some(node);
-            }
-            node.children.iter().find_map(first_field)
-        }
         // A question the press raised: its first text field takes the keyboard, and what was
         // typed after the press, before the question's field held it, is that field's text.
         if let Some(field) = self.form.as_ref().and_then(crate::form::Shown::first_field) {
@@ -4056,7 +4059,7 @@ impl AppWindow {
         let page = self
             .detail
             .as_ref()
-            .and_then(|detail| first_field(&detail.tree))
+            .and_then(|detail| first_bound_field(&detail.tree))
             .map(|field| (composed_key(Level::Detail, &field.key), Level::Detail));
         let (field, level) = if let Some(page) = page {
             page
@@ -4064,7 +4067,10 @@ impl AppWindow {
             let Some(root) = self.root.as_ref() else {
                 return;
             };
-            let Some(field) = content_nodes(&root.tree).into_iter().find_map(first_field) else {
+            let Some(field) = content_nodes(&root.tree)
+                .into_iter()
+                .find_map(first_bound_field)
+            else {
                 return;
             };
             (field.key.clone(), Level::Root)
@@ -4354,6 +4360,42 @@ impl AppWindow {
         self.pointed_after == Some(self.fired) && self.focused_field().as_deref() == Some(field)
     }
 
+    fn cancel_launch(&mut self) {
+        if matches!(self.launch, LaunchTyping::Pending(_)) {
+            self.launch = LaunchTyping::Cancelled;
+        }
+    }
+
+    /// Recheck the record and the live editor after the shell's queue drains.
+    /// The original event must reach the editor itself, before the next key.
+    fn focus_launch_field(&mut self, launch: &LaunchField) -> bool {
+        use tilo_ui_controls::widget::{TextInput, TextInputKind};
+        if self.root.as_ref().and_then(launch_field).as_ref() != Some(launch)
+            || launch.app != self.app_id
+            || !matches!(self.bound.borrow().get(&launch.key), Some(Value::Text(value)) if value.is_empty())
+            || !visible_editor(self.body.as_ref(), &launch.key, self.body.get_rect())
+        {
+            return false;
+        }
+        let Some(input) = tilo_ui_base::widget::find_test_id_mut(self.body.as_mut(), &launch.key)
+            .and_then(tilo_ui_base::widget::find_mut::<TextInput>)
+        else {
+            return false;
+        };
+        if !input.is_focusable()
+            || input.is_disabled()
+            || input.is_read_only()
+            || input.is_secret()
+            || input.kind() != TextInputKind::Prose
+            || !input.value().is_empty()
+        {
+            return false;
+        }
+        input.set_focus(true);
+        self.ask_focus(launch.key.clone());
+        true
+    }
+
     /// Hold `event` when it types text for the field the keyboard is on its way to, which a press
     /// opened: the field shows it at once, and it goes to the app once the keyboard lands. Whether
     /// it was held.
@@ -4365,6 +4407,14 @@ impl AppWindow {
         let ui::winit::event::WindowEvent::KeyboardInput { event: key, .. } = event else {
             return false;
         };
+        if key.state != ui::winit::event::ElementState::Pressed {
+            return false;
+        }
+        // A direct press, navigation or command ends the queued launch burst.
+        let waited = tilo_ui_base::interaction::input_waited();
+        if !waited || modifiers.control_key() || modifiers.super_key() || key.text.is_none() {
+            self.launch = LaunchTyping::Inactive;
+        }
         let Some(text) = key
             .text
             .as_deref()
@@ -4375,8 +4425,8 @@ impl AppWindow {
         // A press the window's controls reported since the last event counts: the key may follow it
         // in the same frame.
         self.take_events();
-        if key.state != ui::winit::event::ElementState::Pressed {
-            return false;
+        if matches!(self.launch, LaunchTyping::Cancelled) {
+            return true;
         }
         // The keyboard is on its way to the field a press opened: what the person types meanwhile
         // is that field's, never the one the keyboard is leaving.
@@ -4392,13 +4442,31 @@ impl AppWindow {
         // field the keyboard reaches next, in the order they typed it, unless they point first or
         // it waits longer than an app may leave a press unanswered. A key the view declares is
         // its own press.
-        if tilo_ui_base::interaction::input_waited()
+        if waited
             && self.keeps_typing_ahead()
             && self.pointed_after != Some(self.fired)
             && self.focused_control().is_none()
             && !takes_typing(self.body.as_ref())
             && self.declared_shortcut(event, modifiers).is_none()
         {
+            if !self.first_view_over
+                && self.pointed_after.is_none()
+                && self.form.is_none()
+                && self.detail.is_none()
+                && self.typed.is_empty()
+                && matches!(self.launch, LaunchTyping::Pending(_))
+            {
+                // A selected page with no unambiguous editor cannot leave letters
+                // for a later focus: that same key may then edit a different item.
+                if let LaunchTyping::Pending(Some(launch)) =
+                    std::mem::replace(&mut self.launch, LaunchTyping::Cancelled)
+                    && self.focus_launch_field(&launch)
+                {
+                    self.launch = LaunchTyping::Pending(Some(launch));
+                    return false;
+                }
+                return true;
+            }
             // The press this typing waits for is the person's newest: a desktop hand-over since
             // opens nothing they typed for, and is no answer to wait on.
             let fired = self.person_press.unwrap_or(0);
@@ -5214,6 +5282,84 @@ impl AppWindow {
     pub fn shell_mut(&mut self) -> Option<&mut NavShell> {
         self.shell()
     }
+}
+
+enum LaunchTyping {
+    Inactive,
+    /// The initial selection. None means it had no unique document editor.
+    Pending(Option<LaunchField>),
+    /// Reject the rest of this burst until the next direct input.
+    Cancelled,
+}
+
+#[derive(PartialEq)]
+struct LaunchField {
+    root: ResourceRef,
+    app: String,
+    key: String,
+    record: String,
+    property: String,
+}
+
+/// Follow the same first-field and Enter order as a page opened by a press.
+/// A standalone input or a form is not a document heading followed by its body.
+fn launch_field(view: &View) -> Option<LaunchField> {
+    fn editors(node: &UiNode) -> usize {
+        usize::from(node.kind == crate::adapter::kind("TextInput"))
+            .saturating_add(node.children.iter().map(editors).sum::<usize>())
+    }
+    let tree = &view.tree;
+    let selected = page::shown_item_of(tree)?;
+    let content = content_nodes(tree);
+    if content.iter().map(|node| editors(node)).sum::<usize>() != 1 {
+        return None;
+    }
+    let field = content.into_iter().find_map(first_bound_field)?;
+    let (record, property) = field.binding.as_ref()?.field()?;
+    let (app, id) = record.strip_prefix("tl:")?.split_once(':')?;
+    let next = field_after_enter(tree, &field.key)?;
+    let body = node_at(tree, &next)?;
+    if view.capture_protected
+        || selected != id
+        || body.kind != crate::adapter::kind("BlockEditor")
+        || body.binding.as_ref()?.field()?.0 != record
+    {
+        return None;
+    }
+    Some(LaunchField {
+        root: view.target.clone(),
+        app: app.to_owned(),
+        key: field.key.clone(),
+        record: record.to_owned(),
+        property: property.to_owned(),
+    })
+}
+
+fn visible_editor(widget: &dyn Widget, key: &str, clip: ui::kurbo::Rect) -> bool {
+    if widget.accessibility_hidden() {
+        return false;
+    }
+    if widget.test_id() == Some(key) {
+        let visible = clip.intersect(widget.get_rect());
+        return visible.width() > 0.0 && visible.height() > 0.0;
+    }
+    let clip = widget
+        .child_clip_rect()
+        .map_or(clip, |rect| clip.intersect(rect));
+    widget
+        .children()
+        .into_iter()
+        .any(|child| visible_editor(child, key, clip))
+}
+
+fn first_bound_field(node: &UiNode) -> Option<&UiNode> {
+    if node.binding.is_some()
+        && (node.kind == crate::adapter::kind("TextInput")
+            || node.kind == crate::adapter::kind("RichInput"))
+    {
+        return Some(node);
+    }
+    node.children.iter().find_map(first_bound_field)
 }
 
 /// Whether `event` is a key going down: a press the person made with the keyboard.
@@ -6604,6 +6750,7 @@ impl tilo_ui_base::widget::Decorator for AppWindow {
         // A press in the window is the person putting the keyboard where they chose: a keyboard
         // still on its way to the field a press opened stays where it was.
         if pointed_press {
+            self.launch = LaunchTyping::Inactive;
             self.landing = None;
             self.focus_request = None;
             self.focus_asked = None;

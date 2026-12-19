@@ -2,11 +2,8 @@
 //! reaches the app's window in the order it was typed: the phone's window hands on one queue as
 //! the view it shows switches from the shell's window to the app's, so the switch strands nothing.
 //!
-//! An empty notebook has no field under the keyboard as Notes opens, so what a person types then
-//! is typing ahead: Notes keeps it for the field the keyboard reaches next, and the title of the
-//! note they open shows it, in the order it went. The test opens Notes from the shell, presses a
-//! key Notes declares and types a title before its window draws, then opens a note's page and
-//! reads the title.
+//! The person made one untitled note before restarting. They open Notes from the phone shell
+//! and type while it opens. The note's title field must show the whole word in order.
 //!
 //! The daemon reads its places from the process's environment, so this binary is one test, as
 //! `workspace_apps.rs` is.
@@ -99,6 +96,8 @@ fn keys_typed_after_the_shell_opens_an_app_reach_its_window_in_order() {
     // Wide enough for Notes to show its note beside the tree, where its title is drawn.
     let mut window = ui::headless::Driver::showing(app, (1000, 900));
 
+    window.note_person_input(true);
+
     // The person opens their own workspace.
     let workspace = aim(&mut window, &own_name);
     window.tap_at(
@@ -106,30 +105,108 @@ fn keys_typed_after_the_shell_opens_an_app_reach_its_window_in_order() {
         workspace[1] + workspace[3] / 2.0,
     );
 
-    // They tap Notes and type its title at once, before any frame can draw its window: the
-    // window's one queue hands the letters on in the order they were typed.
-    let notes = aim(&mut window, "Notes");
-    let (x, y) = (notes[0] + notes[2] / 2.0, notes[1] + notes[3] / 2.0);
-    window.send(&ui::synthetic_input::cursor_moved(x, y));
-    window.send(&ui::synthetic_input::mouse_input(
-        ui::winit::event::ElementState::Pressed,
-        ui::winit::event::MouseButton::Left,
-    ));
-    window.send(&ui::synthetic_input::mouse_input(
-        ui::winit::event::ElementState::Released,
-        ui::winit::event::MouseButton::Left,
-    ));
-    window.type_text(TITLE);
+    // Hand the row press and the letters to the window in one burst. By default the driver
+    // runs a frame after each event, giving Notes time to open between the press and the keys.
+    launch(&mut window, TITLE);
+    let note = read_title(&mut window, TITLE);
+    frames(&mut window);
+    assert_eq!(read_title(&mut window, TITLE), note);
+    // The person chooses a different editor. A fresh launch must not force focus back.
+    let tag = window
+        .inspection()
+        .root
+        .nodes()
+        .into_iter()
+        .find(|node| {
+            node.semantics.as_ref().is_some_and(|field| {
+                field.name.as_deref() == Some("New tag") && field.role == ui::a11y::Role::TextInput
+            })
+        })
+        .expect("the tag input")
+        .rect;
+    window.click_at(tag[0] + tag[2] / 2.0, tag[1] + tag[3] / 2.0);
+    window.type_text("blue");
+    frames(&mut window);
+    assert!(window.inspection().root.nodes().into_iter().any(|node| {
+        node.semantics.as_ref().is_some_and(|field| {
+            field.name.as_deref() == Some("New tag") && field.value.as_deref() == Some("blue")
+        })
+    }));
+    assert_eq!(read_title(&mut window, TITLE), note);
 
-    support::until("the letters typed as Notes opened reach its title", || {
-        frames(&mut window);
-        let shown = shown_text(&window);
-        if shown.iter().any(|text| text == TITLE) {
-            Ok(())
-        } else {
-            Err(format!("the window shows {shown:?}"))
-        }
-    });
+    back(&mut window);
+    launch(&mut window, "z");
+    assert_eq!(read_title(&mut window, TITLE), note);
+    let title = named_rect(&window, "Title").unwrap();
+    window.click_at(title[0] + title[2] / 2.0, title[1] + title[3] / 2.0);
+    window.key("End");
+    window.type_text("!");
+    assert_eq!(read_title(&mut window, "hello!"), note);
+    // Create a second note, then select it. Check both record identities after reopening.
+    let new = named_rect(&window, "New note").expect("Notes offers New note");
+    window.click_at(new[0] + new[2] / 2.0, new[1] + new[3] / 2.0);
+    let other = aim(&mut window, "Untitled");
+    window.click_at(other[0] + other[2] / 2.0, other[1] + other[3] / 2.0);
+    let second = read_title(&mut window, "");
+    assert_ne!(second, note);
+    let title = named_rect(&window, "Title").unwrap();
+    window.click_at(title[0] + title[2] / 2.0, title[1] + title[3] / 2.0);
+    window.type_text("é");
+    assert_eq!(read_title(&mut window, "é"), second);
+    back(&mut window);
+    launch(&mut window, "");
+    let first = aim(&mut window, "hello!");
+    window.click_at(first[0] + first[2] / 2.0, first[1] + first[3] / 2.0);
+    assert_eq!(read_title(&mut window, "hello!"), note);
+    let other = aim(&mut window, "é");
+    window.click_at(other[0] + other[2] / 2.0, other[1] + other[3] / 2.0);
+    assert_eq!(read_title(&mut window, "é"), second);
+}
+
+fn back(window: &mut ui::headless::Driver) {
+    frames(window);
+    assert!(window.nav_gesture(ui::gesture::NavDirection::Back));
+    frames(window);
+    assert!(
+        named_rect(window, "Title").is_none(),
+        "Back should leave Notes: {:?}",
+        shown_text(window)
+    );
+}
+
+fn launch(window: &mut ui::headless::Driver, text: &str) {
+    let notes = aim(window, "Notes");
+    window.set_coalesce_input_frames(true);
+    window.click_at(notes[0] + notes[2] / 2.0, notes[1] + notes[3] / 2.0);
+    window.type_text(text);
+    window.set_coalesce_input_frames(false);
+}
+
+fn read_title(window: &mut ui::headless::Driver, expected: &str) -> String {
+    support::until("the selected Notes title is visible", || {
+        frames(window);
+        let inspection = window.inspection();
+        inspection
+            .root
+            .nodes()
+            .into_iter()
+            .find_map(|node| {
+                let [x, y, w, h] = node.rect;
+                let field = node.semantics.as_ref()?;
+                let target = field.action_target.as_deref()?;
+                (w > 0.0
+                    && h > 0.0
+                    && x < 1000.0
+                    && y < 900.0
+                    && x + w > 0.0
+                    && y + h > 0.0
+                    && field.role == ui::a11y::Role::TextInput
+                    && target.starts_with("dpj7scfe:tl:so.tilo.notes:")
+                    && field.value.as_deref() == Some(expected))
+                .then(|| target.to_owned())
+            })
+            .ok_or_else(|| format!("expected {expected:?}, saw {:?}", shown_text(window)))
+    })
 }
 
 /// Run a few of the window's frames, as a window's loop would.
@@ -144,7 +221,7 @@ fn frames(window: &mut ui::headless::Driver) {
 /// the list to it, and say where it stands.
 fn aim(window: &mut ui::headless::Driver, name: &str) -> [f64; 4] {
     // The pointer rests over the list: a wheel is read where the pointer stands.
-    window.send(&ui::synthetic_input::cursor_moved(206.0, 500.0));
+    window.hover_at(206.0, 500.0);
     scroll_to(window, name);
     // What a person taps is the row where it stands once the list stops.
     let mut last = None;

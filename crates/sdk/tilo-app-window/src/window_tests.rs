@@ -10703,3 +10703,203 @@ fn a_list_waiting_for_rows_asks_for_no_frame_until_the_answer_arrives() {
         "the rows that arrived ask for the frame that shows them"
     );
 }
+
+mod launch_typing {
+    use super::*;
+
+    fn page(id: &str, props: &[(&str, Value)]) -> Vec<ToUi> {
+        let record = format!("tl:fiction.journal:{id}");
+        let mut messages = bound_page_to("ui.TextInput", props, Value::text(""), &record);
+        let ToUi::Open { tree, .. } = &mut messages[0] else {
+            panic!("the fixture must open the document first")
+        };
+        let field = tree.children.remove(0);
+        let mut body = UiNode::empty("ui.BlockEditor", "body");
+        body.binding = Some(crate::Binding {
+            field: Some((record, "story".to_owned())),
+            kind: Some("notes.Note".to_owned()),
+            name: "Story".to_owned(),
+        });
+        body.props.insert("bind".to_owned(), Value::text("rich"));
+        let mut list = list_node("items");
+        list.props.insert(
+            "open".to_owned(),
+            Value::Ref(ResourceRef {
+                id: id.to_owned(),
+                ty: "notes.Note".to_owned(),
+            }),
+        );
+        let mut article = UiNode::empty("stack", "article");
+        article.children = vec![field, body];
+        *tree = shell_node(
+            "journal",
+            &[],
+            vec![("overview", vec![list]), ("content", vec![article])],
+        );
+        messages.push(ToUi::Bound {
+            level: Level::Root,
+            key: "body".to_owned(),
+            value: Value::Rich(wire::rich::RichText::default()),
+            acked: 0,
+        });
+        messages
+    }
+
+    fn queued(app: &mut local::End, harness: &mut ui::headless::Driver) -> Vec<(String, String)> {
+        let window = drawn_window(harness);
+        assert!(window.failed().is_none(), "{:?}", window.failed());
+        let _ = sent(app);
+        tilo_ui_base::interaction::handle_waited_input(|| harness.type_text("λ"));
+        harness.relayout();
+        drawn_window(harness).flush();
+        typed_words(&sent(app))
+    }
+
+    #[test]
+    fn only_a_live_editable_document_receives_the_key() {
+        for (props, accepts) in [
+            (vec![], true),
+            (vec![("secret", Value::Bool(true))], false),
+            (vec![("enabled", Value::Bool(false))], false),
+            (vec![("read_only", Value::Bool(true))], false),
+        ] {
+            let (mut app, mut harness) = drawn(&page("entry/a", &props));
+            drawn_window(&mut harness).set_app_id("fiction.journal");
+            let edits = queued(&mut app, &mut harness);
+            if accepts {
+                assert_eq!(edits, [("field".to_owned(), "λ".to_owned())]);
+            } else {
+                assert!(edits.is_empty(), "{props:?}: {edits:?}");
+                assert!(drawn_window(&mut harness).focused_field().is_none());
+            }
+        }
+    }
+
+    #[test]
+    fn reused_editor_does_not_inherit_the_key() {
+        let (mut app, mut harness) = drawn(&page("entry/a", &[]));
+        drawn_window(&mut harness).set_app_id("fiction.journal");
+        send(&mut app, &page("entry/b", &[]));
+        drawn_window(&mut harness).receive();
+        harness.relayout();
+        assert!(queued(&mut app, &mut harness).is_empty());
+        assert!(queued(&mut app, &mut harness).is_empty());
+        send(
+            &mut app,
+            &[ToUi::Focus {
+                key: Some("field".to_owned()),
+            }],
+        );
+        drawn_window(&mut harness).receive();
+        harness.relayout();
+        harness.relayout();
+        drawn_window(&mut harness).flush();
+        assert!(typed_words(&sent(&mut app)).is_empty());
+        harness.type_text("p");
+        drawn_window(&mut harness).flush();
+        assert_eq!(
+            typed_words(&sent(&mut app)),
+            [("field".to_owned(), "p".to_owned())]
+        );
+    }
+    #[test]
+    fn ambiguous_unrelated_and_hidden_editors_are_not_launch_targets() {
+        for case in [
+            "two", "other", "hidden", "password", "app", "root", "binding",
+        ] {
+            let mut messages = page("entry/a", &[]);
+            let ToUi::Open { tree, .. } = &mut messages[0] else {
+                panic!("the fixture must open the document first")
+            };
+            let article = &mut tree.children[1].children[0];
+            if case == "two" {
+                let mut other = article.children[0].clone();
+                other.key = "other".to_owned();
+                article.children.push(other);
+            } else if case == "other" {
+                article.children[1].binding.as_mut().unwrap().field =
+                    Some(("tl:fiction.journal:entry/b".to_owned(), "story".to_owned()));
+            }
+            let (mut app, mut harness) = drawn(&messages);
+            let window = drawn_window(&mut harness);
+            window.set_app_id("fiction.journal");
+            if case == "app" {
+                window.set_app_id("fiction.other");
+                window.set_app_id("fiction.journal");
+            } else if case == "root" || case == "binding" {
+                let ToUi::Open { tree, target, .. } = &mut messages[0] else {
+                    panic!("the fixture must open the document first")
+                };
+                if case == "root" {
+                    target.id = "different-root".to_owned();
+                } else {
+                    tree.children[1].children[0].children[0]
+                        .binding
+                        .as_mut()
+                        .unwrap()
+                        .field
+                        .as_mut()
+                        .unwrap()
+                        .1 = "other".to_owned();
+                }
+                send(&mut app, &messages);
+                drawn_window(&mut harness).receive();
+                harness.relayout();
+            } else if case == "password" {
+                let field =
+                    tilo_ui_base::widget::find_test_id_mut(window.body.as_mut(), "field").unwrap();
+                tilo_ui_base::widget::find_mut::<tilo_ui_controls::widget::TextInput>(field)
+                    .unwrap()
+                    .set_kind(tilo_ui_controls::widget::TextInputKind::Password);
+            } else if case == "hidden" {
+                harness.resize((180, 16)).unwrap();
+                let window = drawn_window(&mut harness);
+                assert!(!visible_editor(
+                    window.body.as_ref(),
+                    "field",
+                    window.body.get_rect()
+                ));
+            }
+            assert!(queued(&mut app, &mut harness).is_empty(), "{case}");
+            assert!(
+                drawn_window(&mut harness).focused_field().is_none(),
+                "{case}"
+            );
+            // A later focus on a new document must not collect the rejected key.
+            let mut next = page("entry/b", &[]);
+            next.push(ToUi::Focus {
+                key: Some("field".to_owned()),
+            });
+            send(&mut app, &next);
+            drawn_window(&mut harness).receive();
+            harness.relayout();
+            harness.relayout();
+            drawn_window(&mut harness).flush();
+            assert!(
+                typed_words(&sent(&mut app)).is_empty(),
+                "late focus: {case}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_switch_in_the_middle_of_a_burst_stops_the_tail() {
+        let (mut app, mut harness) = drawn(&page("entry/a", &[]));
+        drawn_window(&mut harness).set_app_id("fiction.journal");
+        assert_eq!(
+            queued(&mut app, &mut harness),
+            [("field".to_owned(), "λ".to_owned())]
+        );
+        send(&mut app, &page("entry/b", &[]));
+        drawn_window(&mut harness).receive();
+        harness.relayout();
+        assert!(queued(&mut app, &mut harness).is_empty());
+        harness.click_named("field").expect("the new field");
+        harness.type_text("m");
+        drawn_window(&mut harness).flush();
+        assert_eq!(
+            typed_words(&sent(&mut app)),
+            [("field".to_owned(), "m".to_owned())]
+        );
+    }
+}
