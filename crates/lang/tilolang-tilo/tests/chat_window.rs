@@ -98,6 +98,16 @@ fn opened() -> (Instance, Driver) {
 }
 
 fn open_chat(initial: Option<&str>) -> (Instance, Driver) {
+    open_chat_in(
+        initial,
+        tilolang_tilo::resources::ResourceStore::in_memory(),
+    )
+}
+
+fn open_chat_in(
+    initial: Option<&str>,
+    store: tilolang_tilo::resources::ResourceStore,
+) -> (Instance, Driver) {
     let (app_end, window_end) = pair();
     let mut instance = Instance::new(
         Config {
@@ -105,7 +115,7 @@ fn open_chat(initial: Option<&str>) -> (Instance, Driver) {
             me: "ada".into(),
             mode: Mode::Live,
             device: None,
-            store: tilolang_tilo::resources::ResourceStore::in_memory(),
+            store,
             root: RootView::default(),
             sink: None,
             link_home: None,
@@ -399,12 +409,17 @@ fn a_selected_row_shows_selection_and_the_keyboard_rings_its_edge() {
 /// must reach the first channel even when the second has a draft of its own.
 #[test]
 fn send_in_the_first_of_two_channels_with_the_same_name() {
-    send_in_launch_channel(false);
+    send_in_launch_channel(Launch::Send);
 }
 
 #[test]
 fn switching_channels_preserves_the_other_draft() {
-    send_in_launch_channel(true);
+    send_in_launch_channel(Launch::KeepDraft);
+}
+
+#[test]
+fn refused_send_keeps_both_drafts_and_retry_posts_once_to_the_first_channel() {
+    send_in_launch_channel(Launch::Retry);
 }
 
 fn channel_from_search(instance: &Instance, root: &ResourceRef) -> ResourceRef {
@@ -442,11 +457,50 @@ fn focus_composer(instance: &mut Instance, harness: &mut Driver, identity: &str)
     assert_eq!(harness.a11y_focus().unwrap().1.author_id(), Some(identity));
 }
 
-fn send_in_launch_channel(keep_draft: bool) {
+enum Launch {
+    Send,
+    KeepDraft,
+    Retry,
+}
+
+fn select_channel_row(
+    instance: &mut Instance,
+    harness: &mut Driver,
+    first: &ResourceRef,
+    channel: &ResourceRef,
+) {
+    let mut rows: Vec<_> = harness
+        .a11y_nodes()
+        .into_iter()
+        .filter(|(_, node)| {
+            node.label() == Some("new-channel")
+                && node.role() == tilo_ui_base::accesskit::Role::TreeItem
+        })
+        .map(|(_, node)| (node.bounds().unwrap(), node.author_id().unwrap().to_owned()))
+        .collect();
+    rows.sort_by(|a, b| a.0.y0.total_cmp(&b.0.y0));
+    assert_eq!(rows.len(), 2);
+    assert!(rows[0].1.ends_with(&first.id_string()));
+    let (row, _) = rows
+        .iter()
+        .find(|(_, id)| id.ends_with(&channel.id_string()))
+        .unwrap();
+    harness.click_at(row.x0.midpoint(row.x1), row.y0.midpoint(row.y1));
+    exchange(instance, harness);
+}
+
+fn send_in_launch_channel(case: Launch) {
     use crate::fixtures::{field_id, target};
     use tilolang_runtime::Value;
 
-    let (mut instance, mut harness) = open_chat(None);
+    let keep_draft = !matches!(case, Launch::Send);
+    let ((mut instance, mut harness), refusal) = match case {
+        Launch::Retry => {
+            let (store, writes) = crate::save_status::refusing_store();
+            (open_chat_in(None, store), Some(writes))
+        }
+        _ => (open_chat(None), None),
+    };
     let host = instance.host().unwrap();
     let root = host.root_of(CHAT).unwrap();
     let records = |at: &ResourceRef, field| {
@@ -470,30 +524,12 @@ fn send_in_launch_channel(keep_draft: bool) {
 
     // The action system search runs, without supplying a name.
     let meta = host.package(CHAT).unwrap().meta;
-    let ada = crate::common::ada();
     let second = channel_from_search(&instance, &root);
     instance.update();
     exchange(&mut instance, &mut harness);
     assert_eq!(records(&root, "channels"), [first.clone(), second.clone()]);
     let select = |instance: &mut Instance, harness: &mut Driver, channel: &ResourceRef| {
-        let mut rows: Vec<_> = harness
-            .a11y_nodes()
-            .into_iter()
-            .filter(|(_, node)| {
-                node.label() == Some("new-channel")
-                    && node.role() == tilo_ui_base::accesskit::Role::TreeItem
-            })
-            .map(|(_, node)| (node.bounds().unwrap(), node.author_id().unwrap().to_owned()))
-            .collect();
-        rows.sort_by(|a, b| a.0.y0.total_cmp(&b.0.y0));
-        assert_eq!(rows.len(), 2);
-        assert!(rows[0].1.ends_with(&first.id_string()));
-        let (row, _) = rows
-            .iter()
-            .find(|(_, id)| id.ends_with(&channel.id_string()))
-            .unwrap();
-        harness.click_at(row.x0.midpoint(row.x1), row.y0.midpoint(row.y1));
-        exchange(instance, harness);
+        select_channel_row(instance, harness, &first, channel);
         let draft = records(&root, "drafts")
             .into_iter()
             .find(|d| target(&host.runtime().read(d, "conversation").unwrap()) == *channel)
@@ -519,8 +555,25 @@ fn send_in_launch_channel(keep_draft: bool) {
     harness.type_text("Hello team");
     exchange(&mut instance, &mut harness);
     assert_eq!(body(&launch), "Hello team");
+    if let Some(writes) = &refusal {
+        writes.refuse.set(true);
+    }
     harness.key("Enter");
     exchange(&mut instance, &mut harness);
+    if let Some(writes) = &refusal {
+        let check_pending = || {
+            assert_eq!(records(&root, "channels"), [first.clone(), second.clone()]);
+            assert!(records(&first, "messages").is_empty());
+            assert!(records(&second, "messages").is_empty());
+            assert_eq!(body(&launch), "Hello team");
+            assert_eq!(body(other.as_ref().unwrap()), "Keep this");
+        };
+        check_pending();
+        click(&mut instance, &mut harness, "Try again");
+        check_pending();
+        writes.refuse.set(false);
+        click(&mut instance, &mut harness, "Try again");
+    }
     let messages = records(&first, "messages");
     assert_eq!(messages.len(), 1);
     assert_eq!(body(&messages[0]), "Hello team");
@@ -532,6 +585,11 @@ fn send_in_launch_channel(keep_draft: bool) {
         assert_eq!(select(&mut instance, &mut harness, &first), launch);
         assert!(drawn(&harness, "Hello team").is_some());
     }
+    check_channel_counts(&host, &root);
+}
+
+fn check_channel_counts(host: &Host, root: &ResourceRef) {
+    let ada = crate::common::ada();
     let read = host
         .answer_read(
             &json!({"item":tilolang_tilo::naming::resource_id(CHAT,&root.id_string())}),

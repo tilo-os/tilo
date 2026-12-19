@@ -62,8 +62,8 @@ use crate::common::Alone;
 /// Whether the workspace takes writes now, and how many it was offered: one per act that wrote,
 /// and one more for each retry the person asked for.
 #[derive(Default)]
-struct Writes {
-    refuse: Cell<bool>,
+pub(crate) struct Writes {
+    pub(crate) refuse: Cell<bool>,
     /// Whether a write fails on its way rather than being refused: a store error, which says
     /// nothing a person reads.
     break_off: Cell<bool>,
@@ -94,14 +94,20 @@ impl tilo_resource_store::Port for Refusing {
     }
 }
 
-/// Ada's window of the note, its end of the connection, and the workspace it writes into.
-fn window() -> (Instance, End, Rc<Writes>) {
-    let (app_end, far) = pair();
+/// An isolated store whose next writes can be refused by a window test.
+pub(crate) fn refusing_store() -> (ResourceStore, Rc<Writes>) {
     let writes = Rc::new(Writes::default());
     let store = ResourceStore::new(Rc::new(Refusing {
         store: tilo_resource_store::LocalPort::in_memory(),
         writes: Rc::clone(&writes),
     }));
+    (store, writes)
+}
+
+/// Ada's window of the note, its end of the connection, and the workspace it writes into.
+fn window() -> (Instance, End, Rc<Writes>) {
+    let (app_end, far) = pair();
+    let (store, writes) = refusing_store();
     let mut instance = Instance::new(
         Config {
             app: APP.to_owned(),
