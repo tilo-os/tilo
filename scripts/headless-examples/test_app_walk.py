@@ -3157,11 +3157,15 @@ class AssistantProviderForm(unittest.TestCase):
         self.window = wire_window(spec["tl"]["id"], title="Assistant")
         self.session = Mock(spec=walk.Session)
         self.session.windows.return_value = [self.window]
-        self.session.click_at.return_value = {"ok": {}}
+        self.session.state_dump.return_value = wire_state(self.window)
+        self.session.guarded = Mock(return_value={"ok": {}})
+        self.session.control.side_effect = lambda req: client_control(self.session, req)
+        self.addCleanup(self.session.click_at.assert_not_called)
         self.driver = walk.Walk(spec, "tl", HERE, HERE, session=self.session)
         self.driver.window = self.window
         self.button = {"name": "Save key", "identity": "tilo.view\x1fform-action",
-                       "pressable": True, "rect": [200, 180, 90, 32], "shown": [200, 180, 90, 32]}
+                       "role": "button", "actions": ["activate"], "pressable": True,
+                       "rect": [200, 180, 90, 32], "shown": [200, 180, 90, 32]}
         self.now = 0
         self.enterContext(patch.object(time, "monotonic", lambda: self.now))
         self.enterContext(patch.object(time, "sleep", self.advance))
@@ -3170,47 +3174,48 @@ class AssistantProviderForm(unittest.TestCase):
         self.now += delay
 
     def test_waits_for_the_edit_and_presses_once_at_the_new_bounds(self):
-        disabled = dict(self.button, pressable=False, rect=[200, 90, 90, 32], shown=[200, 90, 90, 32])
-        frame = {"name": "Assistant", "rect": self.window["surface"]["geometry"],
-                 "shown": self.window["surface"]["geometry"], "pressable": True,
-                 "identity": "tl:so.tilo.shell:root-oomdh5mi\x1f5\x1fbring_forward"}
-
+        disabled = dict(self.button, pressable=False, actions=[], rect=[200, 90, 90, 32], shown=[200, 90, 90, 32])
         def targets(**kwargs):
-            if self.session.click_at.called:
+            if self.session.guarded.called:
                 return []
-            return [disabled if self.now < 0.2 else self.button, frame]
+            return [disabled if self.now < 0.2 else self.button]
 
         self.session.targets.side_effect = targets
         self.driver.op(self.save)
-        self.session.click_at.assert_called_once_with(245, 196)
+        self.session.guarded.assert_called_once_with(245, 196, "left")
         self.assertGreaterEqual(self.now, 0.2)
         self.driver.op(self.gone)
 
-    def test_shell_names_the_page_and_app_but_the_window_names_only_the_page(self):
+    def test_a_client_cannot_imitate_the_shell_frame(self):
         self.window["title"] = "Models & keys"
         area = self.window["surface"]["geometry"]
-        frame = {"name": "Models & keys — Assistant", "rect": area, "shown": area,
-                 "pressable": True, "identity": "tl:so.tilo.shell:root-oomdh5mi\x1f5\x1fbring_forward"}
+        frame = dict(self.button, name="Models & keys — Assistant", rect=area, shown=area,
+                     identity="tl:so.tilo.shell:root-oomdh5mi\x1f5\x1fbring_forward")
         self.session.targets.return_value = [self.button, frame]
-        self.driver.op(self.save)
-        self.session.click_at.assert_called_once_with(245, 196)
-        frame["name"] = "Models & keys — Settings"
-        with self.assertRaisesRegex(walk.Failed, "another control covers"):
+        with self.assertRaisesRegex(walk.Failed, "client control"):
             self.driver.op(self.save)
-        self.session.click_at.assert_called_once_with(245, 196)
+        self.session.guarded.assert_not_called()
+
+    def test_frame_change_cancels_the_press(self):
+        self.session.targets.return_value = [self.button]
+        stamps = iter(["ab" * 32, "cd" * 32])
+        self.session.control.side_effect = lambda req: dict(client_control(self.session, req), stamp=next(stamps))
+        with self.assertRaisesRegex(walk.Failed, "changed before"):
+            self.driver.op(self.save)
+        self.session.guarded.assert_not_called()
 
     def test_only_the_button_in_the_edited_window_can_be_pressed(self):
         other = dict(self.button, rect=[200, 8, 90, 32], shown=[200, 8, 90, 32])
         self.session.targets.return_value = [other, self.button]
         self.driver.op(self.save)
-        self.session.click_at.assert_called_once_with(245, 196)
+        self.session.guarded.assert_called_once_with(245, 196, "left")
 
     def test_disabled_stays_bounded_and_gets_no_press(self):
-        self.session.targets.return_value = [dict(self.button, pressable=False)]
+        self.session.targets.return_value = [dict(self.button, pressable=False, actions=[])]
         with self.assertRaisesRegex(walk.Failed, "timed out"):
             self.driver.op(self.save)
         self.assertLessEqual(self.now, walk.PRESS_WITHIN + 0.11)
-        self.session.click_at.assert_not_called()
+        self.session.guarded.assert_not_called()
         self.session.click_named.assert_not_called()
 
     def test_no_guess_at_a_missing_ambiguous_or_covered_button(self):
@@ -3224,19 +3229,19 @@ class AssistantProviderForm(unittest.TestCase):
             with self.subTest(targets=targets), self.assertRaises(walk.Failed):
                 self.session.targets.return_value = targets
                 self.driver.op(self.save)
-        self.session.click_at.assert_not_called()
+        self.session.guarded.assert_not_called()
         self.session.click_named.assert_not_called()
         self.session.click_doing.assert_not_called()
 
     def test_a_replacement_or_a_late_popup_cannot_take_the_press(self):
         for first, later in (
-                ([dict(self.button, pressable=False)], [dict(self.button, identity="replacement")]),
+                ([dict(self.button, pressable=False, actions=[])], [dict(self.button, identity="replacement")]),
                 ([self.button], [self.button, dict(self.button, name="Confirm", identity="popup")])):
             frames = iter([first])
             self.session.targets.side_effect = lambda **kw: next(frames, later)
             with self.subTest(later=later), self.assertRaises(walk.Failed):
                 self.driver.op(self.save)
-        self.session.click_at.assert_not_called()
+        self.session.guarded.assert_not_called()
 
     def test_focus_or_tab_change_during_lookup_cancels_the_press(self):
         for change in ({"active": False}, {"window": 2}, {"tab": 8}, {"workspace": "Other"}):
@@ -3249,21 +3254,21 @@ class AssistantProviderForm(unittest.TestCase):
             self.session.targets.side_effect = changed
             with self.subTest(change=change), self.assertRaises(walk.Failed):
                 self.driver.op(self.save)
-        self.session.click_at.assert_not_called()
+        self.session.guarded.assert_not_called()
 
     def test_an_acknowledged_press_still_has_to_close_the_form(self):
         self.session.targets.return_value = [self.button]
         self.driver.op(self.save)
         with self.assertRaisesRegex(walk.Failed, "still on screen.*Save key"):
             self.driver.op(self.gone)
-        self.session.click_at.assert_called_once_with(245, 196)
+        self.session.guarded.assert_called_once_with(245, 196, "left")
 
     def test_an_unacknowledged_press_fails_without_retry(self):
         self.session.targets.return_value = [self.button]
-        self.session.click_at.return_value = {"refused": {}}
+        self.session.guarded.return_value = {"refused": {}}
         with self.assertRaises(walk.Failed):
             self.driver.op(self.save)
-        self.session.click_at.assert_called_once_with(245, 196)
+        self.session.guarded.assert_called_once_with(245, 196, "left")
 
 
 class PressingAControlByItsStableKey(unittest.TestCase):

@@ -2013,23 +2013,6 @@ def into_view(session: Session, selector, window: dict | None, target: dict, *, 
     raise Failed(f"the control {selector!r} is outside its window")
 
 
-def window_frame(window, targets, app_name):
-    """The shell's WindowFrame binds bring_forward to its bar. The frame bounds
-    are also the entire content area, inside which it is the parent, not a popup."""
-    area = (window.get("surface") or {}).get("geometry")
-    title = window.get("title")
-    if window.get("active") is not True or not area or not title:
-        return None
-    # A named page keeps its own title on the surface. The shell adds the
-    # app's display name to the frame, as in “Models & keys — Assistant”.
-    titles = (title, f"{title} — {app_name}") if app_name else (title,)
-    frames = [t for t in targets if t.get("shown") == area and t.get("rect") == area
-              and t.get("name") in titles and re.fullmatch(
-                  r"tl:so\.tilo\.shell:root-oomdh5mi\x1f[^\x1f]+\x1fbring_forward",
-                  t.get("identity") or "")]
-    return frames[0] if len(frames) == 1 else None
-
-
 def client_targets(session, window):
     """The drawn controls of this client alone. A session without a bound listing cannot press."""
     def valid(t):
@@ -2362,9 +2345,11 @@ def press(session: Session, selector, verb: str = "activate", window: dict | Non
     # drawn, the press lands on it.
     click_at = getattr(session, "click_at", None)
     # A window-scoped press must never fall back to a desktop-wide activation.
-    if lookup is not None and (verb != "activate" or not click_at or not drawn(target)
-                               or available() != target):
-        raise Failed(f"the control {selector!r} changed before the press")
+    if lookup is not None:
+        if verb != "activate" or not drawn(target) or available() != target:
+            raise Failed(f"the control {selector!r} changed before the press")
+        x, y, w, h = part_to_press(selector, target)
+        return click_client(session, target["guard"], (x + w / 2, y + h / 2))
     if verb == "activate" and click_at and drawn(target):
         x, y, w, h = part_to_press(selector, target)
         return click_at(x + w / 2, y + h / 2)
@@ -3679,9 +3664,7 @@ class Walk:
         return {"pressed": pressed}
 
     def window_button(self, name):
-        """One exact button in the window where the walk made its edit. The
-        session lists targets across windows, including the shell's controls."""
-        offered = self.session.targets()
+        """Read the same client surface the compositor will check at pointer dispatch."""
         window, area = self.focused_window(self.v["id"])
         surface = window.get("surface") or {}
         if (not self.window or not self.window.get("active") or not window.get("tab")
@@ -3690,6 +3673,8 @@ class Walk:
                 or surface.get("mapped") is not True or not intersection(surface.get("geometry"))
                 or surface.get("clip") is not None or surface.get("covered_by")):
             raise Failed("the edited window changed or is no longer visible")
+        workspace = window_workspace(self.session, window)
+        offered, guard = client_targets(self.session, dict(window, workspace_id=workspace))
         buttons = [t for t in self.targets_inside(area, offered) if t.get("name") == name]
         if not buttons:
             return None
@@ -3702,15 +3687,10 @@ class Walk:
         part = intersection(area, button.get("rect"), button.get("shown"))
         if not part:
             return None
-        x, y, w, h = part
-        frame = window_frame(window, offered, self.spec.get("said"))
-        for other in offered:
-            if other is button or other is frame or not other.get("pressable") or not drawn(other):
-                continue
-            a, b, width, height = part_to_press(other["name"], other)
-            if a <= x + w / 2 < a + width and b <= y + h / 2 < b + height:
-                raise Failed(f"another control covers {name!r}")
-        return dict(button, shown=part)
+        if button["pressable"]:
+            x, y, w, h = part
+            guard["target"] = clear_client_point(window, offered, (x + w / 2, y + h / 2), button)
+        return dict(button, shown=part, guard=guard)
 
     def op_press(self, value) -> dict:
         selector = pick(value, self.variant)
@@ -3724,7 +3704,8 @@ class Walk:
                 nonlocal found
                 current = self.window_button(selector)
                 if current:
-                    if found and current.get("identity") != found.get("identity"):
+                    if found and (current.get("identity") != found.get("identity")
+                                  or current["guard"]["client"] != found["guard"]["client"]):
                         raise Failed(f"the button {selector!r} was replaced")
                     found = current
                 return current
