@@ -1805,7 +1805,10 @@ inputs = [
   "apps/tl/contacts/",
   "apps/tl/tasks/",
 ]
-readers = ["crates/lang/tilolang-workspace/build.rs"]
+readers = [
+  "crates/lang/tilolang-workspace/build.rs",
+  "crates/lang/tilolang-workspace/src/records/provided.rs",
+]
 
 [[cargo]]
 package = "tilo-daemon"
