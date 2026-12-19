@@ -8714,6 +8714,26 @@ export function mountTilolangApp({
   }
   doc.addEventListener('visibilitychange', tickLiveWidgets);
 
+  // A frame takes focus without a click or focusin on the outer document.
+  // Close header menus here, leaving the page's click and focus alone.
+  const headerMenu = '.w-nav-head .w-menu-wrap.open';
+  const onWindowBlur = () => {
+    if (disposed || host.style.display === 'none' || surface.closest('[inert],[hidden]')) return;
+    for (const menu of surface.querySelectorAll('.w-nav-head details.w-overflow-menu[open]')) {
+      menu.open = false;
+    }
+    if (surface.querySelector(headerMenu)) sendWebCmd({kind:'menu_close'});
+  };
+  doc.defaultView.addEventListener('blur', onWindowBlur);
+
+  function applyResize(body) {
+    // The engine remembers an open menu by key even if a compact layout
+    // removes its button. Escape can no longer find it in that layout.
+    const open = surface.querySelector(headerMenu);
+    applyWebBody(body);
+    if (open && !surface.querySelector(headerMenu)) sendWebCmd({kind:'menu_close'});
+  }
+
   // Close open floating menu when clicking anywhere in the document outside this surface
   const onDocClick = ev => {
     if (!disposed && !surface.contains(ev.target)) {
@@ -9473,7 +9493,7 @@ export function mountTilolangApp({
             try {
               const res = JSON.parse(engine.mod.web_resize(handle, w, h));
               if (res.ok && typeof res.body === 'string') {
-                applyWebBody(res.body);
+                applyResize(res.body);
                 flights?.resized();
               }
             } catch {}
@@ -9578,7 +9598,7 @@ export function mountTilolangApp({
           try {
             const res = JSON.parse(engine.mod.web_resize(handle, w, h));
             if (res.ok && typeof res.body === 'string') {
-              applyWebBody(res.body);
+              applyResize(res.body);
             }
           } catch {}
         }
@@ -9643,6 +9663,7 @@ export function mountTilolangApp({
       clocks.dispose();
       doc.removeEventListener('visibilitychange', tickLiveWidgets);
       doc.removeEventListener('click', onDocClick);
+      doc.defaultView.removeEventListener('blur', onWindowBlur);
       railMenu?.events.abort();
       doc.removeEventListener('keydown', onDocKeydown);
       releaseComposer?.();

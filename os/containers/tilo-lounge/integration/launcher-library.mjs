@@ -89,8 +89,34 @@ async function exercise(tab, url, origin, strip, requests) {
   await until(tab, 'reports.length === 1', 'the garden link');
   await press('frame()', 20);
   await until(tab, 'reports.at(-1)?.[0] === "/seeds"', 'following the site link',3000);
-  await press('frame()', 22);
+  // After the narrow layout removes Library, widening must not reopen it.
+  const resize = async (width, height) => {
+    await tab.send('Emulation.setDeviceMetricsOverride', {width, height, deviceScaleFactor:1, mobile:false});
+    await until(tab,width === 390 ? '!button("Library")' : '!!button("Library")','Library breakpoint');
+  };
+  await resize(568, 320);
+  await press('button("Library")');
+  await until(tab,'!!button("History")','the Library menu');
+  await resize(390, 844);
+  await key(tab,'Escape');
+  await resize(568, 320);
+  assert.deepEqual(await tab.evaluate('[!!button("History"),button("Library").ariaExpanded]'), [false,'false']);
+  await press('button("Library")');
+  await until(tab,'!!button("History")','the reopened menu');
+  await tab.send('Page.captureScreenshot',{format:'png'});
+  const inside = await tab.evaluate(`(() => {
+    const rect = frame().getBoundingClientRect();
+    const x = rect.right - 46, y = rect.top + 20;
+    if (document.elementFromPoint(x,y) !== frame()) throw Error('Form is not reachable '+JSON.stringify(rect));
+    return {x,y};
+  })()`);
+  await click(tab,inside.x,inside.y);
+  assert.deepEqual(await tab.evaluate('[document.activeElement===frame(),!!button("History"),button("Library").ariaExpanded]'),
+    [true,false,'false']);
   await tab.send('Input.insertText',{text:'Marigold'});
+  await resize(width, height);
+  await until(tab,'innerWidth === ' + width + ' && !!button("Library")','desktop Browser');
+  await tab.send('Page.captureScreenshot',{format:'png'});
   const point = await tab.evaluate('(() => {const r=frame().getBoundingClientRect();return {x:r.x+32,y:r.y+125}})()');
   await tab.send('Input.dispatchMouseEvent', {type:'mouseWheel', ...point, deltaX:0, deltaY:1400});
   await tab.send('Page.captureScreenshot',{format:'png'});
