@@ -13,6 +13,7 @@ use tilolang_tilo::OpenEffect;
 use tilolang_tilo::background::Waker;
 use tilolang_tilo::host::{Host, RootView};
 use tilolang_tilo::instance::{Config, Instance, Mode, Platform};
+use tilolang_tilo::publish::{Planner, Publications};
 use tilolang_tilo::runtime::NameHost;
 use tilolang_tilo::runtime::ids::MemberId;
 
@@ -209,11 +210,22 @@ fn listing_action_targets_without_a_window_leaves_the_root_for_the_first_write()
     let host = instance.host().unwrap();
     let (_, ty) = host.package(APP).unwrap().main().unwrap();
     let address = format!("tl:{APP}:root-{ty}");
+    let planner: Arc<dyn Planner> = Arc::new(host.handle());
+    let mut publications = Publications::new(&host);
+    let offers_receive = |publications: &mut Publications| {
+        let trees = publications.own(&host, &planner, APP);
+        let mut roots = trees.iter().filter(|tree| tree.id.as_str() == address);
+        let root = roots.next().expect("a caller can name the inbox");
+        assert!(roots.next().is_none());
+        assert!(root.actions.iter().any(|a| a.action_type().id == "receive"));
+    };
     for _ in 0..3 {
+        offers_receive(&mut publications);
         assert!(instance.shown_resources().contains(&address));
         assert!(!host.root_made(APP, &ty).unwrap());
     }
     let inbox = host.root_of(APP).unwrap();
+    offers_receive(&mut publications);
     assert!(host.root_made(APP, &ty).unwrap());
     assert_eq!(inbox.id_string(), format!("root-{ty}"));
     assert!(instance.shown_resources().contains(&address));

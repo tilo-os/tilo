@@ -2115,7 +2115,22 @@ impl Publications {
         planner: &Arc<dyn Planner>,
         app: &str,
     ) -> Vec<Rc<ResourceSpec>> {
-        self.whole_documents(host, planner, Some(app))
+        let mut trees = self.whole_documents(host, planner, Some(app));
+        // A caller can address a shared root before its first write. Offer the same
+        // declaration a window would, without making a document just to list its verbs.
+        if let Some(package) = host.loaded(app) {
+            for ty in package.meta.shared_roots() {
+                let doc = format!("root-{ty}");
+                let id = resource_id(app, &doc);
+                if !trees.iter().any(|tree| tree.id.as_str() == id)
+                    && host.store().type_of_id(&doc).is_none()
+                    && let Some(tree) = self.declared(host, planner, app, &doc)
+                {
+                    trees.push(Rc::new(tree));
+                }
+            }
+        }
+        trees
     }
 
     /// [`Self::everything`] of the documents `app` keeps, or every document of the workspace for
