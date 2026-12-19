@@ -2107,10 +2107,14 @@ test('a live split commits the release and rolls back Escape, touch cancellation
     window.primary = document.querySelector('.w-split-primary');
     window.content = divider.parentElement;
     window.settle = () => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true))));
-    await settle();
+  })()`);
+  // The pane loads Notes asynchronously and can take more than two frames.
+  await tab.waitFor("!!document.querySelector('.w-split-pane textarea')");
+  await tab.evaluate(`
     window.draft = document.querySelector('.w-split-pane textarea');
     draft.value = 'Still editing';
-  })()`);
+    settle()
+  `);
   const width = () => tab.evaluate('primary.offsetWidth');
   const center = () => tab.evaluate(`(() => {
     const box = divider.getBoundingClientRect();
