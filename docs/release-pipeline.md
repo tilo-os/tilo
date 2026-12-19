@@ -243,8 +243,13 @@ For each of x86_64 and aarch64
 [The compiler](../os/image/compile.sh) runs separately from image assembly.
 The builder provides the toolchain, and the assembler runs Podman to build
 layers. Neither helper image goes on the device. Most release programs use thin
-link-time optimization. The app packer reads the app portion of the compiled
-tree, so relinking a system program can leave the app package cache intact.
+link-time optimization. The release compile builds the tilolang tools once.
+`os-compiled-apps-release-{arch}` adds the app plan, sources and translations
+from the checkout to the native tools and runtimes. A change confined to
+a package such as Weather can reuse the native compile. Changes to a
+fallback surface embedded in the daemon, such as Calendar or Settings,
+still rebuild it. Relinking a system program can reuse the packaged apps.
+The cold build stages its own sources independently.
 
 Terminal needs an environment even on the first boot offline. For each CPU
 architecture, a `vX.Y.Z` release tag builds a filesystem from that architecture’s

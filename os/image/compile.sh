@@ -10,6 +10,7 @@
 #   CARGO_TARGET_DIR   the build directory (default target/)
 #   TILO_RUST_LTO      thin (published images) or off (integration and development)
 #   TILO_WITH_BROWSER  1 to build the browser's engine host, 0 not to
+#   TILO_APP_SOURCES   `apart` stages the image collection from the checkout in --apps
 #   TILO_BOOT_GREETER  `apart` leaves the initramfs's greeter (`--boot`) out of OUT, for
 #                      an image build given it beside the tree (os/image/build-layer.sh)
 #   TILO_CHROMIUM_ENGINE  what `--chromium` left: the engine taken from there
@@ -125,6 +126,37 @@ if [[ ${1:-} == --dev ]]; then
   os/scripts/verify-elf-hardening.sh "$out"
   exit 0
 fi
+
+# A standalone build stages its own sources. The distributed release build
+# runs the same steps when assembling the payload from its native programs.
+plan_apps() {
+  python3 -I tools/apps/app_release.py --collection "$1" > "$2/app-plan.json"
+}
+
+stage_app_sources() {
+  local out=$1 app manifest f
+  mkdir -p "$out/apps"
+  # Every app may be a tilolang package, so no Rust app's manifest matches.
+  for manifest in apps/*/tilo-app.toml; do
+    [[ -e $manifest ]] || continue
+    app=$(dirname "$manifest")
+    install -D -m 0644 "$manifest" "$out/$app/tilo-app.toml"
+    [[ ! -f $app/surface.json ]] || install -m 0644 "$app/surface.json" "$out/$app/surface.json"
+  done
+  # The tilolang packages, and the manifest of the runtime they run on: the packing
+  # compiles each of them with `tilolang build`, which searches `apps/tl` for the
+  # packages one uses, so every package's sources are staged, declared or not.
+  if [[ -d apps/tl ]]; then
+    cp -a --reflink=never apps/tl "$out/apps/"
+  fi
+  install -D -m 0644 crates/lang/tilolang-process/tilo-runtime.toml "$out/crates/lang/tilolang-process/tilo-runtime.toml"
+  # The standard library the runtime carries keys its version (tools/apps/tilolang_packages.sh).
+  for f in app.tl app.ids; do
+    install -D -m 0644 "crates/lang/tilolang/std/$f" "$out/crates/lang/tilolang/std/$f"
+  done
+  python3 -I tools/apps/language_packs.py build . "$out/language-packs"
+}
+
 # --apps: of a compiled tree FROM, what the apps and their runtimes are packed from (the payload
 # action of os/image/layers.toml): the thin apps, the runtime and its engines,
 # the prebuilt apps, the packing tools and what the packing reads of the sources (the apps'
@@ -170,13 +202,20 @@ if [[ ${1:-} == --apps ]]; then
   files=(libruntime_dylib.so runtime-engines
          tilo-runtime-bundle tilo-app-package app tilo-cli-shim)
   [[ ! -f $from/runtime-engines ]] || mapfile -t -O "${#files[@]}" files < "$from/runtime-engines"
-  files+=(apps language-packs)
+  source_files=()
+  if [[ -f $from/app-collection ]]; then
+    plan_apps "$(<"$from/app-collection")" "$out"
+    stage_app_sources "$out"
+  else
+    files+=(apps language-packs)
+    source_files=(crates app-plan.json)
+  fi
   # The tilolang packages the app plan names are built with `tilolang` and run by the
   # thin `tilolang-process` the packing bakes into their runtime bundle, whose manifest
   # (`crates/lang/tilolang-process/tilo-runtime.toml`) and standard library
   # (`crates/lang/tilolang/std`) name its version.
-  for f in "${files[@]}" runtime-bundle-publisher.hex thin-apps prebuilt-apps prebuilt-runtime fonts app-plan.json \
-      tilolang tilolang-std crates; do
+  for f in "${files[@]}" runtime-bundle-publisher.hex thin-apps prebuilt-apps prebuilt-runtime fonts "${source_files[@]}" \
+      tilolang tilolang-std; do
     [[ -e $from/$f ]] || continue
     # On the build volume FICLONE can return ENOSPC for small files (even
     # font licences) despite room for a copy. GNU cp treats that as fatal
@@ -359,17 +398,19 @@ fi
 
 python3 -I crates/os/ntfs-mount/native/build.py --out "$out/ntfs-mount/fuse-handoff.so"
 
-# The app set this image ships, planned from the sources as a release plans one
-# (tools/apps/app_release.py): the collection names every native app, and the
-# tilolang packages that ship beside them until the native app they replace
-# retires. The packing stage reads this plan rather than globbing a second list,
-# so the image ships exactly the apps its collection names.
 build_phase app-plan
-python3 -I tools/apps/app_release.py --collection "$TILO_APP_COLLECTION" > "$out/app-plan.json" \
-    || { echo "the $TILO_APP_COLLECTION app collection could not be planned" >&2; exit 1; }
-tilolang_apps=$(python3 -I -c 'import json,sys; print(len(json.load(open(sys.argv[1])).get("tilolang", [])))' \
-    "$out/app-plan.json")
-printf 'app plan: %s, %s tilolang package(s)\n' "$TILO_APP_COLLECTION" "$tilolang_apps"
+rm -f "$out/app-collection" "$out/app-plan.json"
+if [[ ${TILO_APP_SOURCES:-} == apart ]]; then
+  # The image collection needs the tilolang compiler and process. Let
+  # --apps read the packages. Only sources Rust embeds need a relink.
+  [[ $TILO_PREBUILT_APPS == 0 && $TILO_APP_COLLECTION == image ]] \
+    || { echo 'Only the source-built image collection can stage apps separately' >&2; exit 1; }
+  printf '%s\n' "$TILO_APP_COLLECTION" > "$out/app-collection"
+  build_tilolang=1
+else
+  plan_apps "$TILO_APP_COLLECTION" "$out"
+  build_tilolang=$(python3 -I -c 'import json,sys; print(int(bool(json.load(open(sys.argv[1])).get("tilolang"))))' "$out/app-plan.json")
+fi
 
 case "$TILO_RUST_LTO" in \
          thin|off) ;; \
@@ -389,7 +430,7 @@ case "$TILO_RUST_LTO" in \
        else \
          DESKTOP_RELEASE_ARGS="-p tilo-session --bin tilo-session -p tilo-daemon --bin tilo-runtime -p launcher --bin tilo-launcher -p tilo-unlock-helper --bin tilo-unlock-helper"; \
        fi \
-    && if [ "$tilolang_apps" != 0 ]; then \
+    && if [ "$build_tilolang" = 1 ]; then \
          TILOLANG_RELEASE_ARGS="-p tilolang-cli -p tilolang"; \
          TILOLANG_RELEASE_BINS="--bin tilolang --bin tilolang-std"; \
        else \
@@ -398,7 +439,7 @@ case "$TILO_RUST_LTO" in \
        fi \
     && RELEASE_ARGS="${DESKTOP_RELEASE_ARGS} -p tilo-fs -p tilo-device-steps -p greeter -p imager -p tilo-runtime-bundle -p tilo-rollback -p tilo-auth -p tilo-boot-signin -p tilo-esp-write -p tilo-extension -p tilo-staging-reclaim -p tilo-install-helpers -p tilo-boot-order -p tilo-image-policy-check -p tilo-board-successor -p tilo-firstboot-files -p tilo-crypto -p tilo-user-identity -p tilo-device-identity -p tilo-cli -p package-actions -p app-cli -p ush -p tilo-projector-broker -p tilo-flight-log -p tilo-pdf -p tilo-app-package-cli -p tilo-control -p cli-shim -p local-model-service -p tilo-model-gateway -p tilo-secret-service -p compat-service -p account-credentials -p linux-vm -p tilo-ntfs-mount -p tilo-device-vpn -p tilo-net-answers -p tilo-app-keeper -p tilo-audio-service -p tilo-messaging-service -p tilolang-process ${TILOLANG_RELEASE_ARGS}" \
     && RELEASE_BINS="--bin fs --bin tilo-device-step --bin tilo-model-manager --bin tilo-speech-worker --bin tilo-model-gateway --bin tilo-secret-service --bin tilo-greeter --bin tilo-installer --bin tilo-firstboot-home-seeds --bin tilo-runtime-bundle --bin tilo-rollback --bin tilo-authd --bin tilo-auth --bin tilo-boot-signin --bin tilo-esp-write --bin tilo-extension --bin tilo-staging-reclaim --bin tilo-install-handoff-copy --bin tilo-install-dev-ssh --bin tilo-installer-offline-target --bin tilo-staging-handoff --bin tilo-vm-install-proof --bin tilo-boot-order --bin tilo-default-start --bin tilo-image-policy-check --bin tilo-board-successor --bin tilo-firstboot-files --bin tilo-crypto --bin tilo-image-trust --bin tilo-device-key-init --bin tilo --bin app --bin tilo-app-package --bin tilo-control --bin tilo-cli-shim --bin tilo-ush --bin tilo-projector --bin tilo-flight-recorder --bin tilo-session-report --bin tilo-pdf-helper --bin tilo-system-extension-manager --bin tilo-windows-runtime --bin tilo-linux-vm --bin tilo-account-credential --bin tilo-ntfs-mount --bin tilo-device-vpn --bin tilo-net-answers --bin tilo-app-keeper --bin tilo-audio --bin tilo-messaging --bin tilolang-process ${TILOLANG_RELEASE_BINS}" \
-    && if [ "$tilolang_apps" != 0 ]; then THIN_RUNTIMES=tilolang-process; else THIN_RUNTIMES=""; fi \
+    && if [ "$build_tilolang" = 1 ]; then THIN_RUNTIMES=tilolang-process; else THIN_RUNTIMES=""; fi \
     && build_thin_apps() { \
          EXCLUDE_PACKAGES="${THIN_EXCLUDES}" \
          WITH_RUNTIMES="${THIN_RUNTIMES}" \
@@ -587,32 +628,11 @@ case "$TILO_RUST_LTO" in \
 # errexit ignores a failure anywhere in the list above but in its last command,
 # so `|| exit` is what stops the build at a phase that fails.
 
-# What the apps' packing (os/image/helpers/apps-payload.Containerfile) reads of the sources,
-# so the packing reads no checkout and is keyed by the bytes it packs: each app's manifest and
-# public surface (apps/), every language's pack (the packages carry English
-# only) and, for the runtime bundle, the product font catalog's faces.
 build_phase app-sources
 rm -rf "$out/apps" "$out/language-packs" "$out/fonts"
-mkdir -p "$out/apps"
-# Every app may be a tilolang package, so no Rust app's manifest matches.
-for manifest in apps/*/tilo-app.toml; do
-  [[ -e $manifest ]] || continue
-  app=$(dirname "$manifest")
-  install -D -m 0644 "$manifest" "$out/$app/tilo-app.toml"
-  [[ ! -f $app/surface.json ]] || install -m 0644 "$app/surface.json" "$out/$app/surface.json"
-done
-# The tilolang packages, and the manifest of the runtime they run on: the packing
-# compiles each of them with `tilolang build`, which searches `apps/tl` for the
-# packages one uses, so every package's sources are staged, declared or not.
-if [[ -d apps/tl ]]; then
-  cp -a apps/tl "$out/apps/"
+if [[ ! -f $out/app-collection ]]; then
+  stage_app_sources "$out"
 fi
-install -D -m 0644 crates/lang/tilolang-process/tilo-runtime.toml "$out/crates/lang/tilolang-process/tilo-runtime.toml"
-# The standard library the runtime carries keys its version (tools/apps/tilolang_packages.sh).
-for f in app.tl app.ids; do
-  install -D -m 0644 "crates/lang/tilolang/std/$f" "$out/crates/lang/tilolang/std/$f"
-done
-python3 -I tools/apps/language_packs.py build . "$out/language-packs"
 if [[ $TILO_PREBUILT_APPS != 1 ]]; then
   python3 -I tools/font-catalog.py prepare crates/ui/ui-core/assets/fonts "$out/fonts" --scope product
 fi
