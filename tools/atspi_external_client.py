@@ -413,7 +413,7 @@ def shell_tree(shell: AtspiClient) -> dict[str, str]:
             time.sleep(POLL_SECONDS)
 
 
-def wait_for_shell_node(shell: AtspiClient, name: str, *, editable: bool = False) -> str:
+def wait_for_shell_node(shell: AtspiClient, name: str) -> str:
     # The session includes every open app. A changing sibling window must
     # neither restart a launcher lookup nor delay using the control we found.
     deadline = time.monotonic() + LAUNCH_TIMEOUT_SECONDS
@@ -421,14 +421,10 @@ def wait_for_shell_node(shell: AtspiClient, name: str, *, editable: bool = False
         for path, label in shell.nodes(SHELL_TREE_NODE_LIMIT, live=True):
             if f"'{name}'" not in label:
                 continue
-            if editable:
-                if "org.a11y.atspi.EditableText" in shell.interfaces(path):
-                    return path
-            elif shell.offers_click(path):
+            if shell.offers_click(path):
                 return path
         time.sleep(POLL_SECONDS * 4)
-    kind = "editable" if editable else "actionable"
-    raise CheckError(f"the session exposed no {kind} {name!r} over AT-SPI")
+    raise CheckError(f"the session exposed no actionable {name!r} over AT-SPI")
 
 
 def app_behind(pid: int) -> int:
@@ -529,7 +525,7 @@ def open_in_session(
         try:
             tree = palette.tree(SHELL_TREE_NODE_LIMIT)
         except CheckError:
-            field = wait_for_shell_node(shell, APP_QUERY, editable=True)
+            field = wait_for_search_field(shell)
             continue
         rows = palette.clickable(tree, label)
         if not rows:
@@ -1289,6 +1285,8 @@ def window_nodes(client: AtspiClient) -> dict[str, tuple[str, list[str]]]:
         path = obj[1]
         children.setdefault(parent[1], []).append(path)
         nodes[path] = (name, interfaces)
+    if client.root == ROOT_PATH:
+        return nodes
     if client.root not in nodes:
         raise CheckError(f"window {client.root} missing from the AT-SPI cache")
     result = {}
@@ -1638,14 +1636,33 @@ def shell_viewport(shell: AtspiClient) -> tuple[int, int]:
     return largest[0] + largest[2], largest[1] + largest[3]
 
 
+def search_field(shell: AtspiClient) -> str | None:
+    # One snapshot includes the name and interfaces even when a busy session
+    # exports more nodes than a bounded live walk can visit.
+    for path, (name, interfaces) in window_nodes(shell).items():
+        if name == APP_QUERY and "org.a11y.atspi.EditableText" in interfaces:
+            return path
+    return None
+
+
+def wait_for_search_field(shell: AtspiClient) -> str:
+    deadline = time.monotonic() + LAUNCH_TIMEOUT_SECONDS
+    while time.monotonic() < deadline:
+        if field := search_field(shell):
+            return field
+        time.sleep(POLL_SECONDS * 4)
+    raise CheckError(f"the session exposed no editable {APP_QUERY!r} over AT-SPI")
+
+
 def open_search_field(shell: AtspiClient) -> str:
-    """Open the app palette and return its editable query field."""
+    """The launcher toggles Search. Leave an existing query field open."""
+    if field := search_field(shell):
+        return field
     opener = wait_for_shell_node(shell, OPEN_APP_ACTION)
     result = shell.call(opener, "org.a11y.atspi.Action.DoAction", "0")
     if "true" not in result:
         raise CheckError(f"AT-SPI {OPEN_APP_ACTION!r} was rejected: {result.strip()}")
-    field = wait_for_shell_node(shell, APP_QUERY, editable=True)
-    return field
+    return wait_for_search_field(shell)
 
 
 def field_text(shell: AtspiClient, path: str) -> str:
@@ -1697,7 +1714,7 @@ def osk_search(address: str, fifo: Path) -> None:
         for x, y in targets:
             tap(x, y)
             time.sleep(0.4)
-        field = wait_for_shell_node(shell, APP_QUERY, editable=True)
+        field = wait_for_search_field(shell)
         text = field_text(shell, field)
         if text != before + word:
             raise CheckError(f"tapped {word!r}, expected {before + word!r}, read {text!r}")
