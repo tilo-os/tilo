@@ -9059,18 +9059,55 @@ export async function sendParagraph(client, app, p, resource, connected) {
  */
 export function mergePendingEdits(pending, incoming) {
   const merged = new Map();
+  // A local edit has a fresh invocation for each keystroke. A suspended
+  // call needs its own answer, even if its payload looks like an edit.
+  const local = p => typeof p?.resource === 'string' && p.resource.trim()
+    && p.call_id == null && !p.opens && !p.resource_params?.length
+    && Object.keys(p).every(k => ['app', 'workspace', 'provider', 'resource', 'action', 'argument',
+      'invocation', 'opens', 'resource_params', 'call_id', '_note'].includes(k));
+  const passage = p => {
+    const field = p?._note?.field;
+    const arg = p?.argument;
+    return field && local(p) && p.action === 'edit-block'
+      && typeof arg?.before === 'string' && typeof arg.text === 'string'
+      && Object.keys(arg).length === 3 && typeof arg.block === 'string'
+      && arg.block.startsWith(field + '.') && /^\d+$/.test(arg.block.slice(field.length + 1));
+  };
+  // Only absolute writes can replace one another. A command between
+  // writes may observe the first value, so start a new group after it.
+  let group = 0;
   const keyOf = p => {
-    const key = p?._note ? ['paragraph', p.argument.block] : [p?.action];
-    return JSON.stringify([p?.app, p?.resource, ...key]);
+    const arg = p.argument;
+    const key = (...parts) => JSON.stringify([group, p.app, p.workspace, p.provider, p.resource, ...parts]);
+    if (p._note) {
+      // Older editors sent an absolute paragraph (including deletion)
+      // with no captured draft. Never serialize a live peer or control.
+      if (Object.keys(p._note).length === 0 && typeof arg?.block === 'string' && arg.block
+          && Object.keys(arg).every(k => k === 'block' || k === 'text')
+          && ((p.action === 'edit-block' && typeof arg.text === 'string')
+            || (p.action === 'delete-block' && arg.text == null))) {
+        return key('paragraph', arg.block);
+      }
+    } else if (p.action === 'edit' && p.invocation == null
+        && typeof arg?.text === 'string' && Object.keys(arg).length === 1) {
+      return key('edit');
+    } else if (typeof arg?.field === 'string' && arg.field.trim() && Object.keys(arg).length === 2
+        && ((p.action === 'edit-text' && typeof arg.value === 'string')
+          || (p.action === 'edit-flag' && typeof arg.value === 'boolean'))) {
+      return key(p.action, arg.field);
+    }
+    return null;
   };
   for (const p of [...(pending ?? []), ...(incoming ?? [])]) {
-    if (p?._note && typeof p.argument.before === 'string') {
+    if (passage(p)) {
       // A split changes the ordinals of later edits. Compose only against
       // the preceding output, otherwise preserve the signed action order.
       const entries = [...merged.entries()];
       const [key, prior] = entries.at(-1) ?? [];
       const arg = prior?.argument;
-      if (prior?._note && prior.resource === p.resource && typeof arg.before === 'string'
+      if (passage(prior) && prior.resource === p.resource
+          && prior._note.record === p._note.record && prior._note.sequence === p._note.sequence
+          && prior.app === p.app && prior.workspace === p.workspace && prior.provider === p.provider
           && prior._note.peer === p._note.peer && prior._note.person === p._note.person
           && prior._note.workspace === p._note.workspace && prior._note.field === p._note.field) {
         const offset = Number(p.argument.block.split('.').at(-1)) - Number(arg.block.split('.').at(-1));
@@ -9083,12 +9120,15 @@ export function mergePendingEdits(pending, incoming) {
           continue;
         }
       }
-      merged.set(Symbol(), p);
-      continue;
     }
-    const key = keyOf(p);
-    merged.delete(key);
-    merged.set(key, p);
+    const key = local(p) ? keyOf(p) : null;
+    if (key == null) {
+      group++;
+      merged.set(Symbol(), p);
+    } else {
+      merged.delete(key);
+      merged.set(key, p);
+    }
   }
   return [...merged.values()];
 }

@@ -1322,3 +1322,70 @@ test('Enter and typing in the new line form a single signed passage edit', () =>
   assert.deepEqual(typed, [edit(0, 'Elm', 'Elm\nOak')]);
   assert.deepEqual(mergePendingEdits(typed, [edit(0, 'Elm\nOak', 'ElmOak')]), [edit(0, 'Elm', 'ElmOak')]);
 });
+
+test('pending field writes retain their typed values and original destinations', () => {
+  const edit = {app: 'calendar', workspace: 'hall', resource: 'event',
+    action: 'edit-text', argument: {field: 'location', value: 'East'}};
+  const title = {...edit, argument: {field: 'title', value: 'Setup'}};
+  const other = [{resource: 'other'}, {workspace: 'studio'}, {app: 'tasks'}, {provider: 'other'}]
+    .map(scope => ({...edit, ...scope}));
+  const flag = {...edit, action: 'edit-flag', argument: {field: 'busy', value: true}};
+  const clear = {...edit, argument: {field: 'location', value: ''}};
+  const free = {...flag, argument: {field: 'busy', value: false}};
+  const pending = mergePendingEdits([edit, title, flag], other);
+  assert.deepEqual(mergePendingEdits(pending, [clear, free]), [title, ...other, clear, free]);
+});
+
+test('pending edits stay ordered across cancellation, calls and unidentified writes', () => {
+  const first = {resource: 'event', action: 'edit-text', argument: {field: 'title', value: 'Setup'}};
+  const last = {...first, argument: {field: 'title', value: 'Cleanup'}};
+  for (const step of [{resource: 'event', action: 'cancel'},
+    {...first, call_id: 'one'}, {...first, argument: {value: 'No field'}},
+    {...first, argument: {field: '', value: 'Empty key'}}, {...first, resource: ''}]) {
+    const pending = mergePendingEdits([first], [step, step]);
+    assert.deepEqual(mergePendingEdits(pending, [last]), [first, step, step, last]);
+  }
+});
+
+test('pending Calendar field edits keep the latest invocation on either side of a command', () => {
+  const resource = 'tl:so.tilo.calendar:events/meetup';
+  const edit = (invocation, field, value) => ({resource, invocation, opens:false,
+    resource_params:[], action:'edit-text', argument:{field, value}});
+  const title = edit('1', '5b3dmvgx', 'Garden setup');
+  const place = edit('2', 'mvt5vjkt', 'East hall');
+  const rename = edit('3', '5b3dmvgx', 'Garden meetup');
+  assert.deepEqual(mergePendingEdits([title], [place, rename]), [place, rename]);
+  const command = {...place, action:'edit', argument:{text:'Reserve the hall'}};
+  assert.deepEqual(mergePendingEdits([command], [command]), [command, command]);
+  for (const step of [{...place, call_id:'2'}, {...title, action:'invite'},
+    {...place, opens:true}, {...place, resource_params:['value']},
+    {...place, argument:{...place.argument, before:'Room 2'}}, {...place, resource:' '}]) {
+    assert.deepEqual(mergePendingEdits([title, step], [rename]), [title, step, rename]);
+  }
+});
+
+test('pending passages retain their original text and cannot consume calls or format changes', () => {
+  const peer = {};
+  const resource = 'tl:so.tilo.notes:notes/map';
+  const draft = {peer, workspace:'hall', person:'Ada', record:resource, field:'body'};
+  const edit = (before, text) => ({resource, action:'edit-block', _note:draft,
+    argument:{block:'body.0', before, text}});
+  const start = edit('East', 'East ');
+  const end = edit('East ', 'East hall');
+  assert.deepEqual(mergePendingEdits([start], [end]), [edit('East', 'East hall')]);
+  for (const change of [{call_id:'1'}, {action:'delete-block'}, {provider:'other'},
+    {workspace:'other'}, {app:'other'}, {resource:'other'}, {resource:''},
+    {_note:{...draft, peer:{}}}, {_note:{...draft, person:'Sam'}},
+    {_note:{...draft, record:'other'}}, {_note:{...draft, field:'other'}},
+    {_note:{...draft, sequence:{refused:true}}}]) {
+    const next = {...end, ...change};
+    assert.deepEqual(mergePendingEdits([start], [next]), [start, next]);
+  }
+  for (const argument of [{...end.argument, heading:2}, {...end.argument, block:'title.0'},
+    {...end.argument, before:'West'}, {before:'East ', text:'East room'}]) {
+    const next = {...end, argument};
+    assert.deepEqual(mergePendingEdits([start], [next]), [start, next]);
+  }
+  const call = {...start, call_id:'2'};
+  assert.deepEqual(mergePendingEdits([call], [end]), [call, end]);
+});
