@@ -2986,6 +2986,121 @@ mod store {
         heads
     }
 
+    mod paragraph_history {
+        use super::{Store, content_of, draft_edit, draft_issue_store, observed_heads, stamp};
+        use collab_types::store::wire::Edit;
+        use serde_json::{Value as Json, json};
+        use tilo_resource_store::wire::write;
+
+        fn block(text: &str) -> Json {
+            json!({"kind":"paragraph","text":text,"marks":[]})
+        }
+
+        fn read(store: &Store) -> Json {
+            content_of(store).unwrap()["body"]["blocks"].clone()
+        }
+
+        fn send(store: &mut Store, blocks: &Json, id: &str) {
+            let edit = Edit::ObservedRich {
+                field: "body".into(),
+                value: json!({"blocks":blocks}),
+                heads: observed_heads(store),
+                gesture: false,
+            };
+            write(store, draft_edit(edit, id)).unwrap();
+        }
+
+        fn reverse(store: &mut Store, id: &str, call: &str) {
+            let mut undo = stamp("edit", call);
+            undo.undoes = Some(id.to_owned());
+            assert!(!store.undo(id, &undo).unwrap().is_empty());
+        }
+
+        #[test]
+        fn marks_and_links_are_changes_even_when_words_match() {
+            let mut store = draft_issue_store();
+            let plain = block("Pier");
+            send(&mut store, &json!([plain]), "base");
+            let unmarked = read(&store);
+            assert!(unmarked[0].get("marks").is_none());
+            for (name, value) in [("bold", json!(true)), ("link", json!("local:berth"))] {
+                let mut marked = plain.clone();
+                marked["marks"] = json!([{"name":name,"value":value,"start":0,"end":4}]);
+                send(&mut store, &json!([marked]), name);
+                assert_eq!(read(&store), json!([marked]));
+                send(&mut store, &json!([plain]), &format!("clear-{name}"));
+                assert_eq!(read(&store), unmarked);
+            }
+        }
+
+        #[test]
+        fn inserting_among_repeats_keeps_the_later_paragraph_across_undo_and_redo() {
+            for at in [0, 1, 3, 4] {
+                let mut store = draft_issue_store();
+                let mut blocks = vec![block("Top"), block("Same"), block("Same"), block("End")];
+                send(&mut store, &json!(blocks), "base");
+                blocks.insert(at, block("Same"));
+                send(&mut store, &json!(blocks), "insert");
+                let edited = if at == 4 { 3 } else { 4 };
+                blocks[edited] = block("Corrected");
+                send(&mut store, &json!(blocks), "edit");
+                let corrected = read(&store);
+                let mut expected = corrected.clone();
+                expected.as_array_mut().unwrap().remove(at);
+                reverse(&mut store, "insert", "undo");
+                assert_eq!(read(&store), expected);
+                reverse(&mut store, "undo", "redo");
+                assert_eq!(read(&store), corrected);
+            }
+        }
+
+        #[test]
+        fn deleting_the_middle_keeps_equal_neighbours_and_their_metadata() {
+            let mut store = draft_issue_store();
+            let mut first = block("Same");
+            first["attrs"] = json!({"level":1});
+            let mut last = block("Same");
+            last["attrs"] = json!({"level":2});
+            send(&mut store, &json!([first, block("Same"), last]), "base");
+            let original = read(&store);
+            send(&mut store, &json!([first, last]), "delete");
+            last["attrs"]["level"] = json!(3);
+            send(&mut store, &json!([first, last]), "level");
+            let changed = read(&store);
+            assert_eq!(changed[1]["attrs"]["level"], 3);
+            reverse(&mut store, "delete", "undo");
+            let mut expected = original;
+            expected[2]["attrs"]["level"] = json!(3);
+            assert_eq!(read(&store), expected);
+            reverse(&mut store, "undo", "redo");
+            assert_eq!(read(&store), changed);
+        }
+
+        #[test]
+        fn ordinary_lists_keep_explicit_arrays_and_text_fields() {
+            let mut store = draft_issue_store();
+            for (id, value) in [
+                ("base", json!([{"text":"Same","nested":{"label":"A"}}])),
+                (
+                    "empty",
+                    json!([{"text":"Same","nested":{"label":"A"},"marks":[]}]),
+                ),
+                (
+                    "other",
+                    json!([{"text":"Same","nested":{"label":"B"},"marks":[]}]),
+                ),
+            ] {
+                let edit = Edit::Merge {
+                    field: "rows".into(),
+                    texts: vec!["label".into()],
+                    value: value.clone(),
+                };
+                write(&mut store, draft_edit(edit, id)).unwrap();
+                assert_eq!(content_of(&store).unwrap()["rows"], value);
+            }
+        }
+    }
+
     #[test]
     fn observed_rich_refuses_a_suffix_on_a_reused_unnamed_map() {
         use automerge::ReadDoc as _;

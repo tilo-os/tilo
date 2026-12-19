@@ -1057,3 +1057,127 @@ fn imported_revisions_keep_their_own_addresses() {
         }
     });
 }
+
+#[test]
+fn taking_back_an_insertion_keeps_a_later_paragraph_correction() {
+    use serde_json::Value;
+    use tilo_api::calls::Calls;
+
+    async fn call(client: &Calls, tool: &str, args: Value) -> Value {
+        client
+            .typed(client.served_workspace(), tool, args, None)
+            .await
+            .expect("C01 typed call")
+    }
+    async fn act(client: &Calls, path: &str, args: Value) -> Value {
+        let reply = call(
+            client,
+            "tilo_do",
+            json!({"path":path,"args":args,"wait_ms":30000}),
+        )
+        .await;
+        assert_eq!(reply["status"], "ok", "C01 {path}");
+        reply
+    }
+    async fn read(client: &Calls, path: &str) -> Value {
+        call(client, "tilo_read", json!({"path":path})).await["fields"].clone()
+    }
+    async fn find(client: &Calls, path: &str, text: &str, line: usize) -> Value {
+        let reply = act(client, &format!("{path}#find_text"), json!({"text":text})).await;
+        let hit = &reply["result"][0];
+        assert_eq!(hit["at"], line, "C01 find");
+        hit["block"].clone()
+    }
+
+    host::in_own_process(|profile| {
+        tilo_runtime::cli::decide_against_installed_surfaces();
+        tilo_runtime::device::capabilities::mount(tilo_daemon::capabilities());
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .enable_all()
+            .build()
+            .unwrap();
+        let running = tilo_runtime::daemon::Running::start(profile).unwrap();
+        let clients = |path: std::path::PathBuf| async move {
+            let a = Calls::connect(Some(&path), None).await.unwrap();
+            let b = Calls::connect(Some(&path), None).await.unwrap();
+            assert!(a.served_workspace().is_some());
+            assert_eq!(a.served_workspace(), b.served_workspace());
+            (a, b)
+        };
+        let (path, other, untouched, expected) = runtime.block_on(async {
+            let (a, b) = clients(running.native_socket().to_owned()).await;
+            let make = "so.tilo.notes#new_note";
+            let red = "Crème de tomate — red drawer.";
+            let bottom = "Crème de tomate — bottom drawer.";
+            let start = format!("Menu\n\nStock\n\n{red}");
+            let note = act(&a, make, json!({"title":"Pantry","body":start})).await;
+            let path = made_path(&note["result"]);
+            let blank = act(&a, make, json!({"title":"Pantry"})).await;
+            let other = made_path(&blank["result"]);
+            assert_ne!(path, other);
+            let untouched = read(&b, &other).await;
+            let old = find(&a, &path, "Crème", 3).await;
+            let at = find(&b, &path, "Stock", 2).await;
+            let insert = act(
+                &b,
+                &format!("{path}#insert-block"),
+                json!({"block":at,"text":"Basilic — top drawer."}),
+            )
+            .await;
+            for c in [&a, &b] {
+                assert_eq!(
+                    read(c, &path).await["fields"]["body"],
+                    format!("Menu\nBasilic — top drawer.\nStock\n{red}"),
+                    "C01 insertion"
+                );
+            }
+            let fresh = find(&a, &path, "Crème", 4).await;
+            assert_ne!(old, fresh);
+            let edit = act(
+                &a,
+                &format!("{path}#edit-block"),
+                json!({"block":fresh,"before":red,"text":bottom}),
+            )
+            .await;
+            assert_ne!(insert["invocation_id"], edit["invocation_id"]);
+            for c in [&a, &b] {
+                assert_eq!(
+                    read(c, &path).await["fields"]["body"],
+                    format!("Menu\nBasilic — top drawer.\nStock\n{bottom}"),
+                    "C01 correction"
+                );
+            }
+            let undo = call(
+                &b,
+                "tilo_status",
+                json!({"invocation_id":insert["invocation_id"],"undo":true}),
+            )
+            .await;
+            assert_eq!(undo["status"], "ok");
+            let expected = format!("Menu\nStock\n{bottom}");
+            for c in [&a, &b] {
+                assert_eq!(read(c, &other).await, untouched);
+                assert_eq!(
+                    read(c, &path).await["fields"]["body"],
+                    expected,
+                    "C01 after undo"
+                );
+            }
+            (path, other, untouched, expected)
+        });
+        drop(running);
+        let reopened = tilo_runtime::daemon::Running::start(profile).unwrap();
+        runtime.block_on(async {
+            let (a, b) = clients(reopened.native_socket().to_owned()).await;
+            for c in [&a, &b] {
+                assert_eq!(read(c, &other).await, untouched);
+                assert_eq!(
+                    read(c, &path).await["fields"]["body"],
+                    expected,
+                    "C01 after restart"
+                );
+            }
+        });
+    });
+}

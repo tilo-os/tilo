@@ -1259,10 +1259,22 @@ impl Merge<'_> {
             };
             &read
         };
+        // A text with no marks reads back without its empty marks array.
+        // Match both ends before pairing edits, or an insertion rewrites
+        // every shifted paragraph and Undo deletes the new last object.
+        let aligned = |live: &Json, wanted: &Json| {
+            live == wanted
+                || (wanted.get(MARKS).is_some()
+                    && self
+                        .texts
+                        .iter()
+                        .any(|key| wanted.get(key).is_some_and(Json::is_string))
+                    && same_block(live, wanted))
+        };
         let start = live
             .iter()
             .zip(items)
-            .take_while(|(live, wanted)| live == wanted)
+            .take_while(|(live, wanted)| aligned(live, wanted))
             .count();
         let (live_rest, wanted_rest) = (
             live.get(start..).unwrap_or_default(),
@@ -1272,7 +1284,7 @@ impl Merge<'_> {
             .iter()
             .rev()
             .zip(wanted_rest.iter().rev())
-            .take_while(|(live, wanted)| live == wanted)
+            .take_while(|(live, wanted)| aligned(live, wanted))
             .count();
         let live_gap = live_rest.len().saturating_sub(end);
         let wanted_gap = wanted_rest.get(..wanted_rest.len().saturating_sub(end));
