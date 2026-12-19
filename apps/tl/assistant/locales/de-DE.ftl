@@ -21,6 +21,8 @@ d-ztt2ppok = Aufgaben
 
 d-uridm6z6 = Notiz
 
+d-ytofg5wq = Geräte
+d-skxfcc5z = Dateien
 d-ggt342gl = E-Mail
 
 d-dfa355zv = Den Assistenten fragen
@@ -239,6 +241,11 @@ d-t6uhjun5 = Arbeitsbereich
     .w-is-paused-and-will-not-answer = { $name } ist pausiert und beantwortet keine neuen Nachrichten.
     .w-resume = Fortsetzen
     .w-ask-your-assistant = Frag deinen Assistenten
+    .w-review-a-setup-request-or-send = Prüfe den Einrichtungsauftrag oder stell deinem Assistenten eine Frage.
+    .w-plan-my-tilo-setup = Meine Tilo-Einrichtung planen
+    .w-how-do-my-devices-stay-in = Wie bleiben meine Geräte synchron?
+    .w-who-can-see-the-files-i = Wer kann die Dateien sehen, die ich übertrage?
+    .w-how-do-i-connect-my-email = Wie verbinde ich mein E-Mail-Konto?
     .w-what-can-i-do-for-you = Was kann ich für dich tun?
     .w-ask-a-question-draft-a-note = Stell eine Frage, entwirf eine Notiz, ordne Aufgaben oder delegiere Arbeit an einen Unterassistenten.
     .w-models-keys = Modelle und Schlüssel

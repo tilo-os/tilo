@@ -66,7 +66,9 @@
         {"type": "sk-fake-api-walk"},
         {"press": {"in_window": "Save key"}},
         {"must_not": {"see": [{"prefix": "Save key"}]}},
-        {"click_any": [{"prefix": "Assigned work"}]},
+        {"click_any": [{"prefix": "Ask a question"}]},
+        {"must": {"see": ["Plan my Tilo setup", "Who can see the files I bring over?"], "within": 20}},
+        {"click_any": [{"prefix": "Plan my Tilo setup"}]},
         {"must": {"see": ["Assign checklist in this workspace", "Give Assistant a task", "Ask a question"], "within": 40}},
         {"click_any": [{"prefix": "Ask a question"}]},
         {

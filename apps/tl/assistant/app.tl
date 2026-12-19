@@ -423,6 +423,10 @@ view window(a: Assistant) {
     }
 }
 
+fn first_assignment(who: Actor) -> Bool {
+    not tasks.tasks.items.any(t -> t.assignee == .some(who))
+}
+
 /// A task starts its own agent turn. Reuse Tasks' entry and live list so that an
 /// assignment made elsewhere and one made here have the same controls and history.
 view assigned_work(a: Assistant, ag: workspace.Agent, who: Actor) {
@@ -457,7 +461,7 @@ view assigned_work(a: Assistant, ag: workspace.Agent, who: Actor) {
             let assigned = tasks.tasks.items.filter(
                 t -> t.assignee == .some(who) and not tasks.closed(t.status),
             )
-            if ag.state != .paused and not tasks.tasks.items.any(t -> t.assignee == .some(who)) {
+            if ag.state != .paused and first_assignment(who) {
                 let title = std.say("Draft a Tilo setup checklist")
                 let plan = std.say(
                     "Show me how to back up my identity, check who can see imported files, connect accounts and add another device. Leave files and settings unchanged.",
@@ -3290,12 +3294,22 @@ view welcome(
     can_send: Bool,
     sent: Action,
 ) {
+    let offer_setup = can_send
+        and thread == .none
+        and unreadable(tasks.tasks) == .none
+        and live_jobs.is_empty()
+        and first_assignment(who)
+    let first_chat = offer_setup and tasks.tasks.items.is_empty()
     stack(gap: .group, padding: .group, align: .center, fill) {
         spacer()
         ui.EmptyState(
             "What can I do for you?",
             icon: .sparkles,
-            message: "Ask a question, draft a note, organize tasks, or delegate work to a sub-agent.",
+            message: if first_chat {
+                "Review a setup request or send a question to your assistant."
+            } else {
+                "Ask a question, draft a note, organize tasks, or delegate work to a sub-agent."
+            },
             inline: true,
         )
         stack(gap: .related, align: .stretch, max: 28rem) {
@@ -3337,7 +3351,38 @@ view welcome(
                 }
             }
             if can_send {
-                ideas(a, thread, sent, decisions.count() + reviews.count())
+                // Open the checklist for review. Only assigning it starts an agent turn.
+                if offer_setup {
+                    ui.Button(
+                        "Plan my Tilo setup",
+                        icon: .list_checks,
+                        size: .large,
+                        role: .primary,
+                        fill,
+                    ) {
+                        on press: set(place, "/work")
+                    }
+                }
+                if first_chat {
+                    suggestion(
+                        a,
+                        thread,
+                        std.say("How do my devices stay in sync?"),
+                        .devices,
+                        sent,
+                    )
+                    suggestion(
+                        a,
+                        thread,
+                        std.say("Who can see the files I bring over?"),
+                        .files,
+                        sent,
+                    )
+                    suggestion(a, thread, std.say("How do I connect my email?"), .mail, sent)
+                } else {
+                    let reserved = if offer_setup { 1 } else { decisions.count() + reviews.count() }
+                    ideas(a, thread, sent, reserved)
+                }
             }
         }
         spacer()
@@ -3345,6 +3390,8 @@ view welcome(
 }
 
 enum SuggestionKind {
+    devices (icon: .monitor_smartphone)
+    files (icon: .folder)
     recent (icon: .clock)
     skill (icon: .book_open)
     tasks (icon: .list_checks)
@@ -3368,7 +3415,7 @@ view suggestion(
 
 /// Keep four starts even when a workspace offers both a brief and a skill.
 /// The specific catch-up replaces the general one. Reviews stay above them.
-view ideas(a: Assistant, thread: Option<chat.Thread>, sent: Action, reviews: Int) {
+view ideas(a: Assistant, thread: Option<chat.Thread>, sent: Action, reserved: Int) {
     let brief = if let summary = history.history.summary {
         summary.briefs.find(b -> b.title.trim() != "")
     } else { .none }
@@ -3379,16 +3426,16 @@ view ideas(a: Assistant, thread: Option<chat.Thread>, sent: Action, reviews: Int
     if let s = skill {
         suggestion(a, thread, std.say("Use the {s.name} skill"), .skill, sent)
     }
-    if reviews < 2 or skill == .none {
+    if reserved < 2 or skill == .none {
         suggestion(a, thread, std.say("What's on my plate today?"), .tasks, sent)
     }
-    if skill == .none and reviews == 0 {
+    if skill == .none and reserved == 0 {
         suggestion(a, thread, std.say("Write a note with my ideas for this week"), .note, sent)
     }
     if brief == .none {
         suggestion(a, thread, std.say("What changed in the workspace lately?"), .recent, sent)
     }
-    if reviews == 0 or reviews == 1 and skill == .none {
+    if reserved == 0 or reserved == 1 and skill == .none {
         suggestion(a, thread, std.say("Summarize my unread mail and messages"), .mail, sent)
     }
 }

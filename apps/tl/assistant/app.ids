@@ -1,6 +1,8 @@
 # tilolang ids: generated, commit it. Edit only through `tilolang ids --rename`.
 Assistant = diz5denw
 SuggestionKind = dhiu4nu3
+SuggestionKind.devices = ytofg5wq
+SuggestionKind.files = skxfcc5z
 SuggestionKind.mail = ggt342gl
 SuggestionKind.note = uridm6z6
 SuggestionKind.recent = h2f4k2ch
@@ -40,6 +42,7 @@ descends_from = okpbcrxa
 descends_from_depth = 5mxij4xk
 effort_description = tktwt6oz
 effort_label = y3flyhx3
+first_assignment = wle6h7qi
 fork_chat@Assistant = d4cmskxa
 fork_chat@Assistant~present = i5nh7c74
 format_token_count = gua2ghc2
