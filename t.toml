@@ -7759,6 +7759,7 @@ outputs = ["/target/publish/os-acceptance/{arch}/**"]
 evidence = [
     "/target/publish/os-acceptance/{arch}/installed-desktop/failure.txt",
     "/target/publish/os-acceptance/{arch}/admin/failure.txt",
+    "/target/publish/os-acceptance/{arch}/call/failure.txt",
     "/target/publish/os-acceptance/{arch}/notes/failure.txt",
     "/target/publish/os-acceptance/{arch}/joined-device/b-final.png",
     "/target/publish/os-acceptance/{arch}/joined-device/joined-notes.png",
@@ -7790,6 +7791,7 @@ outputs = ["/target/publish/os-acceptance-lean/{arch}/**"]
 evidence = [
     "/target/publish/os-acceptance-lean/{arch}/installed-desktop/failure.txt",
     "/target/publish/os-acceptance-lean/{arch}/admin/failure.txt",
+    "/target/publish/os-acceptance-lean/{arch}/call/failure.txt",
     "/target/publish/os-acceptance-lean/{arch}/notes/failure.txt",
     "/target/publish/os-acceptance-lean/{arch}/joined-device/b-final.png",
     "/target/publish/os-acceptance-lean/{arch}/joined-device/joined-notes.png",

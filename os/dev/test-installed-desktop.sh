@@ -9,8 +9,9 @@
 # test-only minting or bypass enters the image.
 #
 # Usage: os/dev/test-installed-desktop.sh DISK_QCOW2 [--out DIR] [--display gl|2d]
-#                                         [--base-digest sha256:...] [--admin-only|--notes-only|--history-only|--input-only|--updates-only]
+#                                         [--base-digest sha256:...] [--admin-only|--call-only|--notes-only|--history-only|--input-only|--updates-only]
 # --admin-only stops after first use and the device admin actions.
+# --call-only starts a call from search in the new workspace.
 # --notes-only also creates a note and checks saving, nesting and pasting an image.
 # --updates-only exercises packaged launches, updates and rollback.
 # --input-only checks hot-plug, touch typing, lock and unlock.
@@ -32,7 +33,7 @@ base_digest=""
 focus=
 while [ "$#" -gt 0 ]; do
   case "$1" in
-    --admin-only|--notes-only|--history-only|--input-only|--updates-only) focus=$1; shift ;;
+    --admin-only|--call-only|--notes-only|--history-only|--input-only|--updates-only) focus=$1; shift ;;
     --out) out="${2:?--out needs a directory}"; shift 2 ;;
     --display) display="${2:?--display needs gl or 2d}"; shift 2 ;;
     --base-digest) base_digest="${2:?--base-digest needs a digest}"; shift 2 ;;
@@ -444,12 +445,22 @@ check_updates() {
   VM_KEYS="$vm" RUNNER="$vm ssh" "$repo/os/tests/booted_app_update.sh"
 }
 
+start_call() {
+  at "starting a call from search"
+  # A new private workspace has no call card. The workspace action is still in search.
+  "$vm" test installed-atspi-apps.sh 'action "Start a call" Chat --expect "Leave call"'
+}
+
 if [[ -n $focus ]]; then
   # A cancelled password prompt must leave the next confirmation usable.
   if [[ $focus == --notes-only || $focus == --history-only ]]; then
     "$vm" test native-atspi-smoke.sh auth
   fi
-  admin_actions
+  if [[ $focus == --call-only ]]; then
+    start_call
+  else
+    admin_actions
+  fi
   if [[ $focus == --notes-only ]]; then
     create_and_save_note
     edit_notes
@@ -519,8 +530,7 @@ at 'the installed apps'
 "$vm" test installed-atspi-apps.sh card Notes Notes
 "$vm" test installed-atspi-apps.sh 'card Tasks Tasks --expect "New task"'
 "$vm" test installed-atspi-apps.sh 'card "Connect an agent" Console --expect "Set up your agent"'
-# A new private workspace has no call card. The workspace action is still in search.
-"$vm" test installed-atspi-apps.sh 'action "Start a call" Chat --expect "Leave call"'
+start_call
 
 # Browser renders a page through its Chromium engine runtime: it opens through
 # the app palette's action, the page comes from a server in the guest, the

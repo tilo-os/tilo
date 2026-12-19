@@ -285,6 +285,7 @@ check runs on a native KVM worker.
 | --- | --- | --- |
 | VM host, tools or profile overlay | `t test medium/preflight-aarch64` | Check the worker and fixtures without building the OS |
 | Pairing or returning to a workspace | `t test os-acceptance-lean-aarch64 --input tracks=devices` | Issue a code in Settings, sign in on a second VM, exchange notes both ways and verify a typed note saves |
+| First call in a new workspace | `t test os-acceptance-lean-aarch64 --input tracks=call` | Finish first use, start a call from search and check that Chat offers Leave call |
 | Desktop CLI and workspace actions | `t test os-acceptance-lean-aarch64 --input tracks=admin` | Sign in, finish setup, open Notes, create and find a note, then close Notes |
 | Installed desktop or development boot entries | `t test os-acceptance-lean-aarch64 --input tracks=desktop` | Boot the development disk and check its separate kernel and initrd |
 | Installer, encryption or first login | `t test installer-cycle-aarch64` | Install the development image onto an empty virtual disk, cold boot, unlock and check the desktop |
