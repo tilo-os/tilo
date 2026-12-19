@@ -363,7 +363,7 @@ action tag(n: Note, tag: Text) (icon: .tag, group: "Tags") {
     let nb = root Notebook
     let known = nb.tags.find(t -> t.name.lower() == tag.trim().lower())
     let listed = known?.name ?? tag.trim()
-    if known == .none { nb.tags.insert(Tag(name: listed)) }
+    if known == .none { new_tag(nb, listed) }
     n.tags.add(listed)
 }
 
