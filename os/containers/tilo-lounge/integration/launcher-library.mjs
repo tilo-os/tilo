@@ -178,7 +178,11 @@ async function exercise(tab, url, origin, strip, requests) {
   })()`));
   await inactive();
   await tab.evaluate('shell.openApp("browser")');
-  await until(tab,'!!frame()?.getClientRects().length','Browser back');
+  // Parked frames still have layout. Wait for the original foreground
+  // document and a paint before dispatching the single click.
+  await until(tab,`frame() === original && selected() === originalTab && !original.closest('[inert],[hidden]') &&
+    getComputedStyle(original).visibility === 'visible' && original.getBoundingClientRect().height > 0`,'visible original Browser page');
+  await tab.send('Page.captureScreenshot',{format:'png'});
   await check();
   assert.ok(await tab.evaluate('document.querySelectorAll("iframe.w-webview-frame").length === 1'));
   assert.doesNotMatch(await tab.evaluate('sessionStorage.getItem("tilo-window-group")'), /Marigold|Local draft|garden|seeds/);
