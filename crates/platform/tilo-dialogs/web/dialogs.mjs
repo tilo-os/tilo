@@ -116,6 +116,12 @@ export async function chooseSaveTarget(name,{window:win=globalThis}={}){
 
 /** Write `bytes` to a target from `chooseSaveTarget`. */
 export async function writeSaveTarget(target,bytes,env={}){
+  return writeOwned(target,bytes.slice(),env);
+}
+
+// Both entry points can borrow a view into Wasm memory. Copy it once,
+// before returning to Rust or awaiting a picker or writable stream.
+async function writeOwned(target,bytes,env){
   if(target?.handle){
     const writable=await target.handle.createWritable();
     try{await writable.write(bytes);await writable.close();}
@@ -128,9 +134,10 @@ export async function writeSaveTarget(target,bytes,env={}){
 /** Save `bytes` where the person chooses (see `chooseSaveTarget`). Resolves
  * true once written, false when they cancelled. */
 export async function saveFile(name,bytes,env={}){
+  const owned=bytes.slice();
   const target=await chooseSaveTarget(name,env);
   if(target===null)return false;
-  await writeSaveTarget(target,bytes,env);
+  await writeOwned(target,owned,env);
   return true;
 }
 

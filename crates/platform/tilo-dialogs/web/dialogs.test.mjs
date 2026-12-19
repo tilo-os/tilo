@@ -83,6 +83,27 @@ test('the browser Save dialog is asked within the gesture and written later',asy
   assert.deepEqual(written,[[7,8],'closed']);
 });
 
+test('a save keeps the original Wasm bytes across the picker and stream awaits',async()=>{
+  for(const destination of ['download','picker','chosen']){
+    const {win,written}=savingWindow('choose');
+    const {document}=page();
+    let downloaded;
+    const env={window:destination==='download'?{}:win,document,Blob,setTimeout:()=>{},
+      URL:{createObjectURL(blob){downloaded=blob;return 'blob:save';}}};
+    const memory=new WebAssembly.Memory({initial:1});
+    const bytes=new Uint8Array(memory.buffer,8,3);
+    bytes.set([1,2,3]);
+    const saving=destination==='chosen'
+      ?writeSaveTarget(await chooseSaveTarget('plan.md',env),bytes,env)
+      :saveFile('plan.md',bytes,env);
+    bytes.fill(0);
+    memory.grow(1);
+    await saving;
+    if(destination==='download')assert.deepEqual([...new Uint8Array(await downloaded.arrayBuffer())],[1,2,3]);
+    else assert.deepEqual(written,[[1,2,3],'closed']);
+  }
+});
+
 test('cancelling the Save dialog saves nothing; a refused one downloads',async()=>{
   assert.equal(await chooseSaveTarget('a.pdf',{window:savingWindow('cancel').win}),null);
   const {document}=page();
@@ -178,5 +199,43 @@ test('oversized files are rejected before reading and invalid bounds refuse the 
     const pageState=page();
     await assert.rejects(pickFiles('',false,limit,undefined,undefined,pageState),/Invalid contents byte limit/);
     assert.equal(pageState.appended.length,0);
+  }
+});
+
+test('save waits for close and writes only the selected byte range',async()=>{
+  for(const name of ['Orchard.md','Harbour.md']){
+    const expected=new TextEncoder().encode(('# '+name+'\nCafé 🌱\n').padEnd(90,'-'));
+    const bytes=new Uint8Array(128).subarray(9,102);
+    const original=expected.slice(0,93);
+    assert.equal(original.length,93);
+    bytes.set(original);
+    let finish,closing,written,done=false;
+    const closed=new Promise(resolve=>{finish=resolve;});
+    const started=new Promise(resolve=>{closing=resolve;});
+    const handle={async createWritable(){return {
+      async write(data){written=data;},async close(){closing();await closed;},
+    };}};
+    const window={async showSaveFilePicker({suggestedName}){assert.equal(suggestedName,name);return handle;}};
+    const saving=saveFile(name,bytes,{window}).then(result=>{done=true;return result;});
+    bytes.fill(0);
+    await started;
+    await Promise.resolve();
+    assert.equal(done,false);
+    finish();
+    assert.equal(await saving,true);
+    assert.deepEqual(written,original);
+  }
+});
+
+test('a failed write or close aborts once and preserves the original error',async()=>{
+  for(const failure of ['write','close']){
+    const calls=[];
+    const handle={async createWritable(){return {
+      async write(){calls.push('write');if(failure==='write')throw Error('refused');},
+      async close(){calls.push('close');throw Error('refused');},
+      async abort(){calls.push('abort');throw Error('already closed');},
+    };}};
+    await assert.rejects(writeSaveTarget({handle},new Uint8Array([9])),/refused/);
+    assert.deepEqual(calls,failure==='write'?['write','abort']:['write','close','abort']);
   }
 });
