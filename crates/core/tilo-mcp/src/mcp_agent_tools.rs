@@ -60,7 +60,7 @@ fn tools() -> Vec<Value> {
         ),
         (
             "tilo_read",
-            "Read resource(s) as text/markdown with block ids (`^id`). `paths`<=8.",
+            "Read text/markdown with block ids (`^id`). `paths`<=8. `max_chars` and `read+` cursors (including find previews) page text only. Structured reads return the full app page and use its cursor.",
             json!({"path":s,"paths":sa,"cursor":s,"max_chars":i}),
             &[][..],
             Some(read.clone()),

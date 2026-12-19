@@ -16,25 +16,6 @@ pub(super) fn parse_read_cursor(cursor: &str) -> Option<(usize, Option<String>)>
     Some((answered.parse().ok()?, app_cursor))
 }
 
-/// Drop the first `answered` characters of `text`, and the line break the
-/// cut before them stopped at. How many characters went.
-pub(super) fn skip_answered(text: &mut String, answered: usize) -> usize {
-    if answered == 0 {
-        return 0;
-    }
-    let mut end = text
-        .char_indices()
-        .nth(answered)
-        .map_or(text.len(), |(at, _)| at);
-    let mut skipped = text.get(..end).map_or(0, |head| head.chars().count());
-    if text.get(end..).is_some_and(|rest| rest.starts_with('\n')) {
-        end = end.saturating_add(1);
-        skipped = skipped.saturating_add(1);
-    }
-    text.replace_range(..end, "");
-    skipped
-}
-
 /// What a read of `output` answers: its text from character `already` on,
 /// cut at `max_chars` with the cursor for the rest, else ending in the app's
 /// cursor for its next page (`app_cursor`) when it gave one.
@@ -43,13 +24,20 @@ pub(super) fn read_answer(
     already: usize,
     app_cursor: Option<&str>,
     max_chars: Option<usize>,
-) -> String {
+) -> Result<String, Failure> {
     let mut text = render(read);
-    let skipped = skip_answered(&mut text, already);
+    if already != 0 {
+        // The cursor counts only characters sent. A line break at the cut
+        // belongs to this page, including when it is the last character.
+        let (start, _) = text.char_indices().nth(already).ok_or(
+            "invalid_arguments: no text remains at this cursor. Read the path again without a cursor.",
+        )?;
+        text.replace_range(..start, "");
+    }
     let limit = max_chars.unwrap_or(READ_CHARS).clamp(200, 200_000);
     let cut = cut_at_line(&mut text, limit);
     if let Some(left) = cut {
-        let cursor = read_cursor(skipped.saturating_add(text.chars().count()), app_cursor);
+        let cursor = read_cursor(already.saturating_add(text.chars().count()), app_cursor);
         let _ = write!(text, "\n… {left} more characters: cursor \"{cursor}\"");
     }
     if let Some(cursor) = read.cursor.as_ref().filter(|_| cut.is_none()) {
@@ -58,7 +46,7 @@ pub(super) fn read_answer(
     if text.is_empty() {
         text.push_str("(empty)");
     }
-    text
+    Ok(text)
 }
 
 pub(super) fn first_sentence(text: &str) -> String {

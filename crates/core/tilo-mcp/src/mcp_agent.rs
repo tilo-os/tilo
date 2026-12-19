@@ -843,7 +843,7 @@ impl<H: ActionProvider + Send + Sync + 'static> McpServer<H> {
             already,
             app_cursor.as_deref(),
             max_chars,
-        ));
+        )?);
         reply.read_by = read_by;
         Ok((reply, outside))
     }
@@ -855,19 +855,30 @@ impl<H: ActionProvider + Send + Sync + 'static> McpServer<H> {
         address: tilo_actions::ActionAddress,
         arguments: serde_json::Map<String, Value>,
     ) -> Result<Value, Unresolved> {
+        let invocation = tilo_actions::InvocationId::new();
         let value = Box::pin(self.run(
             RemoteActionTarget { provider, address },
             arguments,
-            tilo_actions::InvocationId::new(),
+            invocation,
             None,
             self.held_for(None),
             &mut None,
         ))
         .await;
-        value.map_err(|why| match why {
+        let value = value.map_err(|why| match why {
             crate::BridgeError::Host(host) => Unresolved::Asked(host),
             crate::BridgeError::Bridge(said) => Unresolved::Said(said),
-        })
+        })?;
+        // The wait can end before the reader answers. Its missing output
+        // must never become an empty resource, even in a batch or preview.
+        match value.pointer("/update/state").and_then(Value::as_str) {
+            Some("succeeded" | "failed") => Ok(value),
+            Some("cancelled") => Err("action_failed: the read was cancelled".into()),
+            _ => Err(Unresolved::Unavailable(format!(
+                "unavailable: the read has not finished. Check tilo_status with invocation_id {}.",
+                invocation.0
+            ))),
+        }
     }
 
     async fn agent_do(&self, args: DoArgs, structured: bool) -> Result<Reply, Failure> {
