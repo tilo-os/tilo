@@ -93,12 +93,13 @@ fn a_new_events_title_takes_the_keys_typed_after_a_click_in_it() {
 
     let edited = page_as_drawn(&mut session);
     assert!(!edited.is_empty());
-    assert!(
-        edited
-            .iter()
-            .all(|&(y, discard)| y == bounds.y0 && !discard),
-        "typing keeps the title in place and removes draft dismissal: {edited:?}"
-    );
+    for &frame in &edited {
+        assert_eq!(
+            frame,
+            (bounds.y0, false),
+            "typing keeps the title in place and removes draft dismissal: {edited:?}"
+        );
+    }
 
     session.close();
     let reopened = open(2);
