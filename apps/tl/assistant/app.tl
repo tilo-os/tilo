@@ -2146,8 +2146,7 @@ view making(a: Assistant, draft: State<RichText>, p: models.ModelProviders) {
     let ready = has_model(p)
     ui.Scroll(fill_height: true, centre: true, reveals_focus: true) {
         stack(gap: .group, padding: .group, align: .center, fill) {
-            spacer()
-            stack(gap: .group, align: .stretch, max: 40rem, fill) {
+            stack(gap: .group, align: .stretch, max: 1rem * (space.width - 4.0).min(40.0)) {
                 ui.Text("What would you like to do?", role: .title)
                 if ready {
                     rich_input(bind: draft, placeholder: "Ask anything") {
@@ -2196,7 +2195,6 @@ view making(a: Assistant, draft: State<RichText>, p: models.ModelProviders) {
                     }
                 }
             }
-            spacer()
         }
     }
 }
