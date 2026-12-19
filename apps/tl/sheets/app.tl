@@ -288,8 +288,13 @@ action read_cells(
 ) -> List<Text> (icon: .hash, label: "Read cells") {
     let found = w.sheets.find(x -> x.name == sheet)
     if let s = found {
-        let book = book_of([sheet_input(s)], currency_code(w.currency))
-        let cells = shown_cells(shown_sheet(values_of(book), s.name))
+        // A formula can reference another tab. Only evaluate when reading displayed values.
+        let cells: List<List<Text>> = if formulas {
+            []
+        } else {
+            let book = book_of(w.sheets.map(x -> sheet_input(x)), currency_code(w.currency))
+            shown_cells(shown_sheet(values_of(book), s.name))
+        }
         let first_column = column_index(column_of(range_start(range)))
         let last_column = column_index(column_of(range_end(range)))
         let first_row = row_of(range_start(range))

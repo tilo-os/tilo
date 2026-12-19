@@ -228,6 +228,35 @@ view member_row(p: Member) {
             assert_eq!(sheets.cell("A3"), "=SUM(A1:A2)", "the formula is kept");
         }
 
+        phase reads_follow_references_across_tabs_and_renames;
+        {
+            let sheets = Sheets::new();
+            let book = Value::resource(&sheets.book);
+            let costs = returned_ref(sheets.call(
+                "new_sheet",
+                vec![book.clone(), Value::text("Supply costs")],
+            ));
+            sheets.one(
+                "write_cells",
+                vec![
+                    book.clone(),
+                    Value::text("Supply costs"),
+                    Value::List(vec![Value::text("A1")]),
+                    Value::List(vec![Value::text("42")]),
+                ],
+            );
+            sheets.write(&[("A1", "='Supply costs'!A1"), ("B1", "=Missing!A1"), ("C1", "8")]);
+            assert_eq!(sheets.read("A1:C1"), ["42", "#REF!", "8"]);
+            assert_eq!(sheets.read_with("A1", true), ["='Supply costs'!A1"]);
+
+            sheets.one(
+                "rename_sheet",
+                vec![book, Value::resource(&costs), Value::text("Budget")],
+            );
+            assert_eq!(sheets.read_with("A1", true), ["=Budget!A1"]);
+            assert_eq!(sheets.read("A1:C1"), ["42", "#REF!", "8"]);
+        }
+
         phase filling_down_copies_the_first_row_under_it;
         {
             let sheets = Sheets::new();
