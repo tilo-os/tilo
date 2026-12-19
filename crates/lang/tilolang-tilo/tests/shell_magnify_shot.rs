@@ -1667,6 +1667,61 @@ fn a_pointer_can_cross_the_raised_part_of_the_dock() {
 }
 
 #[test]
+fn editor_resize_handles_grow_their_own_dock_and_cancel_cleanly() {
+    let mut shell = StagedWindow::staged(
+        "editing the desktop",
+        (1280, 800),
+        tilo_ui_base::Theme::dark(),
+    );
+    settle(&mut shell);
+    for (bottom, cancel) in [(false, true), (false, false), (true, false)] {
+        let targets = shell.harness.targets();
+        let before = tiles(&targets, bottom)[0].width();
+        let other = tiles(&targets, !bottom)[0].width();
+        let grip = targets
+            .iter()
+            .find_map(|(path, r)| {
+                (path.ends_with("/Drawing[0]")
+                    && r.width() >= 40.0
+                    && r.height() >= 40.0
+                    && if bottom {
+                        r.y0 > 700.0 && r.x0 > 640.0
+                    } else {
+                        r.x1 < 100.0 && r.y0 > 400.0
+                    })
+                .then(|| r.center())
+            })
+            .expect("a reachable resize handle beside the shortcuts");
+        shell.harness.press_and_hold_at(grip.x, grip.y);
+        shell.exchange();
+        for delta in [5., 10., 15.] {
+            if bottom {
+                shell.harness.hover_at(grip.x, grip.y - delta);
+            } else {
+                shell.harness.hover_at(grip.x + delta, grip.y);
+            }
+            shell.exchange();
+        }
+        settle(&mut shell);
+        let preview = shell.harness.targets();
+        assert!(tiles(&preview, bottom)[0].width() > before + 6.0);
+        assert!((tiles(&preview, !bottom)[0].width() - other).abs() < 0.5);
+        let expected = if cancel {
+            shell.harness.key("Escape");
+            shell.exchange();
+            before
+        } else {
+            tiles(&preview, bottom)[0].width()
+        };
+        shell.harness.release_here();
+        shell.exchange();
+        settle(&mut shell);
+        assert!((tiles(&shell.harness.targets(), bottom)[0].width() - expected).abs() < 0.5);
+        assert_eq!(shell.shows("Show the dock"), bottom || cancel);
+    }
+}
+
+#[test]
 fn changing_one_docks_size_leaves_the_other_at_its_chosen_size() {
     let mut shell = StagedWindow::staged(
         "editing the desktop",

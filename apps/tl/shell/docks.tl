@@ -94,11 +94,31 @@ action resize_dock(s: Shell, element: Text, origin: Float, x: Float, y: Float, s
         } else if let d = extra {
             d.scale = grip_size(origin, edge, x, y)
         }
+        // Switch inspectors only on release. Moving the panel during
+        // capture could put a different control under the pointer.
+        if s.editing != "" and s.editing != element and (element == "dock" or extra != .none) {
+            edit_desktop(s, element)
+        }
     }
 }
 
 fn dock_face(size: Size) -> Float {
     if size == .large { 40.0 } else if size == .regular { 32.0 } else { 26.0 }
+}
+
+/// The pair points in the directions the handle can be pulled.
+fn resize_chevron(side: Bool, tip: Float, base: Float, ink: ui.Ink) -> List<ui.Shape> {
+    [0.4, 0.6]
+        .map(
+            arm -> ui.Shape.line(
+                x1: if side { base } else { arm },
+                y1: if side { arm } else { base },
+                x2: if side { tip } else { 0.5 },
+                y2: if side { 0.5 } else { tip },
+                stroke: ink,
+                weight: .hairline,
+            ),
+        )
 }
 
 /// Only the release writes to the document. The drag preview belongs to this run.
@@ -120,56 +140,51 @@ view dock_grip(
     // A divider between groups, a short grip at each end of a single group.
     // Match the resting tiles on every edge. Magnification lifts only the
     // icons, while a resize moves the rails with the centre of the shelf.
-    // The full taskbar has a tool beside the move handle, not a separator
-    // between icons. Give it a broad target and two horizontal resize rails.
-    let tool = extra == .none and s.dock_fit == .full and not side
-    let horizontal = side or tool
+    // In the editor, match the move handle at the other end. The
+    // rails open along the resize axis, including on a side dock.
+    let tool = s.editing != ""
     let breadth = if tool { 40.0 } else if solo { 6.0 } else if cap { 12.0 } else { 16.0 }
     // Both ends follow the size. Only the captured end opens its rails.
     let active = start > 0.0 and preview > 0.0
     let face = dock_face(dock_button_size(s, extra))
     let extent = (face * if preview > 0.0 { preview } else { scale }).max(36.0)
     let aimed = hovered != .none
-    let thickness = if active { 2.0 } else if aimed or tool { 1.5 } else if cap { 2.5 } else { 1.0 }
-    let stroke = thickness / if tool { extent } else { breadth }
-    let length = if tool {
-        if aimed or active { 0.55 } else { 0.4 }
-    } else if active { 0.8 } else if aimed { 0.54 } else if cap { 0.3 } else { 0.62 }
-    let split = if tool {
-        if active { 5.0 } else if aimed { 4.0 } else { 2.5 } / extent
-    } else if solo {
-        if active { 0.28 } else if aimed { 0.22 } else { 0.0 }
-    } else if active { 0.17 } else if aimed { 0.12 } else { 0.0 }
+    let ink = if active { ui.Ink.accent } else if aimed { ui.Ink.ink } else { ui.Ink.muted }
+    let marks = if tool {
+        // Keep the chevrons the same size as the icons grow. They open
+        // on hover and travel a little further apart during a drag.
+        let gap = if active { 7.0 } else if aimed { 5.0 } else { 3.0 }
+        let base = gap / extent
+        let tip = (gap + 4.0) / extent
+        resize_chevron(side, 0.5 - tip, 0.5 - base, ink)
+            + resize_chevron(side, 0.5 + tip, 0.5 + base, ink)
+    } else {
+        let thickness = if active { 2.0 } else if aimed { 1.5 } else if cap { 2.5 } else { 1.0 }
+        let stroke = thickness / breadth
+        let length = if active { 0.8 } else if aimed { 0.54 } else if cap { 0.3 } else { 0.62 }
+        let split = if solo {
+            if active { 0.28 } else if aimed { 0.22 } else { 0.0 }
+        } else if active { 0.17 } else if aimed { 0.12 } else { 0.0 }
+        [-1.0, 1.0]
+            .map(
+                i -> ui.Shape.rect(
+                    x: if side { (1.0 - length) / 2.0 } else { 0.5 + i * split - stroke / 2.0 },
+                    y: if side { 0.5 + i * split - stroke / 2.0 } else { (1.0 - length) / 2.0 },
+                    w: if side { length } else { stroke },
+                    h: if side { stroke } else { length },
+                    round: 0.5,
+                    fill: if solo and not aimed and not active {
+                        .none
+                    } else {
+                        .some(if active { .accent } else if aimed { .muted } else { .track })
+                    },
+                ),
+            )
+    }
     // Keep the last shape unpainted. It receives hover across the entire
     // handle, including the space between the rails as they separate.
     ui.Drawing(
-        [-1.0, 1.0, 0.0]
-            .map(
-                i -> if i == 0.0 {
-                    ui.Shape.rect(x: 0.0, y: 0.0, w: 1.0, h: 1.0, fill: .none, stroke: .none)
-                } else {
-                    ui.Shape.rect(
-                        x: if horizontal {
-                            (1.0 - length) / 2.0
-                        } else { 0.5 + i * split - stroke / 2.0 },
-                        y: if horizontal {
-                            0.5 + i * split - stroke / 2.0
-                        } else { (1.0 - length) / 2.0 },
-                        w: if horizontal { length } else { stroke },
-                        h: if horizontal { stroke } else { length },
-                        round: 0.5,
-                        fill: if solo and not aimed and not active {
-                            .none
-                        } else {
-                            .some(
-                                if active {
-                                    .accent
-                                } else if aimed or tool { .muted } else { .track },
-                            )
-                        },
-                    )
-                },
-            ),
+        marks + [ui.Shape.rect(x: 0.0, y: 0.0, w: 1.0, h: 1.0, fill: .none, stroke: .none)],
         motion: .brisk,
         cursor: if side { .resize_horizontal } else { .resize_vertical },
         meaning: .picture,
@@ -295,7 +310,7 @@ view dock_run(s: Shell, compact_width: Float, span: Float) {
                         }
                     }
                 }
-                if not fitting {
+                if not fitting and s.editing == "" {
                     dock_grip(s, preview, fitted: fitted, cap: caps, solo: solo)
                 }
                 dock_running_tiles(s, running, front, preview: shown)
@@ -487,7 +502,7 @@ view dock_run(s: Shell, compact_width: Float, span: Float) {
                         }
                     }
                 }
-                if not fitting {
+                if not fitting and s.editing == "" {
                     dock_grip(s, preview, fitted: fitted, cap: caps, solo: solo)
                 }
                 dock_running_tiles(s, running, front, preview: shown)
@@ -496,6 +511,12 @@ view dock_run(s: Shell, compact_width: Float, span: Float) {
                 }
             }
         }
+    }
+    // Keep the resize handle beside the scrolling run, so a long row
+    // of shortcuts cannot push it out of reach. The full taskbar has
+    // its own pair of controls beside the app group.
+    if s.editing != "" and compact_width == 0.0 and (access or not across) {
+        dock_grip(s, preview, fitted: fitted)
     }
 }
 

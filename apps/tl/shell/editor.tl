@@ -161,9 +161,10 @@ action dock_look(s: Shell, element: Text, look: DockLook) (label: "Dock style") 
 }
 
 // Compare the same shortcuts in each style, without launching them.
-view dock_styles(s: Shell, extra: Option<ExtraDock>, width: Float) {
+view dock_styles(s: Shell, extra: Option<ExtraDock>, width: Float, height: Float) {
     let current = extra?.look ?? s.dock_look
-    if width < 320.0 or space.rem > 16.0 {
+    // Keep the style names in view below the edge picker in a shallow window.
+    if width < 320.0 or height < 164.0 or space.rem > 16.0 {
         ui.ToggleGroup(caption: "Dock style", fill: true) {
             for look in cases(DockLook) {
                 ui.Segment(look.label(), chosen: current == look) {
@@ -681,13 +682,22 @@ view edit_panel(
     let dock_selected = not desktop and s.editing != "bar"
     // The bar and a dock may occupy the same edge. Shift the inspector
     // towards the free edge, or shorten the scrolling page if both are full.
-    let stacked = compact
-        and s.bar_shown
-        and (s.dock_shown and s.dock_edge == s.bar_edge or s.docks.any(d -> d.edge == s.bar_edge))
+    let at_bar = s.dock_shown and s.dock_edge == s.bar_edge
+        or s.docks.any(d -> d.edge == s.bar_edge)
+    let stacked = compact and s.bar_shown and at_bar
     let opposite = if s.bar_edge == .top { Edge.bottom } else { Edge.top }
     let both = s.dock_shown and s.dock_edge == opposite or s.docks.any(d -> d.edge == opposite)
-    let shift = if stacked and not both { 116.0 } else { 0.0 }
-    let available = if stacked and both { (viewport - 116.0).max(124.0) } else { viewport }
+    // A bar alone needs less clearance than a full-size dock. In a shallow
+    // desktop borrow up to 44 points there for the style previews, keeping
+    // the panel's opposite edge still as the dock grows.
+    let extra_room = if not compact and not at_bar {
+        (164.0 - viewport).max(0.0).min(44.0).min(2.0 * (viewport - 100.0))
+    } else { 0.0 }
+    let shift = if stacked and not both { 116.0 } else { extra_room }
+    let spacer_edge = if extra_room > 0.0 { opposite } else { s.bar_edge }
+    let available = if stacked and both {
+        (viewport - 116.0).max(124.0)
+    } else { viewport + extra_room }
     let free = cases(Edge)
         .filter(edge -> edge != s.dock_edge and not s.docks.any(d -> d.edge == edge))
     let selected = s.docks.find(d -> d.id() == s.editing)
@@ -753,7 +763,7 @@ view edit_panel(
         }
     } else {
         stack(max: 1dp * width, min: 1dp * width, gap: .none) {
-            if shift > 0.0 and s.bar_edge == .top {
+            if shift > 0.0 and spacer_edge == .top {
                 stack(height: shift * 1dp) {
                 }
             }
@@ -900,7 +910,7 @@ view edit_panel(
                                                         }
                                                     }
                                                 }
-                                                dock_styles(s, selected, width)
+                                                dock_styles(s, selected, width, page_height)
                                             }
                                             if let d = selected {
                                                 extra_options(s, d, dock_page)
@@ -921,7 +931,7 @@ view edit_panel(
                 stack(height: (room - page_height) * 1dp) {
                 }
             }
-            if shift > 0.0 and s.bar_edge == .bottom {
+            if shift > 0.0 and spacer_edge == .bottom {
                 stack(height: shift * 1dp) {
                 }
             }
