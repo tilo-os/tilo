@@ -2142,6 +2142,8 @@ def click_client(session, guard, point, *, context_menu=False):
     try:
         return session.control(request)
     except Refused as error:
+        if context_menu:
+            raise Failed(f"client refused the context press ({error.code})") from None
         client = guard["client"]
         raise Failed(f"window {client['window']} tab {client['tab']} control #{guard['target']} "
                      f"at {point} in {client['geometry']} "
@@ -2227,14 +2229,20 @@ def press_live_row(session, window_of, name, identity, list_identity, verify, co
     anchor = until_shown(f"stable bounds for {name}", ready, 10)
     verify()
     window, row = sample()
-    if bounds(window, row) != anchor:
-        raise Failed(f"the row moved before the press on {name}")
+    final = bounds(window, row)
+    if final != anchor:
+        if final is None:
+            raise Failed("row visibility or surface readiness lost before the press")
+        fields = ("window", "tab", "window bounds", "surface bounds", "list bounds",
+                  "row bounds", "visible row", "client stamp")
+        changed = [field for field, a, b in zip(fields, anchor, final, strict=True) if a != b]
+        raise Failed(f"row press withheld before dispatch, changed {', '.join(changed)}")
     x, y, w, h = anchor[6]
     point = (x + w / 2, y + h / 2)
     pressed_at = time.time()
     reply = click_client(session, row["guard"], point, context_menu=context_menu)
     if reply != {"ok": {}}:
-        raise Failed(f"press on {name} was not acknowledged")
+        raise Failed("row press was not acknowledged")
     return {"path": name, "identity": identity, "window": anchor[0], "tab": anchor[1],
             "area": anchor[3], "list": anchor[4], "rect": anchor[5], "shown": anchor[6],
             "point": point, "scrolled": scrolled, "frame": window.get("frames"),

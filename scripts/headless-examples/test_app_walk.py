@@ -1142,6 +1142,69 @@ class LiveRows(unittest.TestCase):
         self.assertEqual(sent, ["click_window_at"])
         self.session.click_at.assert_not_called()
 
+    def test_a_final_context_click_refusal_never_retries(self):
+        requests = []
+
+        def control(request):
+            requests.append(request["op"])
+            if request["op"] == "click_window_at":
+                self.assertEqual(request["button"], "right")
+                raise walk.Refused("click_window_at", {"code": "client_changed"})
+            return client_control(self.session, request)
+
+        self.session.control.side_effect = control
+        with self.assertRaises(walk.Failed) as failure:
+            walk.press_live_row(self.session, lambda: self.window, "one", "open", "list",
+                                lambda: None, context_menu=True)
+        self.assertEqual(str(failure.exception), "client refused the context press (client_changed)")
+        self.assertEqual(requests, ["list_targets"] * 3 + ["click_window_at"])
+        self.session.click_at.assert_not_called()
+        self.session.guarded.assert_not_called()
+
+    def test_context_press_distinguishes_a_changed_stamp_from_movement(self):
+        for case in ("client stamp", "row bounds", "row bounds, client stamp",
+                     "surface readiness", "stable"):
+            with self.subTest(case=case):
+                controls = [self.listing, self.row]
+                last = copy.deepcopy(controls)
+                if "row bounds" in case:
+                    last[1]["rect"][1] -= 1
+                reads = [{"targets": controls, "stamp": "ab" * 32}] * 2 + [
+                    {"targets": last, "stamp": ("cd" if "client stamp" in case else "ab") * 32}]
+                window = copy.deepcopy(self.window)
+                calls = []
+
+                def control(request):
+                    calls.append(request["op"])
+                    if request["op"] == "list_targets":
+                        return reads.pop(0)
+                    return client_control(self.session, request)
+
+                def verify():
+                    self.assertEqual(calls, ["list_targets"] * 2)
+                    if case == "surface readiness":
+                        window["surface"]["buffer"]["size"] = [1, 1]
+
+                def press():
+                    return walk.press_live_row(self.session, lambda: window, "one", "open",
+                                               "list", verify, context_menu=True)
+
+                self.session.control.side_effect = control
+                if case == "stable":
+                    press()
+                    self.session.guarded.assert_called_once_with(440, 345, "right")
+                    self.assertEqual(calls, ["list_targets"] * 3 + ["click_window_at"])
+                else:
+                    with self.assertRaises(walk.Failed) as failure:
+                        press()
+                    expected = ("row visibility or surface readiness lost before the press"
+                                if case == "surface readiness" else
+                                f"row press withheld before dispatch, changed {case}")
+                    self.assertEqual(str(failure.exception), expected)
+                    self.assertEqual(calls, ["list_targets"] * 3)
+                    self.session.guarded.assert_not_called()
+                self.session.click_at.assert_not_called()
+
     def test_equal_row_bounds_do_not_authorize_a_changed_client_frame(self):
         controls = [self.listing, self.row]
         self.session.control.side_effect = [
