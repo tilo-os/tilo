@@ -293,12 +293,15 @@ def check_question(question: dict, workspace: str, app: str, action: str,
             or question["started_ms"] > now):
         raise Failed("question outside this step")
     described = question.get("action")
-    if described != action:
+    # The shell provides session.asks on its own link. A recorded call can
+    # name that provider while the attached question still names session.asks.
+    shell_answer = program and caller["kind"] == "person" and described == f"{SHELL_APP}#answer"
+    if described != action and not shell_answer:
         resource, _, verb = str(described).rpartition("#")
         expected = (resource == f"app.network:{workspace}:{app}" if program
                     else resource.startswith(f"tl:{app}:"))
         if not expected or verb != action.split("#")[1]:
-            raise Failed("invocation and question disagree on the action")
+            raise Failed(f"invocation {described!r} and question {action!r} disagree for {app}")
     requester = by[role].get(field)
     actual = asked.get("action")
     if (requester != app or asked.get("app") != ("session.asks" if program else app)

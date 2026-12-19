@@ -2267,6 +2267,10 @@ class AnsweringCalls(unittest.TestCase):
                 (self.PLAY, [changed(self.play, by={"agent": {}, **self.play["asked"]["by"]})]),
                 (self.PLAY, [changed(self.play, action="so.tilo.music#remove")]),
                 (self.PLAY, [changed(self.play, app="so.tilo.contacts")]),
+                (self.NETWORK, [dict(self.network, action="so.tilo.shell#open")]),
+                (self.NETWORK, [dict(self.network, action="so.tilo.browser#answer")]),
+                (self.NETWORK, [dict(changed(self.network, action="so.tilo.shell#answer"),
+                                     action="so.tilo.shell#answer")]),
                 (self.NETWORK, [dict(self.network, action="app.camera:here:so.tilo.music#answer")]),
                 (self.NETWORK, [changed(self.network, app="so.tilo.music")]),
                 (self.PLAY, [dict(self.play, person="someone else")]),
@@ -2422,6 +2426,13 @@ class AnsweringCalls(unittest.TestCase):
         self.session.rows = [self.network]
         self.assertIn("already answered", self.music_step()["failed"])
         self.assertEqual(len(self.session.calls), 1)
+
+    def test_shell_provides_the_program_question_on_the_persons_invocation(self):
+        self.session.rows = [dict(self.network, action="so.tilo.shell#answer")]
+        self.session.after = [[]]
+        self.driver.op_answer(self.NETWORK)
+        self.assertEqual(self.session.calls, [
+            ({"resource": "here/network", "action": "resolve"}, {"resolution": "approve"})])
 
     def test_resource_description_and_a_device_specific_card(self):
         self.network.update(action="app.network:here:so.tilo.music#answer")
