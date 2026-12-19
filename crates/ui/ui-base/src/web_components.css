@@ -269,6 +269,18 @@ html, body {
   /* Keep the same line breaks as the welcome draft settles below a reply. */
   & > textarea.w-rich-input { font-size: 16px; }
 }
+/* Match the padding and gaps that focus the live editor. Stay off
+   picker contents and keep read-only drafts visually inert. */
+.w-card:not(.interactive):has(> .w-card-body > textarea.w-rich-input[data-submit]:read-write),
+.w-docked-foot .w-col:has(> .w-row + .w-row):has(> .w-row > textarea.w-rich-input[data-submit]:read-write),
+.w-row:has(> textarea.w-rich-input[data-submit]:read-write + .w-btn.icon-only) {
+  cursor: text;
+  @media (hover: hover) and (forced-colors: none) {
+    &:hover:not(:focus-within) {
+      border-color: color-mix(in srgb, var(--tilo-text-dim) 42%, var(--tilo-field-edge, var(--tilo-border)));
+    }
+  }
+}
 /* Keep the model legible at a glance. The following settings share its
    hit area height, without a second row of equally prominent pills. */
 .w-docked-foot .w-row:has(> textarea.w-rich-input) + .w-row {

@@ -9308,6 +9308,45 @@ test('a narrow pane opens its own sidebar, keeps focus inside and releases it on
   await tab.evaluate('pane.dispose()');
 });
 
+test('composer padding focuses its own draft without stealing tool clicks or losing selection', async t => {
+  const {css, tab} = await assistantReadingFixture(t);
+  await tab.evaluate(`(async()=>{
+    const {mountTilolangApp} = await import('/shell/tilolang-view.mjs');
+    document.head.appendChild(document.createElement('style')).textContent = ${JSON.stringify(css)};
+    await new Promise(onReady=>window.app=mountTilolangApp({container:document.body,appDir:'apps/tl/assistant',
+      appId:'so.tilo.assistant',client:{onChanges(){return ()=>{};}},onReady}));
+    const draft = '<textarea data-submit="1" class="w-input w-rich-input">Keep these words</textarea>';
+    const tools = '<div class="w-row"><button id="model">Model</button><div class="w-spacer"></div><button>Effort</button></div>';
+    app.setReading('thread','<div class="w-card"><div class="w-card-body">'+draft+'</div></div>' +
+      '<div class="w-docked-foot"><div class="w-col" style="width:380px"><div class="w-row">'+draft+
+      '<button class="w-btn icon-only">Send</button></div>'+tools+'</div></div>');
+    window.field = document.querySelector('.w-docked-foot textarea');
+    window.blurs = 0;
+    field.onblur = () => blurs++;
+  })()`);
+  const click = async selector => {
+    const point = await tab.evaluate(`(()=>{
+      const box = document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect();
+      return {x:box.x+box.width/2, y:box.y+box.height/2};
+    })()`);
+    for (const type of ['mousePressed','mouseReleased']) {
+      await tab.send('Input.dispatchMouseEvent',{type,button:'left',clickCount:1,...point});
+    }
+  };
+  assert.equal(await tab.evaluate("getComputedStyle(document.querySelector('.w-spacer')).cursor"),'text');
+  await click('.w-spacer');
+  assert.equal(await tab.evaluate('document.activeElement===field'),true);
+  await tab.evaluate('field.setSelectionRange(5,10)');
+  await click('.w-spacer');
+  assert.deepEqual(await tab.evaluate('[blurs,field.selectionStart,field.selectionEnd]'),[0,5,10]);
+  await click('#model');
+  assert.equal(await tab.evaluate('document.activeElement.id'),'model');
+  await tab.evaluate('field.readOnly=true');
+  await click('.w-spacer');
+  assert.equal(await tab.evaluate('document.activeElement===field'),false);
+  await tab.evaluate('app.dispose()');
+});
+
 test('Send follows the local draft without moving the touch target or animating under reduced motion', async t => {
   const tab = await fixture(t);
   const css = readFileSync(new URL('../../../../ui/ui-base/src/web_components.css', import.meta.url), 'utf8');

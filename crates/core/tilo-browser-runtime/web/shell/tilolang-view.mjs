@@ -5907,6 +5907,41 @@ export function mountTilolangApp({
   const nativeSizing = doc.defaultView?.CSS?.supports('field-sizing', 'content');
   const composerField = '.w-row > textarea.w-rich-input[data-submit]:has(+ .w-btn.icon-only), ' +
     '.w-card-body > textarea.w-rich-input[data-submit]';
+  // Treat the breathing room inside a composer as part of its field.
+  // Only bare layout boxes qualify. Buttons, text and popovers keep their
+  // native gestures, even when the picker itself contains another editor.
+  function draftAtGap(event) {
+    if (event.defaultPrevented || event.button !== 0 || event.ctrlKey || event.metaKey ||
+        event.altKey || event.shiftKey) return;
+    let box = event.target;
+    if (box.matches?.('.w-spacer')) box = box.parentElement;
+    if (!box.matches?.('.w-col, .w-card, .w-card-body, .w-row') ||
+        box.matches('[data-ev], [data-a], .interactive')) return;
+    const draft = 'textarea.w-rich-input[data-submit]:read-write';
+    if (box.matches('.w-card')) return box.querySelector(':scope > .w-card-body > ' + draft);
+    if (box.matches('.w-row')) {
+      const direct = box.querySelector(':scope > ' + draft + ':has(+ .w-btn.icon-only)');
+      if (direct) return direct;
+      // Only the tool row immediately following a draft shares its focus.
+      if (!box.matches('.w-row:has(> ' + draft + ') + .w-row, ' + draft + ' + .w-row')) return;
+      box = box.parentElement;
+    }
+    if (box.matches('.w-docked-foot .w-col')) {
+      return box.querySelector(':scope > .w-row:has(+ .w-row) > ' + draft);
+    }
+    if (box.matches('.w-card-body')) return box.querySelector(':scope > ' + draft);
+  }
+  surface.addEventListener('mousedown', event => {
+    // Don't blur, commit and refocus an active field on a padding click.
+    if (doc.activeElement?.matches(composerField) && doc.activeElement === draftAtGap(event)) {
+      event.preventDefault();
+    }
+  });
+  surface.addEventListener('click', event => {
+    const field = draftAtGap(event);
+    if (!field || field === doc.activeElement || doc.getSelection()?.isCollapsed === false) return;
+    field.focus({preventScroll:true});
+  });
   // A wrapped comment or opening question can leave the caret visible
   // but push the actions below the fold. Follow only the focused composer on
   // resize, and never scroll an enclosing desktop or a docked chat.
