@@ -156,7 +156,9 @@ fn sorted<'a>(mut components: Vec<&'a ComponentSupport>) -> Vec<&'a ComponentSup
 
 pub(crate) fn sections(report: &HardwareReport, placement: Placement) -> Vec<Box<dyn Widget>> {
     let mut sections = vec![Box::new(identity_section(report, placement)) as Box<dyn Widget>];
-    sections.push(Box::new(summary_section(report, placement)));
+    if !report.components.is_empty() || report.identity.source == ReportSource::DeclaredModel {
+        sections.push(Box::new(summary_section(report, placement)));
+    }
     if let Some(section) = attention_section(report) {
         sections.push(Box::new(section));
     }
@@ -173,7 +175,7 @@ fn identity_section(report: &HardwareReport, placement: Placement) -> Section {
     let mut rows: Vec<Box<dyn Widget>> = vec![Box::new(
         ListRow::new(
             "setup.hardware.model",
-            model_label(report).unwrap_or_else(|| t("installer-hardware-unknown-model")),
+            model_name(report).unwrap_or_else(|| t("installer-hardware-unknown-model")),
         )
         .icon(Icon::Monitor)
         .secondary(source_label(report.identity.source, placement))
@@ -233,7 +235,7 @@ fn identity_section(report: &HardwareReport, placement: Placement) -> Section {
     )
 }
 
-pub(super) fn model_label(report: &HardwareReport) -> Option<String> {
+fn model_name(report: &HardwareReport) -> Option<String> {
     let identity = &report.identity;
     let parts = [identity.manufacturer.as_deref(), identity.model.as_deref()]
         .into_iter()
@@ -242,10 +244,13 @@ pub(super) fn model_label(report: &HardwareReport) -> Option<String> {
         .filter(|part| !part.is_empty())
         .collect::<Vec<_>>();
     let label = parts.join(" ");
-    if label.is_empty() {
-        return None;
-    }
-    if let Some(variant) = identity
+    (!label.is_empty()).then_some(label)
+}
+
+pub(super) fn model_label(report: &HardwareReport) -> Option<String> {
+    let label = model_name(report)?;
+    if let Some(variant) = report
+        .identity
         .variant
         .as_deref()
         .map(str::trim)

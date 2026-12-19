@@ -12,7 +12,7 @@ use crate::setup::desktop_flow::{DesktopFailureKind, DesktopFlowState};
 use crate::setup::internal_install_flow::{self as install_flow, HostCommand, RunState};
 use crate::setup::staging::helper::Action as HelperAction;
 use crate::setup::support_report_view::{self, Placement};
-use tilo_ui_base::format::{Formats, Units, sized};
+use tilo_ui_base::format::{Units, sized};
 use tilo_ui_base::i18n::ArgValue;
 
 /// A button of a setup page that presses `effect`, as every caller invokes it.
@@ -56,24 +56,24 @@ impl InstallerPreview {
 impl NativeSetup {
     pub(super) fn body(&self, commands: &Commands) -> Column {
         if self.handoff == Handoff::Check {
-            let readiness = if self
-                .support_report
-                .as_ref()
-                .is_some_and(SupportReport::blocks_install)
-            {
-                CATALOG.t("imager-desktop-unsupported-component")
-            } else {
-                self.internal_readiness_text()
-            };
             let mut body = layout::stack()
-                .push(Box::new(Text::new(&t("imager-setup-check-title"))))
                 .push(Box::new(
-                    Text::new(&readiness).with_live(Politeness::Polite),
+                    Text::new(&t("imager-setup-check-title")).with_role(TextRole::LargeTitle),
+                ))
+                .push(Box::new(
+                    Text::new(&self.internal_readiness_text()).with_live(Politeness::Polite),
                 ));
+            if self.internal_install.can_prepare_host()
+                && !self.internal_install.blockers().is_empty()
+            {
+                body = body.push(Box::new(self.internal_blockers_card(commands)));
+            } else if self.check_ready() {
+                body = body.push(Box::new(self.recheck_button(commands)));
+            }
             for section in self.hardware_report_sections() {
                 body = body.push(section);
             }
-            return body.push(Box::new(self.internal_blockers_card(commands)));
+            return body;
         }
         let mut body = layout::stack();
         if self.handoff == Handoff::Desktop {
@@ -87,9 +87,12 @@ impl NativeSetup {
             if let Some(resume) = self.internal_resume_card(commands) {
                 body = body.push(Box::new(resume));
             }
-            body = body
-                .push(Box::new(self.internal_plan_card()))
-                .push(Box::new(self.internal_blockers_card(commands)));
+            body = body.push(Box::new(self.internal_plan_card()));
+            body = if self.internal_install.can_prepare_host() {
+                body.push(Box::new(self.internal_blockers_card(commands)))
+            } else {
+                body.push(Box::new(self.recheck_button(commands)))
+            };
         }
         if self.support_report.is_some() {
             for section in self.hardware_report_sections() {
@@ -128,11 +131,14 @@ impl NativeSetup {
             )
         };
         match self.handoff {
+            Handoff::Check if !self.check_ready() => nav.push(Box::new(
+                self.recheck_button(commands).role(ButtonRole::Primary),
+            )),
             Handoff::Check => nav.push(primary(
                 "setup.check.continue",
                 "installer-preview-continue",
                 InstallerPreviewEffect::ContinuePreview,
-                self.check_ready(),
+                true,
             )),
             Handoff::Install if self.internal_install.offers_full_os() => {
                 self.internal_nav(commands, nav)
@@ -357,29 +363,12 @@ impl NativeSetup {
         let host = install_flow::host_arg(install.host());
         let bytes_text = |bytes: u64| ArgValue::from(sized(bytes, Units::Binary));
         let pending_plan = install.pending().map(|record| &record.plan);
-        let plan = pending_plan.map(Ok).or_else(|| {
-            install
-                .plan()
-                .map(|plan| plan.as_ref().map_err(Clone::clone))
-        });
+        let plan = pending_plan
+            .map(Ok)
+            .or_else(|| install.plan().map(Result::as_ref));
         let summary = match plan {
             None => t("imager-setup-internal-plan-checking"),
-            Some(Err(crate::backend::plan::PlanError::InsufficientSpace {
-                needed_bytes,
-                available_bytes,
-            })) => {
-                let format = Formats::current();
-                let needed = format.sized_up(needed_bytes, Units::Binary);
-                let available = format.sized_down(available_bytes, Units::Binary);
-                t_args(
-                    "imager-setup-internal-plan-error-space",
-                    &[("needed", needed.into()), ("available", available.into())],
-                )
-            }
-            Some(Err(crate::backend::plan::PlanError::Unsupported(detail))) => t_args(
-                "imager-setup-internal-plan-error-other",
-                &[("detail", detail.into())],
-            ),
+            Some(Err(error)) => install_flow::plan_error(error),
             Some(Ok(plan)) => {
                 let space = plan.shrink.as_ref().map_or_else(
                     || t("imager-setup-internal-plan-free"),
@@ -466,6 +455,20 @@ impl NativeSetup {
         )
     }
 
+    fn recheck_button(&self, commands: &Commands) -> Button {
+        press(
+            commands,
+            "setup.internal.recheck",
+            "imager-setup-internal-recheck",
+            InstallerPreviewEffect::RecheckInternal,
+        )
+        .with_enabled(
+            self.internal_install.check()
+                && !self.internal_install.is_probing()
+                && !self.internal_install.is_running(),
+        )
+    }
+
     fn internal_blockers_card(&self, commands: &Commands) -> Section {
         let install = &self.internal_install;
         let idle_host = self.host_command_pending.is_none();
@@ -504,15 +507,9 @@ impl NativeSetup {
                 control,
             )));
         }
-        content = content.push(Box::new(
-            press(
-                commands,
-                "setup.internal.recheck",
-                "imager-setup-internal-recheck",
-                InstallerPreviewEffect::RecheckInternal,
-            )
-            .with_enabled(!install.is_probing() && !install.is_running()),
-        ));
+        if self.handoff == Handoff::Install {
+            content = content.push(Box::new(self.recheck_button(commands)));
+        }
         Section::titled(
             t("imager-setup-internal-blockers-title"),
             vec![Box::new(content)],

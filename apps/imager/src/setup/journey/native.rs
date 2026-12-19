@@ -678,7 +678,11 @@ impl NativeSetup {
     // Internal releases are architecture-only. Even an available dedicated
     // USB image cannot make that generic payload boot on a board.
     fn internal_media_blocker(&self) -> Option<&'static str> {
-        match super::target::report_profile(self.support_report.as_ref()?) {
+        let report = self.support_report.as_ref()?;
+        match super::target::report_profile(report) {
+            Ok("generic") if report.blocks_install() => {
+                Some("imager-desktop-unsupported-component")
+            }
             Ok("generic") => None,
             Ok(_) => Some("installer-preview-target-dedicated-media"),
             Err(reason) => Some(reason),
@@ -686,10 +690,10 @@ impl NativeSetup {
     }
 
     pub(super) fn internal_readiness_text(&self) -> String {
+        let host = install_flow::host_arg(self.internal_install.host());
         if let Some(reason) = self.internal_media_blocker() {
             return t(reason);
         }
-        let host = install_flow::host_arg(self.internal_install.host());
         match self.internal_install.readiness() {
             Readiness::NotEnabled if self.handoff == Handoff::Check => {
                 t("imager-setup-check-not-enabled")
@@ -713,7 +717,13 @@ impl NativeSetup {
                         .into(),
                 )],
             ),
-            Readiness::Ready => t_args("imager-setup-internal-ready", &[("host", host.into())]),
+            Readiness::Ready => match self.internal_install.plan() {
+                Some(Err(error)) => install_flow::plan_error(error),
+                _ if !self.internal_install.blockers().is_empty() => {
+                    t("imager-setup-check-not-ready")
+                }
+                _ => t_args("imager-setup-internal-ready", &[("host", host.into())]),
+            },
         }
     }
 }

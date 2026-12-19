@@ -897,23 +897,46 @@ tilo_test_env::scenario! {
 
     phase architecture_only_internal_release_cannot_install_on_a_snapdragon_laptop;
     {
-        let fakes = install_flow::tests::Fakes::new(Vec::new());
-        let mut fixture = guarded(Handoff::Check, fakes, HostOs::Windows);
-        let mut runtime = fixture.fakes.runtime();
-        runtime.support_report = Arc::new(|| {
-            let mut report = hardware_report::SupportReport::declared_model("Dell", "XPS 13 9345", "Snapdragon X Elite").unwrap();
-            report.architecture = Some("aarch64".into());
-            report
-        });
-        let setup = &mut fixture.setup;
-        setup.internal_install = InternalInstall::new(runtime, true, HostOs::Windows);
-        setup.start_host_probe();
-        wait_for(setup, "the host scan finished", |s| s.support_report.is_some());
-        assert!(!setup.check_ready());
-        assert!(!setup.internal_install.offers_full_os());
-        assert_eq!(setup.internal_readiness_text(), t("installer-preview-target-snapdragon"));
-        assert!(!setup.internal_projection().availability.install);
-        assert!(fixture.fakes.launches.lock().unwrap().is_empty());
+        use crate::setup::staging::probe::Blocker;
+        use tilo_ui_base::theme::Theme;
+        for (blockers, theme, name) in [
+            (vec![], Theme::light(), "check-light"),
+            (vec![Blocker::SecureBootOn, Blocker::Hibernation], Theme::dark(), "check-dark"),
+        ] {
+            let fakes = install_flow::tests::Fakes::new(blockers);
+            let mut fixture = guarded(Handoff::Check, fakes, HostOs::Windows);
+            let mut runtime = fixture.fakes.runtime();
+            runtime.support_report = Arc::new(|| {
+                let mut report = hardware_report::SupportReport::declared_model("Dell", "XPS 13 9345", "Snapdragon X Elite").unwrap();
+                report.identity.source = hardware_report::ReportSource::LocalScan;
+                report.architecture = Some("aarch64".into());
+                report
+            });
+            let setup = &mut fixture.setup;
+            setup.internal_install = InternalInstall::new(runtime, true, HostOs::Windows);
+            setup.start_host_probe();
+            wait_for(setup, "the host scan finished", |s| s.support_report.is_some());
+            assert!(!setup.check_ready());
+            assert!(!setup.internal_install.offers_full_os());
+            assert_eq!(setup.internal_readiness_text(), t("installer-preview-target-snapdragon"));
+            let actions = setup.internal_projection().availability;
+            assert!(!actions.install && !actions.firmware_settings && !actions.disable_fast_startup);
+            let root = composition(setup);
+            for id in ["setup.internal.blockers", "setup.internal.firmware-settings", "setup.internal.disable-fast-startup"] {
+                assert_eq!(retained_widget_count(root.as_ref(), id), 0, "{id}");
+            }
+            assert_eq!(retained_widget_count(root.as_ref(), "setup.internal.recheck"), 1);
+            let mut app = launch(fixture.setup);
+            app.harness().resize((320, 568)).unwrap();
+            app.harness().set_theme(theme.with_reduce_motion(true));
+            app.settle();
+            super::super::visual_review_tests::evidence(app.harness(), name);
+
+            assert!(internal_effect(&mut app, &InstallerPreviewEffect::InternalFirmwareSettings).is_err());
+            assert!(internal_effect(&mut app, &InstallerPreviewEffect::InternalDisableFastStartup).is_err());
+            assert!(fixture.fakes.commands.lock().unwrap().is_empty());
+            assert!(fixture.fakes.launches.lock().unwrap().is_empty());
+        }
     }
 
     phase full_os_check_rechecks_fresh_facts_and_does_not_reuse_what_it_found;

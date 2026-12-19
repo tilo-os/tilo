@@ -497,6 +497,7 @@ impl InternalInstall {
             return None;
         }
         self.probing = true;
+        self.readiness = Readiness::Checking;
         let runtime = self.link.runtime.clone();
         Some(move || ((runtime.probe)(), (runtime.pending_records)()))
     }
@@ -878,7 +879,18 @@ impl InternalInstall {
         Ok(())
     }
 
+    // A host change is useful only if this release can actually use the disk.
+    // During a recheck the previous probe's facts are still stored.
+    pub(super) fn can_prepare_host(&self) -> bool {
+        self.offers_full_os()
+            && !self.is_running()
+            && (self.pending().is_some() || matches!(self.plan(), Some(Ok(_))))
+    }
+
     pub(super) fn remedy(&self, blocker: Blocker) -> Option<HostCommand> {
+        if !self.can_prepare_host() {
+            return None;
+        }
         match blocker {
             Blocker::SecureBootOn => Some(HostCommand::FirmwareSettings {
                 suspend_bitlocker: self.host == HostOs::Windows
@@ -963,6 +975,29 @@ pub(super) fn blocker_key(blocker: Blocker) -> &'static str {
         Blocker::OnBattery => "on-battery",
         Blocker::PendingOperation => "pending-operation",
         Blocker::ArchMismatch => "arch-mismatch",
+    }
+}
+
+pub(super) fn plan_error(error: &PlanError) -> String {
+    use super::strings::t_args;
+    use tilo_ui_base::format::{Formats, Units};
+    match error {
+        PlanError::InsufficientSpace {
+            needed_bytes,
+            available_bytes,
+        } => {
+            let format = Formats::current();
+            let needed = format.sized_up(*needed_bytes, Units::Binary);
+            let available = format.sized_down(*available_bytes, Units::Binary);
+            t_args(
+                "imager-setup-internal-plan-error-space",
+                &[("needed", needed.into()), ("available", available.into())],
+            )
+        }
+        PlanError::Unsupported(detail) => t_args(
+            "imager-setup-internal-plan-error-other",
+            &[("detail", detail.as_str().into())],
+        ),
     }
 }
 
@@ -1378,7 +1413,7 @@ pub(super) mod tests {
             {
                 let mut fakes = Fakes::new(vec![Blocker::SecureBootOn, Blocker::Hibernation]);
                 fakes.facts.bitlocker_protected = true;
-                let windows = probed(&fakes, true);
+                let mut windows = probed(&fakes, true);
                 assert_eq!(
                     windows.firmware_command(),
                     Some(HostCommand::FirmwareSettings {
@@ -1387,6 +1422,13 @@ pub(super) mod tests {
                 );
                 assert!(windows.command_available(HostCommand::DisableFastStartup));
                 assert!(!windows.command_available(HostCommand::Restart));
+                let scan = windows.probe_task().unwrap();
+                assert!(!windows.offers_full_os());
+                assert!(windows.firmware_command().is_none());
+                assert!(!windows.command_available(HostCommand::DisableFastStartup));
+                let (facts, records) = scan();
+                windows.accept_probe(facts, records, true);
+                assert!(windows.firmware_command().is_some());
 
                 let mut linux = InternalInstall::new(fakes.runtime(), true, HostOs::Linux);
                 let (facts, records) = linux.probe_task().unwrap()();
