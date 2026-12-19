@@ -112,26 +112,7 @@ fn keys_typed_after_the_shell_opens_an_app_reach_its_window_in_order() {
     frames(&mut window);
     assert_eq!(read_title(&mut window, TITLE), note);
     // The person chooses a different editor. A fresh launch must not force focus back.
-    let tag = window
-        .inspection()
-        .root
-        .nodes()
-        .into_iter()
-        .find(|node| {
-            node.semantics.as_ref().is_some_and(|field| {
-                field.name.as_deref() == Some("New tag") && field.role == ui::a11y::Role::TextInput
-            })
-        })
-        .expect("the tag input")
-        .rect;
-    window.click_at(tag[0] + tag[2] / 2.0, tag[1] + tag[3] / 2.0);
-    window.type_text("blue");
-    frames(&mut window);
-    assert!(window.inspection().root.nodes().into_iter().any(|node| {
-        node.semantics.as_ref().is_some_and(|field| {
-            field.name.as_deref() == Some("New tag") && field.value.as_deref() == Some("blue")
-        })
-    }));
+    type_in_tag_field(&mut window);
     assert_eq!(read_title(&mut window, TITLE), note);
 
     back(&mut window);
@@ -161,6 +142,29 @@ fn keys_typed_after_the_shell_opens_an_app_reach_its_window_in_order() {
     let other = aim(&mut window, "é");
     window.click_at(other[0] + other[2] / 2.0, other[1] + other[3] / 2.0);
     assert_eq!(read_title(&mut window, "é"), second);
+}
+
+fn type_in_tag_field(window: &mut ui::headless::Driver) {
+    let tag = window
+        .inspection()
+        .root
+        .nodes()
+        .into_iter()
+        .find(|node| {
+            node.semantics.as_ref().is_some_and(|field| {
+                field.name.as_deref() == Some("New tag") && field.role == ui::a11y::Role::TextInput
+            })
+        })
+        .expect("the tag input")
+        .rect;
+    window.click_at(tag[0] + tag[2] / 2.0, tag[1] + tag[3] / 2.0);
+    window.type_text("blue");
+    frames(window);
+    assert!(window.inspection().root.nodes().into_iter().any(|node| {
+        node.semantics.as_ref().is_some_and(|field| {
+            field.name.as_deref() == Some("New tag") && field.value.as_deref() == Some("blue")
+        })
+    }));
 }
 
 fn back(window: &mut ui::headless::Driver) {
