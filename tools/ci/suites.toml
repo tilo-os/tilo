@@ -899,6 +899,8 @@ inputs = [
   "apps/tl/",
   "apps/tl/settings/",
   "crates/lang/tilolang-process/tilo-runtime.toml",
+  # The staged lock tests run the same package helper as the commit hook.
+  "tools/hooks/staged_ids_package.sh",
   "docs/developers/tasks/",
   "examples/apps/", "examples/README.md",
   "apps/",
@@ -944,6 +946,12 @@ inputs = ["apps/"]
 readers = ["crates/desktop/app-fleet/build.rs"]
 
 [[cargo]]
+package = "tilo-resource-store"
+# The store tests direct edits against Terminal's published session fields.
+inputs = ["apps/tl/terminal/fleet.json"]
+readers = ["crates/core/resource-store/tests/it.rs"]
+
+[[cargo]]
 package = "tilo-runtime"
 # The app listing test builds Notes from its sources, and the founding test reads the shipped
 # unit it runs under. The environment directory test compares every catalogue's English with its
@@ -955,10 +963,16 @@ inputs = [
   "*/locales/en-US.ftl",
   "*/locales/de-DE.ftl",
   "dist/apple/Tests/ShellCoreTests/Fixtures/SealedPush.json",
+  # The hosted page embeds these JavaScript modules from the web shell.
+  "crates/core/tilo-browser-runtime/web/shell/reply-motion.mjs",
+  "crates/core/tilo-browser-runtime/web/shell/reading-copy.mjs",
+  "crates/core/tilo-browser-runtime/web/shell/pane-divider.mjs",
+  "crates/core/tilo-browser-runtime/web/shell/visible-viewport.mjs",
 ]
 readers = [
   "crates/core/tilo-runtime/src/device/environment_directory_tests.rs",
   "crates/core/tilo-runtime/src/device/keep/operations/tests.rs",
+  "crates/core/tilo-runtime/src/device/keep/web/page.rs",
   "crates/core/tilo-runtime/src/device/services_tests.rs",
   "crates/core/tilo-runtime/src/device/keep/apple_push/tests.rs",
 ]
@@ -1254,8 +1268,15 @@ readers = ["tools/tilo-local/src/main.rs"]
 [[cargo]]
 package = "tilo-peer-state"
 # A lease claim is read as the previous peer version wrote it, frozen beside neighbour-wire.
-inputs = ["crates/core/neighbour-wire/previous-peer-frames.txt"]
-readers = ["crates/core/tilo-peer-state/src/state/leases.rs"]
+# Receipt tests check peer edits against Terminal's published session fields.
+inputs = [
+  "crates/core/neighbour-wire/previous-peer-frames.txt",
+  "apps/tl/terminal/fleet.json",
+]
+readers = [
+  "crates/core/tilo-peer-state/src/state/leases.rs",
+  "crates/core/tilo-peer-state/src/receipt_tests.rs",
+]
 
 [[cargo]]
 package = "onboarding-walk"
