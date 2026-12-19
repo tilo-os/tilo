@@ -1867,12 +1867,10 @@ export function mountWebShell({
       if (typeof engine?.mod?.set_locale === 'function') {
         engine.mod.set_locale(clean);
       }
-      const cur = activeSlug;
-      for (const [slug, h] of mountedApps) {
-        if (h.setLocale) h.setLocale(clean);
-        else { h.dispose(); mountedApps.delete(slug); }
-      }
-      openApp(cur);
+      shellHandle?.setLocale(clean);
+      splitHandle?.setLocale?.(clean);
+      for (const h of mountedApps.values()) h.setLocale(clean);
+      publishWindows();
     },
     dispose() {
       commandDialog?.close();

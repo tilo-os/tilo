@@ -5239,6 +5239,30 @@ export function mountTilolangApp({
   /** Forward every typed action pressed inside the `.tl` view to the live workspace. */
   let forwardChain = Promise.resolve();
   let modelSignIn = null;
+  let startingAssistant = false;
+
+  // A remote host can create the record but cannot sign membership or
+  // triggers as its caller. Check the actual result against both readings.
+  async function finishAssistant(session, agent) {
+    const {peer, person} = session;
+    const current = () => sameSession(session) && peer.actions === session.actions && !peer.actions?.retired?.aborted;
+    if (!current() || !person || typeof agent !== 'string' || !agent) throw new Error('Assistant setup was interrupted.');
+    const [roster, members] = await Promise.all([
+      client.read('tilo.workspace', 'derived:tilo.workspace.agent@tab:0000000000000000', {throwOnError:true, noDedupe:true}),
+      client.read('tilo.workspace', 'workspace/members', {throwOnError:true, noDedupe:true}),
+    ]);
+    const row = Object.values(extractReadingRecord(roster)?.agents ?? {}).find(item => item.id === agent);
+    const people = extractReadingRecord(members)?.people;
+    if (!current() || row?.acts_for !== person || row.name !== 'Assistant' || row.sub || row.mcp_client ||
+        (row.state && (row.state.$variant ?? row.state) !== 'active') ||
+        !Array.isArray(people) || !people.some(item => item.actor?.member?.person === person && !item.removed)) {
+      throw new Error('The workspace couldn’t confirm your assistant.');
+    }
+    const member = people.find(item => item.actor?.member?.agent?.id === agent);
+    if (member && !member.removed && member.actor.member.agent.person === person) return;
+    if (member) throw new Error('The assistant no longer has access to this workspace.');
+    await peer.membership.finishAssistant(agent);
+  }
 
   function forwardPressed(pressedList) {
     if (!Array.isArray(pressedList) || pressedList.length === 0 || !client) {
@@ -5631,6 +5655,7 @@ export function mountTilolangApp({
             throw new Error('The conversation changed. Check your draft.');
           }
         }
+        if (p._startAssistant && !sameSession(p._startAssistant)) continue;
         const out = invocation
           ? await client.invoke({provider:p.provider, address:{resource:p.resource, action:p.action}}, invokeArg)
           : p._note
@@ -5651,6 +5676,7 @@ export function mountTilolangApp({
           ? out.resources.filter(r => typeof r === 'string' && r.trim())
           : [];
         const data = unwrapActionOutput(out);
+        if (p._startAssistant) await finishAssistant(p._startAssistant, data?.agent);
         const receiver = provisionalAddr ? createdReceiver(targetApp, out?.resources, data) : null;
         if (receiver) provisionalMap.set(provisionalAddr, receiver);
         else if (provisionalAddr) {
@@ -5727,6 +5753,8 @@ export function mountTilolangApp({
         const friendly = formatFriendlyError(p.action, err?.message ?? err);
         await answerPendingCall(p.call_id, {ok: false, error: friendly});
         if (!surface.querySelector('.w-notice')) onToast(friendly);
+      } finally {
+        if (p._startAssistant) startingAssistant = false;
       }
     }
     if (invokedWorkspace) scheduleHydrate(120);
@@ -6765,6 +6793,15 @@ export function mountTilolangApp({
         }
         if (gesture && pressed.length === 1) {
           const [call] = pressed;
+          if (active && resolvedAppId === 'so.tilo.assistant' &&
+              parseTargetApp(call, resolvedAppId) === 'tilo.workspace' &&
+              normalizeActionName(call.action) === 'create-agent' && call.argument?.name === 'Assistant' &&
+              client?.peer?.membership?.finishAssistant) {
+            if (startingAssistant) return null;
+            startingAssistant = true;
+            const {peer, workspace} = client;
+            call._startAssistant = {peer, workspace, person:peer.userPublicKey, actions:peer.actions};
+          }
           // Reserve the tab during activation, before the server creates
           // the authorization URL. A blocked popup leaves the ordinary link.
           if (active && normalizeActionName(call.action) === 'begin-sign-in' &&
@@ -8368,6 +8405,12 @@ export function mountTilolangApp({
           } catch {}
         }
       }
+    },
+    setLocale(next) {
+      locale = next;
+      if (disposed || !engine || handle == null || !engine.mod.web_set_locale) return;
+      const res = JSON.parse(engine.mod.web_set_locale(handle, locale));
+      if (res.ok && typeof res.body === 'string') applyWebBody(res.body);
     },
     setTheme(nextDark) {
       isDark = Boolean(nextDark);

@@ -10397,3 +10397,56 @@ test('reload restores only the same member’s unsent Assistant question', async
   await reload('orchard', 'bob');
   assert.equal(await tab.evaluate('field().value'), '');
 });
+
+test('Assistant setup signs only the agent this press made for the current member', async t => {
+  const tab = await fixture(t, `
+    export default function init() {}
+    export function web_open_app() {
+      return JSON.stringify({ok:true, handle:1, body:
+        '<button data-k="start" data-ev="press">Start chat</button>'});
+    }
+    export function web_act() {
+      return JSON.stringify({ok:true, pressed:[{app:'tilo.workspace', action:'create-agent',
+        argument:{name:'Assistant'}}]});
+    }
+    export function web_close_app() {}
+  `);
+  await tab.evaluate(`(async () => {
+    const {mountTilolangApp} = await import('/shell/tilolang-view.mjs');
+    window.notices = [];
+    window.signed = [];
+    window.calls = 0;
+    window.who = 'other';
+    window.member = {actor:{member:{person:'ada'}}, removed:false};
+    const peer = {workspace:'garden', userPublicKey:'ada', actions:{},
+      membership:{finishAssistant:async id => signed.push(id)}};
+    const client = {workspace:'garden', peer, onChanges(){return ()=>{};},
+      async invoke() {
+        calls++;
+        return {value:{agent:'assistant-2'}};
+      },
+      async read(_, record) {
+        if (record === 'workspace/members') return {value:{people:[member]}};
+        return {value:{agents:{'assistant-2':{id:'assistant-2', name:'Assistant', acts_for:who}}}};
+      }};
+    await new Promise(onReady => window.pane = mountTilolangApp({client, container:document.body,
+      appDir:'apps/tl/assistant', appId:'so.tilo.assistant', onToast:text=>notices.push(text), onReady}));
+    pane.surface.querySelector('button').focus();
+  })()`);
+  async function press() {
+    const key = {key:'Enter', code:'Enter', windowsVirtualKeyCode:13};
+    await tab.send('Input.dispatchKeyEvent', {...key, type:'keyDown', text:'\r'});
+    await tab.send('Input.dispatchKeyEvent', {...key, type:'keyUp'});
+  }
+  await press();
+  await tab.waitFor('notices.length === 1');
+  assert.deepEqual(await tab.evaluate('signed'), []);
+  await tab.evaluate('who="ada"; member.removed=true');
+  await press();
+  await tab.waitFor('notices.length === 2');
+  assert.deepEqual(await tab.evaluate('signed'), []);
+  await tab.evaluate('member.removed=false');
+  await press();
+  await tab.waitFor('signed.length === 1');
+  assert.deepEqual(await tab.evaluate('[calls, signed]'), [3, ['assistant-2']]);
+});
