@@ -1303,20 +1303,62 @@ impl Map {
     /// coordinates), the topmost first: its key, where it stands, and which edges the point grabs.
     fn edge_at(&self, local: Point) -> Option<(String, Rect, bool, bool)> {
         let laid = self.laid.borrow();
-        self.pins
-            .iter()
-            .rev()
-            .filter(|(key, _, _)| !self.leaving.contains(key))
-            .find_map(|(key, _, _)| {
-                let rect = *laid.get(key)?;
-                let near_trailing = (local.x - rect.x1).abs() <= EDGE_GRAB;
-                let near_bottom = (local.y - rect.y1).abs() <= EDGE_GRAB;
-                let along_y = local.y >= rect.y0 && local.y <= rect.y1 + EDGE_GRAB;
-                let along_x = local.x >= rect.x0 && local.x <= rect.x1 + EDGE_GRAB;
-                let trailing = near_trailing && along_y;
-                let bottom = near_bottom && along_x;
-                (trailing || bottom).then(|| (key.clone(), rect, trailing, bottom))
-            })
+        for (key, _, _) in self.pins.iter().rev() {
+            if self.leaving.contains(key) {
+                continue;
+            }
+            let Some(&rect) = laid.get(key) else { continue };
+            let trailing = (local.x - rect.x1).abs() <= EDGE_GRAB
+                && local.y >= rect.y0
+                && local.y <= rect.y1 + EDGE_GRAB;
+            let bottom = (local.y - rect.y1).abs() <= EDGE_GRAB
+                && local.x >= rect.x0
+                && local.x <= rect.x1 + EDGE_GRAB;
+            if trailing || bottom {
+                return Some((key.clone(), rect, trailing, bottom));
+            }
+            // An edge covered by the front window belongs to its content.
+            if rect.contains(local) {
+                break;
+            }
+        }
+        None
+    }
+
+    fn fixed_desktop(&self) -> bool {
+        self.contain_pins && !self.world
+    }
+
+    fn resize_preview(&self, drag: &EdgeDrag) -> Rect {
+        let rect = drag.rect();
+        if self.fixed_desktop() {
+            rect.intersect(Rect::from_origin_size(Point::ORIGIN, self.rect.size()))
+        } else {
+            rect
+        }
+    }
+
+    fn desktop_frame(&self, frame: Rect) -> Rect {
+        let left = self.rect.x0;
+        let top = self.rect.y0;
+        let size = frame.size();
+        let origin = Point::new(
+            frame.x0.clamp(left, (self.rect.x1 - size.width).max(left)),
+            frame.y0.clamp(top, (self.rect.y1 - size.height).max(top)),
+        );
+        Rect::from_origin_size(origin, size).intersect(self.rect)
+    }
+
+    fn drop_point(&self, pointer: Point, frame: Option<Rect>, handle: bool) -> Point {
+        let Some(frame) = frame else { return pointer };
+        if self.fixed_desktop() {
+            self.desktop_frame(frame).origin()
+        } else if handle {
+            // The caption band sits immediately above the card's saved position.
+            Point::new(frame.x0, frame.y1)
+        } else {
+            frame.origin()
+        }
     }
 
     /// The smallest canvas rect holding every pin: what [`Self::show`] fits the camera to.
@@ -2488,7 +2530,7 @@ impl Map {
         // `docs/design-language.md`).
         if let Some(drag) = &self.edge_drag {
             let origin = self.rect.origin().to_vec2();
-            let screen = drag.rect() + origin;
+            let screen = self.resize_preview(drag) + origin;
             outline(scene, &screen);
             let lit = tilo_ui::widget::EdgeLit::Dragging;
             if drag.trailing {
@@ -3108,7 +3150,24 @@ impl Map {
     /// the arrow keys pan, and two fingers pan and pinch. It moves the lens and nothing in
     /// the layout; the views' own presses fall through to the pins.
     fn camera_event(&mut self, event: &WindowEvent, ctx: &mut tilo_ui_base::widget::EventCtx<'_>) {
+        let fixed = self.fixed_desktop();
+        let escape = matches!(event, WindowEvent::KeyboardInput {event, ..}
+            if event.state == ElementState::Pressed && event.logical_key == Key::Named(NamedKey::Escape));
+        if (escape || matches!(event, WindowEvent::Focused(false)))
+            && self.edge_drag.take().is_some()
+        {
+            self.edge_hover = None;
+            self.dirty = true;
+            *ctx.handled = escape;
+            return;
+        }
         match event {
+            WindowEvent::MouseWheel { .. }
+            | WindowEvent::PinchGesture { .. }
+            | WindowEvent::MouseInput {
+                button: MouseButton::Middle,
+                ..
+            } if fixed || self.edge_drag.is_some() => return,
             // Two fingers on a touchscreen or a touchpad, and a wheel, over the canvas's free
             // space pan it (`canvas.md` §6); over a place they are the place's own scrolling.
             WindowEvent::MouseWheel { delta, .. } if !ctx.modifiers.state().control_key() => {
@@ -3246,6 +3305,8 @@ impl Map {
             }
             WindowEvent::KeyboardInput { event, .. }
                 if self.focused
+                    && !fixed
+                    && self.edge_drag.is_none()
                     && event.state == ElementState::Pressed
                     && !ctx.modifiers.state().control_key()
                     && !ctx.modifiers.state().super_key() =>
@@ -3319,7 +3380,7 @@ impl Map {
                 ..
             } if self.edge_drag.is_some() => {
                 if let Some(drag) = self.edge_drag.take() {
-                    let rect = drag.rect();
+                    let rect = self.resize_preview(&drag);
                     let zoom = self.camera.zoom.max(f64::EPSILON);
                     // The band over a place's view is the handle's, not the place's size.
                     let band = self
@@ -3327,7 +3388,7 @@ impl Map {
                         .iter()
                         .find(|(key, _, _)| *key == drag.key)
                         .map_or(0.0, |(_, place, _)| place.band);
-                    if rect != drag.from {
+                    if rect != drag.from && !rect.is_zero_area() {
                         tilo_ui::control_hints::performed::note(
                             tilo_ui::control_hints::performed::Performed::ResizedWindow,
                         );
@@ -3404,6 +3465,7 @@ impl Map {
                 // A press outside the map (the shell's bar over it, a panel beside it) is not one
                 // on the canvas, whatever reaches the map of it.
                 if !self.rect.contains(self.cursor)
+                    || (fixed && self.press.is_none() && self.frame.is_none())
                     || self.over_pin(self.cursor - self.rect.origin().to_vec2())
                 {
                     self.free_press = None;
@@ -3699,7 +3761,9 @@ impl Widget for Map {
         self.draw_tracks(scene, transform, theme);
         self.draw_markers(scene, transform, text, theme, &env);
         self.draw_hint(scene, transform, text, theme);
-        self.draw_frame_outline(scene, transform, text, theme);
+        if self.edge_drag.is_none() {
+            self.draw_frame_outline(scene, transform, text, theme);
+        }
         // A fixed desktop bounds its windows at layout. Let their shadows
         // fall over the wallpaper behind the dock, keeping the camera and
         // pointer bounds unchanged. During a resize a moving frame can be
@@ -3725,6 +3789,25 @@ impl Widget for Map {
             &mut tilo_ui_base::draw::DrawCtx::new(scene, transform, text, theme, env.clone()),
             reach,
         );
+        // A shrinking frame would hide its own preview behind the old contents.
+        if self.edge_drag.is_some() {
+            self.draw_frame_outline(scene, transform, text, theme);
+        } else if self.fixed_desktop()
+            && !self.drop.is_none()
+            && let Some(frame) = tilo_ui::widget::drag_bus::moving_window(viewport)
+        {
+            let preview = self.desktop_frame(frame);
+            let mut look = OutlineLook::of(theme);
+            look.colour = theme.tokens.colors.intent.accent;
+            scene.fill(
+                Fill::NonZero,
+                transform,
+                look.colour.with_alpha(0.08),
+                None,
+                &vello::kurbo::RoundedRect::from_rect(preview, look.radius),
+            );
+            look.stroke(scene, transform, preview, 1.0);
+        }
         if clips {
             scene.pop_layer();
         }
@@ -3768,10 +3851,12 @@ impl Widget for Map {
     /// as it does anywhere: without this the map would inherit the leaf default, and a drag a
     /// pin started would lose the pointer the moment it left the pin's box.
     fn wants_pointer_capture(&self) -> bool {
-        self.parts
-            .children
-            .iter()
-            .any(|child| child.wants_pointer_capture())
+        self.edge_drag.is_some()
+            || self
+                .parts
+                .children
+                .iter()
+                .any(|child| child.wants_pointer_capture())
     }
 
     fn children(&self) -> Vec<&dyn Widget> {
@@ -3881,7 +3966,8 @@ impl Widget for Map {
         // reports what it carried and the canvas point under the pointer, and the view places
         // it there (the shell's own `open`, or its place at a point).
         if !self.drop.is_none()
-            && let Some(landed) = tilo_ui::widget::drag_bus::take(self.drop_key(), self.rect)
+            && let Some((landed, frame)) =
+                tilo_ui::widget::drag_bus::take_placement(self.drop_key(), self.rect)
         {
             let tilo_ui_base::dnd::DragPayload::Custom { kind, blob } = landed.payload else {
                 return changed;
@@ -3894,17 +3980,18 @@ impl Widget for Map {
             if let Ok(resource) = String::from_utf8(blob)
                 && !resource.is_empty()
             {
-                if landed
+                let handle = landed
                     .source
-                    .ends_with(tilo_ui::widget::canvas_place::HANDLE_KEY)
-                {
+                    .ends_with(tilo_ui::widget::canvas_place::HANDLE_KEY);
+                if handle {
                     // A place carried by its handle to another spot on the canvas: moved, as a
                     // window by its bar, which the shell's control hints teach.
                     tilo_ui::control_hints::performed::note(
                         tilo_ui::control_hints::performed::Performed::MovedWindow,
                     );
                 }
-                let at = self.camera.to_canvas(self.rect.origin(), landed.pointer);
+                let point = self.drop_point(landed.pointer, frame, handle);
+                let at = self.camera.to_canvas(self.rect.origin(), point);
                 self.point_at(at);
                 self.drop
                     .fire(Some(tilo_ui_base::component::Value::List(vec![

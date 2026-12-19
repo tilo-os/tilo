@@ -403,3 +403,115 @@ fn a_leaving_place_takes_no_press_and_sizes_nothing() {
         "and its edge is its handle"
     );
 }
+
+#[test]
+fn desktop_edges_respect_stacking_and_the_work_area() {
+    use tilo_ui_base::component::Value;
+    use tilo_ui_base::synthetic_input::{
+        cursor_moved, key_press, mouse_press, mouse_release, mouse_wheel,
+    };
+    use tilo_ui_controls::testing::Dispatch;
+    let queue = tilo_ui_base::Intents::<Fired>::default();
+    let mut map = reports(
+        Map::from_props(
+            "work",
+            MapProps {
+                contain_pins: true,
+                ..Default::default()
+            },
+        )
+        .pin(
+            "rear",
+            place(20., 20., 400., 350., false),
+            Box::new(tilo_ui_base::widget::Spacer::new()),
+        )
+        .pin(
+            "front",
+            place(250., 100., 350., 350., false),
+            Box::new(tilo_ui_base::widget::Spacer::new()),
+        ),
+        &queue,
+        "resize",
+    );
+    laid(&mut map);
+    let mut input = Dispatch::new();
+    input.send(&mut map, &cursor_moved(700., 500.));
+    let camera = map.camera;
+    input.send(&mut map, &mouse_wheel(0., -2.));
+    assert_eq!(map.camera, camera);
+    assert_eq!(map.cursor_shape(Point::new(420., 200.)), None);
+    for cancel in [
+        Some(key_press(Key::Named(NamedKey::Escape), None)),
+        Some(WindowEvent::Focused(false)),
+        None,
+    ] {
+        input.send(&mut map, &cursor_moved(599., 449.));
+        input.send(&mut map, &mouse_press());
+        assert!(map.wants_pointer_capture());
+        input.send(&mut map, &cursor_moved(970., 705.));
+        if let Some(event) = cancel {
+            input.send(&mut map, &event);
+            input.send(&mut map, &mouse_release());
+            assert!(queue.take().is_empty());
+        } else {
+            input.send(&mut map, &mouse_release());
+            let events = queue.take();
+            assert_eq!(events.len(), 1);
+            assert_eq!(
+                events[0].value,
+                Some(Value::List(vec![
+                    Value::Text("front".into()),
+                    Value::List(vec![Value::Int(550), Value::Int(500)])
+                ]))
+            );
+        }
+    }
+}
+
+#[test]
+fn moving_by_the_bar_keeps_the_grab_point_and_dropping_a_file_uses_the_pointer() {
+    use tilo_ui::widget::drag_bus;
+    use tilo_ui_base::component::Value;
+    let queue = tilo_ui_base::Intents::<Fired>::default();
+    let mut map = Map::from_props(
+        "work",
+        MapProps {
+            contain_pins: true,
+            ..Default::default()
+        },
+    );
+    map.drop = Event::View(Intent::new(&queue, CANVAS, "drop"));
+    laid(&mut map);
+    for (pointer, moving, x, y) in [
+        (Point::new(410., 180.), true, 210, 165),
+        (Point::new(790., 590.), true, 400, 300),
+        (Point::new(410., 180.), false, 410, 180),
+    ] {
+        drag_bus::carry(
+            "bar".into(),
+            b"tl:note".to_vec(),
+            "Note".into(),
+            pointer,
+            Rect::new(20., 30., 420., 330.),
+        );
+        if moving {
+            drag_bus::hold_frame(Rect::new(20., 30., 420., 330.), Point::new(220., 45.));
+        }
+        let preview = drag_bus::moving_window(map.get_rect()).map(|frame| map.desktop_frame(frame));
+        assert_eq!(
+            preview.map(|rect| rect.origin()),
+            moving.then_some(Point::new(x as f64, y as f64))
+        );
+        assert!(drag_bus::let_go_here());
+        map.update(&(), &());
+        let events = queue.take();
+        assert_eq!(events.len(), 1);
+        assert_eq!(
+            events[0].value,
+            Some(Value::List(vec![
+                Value::Resource("tl:note".into()),
+                Value::List(vec![Value::Int(x), Value::Int(y)])
+            ]))
+        );
+    }
+}

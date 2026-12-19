@@ -278,10 +278,6 @@ impl Decorator for PlaceCaption {
         &mut self.text
     }
 
-    fn name(&self) -> &'static str {
-        "PlaceCaption"
-    }
-
     fn accessibility_hidden(&self) -> bool {
         self.repeated.get()
     }
@@ -435,8 +431,9 @@ mod tests {
                 &mut text,
             )
             .expect("place lays out");
-            let handle = find(&place, "DragSource").expect("handle").get_rect();
-            let caption = find(&place, "PlaceCaption").expect("caption label");
+            let handle = find(&place, "DragSource").expect("handle");
+            let caption = find(handle, "Text").expect("caption label");
+            let handle = handle.get_rect();
             let label = caption.accessibility_root().expect("caption semantics");
             assert_eq!(caption.accessibility_hidden(), label.state.hidden);
             assert!((handle.height() - PLACE_BAND).abs() < 0.5);

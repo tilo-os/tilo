@@ -1036,6 +1036,7 @@ impl WindowFrame {
             point,
             self.rect,
         );
+        tilo_ui::widget::drag_bus::hold_frame(self.rect, lift.start);
     }
 
     /// The pointer came to rest on the bar (`on`) or left it: resting there is where a window is
@@ -3164,7 +3165,7 @@ mod tests {
         let target = Rect::new(60.0, 200.0, 400.0, 320.0);
         send(&tilo_ui_base::synthetic_input::cursor_moved(200.0, 260.0));
         send(&tilo_ui_base::synthetic_input::mouse_release());
-        let landed = drag_bus::take("composer", target);
+        let landed = drag_bus::take_placement("composer", target);
         drag_bus::end(None);
         let in_flight = in_flight.expect("the bar published what it carries");
         assert_eq!(
@@ -3175,7 +3176,12 @@ mod tests {
             in_flight.label, "Design crit",
             "the ghost says the window's name"
         );
-        let landed = landed.expect("the drop landed in the target it was let go over");
+        let (landed, moved) = landed.expect("the drop landed in the target it was let go over");
+        assert_eq!(landed.pointer, Point::new(200., 260.));
+        assert_eq!(
+            moved,
+            Some(rect + (landed.pointer - Point::new(from_x, from_y)))
+        );
         let tilo_ui_base::dnd::DragPayload::Custom { kind, blob } = landed.payload else {
             panic!("the bar carries a resource");
         };

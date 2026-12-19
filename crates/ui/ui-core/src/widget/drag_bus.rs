@@ -47,12 +47,13 @@ struct Offered {
 pub(super) type PreviewTiles = std::sync::Arc<[tilo_ui_base::icons::Icon]>;
 struct Active {
     flight: InFlight,
+    grab: Option<Rect>,
     tiles: Option<PreviewTiles>,
 }
 
 thread_local! {
     static IN_FLIGHT: RefCell<Option<Active>> = const { RefCell::new(None) };
-    static LANDED: RefCell<Option<Landed>> = const { RefCell::new(None) };
+    static LANDED: RefCell<Option<(Landed, Option<Rect>)>> = const { RefCell::new(None) };
     static CARRIED_AWAY: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     static REVISION: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
     static ORIGIN: Cell<Vec2> = const { Cell::new(Vec2::ZERO) };
@@ -160,10 +161,39 @@ fn publish_with_tiles(mut in_flight: InFlight, tiles: Option<PreviewTiles>) {
     IN_FLIGHT.with(|slot| {
         *slot.borrow_mut() = Some(Active {
             flight: in_flight,
+            grab: None,
             tiles,
         })
     });
     changed();
+}
+
+/// Preserve where a window or card was grabbed. This offset stays local to the
+/// gesture, even when another tree receives the drop in different coordinates.
+pub fn hold_frame(frame: Rect, press: Point) {
+    IN_FLIGHT.with(|slot| {
+        if let Some(active) = slot.borrow_mut().as_mut() {
+            active.grab = Some(frame - press.to_vec2());
+        }
+    });
+}
+
+/// A moving window over this target, without cloning the drag payload for paint.
+pub fn moving_window(extent: Rect) -> Option<Rect> {
+    IN_FLIGHT.with(|slot| {
+        let slot = slot.borrow();
+        let active = slot.as_ref()?;
+        let pointer = active.flight.pointer - origin();
+        if !extent.contains(pointer)
+            || active
+                .flight
+                .source
+                .ends_with(super::canvas_place::HANDLE_KEY)
+        {
+            return None;
+        }
+        Some(active.grab? + pointer.to_vec2())
+    })
 }
 
 /// The pointer moved while something is in flight: what every run needs to show where it
@@ -209,8 +239,8 @@ pub fn end(landed: Option<Landed>) {
             pointer: landed.pointer + origin,
             ..landed
         });
-    IN_FLIGHT.with(|slot| *slot.borrow_mut() = None);
-    LANDED.with(|slot| *slot.borrow_mut() = landed);
+    let grab = IN_FLIGHT.with(|slot| slot.borrow_mut().take().and_then(|active| active.grab));
+    LANDED.with(|slot| *slot.borrow_mut() = landed.map(|drop| (drop, grab)));
     changed();
 }
 
@@ -245,11 +275,18 @@ pub fn let_go_here() -> bool {
     let landed = IN_FLIGHT.with(|slot| {
         slot.borrow_mut().take().map(
             |Active {
-                 flight: in_flight, ..
-             }| Landed {
-                source: in_flight.source,
-                payload: in_flight.payload,
-                pointer: in_flight.pointer,
+                 flight: in_flight,
+                 grab,
+                 ..
+             }| {
+                (
+                    Landed {
+                        source: in_flight.source,
+                        payload: in_flight.payload,
+                        pointer: in_flight.pointer,
+                    },
+                    grab,
+                )
             },
         )
     });
@@ -353,7 +390,7 @@ pub fn forget_offer() {
 pub fn landed() -> Option<Landed> {
     let origin = origin();
     LANDED.with(|slot| {
-        slot.borrow().as_ref().map(|landed| Landed {
+        slot.borrow().as_ref().map(|(landed, _)| Landed {
             pointer: landed.pointer - origin,
             ..landed.clone()
         })
@@ -363,17 +400,23 @@ pub fn landed() -> Option<Landed> {
 /// Take the drop `run` takes, if the last drag ended inside its `extent` and came from
 /// somewhere else.
 pub fn take(run: &str, extent: Rect) -> Option<Landed> {
+    take_placement(run, extent).map(|(drop, _)| drop)
+}
+
+/// Hit test the actual pointer as in [`take`], also returning the moved frame
+/// in the target's coordinates when the source was grabbed by its handle.
+pub fn take_placement(run: &str, extent: Rect) -> Option<(Landed, Option<Rect>)> {
     let origin = origin();
     LANDED.with(|slot| {
         let mut slot = slot.borrow_mut();
-        let landed = slot.as_ref()?;
+        let (landed, _) = slot.as_ref()?;
         if landed.source == run || !extent.contains(landed.pointer - origin) {
             return None;
         }
-        slot.take().map(|landed| Landed {
-            pointer: landed.pointer - origin,
-            ..landed
-        })
+        let (mut landed, grab) = slot.take()?;
+        landed.pointer -= origin;
+        let frame = grab.map(|rect| rect + landed.pointer.to_vec2());
+        Some((landed, frame))
     })
 }
 

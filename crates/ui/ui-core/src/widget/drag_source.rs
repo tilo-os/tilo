@@ -243,6 +243,7 @@ impl DragSource {
         if !lift.active {
             return;
         }
+        let press = lift.start;
         self.dirty = true;
         super::drag_bus::carry_with_tiles(
             self.key.clone(),
@@ -252,6 +253,9 @@ impl DragSource {
             self.rect,
             self.preview_tiles.clone(),
         );
+        if self.key.ends_with(super::canvas_place::HANDLE_KEY) {
+            super::drag_bus::hold_frame(self.rect, press);
+        }
     }
 
     /// Let go: the drop is recorded for whichever target's extent holds the pointer, and the
