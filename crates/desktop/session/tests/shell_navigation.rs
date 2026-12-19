@@ -387,36 +387,51 @@ fn the_bars_strip_menu_adds_switches_renames_and_removes_a_strip() {
         session.shell_control(&format!("Rename {second}")).is_some()
     });
     press(&mut session, &format!("Rename {second}"));
-    // The editor names what is being changed. The previous name stays visible as its hint.
-    until(&mut session, "the inline strip name field", |session| {
+    // The editor names what is being changed. Its hint is the old name, never the draft.
+    let editing = |session: &Session, draft: &str| {
         session.a11y_windows().iter().any(|(_, _, tree)| {
-            tree.nodes.iter().any(|(_, node)| {
-                node.role() == ui::accesskit::Role::TextInput
+            tree.nodes.iter().any(|(id, node)| {
+                *id == tree.focus
+                    && node.role() == ui::accesskit::Role::TextInput
                     && node.label() == Some("Strip name")
-                    && node.placeholder() == Some(second.as_str())
+                    && node.value() == Some(draft)
+                    && (!draft.is_empty() || node.placeholder() == Some(second.as_str()))
             })
         })
-    });
-    crate::common::press_control(&mut session, "Strip name");
-    type_text(&mut session, "Draft");
-    key(&mut session, KEY_ESCAPE);
-    until(&mut session, "the original strip after cancel", |session| {
+    };
+    let showing = |session: &Session, name: &str| {
         crate::common::control_on_screen(session, "Strip name").is_none()
-            && crate::common::control_on_screen(session, &second).is_some()
+            && crate::common::control_on_screen(session, name).is_some()
             && rows(session)
                 .iter()
-                .any(|row| row.current && row.name == second)
-    });
+                .any(|row| row.current && row.name == name)
+    };
+    // Place the caret in the already focused field, as in the desktop story.
+    for (draft, finish, expected) in [
+        ("Draft", KEY_ESCAPE, second.as_str()),
+        ("Writing", KEY_ENTER, "Writing"),
+    ] {
+        until(&mut session, "the focused strip name field", |s| {
+            editing(s, "")
+        });
+        crate::common::press_control(&mut session, "Strip name");
+        type_text(&mut session, draft);
+        until(&mut session, "the draft in the focused field", |s| {
+            editing(s, draft)
+        });
+        key(&mut session, finish);
+        until(&mut session, "the strip back on the bar", |s| {
+            showing(s, expected)
+        });
+        press(&mut session, expected);
+        press(&mut session, &format!("Rename {expected}"));
+    }
 
     // Reopening focuses a fresh editor, ready for typing without another press.
-    press(&mut session, &second);
-    press(&mut session, &format!("Rename {second}"));
     type_text(&mut session, "Research");
     key(&mut session, KEY_ENTER);
     until(&mut session, "the strip's new name", |session| {
-        rows(session).iter().any(|row| row.name == "Research")
-            && crate::common::control_on_screen(session, "Research").is_some()
-            && crate::common::control_on_screen(session, "Strip name").is_none()
+        showing(session, "Research")
     });
     // It holds nothing, so the menu takes it away, and the workspace keeps the strip it had.
     press(&mut session, "Research");
