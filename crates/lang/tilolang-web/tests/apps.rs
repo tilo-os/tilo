@@ -296,6 +296,106 @@ fn calendar_shortcuts_open_and_close_locally_with_their_key_legends() {
 }
 
 #[test]
+fn compact_calendar_toolbar_carries_the_selected_day_into_the_event() {
+    fn button<'a>(reply: &'a Json, marker: &str) -> &'a str {
+        reply
+            .get("body")
+            .expect("body")
+            .as_str()
+            .expect("Calendar")
+            .split('<')
+            .find(|tag| tag.starts_with("button ") && tag.contains(marker))
+            .expect("Calendar button")
+    }
+    let files = files_json(&app_files());
+    let answer = open(
+        &files,
+        "apps/tl/calendar",
+        r#"{"scenario":"a week of work","width":360,"height":740}"#,
+    );
+    let page = handle(&answer);
+    let month = fire(page, button(&answer, r#"aria-label="Next month""#));
+    let first = fire(page, button(&month, "-15T"));
+    let cell = button(&first, "-16T");
+    let day = cell
+        .split_once(r#"data-val=""#)
+        .expect("day value")
+        .1
+        .split_once('T')
+        .expect("dated cell")
+        .0;
+    let selected = fire(page, cell);
+    let body = selected
+        .get("body")
+        .expect("body")
+        .as_str()
+        .expect("selected month");
+    assert!(body.contains(&format!(r#"w-timeline-cell selected"><{cell}"#)));
+    // The first button is the window action, separate from the period bar.
+    let opened = fire(page, button(&selected, r#"title="New event ("#));
+    let calls = opened
+        .get("pressed")
+        .expect("pressed")
+        .as_array()
+        .expect("creation request");
+    assert_eq!(calls.len(), 1);
+    let request = calls.first().expect("one event");
+    assert_eq!(request.get("action"), Some(&Json::from("new_event")));
+    assert_eq!(request.pointer("/argument/day"), Some(&Json::from(day)));
+    assert!(
+        request.pointer("/argument/at").is_some_and(Json::is_string),
+        "a timed event"
+    );
+    let starts = opened
+        .get("body")
+        .expect("body")
+        .as_str()
+        .expect("editor")
+        .split('<')
+        .find(|tag| tag.starts_with("input ") && tag.contains(r#"aria-label="Starts""#))
+        .expect("Starts field");
+    assert!(starts.contains(&format!(r#"value="{day}""#)));
+    tilolang_web::app_close(page);
+}
+
+#[test]
+fn calendar_midnight_stays_on_the_selected_date_across_new_year() {
+    let mut files = app_files();
+    files.insert(
+        "apps/tl/calendar/0006-a-new-event.scenario.tl".to_owned(),
+        r#"scenario "a new event" -> Event {
+    let anchor = Time.from_wall("floating", "2027-01-16T12:00:00") ?? Time("1970-01-01T00:00:00Z")
+    let late = Time.from_wall("floating", "2026-12-31T23:55:00") ?? anchor
+    let start = quarter_on(anchor, late)
+    let wall = start.wall("floating") ?? ""
+    calendar.events.insert(
+        Event(
+            title: wall,
+            day: start.day(),
+            end_day: start.day(),
+            start: wall,
+            end: (start + 1h).wall("floating") ?? "",
+        ),
+    )
+}
+"#
+        .to_owned(),
+    );
+    let answer = open(
+        &files_json(&files),
+        "apps/tl/calendar",
+        r#"{"scenario":"a new event","width":360,"height":740}"#,
+    );
+    let body = answer
+        .get("body")
+        .expect("body")
+        .as_str()
+        .expect("event editor");
+    assert!(body.contains(">2027-01-16T00:00:00</h1>"));
+    tilolang_web::app_close(handle(&answer));
+}
+
+#[test]
 fn compact_calendar_keeps_a_visible_title_when_switching_to_day() {
     let files = files_json(&app_files());
     let answer = open(

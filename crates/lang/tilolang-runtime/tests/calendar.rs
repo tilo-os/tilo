@@ -1567,6 +1567,103 @@ mod cases {
             assert_eq!(s.text(&nine, "end"), "2026-11-24T10:00:00");
         }
 
+        phase new_uses_the_day_on_the_calendar_and_keeps_other_events;
+        {
+            let s = sheet();
+            let press_new = || {
+                let mut window = s.root_window();
+                let key = of_kind(window.tree(), "ui.Button")
+                    .into_iter()
+                    .find(|node| text_prop_opt(node, "key").as_deref() == Some("N"))
+                    .expect("New event")
+                    .key
+                    .clone();
+                window.fire(&key, "press").unwrap();
+                window.poll_patches().unwrap();
+            };
+            // Before the window lands, the default anchor is not a chosen day.
+            press_new();
+            let events = s.projected(&s.root, "events");
+            assert_eq!(events.len(), 1);
+            assert_eq!(events[0]["fields"]["day"], TODAY);
+
+            s.rt.set_zone(|| 3600);
+            s.rt.set_zone_name(|| Some("Europe/Berlin".to_owned()));
+            s.rt.set_clock(|| "2026-12-31T22:55:00Z".to_owned());
+            let old = s.make("Keep rehearsal", "2027-01-20");
+            s.call("remind_at_start", &[("e", Value::resource(&old))]);
+            let reminder = s.text(&old, "remind");
+            let root = Value::resource(&s.root);
+            s.call(
+                "go_to_day",
+                &[("c", root.clone()), ("at", Value::text("2027-01-15T23:00:00Z"))],
+            );
+            press_new();
+            s.call("next_day", &[("c", root.clone())]);
+            press_new();
+            s.call(
+                "go_to_day",
+                &[("c", root.clone()), ("at", Value::text("2026-01-15T23:00:00Z"))],
+            );
+            press_new();
+            s.call("show_today", &[("c", root)]);
+            press_new();
+            let events = s.projected(&s.root, "events");
+            assert_eq!(events.len(), 6);
+            let today = events.iter().find(|e| e["fields"]["day"] == "2026-12-31").unwrap();
+            assert_eq!(today["fields"]["start"], "2026-12-31T23:55:00");
+            assert_eq!(today["fields"]["all_day"], false);
+            for day in ["2027-01-16", "2027-01-17", "2026-01-16"] {
+                let event = events.iter().find(|e| e["fields"]["day"] == day).unwrap();
+                assert_eq!(event["fields"]["start"], format!("{day}T00:00:00"));
+                assert_eq!(event["fields"]["all_day"], false);
+            }
+            assert_eq!(s.text(&old, "title"), "Keep rehearsal");
+            assert_eq!(s.text(&old, "remind"), reminder);
+        }
+
+        phase today_keeps_the_last_minutes_and_the_full_hour;
+        {
+            for (zone, offset, utc, day, tomorrow) in [
+                ("UTC", 0, "2026-12-31T23:55:42Z", "2026-12-31", "2027-01-01"),
+                ("Europe/Berlin", 7200, "2026-03-29T21:55:42Z", "2026-03-29", "2026-03-30"),
+                ("Europe/Berlin", 3600, "2026-10-25T22:55:42Z", "2026-10-25", "2026-10-26"),
+            ] {
+                let s = sheet();
+                s.rt.set_zone(move || offset);
+                s.rt.set_zone_name(move || Some(zone.to_owned()));
+                s.rt.set_clock(move || utc.to_owned());
+                s.opened();
+                s.call("show_today", &[("c", Value::resource(&s.root))]);
+                let mut window = s.root_window();
+                let key = of_kind(window.tree(), "ui.Button")
+                    .into_iter()
+                    .find(|node| text_prop_opt(node, "key").as_deref() == Some("N"))
+                    .expect("New event")
+                    .key
+                    .clone();
+                window.fire(&key, "press").unwrap();
+                window.poll_patches().unwrap();
+                let events = s.projected(&s.root, "events");
+                assert_eq!(events.len(), 1);
+                let e = &events[0]["fields"];
+                assert_eq!(e["day"], day);
+                assert_eq!(e["start"], format!("{day}T23:55:00"));
+                assert_eq!(e["end"], format!("{tomorrow}T00:55:00"));
+                assert_eq!(e["end_day"], tomorrow);
+                let root = Value::resource(&s.root);
+                let generic = s.call_ref("new_event", &[("c", root.clone())]);
+                let quick = s.call_ref(
+                    "quick_add",
+                    &[("c", root), ("line", Value::text("Review proofs"))],
+                );
+                for event in [generic, quick] {
+                    assert_eq!(s.text(&event, "start"), format!("{day}T23:55:00"));
+                    assert_eq!(s.text(&event, "end"), format!("{tomorrow}T00:55:00"));
+                }
+            }
+        }
+
         phase a_floating_event_made_in_berlin_reads_nine_in_los_angeles;
         // A floating event made by a member in Berlin reads nine for a member in Los Angeles: what
         // is kept is the wall time, and each reader resolves it where they are.

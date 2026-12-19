@@ -297,7 +297,7 @@ primary action new_event(
     let midnight = Time.parse("{d.iso()}T00:00:00", near: now) ?? now
     let moment = if let given = at {
         given
-    } else if day == .none { next_quarter(now) } else { midnight }
+    } else if day == .none { quarter_on(now, now) } else { midnight }
     let end = if all_day { moment + 1d } else { moment + Duration((minutes ?? 60) * 60) }
     let start_wall = moment.wall("floating") ?? "{d.iso()}T00:00:00"
     let end_wall = end.wall("floating") ?? start_wall
@@ -431,7 +431,11 @@ fn quick_parts(line: Text, now: Time, anchor: Date) -> List<Text> {
     } else if tonight.get("on") == .none {
         next_quarter(now).time_of_day().seconds()
     } else { 20 * 3600 }
-    let start = (Time.parse("{day.iso()}T00:00:00", near: now) ?? now) + Duration(seconds)
+    let start = if day == now.day() and clock.get("s") == .none and tonight.get("on") == .none {
+        quarter_on(now, now)
+    } else {
+        (Time.parse("{day.iso()}T00:00:00", near: now) ?? now) + Duration(seconds)
+    }
     let end = start + Duration(length.get("s") ?? 3600)
     let kept = at.filter(i -> taken.get(i.to_text()) == .none).map(i -> words.at(i) ?? "")
     [kept.join(" ").trim(), start.wall("floating") ?? "", end.wall("floating") ?? ""]
@@ -1987,6 +1991,24 @@ fn end_day_of(all_day: Bool, last: Date) -> Date {
     if all_day { last - 1d } else { last }
 }
 
+/// Use the next quarter's clock on the date shown, even across a change of offset.
+fn quarter_on(anchor: Time, now: Time) -> Time {
+    let next = next_quarter(now)
+    // Keep today's actual instant through offset changes. If rounding would
+    // leave today, use this minute rather than midnight almost a day ago.
+    if anchor.day() == now.day() {
+        if next.day() == now.day() {
+            return next
+        }
+        return now - Duration(now.time_of_day().seconds() % 60)
+    }
+    let wall = next.wall("floating") ?? ""
+    // A skipped clock may advance into another date. The anchor itself is
+    // already a valid instant on the selected day.
+    let at = Time.from_wall("floating", wall_moved(wall, anchor.day())) ?? anchor
+    if at.day() == anchor.day() { at } else { anchor }
+}
+
 /// The next quarter hour after `at`, on the clock: what New event starts one at.
 fn next_quarter(at: Time) -> Time {
     let rest = at.time_of_day().seconds() % 900
@@ -2828,7 +2850,12 @@ view window(c: Calendars) {
             }
         }
         actions: {
-            if not month_schedule(place, space.width * space.rem) {
+            if place == "month" or place == "day" {
+                dated_event_button(
+                    c,
+                    if month_schedule(place, space.width * space.rem) { "Ctrl+N" } else { "N" },
+                )
+            } else {
                 ui.Button(
                     "New event",
                     icon: .calendar_plus,
@@ -3336,6 +3363,25 @@ template view period_bar(c: Calendars, place: State<Text>, picked: State<Option<
     }
 }
 
+/// The selected day belongs to this view. Send it with the press so the workspace
+/// need not have followed the window's navigation. A day alone would mean all day.
+template view dated_event_button(c: Calendars, shortcut: Text) {
+    let anchor = c.anchor_at
+    ui.Button(
+        "New event",
+        icon: .calendar_plus,
+        icon_only: space.compact,
+        key: shortcut,
+        role: .primary,
+    ) {
+        on press: if anchor == Time("1970-01-01T00:00:00Z") {
+            new_event(c)
+        } else {
+            new_event(c, day: .some(anchor.day()), at: .some(quarter_on(anchor, now)))
+        }
+    }
+}
+
 template view timeline_controls(c: Calendars, place: State<Text>, picked: State<Option<Date>>) {
     // The sidebar already switches between periods. Keep the navigation
     // beside quick entry on wide windows, with a full line each on phones.
@@ -3343,15 +3389,7 @@ template view timeline_controls(c: Calendars, place: State<Text>, picked: State<
         period_bar(c, place, picked)
         if month_schedule(place, space.width * space.rem) {
             spacer()
-            ui.Button(
-                "New event",
-                icon: .calendar_plus,
-                icon_only: space.compact,
-                key: "N",
-                role: .primary,
-            ) {
-                on press: new_event(c)
-            }
+            dated_event_button(c, "N")
         } else {
             stack(fill, min: 14rem) {
                 std.add_entry(
