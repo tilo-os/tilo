@@ -11338,15 +11338,18 @@ test('a Browser reconnect waits for fresh membership without reviving a retired 
   await submit('herbs');
   await tab.evaluate(`window.first = frame(); window.scope = peer.resourceScope;
     window.again = () => document.querySelector('.w-window-again');
-    window.phase = 'connecting'; delete peer.resourceScope; update();
-    input().focus(); first.focus()`);
+    first.focus()`);
+  assert.ok(await tab.evaluate('document.activeElement === first'));
+  await tab.evaluate("window.phase = 'connecting'; delete peer.resourceScope; update()");
+  assert.ok(await tab.evaluate('document.activeElement === first.closest("[role=tabpanel]")'));
+  await tab.evaluate('input().focus(); first.focus()');
   assert.deepEqual(await tab.evaluate('[newTab().disabled,again().hidden,document.activeElement === input(),sent.length]'),
     [true,true,true,1]);
   await tab.evaluate(`recheck(); window.phase = 'ready'; peer.resourceScope = scope; update()`);
   assert.ok(await tab.evaluate('first === frame() && again().hidden && !views.readings().length'));
   await tab.evaluate('answer(true)');
   await tab.waitFor('!newTab().disabled');
-  assert.ok(await tab.evaluate('first === frame() && !again().hidden && sent.length === 1'));
+  assert.ok(await tab.evaluate('first === frame() && !again().hidden && sent.length === 1 && document.activeElement === input()'));
   await tab.evaluate('peer.actions = {}; update()');
   await tab.waitFor('!!input() && !newTab().disabled');
   assert.deepEqual(await tab.evaluate('[first.isConnected,!!frame(),input().value,again().hidden,sent.length]'),

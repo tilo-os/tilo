@@ -405,6 +405,7 @@ export function mountWindowGroup({container, client, app, locale, saved, mount, 
     panel.hidden = true;
     panel.id = key + '-panel';
     panel.setAttribute('role', 'tabpanel');
+    panel.tabIndex = -1;
     panel.setAttribute('aria-labelledby', key);
     button.setAttribute('aria-controls', panel.id);
     const tab = {number:id, key, item, button, title, panel, resume:row?.origin || '', visits:[], index:-1};
@@ -553,6 +554,13 @@ export function mountWindowGroup({container, client, app, locale, saved, mount, 
     offer = null;
     approvedSession = null;
     render();
+    // Hiding an already focused frame can leave it as the keyboard target.
+    // Move only that focus to its named panel, never an address draft or
+    // another tab. Admission does not return focus to the site.
+    const active = doc.activeElement;
+    if (visible && active?.matches('iframe.w-webview-frame') && current?.panel.contains(active)) {
+      current.panel.focus({preventScroll:true});
+    }
     if (!initial) return;
     const granted = await mayOpen().catch(() => false);
     const bound = granted && await fingerprint(initial).catch(() => null);
