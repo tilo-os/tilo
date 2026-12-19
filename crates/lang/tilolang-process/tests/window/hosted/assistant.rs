@@ -40,12 +40,11 @@ fn keyed() -> serde_json::Value {
 fn the_setup_follows_the_providers_the_host_lists_after_the_window_opened() {
     let platform = readings::platform();
     let mut session = Session::new(ASSISTANT, "ada");
+    session.window.press_named("Choose a model");
+    session.settle();
     assert!(
-        session
-            .window
-            .node_named("Connect your assistant")
-            .is_some(),
-        "the window asks for a model"
+        session.window.node_named("Continue with ChatGPT").is_some(),
+        "sign-in is available before the provider listing arrives"
     );
     assert!(
         session
@@ -65,9 +64,13 @@ fn the_setup_follows_the_providers_the_host_lists_after_the_window_opened() {
         "the listing that came after the window opened offers its providers"
     );
 
-    // Adding the presets must leave every provider reachable on the
-    // first screen, including when the setup is vertically centred.
-    for name in ["ChatGPT", "GitHub Copilot", "Claude", "Gemini"] {
+    // A late listing must leave all four choices inside the open dialog.
+    for name in [
+        "Continue with ChatGPT",
+        "GitHub Copilot",
+        "Claude",
+        "Gemini",
+    ] {
         let (_, node) = session.window.node_named(name).expect("provider");
         let bounds = node.bounds().expect("laid out provider");
         assert!(
@@ -79,16 +82,13 @@ fn the_setup_follows_the_providers_the_host_lists_after_the_window_opened() {
     platform.models(&keyed());
     session.settle();
     assert!(
-        session
-            .window
-            .node_named("Connect your assistant")
-            .is_none(),
+        session.window.node_named("Continue with ChatGPT").is_none(),
         "a workspace with a model is past choosing one"
     );
     // A model set up elsewhere leaves the assistant for the person to make: the window offers
     // it, and makes nothing on its own.
     assert!(
-        session.window.node_named("Set up the assistant").is_some(),
+        session.window.node_named("Start chat").is_some(),
         "the window offers to make the assistant"
     );
 }
@@ -111,8 +111,10 @@ fn signing_in_asks_the_models_provider_naming_the_persons_press() {
     let mut session = Session::brokered_as(&route, spec, super::Window::in_harness);
     platform.models(&presets());
     session.settle();
+    session.window.press_named("Choose a model");
+    session.settle();
     // The compositor's serial of the person's click, as the window reads it with the event.
-    session.window.press_named("ChatGPT");
+    session.window.press_named("Continue with ChatGPT");
     let issued = tilo_ui_base::press::current().expect("the harness issued the press a serial");
     session.settle();
     tilo_ui_base::press::forget();
@@ -226,72 +228,27 @@ fn a_key_typed_in_the_window_reaches_the_models_provider_naming_the_persons_pres
     assert_eq!(*press, Some(issued), "the call names the person's press");
 }
 
-/// Pressing to make the assistant, once the workspace has a model, is the person's press of the
-/// Assistant's own action, and the call that makes the assistant in Chat is a step of that press:
-/// the assistant is the person's to make, never the app's on its own.
+/// The workspace receives the request only on the person's press. A refusal leaves
+/// the composer open to retry, without another request on a later frame.
 #[test]
 fn making_the_assistant_is_a_step_of_the_persons_press() {
-    use collaboration::RouteSpec;
-    use ui::tilo_actions::remote::{OWN_PROVIDER, application_provider};
-
     let platform = readings::platform();
-    let route = RouteSpec::app(ASSISTANT, uuid::Uuid::new_v4());
-    let mut spec =
-        tilolang_process::hosted::Spec::new(ASSISTANT, route.cluster_id.to_string(), 1, "ada")
-            .in_language("en-US");
-    spec.provided = vec![tilo_workspace_records::models::package()];
-    // Chat is installed beside it: the assistant is made in Chat's records.
-    spec.installed
-        .insert("so.tilo.chat".to_owned(), "so.tilo.chat".to_owned());
-    let mut session = Session::brokered_as(&route, spec, super::Window::in_harness);
     platform.models(&keyed());
-    session.settle();
-    session.window.press_named("Set up the assistant");
-    // The serial the harness issued the person's press: the compositor's next, as the window
-    // reads it with the event. The step names it, never a serial a test made up.
-    let issued = tilo_ui_base::press::current();
+    let mut session = Session::new(ASSISTANT, "ada");
+    assert!(platform.agent_requests().is_empty());
+    session.window.press_named("Start chat");
+    let issued = tilo_ui_base::press::current().expect("the harness issued a serial");
     session.settle();
     tilo_ui_base::press::forget();
     assert!(
-        issued.is_some(),
-        "the harness issued the press a serial: the person's own"
+        session
+            .window
+            .node_named("You couldn’t start a chat. Check your workspace permissions.")
+            .is_some()
     );
-
-    let calls = invokes(&session);
-    let Some((pressed, press)) = calls
-        .iter()
-        .find(|(call, _)| call.target.provider == OWN_PROVIDER)
-    else {
-        panic!("the press is the Assistant's own action: {calls:?}");
-    };
-    assert_eq!(pressed.target.address.action, "make_assistant");
-    assert_eq!(*press, issued, "the press names the person's click");
-    let Some((made, _)) = calls.iter().find(|(call, _)| {
-        application_provider(&call.target.provider).is_some_and(|(_, app)| app == "so.tilo.chat")
-    }) else {
-        panic!("the press makes the assistant in Chat: {calls:?}");
-    };
+    assert!(session.window.node_named("Start chat").is_some());
     assert_eq!(
-        made.on_behalf_of,
-        Some(pressed.invocation),
-        "making the assistant is a step of the person's press"
+        platform.agent_requests(),
+        vec![(Some(issued), serde_json::json!("Assistant"))]
     );
-}
-
-/// The calls the window's instance sent the dispatch, each with the press it names.
-fn invokes(session: &Session) -> Vec<(ui::tilo_actions::remote::InvokeRequest, Option<u32>)> {
-    use collaboration::CollabRequest;
-    use ui::tilo_actions::remote::RemoteActionMessage;
-    session
-        .sent
-        .borrow()
-        .iter()
-        .filter_map(|request| match request {
-            CollabRequest::RemoteAction {
-                message: RemoteActionMessage::Invoke(invoke),
-                press,
-            } => Some((invoke.clone(), *press)),
-            _ => None,
-        })
-        .collect()
 }

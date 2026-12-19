@@ -67,6 +67,7 @@ pub struct Platform {
 /// What the platform publishes and who follows it.
 #[derive(Default)]
 struct State {
+    agent_requests: Vec<(Option<u32>, serde_json::Value)>,
     /// The reading each resource stands at.
     readings: BTreeMap<String, String>,
     /// The windows following each resource: where each reading is handed and what to wake.
@@ -435,6 +436,12 @@ pub struct RowView {
 }
 
 impl Platform {
+    /// The press and requested name for each attempt to create a workspace agent.
+    #[must_use]
+    pub fn agent_requests(&self) -> Vec<(Option<u32>, serde_json::Value)> {
+        self.state().agent_requests.clone()
+    }
+
     /// The row of `account` the device `device` reports, when it reported one.
     #[must_use]
     pub fn row(&self, account: &str, device: &str) -> Option<RowView> {
@@ -478,8 +485,14 @@ impl PublishedSource for Platform {
         &self,
         resource: &str,
         action: &str,
-        _arguments: &serde_json::Map<String, serde_json::Value>,
+        arguments: &serde_json::Map<String, serde_json::Value>,
     ) -> Result<(), String> {
+        if resource == "workspace:tilo.workspace.agent" && action == "create-agent" {
+            self.state().agent_requests.push((
+                tilo_ui_base::press::current(),
+                arguments.get("name").cloned().unwrap_or_default(),
+            ));
+        }
         Err(format!("{resource}'s {action} runs nowhere here"))
     }
 }
