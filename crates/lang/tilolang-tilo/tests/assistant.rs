@@ -70,35 +70,163 @@ fn models_with_presets(ada: &Replica) {
     );
 }
 
+/// Answer through the published provider surface, with an id unrelated to
+/// the preset name. The key must go to this id even before the next reading.
+fn provider_host(ada: &Replica) -> Sent {
+    use tilolang_runtime::delegate::{Invocation, Invoked, Invoker};
+    use tilolang_tilo::{call::Callees, task::Answered};
+
+    struct ProviderHost(Sent, Callees);
+    impl Invoker for ProviderHost {
+        fn invoke(&self, invocation: &Invocation) -> Invoked {
+            let result = self.0.invoke(invocation);
+            if matches!(invocation, Invocation::Action {name, ..} if name == "add-preset") {
+                return self.1.answered(invocation, Answered::Done(json!({"value": {
+                    "id": "new-connection", "name": "Provider", "protocol": "open-ai-compatible",
+                    "endpoint": "https://example.com", "enabled": true, "configured": false,
+                    "models": [], "headers": []
+                }})));
+            }
+            result
+        }
+    }
+    let sent = Sent::new();
+    let meta = tilolang_tilo::platform::platform_package("tilo.models").unwrap();
+    ada.host.runtime().set_foreign_invoker(ProviderHost(
+        sent.clone(),
+        Callees {
+            apps: std::collections::HashMap::from([(meta.app.clone(), meta)]),
+            ..Callees::default()
+        },
+    ));
+    sent
+}
+
+fn choose_provider(open: &mut ViewInstance, title: &str) {
+    let row = open
+        .tree()
+        .of_kind("ui.ListRow")
+        .into_iter()
+        .find(|node| node.props.get("title") == Some(&Value::text(title)))
+        .expect("provider choice");
+    let key = row.key.clone();
+    open.fire(&key, "activate").unwrap();
+    open.poll_patches().unwrap();
+}
+
+fn submit_provider(open: &mut ViewInstance, sent: &Sent, enter: bool) {
+    assert!(sent.calls().is_empty(), "choosing a provider is local");
+    let input = key_of(open, "ui.TextInput");
+    open.fire(&input, "submit").unwrap();
+    open.poll_patches().unwrap();
+    assert!(
+        sent.calls().is_empty(),
+        "empty submission created a profile"
+    );
+    open.edit(&input, &Value::text("sample")).unwrap();
+    open.poll_patches().unwrap();
+    if enter {
+        open.fire(&input, "submit").unwrap();
+    } else {
+        let save = button_in(open, "Use this key");
+        open.fire(&save, "press").unwrap();
+    }
+    open.poll_patches().unwrap();
+    assert_eq!(sent.calls().len(), 2);
+    assert!(
+        sent.last_args("set-key")
+            .contains(&("key".to_owned(), Value::text("sample")))
+    );
+    assert!(
+        sent.last_args("set-key")
+            .contains(&("provider".to_owned(), Value::text("new-connection")))
+    );
+}
+
 #[test]
-fn choosing_an_api_key_adds_the_matching_provider() {
+fn choosing_an_api_key_adds_the_matching_provider_only_on_submit() {
     for (title, preset) in [("Claude", "anthropic"), ("Gemini", "gemini")] {
         let ada = workspace(Arc::new(AtomicBool::new(false)));
         models(&ada, false);
         agents(&ada, false);
         let mut open = window(&ada);
-        let sent = Sent::new();
-        ada.host.runtime().set_foreign_invoker(sent.clone());
+        let sent = provider_host(&ada);
         let choose = button_in(&mut open, "Choose a model");
         open.fire(&choose, "press").unwrap();
         open.poll_patches().unwrap();
-        let row = open
-            .tree()
-            .of_kind("ui.ListRow")
-            .into_iter()
-            .find(|node| node.props.get("title") == Some(&Value::text(title)))
-            .expect("provider choice");
-        let key = row.key.clone();
-        open.fire(&key, "activate").expect("choose provider");
-        open.poll_patches().expect("the press runs");
-        let added = sent.last_args("add-preset");
+        choose_provider(&mut open, title);
+        submit_provider(&mut open, &sent, title == "Claude");
         assert!(
-            added
-                .iter()
-                .any(|(key, value)| key == "preset" && *value == Value::text(preset)),
-            "{title} chose {added:?}"
+            sent.last_args("add-preset")
+                .contains(&("preset".to_owned(), Value::text(preset)))
         );
     }
+}
+
+#[test]
+fn going_back_preserves_a_connection_and_clears_the_secret_before_switching() {
+    let ada = workspace(Arc::new(AtomicBool::new(false)));
+    agents(&ada, false);
+    reading(
+        &ada,
+        "models",
+        "tilo.models#ModelProviders",
+        &json!({
+            "providers": [{"id": "kept", "name": "Workspace model", "protocol": "open-ai-compatible",
+            "endpoint": "https://example.com", "configured": false, "enabled": true, "models": []}],
+            "defaultProvider": null, "assignments": [], "presets": [], "local": null
+        }),
+    );
+    let mut open = window(&ada);
+    let sent = provider_host(&ada);
+    assert_shows(&mut open, "https://example.com");
+    let input = key_of(&open, "ui.TextInput");
+    open.edit(&input, &Value::text("discarded")).unwrap();
+    open.poll_patches().unwrap();
+    let back = button_in(&mut open, "Choose another way");
+    open.fire(&back, "press").unwrap();
+    open.poll_patches().unwrap();
+    assert_shows(&mut open, "Workspace model");
+    choose_provider(&mut open, "Gemini");
+    submit_provider(&mut open, &sent, true);
+}
+
+#[test]
+fn a_refused_provider_never_receives_the_key_and_a_retry_can_connect() {
+    use tilolang_runtime::delegate::{Invocation, Invoked, Invoker};
+    struct Refuse {
+        sent: Sent,
+    }
+    impl Invoker for Refuse {
+        fn invoke(&self, invocation: &Invocation) -> Invoked {
+            self.sent.0.borrow_mut().push(invocation.clone());
+            Invoked::Refused("Not permitted".into())
+        }
+    }
+    let ada = workspace(Arc::new(AtomicBool::new(false)));
+    models(&ada, false);
+    agents(&ada, false);
+    let mut open = window(&ada);
+    let choose = button_in(&mut open, "Choose a model");
+    open.fire(&choose, "press").unwrap();
+    open.poll_patches().unwrap();
+    choose_provider(&mut open, "Claude");
+    let sent = Sent::new();
+    ada.host
+        .runtime()
+        .set_foreign_invoker(Refuse { sent: sent.clone() });
+    let input = key_of(&open, "ui.TextInput");
+    open.edit(&input, &Value::text("sample")).unwrap();
+    open.poll_patches().unwrap();
+    open.fire(&input, "submit").unwrap();
+    open.poll_patches().unwrap();
+    assert_eq!(sent.calls().len(), 1);
+    assert_eq!(sent.called().1, "add-preset");
+    let retry = provider_host(&ada);
+    let save = button_in(&mut open, "Use this key");
+    open.fire(&save, "press").unwrap();
+    open.poll_patches().unwrap();
+    assert_eq!(retry.called().1, "set-key");
 }
 
 /// The providers a person may add reach a window already asking for a model, as the host
@@ -118,8 +246,7 @@ fn a_reading_that_arrives_later_offers_the_providers_it_names() {
     assert_shows(&mut open, "Other provider or API key");
     assert_shows(&mut open, "OpenAI");
 
-    let sent = Sent::new();
-    ada.host.runtime().set_foreign_invoker(sent.clone());
+    let sent = provider_host(&ada);
     let openai_key = open
         .tree()
         .of_kind("ui.MenuItem")
@@ -131,6 +258,7 @@ fn a_reading_that_arrives_later_offers_the_providers_it_names() {
     open.fire(&openai_key, "choose")
         .expect("OpenAI preset is selectable");
     open.poll_patches().expect("choosing preset settles");
+    submit_provider(&mut open, &sent, false);
     let added = sent.last_args("add-preset");
     assert!(
         added

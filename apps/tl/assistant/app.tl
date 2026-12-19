@@ -3956,15 +3956,25 @@ view setup(a: Assistant, p: models.ModelProviders, sign_in: State<Text>, onboard
     state sign_in_page: Text = ""
     state key: Text = ""
     state note: Text = ""
-    let missing_key = p.providers.find(x -> onboarding and sign_in == "" and needs_key(x))
+    // Pin a resumed connection by id. A new reading must never move a
+    // partially typed credential to the next unfinished provider.
+    let unfinished = p.providers.filter(x -> onboarding and needs_key(x))
+    state resume: Text = p.providers.find(x -> onboarding and needs_key(x))?.id ?? ""
+    state preset_id: Text = ""
+    state preset_name: Text = ""
+    let existing = unfinished.find(x -> x.id == resume)
+    let entering = existing != .none or preset_id != ""
+    let clear_key = set(key, "")
+        .then(set(note, ""))
+        .then(set(resume, ""))
+        .then(set(preset_id, ""))
+        .then(set(preset_name, ""))
     // Move between steps once. Typing a key or checking a pending sign-in
     // must leave focus and the current controls in place.
-    let setup_step = if sign_in != "" {
-        "sign-in"
-    } else if missing_key != .none { "key" } else { "choose" }
+    let setup_step = if sign_in != "" { "sign-in" } else if entering { "key" } else { "choose" }
     ui.Swapped(shown: setup_step, motion: .brisk) {
         stack(gap: .related, align: if sign_in != "" { .center } else { .stretch }) {
-            if note != "" {
+            if note != "" and (not entering or key.trim() == "") {
                 ui.Text(note, role: .caption)
             }
             if sign_in != "" {
@@ -4016,23 +4026,50 @@ view setup(a: Assistant, p: models.ModelProviders, sign_in: State<Text>, onboard
                         }
                     }
                 }
-            } else if let provider = missing_key {
-                let save = models
-                    .set_key(provider: provider.id, key: key)
-                    .then(set(key, ""))
-                    .then(set(note, ""))
+            } else if entering {
+                let name = existing?.name ?? preset_name
                 row(distribute: .center) {
-                    stack(gap: .related, align: .stretch, max: 22rem, fill) {
+                    stack(gap: .related, align: .stretch, max: 26rem, fill) {
+                        row(gap: .related, align: .center) {
+                            if preset_id == "anthropic" {
+                                ui.Icon(.claude)
+                            } else if preset_id == "gemini" {
+                                ui.Icon(.gemini)
+                            } else if preset_id == "openai" {
+                                ui.Icon(.openai)
+                            } else {
+                                ui.Icon(.key, secondary: true)
+                            }
+                            ui.Text(name, role: .heading)
+                        }
+                        if let provider = existing {
+                            if provider.endpoint != "" {
+                                ui.Text(provider.endpoint, role: .caption, secondary: true)
+                            }
+                        }
+                        let connect: Action = {
+                            let added = models.add_preset(preset: preset_id)
+                            set(resume, added.id)
+                                .then(set(preset_id, ""))
+                                .then(
+                                    models.set_key(provider: added.id, key: key),
+                                )
+                                .then(clear_key)
+                        }
+                        let save = if key.trim() == "" {
+                            set(note, std.say("Enter an API key first"))
+                        } else if let provider = existing {
+                            models.set_key(provider: provider.id, key: key).then(clear_key)
+                        } else { connect }
                         ui.TextInput(
                             bind: key,
-                            placeholder: "Your {provider.name} API key",
+                            placeholder: "Your {name} API key",
                             secret: true,
+                            autofocus: true,
+                            submit_label: "Use this key",
+                            invalid: note != "" and key.trim() == "",
                         ) {
-                            on submit: if key.trim() != "" {
-                                save
-                            } else {
-                                set(note, "Paste your {provider.name} API key first")
-                            }
+                            on submit: save
                         }
                         ui.Button(
                             "Use this key",
@@ -4043,19 +4080,26 @@ view setup(a: Assistant, p: models.ModelProviders, sign_in: State<Text>, onboard
                         ) {
                             on press: save
                         }
-                        ui.Button("Choose another way", role: .plain, fill) {
-                            on press: models
-                                .remove_provider(
-                                    provider: provider.id,
-                                )
-                                .then(set(key, ""))
-                                .then(set(note, ""))
+                        ui.Button("Choose another way", icon: .arrow_left, role: .plain, fill) {
+                            on press: clear_key
                         }
                     }
                 }
             } else {
                 row(distribute: .center) {
                     stack(gap: .related, align: .stretch, max: 26rem, fill) {
+                        for provider in unfinished {
+                            ui.ListRow(
+                                provider.name,
+                                icon: .key,
+                                secondary: provider.endpoint,
+                                value: "API key",
+                                disclosure: true,
+                                wrap_title: true,
+                            ) {
+                                on activate: clear_key.then(set(resume, provider.id))
+                            }
+                        }
                         ui.Card {
                             stack(gap: .tight) {
                                 ui.ListRow(
@@ -4106,11 +4150,17 @@ view setup(a: Assistant, p: models.ModelProviders, sign_in: State<Text>, onboard
                                     disclosure: true,
                                     wrap_title: true,
                                 ) {
-                                    on activate: models
-                                        .add_preset(
-                                            preset: "anthropic",
-                                        )
-                                        .then(set(note, ""))
+                                    on activate: if onboarding {
+                                        clear_key
+                                            .then(
+                                                set(preset_id, "anthropic"),
+                                            )
+                                            .then(
+                                                set(preset_name, std.say("Claude")),
+                                            )
+                                    } else {
+                                        models.add_preset(preset: "anthropic").then(set(note, ""))
+                                    }
                                 }
                                 ui.ListRow(
                                     "Gemini",
@@ -4119,25 +4169,44 @@ view setup(a: Assistant, p: models.ModelProviders, sign_in: State<Text>, onboard
                                     disclosure: true,
                                     wrap_title: true,
                                 ) {
-                                    on activate: models
-                                        .add_preset(
-                                            preset: "gemini",
-                                        )
-                                        .then(set(note, ""))
+                                    on activate: if onboarding {
+                                        clear_key
+                                            .then(
+                                                set(preset_id, "gemini"),
+                                            )
+                                            .then(
+                                                set(preset_name, std.say("Gemini")),
+                                            )
+                                    } else {
+                                        models.add_preset(preset: "gemini").then(set(note, ""))
+                                    }
                                 }
                             }
                         }
-                        if not p.presets.is_empty() {
+                        let others = p.presets.filter(
+                            x -> x.preset != "anthropic" and x.preset != "gemini",
+                        )
+                        if not others.is_empty() {
                             ui.MenuButton("Other provider or API key", icon: .key) {
-                                for preset in p.presets {
+                                for preset in others {
                                     ui.MenuItem(preset.name) {
-                                        on choose: models
-                                            .add_preset(
-                                                preset: preset.preset,
-                                            )
-                                            .then(
-                                                set(note, ""),
-                                            )
+                                        on choose: if onboarding {
+                                            clear_key
+                                                .then(
+                                                    set(preset_id, preset.preset),
+                                                )
+                                                .then(
+                                                    set(preset_name, preset.name),
+                                                )
+                                        } else {
+                                            models
+                                                .add_preset(
+                                                    preset: preset.preset,
+                                                )
+                                                .then(
+                                                    set(note, ""),
+                                                )
+                                        }
                                     }
                                 }
                             }
