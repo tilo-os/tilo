@@ -2780,9 +2780,14 @@ impl ViewInstance {
             kind: field.kind,
         };
         let held = self.core.store.borrow().read(&target, &spec);
-        let current = match &held {
-            Ok(crate::store::FieldValue::Rich(rich)) => rich.clone(),
-            _ => crate::rich::RichValue::default(),
+        // A new document already reads as a typed empty body. A later successful
+        // read during write preparation cannot repair a merge against a guessed base.
+        let current = match held {
+            Ok(crate::store::FieldValue::Rich(ref rich)) => rich.clone(),
+            Err(error) => return Err(error.into()),
+            Ok(_) => {
+                return Err(crate::store::StoreError::Invalid("expected rich text".into()).into());
+            }
         };
         let merged = {
             let stamp = self.change_stamp(edits);

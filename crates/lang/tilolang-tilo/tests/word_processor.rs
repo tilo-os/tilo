@@ -75,8 +75,12 @@ view member_row(p: Member) {
 
     impl Writer {
         fn new() -> Self {
+            Self::with_store(ResourceStore::in_memory())
+        }
+
+        fn with_store(store: ResourceStore) -> Self {
             let authority = TestAuthority::new();
-            let rt = Runtime::new(ResourceStore::in_memory(), authority.clone()).unwrap();
+            let rt = Runtime::new(store, authority.clone()).unwrap();
             let device = Files::default();
             rt.set_blobs(device.clone());
             rt.set_clock(|| "2026-11-24T09:00:00Z".to_owned());
@@ -195,6 +199,100 @@ view member_row(p: Member) {
             record,
             accepted: false,
         }
+    }
+
+    // A read fails once after eviction. A second read made while preparing
+    // a write would succeed, but it cannot validate an already computed edit.
+    fn unavailable_body(observe: bool) {
+        use collab_types::store::wire::{Command, Reply};
+        use std::{cell::Cell, rc::Rc};
+        use tilo_resource_store::{LocalPort, Port};
+        use tilolang_runtime::rich::wire_of;
+
+        struct Interrupt {
+            port: LocalPort,
+            observe: bool,
+            fail: Cell<bool>,
+            writes: Cell<usize>,
+        }
+
+        impl Port for Interrupt {
+            fn observe_rich(&self) -> bool {
+                self.observe
+            }
+
+            fn command(&self, command: Command) -> Result<Reply, String> {
+                if matches!(
+                    command,
+                    Command::Content { .. } | Command::ObserveRich { .. }
+                ) && self.fail.replace(false)
+                {
+                    return Err("interrupted document read".into());
+                }
+                if command.writes() {
+                    self.writes.set(self.writes.get().saturating_add(1));
+                }
+                self.port.command(command)
+            }
+        }
+
+        let port = Rc::new(Interrupt {
+            port: LocalPort::in_memory(),
+            observe,
+            fail: Cell::new(false),
+            writes: Cell::new(0),
+        });
+        let store = ResourceStore::new(port.clone());
+        let writer = Writer::with_store(store.clone());
+        let mut view = writer.window();
+        let key = of_kind(view.tree(), "ui.BlockEditor")[0].key.clone();
+        let empty = wire_of(&rich_body(&writer));
+        assert!(empty.blocks.is_empty());
+        view.edit_rich(&key, &gesture(&empty, &["Orchard"], false))
+            .unwrap();
+        view.poll_patches().unwrap();
+        let held = rich_body(&writer);
+        assert_eq!(wire_of(&held), wire_paragraphs(&["Orchard"]));
+        let before = writer.rt.history(&writer.doc.doc).unwrap().len();
+        let offered = port.writes.get();
+        store.moved();
+        port.fail.set(true);
+        let incoming = gesture(&empty, &["Pear"], false);
+        let result = view.edit_rich(&key, &incoming);
+        assert!(!port.fail.get());
+        store.moved();
+        assert_eq!(rich_body(&writer), held);
+        assert_eq!(port.writes.get(), offered);
+        assert_eq!(writer.rt.history(&writer.doc.doc).unwrap().len(), before);
+        assert!(matches!(
+            result,
+            Err(tilolang_runtime::RuntimeError::Store(_))
+        ));
+        view.poll_patches().unwrap();
+        let Some(Value::Rich(bound)) = view.bound_value(&key) else {
+            panic!("no bound editor")
+        };
+        assert_eq!(bound, held);
+
+        // The last undoable edit is still Orchard. Deliberately submit the
+        // retained input again only after observing the cleared document.
+        assert!(store.undo_last(Some(&me())).unwrap());
+        view.poll_patches().unwrap();
+        assert_eq!(wire_of(&rich_body(&writer)), incoming.base);
+        view.edit_rich(&key, &incoming).unwrap();
+        view.poll_patches().unwrap();
+        store.moved();
+        assert_eq!(wire_of(&rich_body(&writer)), incoming.now);
+    }
+
+    #[test]
+    fn unavailable_rich_local_body() {
+        unavailable_body(false);
+    }
+
+    #[test]
+    fn unavailable_rich_observed_body() {
+        unavailable_body(true);
     }
 
     /// Every recorded change the document holds, by the kind that recorded it (inserted or
