@@ -7584,7 +7584,7 @@ export function mountTilolangApp({
     }
   }
 
-  function applyWebBody(html, {staleDate = false, reconcileDate = false, preserveInputValue = false, submitted = null, gesture = null, force = false} = {}) {
+  function applyWebBody(html, {staleDate = false, reconcileDate = false, preserveInputValue = false, submitted = null, gesture = null, force = false, cancelledAddress = null} = {}) {
     if (typeof html !== 'string') return;
     if (dateEdit && !liveDate(dateEdit)) {
       const {el} = dateEdit;
@@ -7597,7 +7597,7 @@ export function mountTilolangApp({
     if (client?.peer && html.includes('data-field')) noteOwner ??= editorOwner();
     historyFeed?.refresh();
     activity?.refresh();
-    if (!force && !submitted && html === lastRenderedHtml && surface.childNodes.length > 0) {
+    if (!force && !submitted && !cancelledAddress && html === lastRenderedHtml && surface.childNodes.length > 0) {
       // A pane first painted while hidden can become visible with the same markup.
       if (!modal && html.includes('w-modal-backdrop')) beforeModalPaint(doc.activeElement, gesture)();
       positionOpenMenus();
@@ -7655,7 +7655,9 @@ export function mountTilolangApp({
       const protectDate = editing && (editing.pending || staleDate) && liveDate(editing);
       const nativeDate = protectDate && editing.el.value;
       dateEdit = null;
-      morphChildren(surface, tpl.content, active, preserveInputValue);
+      // Only a cancelled address accepts its value from this response while
+      // focused. Blurring first would lose the keyboard position on Escape.
+      morphChildren(surface, tpl.content, active === cancelledAddress ? null : active, preserveInputValue);
       if (editing && surface.contains(editing.el)) {
         const {el} = editing;
         const saved = el._tiloAppVal ?? el.defaultValue;
@@ -7767,7 +7769,7 @@ export function mountTilolangApp({
     replyModels?.changed();
   }
 
-  function sendWebCmd(cmd, {debounceForward = false, editor = null, composer = null, entry = null, question = null, note = null, submitted = null, gesture = null} = {}) {
+  function sendWebCmd(cmd, {debounceForward = false, editor = null, composer = null, entry = null, question = null, note = null, submitted = null, gesture = null, cancelledAddress = null} = {}) {
     if (!engine || handle == null || disposed) return null;
     try {
       noticeGeneration += 1;
@@ -7889,7 +7891,7 @@ export function mountTilolangApp({
           resolvedAppId === 'so.tilo.settings' && switches.range(editor, {
             ...editorOwner(), epoch:navEpoch, handle,
           }, pressed);
-        if (typeof res.body === 'string') applyWebBody(res.body, {submitted, gesture});
+        if (typeof res.body === 'string') applyWebBody(res.body, {submitted, gesture, cancelledAddress});
         if (preview) preview();
         if (selection && note) restoreParagraph(selection, note);
         const createsAndOpens = pressed.some(p => p && !p.call_id && p.opens);
@@ -8179,13 +8181,17 @@ export function mountTilolangApp({
     const backEl = ev.target?.closest?.('[data-a="back"]');
     if (backEl) {
       ev.preventDefault();
-      const covered = isBrowser() && doc.activeElement === backEl && surface.querySelector('[data-covered-page]');
+      // A pointer press on a button can leave focus on the document in
+      // WebKit. Never take focus from another control or a different tab.
+      const pointerBack = ev.isTrusted && ev.detail > 0 && doc.activeElement === doc.body;
+      const covered = isBrowser() && windowBar?.selected() && (doc.activeElement === backEl || pointerBack)
+        && surface.querySelector('[data-covered-page]');
       const opener = covered?.dataset?.coveredTrigger;
       const current = backEl.closest('.w-nav-shell')?.parentElement.closest('.w-nav-columns.showing-item')
         ?.querySelector(':scope > .w-nav-overview .w-open-item[aria-current]');
       sendWebCmd({kind: 'back'});
       if (current?.isConnected) openOverviewRow(current, true);
-      if (covered?.isConnected && !covered.inert && doc.activeElement === doc.body && windowBar?.selected()) {
+      if (covered?.isConnected && !covered.inert && doc.hasFocus() && doc.activeElement === doc.body && windowBar?.selected()) {
         const trigger = opener && surface.querySelector(`button[data-k="${CSS.escape(opener)}"][aria-haspopup=menu]`);
         (trigger || addressField())?.focus({preventScroll:true});
       }
@@ -9122,13 +9128,10 @@ export function mountTilolangApp({
       ev.preventDefault();
       flushPendingEditPressed();
       const field = ev.target, edit = addressEdits.get(field);
-      if (field !== doc.activeElement || !currentAddressEdit(field, edit)) return;
-      // The focused editor normally keeps its draft across a redraw. Let
-      // the Browser's cancel action supply the submitted address again.
-      field.blur();
-      if (!currentAddressEdit(field, edit)) return;
-      const result = sendWebCmd({kind:'fire', level:edit.lvl || 'root', key:edit.k, event:'cancel'});
-      if (result?.ok) {
+      if (field !== doc.activeElement || field.readOnly || !currentAddressEdit(field, edit)) return;
+      const result = sendWebCmd({kind:'fire', level:edit.lvl || 'root', key:edit.k, event:'cancel'},
+        {cancelledAddress:field});
+      if (result?.ok && addressEdits.get(field) === edit) {
         addressEdits.delete(field);
         clearAddressNotice();
       }

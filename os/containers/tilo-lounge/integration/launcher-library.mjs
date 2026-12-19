@@ -100,6 +100,11 @@ async function exercise(tab, url, origin, strip, requests) {
   assert.ok(filled[2] > 0);
   await tab.evaluate('window.original = frame(); window.originalTab = selected(); window.titleBefore = selected().ariaLabel; true');
   const check = async () => {
+    // The top document's hit test can see a returning frame before
+    // Chromium has painted the embedded surface for pointer input.
+    await until(tab,`frame() === original && selected() === originalTab && !original.closest('[inert],[hidden]') &&
+      getComputedStyle(original).visibility === 'visible' && original.getBoundingClientRect().height > 0`,'visible original Browser page');
+    await tab.send('Page.captureScreenshot',{format:'png'});
     const n = await tab.evaluate('reports.length');
     await press('frame()', 74);
     await until(tab,'reports.length > ' + n, 'site reports its original form');
@@ -132,13 +137,17 @@ async function exercise(tab, url, origin, strip, requests) {
   }
   // Cancellation belongs to the same address field that received the edit.
   // Leave the linked page, the form and the accepted starting address alone.
-  await tab.evaluate('address().focus(); address().select()');
+  await tab.evaluate(`address().focus(); address().select();
+    window.editor = address(); window.blurs = 0;
+    editor.addEventListener('blur', () => blurs++, {once:true}); true`);
   const draft = origin + '/not-submitted';
   await tab.send('Input.insertText',{text:draft});
   await tab.evaluate('address().dispatchEvent(new KeyboardEvent("keydown",{key:"Escape",bubbles:true}))');
   assert.equal(await tab.evaluate('address().value'), draft);
   await key(tab,'Escape');
   assert.equal(await tab.evaluate('address().value'), origin + '/garden');
+  assert.ok(await tab.evaluate(`address() === editor && document.activeElement === editor && !editor.readOnly &&
+    !blurs && editor.selectionStart === editor.value.length && editor.selectionEnd === editor.value.length`));
   assert.ok(await tab.evaluate('frame() === original && selected() === originalTab'));
   await check();
   for (const section of ['History','Bookmarks']) {
@@ -171,10 +180,21 @@ async function exercise(tab, url, origin, strip, requests) {
   await press('button("History")');
   await until(tab,'!!back() && document.body.innerText.includes("Library is unavailable")','the Library error');
   assert.deepEqual(await tab.evaluate('invocations.slice(2)'),[['open_library','history']]);
+  // Keep the real pointer click, modelling a browser that does not focus
+  // a button on mouse down. Back must still return to the opener.
+  await tab.evaluate(`document.activeElement.blur();
+    back().addEventListener('mousedown', event => event.preventDefault(), {once:true});
+    back().addEventListener('click', event => {
+      window.pointerBack = event.isTrusted && event.detail > 0 && document.activeElement === document.body;
+    }, {once:true}); true`);
   await press('back()');
+  assert.ok(await tab.evaluate('window.pointerBack && document.activeElement === button("Library")'));
   await check();
   await press('newTab()');
   await until(tab,'selected() !== originalTab && address() === document.activeElement', 'the second address');
+  await tab.send('Input.insertText',{text:'Unsubmitted'});
+  await key(tab,'Escape');
+  assert.ok(await tab.evaluate('address() === document.activeElement && !address().value && !frame()'));
   await tab.send('Input.insertText',{text:'Local draft'});
   await inactive();
   await press('originalTab');
@@ -189,11 +209,6 @@ async function exercise(tab, url, origin, strip, requests) {
   })()`));
   await inactive();
   await tab.evaluate('shell.openApp("browser")');
-  // Parked frames still have layout. Wait for the original foreground
-  // document and a paint before dispatching the single click.
-  await until(tab,`frame() === original && selected() === originalTab && !original.closest('[inert],[hidden]') &&
-    getComputedStyle(original).visibility === 'visible' && original.getBoundingClientRect().height > 0`,'visible original Browser page');
-  await tab.send('Page.captureScreenshot',{format:'png'});
   await check();
   assert.ok(await tab.evaluate('document.querySelectorAll("iframe.w-webview-frame").length === 1'));
   assert.doesNotMatch(await tab.evaluate('sessionStorage.getItem("tilo-window-group")'), /Marigold|Local draft|garden|seeds/);

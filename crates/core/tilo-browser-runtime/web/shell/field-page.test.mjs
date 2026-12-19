@@ -9275,6 +9275,7 @@ async function browserTabs(t, sandbox = '') {
     export function web_act(_, raw) {
       const cmd = JSON.parse(raw);
       if (cmd.kind === 'edit' && window.rebind) return JSON.stringify({ok:true, body:field.replace('record="page"', 'record="other"')});
+      if (cmd.event === 'cancel' && window.cancelDraft) return JSON.stringify(cancelDraft(cmd));
       if (cmd.event !== 'submit') return '{"ok":true}';
       (window.sent ??= []).push(cmd.value);
       if (cmd.key !== 'start') return '{"ok":true}';
@@ -9478,6 +9479,38 @@ test('Browser leaves composition, app replacements and withdrawn edits unsubmitt
   await type('example.org/corrected');
   await key('Enter');
   assert.deepEqual(await tab.evaluate('window.sent'), ['https://example.org/corrected']);
+});
+
+test('only the live Browser editor can cancel a draft and it never takes focus back from another control', async t => {
+  const {tab, type, key} = await browserTabs(t);
+  await tab.evaluate(`window.cancels = [];
+    window.cancelDraft = cmd => {
+      cancels.push(cmd.key);
+      if (window.refuse) return {ok:false};
+      if (window.moveAway) newTab().focus();
+      return {ok:true, body:input().outerHTML};
+    };
+    input().setAttribute('value','Garden'); true`);
+  await type('Unsaved');
+  await tab.evaluate('window.refuse = true');
+  await key('Escape');
+  assert.deepEqual(await tab.evaluate('[cancels, input().value, document.activeElement === input()]'), [['start'],'Unsaved',true]);
+  await tab.evaluate('window.refuse = false; window.moveAway = true');
+  await key('Escape');
+  assert.deepEqual(await tab.evaluate('[cancels, input().value, document.activeElement === newTab()]'),
+    [['start','start'],'Garden',true]);
+  await type('Different');
+  await tab.evaluate('window.moveAway = false; recheck()');
+  await key('Escape');
+  assert.deepEqual(await tab.evaluate('[cancels.length, input().value, !window.sent, !frame()]'), [2,'Different',true,true]);
+  await tab.evaluate('answer(true)');
+  await tab.waitFor('!newTab().disabled');
+  await tab.evaluate('newTab().focus()');
+  await key('Enter');
+  await tab.waitFor('views.readings().length === 2 && document.activeElement === input()');
+  await key('Escape');
+  assert.deepEqual(await tab.evaluate('[cancels.length, input().value, document.activeElement === input(), !window.sent]'),
+    [2,'',true,true]);
 });
 
 test('Browser address completion leaves other fields and apps alone', async t => {
