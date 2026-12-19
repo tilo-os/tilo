@@ -118,6 +118,14 @@ html,body{margin:0;height:100%;background:var(--tilo-ground);}
   position:relative;color:inherit;text-decoration:none;border-radius:var(--tilo-item-radius,8px);
 }
 .tilo-view a[data-resource]:hover {background:var(--tilo-hover);}
+.tilo-view a[data-preview]:not([data-resource]) {
+  background:var(--tilo-selected);border-radius:.22em;box-decoration-break:clone;
+  text-decoration-color:currentColor;text-decoration-thickness:2px;
+}
+.tilo-view a[data-preview][data-resource] {
+  background:var(--tilo-selected);
+  box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--tilo-accent) 28%,transparent);
+}
 .tilo-view a[data-resource]:active {background:var(--tilo-press);}
 .tilo-view a[data-resource]:focus-visible {outline:2px solid var(--tilo-focus);outline-offset:-2px;}
 @media (prefers-reduced-motion:no-preference) {
@@ -434,7 +442,7 @@ textarea.tilo-field{padding:8px 12px;scrollbar-width:none;field-sizing:content;o
 .tilo-result-divider[data-dragging] ~ iframe {pointer-events:none;}
 .tilo-result header {
   display:flex;align-items:center;gap:4px;padding:6px 10px 6px 18px;
-  border-bottom:1px solid var(--tilo-face-edge);background:var(--tilo-raised);
+  border-bottom:1px solid var(--tilo-border);background:var(--tilo-ground);
 }
 .tilo-result strong {flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-weight:600;}
 .tilo-result :is(a,button) {
@@ -445,7 +453,7 @@ textarea.tilo-field{padding:8px 12px;scrollbar-width:none;field-sizing:content;o
 .tilo-result :is(a,button):hover {background:var(--tilo-hover);color:var(--tilo-text);}
 .tilo-result :is(a,button):active {background:var(--tilo-press);}
 .tilo-result :is(a,button):focus-visible {outline:2px solid var(--tilo-focus);}
-.tilo-result iframe {width:100%;min-height:0;flex:1;border:none;}
+.tilo-result iframe {width:100%;min-height:0;flex:1;border:none;background:var(--tilo-ground);}
 @media (pointer:coarse) {
   .tilo-result-divider {width:28px;inset-inline-start:-15px;}
   .tilo-result-divider::after {inset-inline:12px;}
@@ -464,7 +472,8 @@ textarea.tilo-field{padding:8px 12px;scrollbar-width:none;field-sizing:content;o
   .tilo-result header > :is(strong,.expand-work) {display:none;}
   .tilo-result :is(a,button) {width:44px;height:44px;}
   .tilo-result .result-switch {
-    display:flex;position:relative;min-width:0;flex:1;border-radius:12px;background:var(--tilo-hover);
+    display:flex;position:relative;min-width:0;flex:1;border-radius:12px;
+    background:color-mix(in srgb,var(--tilo-text) 7%,transparent);
   }
   .tilo-result .result-switch button {
     position:relative;display:block;width:auto;min-width:0;flex:1;padding:0;font:inherit;font-weight:500;
@@ -475,21 +484,34 @@ textarea.tilo-field{padding:8px 12px;scrollbar-width:none;field-sizing:content;o
   .tilo-result .result-switch [aria-pressed=true] {color:var(--tilo-text);background:transparent;}
   .tilo-result .result-switch::before {
     content:"";position:absolute;inset-block:3px;inset-inline:38% 3px;
-    background:var(--tilo-ground);border-radius:9px;
-    box-shadow:inset 0 0 0 1px var(--tilo-face-edge),0 1px 3px #0001;
+    background:color-mix(in srgb,var(--tilo-ground) 84%,white);border-radius:9px;
+    box-shadow:inset 0 0 0 1px var(--tilo-floating-edge),0 1px 3px #0002;
   }
   .tilo-result[data-chat] .result-switch::before {inset-inline:3px 62%;}
   .tilo-result[data-chat] {background:transparent;pointer-events:none;}
   .tilo-result[data-chat] iframe {visibility:hidden;}
 
   .tilo-result-divider {display:none;}
-  .tilo-result {inset-inline:0;border:0;}
+  .tilo-result {inset-inline:0;border:0;background:transparent;}
+}
+@media (forced-colors:active) {
+  .tilo-result .result-switch [aria-pressed=true] {box-shadow:none;border:2px solid Highlight;}
+  .tilo-view a[data-preview] {outline:1px solid Highlight;}
 }
 @media (prefers-reduced-motion:no-preference) {
-  @keyframes tilo-return-work {from{opacity:0;transform:translateX(8px);}}
+  /* Keep the header fixed as the next document arrives. Use the same
+     motion in reverse when returning to the conversation on a phone. */
+  .tilo-result iframe {
+    transition:opacity var(--tilo-fade,120ms),transform var(--tilo-move,180ms) var(--tilo-settle,ease-out),visibility 0s;
+  }
+  @starting-style { .tilo-result iframe {opacity:0;transform:translateY(6px);} }
+
   @media (max-width:899px) {
     .tilo-result .result-switch::before {transition:inset-inline var(--tilo-move,180ms) var(--tilo-settle,ease-out);}
-    .tilo-result:not([data-chat]) iframe {animation:tilo-return-work var(--tilo-move,180ms) var(--tilo-settle,ease-out);}
+    .tilo-result[data-chat] iframe {
+      opacity:0;transform:translateX(10px);pointer-events:none;
+      transition-delay:0s,0s,var(--tilo-fade,120ms);
+    }
   }
   .tilo-result-divider::after {transition:height var(--tilo-move,180ms) var(--tilo-settle,ease-out),opacity var(--tilo-fade,120ms);}
   .tilo-result {transition:opacity var(--tilo-fade,120ms),transform var(--tilo-move,180ms) var(--tilo-settle,ease-out);}
@@ -497,13 +519,13 @@ textarea.tilo-field{padding:8px 12px;scrollbar-width:none;field-sizing:content;o
   @starting-style { .tilo-result {opacity:0;transform:translateX(18px);} }
   .tilo-result :is(a,button) {transition:background var(--tilo-fade,120ms),color var(--tilo-fade,120ms);}
 }
-.tilo-result[aria-busy] header {position:relative;}
+.tilo-result[aria-busy] header {position:relative;overflow:hidden;}
 .tilo-result[aria-busy] header::after {
   content:"";position:absolute;inset:auto 0 0;height:2px;background:var(--tilo-accent);
 }
 @media (prefers-reduced-motion:no-preference) {
   .tilo-result[aria-busy] header::after {
-    transform-origin:left;animation:tilo-result-load 1.6s ease-out both;
+    width:40%;animation:tilo-result-load 1.2s ease-in-out 150ms infinite both;
   }
-  @keyframes tilo-result-load {from {transform:scaleX(0);} to {transform:scaleX(.9);}}
+  @keyframes tilo-result-load {from {transform:translateX(-105%);} to {transform:translateX(255%);}}
 }

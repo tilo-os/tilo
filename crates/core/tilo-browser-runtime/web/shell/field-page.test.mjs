@@ -32,6 +32,7 @@ async function fixture(t, engineModule, files = {}, browserOptions = {}) {
     const folder = join(root, 'w/home/word-processor/tl:so.tilo.word-processor:root');
     mkdirSync(folder, {recursive:true});
     writeFileSync(join(folder, 'plan.html'), hostedResult);
+    writeFileSync(join(folder, 'notes.html'), hostedResult);
   }
   const server = await serve(root, {also: [fileURLToPath(new URL('../', import.meta.url))]});
   let browser;
@@ -8874,6 +8875,81 @@ test('a captured dock grip shows the shell scale in the editor until release or 
     assert.deepEqual(await tab.evaluate('window.gripEvents.splice(0)'),['drag_start','drag',cancel?'drag_cancel':'drag_end']);
     assert.equal(await tab.evaluate("!!document.querySelector('.w-dock-label[data-sizing]')"),false);
   }
+});
+
+test('Assistant follows the open document and keeps the split when switching results', async t => {
+  const tab = await hostedConversationFixture(t, {hostedResult:'<!doctype html><textarea>Plan</textarea>'});
+  await tab.send('Emulation.setDeviceMetricsOverride', {width:1200,height:700,deviceScaleFactor:1,mobile:false});
+  await tab.evaluate(`(async () => {
+    const {conversationResults, resourceLinks} = await import(window.hostedURL);
+    history.replaceState({}, '', '/w/home/assistant/thread');
+    const page = document.createElement('div');
+    page.id = 'tilo-page';
+    document.body.append(page);
+    page.innerHTML = '<div class="tilo-view"><a data-resource="tl:so.tilo.word-processor:root/plan.html">Project</a>' +
+      '<a data-resource="tl:so.tilo.word-processor:root/notes.html">Meeting</a></div>';
+    resourceLinks(page, 'home');
+    const results = conversationResults(page,{workspace:'home',app:'assistant'});
+    window.refresh = results.refresh;
+    addEventListener('popstate', results.restore);
+    page.querySelector('a').click();
+  })()`);
+  const loaded = () => tab.waitFor("!!document.querySelector('.tilo-result:not([aria-busy]) iframe')");
+  await loaded();
+  assert.equal(await tab.evaluate(`(() => {
+    window.panel = document.querySelector('.tilo-result');
+    window.divider = panel.querySelector('[role=separator]');
+    window.frame = panel.querySelector('iframe');
+    const [plan, notes] = document.querySelectorAll('#tilo-page a');
+    const open = panel.querySelector('a');
+    if (!plan.hasAttribute('data-preview')) return false;
+    frame.contentWindow.history.replaceState(null, '', '/w/another/writer/other');
+    frame.dispatchEvent(new CustomEvent('tilo-view-change', {detail:'Other'}));
+    if (open.href !== plan.href || frame.title !== 'Project') return false;
+    frame.contentWindow.history.replaceState(null, '', notes.href);
+    frame.dispatchEvent(new CustomEvent('tilo-view-change', {detail:'Team notes'}));
+    if (plan.hasAttribute('data-preview') || open.href !== notes.href ||
+        history.state.result.href !== notes.href || panel.querySelector('strong').textContent !== 'Team notes' ||
+        panel.querySelector('.show-work').title !== 'Team notes') return false;
+    notes.click();
+    if (panel.querySelector('iframe') !== frame || history.state.result.label !== 'Team notes') return false;
+    plan.click();
+    return panel.isConnected && divider.isConnected && !frame.isConnected && plan.hasAttribute('data-preview');
+  })()`), true);
+  await loaded();
+  assert.equal(await tab.evaluate(`(() => {
+    const link = document.querySelector('#tilo-page a');
+    const replacement = document.createElement('a');
+    replacement.href = link.href;
+    replacement.textContent = 'Plan';
+    link.replaceWith(replacement);
+    refresh();
+    return replacement.hasAttribute('data-preview') && panel.querySelector('a').href === replacement.href;
+  })()`), true);
+  await tab.send('Emulation.setDeviceMetricsOverride', {width:320,height:600,deviceScaleFactor:1,mobile:false});
+  await tab.waitFor("document.querySelector('#tilo-page').inert && panel.offsetWidth === 320");
+  for (const reduced of [false,true]) {
+    await tab.send('Emulation.setEmulatedMedia', {features:[
+      {name:'prefers-reduced-motion',value:reduced ? 'reduce' : 'no-preference'},
+    ]});
+    const motion = await tab.evaluate(`(async () => {
+      const frame = panel.querySelector('iframe');
+      const header = panel.querySelector('header');
+      const settled = () => Promise.allSettled(frame.getAnimations().map(a => a.finished));
+      await settled();
+      const switchTo = async selector => {
+        panel.querySelector(selector).click();
+        const moving = frame.getAnimations().some(a => a.transitionProperty === 'opacity');
+        await settled();
+        return [moving, getComputedStyle(frame).visibility, header.offsetHeight];
+      };
+      return [await switchTo('.show-chat'),await switchTo('.show-work')];
+    })()`);
+    assert.deepEqual(motion, [[!reduced,'hidden',57],[!reduced,'visible',57]]);
+  }
+  await tab.evaluate('history.back()');
+  await tab.waitFor("!document.querySelector('.tilo-result')");
+  assert.equal(await tab.evaluate("document.activeElement.textContent === 'Plan' && !document.querySelector('[data-preview]')"), true);
 });
 
 test('hosted Assistant keeps a live conversation and its draft while inspecting a workspace result', async t => {

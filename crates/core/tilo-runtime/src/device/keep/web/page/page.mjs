@@ -737,6 +737,20 @@ export function conversationResults(page, address) {
       panel.querySelector(compact ? '.show-work' : '.expand-work').focus({preventScroll:true});
     }
   };
+  // Only mark the reference that opened this preview. A streaming reply
+  // can re-render the link while the document stays open.
+  let marked;
+  const matchReference = () => {
+    const href = panel?.querySelector('a').href;
+    if (href && !opener?.isConnected) {
+      opener = [...page.querySelectorAll('a[href]')].find(link => link.href === href);
+    }
+    const link = href && opener?.href === href ? opener : null;
+    if (marked === link) return;
+    marked?.removeAttribute('data-preview');
+    marked = link;
+    marked?.setAttribute('data-preview', '');
+  };
   const hide = (animate = true) => {
     leaving?.remove();
     leaving = null;
@@ -745,6 +759,7 @@ export function conversationResults(page, address) {
     const old = panel;
     split.stopDrag();
     panel = null;
+    matchReference();
     old.inert = true;
     const motion = animate ? old.getAnimations() : [];
     if (motion.length) {
@@ -769,12 +784,54 @@ export function conversationResults(page, address) {
       fit();
     } else history.back();
   };
-  const show = ({href, label}) => {
+  const describe = (frame, href, label) => {
+    panel.setAttribute('aria-label', label);
+    panel.querySelector('strong').textContent = label;
+    panel.querySelector('a').href = href;
+    matchReference();
+    const work = panel.querySelector('.show-work');
+    work.querySelector('span').textContent = work.title = label;
+    frame.title = label;
+  };
+  // Keep the divider, header and conversation mounted while switching
+  // resources. A new frame gives each result its own navigation history.
+  const load = ({href, label}) => {
+    const frame = document.createElement('iframe');
+    describe(frame, href, label);
+    frame.src = href;
+    panel.setAttribute('aria-busy', 'true');
+    frame.addEventListener('load', () => {
+      if (!frame.isConnected || frame.parentElement !== panel) return;
+      panel.removeAttribute('aria-busy');
+      frame.contentDocument?.addEventListener('keydown', escape);
+    });
+    frame.addEventListener('tilo-view-change', event => {
+      if (!frame.isConnected || frame.parentElement !== panel || !history.state?.result) return;
+      // Read the actual address from this same-origin document. Never
+      // follow a supplied destination or cross a workspace boundary.
+      const url = frame.contentDocument?.location.href;
+      if (!url || !resource(url)) return;
+      const title = event.detail || frame.title;
+      if (panel.querySelector('a').href === url && title === frame.title) return;
+      describe(frame, url, title);
+      history.replaceState({result:{href:url, label:title}}, '');
+    });
+    const previous = panel.querySelector('iframe');
+    if (previous) previous.replaceWith(frame);
+    else panel.append(frame);
+  };
+  const show = result => {
+    if (panel) {
+      conversation = false;
+      load(result);
+      fit();
+      panel.querySelector(narrow.matches ? '.show-work' : '.expand-work').focus({preventScroll:true});
+      return;
+    }
     hide(false);
     parentPath = location.pathname;
     panel = document.createElement('aside');
     panel.className = 'tilo-result';
-    panel.setAttribute('aria-label', label);
     expanded = conversation = false;
     panel.innerHTML = '<header><strong></strong>' +
       '<div class="result-switch" role="group" aria-label="Show">' +
@@ -786,25 +843,14 @@ export function conversationResults(page, address) {
       '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 4h6v6m0-6L10 14m0-9H6a2 2 0 0 0-2 2v11a2 2 0 0 0 2 2h11a2 2 0 0 0 2-2v-4"/></svg></a>' +
       '<button type="button" aria-label="Close preview" title="Close preview (Esc)">' +
       '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg></button></header>';
-    panel.querySelector('strong').textContent = label;
-    panel.querySelector('a').href = href;
     const work = panel.querySelector('.show-work');
-    work.querySelector('span').textContent = work.title = label;
     work.onclick = () => { expanded = conversation = false; fit(); };
     panel.querySelector('.show-chat').onclick = () => { expanded = false; conversation = true; fit(); };
     panel.querySelector('.expand-work').onclick = () => { conversation = false; expanded = !expanded; fit(); };
     const close = panel.querySelector('header > button:last-child');
     close.addEventListener('click', () => history.back());
-    const frame = document.createElement('iframe');
-    frame.title = label;
-    frame.src = href;
-    panel.setAttribute('aria-busy', 'true');
-    frame.addEventListener('load', () => {
-      if (!frame.isConnected || frame.parentElement !== panel) return;
-      panel.removeAttribute('aria-busy');
-      frame.contentDocument?.addEventListener('keydown', escape);
-    });
-    panel.append(divider, frame);
+    panel.append(divider);
+    load(result);
     page.after(panel);
     page.dataset.beside = '';
     window.addEventListener('resize', fit);
@@ -820,20 +866,24 @@ export function conversationResults(page, address) {
         (link.target && link.target !== '_self') || !resource(link.href)) return;
     event.preventDefault();
     const result = {href:link.href, label:link.getAttribute('aria-label') || link.innerText.trim() || 'Preview'};
-    if (panel || history.state?.result) history.replaceState({result}, '');
-    else history.pushState({result}, '');
     opener = link;
     // Following another reference to this same document should not
     // discard a selection or an edit still on its way to the device.
-    if (panel && panel.querySelector('iframe').src === result.href) {
+    if (panel && panel.querySelector('a').href === result.href) {
+      matchReference();
       conversation = false;
       fit();
       panel.querySelector('iframe').focus();
       return;
     }
+    if (panel || history.state?.result) history.replaceState({result}, '');
+    else history.pushState({result}, '');
     show(result);
   });
   return {
+    refresh() {
+      if (panel && marked && !marked.isConnected) matchReference();
+    },
     restore() {
       const result = history.state?.result;
       const same = location.pathname === parentPath;
@@ -2009,15 +2059,21 @@ function start() {
     // window's title does: two notes are two tabs, and Back names each one.
     const name = selected && (selected.getAttribute('aria-label') || selected.innerText.split('\n')[0].trim());
     const title = name ? `${name} — ${appTitle}` : appTitle;
-    if (title !== document.title) document.title = title;
+    const renamed = title !== document.title;
+    if (renamed) document.title = title;
     const url = target ? `${base}/${encodeURIComponent(target)}` : location.pathname;
-    if (url !== location.pathname) {
+    const changed = url !== location.pathname;
+    if (changed) {
       results?.hide();
       if (restoring || history.state?.result || window.frameElement?.closest('.tilo-result')) {
         history.replaceState(history.state?.result ? {tilo:true} : history.state, '', url);
       } else history.pushState({tilo: true}, '', url);
     }
+    if ((changed || (renamed && name)) && window.frameElement?.closest('.tilo-result')) {
+      window.frameElement.dispatchEvent(new CustomEvent('tilo-view-change', {detail:name || appTitle}));
+    }
     restoring = false;
+    results?.refresh();
     conversations(location.pathname);
   };
 
