@@ -671,20 +671,38 @@ fi
 # A staged server installs with nobody at its screen, so its disk recovery key is
 # shown to nobody: the only copy the person ever gets is the one the machine hands
 # to the vault of their Servers workspace once it joined. So the hand-off names the
-# key file (its path, never its contents), a hand-off that fails stops the install,
-# and the file is shredded only after it.
+# key file (its path, never its contents). Success requires vault acceptance.
+# Abort clears the temporary copy and rolls back only a fresh, released target.
 plan_block="$(awk '/^if \[ "\$INSTALL_PLAN" -eq 1 \]; then$/ { inside = 1 } inside { print } inside && /^fi$/ { inside = 0 }' "$backend")"
-enrol_line="$(grep -n '^[[:space:]]*enrol_planned_server$' <<<"$plan_block" | head -1 | cut -d: -f1)"
-shred_line="$(grep -n 'shred -u "\$PLAN_RECOVERY_KEY_FILE"' <<<"$plan_block" | head -1 | cut -d: -f1)"
+# The vault call and immediate cleanup live inside enrol_planned_server.
+# Check both the plan's invocation and the order within that function.
 enrol="$(awk '/^enrol_planned_server\(\) \{/ { inside = 1 } inside { print } inside && /^\}$/ { exit }' "$backend")"
-handoff="$(awk '/server keep-recovery-key/ { inside = 1 } inside { print } inside && /\|\| die/ { exit }' <<<"$enrol")"
-if grep -Fq '"$TILO_BIN" server keep-recovery-key "$PLAN_RECOVERY_KEY_FILE"' <<<"$handoff" \
-   && grep -Fq '|| die' <<<"$handoff" \
+if [ "$(grep -cx '[[:space:]]*enrol_planned_server' <<<"$plan_block")" = 1 ] \
+   && ! grep -Fq 'shred -u "$PLAN_RECOVERY_KEY_FILE"' <<<"$plan_block" \
    && ! grep -Eq 'cat[[:space:]]+"?\$PLAN_RECOVERY_KEY_FILE|<[[:space:]]*"?\$PLAN_RECOVERY_KEY_FILE' <<<"$enrol" \
-   && [ -n "$enrol_line" ] && [ -n "$shred_line" ] && [ "$enrol_line" -lt "$shred_line" ]; then
-  ok "a staged server's recovery key is shredded only after the person's vault kept it"
+   && awk '
+     /server keep-recovery-key/ {
+       calls++
+       if (!/^[[:space:]]*"\$TILO_BIN" server keep-recovery-key "\$PLAN_RECOVERY_KEY_FILE" >\/dev\/null 2>&1 \\$/) exit 1
+       send = NR
+     }
+     send && NR == send + 1 && /^[[:space:]]*\|\| die_status "\$\?" / { checked = NR }
+     /^[[:space:]]*(shred -u|rm -f) "\$PLAN_RECOVERY_KEY_FILE"/ {
+       if (!/^[[:space:]]*shred -u "\$PLAN_RECOVERY_KEY_FILE" 2>\/dev\/null \|\| rm -f "\$PLAN_RECOVERY_KEY_FILE"$/) exit 1
+       if (!checked || NR != checked + 1) exit 1
+       shredded = NR
+     }
+     /^[[:space:]]*PLAN_RECOVERY_KEY_FILE=""$/ {
+       if (!shredded || NR != shredded + 1) exit 1
+       cleared = NR
+     }
+     END { if (calls != 1 || !cleared) exit 1 }
+   ' <<<"$enrol" \
+   && python3 -I -B "$repo_root/os/tests/test_installer_recovery_output.py" \
+        RecoveryOutput.test_planned_recovery; then
+  ok "a staged server finishes only after vault acceptance and cleans up interrupted plans"
 else
-  bad "a staged server can shred its disk recovery key without the person's vault keeping it"
+  bad "the staged server failed its vault delivery or abort cleanup contract"
 fi
 
 # The server destination installs the server image with no login account: the

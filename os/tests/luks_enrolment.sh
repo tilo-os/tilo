@@ -71,10 +71,24 @@ opens() {
   return $rc
 }
 
-# Whatever `enrol` prints as the recovery key, taken from its own output the way
-# an installer or a user reading the screen would have to take it.
+# Redirected stdout is the installer protocol. Only a terminal gets a card.
+# Require exactly one record, preserve the key-shape check and reject leaks
+# into diagnostics. Never echo a failed transcript into the test log.
+private_diagnostics() {
+  local status=0
+  LC_ALL=C grep -aE '::tilo-recovery-key::|[a-z]{4,}(-[a-z]{4,}){3,}' "$1" >/dev/null || status=$?
+  [ "$status" = 1 ]
+}
+
 recovery_key_from() {
-  sed -nE 's/^[[:space:]]*([a-z]{4,}(-[a-z]{4,}){3,})[[:space:]]*$/\1/p' "$1" | tail -1
+  local LC_ALL=C line
+  # read requires the final newline but skips NUL bytes. Account for all
+  # bytes so neither extra records nor a hidden suffix pass the check.
+  IFS= read -r line < "$1" || return 1
+  [ "$(wc -c < "$1")" -eq "$((${#line} + 1))" ] || return 1
+  private_diagnostics "$1.err" || return 1
+  [[ $line =~ ^::tilo-recovery-key::([a-z]{4,}(-[a-z]{4,}){3,})$ ]] || return 1
+  printf '%s\n' "${BASH_REMATCH[1]}"
 }
 
 printf '## universal strong-passphrase path\n'
@@ -83,10 +97,10 @@ new_volume "$IMG" "$KEY" || { bad "could not create the test volume"; exit 1; }
 ( umask 0077; printf '%s' "$PASSPHRASE" > "$WORK/pin" )
 
 if "$DISK_ENCRYPT" enrol "$IMG" --key-file "$KEY" --pin-file "$WORK/pin" \
-     > "$WORK/pin.out" 2>&1; then
+     > "$WORK/pin.out" 2> "$WORK/pin.out.err"; then
   ok "enrol --pin-file exited 0"
 else
-  bad "enrol --pin-file exited non-zero:"$'\n'"$(cat "$WORK/pin.out")"
+  bad "enrol --pin-file exited non-zero"
 fi
 
 # The check that matters: the secret the user was told to remember opens the
@@ -136,10 +150,10 @@ printf '## the account password as the startup secret (the wizard'"'"'s one secr
 ACCOUNT_IMG="$WORK/account.luks"; ACCOUNT_KEY="$WORK/account.key"
 new_volume "$ACCOUNT_IMG" "$ACCOUNT_KEY" || { bad "could not create the account-password test volume"; exit 1; }
 if "$DISK_ENCRYPT" enrol "$ACCOUNT_IMG" --key-file "$ACCOUNT_KEY" --pin-file "$WORK/pin" \
-     --pin-is-account-password > "$WORK/account.out" 2>&1; then
+     --pin-is-account-password > "$WORK/account.out" 2> "$WORK/account.out.err"; then
   ok "enrol --pin-is-account-password exited 0"
 else
-  bad "enrol --pin-is-account-password exited non-zero:"$'\n'"$(cat "$WORK/account.out")"
+  bad "enrol --pin-is-account-password exited non-zero"
 fi
 # The token names exactly the slot the password opens, so the boot screen
 # asks for the password there and for the recovery key in its own slot.
@@ -174,10 +188,10 @@ fi
 printf '## no passphrase (the recovery key is the boot secret)\n'
 IMG2="$WORK/rec.luks"; KEY2="$WORK/rec.key"
 new_volume "$IMG2" "$KEY2" || { bad "could not create the second test volume"; exit 1; }
-if "$DISK_ENCRYPT" enrol "$IMG2" --key-file "$KEY2" > "$WORK/rec.out" 2>&1; then
+if "$DISK_ENCRYPT" enrol "$IMG2" --key-file "$KEY2" > "$WORK/rec.out" 2> "$WORK/rec.out.err"; then
   ok "enrol without --pin-file exited 0"
 else
-  bad "enrol without --pin-file exited non-zero:"$'\n'"$(cat "$WORK/rec.out")"
+  bad "enrol without --pin-file exited non-zero"
 fi
 RK2="$(recovery_key_from "$WORK/rec.out")"
 if [ -n "$RK2" ] && opens "$IMG2" "$RK2"; then
@@ -208,9 +222,10 @@ printf '## unreadable recovery value fails closed\n'
 IMG4="$WORK/no-recovery-output.luks"; KEY4="$WORK/no-recovery-output.key"
 new_volume "$IMG4" "$KEY4" || { bad "could not create the fourth test volume"; exit 1; }
 if PATH="$WORK/bin:$PATH" REAL_CRYPTENROLL="$REAL_CRYPTENROLL" \
-    "$DISK_ENCRYPT" enrol "$IMG4" --key-file "$KEY4" > "$WORK/no-recovery-output.out" 2>&1; then
+    "$DISK_ENCRYPT" enrol "$IMG4" --key-file "$KEY4" > "$WORK/no-recovery-output.out" 2> "$WORK/no-recovery-output.err"; then
   bad "enrol succeeded without returning a recovery key to its owner"
-elif grep -q 'could not be read back' "$WORK/no-recovery-output.out"; then
+elif [ ! -s "$WORK/no-recovery-output.out" ] && private_diagnostics "$WORK/no-recovery-output.err" \
+    && grep -q 'could not be read back' "$WORK/no-recovery-output.err"; then
   ok "enrol refuses to finish when the recovery key cannot be shown"
 else
   bad "unreadable recovery-key failure did not explain what must be fixed"
@@ -230,9 +245,10 @@ printf '## requested FIDO2 factor fails closed\n'
 IMG5="$WORK/fido-failure.luks"; KEY5="$WORK/fido-failure.key"
 new_volume "$IMG5" "$KEY5" || { bad "could not create the fifth test volume"; exit 1; }
 if PATH="$WORK/bin:$PATH" REAL_CRYPTENROLL="$REAL_CRYPTENROLL" \
-    "$DISK_ENCRYPT" enrol "$IMG5" --key-file "$KEY5" --fido2 > "$WORK/fido-failure.out" 2>&1; then
+    "$DISK_ENCRYPT" enrol "$IMG5" --key-file "$KEY5" --fido2 > "$WORK/fido-failure.out" 2> "$WORK/fido-failure.err"; then
   bad "enrol silently accepted a requested FIDO2 factor that failed"
-elif grep -q 'FIDO2 enrolment failed' "$WORK/fido-failure.out"; then
+elif [ ! -s "$WORK/fido-failure.out" ] && private_diagnostics "$WORK/fido-failure.err" \
+    && grep -q 'FIDO2 enrolment failed' "$WORK/fido-failure.err"; then
   ok "enrol fails with an actionable error when requested FIDO2 setup fails"
 else
   bad "FIDO2 setup failure did not explain what must be fixed"
