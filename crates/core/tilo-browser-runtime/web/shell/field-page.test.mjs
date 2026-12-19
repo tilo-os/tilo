@@ -4155,20 +4155,33 @@ test('equal dock icons reach the same size at the ends and in the middle', async
       const row = document.querySelectorAll('.w-drag-run')[+${vertical}];
       row.setAttribute('data-reorder', '');
       return [...row.querySelectorAll('button')].map(button => {
+        button.innerHTML = '<span class="tile-mark"></span>';
         const r = button.getBoundingClientRect();
         return {x:r.x + r.width / 2, y:r.y + r.height / 2};
       });
     })()`);
     const rest = await settledDock(tab, vertical);
-    const peaks = [];
+    const peaks = [], painted = [];
     for (const i of [0, 2, 4]) {
       await tab.send('Input.dispatchMouseEvent', {type:'mouseMoved', ...points[i]});
       const sizes = await settledDock(tab, vertical);
       assert.ok(sizes[i] > rest[i] + 4, 'the pointed icon rises');
       peaks.push(sizes[i]);
+      const art = await tab.evaluate(`(() => {
+        const row = document.querySelectorAll('.w-drag-run')[+${vertical}];
+        const button = row.querySelectorAll('button')[${i}];
+        const ink = button.firstElementChild.getBoundingClientRect();
+        const hit = button.getBoundingClientRect();
+        return {size:ink.width, target:hit.width, rise:${vertical}
+          ? ink.left + ink.width/2 - hit.left - hit.width/2
+          : hit.top + hit.height/2 - ink.top - ink.height/2};
+      })()`);
+      assert.ok(art.rise > .5 && art.size < art.target * .75, JSON.stringify(art));
+      painted.push(art.size);
       await tab.send('Input.dispatchMouseEvent', {type:'mouseMoved', x:1, y:1});
       assert.deepEqual(await settledDock(tab, vertical), rest);
     }
+    assert.ok(Math.max(...painted) - Math.min(...painted) < .5, `painted sizes: ${painted}`);
     assert.ok(Math.max(...peaks) - Math.min(...peaks) < 1, `peak sizes: ${peaks}`);
   }
 });

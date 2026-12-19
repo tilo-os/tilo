@@ -4213,6 +4213,7 @@ function dockMotion(surface, followDock) {
         body?.style.removeProperty('--handle-shift');
         run.removeAttribute('data-wave-room');
         run.style.removeProperty('--dock-pack');
+        run.style.removeProperty('--dock-density');
         for (const layer of run.querySelectorAll('.w-layer:has(> .w-magnify)')) {
           layer.style.removeProperty('--dock-light');
           layer.style.removeProperty('--dock-lift');
@@ -4336,7 +4337,10 @@ function dockMotion(surface, followDock) {
           peakDemand = Math.max(peakDemand, demand);
         }
       }
-      return {vertical, items, grips, split, body, hasHandle, available, growth, support, travel, peakDemand,
+      // Keep the painted clearance constant through a sweep. Slot padding
+      // changes near the ends where one shoulder of the wave is missing.
+      const density = slack ? Math.max(0, (Math.min(peakDemand, growth) - available) / slack) : 0;
+      return {vertical, items, grips, split, body, hasHandle, available, growth, support, travel, peakDemand, density,
         balance:geometry?.vertical === vertical ? geometry.balance : undefined,
         start, end,
         stretch, slack, bleed, size: body?.[span], duration};
@@ -4355,6 +4359,8 @@ function dockMotion(surface, followDock) {
         body.style.setProperty('--dock-offset', (room ? extraSpace * .5 + offset : 0) + 'px');
         body.style.setProperty('--dock-stretch', room ? 1 + extraSpace / size : 1);
         run.toggleAttribute('data-wave-room', !!room);
+        if (geometry.density) run.style.setProperty('--dock-density', (strength * geometry.density).toFixed(4));
+        else run.style.removeProperty('--dock-density');
         if (pack) run.style.setProperty('--dock-pack', pack.toFixed(4));
         else run.style.removeProperty('--dock-pack');
       }

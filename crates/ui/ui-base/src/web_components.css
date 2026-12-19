@@ -6235,6 +6235,24 @@ dialog.w-emoji-pane {
   .w-magnify.tiled[data-fixed]::before,
   .w-magnify.tiled[data-fixed] > .w-btn.tile > * { translate: var(--tile-offset, 0 0); }
 }
+/* On a packed shelf the wave borrows padding from every slot. Return
+   some clearance inside the painted face, with the same transform on
+   its glyph. Keep the button, focus ring and counter at full size. */
+@media (prefers-reduced-motion: no-preference) and (forced-colors: none) {
+  .w-chrome-body[data-edge="top"] { --rise-x: 0; --rise-y: 1; }
+  .w-chrome-body[data-edge="leading"] { --rise-x: 1; --rise-y: 0; }
+  .w-chrome-body[data-edge="trailing"] { --rise-x: -1; --rise-y: 0; }
+  .w-scroll[data-wave-room] .w-magnify.tiled:not([data-fixed],[data-landing]) {
+    --clearance-factor: calc(.065 * var(--dock-density, 0) + .06 * min(1, var(--dock-lift, 0)));
+    --art-rise: calc(18px * var(--clearance-factor));
+    &::before, & > .w-btn.tile > :is(.tile-mark, .tilo-glyph) {
+      transform: translate(calc(var(--rise-x, 0) * var(--art-rise)), calc(var(--rise-y, -1) * var(--art-rise)))
+        scale(calc(1 - var(--clearance-factor)));
+    }
+    /* The full-size button wash would leave a second silhouette. */
+    & > .w-btn.tile:is(:hover,:active):enabled { background: transparent; }
+  }
+}
 /* Keep the pointer target and the layout pitch fixed during a press. */
 @media (prefers-reduced-motion: no-preference) {
   .w-magnify.tiled {
