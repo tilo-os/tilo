@@ -646,6 +646,27 @@ mod tests {
             assert!(matches!(update, Some(InvocationUpdate::Succeeded { .. })), "{update:?}");
         }
 
+        phase an_agent_showing_a_result_needs_no_open_action_inside_the_app;
+        {
+            let (state, workspace) = broker();
+            let owner = Caller::local_person(hex::encode([41; 32]));
+            let agent = owner.delegated_to("scribe").in_workspace(&workspace);
+            let mut show = request(&workspace);
+            show.target.provider = tilo_actions::remote::application_provider_token(&workspace, APP);
+            let stranger = Caller::local_person(hex::encode([42; 32]))
+                .delegated_to("scribe")
+                .in_workspace(&workspace);
+            assert!(invoke(&state, &stranger, &show).is_err());
+            assert!(state.workspace_opens.next_deadline().is_none());
+            show.invocation = tilo_actions::InvocationId::new();
+            let job = invoke(&state, &agent, &show).unwrap();
+            assert!(accepted(&state, job));
+            assert_eq!(invoke(&state, &agent, &show).unwrap(), job);
+            state.launch_connected(77, &connected(1, &workspace));
+            state.launch_published(&offering(77), None);
+            assert_eq!(answered(&state, job), Some(naming(77)));
+        }
+
         phase launch_preserves_the_requested_uuid_through_the_terminal_journal_record;
         {
             let (state, workspace) = broker();

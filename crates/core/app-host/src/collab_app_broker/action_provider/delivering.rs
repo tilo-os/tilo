@@ -119,6 +119,38 @@ impl AppBrokerState {
     ) -> Result<u64, ActionCallError> {
         let workspace = destination.workspace.id().to_string();
         let address = &request.target.address;
+        // An agent showing the app after a change addresses the workspace's
+        // open on the app itself. No publisher inside the window owns that
+        // command. Keep the signed request and the normal launch admission.
+        // Opens of records and actions carrying arguments still go to the app.
+        if caller.acting().is_agent()
+            && caller.workspace() == Some(workspace.as_str())
+            && matches!(request.argument, tilo_actions::remote::InvokeArgument::None)
+            && request.target.provider
+                == tilo_actions::remote::application_provider_token(&workspace, &destination.app_id)
+            && *address
+                == tilo_actions::remote::application_open_target(&workspace, &destination.app_id)
+                    .address
+        {
+            if completer.is_abandoned() {
+                return Err(ActionCallError::Unanswered);
+            }
+            let state = Arc::clone(self);
+            let (caller, origin, request) = (caller.clone(), origin.cloned(), request.clone());
+            return tokio::task::spawn_blocking(move || {
+                state.check_launch_origin(&caller, origin.as_ref(), &workspace)?;
+                state.start_workspace_action(
+                    &caller,
+                    &workspace,
+                    None,
+                    origin.as_ref(),
+                    &request,
+                    None,
+                )
+            })
+            .await
+            .map_err(|error| ActionCallError::unavailable(error.to_string()))?;
+        }
         let origin = origin.map(LaunchOrigin);
         let ask = DeliveryAsk {
             caller,
