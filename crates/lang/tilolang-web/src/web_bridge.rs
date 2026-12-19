@@ -66,6 +66,31 @@ fn parse_wire_str(s: &str) -> WireVal {
     }
 }
 
+// A DOM string can be either typed text or a numeric control's data attribute.
+// Use the same event declaration as the language checker before parsing digits.
+fn fire_value(node: Option<&wire::Node>, event: &str, value: &Json) -> Option<WireVal> {
+    match value {
+        Json::String(text) => {
+            let declared = node
+                .and_then(tilo_app_window::adapter::description_of)
+                .and_then(|desc| desc.event(event))
+                .and_then(|event| event.value.as_ref());
+            if matches!(declared, Some(tilo_ui_base::component::Type::Text)) {
+                Some(WireVal::Text(text.clone()))
+            } else {
+                Some(parse_wire_str(text))
+            }
+        }
+        Json::Null | Json::Object(_) => None,
+        Json::Number(n) => n
+            .as_i64()
+            .map(WireVal::Int)
+            .or_else(|| n.as_f64().map(WireVal::Float)),
+        Json::Bool(b) => Some(WireVal::Bool(*b)),
+        Json::Array(items) => Some(json_array_to_wire(items)),
+    }
+}
+
 fn json_to_wire(v: &Json) -> WireVal {
     match v {
         Json::Null => WireVal::Text(String::new()),
@@ -1211,20 +1236,10 @@ impl WebUiPage {
                         ])),
                     )
                 } else {
-                    let level = self
-                        .window
-                        .find_node(key)
-                        .map_or(Level::Root, |(lvl, _)| lvl);
-                    let payload = match val_json {
-                        Some(Json::Array(items)) => Some(json_array_to_wire(items)),
-                        Some(Json::Number(n)) => n
-                            .as_i64()
-                            .map(WireVal::Int)
-                            .or_else(|| n.as_f64().map(WireVal::Float)),
-                        Some(Json::Bool(b)) => Some(WireVal::Bool(*b)),
-                        Some(Json::String(s)) => Some(parse_wire_str(s)),
-                        _ => val.map(parse_wire_str),
-                    };
+                    let target = self.window.find_node(key);
+                    let level = target.map_or(Level::Root, |(lvl, _)| lvl);
+                    let payload =
+                        val_json.and_then(|v| fire_value(target.map(|(_, node)| node), ev, v));
                     (level, key, payload)
                 };
                 if ev != "hover" {
@@ -1960,6 +1975,108 @@ view window(r: Root) {{
         assert!(before.contains("Message 16<") && after.contains("Message 17<"));
         assert!(!after.contains("Message 259<"));
         crate::web_close_app(handle);
+    }
+
+    #[test]
+    fn text_events_keep_the_typed_spelling_through_search_and_submit() {
+        let files = serde_json::json!({"apps/tl/fields/app.tl": r#"app so.tilo.fields "Fields" ()
+type Root {}
+root r: Root
+default view window for Root
+view window(r: Root) {
+    state query: Text = ""
+    state draft: Text = ""
+    let shown = query
+    ui.Autocomplete(value: shown, open_list: true, filter: false) {
+        on change(text): set(query, text)
+        on accept(choice): set(query, choice)
+        ui.Suggestion("007", label: "Room")
+    }
+    ui.TextInput(bind: draft, placeholder: "Time") {
+        on submit(words): set(query, words)
+    }
+    ui.Text("Query [{query}]")
+    ui.Text("Draft [{draft}]")
+}"#});
+        let opened: Json = serde_json::from_str(&crate::web_open_app(
+            &files.to_string(),
+            "apps/tl/fields",
+            "{}",
+        ))
+        .unwrap();
+        assert_eq!(opened["ok"], true, "{opened}");
+        let handle = u32::try_from(opened["handle"].as_u64().unwrap()).unwrap();
+        let search = music_key(&opened, r#"data-input-event="change""#);
+        let field = music_key(&opened, r#"placeholder="Time""#);
+        let check = |cmd: Json, expected: &str| {
+            let answer: Json =
+                serde_json::from_str(&crate::web_act(handle, &cmd.to_string())).unwrap();
+            assert_eq!(answer["ok"], true, "{cmd}: {answer}");
+            assert!(
+                answer["body"].as_str().unwrap().contains(expected),
+                "{cmd}: {answer}"
+            );
+        };
+        for text in [
+            "Von",
+            "1",
+            "10b",
+            "10",
+            "10.5",
+            "001",
+            "-2",
+            "1e3",
+            "true",
+            "false",
+            "null",
+            "",
+            "Grüße 東京",
+            "10b",
+        ] {
+            check(
+                serde_json::json!({"kind":"fire","event":"change","key":search,"value":text}),
+                &format!("Query [{text}]"),
+            );
+        }
+        check(
+            serde_json::json!({"kind":"fire","event":"accept","key":search,"value":"007"}),
+            "Query [007]",
+        );
+        for text in ["0", "09", "09:30", "2026", "10.5"] {
+            check(
+                serde_json::json!({"kind":"edit","key":field,"text":text}),
+                &format!("Draft [{text}]"),
+            );
+            check(
+                serde_json::json!({"kind":"fire","event":"submit","key":field,"value":text}),
+                &format!("Query [{text}]"),
+            );
+        }
+        crate::web_close_app(handle);
+    }
+
+    #[test]
+    fn text_events_leave_other_component_payloads_typed() {
+        let value = |kind, event, raw: Json| {
+            fire_value(Some(&wire::Node::empty(kind, "control")), event, &raw)
+        };
+        assert_eq!(
+            value("ui.ToggleGroup", "change", "2".into()),
+            Some(WireVal::Int(2))
+        );
+        assert_eq!(
+            value("ui.Drawing", "press", 3.into()),
+            Some(WireVal::Int(3))
+        );
+        assert_eq!(
+            value("ui.Slider", "change", 0.5.into()),
+            Some(WireVal::Float(0.5))
+        );
+        assert_eq!(
+            value("ui.Toggle", "check", false.into()),
+            Some(WireVal::Bool(false))
+        );
+        assert_eq!(value("ui.Autocomplete", "cancel", Json::Null), None);
     }
 
     #[test]
