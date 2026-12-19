@@ -509,7 +509,9 @@ def open_in_session(
         command("tilo", "open", package)
         return opened_window(address, shell, before_buses, before_pids, windows, app_name)
     label = action or app_name
-    query = label
+    # The Apps and Actions sections can both publish "Notes". The first
+    # answer can be either one, so disambiguate before the first query.
+    query = action or package_id_for(app_name) or app_name
     field = open_search_field(shell)
     deadline = time.monotonic() + LAUNCH_TIMEOUT_SECONDS
     while time.monotonic() < deadline:
@@ -527,20 +529,11 @@ def open_in_session(
         except CheckError:
             field = wait_for_search_field(shell)
             continue
-        rows = palette.clickable(tree, label)
+        rows = [path for path in palette.clickable(tree, label) if palette.has_bounds(path)]
         if not rows:
             continue
-        # A recent place and the app can both be called "Notes".
-        # Narrow the search before pressing anything. The installed id is
-        # searchable, but the app's accessible name stays the same.
         if len(rows) > 1 and not action:
-            if query == app_name:
-                app_id = package_id_for(app_name)
-                if not app_id or app_id == query:
-                    raise CheckError(f"cannot distinguish {len(rows)} results named {label!r}")
-                query = app_id
-            # The old suggestions can remain while the new query runs.
-            continue
+            raise CheckError(f"cannot distinguish {len(rows)} results named {label!r} for {query!r}")
         # Live search can replace the initial local result. Re-read the
         # list only when AT-SPI explicitly refused or removed that row.
         before_windows = session_windows(shell)
@@ -830,7 +823,7 @@ def wait_for_windows(shell: AtspiClient, remaining: set[str]) -> None:
 
 def new_tab(address: str, app_name: str) -> None:
     """Duplicate the only window with the desktop shortcut, then close both tabs."""
-    bus, _ = open_in_session(address, app_name)
+    bus, _ = open_in_session(address, app_name, package=package_id_for(app_name))
     first = AtspiClient(address, bus)
     shell, chrome = single_window_chrome(first)
     before = {chrome.root, first.root}
@@ -1019,7 +1012,7 @@ def wait_for_keyboard_focus(client: AtspiClient, field: str, timeout: float) -> 
                 tree = {}
             target = next(
                 (path for path, name in tree.items()
-                 if is_typing_target(client, path, name, field)),
+                 if is_typing_target(client, path, property_text(name), field)),
                 None,
             )
             if target is not None:
@@ -1312,12 +1305,12 @@ def text_nodes(client: AtspiClient) -> dict[str, str]:
     return texts
 
 
-def is_typing_target(client: AtspiClient, path: str, name: str, field: str | None) -> bool:
+def is_typing_target(client: AtspiClient, path: str, name: str | None, field: str | None) -> bool:
     """Whether `path` is where a new document takes typing: the editable text
     field named FIELD when the app names one, else its document."""
     if field is not None:
         return (
-            f"'{field}'" in name
+            name == field
             and "org.a11y.atspi.EditableText" in client.interfaces(path)
         )
     return client.role(path) in DOCUMENT_ROLES and "Component" in client.interfaces(path)
@@ -1330,63 +1323,44 @@ def prepare_typing(
     document — or its editable FIELD, for an app whose document is a list of
     blocks — keyboard focus, so the next real key presses type into it. The
     app's bus and pid are written to STATE for `typed`."""
-    bus_name, pid = open_in_session(address, app_name)
+    # A recent document and an app can share a search result name. Target
+    # the installed package for editing.
+    bus_name, pid = open_in_session(address, app_name, package=package_id_for(app_name))
     client = AtspiClient(address, bus_name)
-    deadline = time.monotonic() + START_TIMEOUT_SECONDS
-    while True:
-        try:
-            tree = client.tree(TYPING_TREE_NODE_LIMIT)
-            # The app also publishes commands with this name and no bounds.
-            # Only its rendered control opens the editor for the new document.
-            client.click(tree, create, rendered=True)
-            break
-        except CheckError:
-            if time.monotonic() >= deadline:
-                close_window(client, pid)
-                raise
-            time.sleep(POLL_SECONDS * 4)
-    # An existing note can already expose a block behind the prompt. Do
-    # not focus that field while the shell is asking to create a new note.
-    if (app_name, create) == ("Notes", "New note"):
-        try:
+    new_note = (app_name, create) == ("Notes", "New note")
+    try:
+        click_in_app(address, bus_name, create, START_TIMEOUT_SECONDS)
+        if new_note:
             confirm_shell_action(shell_client(address), client, create)
-        except CheckError:
-            close_window(client, pid)
-            raise
-    deadline = time.monotonic() + START_TIMEOUT_SECONDS
-    document = None
-    while document is None:
-        seen: list[str] = []
-        try:
-            tree = client.tree(TYPING_TREE_NODE_LIMIT)
-        except CheckError:
-            # The app replaces its tree while the new document opens.
-            tree = {}
-        for path, name in tree.items():
-            if is_typing_target(client, path, name, field):
-                document = path
-                break
-            seen.append(f"role {client.role(path)} {name.strip()}")
-        else:
+
+        # The prompt can disappear before the new editor replaces the old
+        # one. A focused block in the previous note is unsafe to type into.
+        title = None
+        deadline = time.monotonic() + START_TIMEOUT_SECONDS
+        while True:
+            try:
+                labels = app_labels(client)
+                title = labels.get(client.root)
+                if not new_note or title == "Untitled":
+                    target = next((path for path, name in labels.items()
+                                   if is_typing_target(client, path, name, field)), None)
+                    if target:
+                        if not client.focused(target):
+                            client.call(target, "org.a11y.atspi.Component.GrabFocus")
+                        if client.focused(target):
+                            break
+            except CheckError:
+                if time.monotonic() >= deadline:
+                    raise
             if time.monotonic() >= deadline:
-                close_window(client, pid)
-                # What the app shows instead says why: the empty state still
-                # up means the action created nothing.
                 raise CheckError(
-                    f"{app_name}: {create!r} opened no document to type into; "
-                    f"the app exposes: {'; '.join(seen) or 'nothing'}; "
-                    f"session log: {app_log(app_name)}"
+                    f"{app_name}: {create!r} did not focus the new editor; "
+                    f"window {title!r}, field {field!r}; session log: {app_log(app_name)}"
                 )
             time.sleep(POLL_SECONDS * 4)
-    client.call(document, "org.a11y.atspi.Component.GrabFocus")
-    deadline = time.monotonic() + START_TIMEOUT_SECONDS
-    while True:
-        if client.focused(document):
-            break
-        if time.monotonic() >= deadline:
-            close_window(client, pid)
-            raise CheckError(f"{app_name}: the document never took keyboard focus")
-        time.sleep(POLL_SECONDS)
+    except CheckError:
+        close_window(client, pid)
+        raise
     state.write_text(f"{bus_name} {pid}\n")
     print(f"{app_name}: a new document has keyboard focus; type into it now")
 
@@ -1499,7 +1473,7 @@ def reopen_history(address: str, app_name: str, package: str, expect_text: str) 
     """Open APP_NAME again on the document typed into before, require that it shows
     EXPECT_TEXT, then time the window action until History lists changes."""
     start = len(session_log_lines())
-    bus_name, pid = open_in_session(address, app_name)
+    bus_name, pid = open_in_session(address, app_name, package=package)
     client = AtspiClient(address, bus_name)
     try:
         startup = wait_for_log_line(
@@ -1578,7 +1552,9 @@ def check_described(address: str, state: Path, name: str, expected: str) -> None
     try:
         while time.monotonic() < deadline:
             try:
-                for path in client.named(client.tree(TYPING_TREE_NODE_LIMIT), name):
+                for path, label in app_labels(client).items():
+                    if label != name:
+                        continue
                     description = property_text(client.property(path, "Description"))
                     if description == expected:
                         print(f"{name!r} reads {expected!r}")
