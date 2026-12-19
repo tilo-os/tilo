@@ -1707,3 +1707,5 @@ d-yw4oueey = Entwurf für eine Nachricht an einen Agenten vorbereiten
     .doc = Eine Ansicht kann denselben privaten Entwurf wie im Chat öffnen, ohne dass du die Ansicht wechseln musst.
 
 d-yw4oueey-agent_id = Agenten-ID
+
+d-tmfq7yrv = Anhänge entfernen

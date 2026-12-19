@@ -392,10 +392,7 @@ view window(a: Assistant) {
     on show supervision "Supervision": set(place, "/supervision")
     on show models_and_keys "Models & keys": set(place, "/models")
     on show(s: chat.Skill): set(selected_skill, s).then(set(place, "/skills"))
-    on show(t: chat.Thread): chat
-        .prepare_thread_draft(chat.conversations, t)
-        .then(set(renaming_thread, .none))
-        .then(set(place, "/thread/{t.id()}"))
+    on show(t: chat.Thread): set(renaming_thread, .none).then(set(place, "/thread/{t.id()}"))
     let p = models.models
     if let why = unreadable(p) {
         ui.EmptyState(

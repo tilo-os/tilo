@@ -947,7 +947,7 @@ action new_direct_thread(
     let d = message_person(all, who)
     let title = if name.trim() == "" { std.say("New chat") } else { name.trim() }
     let thread = d.threads.insert(Thread(name: title))
-    all.drafts.insert(Draft(conversation: thread, body: RichText("")))
+    prepare_thread_draft(all, thread)
     thread
 }
 
@@ -1272,8 +1272,10 @@ opened action open_thread(t: Thread) {
 }
 
 /// Ensures the invoker has a draft for `t` when viewing a thread inline inside the channel drawer.
-action prepare_thread_draft(all: Conversations, t: Thread) {
-    if not all.drafts.any(d -> d.conversation == t and writes_in(d, invoker)) {
+action prepare_thread_draft(all: Conversations, t: Thread) -> Draft {
+    if let draft = draft_for(all, t, invoker) {
+        draft
+    } else {
         all.drafts.insert(Draft(conversation: t, body: RichText("")))
     }
 }
@@ -1379,8 +1381,8 @@ agents action send(
         )
     }
     if let d = draft {
-        d.body = RichText("")
-        d.files = []
+        clear_line(d)
+        if not d.files.is_empty() { clear_attachments(d) }
     }
     sent
 }
@@ -1418,6 +1420,10 @@ action attach_to_person(all: Conversations, who: Actor, files: List<File>) (
     attach_to(all, conv, files)
 }
 
+action clear_attachments(d: Draft) (icon: .x, label: "Remove attachments") {
+    d.files = []
+}
+
 /// Takes a file off the message a person is writing, before it is sent.
 action detach(d: Draft, file: File) (icon: .x, label: "Remove the file") {
     d.files = d.files.filter(f -> f.url() != file.url())
@@ -1440,7 +1446,7 @@ action send_with_files(
     let carried = if let writing = draft { writing.files } else { [] }
     let sent = send(to, body, reply_to: reply_to, attachments: carried)
     if let writing = draft {
-        writing.files = []
+        if not writing.files.is_empty() { clear_attachments(writing) }
     }
     sent
 }
@@ -1492,7 +1498,7 @@ action write_to(
     } else { attachments }
     let sent = send(d, body, reply_to: reply_to, attachments: carried)
     if let writing = draft {
-        writing.files = []
+        if not writing.files.is_empty() { clear_attachments(writing) }
     }
     sent
 }
