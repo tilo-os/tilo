@@ -18,12 +18,6 @@ mod cases {
     const SOURCE: &str = include_str!("../../../../apps/tl/store/app.tl");
     const VIEWS: &str = include_str!("../../../../apps/tl/store/views.tl");
 
-    /// The session app, as far as the Store needs it: opening an installed app.
-    const SESSION_SOURCE: &str = r#"app so.tilo.session "Session"
-action open_app(app_name: Text) {
-}
-"#;
-
     /// One Tilo app this workspace runs, with a newer version offered.
     const NOTES: &str = r#"{
       "identity": "so.tilo.notes", "name": "Notes", "summary": "Notes written together",
@@ -400,11 +394,11 @@ action open_app(app_name: Text) {
                 r#"{"installed": [], "refused": ""}"#,
             )
             .expect("the apps reading is set");
-            let session = App::compile(SESSION_SOURCE, &[]);
-            session.load(&rt);
+            let session = tilolang_tilo::platform::session_package().expect("the session package");
+            rt.load_foreign(session.clone()).expect("the session loads");
             let app = App::compile(
                 &format!("{SOURCE}\n{VIEWS}"),
-                &[session.meta().clone(), device_package, settings],
+                &[session, device_package, settings],
             );
             authority.trust(&app.load(&rt));
             let root = rt.create_root("Store").unwrap();
@@ -760,9 +754,30 @@ action open_app(app_name: Text) {
             m.call_root("read_flathub");
             let glade = m.app("org.gnome.Glade");
             let apps = ResourceRef::parse_id("session:apps", "so.tilo.device#Apps").unwrap();
+            use tilolang_tilo::dispatched::{CallLink, Dispatched};
+            use tilo_actions::remote::{InvokeArgument, InvokeRequest};
+
+            struct Session(Rc<RefCell<Vec<InvokeRequest>>>);
+            impl CallLink for Session {
+                fn send(&self, _: &str, request: InvokeRequest) -> Result<(), String> {
+                    self.0.borrow_mut().push(request);
+                    Ok(())
+                }
+            }
+
+            let requests = Rc::new(RefCell::new(Vec::new()));
+            let session = tilolang_tilo::platform::session_package().unwrap();
+            let mut callees = tilolang_tilo::call::Callees::default();
+            callees.apps.insert(session.app.clone(), session);
+            m.rt.set_foreign_invoker(Dispatched::new(
+                "studio".to_owned(),
+                Rc::new(callees),
+                Rc::default(),
+                Session(Rc::clone(&requests)),
+            ));
             for (entries, expected, absent) in [
                 (vec!["org.gnome.GladeExtra.desktop"], "Install", "Open"),
-                (vec!["org.gnome.Glade.desktop"], "Open", "Install"),
+                (vec!["org.gnome.Glade"], "Open", "Install"),
                 (vec![], "Install", "Open"),
             ] {
                 m.rt.set_reading(&apps, &serde_json::json!({
@@ -776,7 +791,21 @@ action open_app(app_name: Text) {
                     .collect::<Vec<_>>();
                 assert!(buttons.contains(&expected), "{buttons:?}");
                 assert!(!buttons.contains(&absent), "{buttons:?}");
+                if let Some(open) = button_key_opt(page.tree(), "Open") {
+                    page.fire(&open, "press").unwrap();
+                }
             }
+            let calls = requests.borrow();
+            let [call] = calls.as_slice() else {
+                panic!("expected one launch, got {}", calls.len());
+            };
+            assert_eq!(call.target.provider, tilo_actions::remote::SESSION_ACTIONS_PROVIDER);
+            assert_eq!(call.target.address.resource, "desktop:chrome");
+            assert_eq!(call.target.address.action, "open-app");
+            let InvokeArgument::Json(args) = &call.argument else {
+                panic!("Open takes named arguments")
+            };
+            assert_eq!(args.get("app").and_then(serde_json::Value::as_str), Some("host:org.gnome.Glade"));
         }
 
         phase a_flathub_app_s_page_reads_its_own_documents;

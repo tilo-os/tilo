@@ -68,6 +68,25 @@ impl Callees {
             // What the workspace's action registry offers, read and called by address: its
             // provider is the one the dispatch answers it under, not an app's.
             actions_call(meta, invocation)
+        } else if app == crate::platform::SESSION_APP
+            && matches!(invocation, Invocation::Action { target: None, .. })
+        {
+            // A window imports the session's description without a workspace
+            // record. Its loose actions name resources on the session provider.
+            static ADDRESSES: std::sync::LazyLock<Result<BTreeMap<String, String>, String>> =
+                std::sync::LazyLock::new(crate::platform::session_addresses);
+            let addresses = ADDRESSES
+                .as_ref()
+                .map_err(|why| Answered::Failed(why.clone()))?;
+            published_call(meta, invocation, addresses, |r| self.published_id(r)).map(|mut call| {
+                if let Some(fields) = call.as_object_mut() {
+                    fields.insert(
+                        "provider".into(),
+                        json!(tilo_actions::remote::SESSION_ACTIONS_PROVIDER),
+                    );
+                }
+                call
+            })
         } else if self.published.contains(app) {
             published_call(meta, invocation, &self.addresses, |r| self.published_id(r))
         } else if self.native.is(app) {
