@@ -1898,7 +1898,7 @@ view sub_agent_pane(
                     held,
                     .none,
                     said,
-                    unseen,
+                    unread_boundary(said, unseen, pending_scope == scope, invoker.principal()),
                     turn,
                     who,
                     scope,
@@ -2293,7 +2293,7 @@ view conversation(
                     held,
                     thread,
                     said,
-                    unseen,
+                    unread_boundary(said, unseen, pending_scope == scope, invoker.principal()),
                     if archived_view { .none } else { turn },
                     who,
                     scope,
@@ -2524,6 +2524,29 @@ view composer_bar(
             }
         }
     }
+}
+
+/// Keep a prompt and its arriving answer together. The marker still belongs to an
+/// older backlog, an unsolicited update or a conversation opened on another device.
+fn unread_boundary(
+    said: List<chat.Message>,
+    unseen: Option<chat.Message>,
+    sent_here: Bool,
+    me: Actor,
+) -> Option<chat.Message> {
+    if not sent_here or unseen == .none or said.len() < 2 or said.last() != unseen {
+        return unseen
+    }
+    if let answer = unseen {
+        if let prompt = answer.reply_to {
+            if answer.turn != ""
+                and said.at(said.len() - 2) == .some(prompt)
+                and created(prompt)?.who == me {
+                return .none
+            }
+        }
+    }
+    unseen
 }
 
 /// Shared virtualized message list for Assistant and sub-agent conversations (O(1) per row so

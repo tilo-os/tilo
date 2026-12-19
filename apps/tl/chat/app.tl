@@ -1331,14 +1331,18 @@ agents action send(
         }
         d: Direct => {
             let sent = d.messages.insert(m)
-            let from = invoker.principal()
-            for p in d.people.filter(p -> p != from and p.kind() == .person) {
-                notify(
-                    to: p,
-                    title: from.name() ?? phrase("tilolang-unnamed-member"),
-                    body: words.text,
-                    opens: d,
-                )
+            // An agent reserves a reply before it has words. A blank notification
+            // would interrupt the person for an answer they cannot read yet.
+            if turn == "" or not words.is_empty() or not carried.is_empty() {
+                let from = invoker.principal()
+                for p in d.people.filter(p -> p != from and p.kind() == .person) {
+                    notify(
+                        to: p,
+                        title: from.name() ?? phrase("tilolang-unnamed-member"),
+                        body: words.text,
+                        opens: d,
+                    )
+                }
             }
             sent
         }
