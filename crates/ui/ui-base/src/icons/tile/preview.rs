@@ -44,6 +44,24 @@ const TEXT: &[Layer] = &[
     (SKY, "M7 8H13V10H7Z"),
     (INK, "M7 12H17V13H7ZM7 15H17V16H7ZM7 18H14V19H7Z"),
 ];
+// A broad band survives at list size. At preview size the three
+// letters and folded end read separately against the page.
+const PDF: &[Layer] = &[
+    ([148, 32, 46, 255], "M2 18H5V21L2 19Z"),
+    (
+        [203, 47, 65, 255],
+        "M2 11Q2 10 3 10H18Q19 10 19 11V18Q19 19 18 19H3Q2 19 2 18Z",
+    ),
+    (
+        PAPER,
+        "M4 17V12H7Q8 12 8 13V14.5Q8 15.5 7 15.5H5.2V17ZM5.2 13V14.5H6.8V13Z",
+    ),
+    (
+        PAPER,
+        "M9 12H11Q13 12 13 14V15Q13 17 11 17H9ZM10.2 13V16H11Q11.8 16 11.8 15V14Q11.8 13 11 13Z",
+    ),
+    (PAPER, "M14 17V12H17.5V13H15.2V14H17V15H15.2V17Z"),
+];
 const AUDIO: &[Layer] = &[(
     [217, 55, 101, 255],
     "M10 9L17 7V16A2.2 2.2 0 1 1 15.5 14V10L11.5 11V18A2.2 2.2 0 1 1 10 16Z",
@@ -82,6 +100,7 @@ fn artwork(icon: Icon) -> Option<(&'static [Layer], &'static [Layer])> {
         Icon::Film | Icon::FileVideo => MOVIE,
         Icon::Table => DATA,
         Icon::FileText => TEXT,
+        Icon::FilePdf => PDF,
         Icon::FileCode => CODE,
         _ => return None,
     };
@@ -124,6 +143,7 @@ mod tests {
         for name in [
             "Originals",
             "draft.txt",
+            "proof.PdF",
             "sound.wav",
             "scene.mp4",
             "photo.JPG",

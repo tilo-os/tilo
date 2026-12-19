@@ -472,7 +472,12 @@ impl WebRender for ListRow {
             ctx.render_part("leading", out);
             out.push_str("</div>");
         } else if let Some(icon) = props.glyph() {
-            out.push_str("<span class=\"w-row-icon\">");
+            if props.file_icon {
+                out.push_str(r#"<span class="w-row-icon file-preview">"#);
+                tilo_ui_base::icons::tile::preview::write_svg(out, icon);
+            } else {
+                out.push_str(r#"<span class="w-row-icon">"#);
+            }
             out.push_str(&ctx.icon_svg(icon));
             out.push_str("</span>");
         } else if let Some(person) = props.avatar.as_ref() {
@@ -1197,7 +1202,7 @@ impl WebRender for IconWidget {
         };
         let icon = props.glyph();
         let size = props.size.unwrap_or_default();
-        let preview = size == crate::widget::IconSize::Preview;
+        let preview = size == crate::widget::IconSize::Preview || props.file_name.is_some();
         let scale = match size {
             crate::widget::IconSize::Small => "small",
             crate::widget::IconSize::Regular => "regular",

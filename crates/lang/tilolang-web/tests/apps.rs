@@ -3272,6 +3272,36 @@ fn files_marks_the_previewed_row_and_formats_its_modification_time() {
     assert!(
         body.contains(r#"data-list-value="~/Field guide/Field notes.txt" aria-current="true""#)
     );
+    // Each row keeps its own artwork and a stroke-only fallback for
+    // forced colours. In particular the PDF must not look like the text file.
+    let mut marks = std::collections::HashSet::new();
+    for file in [
+        "Field notes.txt",
+        "North inlet.csv",
+        "Marsh at dawn.wav",
+        "Print proof.pdf",
+    ] {
+        let row = body
+            .split_once(&format!(r#"data-list-value="~/Field guide/{file}""#))
+            .expect("file in the list")
+            .1
+            .split("data-list-value=")
+            .next()
+            .unwrap();
+        let leading = row
+            .split_once(r#"class="w-row-icon file-preview">"#)
+            .expect("file artwork")
+            .1
+            .split("</span>")
+            .next()
+            .unwrap();
+        assert!(
+            leading.contains("tilo-glyph"),
+            "no contrast fallback for {file}"
+        );
+        let mark = leading.split("</svg>").next().unwrap();
+        assert!(mark.contains("tile-mark") && marks.insert(mark), "{file}");
+    }
     let date = body
         .split_once("w-row-meta tone-neutral\">")
         .unwrap()

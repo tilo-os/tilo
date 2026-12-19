@@ -826,6 +826,25 @@ impl ListRowFace<'_> {
         );
     }
 
+    fn paint_row_icon(&self, ctx: &mut PaintCtx<'_>, icon: Icon, rect: Rect, ink: Color) {
+        // Keep the line height and text column of ordinary rows. A folded
+        // page occupies only two thirds of its view box, so let it use
+        // some of the space above and below the glyph.
+        if self.file_name
+            && !ctx.theme.colors_are_forced()
+            && !ctx.theme.tokens.colors.palette.high_contrast
+            && tilo_ui_base::icons::tile::preview::paint(
+                ctx.scene,
+                ctx.transform,
+                rect.inset(rect.width() / 6.0),
+                icon,
+            )
+        {
+            return;
+        }
+        icon.draw(ctx.scene, ctx.transform, rect, ink);
+    }
+
     fn paint_leading(&self, ctx: &mut PaintCtx<'_>, m: &RowMetrics, slot: Rect, under: Color) {
         let theme = ctx.theme;
         let Some(leading) = self.leading else {
@@ -834,7 +853,7 @@ impl ListRowFace<'_> {
         match leading {
             RowLeading::Icon(icon) => {
                 let r = Rect::from_center_size(slot.center(), (m.icon, m.icon));
-                icon.draw(ctx.scene, ctx.transform, r, theme.text_dim);
+                self.paint_row_icon(ctx, icon, r, theme.text_dim);
             }
             RowLeading::Avatar(face) => {
                 let side = slot.height();
@@ -866,9 +885,9 @@ impl ListRowFace<'_> {
                 let boxed = super::geometry::checkbox_box(slot, icon, m);
                 if let Some(icon) = icon {
                     let at = slot.x0 + m.icon + m.column_gap + m.icon / 2.0;
-                    icon.draw(
-                        ctx.scene,
-                        ctx.transform,
+                    self.paint_row_icon(
+                        ctx,
+                        icon,
                         Rect::new(
                             at - m.icon / 2.0,
                             slot.center().y - m.icon / 2.0,

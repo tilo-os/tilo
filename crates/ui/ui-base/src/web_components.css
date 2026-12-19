@@ -1546,11 +1546,11 @@ html, body {
 }
 .w-btn.tile:hover:not(:disabled) { background: rgb(255 255 255 / 12%); }
 .w-btn.tile:active:not(:disabled) { background: rgb(0 0 0 / 14%); }
-:is(.w-btn.tile,.w-icon.app-tile,.w-icon.file-preview) .tile-mark { width: 75%; height: 75%; flex: none; }
-:is(.w-btn.tile,.w-icon.app-tile,.w-icon.file-preview) .tile-mark + .tilo-glyph { display: none; }
+:is(.w-btn.tile,.w-icon.app-tile,.w-icon.file-preview,.w-row-icon.file-preview) .tile-mark { width: 75%; height: 75%; flex: none; }
+:is(.w-btn.tile,.w-icon.app-tile,.w-icon.file-preview,.w-row-icon.file-preview) .tile-mark + .tilo-glyph { display: none; }
 @media (forced-colors: active), (prefers-contrast: more) {
-  :is(.w-btn.tile,.w-icon.app-tile,.w-icon.file-preview) .tile-mark { display: none; }
-  :is(.w-btn.tile,.w-icon.app-tile,.w-icon.file-preview) .tile-mark + .tilo-glyph { display: block; }
+  :is(.w-btn.tile,.w-icon.app-tile,.w-icon.file-preview,.w-row-icon.file-preview) .tile-mark { display: none; }
+  :is(.w-btn.tile,.w-icon.app-tile,.w-icon.file-preview,.w-row-icon.file-preview) .tile-mark + .tilo-glyph { display: block; }
 }
 .w-btn:disabled { opacity: 0.45; cursor: default; }
 
@@ -2095,7 +2095,7 @@ button.w-change-mark {
    between the corner controls and keep its layout fixed on hover. */
 .w-grid > .w-card.interactive:has(> .w-hover-toolbar) {
   container: selectable-card / inline-size;
-  & .w-icon.file-preview {
+  & .w-icon.file-preview[data-icon-size="preview"] {
     --preview-size: clamp(48px, 26cqi, 62px);
     width: clamp(28px, 100cqi - 72px, var(--preview-size));
     height: var(--preview-size);
@@ -3019,6 +3019,10 @@ button.w-change-mark {
 .w-vlist > [data-list-value][aria-current] { background-color: var(--tilo-selected); }
 .w-vlist > [data-list-value] .w-row-val { min-width: 6ch; text-align: end; }
 .w-list-row.selected { background: var(--tilo-selected); }
+.w-row-icon.file-preview {
+  width: 16px; height: 16px; align-items: center; justify-content: center;
+  & > svg.tile-mark { width: 133.333%; height: 133.333%; }
+}
 .w-row-icon { display: inline-flex; color: var(--tilo-text-dim); flex-shrink: 0; }
 .w-row-main { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
 .w-row-title-line { display: flex; align-items: center; gap: 6px; min-width: 0; }

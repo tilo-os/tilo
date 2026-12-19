@@ -82,7 +82,7 @@ impl Described for IconWidget {
         let IconProps {
             icon: _,
             tile,
-            file_name: _,
+            file_name,
             size,
             secondary,
             accent,
@@ -91,6 +91,7 @@ impl Described for IconWidget {
         } = props;
         let mut widget = Self::new(icon).sized(size.unwrap_or_default());
         widget.props.tile = tile;
+        widget.props.file_name = file_name;
         let widget = match (tone, accent, secondary) {
             (Some(tone), _, _) => widget.tone(tone),
             (None, true, _) => widget.accent(),
@@ -115,6 +116,10 @@ impl Described for IconWidget {
             self.dirty = true;
         }
         self.set_glyph(props.glyph(), props.size.unwrap_or_default(), tint);
+        if self.props.file_name.is_some() != props.file_name.is_some() {
+            self.dirty = true;
+        }
+        self.props.file_name = props.file_name;
         self.set_description(props.description.filter(|it| !it.trim().is_empty()));
         true
     }

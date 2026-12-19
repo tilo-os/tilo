@@ -218,7 +218,7 @@ impl Widget for IconWidget {
             }
             return;
         }
-        if self.props.size == Some(IconSize::Preview)
+        if (self.props.size == Some(IconSize::Preview) || self.props.file_name.is_some())
             && !theme.colors_are_forced()
             && !theme.tokens.colors.palette.high_contrast
             && tilo_ui_base::icons::tile::preview::paint(

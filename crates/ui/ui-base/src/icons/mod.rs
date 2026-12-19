@@ -228,10 +228,13 @@ pub fn icon_for_path(path: &std::path::Path, is_dir: bool) -> Icon {
     if is_dir {
         return Icon::Folder;
     }
-    let ext = path
-        .extension()
-        .and_then(|e| e.to_str())
-        .map(str::to_ascii_lowercase);
+    let ext = path.extension().and_then(|e| e.to_str()).map(|ext| {
+        if ext.bytes().any(|b| b.is_ascii_uppercase()) {
+            std::borrow::Cow::Owned(ext.to_ascii_lowercase())
+        } else {
+            std::borrow::Cow::Borrowed(ext)
+        }
+    });
     match ext.as_deref() {
         Some(
             "png" | "jpg" | "jpeg" | "gif" | "bmp" | "webp" | "svg" | "ico" | "tif" | "tiff"
@@ -253,9 +256,10 @@ pub fn icon_for_path(path: &std::path::Path, is_dir: bool) -> Icon {
             | "lua" | "toml" | "json" | "yaml" | "yml" | "xml" | "html" | "htm" | "css" | "scss"
             | "sql",
         ) => Icon::FileCode,
-        Some(
-            "txt" | "md" | "markdown" | "rst" | "doc" | "docx" | "odt" | "rtf" | "pdf" | "tex",
-        ) => Icon::FileText,
+        Some("pdf") => Icon::FilePdf,
+        Some("txt" | "md" | "markdown" | "rst" | "doc" | "docx" | "odt" | "rtf" | "tex") => {
+            Icon::FileText
+        }
         _ => Icon::File,
     }
 }
