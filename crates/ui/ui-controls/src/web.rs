@@ -433,6 +433,9 @@ impl WebRender for TextInput {
             ctx.write_key_attr(out);
             write_feedback(out);
             out.push_str(" data-a=\"edit\"");
+            if props.entry && ctx.has_event("cancel") {
+                out.push_str(" data-entry-cancel");
+            }
             if ctx.has_event("submit") {
                 out.push_str(" data-submit=\"1\"");
             }

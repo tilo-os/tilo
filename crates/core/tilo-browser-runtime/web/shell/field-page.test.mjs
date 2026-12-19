@@ -759,7 +759,7 @@ test('submitting through a list entry again keeps its receiver and recovers a re
     const root = 'tl:so.tilo.tasks:root-tasks';
     function draw(text, pressed = []) {
       const body = '<input class="entry" type="text" data-record="' + root
-        + '" data-a="edit" data-k="entry" data-submit="1" value="' + text + '">';
+        + '" data-a="edit" data-k="entry" data-submit="1" data-entry-cancel value="' + text + '">';
       return JSON.stringify({ok:true, handle:1, body, pressed});
     }
     export function web_open_app() { return draw(''); }
@@ -767,6 +767,7 @@ test('submitting through a list entry again keeps its receiver and recovers a re
     export function web_act(_, raw) {
       const cmd = JSON.parse(raw);
       if (cmd.kind === 'edit') return draw(cmd.text);
+      if (cmd.event === 'cancel') return draw('');
       if (cmd.event !== 'submit') return '{"ok":true}';
       return draw('', [{resource:root, action:'new_task', argument:{title:cmd.value}, opens:true}]);
     }
@@ -806,6 +807,8 @@ test('submitting through a list entry again keeps its receiver and recovers a re
   await tab.send('Input.insertText', {text:'New draft'});
   await tab.evaluate('refuse()');
   await tab.waitFor('!!window.refused');
+  await tab.send('Input.dispatchKeyEvent', {type:'rawKeyDown', key:'Escape', autoRepeat:true});
+  await tab.send('Input.dispatchKeyEvent', {type:'keyUp', key:'Escape'});
   assert.equal(await tab.evaluate('document.activeElement.value'), 'New draft');
   assert.deepEqual(await tab.evaluate('sent'), ['Paper', 'Linen', 'Linen roll']
     .map(title => ['tl:so.tilo.tasks:root-tasks', title]));
@@ -7536,6 +7539,71 @@ test('list groups keep their folds through new rows and never count partial page
     return {initial,preserved,completed,partial};
   })()`);
   assert.deepEqual(result,{initial:[true,true,false],preserved:true,completed:true,partial:true});
+});
+
+test('Calendar quick entry cancels just its draft and submits separate lines', async t => {
+  const tab = await fixture(t, `
+    export default function init() {}
+    function draw(text) {
+      return JSON.stringify({ok:true, handle:1, body:
+        '<input type="text" class="w-input entry" data-record="root-calendar" data-k="line"'
+        + ' data-a="edit" data-submit="1" data-entry-cancel aria-label="New event" value="' + text + '">'});
+    }
+    export function web_open_app() { window.lines = []; window.events = []; return draw(''); }
+    export function web_act(_, raw) {
+      const cmd = JSON.parse(raw);
+      if (cmd.kind === 'edit') return draw(cmd.text);
+      events.push([cmd.key, cmd.event]);
+      if (cmd.key !== 'line') return '{"ok":true}';
+      if (cmd.event === 'submit') lines.push(cmd.value);
+      else if (cmd.event !== 'cancel') return '{"ok":false}';
+      return draw('');
+    }
+    export function web_close_app() {}
+  `);
+  await tab.evaluate(`(async () => {
+    const {mountTilolangApp} = await import('/shell/tilolang-view.mjs');
+    await new Promise(onReady => window.pane = mountTilolangApp({container:document.body,
+      appDir:'apps/tl/calendar', appId:'so.tilo.calendar', onReady}));
+    window.entry = pane.surface.querySelector('input.entry');
+    entry.focus();
+  })()`);
+  const press = async key => {
+    await tab.send('Input.dispatchKeyEvent', {type:'rawKeyDown', key});
+    await tab.send('Input.dispatchKeyEvent', {type:'keyUp', key});
+  };
+  await tab.send('Input.imeSetComposition', {text:'test', selectionStart:4, selectionEnd:4});
+  await press('Escape');
+  assert.deepEqual(await tab.evaluate('[document.activeElement === entry, events]'), [true, []]);
+  await tab.send('Input.imeSetComposition', {text:'', selectionStart:0, selectionEnd:0});
+  await tab.send('Input.insertText', {text:'Tentative rehearsal!'});
+  await tab.send('Input.dispatchKeyEvent', {type:'rawKeyDown', key:'Backspace', code:'Backspace', windowsVirtualKeyCode:8});
+  await tab.send('Input.dispatchKeyEvent', {type:'keyUp', key:'Backspace', code:'Backspace', windowsVirtualKeyCode:8});
+  assert.equal(await tab.evaluate('entry.value'), 'Tentative rehearsal');
+  await tab.send('Input.dispatchKeyEvent', {type:'rawKeyDown', key:'Escape', autoRepeat:true});
+  assert.deepEqual(await tab.evaluate('[entry.value, events]'), ['Tentative rehearsal', []]);
+
+  // A modal and an autocomplete own Escape before the underlying quick entry.
+  await tab.evaluate(`pane.surface.insertAdjacentHTML('beforeend',
+    '<div class="w-modal-backdrop"><div class="w-modal" data-k="dialog"></div></div>')`);
+  await press('Escape');
+  await tab.evaluate(`pane.surface.querySelector('.w-modal-backdrop').remove();
+    pane.surface.insertAdjacentHTML('beforeend', '<div class="w-autocomplete"><input data-k="find" data-ac-cancel="true"></div>');
+    pane.surface.querySelector('[data-k=find]').focus()`);
+  await press('Escape');
+  assert.deepEqual(await tab.evaluate('[entry.value, events]'),
+    ['Tentative rehearsal', [['dialog', 'dismiss'], ['find', 'cancel']]]);
+  await tab.evaluate('entry.focus()');
+  await press('Escape');
+  assert.deepEqual(await tab.evaluate('[entry.value, document.activeElement === entry, lines, events.at(-1)]'),
+    ['', false, [], ['line', 'cancel']]);
+  await tab.evaluate('entry.focus()');
+  for (const text of ['Lighting Friday 3pm', 'Doors Friday 6pm']) {
+    await tab.send('Input.insertText', {text});
+    await press('Enter');
+    assert.equal(await tab.evaluate('entry.value'), '');
+  }
+  assert.deepEqual(await tab.evaluate('lines'), ['Lighting Friday 3pm', 'Doors Friday 6pm']);
 });
 
 test('Calendar keeps busy weeks level and lets the keyboard explore dates before opening a day', async t => {

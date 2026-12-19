@@ -8531,6 +8531,19 @@ export function mountTilolangApp({
       });
       return;
     }
+    // Only the active quick entry can cancel its local draft. Menus, dialogs
+    // and autocomplete own Escape first. A held key must not clear a later edit.
+    if (ev.key === 'Escape' && ev.isTrusted && ev.target === doc.activeElement &&
+        ev.target.matches('input.entry[data-k][data-entry-cancel]:enabled:not([readonly])') &&
+        !ev.target.closest('form[data-form-id], .w-autocomplete') && !surface.querySelector('.w-modal-backdrop')) {
+      ev.preventDefault();
+      if (ev.repeat) return;
+      const field = ev.target;
+      const result = sendWebCmd({kind:'fire', level:field.dataset.lvl || 'root',
+        key:field.dataset.k, event:'cancel'});
+      if (result?.ok && !field.value && field === doc.activeElement) field.blur();
+      return;
+    }
     if (ev.key === 'Enter' && ev.target.matches?.('textarea[data-single-line]')) {
       ev.preventDefault();
       if (!ev.repeat) finishTitle(ev.target);

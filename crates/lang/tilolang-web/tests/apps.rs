@@ -279,6 +279,74 @@ fn compact_calendar_keeps_a_visible_title_when_switching_to_day() {
     tilolang_web::app_close(page);
 }
 
+fn check_calendar_entry(page: u32, html: &str) {
+    use serde_json::json;
+    fn entry(body: &str) -> &str {
+        body.split('<')
+            .find(|tag| tag.starts_with("input ") && tag.contains("data-entry-cancel"))
+            .expect("cancellable quick entry")
+    }
+    fn body(reply: &Json) -> &str {
+        reply
+            .get("body")
+            .and_then(Json::as_str)
+            .expect("Calendar HTML")
+    }
+    fn actions(reply: &Json) -> &[Json] {
+        reply
+            .get("pressed")
+            .and_then(Json::as_array)
+            .expect("Calendar action list")
+    }
+    let input = entry(html);
+    assert!(input.contains("data-submit") && input.contains("New event"));
+    let key = input
+        .split_once("data-k=\"")
+        .expect("key")
+        .1
+        .split_once('"')
+        .expect("end of key")
+        .0;
+    let act = |cmd: Json| {
+        let reply: Json =
+            serde_json::from_str(&tilolang_web::web_act(page, &cmd.to_string())).expect("reply");
+        assert!(
+            reply
+                .get("ok")
+                .and_then(Json::as_bool)
+                .expect("Calendar command status"),
+            "Calendar command failed: {:?}",
+            reply.get("message")
+        );
+        reply
+    };
+    let edit = |text| act(json!({"kind":"edit", "key":key, "mode":"edit", "text":text}));
+    let typed = edit("Tentative rehearsal");
+    assert!(entry(body(&typed)).contains("Tentative rehearsal"));
+    let cancelled = act(json!({"kind":"fire", "key":key, "event":"cancel"}));
+    assert!(
+        actions(&cancelled).is_empty(),
+        "cancel must issue no actions"
+    );
+    let clear = body(&cancelled);
+    assert!(entry(clear).contains(r#"value="""#));
+    assert!(!clear.contains("Tentative rehearsal"));
+    for line in ["Lighting Friday 3pm", "Doors Friday 6pm"] {
+        edit(line);
+        let sent = act(json!({"kind":"fire","key":key,"event":"submit","value":line}));
+        let calls = actions(&sent);
+        assert_eq!(calls.len(), 1);
+        let call = calls.first().expect("one quick add action");
+        assert_eq!(
+            call.get("action").expect("Calendar action name"),
+            "quick_add"
+        );
+        let argument = call.get("argument").expect("quick add argument");
+        assert_eq!(argument.get("line").expect("quick add line"), line);
+        assert!(entry(body(&sent)).contains(r#"value="""#));
+    }
+}
+
 #[test]
 fn calendar_week_opens_the_selected_day_and_its_recurring_event() {
     let files = files_json(&app_files());
@@ -298,6 +366,7 @@ fn calendar_week_opens_the_selected_day_and_its_recurring_event() {
         .expect("week action");
     let grid = fire(page, week);
     let html = grid["body"].as_str().expect("week");
+    check_calendar_entry(page, html);
     let index = html
         .split("class=\"w-timeline-col\"")
         .skip(1)
