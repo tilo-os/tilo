@@ -3,7 +3,7 @@
 //! intent and references; bytes come back the way they went in, in bounded
 //! pieces the agent asks for again at the offset the last piece ended at.
 use base64::Engine as _;
-use tilo_actions::remote::{ActionCallError, CONTENT_GETS_UNAVAILABLE, ContentGets};
+use tilo_actions::remote::{ActionCallError, CONTENT_GETS_UNAVAILABLE, ContentGets, ContentPiece};
 
 use super::{ActionProvider, Deserialize, McpServer, Value, json, parse};
 
@@ -22,7 +22,7 @@ pub(super) fn is_get_tool(name: &str) -> bool {
 pub(super) fn tool_definitions() -> Vec<Value> {
     vec![json!({
         "name": GET,
-        "description": "Download a workspace file by its tilo.content:<hash> reference (one an upload or an action answered with): answers the bytes, base64, at offset, up to 393216 a call; call again at next_offset for the rest.",
+        "description": "Download a workspace file by its tilo.content:<hash> reference. Each call returns up to 393216 bytes encoded as base64. Pass next_offset as the next byte offset until it is absent. Decode each piece before joining the bytes.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -115,27 +115,103 @@ impl<H: ActionProvider + Send + Sync + 'static> McpServer<H> {
             .await
             .map_err(|_| "the content could not be read".to_owned())?
             .map_err(refusal)?;
-        let bytes = base64::engine::general_purpose::STANDARD.encode(&piece.bytes);
-        let given = piece.bytes.len();
-        let answer = json!({
-            "content": content,
-            "offset": piece.offset,
-            "length": given,
-            "size": piece.size,
-            "bytes": bytes,
-        });
-        let end = piece
-            .offset
-            .saturating_add(u64::try_from(given).unwrap_or(u64::MAX));
-        let hint = if end < piece.size {
-            format!(
-                "the next bytes are at offset {end}, {} of {}: call {GET} again with offset {end}",
-                piece.size.saturating_sub(end),
-                piece.size
-            )
-        } else {
-            format!("that is all of it: {} bytes", piece.size)
+        download_answer(&content, &piece)
+    }
+}
+
+fn download_answer(content: &str, piece: &ContentPiece) -> Result<(Value, String), String> {
+    let end = u64::try_from(piece.bytes.len())
+        .ok()
+        .and_then(|length| piece.offset.checked_add(length))
+        .filter(|end| *end <= piece.size && (*end > piece.offset || *end == piece.size))
+        .ok_or_else(|| "the content returned an incomplete or invalid piece".to_owned())?;
+    let bytes = base64::engine::general_purpose::STANDARD.encode(&piece.bytes);
+    let given = piece.bytes.len();
+    let mut answer = json!({
+        "content": content,
+        "offset": piece.offset,
+        "length": given,
+        "size": piece.size,
+        "bytes": bytes,
+    });
+    let hint = if end < piece.size {
+        answer
+            .as_object_mut()
+            .ok_or("invalid download answer")?
+            .insert("next_offset".into(), json!(end));
+        format!(
+            "the next bytes are at offset {end}, {} of {}: call {GET} again with offset {end}",
+            piece.size.saturating_sub(end),
+            piece.size
+        )
+    } else {
+        format!("that is all of it: {} bytes", piece.size)
+    };
+    let text = format!("{answer} {hint}");
+    Ok((answer, text))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{ContentPiece, Value, download_answer, json};
+    use base64::Engine as _;
+
+    fn check_piece(answer: &Value, text: &str, piece: &ContentPiece, next: Option<u64>) {
+        assert!(text.starts_with(&format!("{answer} ")));
+        assert_eq!(answer.get("offset"), Some(&json!(piece.offset)));
+        assert_eq!(answer.get("length"), Some(&json!(piece.bytes.len())));
+        assert_eq!(answer.get("size"), Some(&json!(piece.size)));
+        assert_eq!(answer.get("next_offset").cloned(), next.map(Value::from));
+    }
+
+    #[test]
+    fn download_continuation_uses_absolute_bytes_in_both_answers()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let mut joined = Vec::new();
+        for (offset, bytes, next) in [
+            (0, b"A\xc3".as_slice(), Some(2)),
+            (2, b"\xa9B".as_slice(), Some(4)),
+            (4, b"C".as_slice(), None),
+            (5, b"".as_slice(), None),
+        ] {
+            let piece = ContentPiece {
+                size: 5,
+                offset,
+                bytes: bytes.to_vec(),
+            };
+            let (answer, text) = download_answer("caption", &piece)?;
+            check_piece(&answer, &text, &piece, next);
+            joined.extend(
+                base64::engine::general_purpose::STANDARD.decode(
+                    answer
+                        .get("bytes")
+                        .and_then(Value::as_str)
+                        .ok_or("missing bytes")?,
+                )?,
+            );
+        }
+        if joined != "AéBC".as_bytes() {
+            return Err("decoded bytes did not reconstruct the caption".into());
+        }
+        for bytes in [b"".as_slice(), b"AB".as_slice()] {
+            let piece = ContentPiece {
+                size: u64::try_from(bytes.len())?,
+                offset: 0,
+                bytes: bytes.to_vec(),
+            };
+            let (answer, text) = download_answer("caption", &piece)?;
+            check_piece(&answer, &text, &piece, None);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn download_continuation_rejects_a_stalled_piece() {
+        let stalled = ContentPiece {
+            size: 5,
+            offset: 2,
+            bytes: Vec::new(),
         };
-        Ok((answer.clone(), format!("{answer} {hint}")))
+        assert!(download_answer("caption", &stalled).is_err());
     }
 }
