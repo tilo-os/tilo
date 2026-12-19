@@ -192,6 +192,7 @@ action insert_block(n: Note, kind: Text) (
 /// Moves a note to a place in the tree: at the end of `parent`'s own, or where `before` stands.
 action move_to(nb: Notebook, moved: Note, parent: Option<Note>, before: Option<Note>) (
     label: "Move to",
+    group: "Move",
 ) {
     require not within(nb.notes, parent, moved) and not within(nb.notes, before?.parent, moved) "A note cannot go inside itself"
     if let b = before {
@@ -203,7 +204,7 @@ action move_to(nb: Notebook, moved: Note, parent: Option<Note>, before: Option<N
 
 /// Moves a note to just after `n` and every note under it: the place a drop after a row asks
 /// for, which names the row it lands after rather than the row after that one.
-action move_after(nb: Notebook, moved: Note, n: Note) (label: "Move to") {
+action move_after(nb: Notebook, moved: Note, n: Note) (label: "Move after", group: "Move") {
     require not within(nb.notes, n, moved) "A note cannot go inside itself"
     nb.notes.place(moved, .parent, after: n)
 }
