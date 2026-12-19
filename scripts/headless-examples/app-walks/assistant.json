@@ -15,19 +15,18 @@
   "steps": [
     {
       "id": "setup",
-      "said": "Open Assistant with no model set up: it asks for one in the window",
+      "said": "Open Assistant and inspect the available models",
       "ops": [
         {"theme": false},
         {"serve": {"model-providers": true}},
         {"launch": true},
         {"wait_for": "window"},
         {"wait_for": "actions"},
-        {
-          "must": {
-            "see": ["Connect your assistant", {"prefix": "ChatGPT"}, {"prefix": "GitHub Copilot"}, {"prefix": "Claude"}, {"prefix": "Gemini"}, "Other provider or API key"],
-            "within": 20
-          }
-        },
+        {"must": {"see": ["What would you like to do?", "Ask anything", "Choose a model"], "within": 20}},
+        {"click_any": [{"prefix": "Choose a model"}]},
+        {"must": {"see": ["Connect a model", "Continue with ChatGPT", "GitHub Copilot", "Claude", "Gemini", "Other provider or API key"], "within": 20}},
+        {"key": "Escape"},
+        {"must": {"see": ["Ask anything", "Choose a model"], "within": 20}},
         {"targets": true}
       ],
       "dark": true,
@@ -55,8 +54,8 @@
         {"do": ["tilo.models", "models", "add-model", {"provider": {"served": "provider.id"}, "model": "fake-model"}]},
         {"do": ["tilo.models", "models", "add-model", {"provider": {"served": "provider.id"}, "model": "fake-model-pro"}]},
         {"do": ["tilo.models", "models", "set-default", {"provider": {"served": "provider.id"}, "model": "fake-model"}]},
-        {"must": {"see": ["Your assistant is almost ready", "Set up the assistant"], "within": 20}},
-        {"click_any": [{"prefix": "Set up the assistant"}]},
+        {"must": {"see": ["Ask anything", "Start chat"], "within": 20}},
+        {"click_any": [{"prefix": "Start chat"}]},
         {"must": {"see": ["What can I do for you?", "Assigned work", "Ask your assistant"], "within": 40}},
         {"click_any": [{"prefix": "Models & keys"}]},
         {"click_any": [{"prefix": "Manage Fake"}]},
@@ -66,10 +65,6 @@
         {"type": "sk-fake-api-walk"},
         {"press": {"in_window": "Save key"}},
         {"must_not": {"see": [{"prefix": "Save key"}]}},
-        {"click_any": [{"prefix": "Ask a question"}]},
-        {"must": {"see": ["Plan my Tilo setup", "Who can see the files I bring over?"], "within": 20}},
-        {"click_any": [{"prefix": "Plan my Tilo setup"}]},
-        {"must": {"see": ["Assign checklist in this workspace", "Give Assistant a task", "Ask a question"], "within": 40}},
         {"click_any": [{"prefix": "Ask a question"}]},
         {
           "must": {
@@ -140,19 +135,13 @@
       "budget_ms": 120000
     },
     {
-      "id": "setup_checklist",
-      "said": "Review the setup request, assign it once and find the task in the live Tasks view",
+      "id": "live_tasks",
+      "said": "Check the live Tasks view still shows the original task and has picked up the new one",
       "ops": [
-        {"select_row": "Assigned work"},
-        {"must": {"see": ["Assign checklist in this workspace", "Draft a Tilo setup checklist", {"prefix": "Show me how to back up"}], "within": 20}},
-        {"click_any": [{"prefix": "Assign checklist in this workspace"}]},
-        {"must_not": {"see": ["Assign checklist in this workspace"], "within": 30}},
-        {"select_row": "Main chat"},
-        {"must": {"see": ["Ask your assistant"], "within": 20}},
         {"scroll": {"dy": 300, "at": "Switched to fake-model-pro"}},
-        {"must": {"see": ["Live Task Board", "Draft a Tilo setup checklist", {"prefix": "Show me how to back up"}], "within": 30}}
+        {"must": {"see": ["Live Task Board", "Buy milk", "Review Q4"], "within": 30}}
       ],
-      "budget_ms": 90000
+      "budget_ms": 40000
     },
     {
       "id": "dark",
