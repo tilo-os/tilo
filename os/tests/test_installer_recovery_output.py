@@ -2,6 +2,7 @@
 from pathlib import Path
 import os
 import shutil
+import signal
 import subprocess
 import tempfile
 import unittest
@@ -254,6 +255,12 @@ class RecoveryOutput(unittest.TestCase):
                 self.assertFalse(events.exists())
 
     def test_planned_recovery(self):
+        # Background runners can leave SIGINT ignored across exec. Bash cannot
+        # trap a signal ignored at startup, even in a new session. A caught
+        # signal returns to its default disposition when the child execs.
+        if signal.getsignal(signal.SIGINT) == signal.SIG_IGN:
+            previous = signal.signal(signal.SIGINT, signal.default_int_handler)
+            self.addCleanup(signal.signal, signal.SIGINT, previous)
         cases = dict(success=0, vault=53, busy=53, close_failed=53, lost_ack=54,
                      held=53, held_boot=53, mounts_unknown=53, devices_unknown=53,
                      incomplete=53, TERM_uncertain=143,
