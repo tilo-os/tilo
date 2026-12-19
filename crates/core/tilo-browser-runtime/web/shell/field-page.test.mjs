@@ -4060,6 +4060,73 @@ test('a style menu stays below its tool without disturbing toolbar paging', asyn
   assert.equal(await tab.evaluate('document.activeElement === styleTool'), true);
 });
 
+test('desktop windows stand above the wallpaper and the bar respects reduced transparency', async t => {
+  const tab = await fixture(t);
+  const css = readFileSync(new URL('../../../../ui/ui-base/src/web_components.css', import.meta.url), 'utf8');
+  const media = async features => tab.send('Emulation.setEmulatedMedia', {features:[
+    {name:'prefers-reduced-motion',value:'reduce'}, ...features,
+  ]});
+  await media([]);
+  const result = await tab.evaluate(`(() => {
+    const style = document.createElement('style');
+    style.textContent = ${JSON.stringify(css)} + ':root {--tilo-base:#ddd;--tilo-ground:white;' +
+      '--tilo-wallpaper:linear-gradient(to bottom right,#ddd,#ccc);--tilo-window-radius:19px;' +
+      '--tilo-floating-edge:#ddd;--tilo-floating-ground:white;--tilo-glass:#ffffffaa;' +
+      '--tilo-glass-filter:blur(12px);--tilo-window-edge:#444;--tilo-window-focus:#078;}';
+    document.head.appendChild(style);
+    document.body.innerHTML = '<div class="w-backdrop" data-ground="wallpaper"></div>' +
+      '<div class="w-chrome-body" data-edge="top" data-glass><div class="w-row">' +
+      '<div class="w-menu-wrap open"><button>File</button><div class="w-menu-popup" role="menu">' +
+      '<button class="w-menu-item">Save</button></div></div></div></div>' +
+      '<section class="w-window-frame" data-square-leading style="height:180px;isolation:isolate"><button>Open</button></section>';
+    const frame = document.querySelector('section');
+    const wall = getComputedStyle(document.querySelector('.w-backdrop'));
+    const rest = getComputedStyle(frame).boxShadow;
+    frame.querySelector('button').focus();
+    const front = getComputedStyle(frame);
+    const menu = document.querySelector('[role=menu]');
+    const rect = menu.getBoundingClientRect();
+    const hit = menu.contains(document.elementFromPoint(rect.left + 30, rect.bottom - 10));
+    window.barStyle = () => getComputedStyle(document.querySelector('.w-chrome-body'),'::before');
+    return [wall.backgroundImage.startsWith('linear-gradient'),wall.backgroundColor !== front.backgroundColor,
+      front.borderTopLeftRadius,front.borderTopRightRadius,front.boxShadow !== rest,
+      getComputedStyle(frame,'::after').opacity,barStyle().backdropFilter,hit];
+  })()`);
+  assert.deepEqual(result, [true,true,'0px','19px',true,'1','blur(12px)',true]);
+  await media([{name:'prefers-reduced-transparency',value:'reduce'}]);
+  assert.deepEqual(await tab.evaluate('[barStyle().backdropFilter,barStyle().backgroundColor]'),
+    ['none','rgb(255, 255, 255)']);
+  await media([{name:'forced-colors',value:'active'}]);
+  assert.deepEqual(await tab.evaluate(`[getComputedStyle(document.querySelector('.w-backdrop')).backgroundImage,
+    getComputedStyle(document.querySelector('section')).outlineWidth]`), ['none','2px']);
+});
+
+test('menu arrows skip folded commands and Escape returns to their group', async t => {
+  const html = '<div class="w-menu-wrap open"><button>File</button><div class="w-menu-popup" role="menu">' +
+    '<details class="w-menu-group"><summary>Make</summary><button disabled>Unavailable</button>' +
+    '<button>Task</button></details><button>Copy link</button></div></div>';
+  const tab = await fixture(t, `
+    export default function init() {}
+    export function web_open_app() {
+      return JSON.stringify({ok:true, handle:1, body:${JSON.stringify(html)}, css:''});
+    }
+    export function web_close_app() {}
+  `);
+  const path = await tab.evaluate(`(async () => {
+    const {mountTilolangApp} = await import('/shell/tilolang-view.mjs');
+    await new Promise(onReady => window.pane = mountTilolangApp({container:document.body,
+      appDir:'apps/tl/shell', appId:'so.tilo.shell', client:{onChanges(){return ()=>{};}}, onReady}));
+    pane.surface.querySelector('summary').focus();
+    const steps = ['ArrowDown','ArrowUp','ArrowRight','Escape','ArrowDown'].map(key => {
+      document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{key,bubbles:true,cancelable:true}));
+      return document.activeElement.textContent;
+    });
+    pane.dispose();
+    return steps;
+  })()`);
+  assert.deepEqual(path, ['Copy link','Make','Task','Make','Copy link']);
+});
+
 test('a strip keeps the document footer and the last tool reachable under a shared header', async t => {
   const css = readFileSync(new URL('../../../../ui/ui-base/src/web_components.css', import.meta.url), 'utf8');
   const buttons = Array.from({length:14}, (_,i) => '<button class="w-btn">' + i + '</button>').join('');

@@ -17,6 +17,26 @@ fn rgba(color: Color) -> String {
     format!("rgba({r},{g},{b},{:.3})", f32::from(a) / 255.0)
 }
 
+fn shadows(layers: &[crate::tokens::Shadow]) -> String {
+    layers
+        .iter()
+        .rev()
+        .flat_map(|layer| {
+            let outline = layer
+                .outline
+                .map(|o| format!("0 0 0 {}px {}", o.width, rgba(o.color)));
+            let blur = format!(
+                "0 {}px {}px {}",
+                layer.offset_y,
+                layer.blur,
+                rgba(layer.color)
+            );
+            outline.into_iter().chain(Some(blur))
+        })
+        .collect::<Vec<_>>()
+        .join(",")
+}
+
 /// `text` safe in an element's content and in a quoted attribute.
 #[must_use]
 pub fn escape(text: &str) -> String {
@@ -330,23 +350,34 @@ pub fn theme_css(theme: &Theme) -> String {
     for (i, color) in colors.presence.colors.iter().enumerate() {
         let _ = write!(presence_props, "--tilo-presence-{i}:{};", rgba(*color));
     }
-    let lift = crate::surface::floating_lift(theme)
-        .iter()
-        .rev()
-        .flat_map(|layer| {
-            let outline = layer
-                .outline
-                .map(|o| format!("0 0 0 {}px {}", o.width, rgba(o.color)));
-            let blur = format!(
-                "0 {}px {}px {}",
-                layer.offset_y,
-                layer.blur,
-                rgba(layer.color)
-            );
-            outline.into_iter().chain(Some(blur))
-        })
-        .collect::<Vec<_>>()
-        .join(",");
+    let lift = shadows(&crate::surface::floating_lift(theme));
+    let window = shadows(&[tokens.elevation.window]);
+    let (near, far) = crate::part_paint::wallpaper::ground_stops(theme);
+    let glass = theme.chrome_material(crate::tokens::ChromeMaterial::Glass);
+    // CSS blur cannot limit the luminance of the sampled wallpaper as
+    // the native compositor does. Keep at least the theme's material tint.
+    let min_tint = f32::from(colors.surfaces.material.to_rgba8().a) / 255.0;
+    let glass_tint = glass.tint().max(min_tint);
+    let glass_filter = if glass.translucent() && glass_tint < 1.0 {
+        format!("blur({}px) saturate({})", glass.blur(), glass.saturation())
+    } else {
+        "none".to_owned()
+    };
+    let desktop = format!(
+        "--tilo-wallpaper:linear-gradient(to bottom right,{},{});--tilo-window-radius:{}px;--tilo-window-lift:{window};--tilo-window-edge:{};--tilo-window-focus:{};--tilo-scrim:{};--tilo-glass:{};--tilo-glass-filter:{glass_filter};",
+        rgba(near),
+        rgba(far),
+        tokens.radii.tile,
+        rgba(theme.window_edge()),
+        rgba(theme.window_focus_on_content()),
+        rgba(
+            colors
+                .surfaces
+                .scrim
+                .multiply_alpha(colors.surfaces.scrim_strength)
+        ),
+        rgba(ground.multiply_alpha(glass_tint)),
+    );
     let floating = format!(
         "--tilo-floating-ground:{};--tilo-floating-radius:{}px;--tilo-menu-rule:{};--tilo-icon-stroke:{}px;--tilo-floating-lift:{lift};--tilo-material:{};--tilo-material-blur:{}px;",
         rgba(ground),
@@ -391,7 +422,7 @@ pub fn theme_css(theme: &Theme) -> String {
         rgba(crate::chrome::panel_border(theme)),
     );
     format!(
-        ":root{{color-scheme:{look};{motion_props}{menu_props}--tilo-hover:{};--tilo-press:{};--tilo-selected:{};--tilo-selected-hover:{};--tilo-selection-tint:{};--tilo-base:{};--tilo-ground:{};--tilo-sidebar:{};--tilo-inspector:{};--tilo-content-edge:{};--tilo-raised:{};--tilo-overlay:{};--tilo-text:{};--tilo-text-dim:{};--tilo-text-tertiary:{};--tilo-border:{};--tilo-focus:{};--tilo-accent:{};--tilo-accent-ink:{};--tilo-accent-hover:{};--tilo-accent-pressed:{};--tilo-on-accent:{};--tilo-radius:{:.1}px;--tilo-control-radius:{}px;--tilo-item-radius:{}px;{type_roles}}}",
+        ":root{{color-scheme:{look};{motion_props}{desktop}{menu_props}--tilo-hover:{};--tilo-press:{};--tilo-selected:{};--tilo-selected-hover:{};--tilo-selection-tint:{};--tilo-base:{};--tilo-ground:{};--tilo-sidebar:{};--tilo-inspector:{};--tilo-content-edge:{};--tilo-raised:{};--tilo-overlay:{};--tilo-text:{};--tilo-text-dim:{};--tilo-text-tertiary:{};--tilo-border:{};--tilo-focus:{};--tilo-accent:{};--tilo-accent-ink:{};--tilo-accent-hover:{};--tilo-accent-pressed:{};--tilo-on-accent:{};--tilo-radius:{:.1}px;--tilo-control-radius:{}px;--tilo-item-radius:{}px;{type_roles}}}",
         tint(content, true, false),
         tint(content, false, true),
         rgba(colors.intent.selection),

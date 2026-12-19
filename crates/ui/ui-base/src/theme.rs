@@ -671,6 +671,16 @@ impl Theme {
         self.tokens.colors.window_edge()
     }
 
+    /// The focused edge painted inside a window must contrast with its content.
+    pub fn window_focus_on_content(&self) -> Color {
+        let colors = &self.tokens.colors;
+        colors.ink_on(
+            colors.surfaces.content,
+            colors.window_edge_focused(),
+            crate::tokens::colors::NON_TEXT_MIN_CONTRAST,
+        )
+    }
+
     /// The same theme in a workspace whose temperature is `hue` (OKLCH degrees). Only the
     /// neutral material's hue moves — never its chroma, so a palette with chroma 0 (the
     /// default dark) shows no temperature at all, and the light palette, pure grey until
@@ -1614,6 +1624,15 @@ mod tests {
             {
                 use crate::a11y::relative_luminance;
                 for t in ALL_PRESETS_FOR_TEST.iter().map(|f| f()) {
+                    let contrast = crate::a11y::contrast_ratio(
+                        t.window_focus_on_content(),
+                        t.tokens.colors.surfaces.content,
+                    );
+                    assert!(
+                        contrast >= crate::tokens::colors::NON_TEXT_MIN_CONTRAST - 0.01,
+                        "{}: the active window edge has {contrast:.2}:1 contrast",
+                        t.name
+                    );
                     let ground = t.tokens.colors.surfaces.base;
                     let seen = crate::tokens::colors::composite(t.window_edge(), ground);
                     let moved = (relative_luminance(seen) - relative_luminance(ground)).abs();

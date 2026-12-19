@@ -7630,6 +7630,14 @@ export function mountTilolangApp({
       navigateStrip(ev, group, ':scope > button.w-seg', vertical, true);
       if (ev.defaultPrevented) return;
     }
+    const group = ev.target.closest?.('details.w-menu-group');
+    if (group && (ev.key === 'ArrowRight' || (group.open && (ev.key === 'ArrowLeft' || ev.key === 'Escape')))) {
+      ev.preventDefault();
+      ev.stopPropagation();
+      group.open = ev.key === 'ArrowRight';
+      group.querySelector(group.open ? 'button:enabled' : 'summary')?.focus();
+      return;
+    }
     if (ev.key === 'Escape') {
       const openOverflow = surface.querySelector('details.w-overflow-menu[open]');
       const nested = openOverflow?.querySelector('.w-menu-wrap.open > button');
@@ -7677,7 +7685,8 @@ export function mountTilolangApp({
     if (ev.key === 'ArrowDown' || ev.key === 'ArrowUp') {
       const menu = surface.querySelector('.w-menu-wrap.open > .w-menu-popup, .w-menu-popup[data-menu-for]')
         ?? surface.querySelector('details.w-overflow-menu[open] > .w-menu-popup');
-      const items = menu ? [...menu.querySelectorAll('button:not(:disabled)')] : [];
+      const items = menu ? [...menu.querySelectorAll('button:enabled, .w-menu-group > summary')]
+        .filter(item => !item.matches('details.w-menu-group:not([open]) button')) : [];
       if (items.length > 0) {
         ev.preventDefault();
         const idx = items.indexOf(doc.activeElement);

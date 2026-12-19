@@ -1396,6 +1396,7 @@ fn desktop_and_calculator_keep_their_specialized_controls_on_the_page() {
     );
     assert_eq!(desktop["ok"], true, "{}", desktop["message"]);
     let body = desktop["body"].as_str().expect("a body");
+    assert!(body.contains(r#"data-ground="wallpaper""#));
     let bar = body
         .split_once("class=\"w-window-bar\"")
         .expect("the window bar")
@@ -1408,6 +1409,23 @@ fn desktop_and_calculator_keep_their_specialized_controls_on_the_page() {
     let dock = body.split_once("w-drag-run").expect("a dock").1;
     assert!(dock.matches("w-magnify tiled").count() >= 4);
     assert!(dock.matches("tile-mark").count() >= 4);
+    let file = body
+        .split("<button ")
+        .filter_map(|tag| tag.split_once("</button>").map(|(button, _)| button))
+        .find(|tag| tag.contains(">File<"))
+        .and_then(|tag| tag.split_once(r#"data-k=""#))
+        .and_then(|(_, key)| key.split('"').next())
+        .expect("File menu");
+    let cmd = serde_json::json!({"kind":"menu_toggle","key":file});
+    let opened: Json =
+        serde_json::from_str(&tilolang_web::web_act(handle(&desktop), &cmd.to_string()))
+            .expect("open File");
+    let make = opened["body"]
+        .as_str()
+        .and_then(|body| body.split_once(">Make</span></summary>"))
+        .and_then(|(_, rows)| rows.split_once("</details>"))
+        .expect("commands for making something from the note");
+    assert!(make.0.contains(">Task<") && make.0.contains(r#"data-ev="choose""#));
     assert!(tilolang_web::app_close(handle(&desktop)));
 
     let calculator = open(

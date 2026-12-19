@@ -24,8 +24,67 @@ use vello::peniko::{Color, ImageData, ImageFormat};
 
 #[cfg(test)]
 use super::material::Material;
-#[cfg(test)]
 use crate::theme::Theme;
+
+/// High enough that a dark desktop reads as dark rather than blue, short of 1.0 so each theme
+/// still tints its own ground.
+const GROUND_NEUTRALITY: f32 = 0.72;
+
+/// The dark desktop's fall toward the far corner: enough to read as depth across a whole screen.
+const GROUND_FALLOFF_DARK: f32 = 0.82;
+
+/// How far a light desktop falls toward its own ink at the far corner: a share small enough that
+/// the page still reads as light paper, never a grey wall.
+const GROUND_FALL_LIGHT: f32 = 0.10;
+
+/// The shell's own ground, corner to corner: the theme's desktop surface, falling away toward the
+/// far corner. Both ends are the *same* ground, one lit and one fallen away, so the ramp reads as
+/// a surface catching light, not two materials. A light page keeps its temperature and its light:
+/// it eases only a little toward the ink it keeps its contrast against, where a dark one settles
+/// toward neutral and darkens by its own shade.
+#[must_use]
+pub fn ground_stops(theme: &Theme) -> (Color, Color) {
+    let colors = &theme.tokens.colors;
+    let base = colors.surfaces.base;
+    // A dark theme's ground settles toward neutral and falls away from its own shade; a light
+    // page keeps its temperature and its light, easing only a little toward the ink it keeps its
+    // contrast against.
+    if colors.palette.dark {
+        let base = settle_toward_neutral(base, GROUND_NEUTRALITY);
+        (base, shade(base, GROUND_FALLOFF_DARK))
+    } else {
+        let far = crate::tokens::colors::mix8(base, colors.text_primary, GROUND_FALL_LIGHT);
+        (base, far)
+    }
+}
+
+/// `color` eased `amount` of the way to its own luminance, leaving its alpha as it was.
+#[expect(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    reason = "a colour channel, 0 to 255, rounded and clamped before it is a byte again"
+)]
+fn settle_toward_neutral(color: Color, amount: f32) -> Color {
+    let byte = |channel: f32| (channel.round().clamp(0.0, 255.0)) as u8;
+    let [red, green, blue, alpha] = color.to_rgba8().to_u8_array();
+    let luma = 0.2126 * f32::from(red) + 0.7152 * f32::from(green) + 0.0722 * f32::from(blue);
+    let mix_amount = amount.clamp(0.0, 1.0);
+    let eased = |channel: u8| byte(f32::from(channel) + (luma - f32::from(channel)) * mix_amount);
+    Color::from_rgba8(eased(red), eased(green), eased(blue), alpha)
+}
+
+/// `color` darkened by `factor`, its alpha as it was.
+#[expect(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    reason = "a colour channel, 0 to 255, rounded and clamped before it is a byte again"
+)]
+fn shade(color: Color, factor: f32) -> Color {
+    let byte = |channel: f32| (channel.round().clamp(0.0, 255.0)) as u8;
+    let scale = |channel: u8| byte(f32::from(channel) * factor.clamp(0.0, 1.0));
+    let [red, green, blue, alpha] = color.to_rgba8().to_u8_array();
+    Color::from_rgba8(scale(red), scale(green), scale(blue), alpha)
+}
 
 const MAX_EDGE: u32 = 512;
 

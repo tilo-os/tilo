@@ -3714,6 +3714,18 @@ button.w-change-mark {
   gap: 8px;
 }
 .w-menu-item:hover { background: var(--tilo-hover); }
+.w-menu-group {
+  flex: none;
+  & > summary { list-style: none; }
+  & > summary::-webkit-details-marker { display: none; }
+  & > summary::after {
+    content: ""; width: 6px; height: 6px; margin-inline: auto 4px;
+    border-block-start: 1.5px solid; border-inline-end: 1.5px solid;
+    transform: rotate(45deg);
+  }
+  &[open] > summary::after { transform: rotate(135deg); }
+  & > button { width: 100%; padding-inline-start: 24px; }
+}
 .w-menu-sep { height: 1px; background: var(--tilo-menu-rule, var(--tilo-border)); margin: 4px 6px; }
 
 .w-modal-backdrop {
@@ -4141,12 +4153,54 @@ button.w-quote-lines:hover .w-quote-body { color: inherit; }
   color: var(--tilo-text-dim); font-size: 13px;
 }
 
+/* Older shell pages omit the default wallpaper's ground attribute. */
+.w-backdrop { background-color: var(--tilo-base); }
+.w-backdrop:is([data-ground="wallpaper"], :not([data-ground])) {
+  background-image: var(--tilo-wallpaper, none);
+}
+.w-backdrop[data-ground="trusted"] {
+  background-image: linear-gradient(color-mix(in srgb, var(--tilo-focus) 12%, transparent), transparent 55%);
+}
+.w-backdrop[data-ground="scrim"] { background-color: var(--tilo-scrim); }
+@media (forced-colors: active) {
+  .w-backdrop[data-ground], .w-backdrop:not([data-ground]) { background-image: none; }
+}
+
 /* A backdrop is the full-bleed layer behind the workspace. */
 .w-layer:has(> .w-backdrop) > .w-col:nth-child(2):not([data-at]) {
   inset: 0; height: 100%; align-items: stretch; justify-content: start;
 }
 .w-layer:has(> .w-backdrop) > .w-row:nth-child(2):not([data-at]) {
   inset: 0; height: 100%; align-items: center; justify-content: center;
+}
+/* Paint the bar under its controls. A filter on the bar itself would
+   make it the containing block for menus positioned against the viewport. */
+.w-chrome-body:not([data-reserve], :has(.w-magnify)) {
+  position: relative; isolation: isolate;
+  &:has(.w-menu-wrap.open) { z-index: 60; }
+  & .w-menu-wrap.open > .w-menu-popup {
+    box-sizing: border-box;
+    max-height: calc(min(100dvh, var(--dock-height, 100dvh)) - 64px);
+    overscroll-behavior: contain;
+    & .w-menu-item { box-sizing: border-box; flex: none; min-height: 26px; padding-block: 4px; }
+    & .w-menu-item:not(:has(> svg))::before { content: ""; flex: none; width: 16px; }
+    & .w-menu-item > svg { flex: none; width: 16px; height: 16px; }
+    @media (pointer: coarse) { & .w-menu-item { min-height: 44px; } }
+  }
+  --bar-rule: inset 0 -1px var(--tilo-floating-edge, var(--tilo-border));
+  &[data-edge="bottom"] { --bar-rule: inset 0 1px var(--tilo-floating-edge, var(--tilo-border)); }
+  &[data-edge="leading"] { --bar-rule: inset -1px 0 var(--tilo-floating-edge, var(--tilo-border)); }
+  &[data-edge="trailing"] { --bar-rule: inset 1px 0 var(--tilo-floating-edge, var(--tilo-border)); }
+  &::before {
+    content: ""; position: absolute; inset: 0; pointer-events: none; z-index: -1;
+    background: var(--tilo-floating-ground); box-shadow: var(--bar-rule);
+    border-radius: inherit;
+  }
+  &.rounded {
+    border-radius: var(--tilo-floating-radius, 18px);
+    --bar-rule: inset 0 0 0 1px var(--tilo-floating-edge, var(--tilo-border)), var(--tilo-floating-lift);
+  }
+  & > .w-row { min-height: 32px; box-sizing: border-box; padding-inline: 6px; }
 }
 .w-chrome-body:not(:has(.w-magnify)) { flex: 1; min-width: 0; }
 .w-chrome-body:not(:has(.w-magnify)) > .w-drag-run {
@@ -4222,8 +4276,7 @@ button.w-quote-lines:hover .w-quote-body { color: inherit; }
   position: absolute; box-sizing: border-box; pointer-events: none; border-radius: var(--tilo-radius, 12px);
   border: 1.5px solid var(--tilo-accent); background: var(--tilo-selection-tint);
 }
-/* A fixed desktop confines the frames themselves. Let the 42px blur
-   and its 16px drop fade across the gap above a floating dock. */
+/* Let the window shadows fade across the gap above a floating dock. */
 .w-layer:has(> .w-map[data-fixed]),
 .w-map.canvas[data-fixed] {
   overflow: clip;
@@ -4249,14 +4302,18 @@ button.w-quote-lines:hover .w-quote-body { color: inherit; }
 .w-drop-target > .w-window-frame[data-fill] { flex: 1 1 0%; }
 .w-window-frame, .w-canvas-place { display: flex; flex-direction: column; min-height: 0; }
 .w-window-frame, .w-place-body {
-  overflow: hidden; border-radius: var(--tilo-radius, 14px); background: var(--tilo-base);
-  box-shadow: 0 0 0 1px var(--tilo-border), 0 2px 5px #0000000a, 0 10px 30px #00000012;
-  transition: box-shadow var(--tilo-fade, 120ms) ease;
+  overflow: hidden; background: var(--tilo-ground);
+  border-radius: var(--tilo-window-radius, 14px);
+  --window-shadow: var(--tilo-window-lift, 0 2px 16px #0002);
+  --window-edge: 0 0 0 1px var(--tilo-window-edge, var(--tilo-border));
+  --window-active: var(--window-shadow), var(--tilo-floating-lift, 0 12px 32px #0002);
+  box-shadow: var(--window-shadow), var(--window-edge);
+  @media (prefers-reduced-motion: no-preference) { transition: box-shadow var(--tilo-fade, 120ms) ease; }
 }
 .w-window-frame[data-square-leading] { border-top-left-radius: 0; border-bottom-left-radius: 0; }
 .w-window-frame[data-square-trailing] { border-top-right-radius: 0; border-bottom-right-radius: 0; }
 .w-window-frame:is(.focused, :focus-within) {
-  box-shadow: 0 4px 10px #0000000d, 0 16px 42px #0000001c;
+  box-shadow: var(--window-active);
 }
 /* The strip clips at its bounds. Draw the active edge over the content,
    entirely inside the frame, including at a square display edge. */
@@ -4266,7 +4323,7 @@ button.w-quote-lines:hover .w-quote-body { color: inherit; }
   inset: 0;
   border-radius: inherit;
   pointer-events: none;
-  box-shadow: inset 0 0 0 1.5px var(--tilo-accent);
+  box-shadow: inset 0 0 0 1.5px var(--tilo-window-focus, var(--tilo-accent));
   opacity: 0;
 }
 .w-window-frame:is(.focused, :focus-within)::after { opacity: 1; }
@@ -4274,7 +4331,13 @@ button.w-quote-lines:hover .w-quote-body { color: inherit; }
   .w-window-frame::after { transition: opacity var(--tilo-fade, 120ms) ease; }
 }
 .w-canvas-place:focus-within > .w-place-body {
-  box-shadow: 0 0 0 1.5px var(--tilo-accent), 0 4px 10px #0000000d, 0 16px 42px #0000001c;
+  box-shadow: 0 0 0 1.5px var(--tilo-window-focus, var(--tilo-accent)), var(--window-active);
+}
+@media (forced-colors: active) {
+  .w-window-frame, .w-place-body { outline: 1px solid CanvasText; outline-offset: -1px; }
+  .w-window-frame:is(.focused, :focus-within), .w-canvas-place:focus-within > .w-place-body {
+    outline: 2px solid Highlight; outline-offset: -2px;
+  }
 }
 .w-window-bar, .w-place-controls {
   display: flex; align-items: center; justify-content: end; gap: 6px; padding: 0 8px;
@@ -5361,15 +5424,28 @@ dialog.w-emoji-pane {
   border-radius: 20px / calc(20px / var(--dock-stretch, 1));
   transform: translateY(var(--dock-offset, 0px)) scaleY(var(--dock-stretch, 1));
 }
+/* The bar, dock and editor preview all use the person's chosen finish. */
+:is(.w-chrome-body, .w-edge-preview)[data-glass] {
+  --glass-face: var(--tilo-glass, var(--tilo-material, var(--tilo-raised)));
+  --glass-filter: var(--tilo-glass-filter, blur(var(--tilo-material-blur, 24px)) saturate(145%));
+}
+@media (prefers-reduced-transparency: reduce), (forced-colors: active) {
+  :is(.w-chrome-body, .w-edge-preview)[data-glass] {
+    --glass-face: var(--tilo-floating-ground, Canvas);
+    --glass-filter: none;
+  }
+}
+.w-chrome-body[data-glass]:not([data-reserve], :has(.w-magnify))::before,
 .w-chrome-body[data-glass].rounded:has(.w-magnify)::before,
 .w-chrome-body[data-glass]:not(.rounded):has(.w-magnify) {
-  background: var(--tilo-material, var(--tilo-raised));
+  background: var(--glass-face);
 }
 /* Keep the backdrop at its original scale. Clipping the glass to the
    moving rim avoids stretching the wallpaper and resampling the blur. */
+.w-chrome-body[data-glass]:not([data-reserve], :has(.w-magnify))::before,
 .w-chrome-body[data-glass]:not(.rounded):has(.w-magnify),
 .w-chrome-body[data-glass].rounded:has(.w-magnify)::after {
-  backdrop-filter: blur(var(--tilo-material-blur, 24px)) saturate(145%);
+  backdrop-filter: var(--glass-filter);
 }
 .w-chrome-body[data-glass].rounded:has(.w-magnify)::after {
   content: ""; position: absolute; pointer-events: none; z-index: -2;
@@ -5945,8 +6021,8 @@ dialog.w-emoji-pane {
   box-shadow: var(--tilo-floating-lift); border: 2px solid var(--tilo-accent);
   &.rounded { border-radius: 20px; }
   &[data-glass] {
-    background: var(--tilo-material, var(--tilo-raised));
-    backdrop-filter: blur(var(--tilo-material-blur, 24px)) saturate(145%);
+    background: var(--glass-face);
+    backdrop-filter: var(--glass-filter);
   }
   &[data-edge="bottom"] { translate: -50% -100%; --enter-y: 10px; }
   &[data-edge="top"] { translate: -50% 0; --enter-y: -10px; }

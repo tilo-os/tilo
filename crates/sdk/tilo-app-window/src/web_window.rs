@@ -2171,6 +2171,36 @@ impl WebNodeHost<'_> {
         }
     }
 
+    // Keep each command's event and key on the actual button. Only the
+    // disclosure of consecutive commands in one group is local to the page.
+    fn render_menu_rows(&self, children: &[&Node], out: &mut String) {
+        fn group(node: &Node) -> Option<&str> {
+            if component_name(&node.kind) != Some("MenuItem") {
+                return None;
+            }
+            node.props
+                .get("group")
+                .and_then(wire_text)
+                .filter(|s| !s.is_empty())
+        }
+        for run in children.chunk_by(|a, b| group(a) == group(b)) {
+            let name = run.first().and_then(|row| group(row));
+            if let Some(name) = name {
+                let _ = write!(
+                    out,
+                    r#"<details class="w-menu-group"><summary class="w-menu-item"><span>{}</span></summary>"#,
+                    escape(name)
+                );
+            }
+            for row in run {
+                self.render_child(row, out);
+            }
+            if name.is_some() {
+                out.push_str("</details>");
+            }
+        }
+    }
+
     fn part_children(&self, part: &str) -> Vec<&Node> {
         let mut named: Vec<&Node> = Vec::new();
         for child in &self.node.children {
@@ -2240,6 +2270,10 @@ impl WebHost for WebNodeHost<'_> {
             return;
         }
         let children = self.part_children(part);
+        if part == "items" && component_name(&self.node.kind) == Some("MenuButton") {
+            self.render_menu_rows(&children, out);
+            return;
+        }
         if component_name(&self.node.kind) == Some("NavList") {
             self.window
                 .render_nav_node_refs(self.level, Some(self.node), &children, out);

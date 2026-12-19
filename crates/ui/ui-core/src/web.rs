@@ -2082,7 +2082,14 @@ impl WebRender for DropTarget {
 
 impl WebRender for Backdrop {
     fn render_web(props: BackdropProps, ctx: &mut WebRenderCtx<'_>, out: &mut String) {
+        use crate::widget::BackdropGround;
         out.push_str("<div class=\"w-backdrop\"");
+        out.push_str(match props.ground.unwrap_or_default() {
+            BackdropGround::Wallpaper => r#" data-ground="wallpaper""#,
+            BackdropGround::Trusted => r#" data-ground="trusted""#,
+            BackdropGround::Scrim => r#" data-ground="scrim""#,
+            BackdropGround::SignIn => r#" data-ground="sign-in""#,
+        });
         ctx.write_key_attr(out);
         if let Some(l) = props.label.as_deref() {
             let _ = write!(out, " aria-label=\"{}\"", escape(l));
