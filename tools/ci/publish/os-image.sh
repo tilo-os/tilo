@@ -163,8 +163,16 @@ install_board_disk() {
     command -v rpm2archive >/dev/null || dnf install -y --setopt=install_weak_deps=False /usr/bin/rpm2archive
   elif [[ -n $config ]]; then
     rockchip=$board
-    size=16G loader=$scratch/rockchip-loader
-    bash tools/ci/publish/rockchip-tools.sh
+    size=16G
+    if [[ -n ${TILO_ROCKCHIP_LOADER:-} ]]; then
+      # Same pin and FIT checks as a local build, without a compiler in this VM.
+      loader=$TILO_ROCKCHIP_LOADER
+      [[ -s $loader/pins.sha256 ]] || die "$board: missing Rockchip loader in $loader"
+      command -v fdtget >/dev/null || dnf install -y --setopt=install_weak_deps=False dtc
+    else
+      loader=$scratch/rockchip-loader
+      bash tools/ci/publish/rockchip-tools.sh
+    fi
   fi
   rpm -q dosfstools btrfs-progs systemd-container binutils qemu-img >/dev/null 2>&1 \
     || dnf install -y --setopt=install_weak_deps=False dosfstools btrfs-progs systemd-container binutils qemu-img >/dev/null

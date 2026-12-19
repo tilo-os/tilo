@@ -8243,10 +8243,18 @@ name = "os-rockchip-loader-{board}"
 # The assembler installs build tools from Fedora mirrors.
 egress = { to = ["0.0.0.0/0", "::/0"] }
 run = """
-bash tools/ci/publish/rockchip-tools.sh &&
-bash os/dev/build-orangepi-uboot.sh /tmp/loader {board} &&
+set -eu
+bash tools/ci/publish/rockchip-tools.sh
+bash os/dev/build-orangepi-uboot.sh /tmp/loader {board}
 fdtget -l /tmp/loader/u-boot.itb /configurations
+# Keep the build tree on local scratch. Export the checked pair and its sources.
+out=/target/os/aarch64/loaders/{board}
+mkdir -p "$out/src"
+cd /tmp/loader
+cp idbloader.img u-boot.itb pins.sha256 LICENSE.rkbin "$out/"
+cp src/*.tar.gz "$out/src/"
 """
+outputs = ["/target/os/aarch64/loaders/{board}/**"]
 image = { check = "os-assembler-aarch64", path = "/target/os/aarch64/assembler/oci" }
 requires = ["arch=aarch64"]
 isolation = "vm"
@@ -8300,7 +8308,29 @@ git = true
 timeout_secs = 10800
 default = false
 [check.matrix]
-board = ["lenovo-83ed", "lenovo-21n1-lcd", "lenovo-21n1-oled", "dell-xps13-9345", "orangepi-3b-v1-1", "orangepi-3b-v2-1", "orangepi-5", "orangepi-5-plus", "orangepi-5-max", "orangepi-5-ultra", "rock-5b", "raspberry-pi-4b", "raspberry-pi-400", "raspberry-pi-cm4-io", "raspberry-pi-5", "raspberry-pi-5-d0"]
+board = [
+  { board = "lenovo-83ed", boot = "uefi" },
+  { board = "lenovo-21n1-lcd", boot = "uefi" },
+  { board = "lenovo-21n1-oled", boot = "uefi" },
+  { board = "dell-xps13-9345", boot = "uefi" },
+  { board = "orangepi-3b-v1-1", boot = "rockchip" },
+  { board = "orangepi-3b-v2-1", boot = "rockchip" },
+  { board = "orangepi-5", boot = "rockchip" },
+  { board = "orangepi-5-plus", boot = "rockchip" },
+  { board = "orangepi-5-max", boot = "rockchip" },
+  { board = "orangepi-5-ultra", boot = "rockchip" },
+  { board = "rock-5b", boot = "rockchip" },
+  { board = "raspberry-pi-4b", boot = "pi" },
+  { board = "raspberry-pi-400", boot = "pi" },
+  { board = "raspberry-pi-cm4-io", boot = "pi" },
+  { board = "raspberry-pi-5", boot = "pi" },
+  { board = "raspberry-pi-5-d0", boot = "pi" },
+]
+
+[[check.matrix.set]]
+when = { boot = "rockchip" }
+needs = ["image-rpms-aarch64", "rpm-snapshot-aarch64", "os-board-base-aarch64", "os-assets-boards", "signing-tools", "os-rockchip-loader-{board}"]
+env = { TILO_ROCKCHIP_LOADER = "/target/os/aarch64/loaders/{board}" }
 
 # Unsigned development disks only. Keep these out of the publication matrix.
 [[check]]
