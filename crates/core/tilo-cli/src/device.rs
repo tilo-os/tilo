@@ -620,7 +620,11 @@ pub fn revoke(which: &str, why: Why, yes: bool) -> Result<ExitCode> {
 /// `tilo device local-person`: the account on this device that is its person, as the daemon
 /// recorded when that account made or restored them, as `NAME UID:GID`. Exits 2 when several
 /// are, for a person to say which, and 1 when none is yet or the accounts cannot be read.
-pub fn local_person(identity_root: &std::path::Path, passwd: Option<&std::path::Path>) -> ExitCode {
+pub fn local_person(
+    identity_root: &std::path::Path,
+    passwd: Option<&std::path::Path>,
+    require_owner_cert: bool,
+) -> ExitCode {
     let text = match passwd {
         Some(path) => {
             std::fs::read_to_string(path).with_context(|| format!("read {}", path.display()))
@@ -638,10 +642,27 @@ pub fn local_person(identity_root: &std::path::Path, passwd: Option<&std::path::
     let profile = identity_root.join("state");
     let found = text.and_then(|text| {
         let people = tilo_api::daemon::admission::recorded_accounts(&profile)?;
-        Ok(regular_accounts(&text)
+        let accounts = regular_accounts(&text)
             .into_iter()
             .filter(|account| people.get(&account.uid).is_some_and(|person| person.device))
-            .collect::<Vec<_>>())
+            .collect::<Vec<_>>();
+        // Keep ambiguous accounts ambiguous. A stale record for the same Unix account
+        // must not start Files for a different person after a restore. Only check for
+        // publication here. Files verifies the certificate and the device before use.
+        if require_owner_cert && let [account] = accounts.as_slice() {
+            let paths = tilo_device_identity::IdentityPaths::under(identity_root);
+            let Some((owner, path)) = paths.owner_and_cert()? else {
+                bail!("the device has no owner yet");
+            };
+            anyhow::ensure!(
+                people.get(&account.uid).is_some_and(|p| p.person == owner)
+                    && path
+                        .symlink_metadata()
+                        .is_ok_and(|m| m.is_file() && m.len() > 0),
+                "the recorded account has no owner certificate filed"
+            );
+        }
+        Ok(accounts)
     });
     match found.as_deref() {
         Ok([account]) => {
@@ -784,6 +805,74 @@ pub fn rollout(cmd: RolloutCmd) -> Result<ExitCode> {
 mod tests {
     use super::*;
     use std::io::{BufRead as _, BufReader, Write as _};
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn store_preparation_recovers_only_a_skipped_files_start() {
+        use tilo_test_env::SpawnUnderEnvLock as _;
+
+        let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../../os/tests/store_volume.sh");
+        let result = std::process::Command::new("bash")
+            .arg(fixture)
+            .arg("--owner-only")
+            .output_locked()
+            .unwrap();
+        assert!(result.status.success(), "{result:?}");
+        let report = String::from_utf8(result.stdout).unwrap();
+        assert!(report.contains("only a skipped start is recovered"));
+        assert!(report.contains("a disabled trigger"));
+        assert!(report.contains("a rejected queue request"));
+    }
+
+    #[test]
+    fn a_skipped_files_start_needs_the_recorded_persons_own_certificate_path() {
+        use std::fs;
+        let scratch = tempfile::tempdir().unwrap();
+        let root = scratch.path();
+        let paths = tilo_device_identity::IdentityPaths::under(root);
+        let passwd = root.join("passwd");
+        fs::write(&passwd, "cy:x:1002:1002::/home/cy:/bin/bash\n").unwrap();
+        let record = tilo_api::daemon::admission::person_record(&root.join("state"), 1002);
+        fs::create_dir_all(record.parent().unwrap()).unwrap();
+        let owner = [0x30; 32];
+        let other = [0x31; 32];
+        let account = |person: [u8; 32]| {
+            fs::write(
+                &record,
+                json!({"device": true, "person": hex::encode(person)}).to_string(),
+            )
+            .unwrap();
+        };
+        account(owner);
+        let ready = || local_person(root, Some(&passwd), true) == ExitCode::SUCCESS;
+        assert_eq!(local_person(root, Some(&passwd), false), ExitCode::SUCCESS);
+        assert!(!ready());
+        fs::create_dir_all(paths.user_pubkey.parent().unwrap()).unwrap();
+        fs::create_dir_all(paths.certs_dir()).unwrap();
+        let filed = paths.device_cert_for_user(&owner);
+        let unrelated = paths.device_cert_for_user(&other);
+        fs::write(&unrelated, b"fixture").unwrap();
+        fs::write(&paths.user_pubkey, other).unwrap();
+        assert!(!ready());
+        fs::write(&paths.user_pubkey, owner).unwrap();
+        assert!(!ready());
+        fs::write(&filed, b"").unwrap();
+        assert!(!ready());
+        fs::remove_file(&filed).unwrap();
+        std::os::unix::fs::symlink(&unrelated, &filed).unwrap();
+        assert!(!ready());
+        fs::remove_file(&filed).unwrap();
+        fs::write(&filed, b"fixture").unwrap();
+        assert!(ready());
+        account(other);
+        assert!(!ready());
+        account(owner);
+        fs::write(&paths.user_pubkey, [0x30; 33]).unwrap();
+        assert!(!ready());
+        fs::write(&paths.user_pubkey, owner).unwrap();
+        assert!(ready());
+    }
 
     #[test]
     fn a_paired_computer_does_not_ask_an_ssh_login_for_another_ticket() {

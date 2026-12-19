@@ -599,6 +599,9 @@ enum DeviceCmd {
         /// The accounts, in passwd format; default `getent passwd`.
         #[arg(long, value_name = "FILE")]
         passwd: Option<std::path::PathBuf>,
+        /// Require that account to be the current owner with a certificate filed.
+        #[arg(long)]
+        require_owner_cert: bool,
     },
     /// What runs now, what starts next, and what this device can go back to.
     Status {
@@ -1645,7 +1648,12 @@ fn run_system(cmd: DeviceCmd) -> Result<ExitCode> {
         DeviceCmd::LocalPerson {
             identity_root,
             passwd,
-        } => Ok(device::local_person(&identity_root, passwd.as_deref())),
+            require_owner_cert,
+        } => Ok(device::local_person(
+            &identity_root,
+            passwd.as_deref(),
+            require_owner_cert,
+        )),
         DeviceCmd::Rollout { cmd } => device::rollout(cmd),
         DeviceCmd::Clean {
             only,

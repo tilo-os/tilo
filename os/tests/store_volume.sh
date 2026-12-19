@@ -4,6 +4,7 @@
 # after it. Runs from a source tree:
 #
 #   bash os/tests/store_volume.sh
+#   bash os/tests/store_volume.sh --owner-only   (fictional accounts, kind=none, stubbed tools)
 #
 # The unprivileged part always runs. With root (or passwordless sudo) and loop
 # devices it also builds a whole-disk encrypted layout on a sparse loop disk
@@ -31,7 +32,7 @@ MIB=$((1024 * 1024))
 # ESP 512 MiB + /boot 1 GiB + 1 MiB lead-in + 1 MiB backup GPT.
 RESERVED=$((512 * MIB + GIB + 2 * MIB))
 
-tmp="$(mktemp -d)"
+tmp="$(mktemp -d)" || exit 1
 cleanup_steps=()
 cleanup() {
   local i
@@ -46,6 +47,9 @@ run_root() { if [ "$(id -u)" -eq 0 ]; then "$@"; else sudo -n "$@"; fi; }
 
 value_of() { printf '%s\n' "$1" | sed -n "s/^$2=//p"; }
 
+if [ "${1:-}" = --owner-only ]; then
+  trap 'rm -rf -- "$tmp"' EXIT
+else
 # --- whole-disk split ---------------------------------------------------------
 check_split() {
   local disk_gib="$1" want_store="$2" out root store usable
@@ -154,6 +158,8 @@ else
   bad "install-config accepts a malformed owner or UUID"
 fi
 
+fi
+
 # --- who the local person is ----------------------------------------------------
 # A device with several accounts: the person is the account the daemon
 # recorded as theirs (`tilo device local-person`), never the greeter's
@@ -167,7 +173,6 @@ ensure_env() {
     TILO_STORE_LOGINCTL="${LOGINCTL_STUB:-/bin/false}" \
     TILO_STORE_SYSTEMCTL="${SYSTEMCTL_STUB:-/bin/false}" "$helper" ensure > "$root/log" 2>&1
 }
-me="$(id -un)"
 device_id=61fd5d11de98fe19ddba9ae2149dd14abb8c3c8c72473bb787b0f1552f751241
 # A root with accounts ada (1000), bob (1001), cy (1002) and dee (1003), each
 # of whose identity registries names the device's identity, and an identity
@@ -259,14 +264,27 @@ done
 cat > "$tmp/systemctl-restart" <<'SH'
 #!/bin/bash
 printf '%s\n' "$*" >>"$TILO_TEST_SYSTEMCTL_CALLS"
-[ "$1" = is-active ] && exit 0
-exit 0
+case "$*" in
+  'is-active --quiet fs.service') [ "${TILO_TEST_STATE:-active}" = active ] ;;
+  'is-active --quiet fs-identity.path') [ "${TILO_TEST_WATCHING:-yes}" = yes ] ;;
+  'is-enabled --quiet '*) [ "$3" != "${TILO_TEST_DISABLED:-}" ] ;;
+  'show --all -p LoadState -p ActiveState -p ConditionResult -p ConditionTimestampMonotonic -p ActiveEnterTimestampMonotonic fs.service')
+    echo "LoadState=${TILO_TEST_LOAD:-loaded}"
+    echo "ActiveState=${TILO_TEST_STATE:-active}"
+    echo "ConditionResult=${TILO_TEST_CONDITION:-yes}"
+    echo "ConditionTimestampMonotonic=${TILO_TEST_WHEN:-91000}"
+    echo "ActiveEnterTimestampMonotonic=${TILO_TEST_ENTER:-0}"
+    exit "${TILO_TEST_QUERY_EXIT:-0}" ;;
+  '--no-block try-restart fs.service') exit 0 ;;
+  '--no-block --job-mode=fail start fs.service') exit "${TILO_TEST_QUEUE_EXIT:-0}" ;;
+  *) exit 1 ;;
+esac
 SH
 chmod 0755 "$tmp/systemctl-restart"
 r="$(new_root after-signin "cy 1002:1002" 0)"
 printf 'kind=none\n' > "$r/etc/tilo/store-volume.conf"
-printf 'TILO_FS_BACKEND_ARGS="--backend=fuse"\n' > "$r/run/fs.env" 2>/dev/null || {
-  mkdir -p "$r/run"; printf 'TILO_FS_BACKEND_ARGS="--backend=fuse"\n' > "$r/run/fs.env"; }
+mkdir -p "$r/run"
+printf '%s\n' "$fuse_line" > "$r/run/fs.env"
 if TILO_TEST_SYSTEMCTL_CALLS="$tmp/systemctl.calls" SYSTEMCTL_STUB="$tmp/systemctl-restart" ensure_env "$r" \
    && [ "$(cat "$r/run/fs.env")" = "$(fuse_for 1002:1002)" ] \
    && grep -Fqx -- '--no-block try-restart fs.service' "$tmp/systemctl.calls"; then
@@ -275,13 +293,81 @@ else
   bad "the sign-in's preparation did not hand its backend to the running daemon: $(cat "$r/log" 2>/dev/null)"
 fi
 # Nothing changed (the same answer as an earlier run): no restart.
-rm -f "$tmp/systemctl.calls"
+: > "$tmp/systemctl.calls"
 if TILO_TEST_SYSTEMCTL_CALLS="$tmp/systemctl.calls" SYSTEMCTL_STUB="$tmp/systemctl-restart" ensure_env "$r" \
    && ! grep -Fq 'try-restart' "$tmp/systemctl.calls"; then
   ok "a preparation that announces what the daemon already runs restarts nothing"
 else
   bad "an unchanged backend restarted fs.service"
 fi
+
+# The boot attempt was skipped before a certificate existed. The seat can
+# already have announced the same owner, so fs.env need not change at sign-in.
+check_start() {
+  local state=$1 condition=$2 expected=$3
+  : > "$tmp/systemctl.calls"
+  TILO_TEST_STATE="$state" TILO_TEST_CONDITION="$condition" \
+    TILO_TEST_SYSTEMCTL_CALLS="$tmp/systemctl.calls" SYSTEMCTL_STUB="$tmp/systemctl-restart" \
+    ensure_env "$r" || return 1
+  [ "$(grep -F -- '--no-block' "$tmp/systemctl.calls" || true)" = "$expected" ]
+}
+# The real local-person command checks the recorded person and their
+# certificate path together. Here it reports publication separately from
+# the account used to prepare the store.
+mv "$r/tilo" "$r/account"
+cat > "$r/tilo" <<'SH'
+#!/bin/bash
+case "${7:-}" in
+  '') ;;
+  --require-owner-cert) [ "${TILO_TEST_FILED:-no}" = yes ] || exit 1 ;;
+  *) exit 1 ;;
+esac
+exec "$4/../account" "$@"
+SH
+chmod 0755 "$r/tilo"
+start='--no-block --job-mode=fail start fs.service'
+if check_start inactive no ''; then
+  ok "an account without its own certificate does not start Files"
+else
+  bad "Files started before provisioning"
+fi
+export TILO_TEST_FILED=yes
+printf 'kind=none\nowner=dee\n' > "$r/etc/tilo/store-volume.conf"
+if check_start inactive no ''; then
+  ok "a different configured owner does not recover the skipped start"
+else
+  bad "Files started for the wrong account"
+fi
+printf 'kind=none\n' > "$r/etc/tilo/store-volume.conf"
+if check_start inactive no "$start" \
+   && [ "$(cat "$r/run/fs.env")" = "$(fuse_for 1002:1002)" ] \
+   && check_start inactive no "$start" \
+   && check_start active yes '' && check_start inactive yes '' \
+   && check_start failed no '' && check_start activating no '' \
+   && check_start deactivating no '' && check_start inactive unknown ''; then
+  ok "only a skipped start is recovered after provisioning, even with unchanged owner"
+else
+  bad "Files did not recover a skipped start or interfered with a running, stopped or failed service"
+fi
+if TILO_TEST_LOAD=masked check_start inactive no '' \
+   && TILO_TEST_WHEN=0 check_start inactive no '' \
+   && TILO_TEST_ENTER=6000 check_start inactive no '' \
+   && TILO_TEST_QUERY_EXIT=1 check_start inactive no '' \
+   && TILO_TEST_DISABLED=tilo-fs-start.timer check_start inactive no '' \
+   && TILO_TEST_DISABLED=fs-identity.path check_start inactive no '' \
+   && TILO_TEST_WATCHING=no check_start inactive no ''; then
+  ok "a disabled trigger, a prior start or an unknown state leaves Files alone"
+else
+  bad "Files started without an observed first skip and enabled activation"
+fi
+if TILO_TEST_QUEUE_EXIT=1 check_start inactive no "$start" \
+   && grep -Fq 'Could not queue' "$r/log" \
+   && [ "$(cat "$r/run/fs.env")" = "$(fuse_for 1002:1002)" ]; then
+  ok "a rejected queue request is reported once and leaves the prepared backend intact"
+else
+  bad "a refused start changed the store or went unreported"
+fi
+unset TILO_TEST_FILED
 
 # A device that names an owner it cannot use is misconfigured, and that is a
 # failure: nothing about a sign-in makes a name that is not an account work.
@@ -293,6 +379,10 @@ else
   bad "a misnamed owner did not fail: $(cat "$r/log" 2>/dev/null)"
 fi
 
+if [ "${1:-}" = --owner-only ]; then
+  exit "$fail"
+fi
+me="$(id -un)"
 if [ "$(id -u)" -ge 1000 ]; then
   r="$(new_root partition-missing "" none)"
   printf 'kind=partition\nowner=ada\n' > "$r/etc/tilo/store-volume.conf"

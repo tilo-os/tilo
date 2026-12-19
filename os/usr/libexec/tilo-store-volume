@@ -331,7 +331,7 @@ proven_person() {
   local out status
   [ -x "$IDENTITY_TOOL" ] || return 1
   out="$("$IDENTITY_TOOL" device local-person --identity-root "$IDENTITY_ROOT" \
-    ${TILO_STORE_PASSWD:+--passwd "$TILO_STORE_PASSWD"} 2>&1)" && status=0 || status=$?
+    ${TILO_STORE_PASSWD:+--passwd "$TILO_STORE_PASSWD"} "$@" 2>&1)" && status=0 || status=$?
   case "$status" in
     0)
       [[ "$out" =~ ^[a-z_][a-z0-9_-]*\ [0-9]+:[0-9]+$ ]] || return 1
@@ -375,6 +375,25 @@ local_person() {
   return 2
 }
 
+# First boot can skip Files before the owner's certificate arrives. Recover
+# only an observed skip, never a service that ran and was stopped. fs.service
+# is static: the timer and certificate watcher are what the image enables.
+skipped_files_start() {
+  local state account
+  state="$("$SYSTEMCTL" show --all -p LoadState -p ActiveState -p ConditionResult \
+    -p ConditionTimestampMonotonic -p ActiveEnterTimestampMonotonic fs.service)" || return 1
+  grep -Fxq 'LoadState=loaded' <<<"$state" &&
+    grep -Fxq 'ActiveState=inactive' <<<"$state" &&
+    grep -Fxq 'ConditionResult=no' <<<"$state" &&
+    grep -Eq '^ConditionTimestampMonotonic=[1-9][0-9]*$' <<<"$state" &&
+    grep -Fxq 'ActiveEnterTimestampMonotonic=0' <<<"$state" || return 1
+  "$SYSTEMCTL" is-enabled --quiet tilo-fs-start.timer || return 1
+  "$SYSTEMCTL" is-enabled --quiet fs-identity.path || return 1
+  "$SYSTEMCTL" is-active --quiet fs-identity.path || return 1
+  account="$(proven_person --require-owner-cert)" || return 1
+  [ "$account" = "$OWNER_ACCOUNT" ]
+}
+
 # What fs.service appends to its command line. Written fresh on every boot
 # into a root-only runtime directory, so nothing stale or session-writable
 # can reach the root daemon's arguments.
@@ -392,12 +411,20 @@ publish_backend() {
     # make each service wait for the other.
     "$SYSTEMCTL" --no-block try-restart fs.service \
       || log "fs.service could not be restarted; it picks the backend up at the next boot."
+  elif [ -n "$OWNER" ] && skipped_files_start; then
+    # Boot can skip Files before enrollment. The seat may have announced
+    # this owner already, so the signed-in account record can arrive without
+    # changing fs.env. Queue behind this preparation; the unit rechecks its
+    # conditions and Files verifies the owner's certificate before mounting.
+    "$SYSTEMCTL" --no-block --job-mode=fail start fs.service \
+      || log "Could not queue the skipped Files start. The store preparation is unchanged." >&2
   fi
 }
 
 # The local person's "uid:gid", once known: FUSE presents the files as
 # theirs too.
 OWNER=""
+OWNER_ACCOUNT=""
 
 serve_fuse() {
   log "$1"
@@ -507,6 +534,7 @@ cmd_ensure() {
   name="${person% *}"
   owner="${person#* }"
   OWNER="$owner"
+  OWNER_ACCOUNT="$person"
   if [ "$kind" = none ]; then
     serve_fuse "The store volume is turned off in $ETC/tilo/store-volume.conf (kind=none)."
     return 0
