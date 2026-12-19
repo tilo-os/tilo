@@ -55,7 +55,7 @@ view agent_models_pane() {
     ui.Section("Sign in to your AI account") {
         let signed_in = p.providers.filter(x -> x.signs_in)
         ui.Text(
-            "Connect a plan to this workspace. Tilo keeps the sign-in in the workspace vault.",
+            "Connect a plan to this workspace so members with access can use its models.",
             role: .caption,
             secondary: true,
         )
