@@ -46,10 +46,28 @@ fn title_value(session: &mut Session) -> String {
         .unwrap_or_default()
 }
 
-/// New event, a press in the title, and the title typed: the field holds the words.
+/// The title the person sees and the scheduled event the workspace keeps agree after reopening.
 #[test]
 fn a_new_events_title_takes_the_keys_typed_after_a_click_in_it() {
-    let mut session = Session::open(CALENDAR, "ada", Window::live);
+    use tilolang_tilo::runtime::Value;
+
+    let route = RouteSpec::app(CALENDAR, uuid::Uuid::new_v4());
+    let bus = Rc::new(tilolang_process::testing::Bus::default());
+    let open = |tab| {
+        let spec =
+            Spec::new(CALENDAR, route.cluster_id.to_string(), tab, "ada").in_language("en-US");
+        Session::on_bus_window(&bus, &route, spec, Window::live)
+    };
+    let mut session = open(1);
+    for place in ["Week", "Day", "Month"] {
+        session.window.press_named(place);
+        session.settle();
+    }
+    session
+        .instance_host()
+        .runtime()
+        .set_clock(|| "2026-11-24T09:40:00Z".to_owned());
+    session.instance_host().runtime().set_zone(|| 0);
     press_from_the_shell(&mut session, "New event");
     session.settle();
     let title = title_field(&mut session);
@@ -71,6 +89,37 @@ fn a_new_events_title_takes_the_keys_typed_after_a_click_in_it() {
         title_value(&mut session),
         "Dentist",
         "a new event's title holds what the person typed in it"
+    );
+
+    session.close();
+    let reopened = open(2);
+    let host = reopened.instance_host();
+    let root = host.root_of(CALENDAR).expect("the calendar");
+    let Value::List(events) = host.runtime().read(&root, "events").expect("events") else {
+        panic!("the calendar lists its events");
+    };
+    let [Value::Ref(event)] = events.as_slice() else {
+        panic!("one event survives reopening: {events:?}");
+    };
+    for (field, expected) in [
+        ("title", "Dentist"),
+        ("start", "2026-11-24T09:45:00"),
+        ("end", "2026-11-24T10:45:00"),
+        ("day", "2026-11-24"),
+        ("end_day", "2026-11-24"),
+        ("timezone", "floating"),
+    ] {
+        assert_eq!(
+            host.runtime().read(&event.target, field).expect(field),
+            Value::text(expected),
+            "{field}"
+        );
+    }
+    assert_eq!(
+        host.runtime()
+            .read(&event.target, "all_day")
+            .expect("all day"),
+        Value::Bool(false)
     );
 }
 
