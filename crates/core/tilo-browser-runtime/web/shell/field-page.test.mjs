@@ -295,16 +295,18 @@ test('the native editor reports the displayed detail and withdraws it on loss of
   });
 });
 
-test('a split title keeps its restricted receiver through a focus change and stops on replacement', async t => {
+async function splitNote(t, paragraph) {
   const tab = await fixture(t, `
     const app = 'so.tilo.notes';
+    const paragraph = ${paragraph};
     let next = 0;
     const rows = new Map();
     const render = h => {
       const row = rows.get(h);
       const bind = ' data-record="tl:' + app + ':' + row.id + '" data-a="edit"';
       return JSON.stringify({ok:true,handle:h,app:{app},body:
-        '<textarea data-single-line data-k="title" data-field="dpj7scfe"' + bind + '>' + row.title + '</textarea>'});
+        (paragraph ? '<textarea class="w-block-editor" data-k="words" data-field="body"'
+          : '<textarea data-single-line data-k="title" data-field="dpj7scfe"') + bind + '>' + row.title + '</textarea>'});
     };
     export default function init() {}
     export function web_open_app(_, path) {
@@ -321,10 +323,12 @@ test('a split title keeps its restricted receiver through a focus change and sto
       const cmd = JSON.parse(raw);
       const row = rows.get(h);
       if (cmd.kind === 'open') {row.id=cmd.open; return render(h);}
-      if (cmd.kind !== 'edit') return '{"ok":true}';
+      if (paragraph ? !cmd.note : cmd.kind !== 'edit') return '{"ok":true}';
       const resource = 'tl:' + app + ':' + row.id;
       row.title = cmd.text;
-      return JSON.stringify({ok:true,pressed:[{resource,action:'edit-text',argument:{field:'dpj7scfe',value:cmd.text}}]});
+      return JSON.stringify({ok:true,pressed:[paragraph
+        ? {resource,action:'edit-block',argument:{block:'body.0',before:cmd.note.before,text:cmd.text}}
+        : {resource,action:'edit-text',argument:{field:'dpj7scfe',value:cmd.text}}]});
     }
     export function web_close_app(h) {rows.delete(h);}
   `, {'apps/tl/notes/app.tl': 'app so.tilo.notes "Notes" ()'});
@@ -332,11 +336,13 @@ test('a split title keeps its restricted receiver through a focus change and sto
   await tab.evaluate(`(async () => {
     const {mountWebShell} = await import('/shell/host.mjs');
     window.calls = [];
+    window.scope = {workspace:'garden'};
+    window.retire = new AbortController();
     window.offer = Promise.withResolvers();
     window.pending = 0;
     window.peer = {
-      userPublicKey:'editor', workspace:'garden', resourceScope:{workspace:'garden'}, getSnapshot:()=>({phase:'ready'}),
-      actions:{
+      userPublicKey:'editor', workspace:'garden', get resourceScope() {return window.scope;}, getSnapshot:()=>({phase:'ready'}),
+      actions:{retired:retire.signal,
         async read(provider,key,opts) {
           if (provider === 'store:so.tilo.notes') return {records:[{record:'book'}]};
           if (provider === 'so.tilo.notes' && key === 'book') return {records:[{record:key,document:'aabb'}]};
@@ -353,11 +359,13 @@ test('a split title keeps its restricted receiver through a focus change and sto
         },
         async once(target,arg) {
           calls.push([target.address.resource,target.address.action,arg]);
+          if (${paragraph}) throw new Error('Rejected');
           return {state:'succeeded'};
         },
       },
     };
-    window.shell = mountWebShell({peer,route:{app:'so.tilo.notes'}});
+    window.shell = mountWebShell({peer,route:{app:'so.tilo.notes'},
+      switchWorkspace:async workspace => ({...peer,workspace,resourceScope:{workspace},actions:{...peer.actions}})});
     window.main = () => document.querySelector('.w-split-primary textarea');
     window.side = () => document.querySelector('.w-split-pane textarea');
     window.start = field => {field.focus();field.setSelectionRange(field.value.length,field.value.length)};
@@ -367,6 +375,73 @@ test('a split title keeps its restricted receiver through a focus change and sto
   assert.deepEqual(await tab.evaluate("[main(),side()].map(f=>[!!f.offsetWidth,f.dataset.record])"),
     [[true,'tl:so.tilo.notes:root-book/main'],[true,'tl:so.tilo.notes:root-book/side']]);
   const until = expression => t.waitFor(async () => assert.equal(await tab.evaluate(expression),true),{timeout:5000});
+  return {tab, until};
+}
+
+test('a split paragraph checks live scope and keeps a refusal with its own pane', async t => {
+  const {tab, until} = await splitNote(t, true);
+  const edit = async () => {
+    await tab.evaluate('start(side())');
+    await tab.send('Input.insertText', {text:' board'});
+    await tab.evaluate('side().blur()');
+  };
+  const warning = `[...document.querySelectorAll('[role=status]')].some(el => el.innerText.includes('Copy your changes'))`;
+  await edit();
+  await until('pending === 1');
+  await tab.evaluate('offer.resolve()');
+  await until(warning);
+  const target = 'tl:so.tilo.notes:root-book/side';
+  assert.deepEqual(await tab.evaluate('calls'), [[target,'edit-block',
+    {block:target+'#body.0',before:'Map',text:'Map board'}]]);
+  assert.equal(await tab.evaluate('side().value'), 'Map board');
+  const reopen = async () => {
+    assert.equal(await tab.evaluate(`shell.openSplitPane({app:'so.tilo.notes',record:'root-book/side'})`), true);
+    assert.equal(await tab.evaluate(warning), false);
+  };
+  await tab.evaluate('window.scope = undefined');
+  await reopen();
+  await edit();
+  await until(warning);
+  assert.equal(await tab.evaluate('calls.length'), 1);
+  await tab.evaluate('window.scope = {workspace:"garden"}');
+  for (const change of ['peer.userPublicKey="former"', 'peer.workspace="old"',
+      'window.scope={workspace:"other"}', 'peer.actions={...peer.actions}',
+      'shell.openSplitPane({app:"so.tilo.notes",record:"root-book/replacement"})',
+      'shell.closeSplitPane()', 'retire.abort()']) {
+    await reopen();
+    await tab.evaluate('window.offer = Promise.withResolvers(); window.original = peer.actions');
+    await edit();
+    await until('pending === 1');
+    await tab.evaluate(change);
+    await tab.evaluate('offer.resolve()');
+    await until('pending === 0');
+    await tab.evaluate('new Promise(resolve => requestAnimationFrame(() => resolve(true)))');
+    assert.equal(await tab.evaluate('calls.length'), 1, change);
+    if (change.startsWith('window.scope')) await until(warning);
+    else assert.equal(await tab.evaluate(warning), false, change);
+    if (change === 'retire.abort()') assert.equal(await tab.evaluate('side() === null'), true);
+    await tab.evaluate('peer.actions=original; peer.userPublicKey="editor"; peer.workspace="garden"; window.scope={workspace:"garden"}');
+  }
+  await tab.evaluate('shell.dispose()');
+});
+
+test('a split paragraph cannot follow a workspace switch while the offer is pending', async t => {
+  const {tab, until} = await splitNote(t, true);
+  await tab.evaluate('start(side())');
+  await tab.send('Input.insertText', {text:' board'});
+  await tab.evaluate('side().blur()');
+  await until('pending === 1');
+  assert.equal(await tab.evaluate('shell.switchWorkspace("workshop", {fromHash:true})'), true);
+  await tab.evaluate('offer.resolve()');
+  await until('pending === 0');
+  await tab.evaluate('new Promise(resolve => requestAnimationFrame(() => resolve(true)))');
+  assert.deepEqual(await tab.evaluate('[calls, side() === null, document.body.innerText.includes("Copy your changes")]'),
+    [[],true,false]);
+  await tab.evaluate('shell.dispose()');
+});
+
+test('a split title keeps its restricted receiver through a focus change and stops on replacement', async t => {
+  const {tab, until} = await splitNote(t, false);
   await tab.evaluate('start(side())');
   await tab.send('Input.insertText',{text:' south'});
   await tab.evaluate('start(main())');

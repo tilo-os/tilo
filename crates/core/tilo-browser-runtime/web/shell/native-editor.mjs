@@ -6,11 +6,11 @@ import {loadTilolangEngine, mountTilolangApp} from './tilolang-view.mjs';
 const refused = () => Object.assign(new Error('This editor is unavailable.'), {code: 'not_permitted'});
 const primary = '@tilo:package-primary';
 
-export async function openNativeEditor({element, what, peer, person, workspace, actions, signal}) {
+export async function openNativeEditor({element, what, peer, person, workspace, actions, signal, isActive, onToast}) {
   const {app, record, onStatus} = what;
   const here = () => !signal.aborted && element.isConnected && person && workspace &&
     peer.userPublicKey === person && peer.workspace === workspace && actions === peer.actions &&
-    peer.getSnapshot?.()?.phase === 'ready';
+    (!isActive || isActive()) && !actions?.retired?.aborted && peer.getSnapshot?.()?.phase === 'ready';
   if (!here() || typeof actions?.read !== 'function' || typeof onStatus !== 'function' ||
       typeof app !== 'string' || !/^so\.tilo\.[a-z0-9.-]+$/.test(app) ||
       typeof record !== 'string' || (record !== primary && !/^root-[a-z0-9-]+(?:\/[a-zA-Z0-9_-]+)*$/.test(record))) {
@@ -51,6 +51,12 @@ export async function openNativeEditor({element, what, peer, person, workspace, 
   };
   const client = createWorkspaceClient({
     userPublicKey: person, workspace, member: peer.member,
+    // The scoped client must lose its editing scope with the original session.
+    get resourceScope() {
+      if (!isActive || !current()) return undefined;
+      const scope = peer.resourceScope;
+      return scope?.workspace === workspace ? scope : undefined;
+    },
     actions: {
       async read(provider, key, options) {
         if (provider === 'store:' + app && key === '' && options.answer === 'listing') {
@@ -100,6 +106,7 @@ export async function openNativeEditor({element, what, peer, person, workspace, 
     try {
       pane = mountTilolangApp({
         container: element, client, appDir: dir, appId: app, appLabel: title,
+        onToast: message => { if (current()) onToast?.(message); },
         dark: element.ownerDocument.documentElement.dataset.look !== 'light',
         documentView: {record: record === primary ? null : record, changed, failed},
         onReady: () => {

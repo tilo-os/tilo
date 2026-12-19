@@ -881,8 +881,9 @@ export function mountWebShell({
       const controller = new AbortController();
       const {signal} = controller;
       let editor;
+      let feedback;
       splitHandle = {
-        dispose() { controller.abort(); },
+        dispose() { controller.abort(); feedback?.close(); },
         setTheme(value) { editor?.setTheme(value); },
       };
       const unavailable = () => {
@@ -895,12 +896,23 @@ export function mountWebShell({
         workbench.sideTitle(status.record && status.windowTitle || title);
       }
       const peer = activePeer;
+      peer.actions?.retired?.addEventListener('abort', () => {
+        unavailable();
+        controller.abort();
+        feedback?.close();
+      }, {once:true, signal});
       const app = matched?.key || rawApp;
       const prefix = 'tl:' + app + ':';
       const key = String(record);
       return openNativeEditor({
         element: splitBody, peer, person: peer.userPublicKey, workspace: peer.workspace,
         actions: peer.actions, signal,
+        isActive: () => activePeer === peer && client.peer === peer,
+        onToast(message) {
+          if (signal.aborted || peer !== activePeer) return;
+          feedback?.close();
+          feedback = showToast(message);
+        },
         what: {app, record: key.startsWith(prefix) ? key.slice(prefix.length) : key,
           onStatus(status) {
             if (signal.aborted) return;
