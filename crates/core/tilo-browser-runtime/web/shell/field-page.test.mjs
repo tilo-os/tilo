@@ -10386,6 +10386,95 @@ test('Browser cancels a starting address on tab change, session change or refusa
   assert.deepEqual(await tab.evaluate('[!!input(), !!frame(), sent]'), [false,false,[start,start]]);
 });
 
+test('typed and history visits cannot leave a previous document under a different starting address', async t => {
+  const visits = [];
+  async function site(handle) {
+    const server = createServer((request, response) => {
+      visits.push(request.url);
+      response.setHeader('Cache-Control', 'no-store');
+      handle(request.url, response);
+    });
+    await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+    t.after(() => new Promise(resolve => { server.close(resolve); server.closeAllConnections(); }));
+    return 'http://127.0.0.1:' + server.address().port;
+  }
+  const other = await site((_, response) => { response.writeHead(204); response.end(); });
+  const garden = await site((path, response) => {
+    if (path === '/redirect') response.writeHead(302, {Location:other + '/empty'});
+    else if (path === '/no-document') response.writeHead(204);
+    else {
+      response.writeHead(200, {'Content-Type':'text/html'});
+      response.write('<input required pattern="Beans" style="width:120px"><button type="button" onclick="report()">Check</button>' +
+        '<script>function report(){parent.postMessage(document.querySelector("input").validity.valid ? "filled" : "ready","*")}report()</script>');
+    }
+    response.end();
+  });
+  const {tab, type, key} = await browserTabs(t, 'allow-scripts');
+  await tab.evaluate(`window.onmessage = event => {
+    if (event.source === frame()?.contentWindow) document.body.dataset.form = event.data;
+  }`);
+  const edit = async url => { await type(url); await key('Enter'); };
+  const form = garden + '/form';
+  await edit(form);
+  await tab.waitFor('document.body.dataset.form === "ready"', {timeout:5000});
+  const click = async dx => {
+    const point = await tab.evaluate(`(() => {
+      const r = frame().getBoundingClientRect();
+      return {x:r.x+${dx},y:r.y+18};
+    })()`);
+    for (const type of ['mousePressed','mouseReleased'])
+      await tab.send('Input.dispatchMouseEvent', {type, ...point, button:'left', clickCount:1});
+  };
+  await tab.send('Page.captureScreenshot',{format:'png'});
+  await click(28);
+  await tab.send('Input.insertText',{text:'Beans'});
+  await tab.evaluate('window.first = frame(); true');
+  const anchor = form + '#beds';
+  await edit(anchor);
+  await edit(anchor);
+  assert.ok(await tab.evaluate('first === frame() && document.activeElement === input()'));
+  await click(154);
+  await tab.waitFor('document.body.dataset.form === "filled"', {timeout:5000});
+  assert.deepEqual(visits, ['/form']);
+
+  const tree = async () => (await tab.send('Accessibility.getFullAXTree')).result.nodes;
+  const expected = ['/form'];
+  async function visit(url, by = 0, paths = [new URL(url).pathname]) {
+    const previous = (await tree()).find(n => n.role?.value === 'Iframe' && !n.ignored)?.backendDOMNodeId;
+    assert.ok(previous);
+    await tab.evaluate('window.old = frame(); true');
+    if (!by) await edit(url);
+    else {
+      await tab.evaluate('document.querySelectorAll(".w-window-step button")[' + (by < 0 ? 0 : 1) + '].focus()');
+      await key('Enter');
+    }
+    // A real 204 has no document to signal readiness. Inspect the old
+    // element's retirement and the chrome, never the frame's contents.
+    assert.deepEqual(await tab.evaluate(`(() => {
+      old.focus();
+      const page = frame();
+      return [old.isConnected, old.contentWindow === null, document.activeElement === old,
+        document.querySelectorAll('iframe').length, page?.src, page?.getAttribute('sandbox'),
+        input().value, document.querySelector('[aria-selected=true]').ariaLabel];
+    })()`), [false,true,false,1,url,'allow-scripts',url,'1 · From ' + new URL(url).host]);
+    assert.ok(!(await tree()).some(n => n.backendDOMNodeId === previous && !n.ignored));
+    expected.push(...paths);
+    await t.waitFor(() => assert.deepEqual(visits, expected));
+  }
+  const empty = other + '/empty', next = garden + '/next';
+  await visit(empty);
+  await visit(next);
+  await visit(empty, -1);
+  await visit(anchor, -1);
+  await visit(empty, 1);
+  await visit(next, 1);
+  await visit(garden + '/no-document');
+  await visit(garden + '/redirect', 0, ['/redirect','/empty']);
+  await tab.evaluate('access([{app:"workspace/access",reason:"refused"}])');
+  assert.ok(await tab.evaluate('!input() && !document.querySelector("iframe") && !sessionStorage.getItem("tilo-window-group")'));
+  assert.deepEqual(visits, expected);
+});
+
 test('Browser keeps a filled form when its starting address redirects and a fresh tab gets 204', async t => {
   const requests = [];
   async function origin(handle) {

@@ -84,10 +84,11 @@ export function prepareBrowserPage(surface, fragment, submitted, ownsPage) {
   for (const frame of fragment.querySelectorAll('iframe')) {
     const url = frame.getAttribute('src');
     const help = startingAddress(frame, url);
-    const same = url && current?.isConnected && current.getAttribute('src') === url
+    const sameSlot = current?.isConnected
       && current.parentElement.dataset.k === frame.parentElement?.dataset.k
       && current.closest('[data-record]')?.dataset.record === frame.closest('[data-record]')?.dataset.record
       && current.getAttribute('sandbox') === frame.getAttribute('sandbox');
+    const same = sameSlot && url && current.getAttribute('src') === url;
     const requested = submitted && url === submitted && /^https?:\/\//.test(url)
       && frame.matches('.w-webview > iframe.w-webview-frame') && frame.hasAttribute('sandbox');
     if ((requested || help) && !URL.canParse(url)) {
@@ -103,9 +104,13 @@ export function prepareBrowserPage(surface, fragment, submitted, ownsPage) {
     }
     if (requested) {
       submitted = null;
-      // Following a link doesn't change src. Explicitly submitting the start
-      // again should navigate there even though the DOM patch sees no change.
-      if (same) current.setAttribute('src', url);
+      // Changing src can leave the old document interactive, e.g. on HTTP
+      // 204. Retire it before the patch presents a new starting address.
+      // A fragment on the same start belongs to the existing document.
+      // Never infer its current location from a load event or inspect it.
+      const anchor = sameSlot && url.includes('#') &&
+        new URL(url).href.split('#', 1)[0] === current.src.split('#', 1)[0];
+      if (!anchor) current?.remove();
       continue;
     }
     // Templates are inert. Strip the source before inserting or cloning any
