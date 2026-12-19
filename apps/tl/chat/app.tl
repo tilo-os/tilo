@@ -946,7 +946,25 @@ action new_direct_thread(
 ) -> Thread (icon: .plus, label: "New chat") {
     let d = message_person(all, who)
     let title = if name.trim() == "" { std.say("New chat") } else { name.trim() }
-    d.threads.insert(Thread(name: title))
+    let thread = d.threads.insert(Thread(name: title))
+    prepare_thread_draft(all, thread)
+    thread
+}
+
+/// Concise automatic title derived from the first prompt of a fresh chat thread.
+fn auto_thread_title(t: Thread, me: Actor, raw: Text) -> Text {
+    let own = match assistant_member(workspace.agents) {
+        .none => false,
+        .some(who) => match direct_of(conversations, people_of(me, who)) {
+            .none => false,
+            .some(d) => d.threads.any(thread -> thread == t),
+        },
+    }
+    if not own {
+        return ""
+    }
+    let first_line = (raw.split("\n").first() ?? raw).trim()
+    if first_line.len() > 48 { "{first_line.slice(0, 47).trim()}…" } else { first_line }
 }
 
 /// An agent needs a current membership grant, even when no members are listed.
@@ -1327,6 +1345,12 @@ agents action send(
         // A reply in a thread set aside picks its talk up again.
         t: Thread => {
             t.archived = false
+            if t.messages.is_empty() and t.name == std.say("New chat") {
+                let title = auto_thread_title(t, invoker.principal(), words.text)
+                if title != "" {
+                    t.name = title
+                }
+            }
             t.messages.insert(m)
         }
         d: Direct => {

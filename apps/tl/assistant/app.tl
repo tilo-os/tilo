@@ -61,10 +61,6 @@ action ask_in_thread(
     require main_assistant(workspace.agents) != .none "Your assistant isn't set up yet"
     require main_assistant_member() != .none "Your assistant is unavailable"
     require is_own_assistant_thread(invoker.principal(), thread) "That chat doesn't belong to your assistant conversation"
-    if thread.messages.is_empty() and thread.name == std.say("New chat") {
-        let titled = auto_thread_title(body.text)
-        if titled != "" { chat.rename_thread(thread, titled) }
-    }
     if from_draft {
         let draft = chat.draft_for(chat.conversations, thread, invoker)
         chat.send(thread, body, reply_to: reply_to, draft: draft)
@@ -592,14 +588,7 @@ view workspace_view(
         actions: {
             if in_chat {
                 ui.Button("New chat", icon: .plus, icon_only: true, role: .plain, key: "Ctrl+N") {
-                    on press: {
-                        let t = new_chat(a)
-                        let path = "/thread/{t.id()}"
-                        chat
-                            .prepare_thread_draft(chat.conversations, t)
-                            .then(set(renaming_thread, .none))
-                            .then(set(place, path))
-                    }
+                    on press: chat.new_direct_thread(chat.conversations, who)
                 }
                 if let t = thread {
                     ui.MenuButton("Chat actions", icon: .message_circle, icon_only: true) {
@@ -772,17 +761,7 @@ view workspace_view(
                     } else { place },
                 ) {
                     ui.NavItem("/new-chat", std.say("New chat"), icon: .plus) {
-                        on select: {
-                            let t = new_chat(a)
-                            let path = "/thread/{t.id()}"
-                            chat
-                                .prepare_thread_draft(
-                                    chat.conversations,
-                                    t,
-                                )
-                                .then(set(renaming_thread, .none))
-                                .then(set(place, path))
-                        }
+                        on select: chat.new_direct_thread(chat.conversations, who)
                     }
                     ui.NavItem(
                         "/work",
@@ -802,21 +781,7 @@ view workspace_view(
                             on select: set(renaming_thread, .none).then(set(place, "/chat"))
                             menu: {
                                 ui.MenuItem(std.say("New chat"), icon: .plus) {
-                                    on choose: {
-                                        let t = new_chat(a)
-                                        let path = "/thread/{t.id()}"
-                                        chat
-                                            .prepare_thread_draft(
-                                                chat.conversations,
-                                                t,
-                                            )
-                                            .then(
-                                                set(renaming_thread, .none),
-                                            )
-                                            .then(
-                                                set(place, path),
-                                            )
-                                    }
+                                    on choose: chat.new_direct_thread(chat.conversations, who)
                                 }
                                 if let d = direct {
                                     if not d.messages.is_empty() {
@@ -2439,7 +2404,14 @@ view composer_bar(
                         std.composer_draft(
                             d,
                             placeholder,
-                            ask_in_thread(a, t, d.body, reply_to: active_reply, from_draft: true)
+                            chat
+                                .send(
+                                    t,
+                                    body: d.body,
+                                    reply_to: active_reply,
+                                    attachments: d.files,
+                                    draft: .some(d),
+                                )
                                 .then(set(replying, .none))
                                 .then(sent),
                             speakers: [who],
@@ -4173,12 +4145,6 @@ fn is_sub_active(s: workspace.Agent) -> Bool {
         .some(sub) => sub.stands == .working or sub.stands == .needs_person,
         .none => false,
     }
-}
-
-/// Concise automatic title derived from the first prompt of a fresh chat thread.
-fn auto_thread_title(raw: Text) -> Text {
-    let first_line = (raw.split("\n").first() ?? raw).trim()
-    if first_line.len() > 48 { "{first_line.slice(0, 47).trim()}…" } else { first_line }
 }
 
 /// Sort key for ordering assistant threads by most recent message (falling back to thread creation).

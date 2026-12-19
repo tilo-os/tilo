@@ -172,6 +172,7 @@ d-so72kbuk-filter-accepted = Angenommen
 d-so72kbuk-filter-at = Wann
 
 d-peb7lz2j = Senden
+    .w-new-chat = Neuer Chat
     .doc = Veröffentlicht eine Nachricht in einem Kanal, einem Thread oder einer Direktunterhaltung als der, der es aufträgt, und antwortet auf eine andere, wenn `reply_to` eine nennt.
     .did = { $count ->
         [one] schrieb eine Nachricht
