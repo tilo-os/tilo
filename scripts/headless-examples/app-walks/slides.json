@@ -264,7 +264,8 @@
         },
         {
           "choose": {
-            "name": "deck.pptx"
+            "name": "deck.pptx",
+            "mode": "save"
           }
         }
       ]

@@ -378,7 +378,8 @@
         },
         {
           "choose": {
-            "name": "Contacts.vcf"
+            "name": "Contacts.vcf",
+            "mode": "save"
           }
         },
         {

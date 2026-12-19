@@ -2549,6 +2549,341 @@ class AnsweringCalls(unittest.TestCase):
             ({"resource": "here/play", "action": "resolve"}, {"resolution": "decline"})])
 
 
+class ChoosingFiles(unittest.TestCase):
+    """The shell's question, its separate resolve receipt, and the original call's update."""
+
+    class Session(AnsweringCalls.Session):
+        def __init__(self, state, app="so.tilo.notes", save=None):
+            super().__init__()
+            self.state = state
+            self.app = app
+            self.window = wire_window(app)
+            self.layout = wire_state(self.window, workspace="here")
+            self.layout["peers"] = {"own": {"publisher": "ab" * 32, "user": "local"}}
+            self.ident = str(walk.real_apps.uuid.uuid4())
+            self.question = AnsweringCalls.call(
+                self.ident, "session.asks#answer", {"program": {"app_id": app, "name": "Sketch"}},
+                name="answer", words="Choose a file", files={
+                    "mode": "save" if save else "open", "name": save, "many": False,
+                    "types": [], "folder": str(state / "home")})
+            self.question["action"] = "so.tilo.shell#answer"
+            self.question["asked"]["record"]["device"] = "ab" * 32
+            self.after = [[]]
+            self.update = {"state": "succeeded", "invocation": self.ident, "output": {}}
+            self.button = "Import"
+            self.clicks = 0
+            self.export = None
+            self.now = 4
+
+        def launch(self, app, deadline):
+            assert app == self.app
+            return self.window
+
+        def control(self, request, timeout=30):
+            message = request.get("message", {})
+            if request.get("op") == "state_dump":
+                return {"state": self.layout}
+            if request.get("op") == "windows":
+                windows = [self.window] if request.get("app_id", self.app) == self.app else []
+                return {"answer": {"windows": windows}}
+            if request.get("op") == "list_targets":
+                return {"targets": [{"name": self.button, "rect": [100, 100, 200, 30],
+                                     "pressable": True}]}
+            if request.get("op") == "click_at":
+                self.clicks += 1
+                self.rows = [self.question]
+                self.now = 6
+                return {"ok": {}}
+            if "ResourceRead" in message:
+                reply = super().control(request)
+                reply["message"]["ResourceReading"]["correlation"] = message["ResourceRead"]["correlation"]
+                return reply
+            if "Observe" in message:
+                assert message["Observe"]["invocation"] == self.ident
+                state = {"update": self.update} if self.update else None
+                return walk.real_apps.frame({"Update": {"invocation": self.ident, "state": state,
+                                                       "correlation": message["Observe"]["correlation"]}})
+            reply = super().control(request, timeout)
+            if "Invoke" in message and self.export:
+                self.export.write_bytes(b"fictional export")
+            return reply
+
+    def setUp(self):
+        import tempfile
+        self.state = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        self.folder = self.state / "home"
+        self.folder.mkdir()
+        self.note = self.folder / "Piers #2.md"
+        self.note.write_text("A fictional pier")
+        self.enterContext(mock.patch.object(walk, "session_person", return_value="local"))
+        self.enterContext(mock.patch.object(walk.time, "time", side_effect=lambda: self.session.now))
+        self.enterContext(mock.patch.dict(walk.never_came))
+        self.driver = self.start()
+
+    def start(self, app="so.tilo.notes", **kwargs):
+        self.session = self.Session(self.state, app, **kwargs)
+        return walk.Walk({"tl": {"id": app}}, "tl", self.state, self.state, session=self.session)
+
+    def press(self):
+        self.driver.chooser_app = self.session.app
+        self.driver.op_press_any(["Import"])
+
+    def choose(self):
+        return self.driver.op({"choose": {"name": self.note.name}})
+
+    def test_each_live_choice_uses_the_declared_app_and_file_once(self):
+        for path, spec in steps():
+            for variant in named_variants(spec):
+                for step in spec["steps"]:
+                    ops = step.get("ops", [])
+                    if isinstance(ops, dict):
+                        ops = ops.get(variant, [])
+                    for i, op in enumerate(ops):
+                        if "choose" not in op:
+                            continue
+                        with self.subTest(walk=path.stem, step=step["id"], choice=op):
+                            app = spec[variant]["id"]
+                            choice = op["choose"]
+                            file = self.folder / (choice.get("name") or Path(choice["path"]).name)
+                            save = (path.stem, step["id"]) in (
+                                ("contacts", "export-vcard"), ("slides", "export"))
+                            opened = [o for o in ops[:i] if "open" in o]
+                            requester = "so.tilo.notes" if path.stem == "access-view" else app
+                            suggested = "Untitled.pptx" if path.stem == "slides" else file.name
+                            driver = self.start(requester, save=suggested if save else None)
+                            driver.unmade = {}
+                            driver.v["id"] = app
+                            s = self.session
+                            if save:
+                                s.export = file
+                            else:
+                                file.write_text("fictional fixture")
+                            trigger = ops[i - 1]
+                            selector = trigger.get("press") or trigger["press_any"][0]
+                            s.button = selector["menuitem"] if isinstance(selector, dict) else selector
+                            result = driver.step(1, {"id": step["id"], "said": step["said"],
+                                                     "ops": [*opened, trigger, op], "shot": False})
+                            self.assertNotIn("failed", result, result.get("failed"))
+                            self.assertEqual(result["ops"][-1]["found"]["chose"], str(file))
+                            self.assertEqual(s.clicks, 1)
+                            self.assertEqual(s.calls, [
+                                ({"resource": "here/" + s.ident, "action": "resolve"},
+                                 {"resolution": "approve", "files": [file.as_uri()]})])
+
+    def test_recorded_and_synthetic_calls_and_an_optional_multiple_pick(self):
+        for synthetic in (True, False):
+            self.driver = self.start()
+            s = self.session
+            q = s.question
+            if synthetic:
+                q.update(action="session.asks#answer", by={"kind": "program", "id": s.app})
+            else:
+                q["action"] = "chooser:1:3#answer"
+                s.after = [[dict(q, status="ended", asked=None, person=None)]]
+            q["asked"]["files"].update(many=True, types=[{"label": "Markdown", "patterns": ["*.md"]}])
+            self.press()
+            self.assertEqual(self.choose()["question"], s.ident)
+            self.assertEqual(s.calls[0][1]["files"], [self.note.as_uri()])
+            with self.assertRaises(walk.Failed):
+                self.choose()
+            self.assertEqual(len(s.calls), 1)
+
+    def test_no_answer_to_a_different_stale_or_ambiguous_request(self):
+        for change in ({"by": {"program": {"app_id": "so.tilo.music"}}},
+                       {"by": {"app": {"app": "so.tilo.notes"}}}, {"workspace": "away"},
+                       {"action": "session.asks#other"}, {"askedAtMs": 4000}, {"askedAtMs": 7000},
+                       {"answeredBy": "other"}, {"offers": ["decline"]}, {"takes": [{}]},
+                       {"files": None}, {"files": {}}, {"files.mode": "save"},
+                       {"files.mode": "folder"}, {"files.many": 1}, {"files.types": [{}]},
+                       {"files.types": [{"label": "Image", "patterns": ["*.png"]}]},
+                       {"record.device": "cd" * 32}, {"record.workspace": "away"},
+                       {"record.record": "other"}, {"row.started_ms": 3999}, {"row.person": "other"},
+                       {"row.action": "app.network:here:so.tilo.notes#answer"},
+                       {"row.status": "cancelled"}, {"duplicate": True}, {"extra": True}):
+            with self.subTest(change=change):
+                self.driver = self.start()
+                self.press()
+                s = self.session
+                key, value = next(iter(change.items()))
+                if key == "duplicate":
+                    s.rows.append(s.question)
+                elif key == "extra":
+                    s.rows.append(self.Session(self.state, "so.tilo.music").question)
+                else:
+                    parent, _, field = key.rpartition(".")
+                    q = s.question
+                    target = q if parent == "row" else q["asked"][parent] if parent else q["asked"]
+                    target[field] = value
+                with self.assertRaises(walk.Failed):
+                    self.choose()
+                self.assertEqual(s.calls, [])
+
+    def test_only_one_visible_chooser_trigger_in_the_requesting_window(self):
+        for case in ("duplicate", "menu tie", "outside", "other person", "agent"):
+            with self.subTest(case=case):
+                self.driver = self.start()
+                s = self.session
+                self.driver.chooser_app = s.app
+                own = s.layout["peers"]["own"]
+                if case == "other person":
+                    own["user"] = "elsewhere"
+                if case == "agent":
+                    own["agent"] = True
+                targets = [{"name": "Import", "rect": [100, 100, 200, 30], "pressable": True}]
+                if case in ("duplicate", "menu tie"):
+                    targets.append(dict(targets[0], rect=[100, 200, 200, 30]))
+                if case == "outside":
+                    targets[0]["rect"][0] = 2000
+                selector = {"menuitem": "Import"} if case == "menu tie" else "Import"
+                with mock.patch.object(s, "targets", return_value=targets), self.assertRaises(walk.Failed):
+                    self.driver.op_press_any([selector])
+                self.assertEqual((s.clicks, s.calls), (0, []))
+
+    def test_switching_both_the_device_and_question_cannot_redirect_a_choice(self):
+        self.press()
+        s = self.session
+        s.layout["peers"]["own"]["publisher"] = s.question["asked"]["record"]["device"] = "cd" * 32
+        with self.assertRaises(walk.Failed):
+            self.choose()
+        self.assertEqual(s.calls, [])
+
+    def test_a_prior_question_blocks_the_press_and_a_workspace_switch_blocks_the_answer(self):
+        s = self.session
+        s.rows = [s.question]
+        with self.assertRaises(walk.Failed):
+            self.press()
+        self.assertEqual(s.clicks, 0)
+        s.rows = []
+        self.press()
+        s.layout["workspace_tree"]["active"] = "away"
+        with self.assertRaises(walk.Failed):
+            self.choose()
+        self.assertEqual(s.calls, [])
+
+    def test_replacement_disappearance_and_redirect_before_resolve(self):
+        for replacement in ([], [self.Session(self.state).question]):
+            self.driver = self.start()
+            self.press()
+            s = self.session
+            read = s.control
+            def change(request):
+                reply = read(request)
+                if "ResourceRead" in request.get("message", {}):
+                    s.rows = replacement
+                return reply
+            s.control = change
+            with self.assertRaises(walk.Failed):
+                self.choose()
+            self.assertEqual(s.calls, [])
+        self.driver = self.start()
+        self.press()
+        self.note.unlink()
+        self.note.symlink_to(self.state / "outside.md")
+        with self.assertRaises(walk.Failed):
+            self.choose()
+        self.assertEqual(self.session.calls, [])
+
+    def test_neither_disappearance_nor_a_failed_or_unrelated_reply_proves_delivery(self):
+        for what in ("missing", "cancelled", "failed", "wrong id", "bad output", "declined",
+                     "accepted", "receipt", "late", "wrong correlation", "changed workspace",
+                     "other question", "cancelled row"):
+            with self.subTest(what=what):
+                self.driver = self.start()
+                self.press()
+                s = self.session
+                if what == "missing":
+                    s.update = None
+                if what in ("cancelled", "failed"):
+                    s.update = {"state": what, "invocation": s.ident}
+                if what == "wrong id":
+                    s.update["invocation"] = "other"
+                if what == "bad output":
+                    s.update["output"] = {"value": "unexpected"}
+                if what == "declined":
+                    s.status = {"Rejected": {"error": "NotPermitted"}}
+                if what == "accepted":
+                    s.status = "Accepted"
+                if what == "other question":
+                    s.after = [[self.Session(self.state).question]]
+                if what == "cancelled row":
+                    s.after = [[dict(s.question, status="cancelled", asked=None)]]
+                read = s.control
+                def changed(request):
+                    reply = read(request)
+                    if "Invoke" in request.get("message", {}):
+                        if what == "receipt":
+                            reply["message"]["Receipt"]["invocation"] = "other"
+                        if what == "late":
+                            clock.return_value = 61
+                        if what == "changed workspace":
+                            s.layout["workspace_tree"]["active"] = "away"
+                    if what == "wrong correlation" and "Observe" in request.get("message", {}):
+                        reply["message"]["Update"]["correlation"] = 2
+                    return reply
+                s.control = changed
+                with mock.patch.object(walk.time, "monotonic", return_value=0) as clock, \
+                        mock.patch.object(walk.time, "sleep", side_effect=AssertionError("unexpected retry")):
+                    with self.assertRaises(walk.Failed):
+                        self.choose()
+                self.assertEqual(len(s.calls), 1)
+                self.assertIn(s.ident, self.driver.resolves_sent)
+                self.assertEqual(s.clicks, 1)
+
+    def test_after_cancellation_only_a_new_press_and_new_id_can_succeed(self):
+        s = self.session
+        self.press()
+        s.update = {"state": "cancelled", "invocation": s.ident, "message": None}
+        with self.assertRaises(walk.Failed):
+            self.choose()
+        s.now = 4
+        self.press()
+        with self.assertRaisesRegex(walk.Failed, "stale"):
+            self.choose()
+        self.assertEqual(len(s.calls), 1)
+
+        self.session = fresh = self.Session(self.state)
+        self.driver.session = fresh
+        fresh.question["asked"]["files"]["types"] = [{"label": "Markdown", "patterns": []}]
+        self.press()
+        success = fresh.update
+        fresh.update = {"state": "accepted", "invocation": fresh.ident}
+        def finish(_wait):
+            fresh.update = success
+        with mock.patch.object(walk.time, "sleep", side_effect=finish):
+            self.assertEqual(self.choose()["question"], fresh.ident)
+        self.assertEqual((fresh.clicks, len(fresh.calls)), (1, 1))
+
+    def test_no_question_or_unfinished_call_times_out_without_resubmitting(self):
+        for missing in (True, False):
+            self.driver = self.start()
+            self.press()
+            s = self.session
+            if missing:
+                s.rows = []
+            else:
+                s.update = {"state": "accepted", "invocation": s.ident}
+            with mock.patch.object(walk.time, "monotonic", return_value=0) as clock, \
+                    mock.patch.object(walk.time, "sleep", side_effect=lambda _: setattr(clock, "return_value", 61)):
+                with self.assertRaisesRegex(walk.Failed, "timed out"):
+                    self.choose()
+            self.assertEqual(len(s.calls), 0 if missing else 1)
+            self.assertEqual(s.clicks, 1)
+
+    def test_save_requires_new_bytes_at_the_requested_path(self):
+        for old in (True, False):
+            self.driver = self.start("so.tilo.slides", save="Untitled.pptx")
+            path = self.folder / "deck.pptx"
+            if old:
+                path.write_bytes(b"older deck")
+            self.press()
+            with mock.patch.object(walk.time, "sleep", side_effect=walk.Failed("no export")):
+                with self.assertRaises(walk.Failed):
+                    self.driver.op_choose({"name": path.name, "mode": "save"})
+            self.assertEqual(len(self.session.calls), 0 if old else 1)
+            if old:
+                path.unlink()
+
+
 class ThePlacesAWalkPicks(unittest.TestCase):
     """A window's leading column holds its own places and, below them, what it shows:
     Tasks' Done list heads a group "Today" under the place Today, and a row taken for
@@ -2705,7 +3040,7 @@ class TheMachinesWorkspace(unittest.TestCase):
                          self.owner + ["test", "-d", str(machine.WORKSPACE)])
 
     def test_only_the_owner_probes_the_mount_places_measures_and_chooses(self):
-        from unittest.mock import Mock, patch
+        from unittest.mock import patch
 
         machine = self.machine
         # A plain stat from the harness is denied, even while the owner sees the folder.
@@ -2728,6 +3063,14 @@ class TheMachinesWorkspace(unittest.TestCase):
                     Path(command[-1]).write_bytes(Path(command[-2]).read_bytes())
             elif command[:-1] == ["stat", "-c", "%s", "--"]:
                 output = f"{original(Path(command[-1])).st_size}\n"
+            elif command[:2] == ["test", "-f"]:
+                original(Path(command[-1]))
+            elif command[0] == "find":
+                target = Path(command[1]) / command[command.index("-name") + 1]
+                try:
+                    output = f"f {original(target).st_size}"
+                except FileNotFoundError:
+                    output = ""
             elif command[:-1] == ["realpath", "--"]:
                 original(Path(command[-1]).parent)
                 output = command[-1] + "\n"
@@ -2744,16 +3087,26 @@ class TheMachinesWorkspace(unittest.TestCase):
         page = self.folder / "a page.pdf"
         self.assertEqual(placed["bytes"], len(page.read_bytes()))
         self.assertGreater(placed["bytes"], 0)
+        self.enterContext(patch.object(walk, "session_person", return_value="local"))
+        account = self.driver.session.account
         for choice, target in (({"name": page.name}, page), ({"path": "$FILES/" + page.name}, page),
-                               ({"name": "deck.pptx"}, self.folder / "deck.pptx")):
-            self.driver.chooser_question = Mock(side_effect=[{"id": "request"}, None])
-            self.driver.op({"choose": choice})
-            self.assertEqual(self.commands.call_args.args[0],
-                             self.owner + ["realpath", "--", str(target)])
-            self.driver.session.invoke.assert_called_once_with(
-                walk.INVOCATIONS_APP, "request", walk.ASKED_RESOLVE,
-                {"resolution": "approve", "files": [target.as_uri()]})
-            self.driver.session.invoke.reset_mock()
+                               ({"name": "deck.pptx", "mode": "save"}, self.folder / "deck.pptx")):
+            self.commands.reset_mock()
+            save = choice.get("mode") == "save"
+            session = ChoosingFiles.Session(self.state, save=target.name if save else None)
+            if save:
+                session.export = target
+            session.account = account
+            self.driver.session = session
+            self.driver.chooser_app = session.app
+            with patch.object(walk.time, "time", side_effect=lambda: session.now):
+                self.driver.op_press_any(["Import"])
+                self.driver.op({"choose": choice})
+            self.assertIn(self.owner + ["realpath", "--", str(target)],
+                          [call.args[0] for call in self.commands.call_args_list])
+            self.assertEqual(session.calls, [
+                ({"resource": "here/" + session.ident, "action": walk.ASKED_RESOLVE},
+                 {"resolution": "approve", "files": [target.as_uri()]})])
         with self.assertRaises(PermissionError):
             page.stat()
 

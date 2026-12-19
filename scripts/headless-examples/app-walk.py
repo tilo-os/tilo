@@ -62,6 +62,7 @@ import re
 import shutil
 import signal
 import socket
+import stat
 import struct
 import subprocess
 import sys
@@ -264,7 +265,8 @@ def session_person(session: Session) -> str:
 
 
 def check_question(question: dict, workspace: str, app: str, action: str,
-                   words: str | None, resolution: str, person: str, since_ms: int) -> None:
+                   words: str | None, resolution: str, person: str, since_ms: int,
+                   *, chooser=False) -> None:
     """Check both who asked and what they asked for. All program permissions share
     session.asks#answer, so the program and the exact question must both match."""
     asked = question["asked"]
@@ -298,8 +300,11 @@ def check_question(question: dict, workspace: str, app: str, action: str,
     shell_answer = program and caller["kind"] == "person" and described == f"{SHELL_APP}#answer"
     if described != action and not shell_answer:
         resource, _, verb = str(described).rpartition("#")
-        expected = (resource == f"app.network:{workspace}:{app}" if program
-                    else resource.startswith(f"tl:{app}:"))
+        if chooser:
+            expected = caller["kind"] == "person" and re.fullmatch(r"chooser:[0-9]+:[0-9]+", resource)
+        else:
+            expected = (resource == f"app.network:{workspace}:{app}" if program
+                        else resource.startswith(f"tl:{app}:"))
         if not expected or verb != action.split("#")[1]:
             raise Failed(f"invocation {described!r} and question {action!r} disagree for {app}")
     requester = by[role].get(field)
@@ -309,10 +314,76 @@ def check_question(question: dict, workspace: str, app: str, action: str,
             or (words is not None and asked.get("words") != words)):
         raise Failed(f"expected {action} from {app} with words {words!r}, "
                      f"got {actual!r} from {requester!r} on {invocation}")
-    if (asked.get("answeredBy", True) is not None or asked.get("files", True) is not None
+    files = asked.get("files", True)
+    wrong_kind = not isinstance(files, dict) if chooser else files is not None
+    if (asked.get("answeredBy", True) is not None or wrong_kind
             or asked.get("takes") != [] or asked.get("choices") != []
             or not isinstance(asked.get("offers"), list) or resolution not in asked["offers"]):
         raise Failed(f"{invocation} does not offer {resolution!r} alone")
+
+
+def chooser_device(session, person):
+    own = (session.state_dump().get("peers") or {}).get("own") or {}
+    device = own.get("publisher")
+    if (not isinstance(device, str) or not re.fullmatch("[0-9a-f]{64}", device)
+            or own.get("user") != person or own.get("agent", False) is not False):
+        raise Failed("unknown device or person for the file choice")
+    return device
+
+
+def check_file_scope(asked, device, path, mode):
+    """FilesAsked permits one selection even when more are allowed. A folder
+    and a suggested save name are picker defaults, not the person's choice."""
+    if asked["record"].get("device") != device:
+        raise Failed("file question for another or unknown device")
+    files = asked["files"]
+    if (asked.get("offers") != ["approve", "decline"] or asked.get("pressed") is not None
+            or asked.get("form", []) != [] or asked.get("destructive", False) is not False
+            or asked.get("retry") is not None or asked["verb"] != ""
+            or files.get("mode") != mode or type(files.get("many")) is not bool
+            or not isinstance(files.get("types"), list)
+            or any(files.get(k) is not None and not isinstance(files[k], str)
+                   for k in ("folder", "name"))):
+        raise Failed("unexpected file choice")
+    if mode == "save":
+        suggested = files.get("name")
+        if (files["many"] or not suggested
+                or Path(suggested).suffix.lower() != path.suffix.lower()):
+            raise Failed("unexpected export type")
+    matches = not files["types"]
+    for kind in files["types"]:
+        if (not isinstance(kind, dict) or not isinstance(kind.get("label"), str)
+                or not isinstance(kind.get("patterns"), list)
+                or any(not isinstance(p, str) or not re.fullmatch(r"\*\.[^.*?\[\]/]+", p)
+                       for p in kind["patterns"])):
+            raise Failed("invalid chooser filter")
+        # The portal only projects extensions. MIME-only filters have no patterns.
+        if not kind["patterns"] or "*" + path.suffix.lower() in kind["patterns"]:
+            matches = True
+    if not matches:
+        raise Failed("the file does not match the chooser's types")
+
+
+def choice_delivered(session, workspace, ident):
+    """Observe the original invocation. A resolve receipt alone only proves admission."""
+    request = real_apps.frame({"Observe": {"correlation": 1, "invocation": ident}})
+    reply = session.control(request)
+    try:
+        body = reply["message"]["Update"]
+        update = body["state"]["update"]
+        if (type(reply["version"]) is not int or type(body["correlation"]) is not int
+                or reply != real_apps.frame({"Update": {"correlation": 1, "invocation": ident,
+                                                        "state": {"update": update}}})):
+            raise Failed("mismatched chooser update")
+    except (KeyError, TypeError) as error:
+        raise Failed("missing chooser outcome") from error
+    if update == {"state": "succeeded", "invocation": ident, "output": {}}:
+        return True
+    if update == {"state": "accepted", "invocation": ident} or update == {
+            "state": "progress", "invocation": ident, "sequence": 1, "phase": "asked",
+            "completed": None, "total": None, "message": f"{workspace}/{ident}"}:
+        return False
+    raise Failed("the file chooser did not complete successfully")
 
 
 class LocalMailServer:
@@ -2319,7 +2390,7 @@ def window_area(window: dict | None) -> list | None:
 
 
 def press(session: Session, selector, verb: str = "activate", window: dict | None = None,
-          *, lookup=None) -> dict:
+          *, lookup=None, before_press=None) -> dict:
     """Press the control `selector` names, as a person's pointer does; `verb`
     opens its context menu where the control offers one.
 
@@ -2341,6 +2412,10 @@ def press(session: Session, selector, verb: str = "activate", window: dict | Non
         return found if found and found.get("pressable", True) else None
 
     target = until_shown(f"the control {selector!r} to accept a press", available, PRESS_WITHIN)
+    if before_press is not None:
+        if not drawn(target) or not getattr(session, "click_at", None):
+            raise Failed("expected a visible chooser control")
+        before_press(selector, target)
     identity = target.get("identity") or ""
     # A pointer press where the control is drawn, as the person's own: an assistive activation
     # (a press by name) names no press of theirs, so a call it makes runs as the app's own and
@@ -2909,6 +2984,7 @@ class Walk:
         self.step_id = ""
         self.answered: dict[str, str] = {}
         self.resolves_sent: set[str] = set()
+        self.chooser_app = self.chooser_start = None
         self.files_instance = None
         self.file_handler = None
         self.install_provider = None
@@ -3808,6 +3884,13 @@ class Walk:
             guard["target"] = clear_client_point(window, offered, (x + w / 2, y + h / 2), button)
         return dict(button, shown=part, guard=guard)
 
+    def press_control(self, selector):
+        if self.chooser_app is None:
+            press(self.session, selector, window=self.opened_window)
+        elif press(self.session, selector, window=self.opened_window,
+                   before_press=self.before_choice) != {"ok": {}}:
+            raise Failed("the chooser press was not acknowledged")
+
     def op_press(self, value) -> dict:
         selector = pick(value, self.variant)
         if isinstance(selector, dict) and set(selector) == {"in_window"}:
@@ -3830,7 +3913,7 @@ class Walk:
                 raise Failed(f"the press of {selector!r} was not acknowledged")
         else:
             found = self.window_control(selector)
-            press(self.session, selector, window=self.opened_window)
+            self.press_control(selector)
         return {"pressed": selector, "offered": found is not None, **self.identity(found)}
 
     def op_early_press(self, value) -> dict:
@@ -3993,7 +4076,7 @@ class Walk:
                                               self.PRESS_ANY_WITHIN, 0.05)
             except Failed:
                 return {"pressed": None, "offered_none": offered}
-        press(self.session, selector, window=self.opened_window)
+        self.press_control(selector)
         return {"pressed": selector, **self.identity(found)}
 
     def op_offered(self, value) -> dict:
@@ -6427,12 +6510,6 @@ class Walk:
             raise Failed("the installed package belongs to another workspace")
         return installed
 
-    def chooser_question(self) -> dict | None:
-        """The file chooser asking the person now, if one is: the call that
-        waits for their yes and names files for its answer."""
-        return next((q for q in self.waiting_asks() if (q.get("asked") or {}).get("files")),
-                    None)
-
     def answer_selector(self, value):
         """Answer one new call by exact action. The requester defaults to the walk's
         app. A program permission also names the words the person is asked."""
@@ -6546,30 +6623,164 @@ class Walk:
         return {"answered": words or asked["action"], "resolution": resolution,
                 "question": invocation, "shot": shot}
 
-    def op_choose(self, value) -> dict:
-        """Answer the app's file request with the file it asked for: the person's
-        own answer to the question's asked record, which the shell's picker and
-        the palette give through the same `resolve`. `{"name": ..}` names a
-        fixture where the person's files are; `{"path": ..}` names a file
-        anywhere the chooser reaches, such as a workspace's own tree."""
-        path = Path(value["path"]) if "path" in value else self.files() / value["name"]
+    def before_choice(self, selector, target):
+        """Bind the next choice to the app the walk named, just before its press."""
+        app = self.chooser_app
+        window, area = self.focused_window(app)
+        workspace = window_workspace(self.session, window)
+        if (self.answer_workspace not in (None, workspace)
+                or "/" in workspace or ID_SEP in workspace):
+            raise Failed("invalid workspace before the chooser press")
+        person = session_person(self.session)
+        rows = self.invocations(workspace, launch=True)
+        if any(row.get("asked") or row["status"] == "waiting" for row in rows):
+            raise Failed("a question already waits before the chooser press")
+        device = chooser_device(self.session, person)
+        # Keep the menu selector's widest-row rule, but never break ties by list order.
+        menu = isinstance(selector, dict) and "menuitem" in selector
+        name = selector["menuitem"] if menu else selector
+        candidates = [t for t in targets_of(self.session, [selector])
+                      if matches(t, name) and drawn(t) and t.get("pressable") is True]
+        if menu:
+            candidates = [t for t in candidates if t["rect"][2] >= target["rect"][2]]
+        if (window.get("active") is not True or candidates != [target]
+                or self.targets_inside(area, candidates) != [target]):
+            raise Failed("expected one chooser control inside the active app")
+        self.chooser_start = (app, workspace, person, device, {r.get("id") for r in rows},
+                              int(time.time() * 1000))
+
+    def choice_path(self, value, mode):
+        """Resolve a single fixture in this workspace, as the mount's owner."""
+        folder = self.files()
+        if (not isinstance(value, dict) or set(value) - {"name", "path", "mode"}
+                or ("name" in value) == ("path" in value) or mode not in ("open", "save")):
+            raise Failed("choose needs one file and an open or save mode")
+        name = value.get("name", value.get("path"))
+        if not isinstance(name, str) or not name or "\0" in name:
+            raise Failed("invalid chooser file")
+        path = Path(name) if "path" in value else folder / name
+        if (path.parent != folder or path.name in ("", ".", "..")
+                or "name" in value and path.name != name):
+            raise Failed("expected a file in the walk's workspace")
         if self.session.account is not None:
-            # A chooser can also be saving a new file (Contacts and Slides).
-            # GNU realpath's default allows just the final component to be absent.
-            path = Path(run([*as_account(self.session.account), "realpath", "--",
-                             str(path)]).removesuffix("\n"))
+            # GNU realpath allows a missing final component for exports.
+            owner = as_account(self.session.account)
+            resolved = Path(run([*owner, "realpath", "--", str(path)]).removesuffix("\n"))
         else:
-            path = path.resolve()
-        question = until_value("the file chooser to ask for a file",
-                               self.chooser_question, 60)
-        invocation = question.get("id") or ""
-        if not invocation:
-            raise Failed(f"the file chooser names no asked record: {question!r}")
-        self.session.invoke(INVOCATIONS_APP, invocation, ASKED_RESOLVE,
-                            {"resolution": "approve", "files": [path.as_uri()]})
-        until(f"the file chooser to take {path.name!r}",
-              lambda: self.chooser_question() is None, 60)
-        return {"chose": str(path), "question": invocation}
+            resolved = path.resolve()
+        if resolved != path:
+            raise Failed("the chooser path was redirected")
+        if mode == "open":
+            if self.session.account is not None:
+                run([*owner, "test", "-f", str(path)])
+            elif not path.is_file():
+                raise Failed("the chosen file is missing")
+        if mode == "save" and self.export_size(path) is not None:
+            raise Failed("the export destination already exists")
+        return path
+
+    def export_size(self, path):
+        """Only a new, regular, nonempty file proves the export took effect."""
+        if self.session.account is None:
+            try:
+                info = path.lstat()
+            except FileNotFoundError:
+                return None
+            if not stat.S_ISREG(info.st_mode):
+                raise Failed("expected a regular export")
+            return info.st_size
+        # A successful search with no match distinguishes absence from a denied read.
+        pattern = re.sub(r"([*?\[\\])", r"\\\1", path.name)
+        found = run([*as_account(self.session.account), "find", str(path.parent),
+                     "-maxdepth", "1", "-mindepth", "1", "-name", pattern, "-printf", "%y %s"])
+        if not found:
+            return None
+        if not re.fullmatch(r"f [0-9]+", found):
+            raise Failed("expected a regular export")
+        return int(found[2:])
+
+    def op_choose(self, value) -> dict:
+        """Answer exactly one fresh program file question and follow the original call."""
+        start, self.chooser_start = self.chooser_start, None
+        if not start:
+            raise Failed("no chooser press to answer")
+        app, workspace, person, device, previous, since = start
+        mode = value.get("mode", "open") if isinstance(value, dict) else None
+        deadline = time.monotonic() + 60
+
+        def current():
+            rows = self.invocations(workspace, launch=True)
+            if (held_workspace(self.session) != workspace or session_person(self.session) != person
+                    or chooser_device(self.session, person) != device):
+                raise Failed("the workspace or person changed during the file choice")
+            if time.monotonic() >= deadline:
+                raise Failed("late chooser response")
+            return rows
+
+        def question():
+            waiting = [r for r in current() if r.get("asked") or r["status"] == "waiting"]
+            if not waiting:
+                return None
+            if len(waiting) != 1:
+                raise Failed("ambiguous file question")
+            row, = waiting
+            if (row["status"] != "waiting" or not row.get("asked")
+                    or not re.fullmatch(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}", row["id"])
+                    or row.get("failure") is not None or row.get("ended_ms") is not None
+                    or row["id"] in previous or row["id"] in self.resolves_sent
+                    or type(row.get("started_ms")) is not int or row["started_ms"] <= since):
+                raise Failed("unexpected or stale file question")
+            check_question(row, workspace, app, "session.asks#answer", None, "approve",
+                           person, since, chooser=True)
+            return row
+
+        pinned = until_value("the file chooser to ask for a file", question, 60)
+        path = self.choice_path(value, mode)
+        if question() != pinned:
+            raise Failed("the file question changed before the answer")
+        check_file_scope(pinned["asked"], device, path, mode)
+        if (held_workspace(self.session) != workspace or session_person(self.session) != person
+                or chooser_device(self.session, person) != device or time.monotonic() >= deadline):
+            raise Failed("the file question changed before the answer")
+        ident = pinned["id"]
+        request = real_apps.invocation(INVOCATIONS_APP, f"{workspace}/{ident}", ASKED_RESOLVE,
+                                       {"resolution": "approve", "files": [path.as_uri()]}, 10000)
+        self.answer_workspace = workspace
+        self.resolves_sent.add(ident)
+        sent = time.monotonic()
+        if checked_output(self.session, request, f"resolve of {ident}") != {}:
+            raise Failed("unexpected file resolve output")
+        if time.monotonic() - sent >= 10:
+            raise Failed("late file resolve receipt")
+        deadline = sent + 60
+        self.answered[ident] = "approve"
+
+        def taken():
+            # Resolve admits the call again. Only ProgramAsks.answer can complete
+            # that call. A synthetic question may leave no listing row behind.
+            done = choice_delivered(self.session, workspace, ident)
+            for row in current():
+                if row == pinned and not done:
+                    continue
+                if row.get("asked") or row["status"] == "waiting":
+                    raise Failed("unexpected question after the file answer")
+                if row.get("id") == ident:
+                    by = row.get("by") or {}
+                    if (row["status"] not in ("running", "ended") or row.get("failure") is not None
+                            or row.get("action") != pinned["action"]
+                            or row.get("person") not in (None, person)
+                            or not isinstance(by, dict) or by.get("kind") != "person"
+                            or by.get("id") != person):
+                        raise Failed("the recorded file call changed")
+                    if row["status"] != "ended":
+                        done = False
+            return done and (mode == "open" or self.export_size(path))
+
+        until(f"the file chooser to take {path.name!r}", taken, 60)
+        if (time.monotonic() >= deadline or held_workspace(self.session) != workspace
+                or session_person(self.session) != person or chooser_device(self.session, person) != device):
+            raise Failed("late or misplaced file choice")
+        return {"chose": str(path), "question": ident}
 
     # -- a step ---------------------------------------------------------------------------
 
@@ -6662,7 +6873,17 @@ class Walk:
                     if action in self.pending_answers:
                         raise Failed("duplicate answer selector")
                     self.pending_answers[action] = spec
-            for op in ops:
+            self.chooser_start = None
+            for position, op in enumerate(ops):
+                # Only the press immediately before a declared choice can start it.
+                self.chooser_app = None
+                if position + 1 < len(ops) and "choose" in ops[position + 1]:
+                    if not ("press" in op or "press_any" in op):
+                        raise Failed("choose requires a press")
+                    self.chooser_app = next((r["found"]["opened"] for r in reversed(record["ops"])
+                                             if "open" in r), self.v.get("id"))
+                    if not self.chooser_app:
+                        raise Failed("no requester named for this file choice")
                 # Each op's own time, so a step over its budget says where the time went, and
                 # both instants it spans by the session log's clock — the one it began and the
                 # one it answered — so what the session and its processes logged of it is read
@@ -6686,8 +6907,9 @@ class Walk:
             if self.answer_workspace is not None:
                 if held_workspace(self.session) != self.answer_workspace:
                     raise Failed("the workspace changed after answering")
+                chosen = any("choose" in op for op in ops)
                 pending = [row for row in self.waiting_asks(self.answer_workspace)
-                           if row["asked"].get("files") is None]
+                           if chosen or row["asked"].get("files") is None]
                 if pending:
                     raise Failed(f"questions still waiting after the step: {question_names(pending)}")
             # What a person waited: the press the step opens with to the instant its own waits
