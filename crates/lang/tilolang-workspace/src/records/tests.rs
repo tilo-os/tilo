@@ -110,3 +110,217 @@ impl Tasks {
             .count()
     }
 }
+
+/// Compare the same viewer's live presentation with the directory's answers.
+/// Keep checking after a stale label so both directions run.
+fn compare_offer(
+    opened: &Opened,
+    parent: &str,
+    item: &str,
+    action: &str,
+    expected: &str,
+    failures: &mut Vec<String>,
+) {
+    use tilo_actions::remote::CatalogueQuery;
+    let address = ActionAddress::new(item, action);
+    let exact = opened.page(&CatalogueQuery {
+        target: Some(address.clone()),
+        ..CatalogueQuery::default()
+    });
+    let level = opened.page(&CatalogueQuery {
+        parent_resource: Some(parent.to_owned()),
+        max_results: 256,
+        ..CatalogueQuery::default()
+    });
+    let named = opened.page(&CatalogueQuery {
+        action: Some(action.to_owned()),
+        max_results: 256,
+        ..CatalogueQuery::default()
+    });
+    let offered = opened.host.offered_reading(item, action);
+    let presented = opened.host.presentation_reading(item, action);
+    if let Some((shown, reading)) = &presented {
+        assert!(shown.availability.is_none());
+        let (full, dependencies) = offered.as_ref().unwrap();
+        assert_eq!(shown.label, full.label);
+        assert_eq!(shown.icon, full.icon);
+        for field in &reading.reads {
+            assert!(dependencies.reads.contains(field));
+        }
+    }
+    if action == "set_priority_low" {
+        assert!(
+            offered
+                .and_then(|(presentation, _)| presentation.label)
+                .is_none()
+        );
+    } else {
+        let (presentation, reading) = offered.expect("the action presents on this item");
+        assert_eq!(presentation.label.as_deref(), Some(expected), "{action}");
+        assert!(!reading.reads.is_empty(), "{action} depends on its item");
+        assert!(!presented.unwrap().1.reads.is_empty());
+    }
+    for (route, page) in [("exact", exact), ("level", level), ("action", named)] {
+        let descriptor = page
+            .rows
+            .iter()
+            .filter_map(|row| row.action.as_ref())
+            .find(|d| d.address == address)
+            .expect("the viewer is offered the action");
+        if descriptor.action_label != expected {
+            failures.push(format!(
+                "{route} {action}: expected {expected}, got {}",
+                descriptor.action_label
+            ));
+        }
+    }
+}
+
+#[test]
+fn task_offers_follow_the_readers_words() {
+    use tilolang_tilo::tilolang::messages::module_word_key;
+
+    struct German;
+
+    impl tilolang_tilo::runtime::Words for German {
+        fn add(&self, _: &[(String, String)]) {}
+
+        fn add_used(&self, _: &[(String, String)]) {}
+
+        fn word(&self, key: &str, _: &[(String, String)], source: &str) -> String {
+            match key.rsplit_once('.') {
+                Some((_, word)) if word == module_word_key("w-complete") => "Abschließen",
+                Some((_, word)) if word == module_word_key("w-reopen") => "Wieder öffnen",
+                _ => source,
+            }
+            .to_owned()
+        }
+    }
+
+    let mut tasks = Tasks::founded();
+    tasks.opened.host.set_words(German);
+    let item = tasks.new_task("Deckel zählen");
+    let mut failures = Vec::new();
+    for label in ["Abschließen", "Wieder öffnen"] {
+        compare_offer(
+            &tasks.opened,
+            &tasks.root,
+            &item,
+            "check",
+            label,
+            &mut failures,
+        );
+        tasks.invoke(&ActionAddress::new(&item, "check"), &serde_json::json!({}));
+    }
+    assert!(failures.is_empty(), "{failures:?}");
+}
+
+#[test]
+fn task_offers_follow_the_address_when_titles_match() {
+    use tilo_actions::remote::{CatalogueQuery, expand};
+
+    let mut tasks = Tasks::founded();
+    let first = ActionAddress::new(tasks.new_task("Check the loader"), "check");
+    let second = ActionAddress::new(tasks.new_task("Check the loader"), "check");
+    let query = CatalogueQuery {
+        action: Some("check".into()),
+        by_resource: true,
+        max_results: 256,
+        ..CatalogueQuery::default()
+    };
+    for expected in ["Reopen", "Complete"] {
+        tasks.invoke(&second, &serde_json::json!({}));
+        let rows = expand(tasks.opened.page(&query).rows);
+        for (address, label) in [(&first, "Complete"), (&second, expected)] {
+            let offer = rows
+                .iter()
+                .filter_map(|row| row.action.as_ref())
+                .find(|a| a.address == *address)
+                .unwrap();
+            assert_eq!(offer.action_label, label);
+            let matching = tasks.opened.page(&CatalogueQuery {
+                target: Some(address.clone()),
+                needle: label.into(),
+                ..CatalogueQuery::default()
+            });
+            assert_eq!(matching.rows[0].action.as_ref(), Some(offer));
+        }
+    }
+    let wrong = ActionAddress::new(tasks.root, "check");
+    assert!(tasks.opened.offered(&wrong).is_none());
+}
+
+#[test]
+fn task_offers_follow_completion_on_the_same_item() {
+    let mut tasks = Tasks::founded();
+    let item = tasks.new_task("Count lids");
+    let mut failures = Vec::new();
+    for (state, expected) in [
+        ("backlog", "Complete"),
+        ("done", "Reopen"),
+        ("cancelled", "Reopen"),
+        ("todo", "Complete"),
+    ] {
+        if state != "backlog" {
+            tasks.invoke(
+                &ActionAddress::new(item.clone(), "set_status"),
+                &serde_json::json!({"status":state}),
+            );
+        }
+        compare_offer(
+            &tasks.opened,
+            &tasks.root,
+            &item,
+            "check",
+            expected,
+            &mut failures,
+        );
+        compare_offer(
+            &tasks.opened,
+            &tasks.root,
+            &item,
+            "set_priority_low",
+            "Low",
+            &mut failures,
+        );
+    }
+    assert!(failures.is_empty(), "{failures:?}");
+}
+
+#[test]
+fn note_offers_follow_pinning_on_the_same_item() {
+    let app = "so.tilo.notes";
+    let packages = built_in(app).unwrap().unwrap();
+    let mut opened = Opened::open(
+        ResourceStore::new(Rc::new(LocalPort::in_memory())),
+        &packages,
+        member(tilo_actions::MemberId::person(PERSON)),
+        None,
+    )
+    .unwrap();
+    let root = resource_id(app, &opened.open_root().unwrap().id_string());
+    let mut notes = Tasks { opened, root };
+    let made = notes.invoke(
+        &ActionAddress::new(notes.root.clone(), "new_note"),
+        &serde_json::json!({"title":"Loading plan"}),
+    );
+    let item = made.resources.first().unwrap();
+    let mut failures = Vec::new();
+    for (step, expected) in ["Pin", "Unpin", "Pin"].into_iter().enumerate() {
+        if step > 0 {
+            notes.invoke(
+                &ActionAddress::new(item.clone(), "pin"),
+                &serde_json::json!({}),
+            );
+        }
+        compare_offer(
+            &notes.opened,
+            &notes.root,
+            item,
+            "pin",
+            expected,
+            &mut failures,
+        );
+    }
+    assert!(failures.is_empty(), "{failures:?}");
+}

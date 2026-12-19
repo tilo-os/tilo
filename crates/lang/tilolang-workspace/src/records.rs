@@ -651,6 +651,26 @@ impl Opened {
             .collect()
     }
 
+    /// Ask about the published address as this record's viewer, before matching the row's
+    /// words. Keep the publication when there is no presentation to read. A kept record can
+    /// change between queries, so keep no answer here, even for the same address.
+    fn catalogue_row(&self, mut placed: tilo_actions::api::PlacedAction) -> CatalogueRow {
+        let action = &mut placed.action;
+        let address = &action.address;
+        if let Some((offer, _)) = self
+            .host
+            .presentation_reading(&address.resource, &address.action)
+        {
+            if let Some(label) = offer.label {
+                action.action_label = label;
+            }
+            if let Some(icon) = offer.icon {
+                action.icon = Some(icon);
+            }
+        }
+        CatalogueRow::for_placed_action("", &self.app, placed)
+    }
+
     /// Every action the record's resources publish, each in the row of the resource holding it,
     /// as a catalogue lists them.
     #[must_use]
@@ -668,7 +688,7 @@ impl Opened {
         });
         tilo_actions::api::survey_placed(&resources)
             .into_iter()
-            .map(|placed| CatalogueRow::for_placed_action("", &self.app, placed))
+            .map(|placed| self.catalogue_row(placed))
             .collect()
     }
 
@@ -688,12 +708,8 @@ impl Opened {
         });
         tilo_actions::api::survey_placed(&resources)
             .into_iter()
-            .map(|placed| CatalogueRow::for_placed_action("", &self.app, placed))
-            .find(|row| {
-                row.action
-                    .as_ref()
-                    .is_some_and(|action| action.address == *address)
-            })
+            .find(|placed| placed.action.address == *address)
+            .map(|placed| self.catalogue_row(placed))
     }
 
     /// The page of [`Self::rows`] `query` asks for: the rows it admits from its cursor on, at
@@ -753,7 +769,7 @@ impl Opened {
             && query.resource_name.is_none()
             && query.view_resource.is_none();
         let (rows, more) = level.page(&self.host, (offset, size), every, &mut |placed| {
-            let row = CatalogueRow::for_placed_action("", &self.app, placed);
+            let row = self.catalogue_row(placed);
             query.admits(&row).then_some(row)
         });
         CataloguePage::window(String::new(), rows, query, more)

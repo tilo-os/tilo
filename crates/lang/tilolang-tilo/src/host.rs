@@ -67,6 +67,12 @@ pub struct Offered {
     pub availability: Option<tilo_actions::Availability>,
 }
 
+#[derive(Clone, Copy)]
+enum OfferScope {
+    Presentation,
+    WithAvailability,
+}
+
 /// What reading `a` and `b` read of the workspace, each field once ([`Reading`]).
 fn merged(a: Reading, b: Reading) -> Reading {
     let mut reads = a.reads;
@@ -1065,8 +1071,13 @@ impl HostInner {
         action: &str,
         (who, holds_connection): (&Actor, bool),
     ) -> Option<tilo_actions::Availability> {
-        self.offered_reading(resource, action, (who, holds_connection))
-            .and_then(|(offered, _)| offered.availability)
+        self.offered_reading(
+            resource,
+            action,
+            (who, holds_connection),
+            OfferScope::WithAvailability,
+        )
+        .and_then(|(offered, _)| offered.availability)
     }
 
     /// What the action `action` offers on the published resource `resource` now, as its app says
@@ -1080,6 +1091,7 @@ impl HostInner {
         resource: &str,
         action: &str,
         (who, holds_connection): (&Actor, bool),
+        scope: OfferScope,
     ) -> Option<(Offered, Reading)> {
         // What asking reads of the app's package: the action's declaration and the type of its
         // target. Copied out of the registry by value, not the package: a package is the whole
@@ -1129,6 +1141,11 @@ impl HostInner {
                 // as its package publishes it.
                 Err(_) => return None,
             }
+        }
+        // A directory row describes an action. Checking every requirement here can read the
+        // entire collection once per item. Availability is decided separately when asked.
+        if matches!(scope, OfferScope::Presentation) {
+            return has_present.then_some((offered, read));
         }
         // Where the action cannot apply at all, the offer leaves it out: that reason is the
         // answer, before what it needs to run.
@@ -1790,8 +1807,26 @@ impl Host {
     #[must_use]
     pub fn offered_reading(&self, resource: &str, action: &str) -> Option<(Offered, Reading)> {
         let id = self.published_action(resource, action)?.id;
-        self.inner
-            .offered_reading(resource, &id, (&self.inner.viewer, false))
+        self.inner.offered_reading(
+            resource,
+            &id,
+            (&self.inner.viewer, false),
+            OfferScope::WithAvailability,
+        )
+    }
+
+    /// The label and icon of a published action for this viewer, with their dependencies.
+    /// A listing needs only this part of [`Self::offered_reading`].
+    #[must_use]
+    pub fn presentation_reading(&self, resource: &str, action: &str) -> Option<(Offered, Reading)> {
+        let declared = self.published_action(resource, action)?;
+        declared.present.as_ref()?;
+        self.inner.offered_reading(
+            resource,
+            &declared.id,
+            (&self.inner.viewer, false),
+            OfferScope::Presentation,
+        )
     }
 
     /// Whether `app` says anything of the action it publishes as `action` per target: what it is
