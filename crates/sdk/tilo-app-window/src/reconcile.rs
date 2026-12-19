@@ -837,12 +837,36 @@ fn composer_row(node: &UiNode) -> bool {
     node.kind == "row" && parts(node, &mut draft, &mut action) && draft && action
 }
 
+/// A draft followed by its wrapping action row shares one focus surface. A view
+/// call can put the draft under one or more single-child fragments. Keep those
+/// fragments in place so their bindings and keys survive changes to the tools.
+fn composer_with_tools(node: &UiNode) -> bool {
+    if node.kind != "stack" {
+        return false;
+    }
+    let [draft, tools] = node.children.as_slice() else {
+        return false;
+    };
+    if tools.kind != "row" || !flag(tools, "wrap") {
+        return false;
+    }
+    let mut draft = draft;
+    while draft.kind == "fragment" {
+        let [child] = draft.children.as_slice() else {
+            return false;
+        };
+        draft = child;
+    }
+    composer_row(draft)
+}
+
 /// The shell of a node: everything of it but its children. Two nodes with equal shells keep their
 /// container widget; only the children are reconciled.
 fn same_shell(a: &UiNode, b: &UiNode) -> bool {
     a.kind == b.kind
         && a.key == b.key
         && composer_row(a) == composer_row(b)
+        && composer_with_tools(a) == composer_with_tools(b)
         && a.props == b.props
         && a.binding == b.binding
         && a.events.keys().eq(b.events.keys())
@@ -1863,6 +1887,9 @@ impl Reconciler {
             .with_id(node.key.clone());
         for part in self.parts(node) {
             stack = stack.push_part(part);
+        }
+        if composer_with_tools(node) {
+            return Box::new(tilo_rich_edit::ComposerRow::with_tools(stack));
         }
         Box::new(stack)
     }
@@ -3147,6 +3174,54 @@ mod tests {
 
     fn reconciler() -> Reconciler {
         Reconciler::new(Rc::default())
+    }
+
+    #[test]
+    fn a_wrapped_toolbar_keeps_the_draft_focused_when_send_becomes_stop() {
+        use tilo_ui_base::widget::Widget;
+        use tilo_ui_controls::testing::lay_out;
+
+        fn draft(widget: &mut dyn Widget) -> &mut dyn Widget {
+            if widget
+                .as_any()
+                .is_some_and(|any| any.is::<tilo_rich_edit::RichInput>())
+            {
+                return widget;
+            }
+            draft(
+                widget
+                    .children_mut()
+                    .into_iter()
+                    .next()
+                    .expect("draft inside its view"),
+            )
+        }
+
+        let view = |action: &str| {
+            let mut input = node("ui.RichInput", "draft");
+            input.events.insert(
+                "submit".into(),
+                tilo_render_protocol::patch::Event::default(),
+            );
+            let mut button = node("ui.Button", action);
+            button.props.insert("label".into(), Value::text(action));
+            let mut row = node("row", "editor");
+            row.children = vec![input, button];
+            let mut call = node("fragment", "call");
+            call.children.push(row);
+            let mut tools = node("row", "tools");
+            tools.props.insert("wrap".into(), Value::Bool(true));
+            tools.children.push(text("model", "Model"));
+            stack("composer", vec![call, tools])
+        };
+        let mut window = reconciler();
+        let old = view("Send");
+        let mut field = window.build(&old);
+        lay_out(field.as_mut(), 480.0, 120.0).unwrap();
+        draft(field.as_mut()).set_focus(true);
+        let mut next = window.update(field, &old, &view("Stop"));
+        lay_out(next.as_mut(), 300.0, 140.0).unwrap();
+        assert!(draft(next.as_mut()).is_focused());
     }
 
     #[test]
