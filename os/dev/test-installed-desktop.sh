@@ -572,6 +572,7 @@ cat "$page_log"
 # Super+T duplicates the active window. A single window gains a two-tab strip.
 new_tab_check() {
   local app=$1 log check status=0
+  at "Super+T in $app"
   log="$TILO_RUN/new-tab-$app.log"
   "$vm" test installed-atspi-apps.sh new-tab "$app" > "$log" 2>&1 &
   check=$!
@@ -588,7 +589,14 @@ new_tab_check() {
   "$vm" keys meta_l-t
   wait "$check" || status=$?
   cat "$log"
-  [ "$status" = 0 ] || die "Super+T in $app did not open it as a desktop tab"
+  if [ "$status" != 0 ]; then
+    if grep -Fxq 'Closing original tab' "$log"; then
+      die "Super+T in $app opened two tabs but closing the original failed"
+    elif grep -Fxq 'Closing duplicate tab' "$log"; then
+      die "Super+T in $app opened two tabs but closing the duplicate failed"
+    fi
+    die "Super+T in $app did not produce two matching tabs"
+  fi
 }
 new_tab_check Files
 new_tab_check Browser

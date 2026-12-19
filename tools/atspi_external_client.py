@@ -848,7 +848,10 @@ def new_tab(address: str, app_name: str) -> None:
             f"Super+T in {app_name} did not produce two tabs of the app in one strip: "
             f"windows {session_windows(shell)}, tabs {tabs}"
         )
+    # The host keeps the last phase reached in its failure summary.
+    print("Closing duplicate tab", flush=True)
     close_front(shell, chrome, before)
+    print("Closing original tab", flush=True)
     close_front(shell, chrome, {chrome.root})
     print(f"AT-SPI external client passed: Super+T in {app_name} opened a second tab")
 
