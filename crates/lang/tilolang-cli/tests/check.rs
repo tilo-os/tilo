@@ -818,7 +818,7 @@ fn track(root: &Path) {
         let git = Command::new("git")
             .args(args)
             .current_dir(root)
-            .status()
+            .status_locked()
             .unwrap();
         assert!(git.success(), "git {args:?} in {}", root.display());
     }
@@ -905,7 +905,7 @@ fn tree_locks(repo: &Path) -> Vec<PathBuf> {
         .arg("-C")
         .arg(repo)
         .args(["ls-files", "-z"])
-        .output()
+        .output_locked()
         .ok()
         .filter(|out| out.status.success());
     if let Some(out) = listed {

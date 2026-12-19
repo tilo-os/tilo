@@ -1567,6 +1567,7 @@ fn init_tracing() {
 #[cfg(test)]
 mod host_launch_tests {
     use super::*;
+    use tilo_test_env::SpawnUnderEnvLock as _;
 
     /// An app that ends with the launcher's own newer-Tilo code is a plain failure: only the
     /// launcher's own answer may put that cause on a card.
@@ -1574,7 +1575,7 @@ mod host_launch_tests {
     fn an_apps_own_exit_of_the_launchers_code_is_a_plain_failure() {
         let status = std::process::Command::new("sh")
             .args(["-c", "exit 76"])
-            .status()
+            .status_locked()
             .expect("a process that exits with the launcher's code");
         assert_eq!(
             report_launch_result(Ok(status), Some("so.tilo.notes")),

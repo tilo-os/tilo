@@ -5,6 +5,7 @@
 
 use std::collections::BTreeSet;
 
+use tilo_test_env::SpawnUnderEnvLock as _;
 use tilolang::{IdsLock, SeededEntropy};
 
 #[test]
@@ -37,7 +38,7 @@ fn both_compilers_draw_one_id_for_a_new_library_fn() {
         .arg(&std_dir)
         .args(["--out"])
         .arg(&out)
-        .output()
+        .output_locked()
         .unwrap();
     assert!(
         built.status.success(),
