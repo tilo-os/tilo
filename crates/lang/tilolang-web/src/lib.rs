@@ -794,9 +794,10 @@ pub fn web_act(handle: u32, cmd_json: &str) -> String {
             let pressed = page.edit_note(&cmd, None)?;
             return Ok(json!({ "body": page.render(), "pressed": pressed }));
         }
-        let paragraph = cmd
-            .get("paragraph")
-            .filter(|_| cmd["kind"] == "fire" && cmd["event"] == "choose");
+        let paragraph = cmd.get("paragraph").filter(|_| {
+            cmd.get("kind").and_then(Json::as_str) == Some("fire")
+                && cmd.get("event").and_then(Json::as_str) == Some("choose")
+        });
         let previous = paragraph.and_then(|origin| page.note_format(origin));
         let body = page.act_with_drag(&cmd, dragged.as_deref())?;
         let event = cmd

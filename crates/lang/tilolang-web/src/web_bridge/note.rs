@@ -98,7 +98,10 @@ impl WebUiPage {
         let mut argument =
             serde_json::json!({"block":format!("{field}.{place}"), "before":old, "text":new});
         if let Some(level) = heading {
-            argument["heading"] = level.into();
+            argument
+                .as_object_mut()
+                .ok_or(CHANGED)?
+                .insert("heading".into(), level.into());
         }
         // The normal local edit enforces the view's write boundary. Only an
         // applied gesture may enter the browser's signed action queue.
