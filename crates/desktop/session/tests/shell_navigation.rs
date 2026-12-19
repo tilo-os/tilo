@@ -350,7 +350,7 @@ fn the_strip_rail_counts_the_strips_and_makes_one() {
         .expect("the strip before the one shown")
         .name
         .clone();
-    press(&mut session, &format!("Previous strip · {first}"));
+    press(&mut session, &format!("Previous strip: {first}"));
     until(&mut session, "the first strip to return", |session| {
         labels(session).contains("1 of 2")
             && session

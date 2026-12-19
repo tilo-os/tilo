@@ -203,7 +203,7 @@ fn the_strip_menu_uses_the_bar_for_one_or_many_strips() {
             assert!(said.iter().any(|label| label == "Main"));
         } else {
             assert!(
-                said.iter().any(|label| label == "Next strip · List"),
+                said.iter().any(|label| label == "Next strip: List"),
                 "{said:?}"
             );
         }
