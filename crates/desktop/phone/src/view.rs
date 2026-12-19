@@ -29,6 +29,8 @@ use crate::worker::{Ask, Seen, Worker};
 /// it ran, the reading that moved, what that shows.
 const EXCHANGES: usize = 8;
 
+ui::embedded_catalog!(static CATALOG, ["en-US", "de-DE"]);
+
 /// The person at the phone, as the shell's instance names whoever holds the device.
 const ME: &str = "me";
 
@@ -40,6 +42,7 @@ const APPS: &str = "session:apps";
 pub struct PhoneView {
     instance: Instance,
     shell: AppWindow,
+    origin: Rc<RefCell<PhoneOrigin>>,
     /// The app the person opened, running in this process, and its id.
     opened: Option<(String, tilolang_process::window::hosted::HostedWindow)>,
     worker: Worker,
@@ -103,10 +106,12 @@ impl PhoneView {
             Rc::new(tilolang_tilo::names::Installed),
             Box::new(app_end),
         );
-        instance.add_origin(Rc::new(RefCell::new(PhoneOrigin {
+        let origin = Rc::new(RefCell::new(PhoneOrigin {
             worker: worker.clone(),
             written: None,
-        })));
+            unopened: None,
+        }));
+        instance.add_origin(origin.clone());
         instance.sync();
         let mut shell = AppWindow::new(Box::new(window_end), Vec::new());
         shell.receive();
@@ -116,6 +121,7 @@ impl PhoneView {
         let mut view = Self {
             instance,
             shell,
+            origin,
             opened: None,
             worker,
             to_open,
@@ -184,7 +190,10 @@ impl PhoneView {
             return false;
         };
         let Seen {
-            workspace, devices, ..
+            workspace,
+            devices,
+            generation,
+            ..
         } = self.worker.seen();
         // Once a person's identity has the device, what an app keeps is the workspace's the phone
         // is in: its window joins it over the connection the device's daemon makes for it.
@@ -205,7 +214,7 @@ impl PhoneView {
                 Ok(connection) => (workspace, Records::Workspace(connection)),
                 Err(error) => {
                     tracing::error!(app, %error, "the app's window has no connection to its workspace");
-                    return false;
+                    return self.show_unopened(generation, app);
                 }
             }
         } else {
@@ -213,14 +222,27 @@ impl PhoneView {
         };
         match open(&app, &workspace, records) {
             Ok(window) => {
+                self.origin.borrow_mut().written = None;
                 self.opened = Some((app, window));
                 true
             }
             Err(error) => {
                 tracing::error!(app, %error, "the app did not start");
-                false
+                self.show_unopened(generation, app)
             }
         }
+    }
+
+    // Only the row carries feedback. No launch request survives the tap.
+    fn show_unopened(&mut self, generation: u64, app: String) -> bool {
+        {
+            let mut origin = self.origin.borrow_mut();
+            origin.unopened = Some((generation, app));
+            origin.written = None;
+        }
+        self.instance.sync();
+        self.exchange();
+        true
     }
 
     /// Whether an app is open over the shell.
@@ -584,6 +606,26 @@ struct PhoneOrigin {
     worker: Worker,
     /// The generation of what it last wrote.
     written: Option<u64>,
+    unopened: Option<(u64, String)>,
+}
+
+fn row_to_open(seen: &Seen, app: String) -> Option<String> {
+    seen.apps
+        .iter()
+        .any(|row| row.key == app && row.pending.is_none())
+        .then_some(app)
+}
+
+fn describe_unopened(seen: &mut Seen, unopened: Option<(u64, String)>) {
+    // Preserve the workspace's own pending explanation. Never carry a local
+    // refusal into another reading of the device or another workspace.
+    if let Some((generation, app)) = unopened
+        && generation == seen.generation
+        && let Some(row) = seen.apps.iter_mut().find(|row| row.key == app)
+        && row.pending.is_none()
+    {
+        row.pending = Some(CATALOG.t("phone-app-unavailable"));
+    }
 }
 
 impl Origin for PhoneOrigin {
@@ -600,10 +642,11 @@ impl Origin for PhoneOrigin {
     }
 
     fn poll(&mut self, cx: &OriginCx<'_>) -> Polled {
-        let seen = self.worker.seen();
+        let mut seen = self.worker.seen();
         if self.written == Some(seen.generation) {
             return Polled::default();
         }
+        describe_unopened(&mut seen, self.unopened.take());
         // The workspace the phone is in, while it does not hold it yet: the window waits for it,
         // or says why its host did not let the phone in.
         let waiting = seen
@@ -696,7 +739,7 @@ impl Invoker for PhoneInvoker {
                 asked("workspace").map(|workspace| self.worker.ask(Ask::Workspace(workspace)))
             }
             "open-app" => asked("app").map(|app| {
-                *self.to_open.borrow_mut() = Some(app);
+                *self.to_open.borrow_mut() = row_to_open(&self.worker.seen(), app);
             }),
             other => Err(format!("`{other}` is not something a phone does")),
         };
@@ -747,5 +790,41 @@ impl Platform for PhonePlatform {
 
     fn waker(&self) -> Waker {
         Arc::clone(&self.waker)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_failed_tap_cannot_replace_a_refusal_or_survive_a_changed_listing() {
+        let app = "so.example.studio".to_owned();
+        let mut seen = Seen {
+            apps: vec![tilo_runtime::in_process::App {
+                key: app.clone(),
+                name: "Studio".to_owned(),
+                icon: String::new(),
+                category: String::new(),
+                pending: Some("No source offers this app.".to_owned()),
+            }],
+            ..Seen::default()
+        };
+        let failed = Some((seen.generation, app.clone()));
+        describe_unopened(&mut seen, failed.clone());
+        assert_eq!(
+            seen.apps[0].pending.as_deref(),
+            Some("No source offers this app.")
+        );
+        assert!(row_to_open(&seen, app.clone()).is_none());
+        seen.generation += 1;
+        seen.apps[0].pending = None;
+        describe_unopened(&mut seen, failed);
+        assert!(seen.apps[0].pending.is_none());
+        assert_eq!(row_to_open(&seen, app.clone()), Some(app.clone()));
+        seen.apps.clear();
+        describe_unopened(&mut seen, Some((1, app.clone())));
+        assert!(seen.apps.is_empty());
+        assert!(row_to_open(&seen, app).is_none());
     }
 }

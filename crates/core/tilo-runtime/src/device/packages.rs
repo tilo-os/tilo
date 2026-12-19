@@ -663,6 +663,18 @@ fn cache_root() -> Option<PathBuf> {
     return package_store::layout::default_user_root();
 }
 
+/// Hold the installer’s write lock in a test store while its readers still see
+/// the last committed installation.
+///
+/// # Errors
+/// The store cannot be locked or another writer already holds it.
+#[cfg(feature = "test-support")]
+pub fn hold_installs_at(
+    store: &package_store::PackageStore,
+) -> Result<advisory_lock::FileLock, advisory_lock::TryLockError> {
+    advisory_lock::FileLock::try_open(&store.layout().lock(), advisory_lock::LockMode::Exclusive)
+}
+
 /// Compile every package the store at `root` holds into the cache under `data_home`, as an
 /// install does: what a test device does when it installs an app, so its first open reads the
 /// machine code, also after the daemon starts again.
