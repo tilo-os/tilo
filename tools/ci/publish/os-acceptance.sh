@@ -122,7 +122,9 @@ done
 if ((status != 0)); then
   while IFS= read -r -d '' evidence; do
     printf '\n--- %s (last 80 lines of what it said)\n' "${evidence#"$out"/}"
-    grep -avE '^(paint-stats|frames)[:=]|sshd-session\[' "$evidence" | tail -n 80
+    # A log with no lines left after filtering is valid. Keep printing the
+    # other evidence and the track's failure under errexit and pipefail.
+    sed -E '/^(paint-stats|frames)[:=]|sshd-session\[/d' "$evidence" | tail -n 80
   done < <(find "$out" -type f \
     \( -name '*session-journal.txt' -o -name '*compositor-session.log' \
        -o -name '*greetd-journal.txt' -o -name '*signin-journal.txt' \

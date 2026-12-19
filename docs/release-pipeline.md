@@ -439,9 +439,12 @@ Use `--input tracks=input` to plug in a keyboard, type into search by touch,
 dismiss search and lock with a newly connected keyboard. The check reads
 the protected password field and verifies the desktop returns after unlock.
 Use `--input tracks=updates` to check packaged launches, an update from a
-test registry, rollback and the App Store. Run each focused track alone.
-The full desktop track includes all five and exercises
-the other installed apps.
+test registry, rollback and the App Store. Use `--input tracks=flatpak` to
+find a Flathub app in Search, review it in the Store, install it, open it
+and remove it while keeping its data. This needs network access to Flathub.
+On ARM it also checks that the Store explains why an x86-only app cannot run.
+Run each focused track alone. The full desktop track includes these checks
+and exercises the other installed apps.
 The same checks run on x86 with `os-acceptance-lean-x86_64`. Each run
 boots fresh overlays. The underlying disk can be reused across commits
 when its inputs are unchanged. It keeps the base image's model catalog.

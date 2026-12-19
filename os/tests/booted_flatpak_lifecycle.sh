@@ -41,6 +41,15 @@ has_app() {
 }
 device_runtimes() { on "flatpak list --system --runtime --columns=application" | tr -d '\r'; }
 
+# The Store job ends at workspace admission. The device daemon deploys
+# or removes the app separately. Report only this app's failure.
+check_deployment() {
+  local failure
+  failure=$(on "journalctl -b -u tilo-runtime.service --no-pager -o cat -g '$1'" |
+    tr -d '\r' | grep -F "app/$APP/" | sed -E 's/\x1b\[[0-9;]*m//g' | tail -1)
+  [ -z "$failure" ] || die "$failure"
+}
+
 on 'echo reachable' | grep -q reachable || die "cannot run commands on the subject (RUNNER='$RUNNER')"
 on 'command -v flatpak' >/dev/null || die "the subject has no flatpak"
 on "flatpak remotes --system --columns=name,options" | grep -q '^flathub' \
@@ -84,6 +93,7 @@ has_app "$APP" && die "Search installed $APP without review"
 press Install
 started=$SECONDS
 deadline=$((SECONDS + 900))
+next_report=$((started + 30))
 until has_app "$APP"; do
   names=$(on "$ATSPI names '$store_bus'" | tr -d '\r') || die "Lost the Store during installation"
   if failure=$(grep -Ex 'Could not finish|Save failed(: .*)?' <<<"$names"); then
@@ -92,6 +102,14 @@ until has_app "$APP"; do
     reason=$(on "timeout 10 tilo --json do store#read" |
       jq -r --arg id "$APP" '.result.fields.apps.items[].fields | select(.identity == $id) | .failed // empty')
     die "The Store could not install $APP: $failure${reason:+ — $reason}"
+  fi
+  check_deployment 'the Flatpak a workspace runs did not install'
+  if (( SECONDS >= next_report )); then
+    runtimes=$(device_runtimes) || die "cannot read the device's runtimes"
+    phase="waiting for $RUNTIME"
+    if grep -Fx "$RUNTIME" <<<"$runtimes" >/dev/null; then phase="$RUNTIME installed"; fi
+    printf 'Waiting for %s (%s s, %s)\n' "$APP" "$((SECONDS - started))" "$phase"
+    next_report=$((SECONDS + 60))
   fi
   [ "$SECONDS" -lt "$deadline" ] || die "$APP was not installed within 900 s"
   sleep 5
@@ -111,6 +129,7 @@ on "mkdir -p \$HOME/.var/app/$APP/data && echo kept > \$HOME/.var/app/$APP/data/
 press Uninstall
 deadline=$((SECONDS + 300))
 while has_app "$APP"; do
+  check_deployment 'the Flatpak no workspace names did not remove'
   [ "$SECONDS" -lt "$deadline" ] || die "Uninstall did not remove $APP"
   sleep 3
 done
@@ -120,9 +139,13 @@ ok "the App Store removed $APP"
 ok "$APP's data stayed"
 remaining=$(device_apps) || die "cannot read the remaining apps"
 if [ -z "$remaining" ]; then
-  runtimes=$(device_runtimes) || die "cannot read the remaining runtimes"
-  grep -Fx "$RUNTIME" <<<"$runtimes" >/dev/null \
-    && die "the runtime $RUNTIME stayed although no installed app uses it"
+  # Flatpak removes unused runtimes in a second transaction.
+  while true; do
+    runtimes=$(device_runtimes) || die "cannot read the remaining runtimes"
+    grep -Fx "$RUNTIME" <<<"$runtimes" >/dev/null || break
+    [ "$SECONDS" -lt "$deadline" ] || die "the runtime $RUNTIME stayed although no installed app uses it"
+    sleep 3
+  done
   ok "the runtime no app uses any more was removed"
 else
   ok "other apps on this device remain, so their runtimes stay"
