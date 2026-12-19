@@ -288,6 +288,20 @@ and image layers. A profile under [hardware profiles](../os/hardware/profiles/)
 describes a device. Check `release_boards` in the layer definitions for
 separate release builds. Device qualification still requires real hardware.
 
+For example, an Orange Pi 5 Max development disk takes two parallel paths on
+ARM64. The desktop and system build feeds `os-board-base-aarch64` while
+`os-rockchip-loader-orangepi-5-max` builds Trusted Firmware-A and U-Boot.
+Run just the loader check when changing its configuration. The full
+`os-board-sd-orangepi-5-max` check reuses that result if its inputs match.
+Assembly checks the loader against the selected model and writes both boot
+stages ahead of the EFI system partition.
+
+An x86-64 worker can then [verify the disk](../tools/ci/publish/board-media.sh)
+without running ARM code. It compares the boot stages with the loader bytes,
+checks the embedded device tree against the ARM64 kernel build and exports
+the compressed disk with its checksums. [Booting the matching board](../os/hardware/README.md#development-sd-images)
+is still necessary to check display, input and networking.
+
 An OCI image describes the system files. Installing it creates partitions
 and filesystems and binds the boot image to the installed filesystem digest.
 The live installer is itself a bootable system. Its target is the OS the
