@@ -3226,6 +3226,51 @@ test('a minimized window restores from its app badge on every dock edge', async 
   }
 });
 
+test('a dock shortcut takes presses in its lifted padding but leaves the gutter clear', async t => {
+  const tab = await dockFixture(t);
+  const mouse = (type, point) => tab.send('Input.dispatchMouseEvent', {
+    type, ...point, ...(type === 'mouseMoved' ? {} : {button:'left', clickCount:1, buttons:+(type === 'mousePressed')}),
+  });
+  for (const vertical of [false, true]) {
+    const centre = await tab.evaluate(`(() => {
+      const row = document.querySelectorAll('.w-drag-run')[+${vertical}];
+      window.chosen = row.children[2].querySelector('button');
+      const r = chosen.getBoundingClientRect();
+      return {x:r.x + r.width/2, y:r.y + r.height/2};
+    })()`);
+    await mouse('mouseMoved', centre);
+    await settledDock(tab, vertical);
+    await tab.waitFor("document.querySelector('.w-dock-label')?.textContent === 'App 2'");
+    const pad = await tab.evaluate(`(() => {
+      const tile = chosen.parentElement.getBoundingClientRect();
+      const button = chosen.getBoundingClientRect();
+      return ${vertical} ? {x:button.x + button.width/2, y:(button.bottom + tile.bottom)/2}
+        : {x:(button.right + tile.right)/2, y:button.y + button.height/2};
+    })()`);
+    await mouse('mousePressed', pad);
+    await mouse('mouseReleased', pad);
+    assert.deepEqual(await tab.evaluate('window.dockClicks?.splice(0)'), ['app2']);
+
+    // The centre of the gap at rest remains between two equally raised tiles.
+    await mouse('mouseMoved', {x:1,y:1});
+    await settledDock(tab, vertical);
+    const gap = await tab.evaluate(`(() => {
+      const here = chosen.parentElement.parentElement;
+      const a = here.getBoundingClientRect(), b = here.parentElement.children[3].getBoundingClientRect();
+      return ${vertical} ? {x:a.x + a.width/2, y:(a.bottom + b.top)/2}
+        : {x:(a.right + b.left)/2, y:a.y + a.height/2};
+    })()`);
+    await mouse('mouseMoved', centre);
+    await tab.waitFor("document.querySelector('.w-dock-label')?.textContent === 'App 2'");
+    await mouse('mouseMoved', gap);
+    await settledDock(tab, vertical);
+    await tab.waitFor("!document.querySelector('.w-dock-label')");
+    await mouse('mousePressed', gap);
+    await mouse('mouseReleased', gap);
+    assert.deepEqual(await tab.evaluate('window.dockClicks'), []);
+  }
+});
+
 test('a press during a dock sweep keeps the same target until release', async t => {
   const tab = await dockFixture(t);
   const mouse = (type, point, buttons) => tab.send('Input.dispatchMouseEvent',

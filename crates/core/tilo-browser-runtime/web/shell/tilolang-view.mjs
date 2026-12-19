@@ -3563,6 +3563,22 @@ function dockMotion(surface, followDock) {
     else if (warm || focus) hintFrame ??= win.requestAnimationFrame(showHint);
     else delay = win.setTimeout(showHint, discover);
   }
+  function crossGutter(lane) {
+    win.clearTimeout(delay);
+    delay = win.setTimeout(() => {
+      // A lifted face can reach the pointer before the browser dispatches
+      // pointerover. Check once when the gutter grace period expires.
+      const {run, pointer, fixed} = active ?? {};
+      if (lane === run && pointer && !pointer.layer && !fixed && !keyboard) {
+        const hit = surface.ownerDocument.elementFromPoint(pointer.x, pointer.y);
+        if (hit && lane.contains(hit) && hit.closest(shortcut)) return offerHint({target:hit});
+      }
+      hideHint();
+      // A slow pass across the divider can outlast the label. Drop the
+      // old name but don't charge another discovery delay for the next app.
+      crossing = {lane, until:win.performance.now() + discover};
+    }, 90);
+  }
   function exitHint(event) {
     if (sizing) return;
     if (!target || target.contains(event.relatedTarget)) return;
@@ -3571,20 +3587,7 @@ function dockMotion(surface, followDock) {
     if (hint.hasAttribute('data-leaving')) return;
     const lane = laneOf(target);
     if (hint.isConnected && lane && lane.contains(event.relatedTarget)) {
-      win.clearTimeout(delay);
-      delay = win.setTimeout(() => {
-        // A lifted face can reach the pointer before the browser dispatches
-        // pointerover. Check once when the gutter grace period expires.
-        const {run, pointer, fixed} = active ?? {};
-        if (lane === run && pointer && !pointer.layer && !fixed && !keyboard) {
-          const hit = surface.ownerDocument.elementFromPoint(pointer.x, pointer.y);
-          if (hit && lane.contains(hit) && hit.closest(shortcut)) return offerHint({target:hit});
-        }
-        hideHint();
-        // A slow pass across the divider can outlast the label. Drop the
-        // old name but don't charge another discovery delay for the next app.
-        crossing = {lane, until:win.performance.now() + discover};
-      }, 90);
+      crossGutter(lane);
     } else if (hint.isConnected && event.type === 'pointerout' && event.relatedTarget && !reduced.matches) {
       // Keep following the receding face. A quick return reverses the
       // same transition, without a second discovery delay or a stale copy.
@@ -3723,6 +3726,7 @@ function dockMotion(surface, followDock) {
         for (const grip of run.querySelectorAll('.w-drawing[data-drag-start]')) grip.style.removeProperty('--grip-shift');
         body?.style.removeProperty('--handle-shift');
         run.removeAttribute('data-wave-room');
+        run.style.removeProperty('--dock-pack');
         for (const layer of run.querySelectorAll('.w-layer:has(> .w-magnify)')) {
           layer.style.removeProperty('--dock-light');
           layer.style.removeProperty('--dock-lift');
@@ -3816,7 +3820,7 @@ function dockMotion(surface, followDock) {
     // A shell patch replaces inline styles. Reapply a held wave without
     // advancing it or remeasuring the handle under the pointer.
     function applyWave(restore) {
-      const {body, size, vertical, items, wave:{room,offset,extraSpace}} = geometry;
+      const {body, size, vertical, items, wave:{room,offset,extraSpace,pack}} = geometry;
       if (body) {
         for (const {grip, gap} of geometry.grips) {
           const advance = items[gap]?.start ?? extraSpace;
@@ -3827,6 +3831,8 @@ function dockMotion(surface, followDock) {
         body.style.setProperty('--dock-offset', (room ? extraSpace * .5 + offset : 0) + 'px');
         body.style.setProperty('--dock-stretch', room ? 1 + extraSpace / size : 1);
         run.toggleAttribute('data-wave-room', !!room);
+        if (pack) run.style.setProperty('--dock-pack', pack.toFixed(4));
+        else run.style.removeProperty('--dock-pack');
       }
       for (const item of items) {
         const {layer, lift, extent, advance, center, trackLight} = item;
@@ -3968,7 +3974,7 @@ function dockMotion(surface, followDock) {
         hintFrame = null;
         renderHint(tracked, offset);
       } else if (active === wave && hint.isConnected && !hintFrame) placeHint(tracked, offset);
-      geometry.wave = {room, offset, extraSpace};
+      geometry.wave = {room, offset, extraSpace, pack: strength * squeeze};
       applyWave(false);
       followDock(run);
       if (strength !== goal || moving) schedule();
@@ -3980,8 +3986,11 @@ function dockMotion(surface, followDock) {
         if (pointer && !pointer.layer && (pointer.handoff || target)) {
           pointer.handoff = false;
           const hit = surface.ownerDocument.elementFromPoint(pointer.x, pointer.y);
-          if (hit && run.contains(hit)) offerHint({target:hit});
-          else hideHint();
+          if (!hit || !run.contains(hit)) hideHint();
+          else if (hit.closest(shortcut) || hit.closest(dockGrip)) offerHint({target:hit});
+          // A moving face can lend its name to a narrow gutter. If it
+          // stops short of the pointer, let that same grace period end.
+          else if (hint.isConnected && !hint.hasAttribute('data-leaving')) crossGutter(run);
         }
         if (hint.isConnected) hintFrame ??= win.requestAnimationFrame(showHint);
       }

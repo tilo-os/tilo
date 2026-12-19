@@ -5347,12 +5347,13 @@ dialog.w-emoji-pane {
     /* Borrow a pixel on each side for the hit box. The pitch and
        the positions of the running marks stay fixed. */
     & .w-magnify.tiled[data-fixed]:not([data-landing]):has(> .w-btn.tile.large) {
-      --tile-inset: 1px 3px 5px;
+      --space: 3px;
+      --tile-inset: 1px var(--space) 5px;
       & > .w-btn.tile.large { width: 44px; height: 44px; }
       &::before { margin: 4px; }
     }
     &[data-edge="top"] .w-magnify.tiled[data-fixed]:not([data-landing]):has(> .w-btn.tile.large) {
-      --tile-inset: 5px 3px 1px;
+      --tile-inset: 5px var(--space) 1px;
     }
   }
 }
@@ -5444,19 +5445,33 @@ dialog.w-emoji-pane {
    keeps its gutter even when the touch target takes an extra pixel. */
 .w-drag-run[data-reorder][data-gapless] { gap: 0; }
 .w-chrome-body.rounded:has(.w-drag-run[data-gapless]) {
-  --compact-inset: 2px 2.5px 6px;
-  &[data-edge="top"] { --compact-inset: 6px 2.5px 2px; }
+  --compact-space: 2.5px;
+  --compact-inset: 2px var(--compact-space) 6px;
+  &[data-edge="top"] { --compact-inset: 6px var(--compact-space) 2px; }
   @media (any-pointer: coarse) {
-    --compact-inset: 1px 1.5px 5px;
-    &[data-edge="top"] { --compact-inset: 5px 1.5px 1px; }
+    --compact-space: 1.5px;
+    --compact-inset: 1px var(--compact-space) 5px;
+    &[data-edge="top"] { --compact-inset: 5px var(--compact-space) 1px; }
   }
   & .w-magnify.tiled:not(.vertical,[data-landing]):has(> .w-btn.tile.large) {
+    --space: var(--compact-space);
     --tile-inset: var(--compact-inset);
     @media (any-pointer: coarse) {
       & > .w-btn.tile.large { width: 44px; height: 44px; }
       &::before { margin: 1px; }
     }
   }
+}
+/* The highlighted shortcut owns the padding beside its face. Extend the
+   button's hit area without moving its art, counter or focus ring. When
+   the wave borrows padding, return that space to the adjacent shortcut. */
+.w-chrome-body .w-magnify.tiled:not([data-landing]) > .w-btn.tile::after {
+  content: ""; position: absolute;
+  --reach: calc(var(--space, 4px) * (var(--dock-pack, 0) / (1 + var(--dock-lift, 0)) - 1));
+  inset: 0 var(--reach);
+}
+.w-chrome-body .w-magnify.tiled.vertical:not([data-landing]) > .w-btn.tile::after {
+  inset: var(--reach) 0;
 }
 .w-magnify.vertical { margin-inline: 0; margin-block: calc(var(--half) * var(--lift)); }
 .w-icon.file-preview { display: inline-flex; width: 48px; height: 48px; flex: none; }
