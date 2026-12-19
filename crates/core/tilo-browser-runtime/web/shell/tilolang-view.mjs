@@ -5508,7 +5508,7 @@ export function mountTilolangApp({
       // Local-only UI navigation actions in Shell and Settings should not be forwarded as workspace mutations
       if (
         (targetApp === 'so.tilo.shell' && (normAction === 'launcher-query' || normAction === 'choose-launcher-row' || normAction === 'open-launcher' || normAction === 'close-launcher'))
-        || (targetApp === 'so.tilo.settings' && normAction === 'open-pane')
+        || (targetApp === 'so.tilo.settings' && (normAction === 'open-pane' || normAction === 'select-pane'))
       ) {
         await answerPendingCall(p.call_id, {ok: true, output: null});
         continue;
