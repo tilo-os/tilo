@@ -2127,7 +2127,7 @@ view making(a: Assistant, draft: State<RichText>, p: models.ModelProviders) {
         ui.Scroll(fill_height: true, centre: true, reveals_focus: true) {
             stack(gap: .group, padding: .related, align: .center, fill) {
                 stack(gap: .group, align: .stretch, max: 1rem * (space.width - 4.0).min(40.0)) {
-                    ui.EmptyState("What would you like to do?", icon: .sparkles, inline: true)
+                    ui.EmptyState("What would you like to do?", icon: .sparkles, introduction: true)
                     ui.Card {
                         if ready {
                             rich_input(bind: draft, placeholder: "Ask anything") {

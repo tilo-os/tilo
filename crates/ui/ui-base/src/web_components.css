@@ -1223,7 +1223,7 @@ html, body {
   gap: 16px;
   & .w-empty-icon {
     display: grid; place-items: center;
-    width: 52px; height: 52px; border-radius: 32%;
+    margin-block-end: 0; width: 52px; height: 52px; border-radius: 32%;
     color: var(--tilo-accent-ink, var(--tilo-accent));
     background: color-mix(in srgb, currentColor 9%, transparent);
     & .tilo-glyph { width: 62%; height: 62%; opacity: 1; }

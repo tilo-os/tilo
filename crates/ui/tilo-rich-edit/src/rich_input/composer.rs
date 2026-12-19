@@ -66,8 +66,12 @@ impl ComposerRow {
             let mut first = true;
             node.for_each_child(&mut |child| {
                 if through_stack && first {
-                    let row = child.as_any().is_some_and(|any| any.is::<ComposerRow>());
-                    focused = in_draft(child, !row);
+                    let kind = child.as_any();
+                    focused = if kind.is_some_and(|any| any.is::<RichInput>()) {
+                        child.is_focused()
+                    } else {
+                        in_draft(child, !kind.is_some_and(|any| any.is::<ComposerRow>()))
+                    };
                     first = false;
                 } else if !through_stack && child.is_focused() {
                     focused |= child.as_any().is_some_and(|any| any.is::<RichInput>());
@@ -84,6 +88,10 @@ impl ComposerRow {
         let mut first = self.row.child_mut(0);
         while let Some(child) = first {
             let Some(any) = child.as_any_mut() else { break };
+            if let Some(input) = any.downcast_mut::<RichInput>() {
+                input.line.inner_mut().set_grouped_chrome(true);
+                break;
+            }
             if let Some(draft) = any.downcast_mut::<Self>() {
                 draft.chrome = Chrome::Embedded;
                 break;
@@ -123,6 +131,9 @@ impl Decorator for ComposerRow {
             self.embed_draft();
         }
         self.shadow = (self.chrome != Chrome::Embedded).then_some(theme.tokens.elevation.contact);
+        if self.chrome == Chrome::WithTools {
+            return self.row.build_layout(taffy, theme, node_map);
+        }
         for child in self.row.children_mut() {
             if let Some(input) = child
                 .as_any_mut()

@@ -765,7 +765,7 @@ for (const fallback of [false, true]) {
         : '<button class="w-btn plain">Choose a model</button>';
       app.setReading('draft', '<div class="w-nav-content"><div class="w-scroll fill" style="width:560px;height:520px;overflow:auto;flex:none">' +
         '<div class="w-col" style="padding:10px"><div class="w-col" style="gap:14px">' +
-        '<div class="w-empty inline"><div class="w-empty-icon"></div><div class="w-empty-title">What would you like to do?</div></div>' +
+        '<div class="w-empty inline introduction"><div class="w-empty-icon"></div><div class="w-empty-title">What would you like to do?</div></div>' +
         '<section class="w-card"><div class="w-card-body"><textarea rows="1" class="w-input w-rich-input" data-submit data-autogrow></textarea>' +
         '<div class="w-row" style="flex-wrap:wrap">' + tools + '</div></div></section></div></div></div></div>');
       const pane = app.surface.querySelector('.w-scroll'), field = pane.querySelector('textarea');

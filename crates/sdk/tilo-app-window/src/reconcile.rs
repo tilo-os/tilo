@@ -841,7 +841,13 @@ fn composer_row(node: &UiNode) -> bool {
 /// call can put the draft under one or more single-child fragments. Keep those
 /// fragments in place so their bindings and keys survive changes to the tools.
 fn composer_with_tools(node: &UiNode) -> bool {
-    if node.kind != "stack" {
+    // A plain draft card has its actions below the input. Titled,
+    // decorated or interactive cards keep their normal component behavior.
+    let card = node.kind == "ui.Card"
+        && node.props.is_empty()
+        && node.events.is_empty()
+        && node.binding.is_none();
+    if !card && node.kind != "stack" {
         return false;
     }
     let [draft, tools] = node.children.as_slice() else {
@@ -857,7 +863,11 @@ fn composer_with_tools(node: &UiNode) -> bool {
         };
         draft = child;
     }
-    composer_row(draft)
+    if card {
+        draft.kind == "ui.RichInput" && draft.events.contains_key("submit")
+    } else {
+        composer_row(draft)
+    }
 }
 
 /// The shell of a node: everything of it but its children. Two nodes with equal shells keep their
@@ -1333,6 +1343,9 @@ impl Reconciler {
     }
 
     fn build_kind(&mut self, node: &UiNode) -> Element {
+        if node.kind == "ui.Card" && composer_with_tools(node) {
+            return self.stack(node, Rhythm::None);
+        }
         if crate::adapter::component_name(&node.kind).is_some() {
             // A component lays its own parts out: a call of a view it holds takes the gap of the
             // component's part, never of the layout the component stands in.
@@ -2582,6 +2595,18 @@ impl Reconciler {
         {
             return self.update_menu_area(area, old_node, new_node);
         }
+        if new_node.kind == "ui.Card" {
+            let grouped = widget
+                .as_any()
+                .is_some_and(<dyn std::any::Any>::is::<tilo_rich_edit::ComposerRow>);
+            if grouped != composer_with_tools(new_node) {
+                return Some(self.build(new_node));
+            }
+            if grouped {
+                let kept = self.reconcile_children(widget, old_node, new_node);
+                return (!kept).then(|| self.build(new_node));
+            }
+        }
         if let Some(description) = crate::adapter::description_of(new_node) {
             return self.update_component(widget, old_node, new_node, description);
         }
@@ -3176,26 +3201,58 @@ mod tests {
         Reconciler::new(Rc::default())
     }
 
+    fn first_draft(
+        widget: &mut dyn tilo_ui_base::widget::Widget,
+    ) -> &mut dyn tilo_ui_base::widget::Widget {
+        if widget
+            .as_any()
+            .is_some_and(<dyn std::any::Any>::is::<tilo_rich_edit::RichInput>)
+        {
+            return widget;
+        }
+        first_draft(
+            widget
+                .children_mut()
+                .into_iter()
+                .next()
+                .expect("draft inside its view"),
+        )
+    }
+
     #[test]
-    fn a_wrapped_toolbar_keeps_the_draft_focused_when_send_becomes_stop() {
-        use tilo_ui_base::widget::Widget;
+    fn connecting_a_model_keeps_focus_in_the_first_question() {
         use tilo_ui_controls::testing::lay_out;
 
-        fn draft(widget: &mut dyn Widget) -> &mut dyn Widget {
-            if widget
-                .as_any()
-                .is_some_and(<dyn std::any::Any>::is::<tilo_rich_edit::RichInput>)
-            {
-                return widget;
-            }
-            draft(
-                widget
-                    .children_mut()
-                    .into_iter()
-                    .next()
-                    .expect("draft inside its view"),
-            )
-        }
+        let mut input = node("ui.RichInput", "question");
+        input.events.insert(
+            "submit".into(),
+            tilo_render_protocol::patch::Event::default(),
+        );
+        let mut tools = node("row", "actions");
+        tools.props.insert("wrap".into(), Value::Bool(true));
+        tools.children.push(node("ui.Button", "choose"));
+        let mut card = node("ui.Card", "question-card");
+        card.children = vec![input, tools];
+        let mut window = reconciler();
+        let mut field = window.build(&card);
+        lay_out(field.as_mut(), 360.0, 180.0).unwrap();
+        first_draft(field.as_mut()).set_focus(true);
+
+        let mut ready = card.clone();
+        ready.children[1].children = vec![node("ui.Button", "models"), node("ui.Button", "start")];
+        let mut next = window.update(field, &card, &ready);
+        lay_out(next.as_mut(), 300.0, 180.0).unwrap();
+        assert!(first_draft(next.as_mut()).is_focused());
+
+        let mut titled = ready.clone();
+        titled.props.insert("title".into(), Value::text("Question"));
+        let regular = window.update(next, &ready, &titled);
+        assert_eq!(regular.name(), "Card");
+    }
+
+    #[test]
+    fn a_wrapped_toolbar_keeps_the_draft_focused_when_send_becomes_stop() {
+        use tilo_ui_controls::testing::lay_out;
 
         let view = |action: &str| {
             let mut input = node("ui.RichInput", "draft");
@@ -3218,10 +3275,10 @@ mod tests {
         let old = view("Send");
         let mut field = window.build(&old);
         lay_out(field.as_mut(), 480.0, 120.0).unwrap();
-        draft(field.as_mut()).set_focus(true);
+        first_draft(field.as_mut()).set_focus(true);
         let mut next = window.update(field, &old, &view("Stop"));
         lay_out(next.as_mut(), 300.0, 140.0).unwrap();
-        assert!(draft(next.as_mut()).is_focused());
+        assert!(first_draft(next.as_mut()).is_focused());
     }
 
     #[test]

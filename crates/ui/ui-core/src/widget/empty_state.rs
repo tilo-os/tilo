@@ -804,8 +804,28 @@ fn paint_empty_state(
     }
 
     let text_x = rect.center().x - f64::from(metrics.inner_width) / 2.0;
+    // A short introduction can leave its last word alone on a phone.
+    // Keep the original text for accessibility and the measured line count
+    // for layout. Never reflow a deliberate break or a long diagnostic.
+    let balanced = if placement == Placement::Introduction
+        && metrics.title_h > f64::from(style.title.size) * 1.6
+        && content.title.len() <= 256
+        && !content.title.contains('\n')
+    {
+        ctx.text
+            .balanced_lines(content.title, &style.title, metrics.inner_width)
+            .map(|lines| lines.join("\n"))
+            .filter(|title| {
+                let (_, height) =
+                    ctx.text
+                        .measure_style(title, Some(metrics.inner_width), &style.title);
+                f64::from(height) <= metrics.title_h
+            })
+    } else {
+        None
+    };
     ctx.text(
-        content.title,
+        balanced.as_deref().unwrap_or(content.title),
         &style.title,
         theme.text_primary,
         Point::new(text_x, title_y),
