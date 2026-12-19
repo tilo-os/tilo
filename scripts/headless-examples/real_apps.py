@@ -1393,7 +1393,26 @@ class Session:
     def control_json(self, *args: str):
         return json.loads(self.control_cmd(*args))
 
-    def actions(self, query: str = "", app: str | None = None) -> list:
+    def launch_read(self, request):
+        """The exact catalogue or invocation reading used before a launch answer."""
+        reply = self.control(request)
+        try:
+            kind, = request["message"]
+            response = "CatalogueResponse" if kind == "CatalogueRequest" else "ResourceReading"
+            body = reply["message"][response]
+            if (set(reply) != {"version", "message"} or type(reply["version"]) is not int
+                    or reply["version"] != FRAME_VERSION or set(reply["message"]) != {response}
+                    or set(body) != {"correlation", "result"} or type(body["correlation"]) is not int
+                    or body["correlation"] != request["message"][kind]["correlation"]
+                    or set(body["result"]) not in ({"Ok"}, {"Err"})):
+                raise Failed(f"mismatched {response} before a launch answer")
+            if kind == "CatalogueRequest" and body["result"].get("Ok", {}).get("unavailable"):
+                raise Failed("unavailable catalogue before a launch answer")
+        except (KeyError, TypeError, ValueError, AttributeError) as error:
+            raise Failed("invalid launch reading") from error
+        return reply
+
+    def actions(self, query: str = "", app: str | None = None, *, check_launch=False) -> list:
         """The rows the desktop lists for `query` (see `catalogue`), those listed for agents
         alone included ("Show this window"), which a person's palette leaves out; only `app`'s
         where one is named, which a provider builds without every other application's rows. A
@@ -1405,7 +1424,7 @@ class Session:
         if app is not None or query:
             for _ in range(10):
                 try:
-                    return catalogue(self.control, query, app)
+                    return catalogue(self.launch_read if check_launch else self.control, query, app)
                 except Refused as error:
                     if error.code != "stale_revision":
                         raise
@@ -1479,20 +1498,43 @@ class Session:
             raise Refused(f"invoke of {row['provider']}",
                           {"code": refused.code, "message": refused.message}) from None
 
-    def open(self, app: str, deadline: float = 120.0) -> dict | str:
+    def open(self, app: str, deadline: float = 120.0, *, before_open=None) -> dict | str:
         """Open the installed app `app` (its application id) as the workspace offers it. What the
         ask cost is kept in `opened_took`, in milliseconds: the catalogue listing that found the
         app's `open` row (`listing_ms`), and the invocation that started it (`invoke_ms`).
 
         The row is asked for among that application's rows alone: a provider builds one app's
-        rows for it rather than the whole catalogue's."""
+        rows for it rather than the whole catalogue's. When giving consent, `before_open`
+        checks the unique offer and records which questions predate the invocation."""
         began = time.monotonic()
         resource = f"app.{app}"
-        row = until(f"the session to offer {app}", lambda: next(
-            (row for row in self.actions(app=app) if address(row) == (resource, "open")), None),
-            deadline)
+
+        def offered():
+            if before_open is None:
+                return next((r for r in self.actions(app=app) if address(r) == (resource, "open")), None)
+            rows = [r for r in self.actions(app=app, check_launch=True) if address(r) == (resource, "open")]
+            if len(rows) > 1:
+                raise Failed(f"ambiguous open of {app}")
+            return rows[0] if rows else None
+
+        row = until(f"the session to offer {app}", offered, deadline)
         listed = time.monotonic()
-        receipt = self.invoke_row(row)
+        if before_open is not None:
+            # A walk about to give consent must check the offer before invoking it
+            # and the reply against this very request before looking for the sheet.
+            request = invocation(row["provider"], resource, "open", wait_ms=10000)
+            before_open(row, request["message"]["Invoke"]["invocation"])
+            output = checked_output(self, request, f"open of {app}")
+            # record_launch returns no value on a desktop that forwards
+            # the launch, or the publishing peer when it owns the ticket.
+            value = output.get("value")
+            if output and (set(output) != {"value"} or not isinstance(value, dict)
+                           or set(value) != {"peer_id"} or type(value["peer_id"]) is not int
+                           or value["peer_id"] < 0):
+                raise Failed(f"unexpected output for open of {app}")
+            receipt = Status(Completed={"output": output})
+        else:
+            receipt = self.invoke_row(row)
         self.opened_took = {"listing_ms": round((listed - began) * 1000),
                             "invoke_ms": round((time.monotonic() - listed) * 1000)}
         return receipt

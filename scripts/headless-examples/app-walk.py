@@ -3190,18 +3190,36 @@ class Walk:
             self.window = found
         return found
 
-    def launch(self, wait: bool = True, deadline: float = 120.0,
-               answer: str | None = None, search: str | None = None) -> dict:
-        """Open the app through the desktop's own launcher. Without `wait`, the
-        walk goes on the moment the launcher takes it: what a person presses
-        before the app is ready. `answer` is the control a question before the
-        app's process asks (the network its manifest declares): the person's
-        yes, pressed as they press it, after which the app starts. Answers where
-        the wait went: the catalogue listing that finds the app's row and the
-        invoke that starts it (`listing_ms`, `invoke_ms` of the ask), the window
-        (`window_ms`) and the app's own process and window (`up_ms`)."""
+    def ask_to_open(self, app, deadline, answer, search=None, *, question_within=None):
+        """Press only the network question raised by this open. A hosted app
+        can draw before the question arrives, even if the person declines."""
         self.asking()
         began = time.monotonic()
+        workspace = person = opening = None
+        previous = set()
+        since_ms = 0
+
+        def before_open(row=None, invocation=None):
+            nonlocal workspace, person, opening, since_ms
+            workspace = held_workspace(self.session)
+            if answer != "Allow" or not workspace or self.answer_workspace not in (None, workspace):
+                raise Failed("expected a network answer in the workspace in front")
+            if row is not None and (
+                    row.get("provider") != f"workspace:{workspace}" or row.get("app_id") != app
+                    or row.get("resource", {}).get("id") != f"app.{app}"
+                    or row["resource"].get("kind") != "applications.app"
+                    or row["action"].get("contract", {}).get("availability") != {"state": "available"}):
+                raise Failed(f"expected this workspace's available open of {app}")
+            person = session_person(self.session)
+            opening = invocation
+            rows = self.invocations(workspace, launch=True)
+            if any(r.get("asked") for r in rows):
+                raise Failed("an earlier question is still waiting before launch")
+            previous.update(r.get("id") for r in rows)
+            if opening and opening in previous:
+                raise Failed("reused launch invocation")
+            since_ms = int(time.time() * 1000)
+
         if search:
             self.session.chord("Super", "Space")
             # A single type request dispatches every key in one compositor turn.
@@ -3213,31 +3231,123 @@ class Walk:
             first = results["rows"][0]["title"]
             if first != search:
                 raise Failed(f"search for {search!r} selected {first!r}")
-            self.session.key("Enter")
+            if answer is not None:
+                before_open()
+            entered = self.session.key("Enter")
+            if answer is not None and entered != {"ok": {}}:
+                raise Failed("the shell did not acknowledge the launch from search")
             took = {"search": search}
         else:
-            answered = self.session.open(self.v["id"])
+            if answer is None:
+                answered = self.session.open(app)
+            else:
+                answered = self.session.open(app, deadline, before_open=before_open)
             if isinstance(answered, dict) and ("Failed" in answered or "Refused" in answered):
                 raise Failed(
-                    f"opening {self.v['id']} answered {json.dumps(answered)[:800]}")
+                    f"opening {app} answered {json.dumps(answered)[:800]}")
             took = dict(self.session.opened_took)
         asked = round((time.monotonic() - began) * 1000)
         took["asked_ms"] = asked
         if answer is not None:
-            selector = {"prefix": answer}
-            # The question is the shell app's own sheet, and its answer is the person's click
-            # where it stands: the window's action route does not reach that press.
-            target = until_value(
-                f"the question {answer!r} before {self.v['id']} starts",
-                lambda: (lambda found: found if found is not None and drawn(found) else None)(
-                    control(self.session, selector)),
-                deadline)
-            x, y, w, h = target["rect"]
-            self.session.click_at(x + w / 2, y + h / 2)
-            # The app can publish its controls behind the shell's question.
-            # A following press must wait until the sheet releases input.
-            if wait:
-                self.op_must_not([target["name"]])
+            self.allow_launch(app, workspace, person, opening, previous, since_ms,
+                              deadline if question_within is None else question_within)
+        return began, took
+
+    def allow_launch(self, app, workspace, person, opening, previous, since_ms, deadline):
+        """The question has its own id. Both buttons resolve it, so match
+        its typed request, the record on the button and the exact answer."""
+        pinned = None
+
+        def current():
+            if held_workspace(self.session) != workspace or session_person(self.session) != person:
+                raise Failed("the workspace or person changed during launch")
+            rows = self.invocations(workspace, launch=True)
+            for row in rows:
+                if opening and row.get("id") == opening:
+                    by = row.get("by") or {}
+                    if (row["status"] != "ended" or row.get("action") != f"app.{app}#open"
+                            or by.get("kind") != "person" or by.get("id") != person):
+                        raise Failed("the recorded open disagrees with the launch")
+                if row.get("asked") and row["status"] != "waiting":
+                    raise Failed("unexpected question state during launch")
+            return rows
+
+        def ready():
+            nonlocal pinned
+            waiting = [r for r in current() if r.get("asked")]
+            if not waiting and pinned is None:
+                # Absence is inconclusive, even with a visible window. A grant
+                # and a restriction can both suppress a question.
+                return None
+            if len(waiting) != 1 or asks_since_start(waiting, since_ms) != waiting:
+                raise Failed("missing, stale or ambiguous launch question")
+            q, = waiting
+            ident, asked = q["id"], q["asked"]
+            check_question(q, workspace, app, "session.asks#answer", None, "approve", person, since_ms)
+            name = asked["by"]["program"].get("name")
+            if (ident == opening or ident in previous or ident in self.resolves_sent
+                    or not isinstance(name, str) or not name
+                    or asked.get("words") != f"{name} wants to use the internet"
+                    or asked.get("verb") != "Allow" or asked.get("name") != "Allow"
+                    or asked["offers"] != ["approve", "decline"] or asked.get("pressed")
+                    or asked.get("form") or asked.get("destructive") or asked.get("retry")
+                    or asked.get("decline") == "Allow"):
+                raise Failed(f"unexpected launch question for {app}")
+            device = asked["record"].get("device")
+            if device is not None:
+                own = (self.session.state_dump().get("peers") or {}).get("own") or {}
+                if not device or own.get("publisher") != device or own.get("user") != person:
+                    raise Failed("launch question for another device")
+            if pinned is not None and pinned != q:
+                raise Failed("launch question changed before the press")
+            pinned = q
+            # invocation_record_action and answer_key name the particular
+            # answer the button runs. A press by name can hit a different card.
+            key = ID_SEP.join((ident, "approve", ASKED_RESOLVE))
+            targets = [t for t in self.session.targets(identities=[key], prefixes=["Allow"])
+                       if drawn(t)]
+            if not targets:
+                return None
+            if (len(targets) != 1 or targets[0].get("identity") != key
+                    or targets[0].get("name") != "Allow" or targets[0].get("pressable") is not True):
+                raise Failed("expected one Allow for the launch question")
+            return key
+
+        key = until_value(f"the question 'Allow' before {app} starts", ready, deadline)
+        if ready() != key:
+            raise Failed("launch answer changed before the press")
+        ident = pinned["id"]
+        self.answer_workspace = workspace
+        self.resolves_sent.add(ident)
+        if self.session.click_doing(key) != {"ok": {}}:
+            raise Failed("the shell did not acknowledge the launch answer")
+        self.op_must_not(["Allow", key])
+        self.answered[ident] = "approve"
+        if any(r.get("asked") or (r.get("id") == ident and r["status"] != "ended")
+               for r in current()):
+            raise Failed("a question still waits after the launch answer")
+
+    def answered_window(self, app):
+        """A card or a background window in another workspace cannot prove the open."""
+        windows = [w for w in self.session.windows(app)
+                   if w.get("app_id") == app and w.get("active") is True]
+        if (len(windows) != 1 or type(windows[0].get("frames")) is not int
+                or windows[0]["frames"] <= 0
+                or window_workspace(self.session, windows[0]) != self.answer_workspace):
+            raise Failed(f"expected the drawn window of {app} in the answering workspace")
+        return windows[0]
+
+    def launch(self, wait: bool = True, deadline: float = 120.0,
+               answer: str | None = None, search: str | None = None) -> dict:
+        """Open the app through the desktop's own launcher. Without `wait`, the
+        walk goes on the moment the launcher takes it: what a person presses
+        before the app is ready. `answer` requires the app's network question
+        and the person's explicit press of its answer. Answers where
+        the wait went: the catalogue listing that finds the app's row and the
+        invoke that starts it (`listing_ms`, `invoke_ms` of the ask), the window
+        (`window_ms`) and the app's own process and window (`up_ms`)."""
+        began, took = self.ask_to_open(self.v["id"], deadline, answer, search)
+        asked = took["asked_ms"]
         if wait:
             until_value(f"the window of {self.v['id']}", self.window_of, deadline)
             # The app's own process in the session's store, where the launcher
@@ -3247,7 +3357,10 @@ class Walk:
             try:
                 self.session.answering(self.v["id"], deadline)
             except Failed:
-                pass
+                if answer is not None:
+                    raise
+            if answer is not None:
+                self.window = self.answered_window(self.v["id"])
             took["up_ms"] = round((time.monotonic() - began) * 1000) - windowed
         return took
 
@@ -4477,10 +4590,11 @@ class Walk:
             or (row.get("by") or {}).get("name") or "",
         } for row in self.waiting_asks()]}
 
-    def invocations(self, workspace: str) -> list:
+    def invocations(self, workspace: str, *, launch=False) -> list:
         """A refused or malformed read cannot establish that a question went away."""
         try:
-            reading = record(self.session.control, workspace, INVOCATIONS_APP, "")
+            ask = self.session.launch_read if launch else self.session.control
+            reading = record(ask, workspace, INVOCATIONS_APP, "")
         except (KeyError, TypeError, json.JSONDecodeError) as error:
             raise Failed("invalid invocations reading") from error
         rows = asked_rows(reading, required=True)
@@ -4616,15 +4730,12 @@ class Walk:
             # The ask starts the launch, and the question holds its window: answering it lets
             # that one launch go on. Asking again after the answer opens a second window of the
             # same app, so the walk waits on the window this ask started.
-            self.asking()
-            self.session.open(ident, deadline)
-            self.op_wait_for({"shown": {"prefix": answer}})
-            self.op_press_any([{"prefix": answer}])
+            self.ask_to_open(ident, deadline, answer,
+                             question_within=patience(self.SHOWN_BEHIND_SIDEBAR_WITHIN))
             # The window waited for is the app this op named, never the walk's own: a walk that
             # opens every app (capabilities) names none, and an answer's launch is still its.
-            row = until_value(f"the window of {ident}", lambda: next(
-                (w for w in self.session.windows(ident) if w.get("app_id") == ident), None),
-                deadline)
+            self.session.answering(ident, deadline)
+            row = self.answered_window(ident)
             opened = {**self.session.opened_took,
                       "asked_ms": round((time.monotonic() - began) * 1000)}
         else:

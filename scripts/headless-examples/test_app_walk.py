@@ -4827,26 +4827,260 @@ class AnOpensAnswerWaitsForTheAppItNamed(unittest.TestCase):
     walk that opens every app (capabilities) names no app of its own, so waiting for `self.v`'s
     window would wait for one that never comes."""
 
-    class Session:
-        """What the op asks during an answered open: the launch, the question, and the windows."""
+    class Session(AnsweringCalls.Session):
+        """The ordinary open, invocation reading, shell control and app window."""
+        def __init__(self, app="so.tilo.browser", name="Browser"):
+            super().__init__()
+            self.opened, self.window_reads, self.presses = [], [], []
+            self.app = app
+            self.offer = {"provider": "workspace:here", "app_id": app,
+                          "resource": {"id": f"app.{app}", "kind": "applications.app"},
+                          "action": {"address": {"resource": f"app.{app}", "action": "open"},
+                                     "contract": {"availability": {"state": "available"}}}}
+            self.offers = [self.offer]
+            self.question = AnsweringCalls.call(
+                "question", "session.asks#answer", {"program": {"app_id": app, "name": name}},
+                words=f"{name} wants to use the internet", verb="Allow", name="Allow")
+            self.question["action"] = f"app.network:here:{app}#answer"
+            self.after = [[self.question]]
+            self.button = {"name": "Allow", "identity": "question\x1fapprove\x1fresolve",
+                           "pressable": True, "rect": [90, 0, 56, 32]}
+            self.buttons = [self.button]
+            self.reply_id = None
+            self.ack = {"ok": {}}
+            self.remaining = []
+            self.window = wire_window(app, title=name)
+            self.state_read = wire_state(self.window, workspace="here")
 
-        opened_took = {"listing_ms": 1, "invoke_ms": 1}
+        def control(self, request, timeout=30):
+            frame = walk.real_apps.frame
+            message = request.get("message", {})
+            if "CatalogueRequest" in message:
+                query = message["CatalogueRequest"]
+                assert query["query"]["app_id"] == self.app
+                page = {"rows": self.offers, "revision": "1", "exhausted": True}
+                return frame({"CatalogueResponse": {"correlation": query["correlation"],
+                                                     "result": {"Ok": page}}})
+            if "Invoke" in message:
+                call = message["Invoke"]
+                assert call["target"] == {"provider": "workspace:here",
+                                          "address": self.offer["action"]["address"]}
+                self.opened.append(self.app)
+                return frame({"Receipt": {"invocation": self.reply_id or call["invocation"],
+                                          "status": self.status}})
+            if "ResourceRead" in message:
+                if self.opened and self.after:
+                    self.rows = self.after.pop(0)
+                reading = super().control(request, timeout)
+                reading["message"]["ResourceReading"]["correlation"] = message["ResourceRead"]["correlation"]
+                return reading
+            if request.get("op") == "list_targets":
+                return {"targets": self.buttons}
+            if request.get("op") == "click_named":
+                self.presses.append(request)
+                self.rows, self.buttons = self.remaining, []
+                return self.ack
+            if request.get("op") == "state_dump":
+                return {"state": self.state_read}
+            if request.get("op") == "windows":
+                app = request["app_id"]
+                self.window_reads.append(app)
+                windows = [self.window] if app == self.app else []
+                return {"answer": {"windows": windows}}
+            return super().control(request, timeout)
 
-        def __init__(self):
-            self.opened = []
-            self.window_reads = []
+    def setUp(self):
+        self.enterContext(mock.patch.object(walk, "session_person", return_value="local"))
+        self.enterContext(mock.patch.object(walk, "machine_sample", return_value={}))
+        self.clock = self.enterContext(mock.patch.object(walk.time, "time", return_value=6))
+        self.enterContext(mock.patch.dict(walk.never_came))
+        self.enterContext(mock.patch.dict(walk.real_apps.LISTED))
 
-        def open(self, ident, deadline=120.0):
-            self.opened.append(ident)
+    def launch(self, session):
+        # The real walk clock starts at 4. The question arrives at 5 and is read at 6.
+        driver = walk.Walk({"tl": {"id": session.app}}, "tl", Path("/nonexistent"),
+                           Path("/nonexistent"), session=session)
+        self.clock.side_effect = iter([4] + [6] * 50)
+        return driver.op_launch({"answer": "Allow", "deadline": 0.3})
 
-        def windows(self, app=None):
-            self.window_reads.append(app)
-            if app == "so.tilo.browser":
-                return [{"app_id": app, "frames": 1}]
-            return []
+    def test_a_late_program_question_uses_its_own_approval_control(self):
+        session = self.Session("so.tilo.feeds", "Feeds")
+        session.after.insert(0, [])
+        session.question["asked"]["record"]["device"] = "this-device"
+        session.state_read["peers"] = {"own": {"publisher": "this-device", "user": "local"}}
+        session.status = {"Completed": {"output": {"value": {"peer_id": 12}}}}
+        self.assertEqual(self.launch(session)["opened"], session.app)
+        self.assertEqual(session.opened, [session.app])
+        self.assertEqual(session.presses, [{"op": "click_named", "verb": "activate",
+                                            "identity": "question\x1fapprove\x1fresolve"}])
 
-        def answering(self, app, deadline):
-            return {}
+    def test_search_still_opens_once_and_needs_the_same_program_question(self):
+        session = self.Session()
+        driver = walk.Walk({"tl": {"id": session.app}}, "tl", Path("/nonexistent"),
+                           Path("/nonexistent"), session=session)
+        control = session.control
+        self.clock.side_effect = iter([4] + [6] * 50)
+
+        def search(request):
+            if request.get("op") == "search_rows":
+                return {"answer": {"query": "browser", "rows": [{"title": "Browser"}]}}
+            if request.get("op") in ("key_down", "key_up", "type", "key"):
+                if request.get("key") == "Enter":
+                    session.opened.append("Enter")
+                return {"ok": {}}
+            return control(request)
+
+        session.control = search
+        driver.launch(deadline=0.3, answer="Allow", search="Browser")
+        self.assertEqual(session.opened, ["Enter"])
+        self.assertEqual(len(session.presses), 1)
+
+    def test_only_a_matching_read_can_establish_the_request(self):
+        for response in ("CatalogueResponse", "ResourceReading"):
+            with self.subTest(response=response):
+                session = self.Session()
+                control = session.control
+
+                def mismatched(request):
+                    reply = control(request)
+                    if response in reply.get("message", {}):
+                        reply["message"][response]["correlation"] += 1
+                    return reply
+
+                session.control = mismatched
+                with self.assertRaisesRegex(walk.Failed, "mismatched"):
+                    self.launch(session)
+                self.assertEqual(session.presses, [])
+
+    def test_the_sheet_must_leave_and_the_window_must_belong_to_this_workspace(self):
+        session = self.Session()
+        with mock.patch.object(session, "targets", return_value=[session.button]), mock.patch.object(
+                walk, "patience", return_value=0.05):
+            with self.assertRaisesRegex(walk.Failed, "still on screen"):
+                self.launch(session)
+        self.assertEqual(len(session.presses), 1)
+        session = self.Session()
+        session.window["tab"] += 1
+        with self.assertRaisesRegex(walk.Failed, "workspace owner"):
+            self.launch(session)
+        self.assertEqual(len(session.presses), 1)
+
+    def test_no_input_without_one_matching_completed_open(self):
+        for status in ("Accepted", {"Cancelled": {"message": "stopped"}},
+                       {"Rejected": {"error": "NotPermitted"}},
+                       {"Failed": {"error": {"code": "launch_failed"}}},
+                       {"Completed": {"output": {"value": {"other": 1}}}},
+                       {"Completed": {"output": {}}, "Accepted": {}}):
+            with self.subTest(status=status):
+                session = self.Session()
+                session.status = status
+                with self.assertRaises(walk.Failed):
+                    self.launch(session)
+                self.assertEqual(session.presses, [])
+                self.assertEqual(session.opened, [session.app])
+        session = self.Session()
+        session.reply_id = "another"
+        with self.assertRaisesRegex(walk.Failed, "different"):
+            self.launch(session)
+        self.assertEqual(session.presses, [])
+
+    def test_wrong_offer_or_stale_question_prevents_the_open(self):
+        for case in ("duplicate", "workspace", "app", "offline", "waiting"):
+            with self.subTest(case=case):
+                session = self.Session()
+                if case == "duplicate":
+                    session.offers.append(session.offer)
+                if case == "workspace":
+                    session.offer["provider"] = "workspace:elsewhere"
+                if case == "app":
+                    session.offer["app_id"] = "so.tilo.notes"
+                if case == "offline":
+                    session.offer["action"]["contract"]["availability"] = {"state": "unavailable"}
+                if case == "waiting":
+                    session.rows = [session.question]
+                with self.assertRaises(walk.Failed):
+                    self.launch(session)
+                self.assertEqual((session.opened, session.presses), ([], []))
+
+    def test_a_window_or_allow_alone_cannot_authorize_a_press(self):
+        for path, value in [
+                ("question.person", "another"), ("question.asked.by.program.app_id", "so.tilo.calendar"),
+                ("question.asked.workspace", "another"), ("question.asked.record.device", "another"),
+                ("question.asked.words", "Browser wants to use the camera"),
+                ("question.action", "app.camera:here:so.tilo.browser#answer"),
+                ("question.asked.askedAtMs", 2000), ("question.asked.offers", ["decline"]),
+                ("button.identity", None), ("button.pressable", False), ("button.name", "Allow always"),
+                ("button.identity", "question\x1fdecline\x1fresolve"),
+                ("button.identity", "other\x1fapprove\x1fresolve")]:
+            with self.subTest(path=path, value=value):
+                session = self.Session()
+                field, *keys, leaf = path.split(".")
+                target = getattr(session, field)
+                for key in keys:
+                    target = target[key]
+                target[leaf] = value
+                with self.assertRaises(walk.Failed):
+                    self.launch(session)
+                self.assertEqual(session.presses, [])
+
+    def test_a_question_must_appear_and_remain_unique_and_unchanged(self):
+        for case in ("absent", "gone", "read denied", "duplicate", "changed", "two buttons"):
+            with self.subTest(case=case):
+                session = self.Session()
+                other = copy.deepcopy(session.question)
+                if case == "absent":
+                    session.after = [[]]
+                elif case == "gone":
+                    session.after.append([])
+                elif case == "read denied":
+                    session.after.append("denied")
+                elif case == "duplicate":
+                    other["id"] = other["asked"]["record"]["record"] = "second"
+                    session.after[0].append(other)
+                elif case == "changed":
+                    other["asked"]["facts"] = [{"label": "Site", "value": "changed.example"}]
+                    session.after.append([other])
+                else:
+                    session.buttons.append(session.button)
+                with self.assertRaises(walk.Failed):
+                    self.launch(session)
+                self.assertEqual(session.presses, [])
+
+    def test_only_a_fresh_question_can_recover_after_a_lost_reply(self):
+        session = self.Session()
+        driver = walk.Walk({"tl": {"id": session.app}}, "tl", Path("/nonexistent"),
+                           Path("/nonexistent"), session=session)
+        session.ack = {}
+        for case in ("lost", "replayed", "fresh"):
+            self.clock.side_effect = iter([4] + [6] * 50)
+            if case != "lost":
+                session.rows = []
+                session.opened.clear()
+                session.after = [[session.question]]
+                session.buttons = [session.button]
+                session.ack = {"ok": {}}
+            if case == "fresh":
+                session.question["id"] = session.question["asked"]["record"]["record"] = "fresh"
+                session.button["identity"] = "fresh\x1fapprove\x1fresolve"
+                driver.launch(deadline=0.3, answer="Allow")
+            else:
+                with self.assertRaises(walk.Failed):
+                    driver.launch(deadline=0.3, answer="Allow")
+            self.assertEqual(session.opened, [session.app])
+        self.assertEqual([p["identity"] for p in session.presses],
+                         ["question\x1fapprove\x1fresolve", "fresh\x1fapprove\x1fresolve"])
+
+    def test_an_unacknowledged_or_failed_answer_is_not_pressed_twice(self):
+        for case in ("lost", "failed", "cancelled", "waiting"):
+            with self.subTest(case=case):
+                session = self.Session()
+                if case == "lost":
+                    session.ack = {}
+                else:
+                    session.remaining = [{"id": "question", "status": case}]
+                with self.assertRaises(walk.Failed):
+                    self.launch(session)
+                self.assertEqual(len(session.presses), 1)
 
     def test_the_window_waited_for_is_the_one_the_open_named(self):
         import tempfile
@@ -4855,8 +5089,7 @@ class AnOpensAnswerWaitsForTheAppItNamed(unittest.TestCase):
         # The version names no app: the capabilities walk opens every app in turn.
         walked = walk.Walk({"tl": {"session_args": []}, "steps": []}, "tl", out, out / "state",
                            session=session)
-        walked.op_wait_for = lambda value: {}
-        walked.op_press_any = lambda value: {}
+        self.clock.side_effect = iter([4] + [6] * 50)
         found = walked.op_open(
             {"app": "so.tilo.browser", "answer": "Allow", "deadline": 0.3})
         self.assertEqual(found["opened"], "so.tilo.browser")
