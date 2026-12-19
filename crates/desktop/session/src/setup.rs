@@ -447,9 +447,10 @@ impl Setup {
         }
     }
 
-    /// What the person chose to open as they left setup, once setup is down: a `tilo://open#…`
-    /// link or a `settings://` page.
-    pub(crate) fn take_then_open(&mut self) -> Option<String> {
+    /// Take the chosen destination once setup is down.
+    pub(crate) fn take_then_open(
+        &mut self,
+    ) -> Option<tilo_onboarding_session::ceremony::Destination> {
         match &mut self.surface {
             Surface::Ceremony(drawn) => drawn.ceremony.take_then_open(),
             Surface::Screen { .. } => None,

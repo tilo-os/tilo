@@ -1823,11 +1823,11 @@ fn first_login_footer_semantics_enter_the_desktop_and_complete_first_use() {
 /// Each destination leaves setup and opens once. A choice during backup has no effect.
 #[test]
 fn the_hand_off_opens_only_the_chosen_destination_once() {
-    for (option, link) in [
-        ("migrate", "tilo://open#/me/so.tilo.migrate"),
-        ("accounts", "settings://accounts"),
-        ("assistant", "tilo://open#/me/so.tilo.assistant"),
-        ("store", "tilo://open#/me/so.tilo.store"),
+    for (option, destination) in [
+        ("migrate", Destination::App("so.tilo.migrate")),
+        ("accounts", Destination::Accounts),
+        ("assistant", Destination::App("so.tilo.assistant")),
+        ("store", Destination::App("so.tilo.store")),
     ] {
         let root = TempDir::new().unwrap();
         let directory = root.path().join("identity");
@@ -1856,7 +1856,7 @@ fn the_hand_off_opens_only_the_chosen_destination_once() {
 
         settled(&mut ceremony, OnboardingEffect::choose(option));
         assert!(ceremony.finished(), "{option} leaves setup");
-        assert_eq!(ceremony.take_then_open().as_deref(), Some(link));
+        assert_eq!(ceremony.take_then_open(), Some(destination));
         assert_eq!(ceremony.take_then_open(), None, "{option} opens once");
     }
 }

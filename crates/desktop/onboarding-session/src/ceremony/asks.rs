@@ -4,8 +4,8 @@
 use super::effect::OnboardingEffect;
 use super::page::{Codecs, IdentityProblem, KeyCopy, Nearby, PackState, Page, SecretText, Step};
 use super::{
-    Ceremony, KEY_BACK, KEY_BACKUP_ANOTHER, KEY_BACKUP_BROWSE, KEY_BACKUP_CONTINUE, KEY_BEGIN,
-    KEY_CHOOSE_NEARBY, KEY_CHOOSE_RECOVERY_KEY, KEY_CHOOSE_RESTORE, KEY_CODECS_CONTINUE,
+    Ceremony, Destination, KEY_BACK, KEY_BACKUP_ANOTHER, KEY_BACKUP_BROWSE, KEY_BACKUP_CONTINUE,
+    KEY_BEGIN, KEY_CHOOSE_NEARBY, KEY_CHOOSE_RECOVERY_KEY, KEY_CHOOSE_RESTORE, KEY_CODECS_CONTINUE,
     KEY_CODECS_INSTALL, KEY_CODECS_SKIP, KEY_CONNECT_BROWSE, KEY_CONNECT_CANCEL,
     KEY_CONNECT_NEARBY, KEY_CONNECT_RETRY, KEY_CREATE, KEY_EXISTING, KEY_FINISH, KEY_IMPORT,
     KEY_RECOVERY_KEY_CLOSE, KEY_RECOVERY_KEY_CONFIRM, KEY_RECOVERY_KEY_RESTORE,
@@ -179,7 +179,7 @@ impl Ceremony {
                 OnboardingEffect::Choose { option }
                     if step == Step::Ready && then_opens(&option).is_some() =>
                 {
-                    self.then_open = then_opens(&option).map(str::to_owned);
+                    self.then_open = then_opens(&option);
                     self.pressed.press(super::KEY_FINISH);
                 }
                 // "Later": the backup is offered, never forced, and Devices keeps offering it, so
@@ -252,12 +252,12 @@ impl Ceremony {
 }
 
 /// A hand-off opens an app without sending a request on the person’s behalf.
-fn then_opens(option: &str) -> Option<&'static str> {
+fn then_opens(option: &str) -> Option<Destination> {
     Some(match option {
-        "migrate" => "tilo://open#/me/so.tilo.migrate",
-        "accounts" => "settings://accounts",
-        "assistant" => "tilo://open#/me/so.tilo.assistant",
-        "store" => "tilo://open#/me/so.tilo.store",
+        "migrate" => Destination::App("so.tilo.migrate"),
+        "accounts" => Destination::Accounts,
+        "assistant" => Destination::App("so.tilo.assistant"),
+        "store" => Destination::App("so.tilo.store"),
         _ => return None,
     })
 }

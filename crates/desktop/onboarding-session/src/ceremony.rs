@@ -293,6 +293,15 @@ impl PressedActions {
     }
 }
 
+/// What setup can open on the desktop after the person finishes.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Destination {
+    /// Start the installed app without invoking an action in it.
+    App(&'static str),
+    /// Show the accounts page in Settings.
+    Accounts,
+}
+
 #[allow(
     clippy::struct_excessive_bools,
     reason = "recovery mode, backup verification/acknowledgement, modal entry points and presentation preferences are separate state flags"
@@ -426,7 +435,7 @@ pub struct Ceremony {
     /// bring the person's things over from.
     old_system: Option<String>,
     /// What the person chose to open as they left setup: the session opens it once setup is down.
-    then_open: Option<String>,
+    then_open: Option<Destination>,
 }
 
 impl Ceremony {
@@ -701,9 +710,8 @@ impl Ceremony {
         self
     }
 
-    /// What the person chose to open as they left setup, taken once: a `tilo://open#…` link or a
-    /// `settings://` page.
-    pub fn take_then_open(&mut self) -> Option<String> {
+    /// Take the chosen destination once, after setup finishes.
+    pub fn take_then_open(&mut self) -> Option<Destination> {
         if self.finished() {
             self.then_open.take()
         } else {

@@ -336,19 +336,23 @@ impl Shared {
             LaunchpadAction::Invite => self.open_invite(),
             LaunchpadAction::Activity => self.intents.borrow_mut().push(ChromeIntent::ShowActivity),
             other => match other.app_target() {
-                Some((app, _)) => {
-                    let launch = ChromeEffect::OpenApp {
-                        app: app.into(),
-                        beside: None,
-                        background: None,
-                        float: None,
-                    };
-                    if let Err(error) = self.handle.dispatch(launch) {
-                        tracing::warn!(%error, app, "launchpad");
-                    }
-                }
+                Some((app, _)) => self.open_app(app),
                 None => self.handle.open_search(Scope::WindowGroup(None), None),
             },
+        }
+    }
+
+    /// Launch an app from setup or the launchpad. A resource link would require
+    /// an existing resource inside the app, which a new workspace may lack.
+    pub(crate) fn open_app(&self, app: &str) {
+        let launch = ChromeEffect::OpenApp {
+            app: app.into(),
+            beside: None,
+            background: None,
+            float: None,
+        };
+        if let Err(error) = self.handle.dispatch(launch) {
+            self.answer_failed(&t("action-failed-that-app"), &error);
         }
     }
 

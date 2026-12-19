@@ -3341,19 +3341,22 @@ impl Session {
     /// What stands before the shell runs its own pass: the wait for the clock
     /// finishes itself and gives the layer to what a verified identity opens.
     pub(crate) fn follow_setup(&self) {
-        if let Some(setup) = &self.setup {
+        use tilo_onboarding_session::ceremony::Destination;
+        use tilo_session_core::desktop::host::contract::DesktopAsk;
+
+        let Some(setup) = &self.setup else { return };
+        let destination = {
             let mut setup = setup.borrow_mut();
             setup.step();
-            // Where the person chose to go as they left setup opens on the desktop it uncovered,
-            // as a link or Settings' page opens anywhere on it.
-            if let Some(link) = setup.take_then_open() {
-                let ask = if link.starts_with("settings:") {
-                    tilo_session_core::desktop::host::contract::DesktopAsk::OpenSettings(link)
-                } else {
-                    tilo_session_core::desktop::host::contract::DesktopAsk::OpenLink(link)
-                };
-                self.shared.handle.ask(ask);
-            }
+            setup.take_then_open()
+        };
+        match destination {
+            Some(Destination::App(app)) => self.shared.open_app(app),
+            Some(Destination::Accounts) => self
+                .shared
+                .handle
+                .ask(DesktopAsk::OpenSettings("settings://accounts".into())),
+            None => {}
         }
     }
 

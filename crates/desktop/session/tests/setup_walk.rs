@@ -234,22 +234,15 @@ fn hand_off() -> Ceremony {
     .with_old_system(Some("Windows".to_owned()))
 }
 
-/// A session as a computer starting its first use signs in to it: a device's daemon, the apps it
-/// starts, and `setup` in front of the shell.
-fn session_starting(with: Ceremony) -> crate::common::linked::Fixture {
-    crate::common::linked::Builder::installing(crate::common::linked::DEFAULT_APP)
-        .setup(BeforeShell::Ceremony(Box::new(with)))
-        .installing_beside(&["migrate", "settings", "store"])
-        .start()
-}
-
-/// The hand-off's accounts row, and the app it opens.
 const ACCOUNTS: &str = "Connect your accounts";
-const SETTINGS: &str = "so.tilo.settings";
 
-/// A session standing on the hand-off page, the desktop it hands over to standing under it.
-fn at_the_hand_off() -> crate::common::linked::Fixture {
-    let mut fixture = session_starting(hand_off());
+/// Start with the real launcher and the destination app beside the desktop.
+fn at_the_hand_off(app: &str) -> crate::common::linked::Fixture {
+    let mut fixture =
+        crate::common::linked::Builder::installing(crate::common::linked::DEFAULT_APP)
+            .setup(BeforeShell::Ceremony(Box::new(hand_off())))
+            .installing_beside(&[app])
+            .start();
     let session = &mut fixture.session;
     until(session, "the shell's record kept", |session| {
         session.shell_record_kept()
@@ -265,57 +258,56 @@ fn at_the_hand_off() -> crate::common::linked::Fixture {
     fixture
 }
 
-/// See setup leave through `row`, and nothing the row asked was refused.
+/// Closing setup alone would also pass if the shell dropped the requested app.
 #[track_caller]
-fn leaves_setup(session: &mut Session, row: &str) {
-    until(session, &format!("{row} leaves setup"), |session| {
+fn opens_from_setup(session: &mut Session, row: &str, app: &str) {
+    let expected = format!("so.tilo.{app}");
+    until(session, &format!("{row} opens {expected}"), |session| {
         !session.setup_up()
+            && crate::common::places(session)
+                .iter()
+                .any(|place| place.shows == expected)
     });
     assert!(
         session.shell_refusals().is_empty(),
-        "{row}: the hand-off's row reached the session: {:?}",
+        "{row}: {:?}",
         session.shell_refusals()
     );
 }
 
-#[track_caller]
-fn opens_settings(session: &mut Session) {
-    until(session, "the accounts open Settings", |session| {
-        crate::common::places(session)
-            .iter()
-            .any(|place| place.shows == SETTINGS)
-    });
+fn hand_off_to(row: &str, app: &str) {
+    let _settled = tilo_ui_base::motion::testing::settled();
+    let mut fixture = at_the_hand_off(app);
+    press(&mut fixture.session, row);
+    opens_from_setup(&mut fixture.session, row, app);
 }
 
 #[test]
-fn each_hand_off_row_finishes_setup() {
-    let _settled = tilo_ui_base::motion::testing::settled();
-    for row in [
-        "Bring your things from Windows",
-        ACCOUNTS,
-        "Choose apps in the Store",
-    ] {
-        let mut fixture = at_the_hand_off();
-        press(&mut fixture.session, row);
-        leaves_setup(&mut fixture.session, row);
-    }
+fn hand_off_opens_migration() {
+    hand_off_to("Bring your things from Windows", "migrate");
 }
 
-/// The accounts row pressed by assistive technology and by hand: setup finishes and Settings opens.
 #[test]
-fn the_accounts_row_opens_settings_either_way_it_is_pressed() {
+fn hand_off_opens_account_settings() {
+    hand_off_to(ACCOUNTS, "settings");
+}
+
+#[test]
+fn hand_off_opens_assistant() {
+    hand_off_to("Get help from Assistant", "assistant");
+}
+
+#[test]
+fn hand_off_opens_store() {
+    hand_off_to("Choose apps in the Store", "store");
+}
+
+#[test]
+fn hand_off_opens_account_settings_by_pointer() {
     let _settled = tilo_ui_base::motion::testing::settled();
-    let mut a11y = at_the_hand_off();
-    press(&mut a11y.session, ACCOUNTS);
-    leaves_setup(&mut a11y.session, ACCOUNTS);
-    opens_settings(&mut a11y.session);
-    // Setup reads its session through one process-wide hook: the first session ends before the
-    // second starts, or the second takes the hook while the first still stands.
-    drop(a11y);
-    let mut hand = at_the_hand_off();
-    crate::common::press_control(&mut hand.session, ACCOUNTS);
-    leaves_setup(&mut hand.session, ACCOUNTS);
-    opens_settings(&mut hand.session);
+    let mut fixture = at_the_hand_off("settings");
+    crate::common::press_control(&mut fixture.session, ACCOUNTS);
+    opens_from_setup(&mut fixture.session, ACCOUNTS, "settings");
 }
 
 /// Creating waits for the acknowledgement, and a click on the acknowledgement's words, not only
