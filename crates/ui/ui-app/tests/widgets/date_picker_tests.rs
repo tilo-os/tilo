@@ -266,6 +266,31 @@ tilo_test_env::scenario! {
         let _ = app.targets();
     }
 
+    phase a_described_navigator_fits_both_arrows_and_every_day_in_a_sidebar;
+    {
+        let props = DatePickerProps {
+            navigator: true,
+            label: Some("Mini month".to_owned()),
+            ..Default::default()
+        };
+        props.value.state.set("2026-06-30".to_owned());
+        let picker = DatePicker::from_props("month", props);
+        let mut host = Driver::for_root(
+            tilo_ui_app::State::new(),
+            picker,
+            (176, 400),
+            Theme::light(),
+        );
+        let regions = host.root::<DatePicker>().hit_regions_external();
+        assert!(regions.len() >= 32);
+        for (_, rect) in &regions {
+            assert!(rect.x0 >= 0.0 && rect.x1 <= 176.0, "{rect:?}");
+        }
+        let previous = regions.iter().find(|(hit, _)| matches!(hit, tilo_ui_app::widget::date_picker::ExternalDatePickerHit::PreviousMonth)).unwrap().1.center();
+        host.click_at(previous.x, previous.y);
+        assert_eq!(host.root::<DatePicker>().month_view(), (2026, 5));
+    }
+
     phase a_bound_text_day_is_shown_and_followed;
     {
         let state = tilo_ui_base::LocalState::new("2026-06-30".to_owned());

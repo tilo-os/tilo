@@ -944,3 +944,60 @@ fn a_checklist_title_wraps_clear_of_the_touch_target_and_recovers_on_resize() {
         assert_eq!(measure(640.0), wide);
     }
 }
+
+#[test]
+fn touch_agenda_titles_line_up_without_giving_events_a_checkbox_target() {
+    use crate::widget::virtual_list::component::{DescribedRows, ItemRow, ListItemProps, bare_row};
+    use crate::widget::{ListRowProps, RowBuild};
+    use tilo_ui_base::interaction::InteractionEnvironment;
+    use tilo_ui_base::motion::Feel;
+
+    let item = |key: &str, props| ListItemProps {
+        key: key.to_owned(),
+        row: ItemRow::Row(Box::new(props)),
+        ..Default::default()
+    };
+    let rows = DescribedRows::given(vec![
+        item(
+            "event",
+            ListRowProps {
+                title: "Standup".into(),
+                icon: Some(Icon::Calendar),
+                ..Default::default()
+            },
+        ),
+        item(
+            "task",
+            ListRowProps {
+                title: "Send the invite".into(),
+                checkbox: Some(Default::default()),
+                ..Default::default()
+            },
+        ),
+    ]);
+    let theme = Theme::light();
+    let mut text = tilo_ui_base::font_catalog::fixture_renderer();
+    let mut measure = |key| {
+        let (mut view, ..) =
+            bare_row(&rows, key, Feel::Standard, None, RowBuild::default()).unwrap();
+        let row = view
+            .as_any_mut()
+            .unwrap()
+            .downcast_mut::<ListRow>()
+            .unwrap();
+        row.set_interaction_environment(InteractionEnvironment::TOUCH);
+        let band = Rect::new(14.0, 0.0, 306.0, 48.0);
+        row.with_face(|face| {
+            (
+                face.text_x(band, &face.metrics(&theme), &mut text, &theme),
+                face.leading_rect(band, &mut text, &theme),
+            )
+        })
+    };
+    let (event, icon) = measure("event");
+    let (task, hit) = measure("task");
+    assert!((event - task).abs() < 0.5);
+    assert!(icon.width() < hit.width());
+    assert!(hit.width() >= f64::from(InteractionEnvironment::TOUCH.minimum_target()));
+    assert!(hit.x1 <= task);
+}

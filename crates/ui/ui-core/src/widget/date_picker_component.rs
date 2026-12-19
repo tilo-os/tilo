@@ -20,6 +20,9 @@ pub struct DatePickerProps {
     #[component(data)]
     #[builders(keep)]
     pub marked: Vec<String>,
+    /// An inline month for navigation. It fits the available column and uses its surface.
+    #[builders(keep)]
+    pub navigator: bool,
     /// Its spoken name.
     pub label: Option<String>,
     /// A day was chosen: carries the moment.
@@ -32,6 +35,7 @@ impl Default for DatePickerProps {
         Self {
             value: Bound::default(),
             marked: Vec::new(),
+            navigator: false,
             label: None,
             change: Event::None,
         }
@@ -54,6 +58,9 @@ impl Described for DatePicker {
                     .iter()
                     .filter_map(|day| tilo_ui_base::component::moment_day(day)),
             );
+        if props.navigator {
+            picker = picker.navigator();
+        }
         picker.props = props;
         picker
     }
@@ -62,7 +69,8 @@ impl Described for DatePicker {
         // A day set elsewhere shows in place through the binding; its spoken name changes
         // where it stands. Days that hold something are the calendar's own marks, which only
         // building it again lays out.
-        if !props.marked.is_empty() || self.has_marked() {
+        if props.navigator != self.props.navigator || !props.marked.is_empty() || self.has_marked()
+        {
             return false;
         }
         self.props = props;

@@ -263,6 +263,12 @@ impl ListRowFace<'_> {
             return leading.x0;
         }
         let start = leading.x1 + m.column_gap;
+        // Share the title inset with adjacent checks without making an icon interactive.
+        if self.check_target > 0.0
+            && (matches!(self.leading, Some(RowLeading::Icon(_))) || self.leading_empty)
+        {
+            return start.max(self.check_space(row, leading, m, None).x1);
+        }
         self.check_hit(row, leading, m)
             .map_or(start, |hit| start.max(hit.x1))
     }
@@ -854,6 +860,16 @@ impl ListRowFace<'_> {
         let Some(RowLeading::Checkbox { icon, .. }) = self.leading else {
             return None;
         };
+        Some(self.check_space(rect, leading, m, icon))
+    }
+
+    fn check_space(
+        &self,
+        rect: Rect,
+        leading: Rect,
+        m: &RowMetrics,
+        icon: Option<tilo_ui_base::icons::Icon>,
+    ) -> Rect {
         // A glyph after the check belongs to the row. Otherwise use the
         // space up to the title, then allow for the minimum touch target.
         let end = if icon.is_some() {
@@ -862,7 +878,7 @@ impl ListRowFace<'_> {
             leading.x1 + m.column_gap
         };
         let hit = Rect::new(leading.x0 - m.bleed, rect.y0, end, rect.y1);
-        Some(self.reach_target(hit, checkbox_box(leading, icon, m), rect))
+        self.reach_target(hit, checkbox_box(leading, icon, m), rect)
     }
 
     /// `hit` grown about `boxed` to the smallest target a pointer needs, kept inside `row` by

@@ -938,6 +938,11 @@
           "data": true
         },
         {
+          "name": "navigator",
+          "doc": "An inline month for navigation. It fits the available column and uses its surface.",
+          "type": "bool"
+        },
+        {
           "name": "label",
           "doc": "Its spoken name.",
           "type": {

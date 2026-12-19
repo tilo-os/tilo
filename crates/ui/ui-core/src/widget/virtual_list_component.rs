@@ -406,9 +406,16 @@ pub struct DescribedRows {
     ungrouped: Option<String>,
     /// What the list read of the rows it holds, until they change.
     kept: Rc<RefCell<facts::KeptReads>>,
-    /// The badges the rows lead with, read once for the list: every row keeps the one column,
-    /// so their titles stand on one edge however long each badge is.
-    badges: Rc<RefCell<Option<Rc<[String]>>>>,
+    /// Shared across row builders until the list changes.
+    columns: Rc<RefCell<Option<LeadingColumns>>>,
+}
+
+/// A checkbox needs more space than its painted box on touch screens.
+/// Read that requirement alongside badges in the same pass over row properties.
+#[derive(Clone)]
+struct LeadingColumns {
+    badges: Option<Rc<[String]>>,
+    checkbox: bool,
 }
 
 /// The rows of a list that stand in for items removed unseen: [`ListItemProps`] marked
@@ -471,7 +478,7 @@ impl PartType for DescribedRows {
 
     fn fill(&mut self, source: &mut dyn Source, part: &str) -> Result<(), String> {
         self.kept.borrow_mut().clear();
-        *self.badges.borrow_mut() = None;
+        *self.columns.borrow_mut() = None;
         if let Some(rows) = source.rows(part) {
             self.held = Held::Rendered(rows);
             return Ok(());
@@ -544,38 +551,42 @@ impl DescribedRows {
             removed: Rc::clone(&self.removed),
             ungrouped: self.ungrouped.clone(),
             kept: Rc::clone(&self.kept),
-            badges: Rc::clone(&self.badges),
+            columns: Rc::clone(&self.columns),
         }
     }
 
-    /// The badges the rows lead with, each once, as the column every row's title stands after:
-    /// the list reads them once and keeps them until its rows change.
-    fn badge_column(&self) -> Option<Rc<[String]>> {
-        if let Some(badges) = &*self.badges.borrow() {
-            return (!badges.is_empty()).then(|| Rc::clone(badges));
+    fn leading_columns(&self) -> LeadingColumns {
+        if let Some(columns) = &*self.columns.borrow() {
+            return columns.clone();
         }
-        let mut found: Vec<String> = Vec::new();
-        for index in 0..self.held_len() {
-            let Some(key) = self.key_at(index) else {
-                continue;
-            };
-            let badge = self
-                .with_props(&key, |item| match &item.row {
-                    ItemRow::Row(row) => row.badge.clone(),
-                    ItemRow::View(_) | ItemRow::None => None,
-                })
-                .flatten();
-            if let Some(badge) = badge
-                && !badge.is_empty()
-                && !found.contains(&badge)
-            {
-                found.push(badge);
+        let mut found = std::collections::BTreeSet::new();
+        let mut checkbox = false;
+        let mut see = |item: &ListItemProps| {
+            if let ItemRow::Row(row) = &item.row {
+                checkbox |= row.checkbox.is_some();
+                if let Some(badge) = &row.badge
+                    && !badge.is_empty()
+                {
+                    found.insert(badge.clone());
+                }
+            }
+        };
+        if let Held::Given(items) = &self.held {
+            // Already in order. Looking up each key and rebuilding its row here is quadratic.
+            items.iter().for_each(see);
+        } else {
+            for index in 0..self.held_len() {
+                if let Some(key) = self.key_at(index) {
+                    self.with_props(&key, |item| see(&item));
+                }
             }
         }
-        let badges: Rc<[String]> = found.into();
-        let column = (!badges.is_empty()).then(|| Rc::clone(&badges));
-        *self.badges.borrow_mut() = Some(badges);
-        column
+        let columns = LeadingColumns {
+            badges: (!found.is_empty()).then(|| found.into_iter().collect()),
+            checkbox,
+        };
+        *self.columns.borrow_mut() = Some(columns.clone());
+        columns
     }
 
     /// Whether `key` is a row in place of a removed item.
@@ -839,7 +850,7 @@ impl ListModel for DescribedRows {
                 let changes = rows.take_changes();
                 if !changes.is_empty() {
                     self.kept.borrow_mut().retain(|key| rows.revision(key));
-                    *self.badges.borrow_mut() = None;
+                    *self.columns.borrow_mut() = None;
                 }
                 changes
             }
@@ -1403,9 +1414,7 @@ pub fn bare_row(
         })
         .flatten()
     });
-    // The badges the list's rows lead with, measured into one column: a row's title stands after
-    // it however long its own badge is, as the rows of a list read alike.
-    let badges = rows.badge_column();
+    let LeadingColumns { badges, checkbox } = rows.leading_columns();
     let ((row, swipe, attached), actions) = rows.with_built_item(key, |item| {
         let ListItemProps {
             presence,
@@ -1467,6 +1476,7 @@ pub fn bare_row(
                 // // The row's own figure stands unless the tree's count takes that column.
                 let value_free = props.value.is_none();
                 let mut row = ListRow::from_props(key, *props);
+                row.checkbox_column = checkbox;
                 row.completion_history = group_done;
                 if let Some(badges) = &badges {
                     row = row.badge_column(Rc::clone(badges));
@@ -1541,6 +1551,7 @@ pub fn bare_row(
             }
             (true, ItemRow::Row(props)) => {
                 let mut document = ListRow::from_props(key, *props);
+                document.checkbox_column = checkbox;
                 if let Some(badges) = &badges {
                     document = document.badge_column(Rc::clone(badges));
                 }

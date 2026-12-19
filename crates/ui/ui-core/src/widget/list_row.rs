@@ -1244,6 +1244,8 @@ pub struct ListRow {
     lift_box: Option<Rect>,
     column_badges: Option<std::rc::Rc<[String]>>,
     pub(crate) shared_leading: Option<f64>,
+    /// An icon in a mixed list leaves the same room before its title as a checkbox.
+    pub(crate) checkbox_column: bool,
     pub(crate) shared_after_trailing: Option<f64>,
     leading_tooltip: Option<String>,
     tooltip: Option<String>,
@@ -1383,6 +1385,7 @@ impl ListRow {
             lift_box: None,
             column_badges: None,
             shared_leading: None,
+            checkbox_column: false,
             shared_after_trailing: None,
             leading_tooltip: None,
             carries_out: None,
@@ -2453,7 +2456,7 @@ impl ListRow {
         if self.answers_pointer() {
             face.min_target = f64::from(self.environment.minimum_collection_row());
         }
-        if matches!(self.leading, Some(Leading::Checkbox { .. })) {
+        if self.checkbox_column || matches!(self.leading, Some(Leading::Checkbox { .. })) {
             face.check_target = f64::from(self.environment.minimum_target());
         }
         if let Some(prefix) = &self.prefix {
