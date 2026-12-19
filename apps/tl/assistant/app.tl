@@ -2114,66 +2114,67 @@ view making(a: Assistant, draft: State<RichText>, p: models.ModelProviders) {
     let show_picker = not ready
         and (choosing or not dismissed and p.providers.any(x -> needs_key(x)))
     let close_picker = set(choosing, false).then(set(dismissed, true))
-    ui.Scroll(fill_height: true, centre: true, reveals_focus: true) {
-        stack(gap: .group, padding: .related, align: .center, fill) {
-            stack(gap: .group, align: .stretch, max: 1rem * (space.width - 4.0).min(40.0)) {
-                ui.EmptyState("What would you like to do?", icon: .sparkles, inline: true)
-                ui.Card {
-                    if ready {
-                        rich_input(bind: draft, placeholder: "Ask anything") {
-                            on submit: {
-                                let result = make_assistant(a)
-                                set(trouble, result)
-                            }
-                        }
-                    } else {
-                        rich_input(bind: draft, placeholder: "Ask anything") {
-                            on submit: set(choosing, true)
-                        }
-                    }
-                    row(gap: .related, align: .center, wrap: true) {
+    stack(gap: .none, fill) {
+        ui.Scroll(fill_height: true, centre: true, reveals_focus: true) {
+            stack(gap: .group, padding: .related, align: .center, fill) {
+                stack(gap: .group, align: .stretch, max: 1rem * (space.width - 4.0).min(40.0)) {
+                    ui.EmptyState("What would you like to do?", icon: .sparkles, inline: true)
+                    ui.Card {
                         if ready {
-                            ui.Button("Models & keys", icon: .settings, role: .plain) {
-                                on press: open_model_settings(a)
-                            }
-                            spacer
-                            ui.Button("Start chat", icon: .arrow_right, role: .primary) {
-                                on press: {
+                            rich_input(bind: draft, placeholder: "Ask anything") {
+                                on submit: {
                                     let result = make_assistant(a)
                                     set(trouble, result)
                                 }
-                            } as set_up
+                            }
                         } else {
-                            ui.Button("Choose a model", icon: .chevron_down, role: .plain) {
-                                on press: set(choosing, true)
+                            rich_input(bind: draft, placeholder: "Ask anything") {
+                                on submit: set(choosing, true)
+                            }
+                        }
+                        row(gap: .related, align: .center, wrap: true) {
+                            if ready {
+                                ui.Button("Models & keys", icon: .settings, role: .plain) {
+                                    on press: open_model_settings(a)
+                                }
+                                spacer
+                                ui.Button("Start chat", icon: .arrow_right, role: .primary) {
+                                    on press: {
+                                        let result = make_assistant(a)
+                                        set(trouble, result)
+                                    }
+                                } as set_up
+                            } else {
+                                ui.Button("Choose a model", icon: .chevron_down, role: .plain) {
+                                    on press: set(choosing, true)
+                                }
                             }
                         }
                     }
-                }
-                if trouble != "" {
-                    ui.Text(
-                        "You couldn’t start a chat. Check your workspace permissions.",
-                        role: .caption,
-                    )
+                    if trouble != "" {
+                        ui.Text(
+                            "You couldn’t start a chat. Check your workspace permissions.",
+                            role: .caption,
+                        )
+                    }
                 }
             }
-            if show_picker {
-                ui.ModalDialog(
-                    title: if sign_in != "" {
-                        std.say("Finish signing in")
-                    } else { std.say("Connect a model") },
-                    open: show_picker,
-                    secondary: if sign_in != "" { std.say("Cancel") } else { std.say("Close") },
-                ) {
-                    on act_secondary: if sign_in != "" {
-                        models.cancel_sign_in(signIn: sign_in).then(set(sign_in, ""))
-                    } else { close_picker }
-                    on dismiss: if sign_in != "" {
-                        models
-                            .cancel_sign_in(signIn: sign_in)
-                            .then(set(sign_in, ""))
-                            .then(close_picker)
-                    } else { close_picker }
+        }
+        if show_picker {
+            ui.ModalDialog(
+                title: if sign_in != "" {
+                    std.say("Finish signing in")
+                } else { std.say("Connect a model") },
+                open: show_picker,
+                secondary: if sign_in != "" { std.say("Cancel") } else { std.say("Close") },
+            ) {
+                on act_secondary: if sign_in != "" {
+                    models.cancel_sign_in(signIn: sign_in).then(set(sign_in, ""))
+                } else { close_picker }
+                on dismiss: if sign_in != "" {
+                    models.cancel_sign_in(signIn: sign_in).then(set(sign_in, "")).then(close_picker)
+                } else { close_picker }
+                stack(gap: .related, align: .stretch) {
                     setup(a, p, sign_in)
                 }
             }

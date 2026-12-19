@@ -1187,7 +1187,7 @@ html, body {
   reading-flow: flex-visual;
 }
 /* The first question and the continuing conversation use the same draft surface. */
-.w-nav-content > .w-scroll.fill:has(> .w-col > .w-col > .w-empty.inline + .w-card > .w-card-body > textarea.w-rich-input[data-submit]) {
+.w-nav-content .w-scroll.fill:has(> .w-col > .w-col > .w-empty.inline + .w-card > .w-card-body > textarea.w-rich-input[data-submit]) {
   container: opening-draft / size;
   & > .w-col {
     min-height: 100%;

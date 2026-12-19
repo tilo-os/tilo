@@ -947,7 +947,7 @@ action new_direct_thread(
     let d = message_person(all, who)
     let title = if name.trim() == "" { std.say("New chat") } else { name.trim() }
     let thread = d.threads.insert(Thread(name: title))
-    prepare_thread_draft(all, thread)
+    all.drafts.insert(Draft(conversation: thread, body: RichText("")))
     thread
 }
 
