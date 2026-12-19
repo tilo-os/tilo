@@ -10,7 +10,7 @@ opened action read_sources(s: Store) {
 
 /// Opening an app's page reads what its source says about it, once.
 opened action read_details(a: App) uses web {
-    if a.origin != "local" and not a.details_read { show_details(root Store, a) }
+    if a.origin != "local" and not a.details_read { show_details(a) }
 }
 
 view catalogue(s: Store) {

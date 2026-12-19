@@ -735,7 +735,7 @@ action open_app(app_name: Text) {
             let m = Market::new();
             m.read();
             let notes = m.app("so.tilo.notes");
-            m.call("show_details", vec![Value::resource(&m.root), Value::resource(&notes)]);
+            m.call("show_details", vec![Value::resource(&notes)]);
             assert_eq!(
                 m.text(&notes, "description"),
                 "Notes you write alone or together."
@@ -785,7 +785,7 @@ action open_app(app_name: Text) {
             m.read();
             m.call_root("read_flathub");
             let glade = m.app("org.gnome.Glade");
-            m.call("show_details", vec![Value::resource(&m.root), Value::resource(&glade)]);
+            m.call("show_details", vec![Value::resource(&glade)]);
             assert!(m.flag(&glade, "details_read"), "the page read its documents");
             assert_eq!(m.text(&glade, "description"), "Build GTK interfaces quickly.");
             assert_eq!(m.text(&glade, "developer"), "The GNOME Project");
@@ -1199,7 +1199,7 @@ action open_app(app_name: Text) {
             assert!(!titles.contains(&"Spotify".to_owned()), "{titles:?}");
             assert!(!titles.contains(&"Notes, elsewhere".to_owned()), "{titles:?}");
             let notes = m.app("so.tilo.notes");
-            m.call("show_details", vec![Value::resource(&m.root), Value::resource(&notes)]);
+            m.call("show_details", vec![Value::resource(&notes)]);
             let page = m.page(&notes);
             let tree = page.tree();
             assert!(
@@ -1291,7 +1291,7 @@ action open_app(app_name: Text) {
             let m = Market::new();
             m.read();
             let notes = m.app("so.tilo.notes");
-            m.call("show_details", vec![Value::resource(&m.root), Value::resource(&notes)]);
+            m.call("show_details", vec![Value::resource(&notes)]);
             let mut window = m.window();
             let place = of_kind(window.tree(), "ui.NavItem")
                 .into_iter()

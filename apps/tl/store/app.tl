@@ -961,7 +961,7 @@ action read_offer(
 }
 
 /// Reads one app's page: what its source says about it.
-action show_details(s: Store, a: App) uses web {
+action show_details(a: App) uses web {
     if a.origin == "flathub" {
         read_flathub_details(a)
         return
@@ -994,29 +994,7 @@ action show_details(s: Store, a: App) uses web {
                 a.runtime = d.runtime
                 a.runtime_registry = d.runtime_registry
                 a.digest = d.digest
-                for p in a.permissions {
-                    a.permissions.remove(p)
-                }
-                for text in d.permissions {
-                    match json.decode<Permission>(text) {
-                        .ok(p) => { a.permissions.insert(p) }
-                        .err(why) => {
-                            a.failed = why
-                        }
-                    }
-                }
-                for r in a.releases {
-                    a.releases.remove(r)
-                }
-                for text in d.releases {
-                    match json.decode<Release>(text) {
-                        .ok(r) => { a.releases.insert(r) }
-                        .err(why) => {
-                            a.failed = why
-                        }
-                    }
-                }
-                a.details_read = true
+                record_details(a, d.permissions, d.releases)
             }
         },
     }
@@ -1190,32 +1168,49 @@ action read_flathub_details(a: App) uses web {
         for l in strings_of(list_at(root, "languages")) {
             if l != "" { a.languages.add(l) }
         }
-        for p in a.permissions {
-            a.permissions.remove(p)
-        }
-        for text in permissions_of(build) {
-            match json.decode<Permission>(text) {
-                .ok(p) => { a.permissions.insert(p) }
-                .err(why) => {
-                    a.failed = why
-                }
-            }
-        }
-        for r in a.releases {
-            a.releases.remove(r)
-        }
-        for text in releases_of(root) {
-            match json.decode<Release>(text) {
-                .ok(r) => { a.releases.insert(r) }
-                .err(why) => {
-                    a.failed = why
-                }
-            }
-        }
-        a.details_read = true
+        record_details(a, permissions_of(build), releases_of(root))
     } else {
         a.failed = std.say("Flathub's answer for {a.name} could not be read")
     }
+}
+
+// Each collection entry is a record. Its creating action returns exactly that record.
+action record_permission(a: App, permission: Permission) -> Permission {
+    a.permissions.insert(permission)
+}
+
+action record_release(a: App, release: Release) -> Release {
+    a.releases.insert(release)
+}
+
+action record_version(a: App, version: Version) -> Version {
+    a.versions.insert(version)
+}
+
+action record_details(a: App, permissions: List<Text>, releases: List<Text>) {
+    for p in a.permissions {
+        a.permissions.remove(p)
+    }
+    for text in permissions {
+        match json.decode<Permission>(text) {
+            .ok(p) => { record_permission(a, p) }
+            .err(why) => {
+                a.failed = why
+            }
+        }
+    }
+    for r in a.releases {
+        a.releases.remove(r)
+    }
+    for text in releases {
+        match json.decode<Release>(text) {
+            .ok(r) => { record_release(a, r) }
+            .err(why) => {
+                a.failed = why
+            }
+        }
+    }
+    a.details_read = true
 }
 
 /// The language Flathub is read in: the person's own, without its region.
@@ -1446,172 +1441,129 @@ action absorb_text(s: Store, text: Text) -> Option<App> {
             return .none
         }
         .ok(item) => {
-            // A catalogue refresh cannot speak for the file currently under review.
-            if s.reviewed_app == item.identity and item.origin != "local" and item.key == "" {
-                return .none
+            let found = catalogue_app(s, item.identity, item.name)
+            if apply_item(found, item) {
+                return .some(found)
             }
-            let found = if let known = s.apps.find(x -> x.identity == item.identity) {
-                known.name = item.name
-                known.summary = item.summary
-                if item.origin == "local" {
-                    // Another source can use the same app id. Its page says nothing about this file.
-                    known.description = item.description
-                    known.screenshots = item.screenshots
-                    known.digest = item.digest
-                    known.size = 0
-                    known.installed_size = 0
-                    known.runtime = ""
-                    known.runtime_registry = ""
-                    known.details_read = false
-                    for p in known.permissions {
-                        known.permissions.remove(p)
-                    }
-                    for r in known.releases {
-                        known.releases.remove(r)
-                    }
-                    for l in known.languages {
-                        known.languages.remove(l)
-                    }
-                } else if known.description == "" {
-                    known.description = item.description
-                }
-                known.developer = item.developer
-                known.license = item.license
-                for c in known.categories {
-                    known.categories.remove(c)
-                }
-                for c in item.categories {
-                    known.categories.add(c)
-                }
-                if let langs = item.supported_languages {
-                    for l in known.languages {
-                        known.languages.remove(l)
-                    }
-                    for l in langs {
-                        known.languages.add(l)
-                    }
-                }
-                known.icon = item.icon
-                known.homepage = item.homepage
-                known.source_code = item.source_code
-                known.origin = item.origin
-                known.registry = item.registry
-                known.branch = item.branch
-                known.user_managed = item.user_managed
-                known.trust = item.trust
-                for v in known.versions {
-                    known.versions.remove(v)
-                }
-                for text in item.versions {
-                    match json.decode<Version>(text) {
-                        .ok(v) => { known.versions.insert(v) }
-                        .err(why) => {
-                            s.trouble = why
-                        }
-                    }
-                }
-                known.available = item.available
-                known.installed = item.installed
-                known.pinned = item.pinned
-                known.fetched = item.fetched
-                known.runnable = item.runnable
-                known.processors = item.processors
-                known.awaiting_developer = item.awaiting_developer
-                known.updatable = item.updatable
-                known.trouble = item.trouble
-                known.featured = item.featured
-                known.updated = item.updated
-                known.publisher = item.publisher
-                known.key = item.key
-                if item.digest != "" {
-                    known.digest = item.digest
-                }
-                known.bot = item.bot
-                known.bot_appearance = item.bot_appearance
-                for k in known.bot_triggers {
-                    known.bot_triggers.remove(k)
-                }
-                for k in item.bot_triggers {
-                    known.bot_triggers.add(k)
-                }
-                for k in known.bot_apps {
-                    known.bot_apps.remove(k)
-                }
-                for k in item.bot_apps {
-                    known.bot_apps.add(k)
-                }
-                for k in known.bot_connectors {
-                    known.bot_connectors.remove(k)
-                }
-                for k in item.bot_connectors {
-                    known.bot_connectors.add(k)
-                }
-                if item.available != "" and newer(item.available, known.available) {
-                    known.available = item.available
-                }
-                known
-            } else {
-                let made = s.apps.insert(
-                    App(identity: item.identity, name: item.name, summary: item.summary),
-                )
-                made.description = item.description
-                made.developer = item.developer
-                made.license = item.license
-                for c in item.categories {
-                    made.categories.add(c)
-                }
-                if let langs = item.supported_languages {
-                    for l in langs {
-                        made.languages.add(l)
-                    }
-                }
-                made.icon = item.icon
-                made.screenshots = item.screenshots
-                made.homepage = item.homepage
-                made.source_code = item.source_code
-                made.origin = item.origin
-                made.registry = item.registry
-                made.branch = item.branch
-                made.user_managed = item.user_managed
-                made.trust = item.trust
-                for text in item.versions {
-                    match json.decode<Version>(text) {
-                        .ok(v) => { made.versions.insert(v) }
-                        .err(why) => {
-                            s.trouble = why
-                        }
-                    }
-                }
-                made.available = item.available
-                made.installed = item.installed
-                made.pinned = item.pinned
-                made.fetched = item.fetched
-                made.runnable = item.runnable
-                made.processors = item.processors
-                made.awaiting_developer = item.awaiting_developer
-                made.updatable = item.updatable
-                made.trouble = item.trouble
-                made.featured = item.featured
-                made.updated = item.updated
-                made.publisher = item.publisher
-                made.key = item.key
-                made.digest = item.digest
-                made.bot = item.bot
-                made.bot_appearance = item.bot_appearance
-                for k in item.bot_triggers {
-                    made.bot_triggers.add(k)
-                }
-                for k in item.bot_apps {
-                    made.bot_apps.add(k)
-                }
-                for k in item.bot_connectors {
-                    made.bot_connectors.add(k)
-                }
-                made
-            }
-            return .some(found)
+            return .none
         }
     }
+}
+
+/// A new catalogue entry belongs to the Store. Each subsequent change belongs to the app.
+action catalogue_app(s: Store, identity: Text, name: Text) -> App {
+    if let known = s.apps.find(x -> x.identity == identity) {
+        return known
+    }
+    s.apps.insert(App(identity: identity, name: name))
+}
+
+action apply_item(a: App, item: Item) -> Bool {
+    if a.identity != item.identity {
+        return false
+    }
+    // A catalogue refresh cannot speak for the file currently under review.
+    let s = root Store
+    if s.reviewed_app == item.identity and item.origin != "local" and item.key == "" {
+        return false
+    }
+    a.name = item.name
+    a.summary = item.summary
+    if item.origin == "local" {
+        // Another source can use the same app id. Its page says nothing about this file.
+        a.description = item.description
+        a.size = 0
+        a.installed_size = 0
+        a.runtime = ""
+        a.runtime_registry = ""
+        a.details_read = false
+        for p in a.permissions {
+            a.permissions.remove(p)
+        }
+        for r in a.releases {
+            a.releases.remove(r)
+        }
+        for l in a.languages {
+            a.languages.remove(l)
+        }
+    } else if a.description == "" {
+        a.description = item.description
+    }
+    if not a.details_read {
+        a.screenshots = item.screenshots
+    }
+    a.developer = item.developer
+    a.license = item.license
+    for c in a.categories {
+        a.categories.remove(c)
+    }
+    for c in item.categories {
+        a.categories.add(c)
+    }
+    if let langs = item.supported_languages {
+        for l in a.languages {
+            a.languages.remove(l)
+        }
+        for l in langs {
+            a.languages.add(l)
+        }
+    }
+    a.icon = item.icon
+    a.homepage = item.homepage
+    a.source_code = item.source_code
+    a.origin = item.origin
+    a.registry = item.registry
+    a.branch = item.branch
+    a.user_managed = item.user_managed
+    a.trust = item.trust
+    for v in a.versions {
+        a.versions.remove(v)
+    }
+    for text in item.versions {
+        match json.decode<Version>(text) {
+            .ok(v) => { record_version(a, v) }
+            .err(why) => {
+                a.failed = why
+            }
+        }
+    }
+    a.available = item.available
+    a.installed = item.installed
+    a.pinned = item.pinned
+    a.fetched = item.fetched
+    a.runnable = item.runnable
+    a.processors = item.processors
+    a.awaiting_developer = item.awaiting_developer
+    a.updatable = item.updatable
+    a.trouble = item.trouble
+    a.featured = item.featured
+    a.updated = item.updated
+    a.publisher = item.publisher
+    a.key = item.key
+    if item.origin == "local" or item.digest != "" {
+        a.digest = item.digest
+    }
+    a.bot = item.bot
+    a.bot_appearance = item.bot_appearance
+    for k in a.bot_triggers {
+        a.bot_triggers.remove(k)
+    }
+    for k in item.bot_triggers {
+        a.bot_triggers.add(k)
+    }
+    for k in a.bot_apps {
+        a.bot_apps.remove(k)
+    }
+    for k in item.bot_apps {
+        a.bot_apps.add(k)
+    }
+    for k in a.bot_connectors {
+        a.bot_connectors.remove(k)
+    }
+    for k in item.bot_connectors {
+        a.bot_connectors.add(k)
+    }
+    true
 }
 
 /// One repository as a source wrote it, kept where it stands.

@@ -915,10 +915,8 @@ d-yoa32ugb-x86_only = Nur für x86_64
 
 d-s3xf57z2-a = A
 
-d-6v23i3ur = Angaben anzeigen
+d-x3h7i4wp = Angaben anzeigen
     .doc = Liest die Seite einer App: was ihre Quelle über sie sagt.
-
-d-6v23i3ur-a = A
 
 d-kcpgrqgg = Katalog übernehmen
     .doc = Der Katalog, den ein Lesen gefunden hat, in den Arbeitsbereich gelegt: Apps in der Reihenfolge, in der die Quellen sie gaben, jede an ihrem Platz ersetzt, und die, die ihre Quellen nicht mehr listen, entfernt.
@@ -945,10 +943,39 @@ d-c5ldtdq3 = Flathub-Angaben lesen
     .w-flathub-did-not-answer-for = Flathub antwortete nicht für { $name }
     .w-flathub-s-answer-for-could-not = Flathubs Antwort für { $name } konnte nicht gelesen werden
 
+d-zyqdvoje = Berechtigung erfassen
+
+d-zyqdvoje-permission = Berechtigung
+
+d-uwauidp4 = Veröffentlichung erfassen
+
+d-uwauidp4-release = Veröffentlichung
+
+d-tjue7pko = Version erfassen
+
+d-tjue7pko-version = Version
+
+d-u4xnjkjq = Details erfassen
+
+d-u4xnjkjq-permissions = Berechtigungen
+
+d-u4xnjkjq-releases = Veröffentlichungen
+
 d-jb2fqpim = Text aufnehmen
     .doc = Eine App, wie eine Quelle sie schrieb, gelesen und an ihrem Platz behalten: eine App, die dieser Arbeitsbereich schon kannte, behält, was die Person an ihr angesehen hat.
 
 d-jb2fqpim-text = Text
+
+d-nwbn2o3t = App in den Katalog aufnehmen
+    .doc = Ein neuer Katalogeintrag gehört zum App Store.
+
+d-nwbn2o3t-identity = Identität
+
+d-nwbn2o3t-name = Name
+
+d-uljlgtnp = Eintrag übernehmen
+
+d-uljlgtnp-item = Eintrag
 
 d-fdx4aslc = Repository-Text aufnehmen
     .doc = Ein Repository, wie eine Quelle es schrieb, an seinem Platz behalten.
