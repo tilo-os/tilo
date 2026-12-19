@@ -1341,6 +1341,29 @@ mod task_detail_input {
         out
     }
 
+    #[test]
+    fn a_completed_due_date_edits_only_the_open_task() {
+        let (h, body) = detail();
+        let task = attr(control(&body, "Enter task title"), "data-record");
+        let date = body
+            .split("<input ")
+            .skip(1)
+            .filter_map(|s| s.split_once('>').map(|v| v.0))
+            .find(|tag| tag.contains(r#"type="date""#))
+            .expect("due date");
+        assert_eq!(attr(date, "data-a"), "edit");
+        let out = edit(h, date, "2026-12-26");
+        assert_eq!(out["pressed"].as_array().expect("calls").len(), 1);
+        let call = &out["pressed"][0];
+        assert_eq!(call["resource"], task);
+        assert_eq!(call["action"], "edit-text");
+        assert_eq!(
+            call["argument"],
+            json!({"field":"g6kykjp2","value":"2026-12-26"})
+        );
+        assert!(tilolang_web::web_close_app(h));
+    }
+
     fn priority(body: &str) -> &str {
         body.split("<select ")
             .skip(1)

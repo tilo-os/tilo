@@ -7016,6 +7016,13 @@ export function mountTilolangApp({
 
   function applyWebBody(html, {preserveInputValue = false, submitted = null} = {}) {
     if (typeof html !== 'string') return;
+    if (dateEdit && !liveDate(dateEdit)) {
+      const {el} = dateEdit;
+      dateEdit = null;
+      if (el.matches(dateField)) el.value = el._tiloAppVal ?? el.defaultValue;
+      el.blur();
+      lastRenderedHtml = '';
+    }
     retirePreviousNoteEditor();
     if (client?.peer && html.includes('data-field')) noteOwner ??= editorOwner();
     historyFeed?.refresh();
@@ -7067,7 +7074,21 @@ export function mountTilolangApp({
             && next.dataset.k === active.dataset.k) refreshParagraphs(active, next.value);
       }
       flights?.before(tpl.content);
+      // Removing a focused field can itself fire focusout while the engine
+      // already addresses a different record. Never submit during that swap.
+      const editing = dateEdit;
+      dateEdit = null;
       morphChildren(surface, tpl.content, active, preserveInputValue);
+      if (editing && surface.contains(editing.el)) {
+        const {el} = editing;
+        const saved = el._tiloAppVal ?? el.defaultValue;
+        if (liveDate(editing) && doc.activeElement === el && saved === editing.before) {
+          dateEdit = editing;
+        } else {
+          el.value = saved;
+          el.blur();
+        }
+      }
       if (windowBar && isBrowser()) windowBar.onAddress(frameAddress(), submitted);
       if (noteDraft) {
         const {control, record, field, text} = noteDraft;
@@ -8154,6 +8175,64 @@ export function mountTilolangApp({
     deferredParagraphs.delete(target);
     noteBefore.set(target, origin);
   });
+  // A native date can emit both input and change for each valid prefix of
+  // the year. Keep the edit on its focused binding until the person finishes.
+  const dateField = 'input[type=date][data-a=edit][data-k]';
+  let dateEdit = null;
+  function dateBinding(el) {
+    const {k, lvl, field, record} = el.dataset;
+    return JSON.stringify([k, lvl, field, record, el.parentElement?.closest('[data-record]')?.dataset.record]);
+  }
+  function liveDate(edit) {
+    const {el, peer} = edit;
+    return !disposed && el.isConnected && surface.contains(el) && el.matches(dateField)
+      && !el.matches(':disabled, [readonly]') && !el.closest('form[data-form-id], [inert], [hidden]')
+      && edit.binding === dateBinding(el) && edit.epoch === navEpoch && edit.handle === handle
+      && client?.peer === peer && client?.workspace === edit.workspace
+      && peer?.userPublicKey === edit.person && peer?.workspace === edit.peerWorkspace
+      && peer?.resourceScope?.workspace === edit.scope;
+  }
+  surface.addEventListener('focusin', ({target:el, isTrusted}) => {
+    if (!isTrusted || doc.activeElement !== el || !el.matches?.(dateField) || el.closest('form[data-form-id]')) return;
+    const peer = client?.peer;
+    dateEdit = {el, handle, binding:dateBinding(el), before:el.value, peer, epoch:navEpoch,
+      workspace:client?.workspace, person:peer?.userPublicKey, peerWorkspace:peer?.workspace,
+      scope:peer?.resourceScope?.workspace};
+  });
+  function finishDate(edit, cancel = false) {
+    const {el, before, value} = edit;
+    delete edit.value;
+    edit.typing = false;
+    if (!liveDate(edit)) return;
+    if (cancel || !el.validity.valid) el.value = before;
+    else if (value !== undefined && value === el.value && value !== before) {
+      edit.before = value;
+      sendWebCmd({kind:'edit', level:el.dataset.lvl || 'root', key:el.dataset.k, text:value, mode:'edit'});
+    }
+  }
+  surface.addEventListener('keydown', ev => {
+    const edit = dateEdit;
+    if (!edit || ev.target !== edit.el || !ev.isTrusted || ev.isComposing || ev.defaultPrevented) return;
+    edit.step = !ev.altKey && (ev.key === 'ArrowUp' || ev.key === 'ArrowDown');
+    if (/^[0-9]$/.test(ev.key) || ev.key === 'Delete' || ev.key === 'Backspace') edit.typing = true;
+    if ((edit.typing || edit.value !== undefined) && (ev.key === 'Enter' || ev.key === 'Escape')) {
+      ev.preventDefault();
+      finishDate(edit, ev.key === 'Escape');
+    }
+  });
+  surface.addEventListener('keyup', () => { if (dateEdit) dateEdit.step = false; });
+  function dateInput(ev) {
+    const el = ev.target;
+    if (!el.matches?.(dateField) || el.closest('form[data-form-id]')) return false;
+    const edit = dateEdit;
+    if (ev.isTrusted && edit?.el === el && doc.activeElement === el && liveDate(edit)) {
+      edit.value = el.value;
+      // A day step and an explicit selection from the native picker are complete.
+      if (edit.step || (CSS.supports('selector(:open)') && el.matches(':open'))) finishDate(edit);
+    }
+    return true;
+  }
+
   surface.addEventListener('input', ev => {
     const el = boundEditor(ev.target);
     if (el?.dataset?.field && retirePreviousNoteEditor()) return;
@@ -8214,6 +8293,7 @@ export function mountTilolangApp({
         }
       }
     }
+    if (dateInput(ev)) return;
     const bind = el.dataset.bind || el.dataset.a;
     // A bound select also fires change, which commits the pick immediately.
     // Queuing the input too would send a second edit when change flushes it.
@@ -8261,6 +8341,7 @@ export function mountTilolangApp({
   });
 
   surface.addEventListener('change', ev => {
+    if (dateInput(ev)) return;
     const el = ev.target;
     if (!el?.dataset?.k || el.tagName !== 'SELECT') return;
     sendWebCmd({
@@ -8282,8 +8363,13 @@ export function mountTilolangApp({
     }
   }, true);
 
-  surface.addEventListener('focusout', ({target, relatedTarget}) => {
+  surface.addEventListener('focusout', ({target, relatedTarget, isTrusted}) => {
     if (revealed && !revealed.parentElement?.contains(relatedTarget)) maskSecret();
+    if (isTrusted && dateEdit?.el === target && doc.activeElement !== target) {
+      const edit = dateEdit;
+      dateEdit = null;
+      finishDate(edit);
+    }
     rememberParagraph(target);
     flushPendingEditPressed();
     target = boundEditor(target);
@@ -8845,6 +8931,10 @@ export function mountTilolangApp({
     },
     refresh() { void hydrateFromWorkspace(); },
     setVisible(visible) {
+      if (!visible && dateEdit) {
+        finishDate(dateEdit, true);
+        dateEdit = null;
+      }
       if (!visible) clearAddressNotice();
       host.style.display = visible ? 'flex' : 'none';
       tickLiveWidgets();

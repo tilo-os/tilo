@@ -11099,6 +11099,162 @@ test('a refused paragraph stays available to copy without replaying it on the ne
   ], ['failed','succeeded'], 'River bank']);
 });
 
+async function taskDate(t, initial = '') {
+  const tab = await fixture(t, `
+    export default function init() {}
+    export function web_open_app() {
+      window.saved = [];
+      return JSON.stringify({ok:true, handle:1, body:
+        '<input aria-label="Due" value="${initial}" type="date" class="w-input" data-k="due" data-a="edit"><button>Next</button>'});
+    }
+    export function web_act(handle, raw) {
+      const cmd = JSON.parse(raw);
+      if (cmd.kind === 'edit') window.saved.push(cmd.text);
+      return JSON.stringify({ok:true, body:'<button>Next</button>'});
+    }
+    export function web_set_reading(handle, name, raw) {
+      return JSON.stringify({ok:true, body:JSON.parse(raw).html});
+    }
+    export function web_close_app() {}
+  `);
+  await tab.send('Emulation.setLocaleOverride', {locale:'de-DE'});
+  await tab.evaluate(`(async () => {
+    document.documentElement.lang = 'en';
+    const {mountTilolangApp} = await import('/shell/tilolang-view.mjs');
+    window.owner = {workspace:'garden', onChanges(){return () => {};}};
+    await new Promise(onReady => window.pane = mountTilolangApp({container:document.body,
+      appDir:'apps/tl/tasks', appId:'so.tilo.tasks', client:owner, onReady}));
+    window.date = pane.surface.querySelector('input[type=date]');
+    window.paint = html => pane.setReading('fixture', {html});
+    window.original = date.outerHTML;
+    date.focus();
+  })()`);
+  const key = async (key, code, windowsVirtualKeyCode, text = '') => {
+    await tab.send('Input.dispatchKeyEvent', {type:'keyDown', key, code, windowsVirtualKeyCode, text});
+    await tab.send('Input.dispatchKeyEvent', {type:'keyUp', key, code, windowsVirtualKeyCode});
+  };
+  const type = async digits => {
+    for (const c of digits) await key(c, 'Digit' + c, c.charCodeAt(0), c);
+  };
+  return {tab, key, type};
+}
+
+test('a task stays editable until its date is committed', async t => {
+  const {tab, key, type} = await taskDate(t);
+  await tab.send('Emulation.setTimezoneOverride', {timezoneId:'Pacific/Kiritimati'});
+  await type('12262026');
+  assert.deepEqual(await tab.evaluate('[saved, date.value]'), [[], '2026-12-26']);
+  await key('Escape', 'Escape', 27);
+  assert.deepEqual(await tab.evaluate('[saved, date.value]'), [[], '']);
+  await tab.evaluate('date.blur(); date.focus()');
+  await type('12262026');
+  await key('Tab', 'Tab', 9);
+  // Chromium can tab to the calendar button inside the native control.
+  if (await tab.evaluate('document.activeElement === date')) await key('Tab', 'Tab', 9);
+  assert.deepEqual(await tab.evaluate('saved'), ['2026-12-26']);
+});
+
+test('an existing date can be corrected or cancelled, including an early year', async t => {
+  const {tab, key, type} = await taskDate(t, '2025-12-26');
+  await tab.send('Emulation.setTimezoneOverride', {timezoneId:'America/Los_Angeles'});
+  await key('ArrowRight', 'ArrowRight', 39);
+  await key('ArrowRight', 'ArrowRight', 39);
+  await type('2026');
+  assert.deepEqual(await tab.evaluate('[saved, date.value]'), [[], '2026-12-26']);
+  await key('Escape', 'Escape', 27);
+  assert.deepEqual(await tab.evaluate('[saved, date.value]'), [[], '2025-12-26']);
+  await type('0002');
+  await key('Enter', 'Enter', 13);
+  await key('Tab', 'Tab', 9);
+  assert.deepEqual(await tab.evaluate('saved'), ['0002-12-26']);
+});
+
+test('a native day step still saves immediately once', async t => {
+  const {tab, key} = await taskDate(t, '2026-12-26');
+  await key('ArrowRight', 'ArrowRight', 39);
+  await key('ArrowUp', 'ArrowUp', 38);
+  assert.deepEqual(await tab.evaluate('saved'), ['2026-12-27']);
+});
+
+test('the native calendar picker commits its selection once', async t => {
+  const {tab, key} = await taskDate(t, '2026-12-26');
+  await tab.send('Input.dispatchKeyEvent', {type:'rawKeyDown', key:'ArrowDown', code:'ArrowDown',
+    windowsVirtualKeyCode:40, modifiers:1});
+  await tab.send('Input.dispatchKeyEvent', {type:'keyUp', key:'ArrowDown', code:'ArrowDown', windowsVirtualKeyCode:40});
+  assert.equal(await tab.evaluate('date.matches(":open")'), true);
+  await key('ArrowRight', 'ArrowRight', 39);
+  await key('Enter', 'Enter', 13);
+  assert.deepEqual(await tab.evaluate('saved'), ['2026-12-27']);
+});
+
+test('date field retains native edits without a bubbled keydown through a same-field redraw', async t => {
+  const {tab, key, type} = await taskDate(t);
+  await tab.evaluate(`date.addEventListener('keydown', e => {
+    if (/^[0-9]$/.test(e.key)) e.stopPropagation();
+  }); true`);
+  await type('12262');
+  assert.equal(await tab.evaluate("paint(original + '<span>Updated</span>')"), true);
+  await type('026');
+  assert.deepEqual(await tab.evaluate('[saved, date.value, document.activeElement === date]'),
+    [[], '2026-12-26', true]);
+  await key('Enter', 'Enter', 13);
+  await tab.evaluate('date.blur()');
+  assert.deepEqual(await tab.evaluate('saved'), ['2026-12-26']);
+});
+
+test('date field cancels a partial deletion and commits a full clear just once', async t => {
+  const {tab, key} = await taskDate(t, '2026-12-26');
+  await key('Delete', 'Delete', 46);
+  await key('Escape', 'Escape', 27);
+  assert.deepEqual(await tab.evaluate('[date.value, saved]'), ['2026-12-26', []]);
+  for (let i = 0; i < 3; i++) {
+    await key('Delete', 'Delete', 46);
+    if (i < 2) await key('ArrowRight', 'ArrowRight', 39);
+  }
+  assert.deepEqual(await tab.evaluate('[date.value, date.validity.badInput, saved]'), ['', false, []]);
+  await tab.evaluate('date.blur()');
+  assert.deepEqual(await tab.evaluate('saved'), ['']);
+});
+
+test('date field drops a draft when a different record uses the same key', async t => {
+  const {tab, type} = await taskDate(t);
+  await type('12262026');
+  assert.equal(await tab.evaluate(`paint(original.replace('<input', '<input data-record="other"'))`), true);
+  assert.deepEqual(await tab.evaluate(`[saved, date.isConnected, pane.surface.querySelector('input').value]`),
+    [[], false, '']);
+});
+
+test('date field cannot write after navigation, disablement, owner change or a newer value', async t => {
+  const {tab, type} = await taskDate(t);
+  for (const change of [
+    "paint('<button>Back</button>')",
+    "paint(original.replace('<input', '<input disabled'))",
+    "owner.workspace = 'orchard'; paint(original)",
+    "paint(original.replace('value=\"\"', 'value=\"2026-12-27\"'))",
+    "date.dataset.lvl = 'another'",
+    "pane.dispose()",
+  ]) {
+    await tab.evaluate(`paint(original + '<button>Next</button>'); window.date = pane.surface.querySelector('input'); date.focus()`);
+    await type('12262026');
+    assert.deepEqual(await tab.evaluate('[saved, date.value]'), [[], '2026-12-26'], change);
+    await tab.evaluate(change + '; date.blur()');
+    assert.deepEqual(await tab.evaluate('saved'), [], change);
+  }
+});
+
+test('date field ignores a synthetic blur and leaves the other date alone', async t => {
+  const {tab, type} = await taskDate(t);
+  await tab.evaluate(`paint(original + original.replace('data-k="due"', 'data-k="end"').replace('value=""', 'value="2026-12-29"'))`);
+  await type('12262026');
+  const held = await tab.evaluate(`(() => {
+    date.dispatchEvent(new FocusEvent('focusout', {bubbles:true}));
+    return [document.activeElement === date, saved, pane.surface.querySelector('[data-k=end]').value];
+  })()`);
+  assert.deepEqual(held, [true, [], '2026-12-29']);
+  await tab.evaluate("pane.surface.querySelector('[data-k=end]').focus()");
+  assert.deepEqual(await tab.evaluate('saved'), ['2026-12-26']);
+});
+
 test('a workspace change retires native history even for identical paragraph markup', async t => {
   const tab = await pendingParagraph(t);
   await tab.evaluate(`peer.workspace = 'orchard'; peer.resourceScope = {workspace:'orchard'};
