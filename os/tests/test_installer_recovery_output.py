@@ -1,5 +1,7 @@
 """Run the production enrollment blocks with no device tools on PATH."""
 from pathlib import Path
+import os
+import shutil
 import subprocess
 import tempfile
 import unittest
@@ -15,13 +17,19 @@ log() { printf '%s\n' "$*"; }
 msg() { log "$@"; }
 step() { log "$@"; }
 phase() { :; }
-announce() { :; }
+announce() { echo "$*" >> diagnostics; }
 die() { log "error: $*" >&2; exit 1; }
 install() { :; }
-shred() { rm -f -- "$2"; }
-unmount_installed_image() { :; }
+shred() { echo clear >> events; rm -f -- "$2"; }
+unmount_installed_image() { echo unmount >> events; [[ $CASE != busy ]]; }
+restore_firmware_boot_state() { echo restore >> events; }
+remove_guided_partitions() { echo rollback >> events; }
 sudo() { shift; "$@"; }
 find() { :; }
+# Darwin's link(1) takes an exact destination like GNU ln -T.
+if [[ $OSTYPE == darwin* ]]; then
+  ln() { [[ $# == 4 && $1 == -T && $2 == -- ]] && /bin/link "$3" "$4"; }
+fi
 printf() {
   if [[ $CASE == partial && ${2:-} == "$VALUE" ]]; then
     builtin printf '%s' "${VALUE:0:10}"
@@ -42,7 +50,21 @@ systemd-cryptenroll() {
 cryptsetup() { [[ $1 == open && $CASE != verify ]] || { echo "$VALUE"; return 33; }; }
 qrencode() { echo fictional-qr; }
 helper() (
-  [[ $1 != teardown ]] || exit 0
+  if [[ -n ${TILO_IDENTITY_ROOT:-} ]]; then
+    [[ -z $PLAN_RECOVERY_KEY_FILE ]] && ! compgen -G "recovery-key.*" || exit 96
+    echo unlock >> events
+    exit 0
+  fi
+  if [[ $1 == teardown ]]; then
+    echo teardown >> events
+    [[ $CASE != close_failed ]] || exit 58
+    exit 0
+  fi
+  if [[ $1 == finish ]]; then
+    echo finish >> events
+    [[ $CASE != after_delivery ]] || { echo "error: fictional finalization failure" >&2; exit 46; }
+    exit 0
+  fi
   case $CASE in
     noisy|duplicate|missing|empty)
       echo "       $VALUE" >&2
@@ -59,11 +81,21 @@ helper() (
   source "$HELPER" "$@"
 )
 vault() {
+  if [[ $1 == login ]]; then
+    echo joined >> events
+    return 0
+  fi
   [[ $1 == server && $2 == keep-recovery-key && $(cat "$3") == "$VALUE" ]] || exit 98
-  [[ -O $3 && $(stat -c %a "$3") == 600 ]] || exit 97
-  echo delivered >> calls
+  [[ -O $3 && $(stat "${mode[@]}" "$3") == 600 ]] || exit 97
+  echo attempt >> events
+  echo "$VALUE"
   echo "$VALUE" >&2
-  [[ $CASE != vault ]] || return 53
+  case $CASE in
+    vault|busy|close_failed) return 53 ;;
+    TERM|HUP|INT) kill -s "$CASE" "$BASHPID" ;;
+  esac
+  echo accepted >> events
+  [[ $CASE != lost_ack ]] || return 54
 }
 TILO_INSTALL_SIZES=$PWD/sizes
 printf 'TILO_ESP_BYTES=0\nTILO_BOOT_BYTES=0\n' > sizes
@@ -71,6 +103,27 @@ DISK_ENCRYPT=helper ENC_DISK_ENCRYPT=helper TILO_BIN=vault
 ENC_LUKS=fictional ENC_KEYFILE=sizes ENC_KEY=sizes ENC_STORE_PART='' MNT=fictional
 ENCRYPT=1 WANT_FIDO2=1 WANT_PIN=0 OUTDIR=$PWD ALONGSIDE=0 GUIDED_ALONGSIDE=0
 ENC_CLEANUP_TARGET=fictional
+'''
+
+# Exercise the actual plan from joining through finalization.
+# Keep the surrounding service, identity and storage operations inert.
+PLAN = r'''
+ALONGSIDE=1 GUIDED_ALONGSIDE=1 SERVER_DESTINATION=1 UNLOCK_MODE=owner-device PLAN_NETWORK_NAME=''
+DEPLOY_ETC=$PWD STAGED_TICKET=$PWD/ticket HOSTNAME_VAL=fictional ENC_MNT=$PWD
+mode=(-c %a)
+if [[ $OSTYPE == darwin* ]]; then mode=(-f %Lp); fi
+find_installed_var() { echo "$PWD/target"; }
+systemctl() {
+  if [[ $1 == stop && $CASE == cancelled_after_ack ]]; then kill -s TERM "$BASHPID"; fi
+}
+apply_plan_network() { :; }
+label_installed_tilo_path() { :; }
+getent() { :; }
+installed_daemon_owner() { echo fictional; }
+chown() { :; }
+chmod() { :; }
+cp() { :; }
+sync() { :; }
 '''
 
 
@@ -84,11 +137,21 @@ class RecoveryOutput(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             for tool in ('awk', 'cat', 'rm', 'mktemp', 'ln', 'stat', 'sed', 'tail'):
-                (root / tool).symlink_to('/usr/bin/' + tool)
+                (root / tool).symlink_to(shutil.which(tool, path=os.defpath))
             if case == 'occupied':
                 (root / 'sentinel').write_text('untouched')
                 (root / 'recovery-key.txt').symlink_to(root / 'sentinel')
             script = FAKES
+            if route == 'plan':
+                (root / 'recovery-key').write_text('preexisting')
+                (root / 'ticket').write_text('fictional')
+                (root / 'vault').symlink_to('/usr/bin/false')
+                for directory in ('tilo', 'live/device-private', 'live/device', 'live/state'):
+                    (root / directory).mkdir(parents=True)
+                script += PLAN
+            elif route == 'interactive':
+                # Prepared partitions are never disposable on failure.
+                script += 'ALONGSIDE=1\n'
             if route == 'direct':
                 script += 'source "$HELPER" enrol fictional --key-file sizes --fido2\n'
             elif route == 'image':
@@ -102,18 +165,24 @@ class RecoveryOutput(unittest.TestCase):
                 script += block(INSTALL, '# --- 2b. multi-factor', 'udevadm settle')
                 if case == 'interrupted':
                     script += 'die_status 45 "fictional configuration failure"\n'
-                script += block(INSTALL, '  if [ -n "${PLAN_RECOVERY_KEY_FILE:-}" ]; then', '  for part in device-private')
-                if case == 'after_delivery':
-                    script += '[[ -z $PLAN_RECOVERY_KEY_FILE ]] && ! compgen -G "recovery-key.*" || exit 96\n'
-                    script += 'die_status 46 "fictional finalization failure"\n'
+                if route == 'plan':
+                    plan = block(INSTALL, '# The login a planned machine makes',
+                                 '# Only after every step above succeeded')
+                    script += plan.replace('live=/var/lib/tilo', 'live="$PWD/live"')
                 script += block(INSTALL, '# Only the interactive owner', 'exit 0')
                 script = script.replace('/run/tilo-install', tmp)
-            result = subprocess.run(['/usr/bin/bash', '-c', script], cwd=root, capture_output=True,
+            result = subprocess.run([shutil.which('bash'), '-c', script], cwd=root, capture_output=True,
+                start_new_session=True, timeout=15,
                 text=True, env=dict(PATH=tmp, TMPDIR=tmp, HOME=tmp, CASE=case, VALUE=VALUE,
                                     INSTALL_PLAN=str(int(route == 'plan')),
                                     HELPER=str(OS / 'usr/libexec/tilo-disk-encrypt')))
             self.assertEqual(result.returncode, expected, (route, case))
             output = result.stdout + result.stderr
+            diagnostics = root / 'diagnostics'
+            if diagnostics.exists():
+                self.assertNotIn(VALUE[:10], diagnostics.read_text())
+                self.assertNotIn(MARKER, diagnostics.read_text())
+                output += diagnostics.read_text()
             if expected and case != 'occupied':
                 self.assertIn('error:', output)
             self.assertNotIn(VALUE[:10], result.stderr)
@@ -138,11 +207,38 @@ class RecoveryOutput(unittest.TestCase):
                 self.assertEqual(owner.stat().st_uid, root.stat().st_uid)
             else:
                 self.assertFalse(owner.exists())
-            calls = root / 'calls'
-            if route == 'plan' and case in ('success', 'vault', 'after_delivery'):
-                self.assertEqual(calls.read_text(), 'delivered\n')
+            events = root / 'events'
+            if route == 'plan':
+                self.assertEqual((root / 'recovery-key').read_text(), 'preexisting')
+                accepted = case in ('success', 'lost_ack', 'after_delivery', 'cancelled_after_ack')
+                attempted = accepted or case in ('vault', 'busy', 'close_failed', 'TERM', 'HUP', 'INT')
+                order = ['joined', 'attempt'] if attempted else []
+                if accepted:
+                    order.append('accepted')
+                if attempted or case in ('partial', 'interrupted'):
+                    order.append('clear')
+                if accepted and case != 'lost_ack':
+                    order.append('unlock')
+                if case in ('success', 'after_delivery'):
+                    order.append('finish')
+                order.append('unmount')
+                if case != 'busy':
+                    order.append('teardown')
+                order.append('restore')
+                if expected and case not in ('busy', 'close_failed'):
+                    order.append('rollback')
+                self.assertEqual(events.read_text().splitlines(), order)
+            elif route == 'interactive':
+                self.assertEqual(events.read_text().splitlines(), ['unmount', 'teardown', 'restore'])
             else:
-                self.assertFalse(calls.exists())
+                self.assertFalse(events.exists())
+
+    def test_planned_recovery(self):
+        cases = dict(success=0, vault=53, busy=53, close_failed=53, lost_ack=54,
+                     TERM=143, HUP=129, INT=130, after_delivery=46, cancelled_after_ack=143)
+        for case, status in cases.items():
+            with self.subTest(case=case):
+                self.exercise('plan', case, status)
 
     def test_failure_and_delivery(self):
         for route in ('direct', 'interactive', 'plan', 'image'):
@@ -157,7 +253,7 @@ class RecoveryOutput(unittest.TestCase):
             if route == 'image':
                 cases['occupied'] = 1
             if route == 'plan':
-                cases.update(vault=53, after_delivery=46)
+                del cases['success']  # Covered with the other vault outcomes above.
             for case, status in cases.items():
                 with self.subTest(route=route, case=case):
                     self.exercise(route, case, status)

@@ -1504,6 +1504,8 @@ if [ "$ENCRYPT" -eq 1 ]; then
   [ "$ALONGSIDE" -eq 0 ] || ENC_CLEANUP_TARGET="$ROOT_PARTITION"
   PLAN_RECOVERY_KEY_FILE=""
   cleanup_encrypted_install() {
+    # A second cancellation must not interrupt cleanup of this plan.
+    if [ "$INSTALL_PLAN" -eq 1 ]; then trap '' TERM HUP INT; fi
     if [ -n "$PLAN_RECOVERY_KEY_FILE" ]; then
       shred -u "$PLAN_RECOVERY_KEY_FILE" 2>/dev/null || rm -f "$PLAN_RECOVERY_KEY_FILE"
     fi
@@ -1512,11 +1514,23 @@ if [ "$ENCRYPT" -eq 1 ]; then
       [ "$ALONGSIDE" -eq 0 ] || restore_firmware_boot_state
       return 1
     fi
-    "$DISK_ENCRYPT" teardown "$ENC_CLEANUP_TARGET" --mnt "${ENC_MNT:-/run/tilo-install/target}" >/dev/null 2>&1 || true
+    if ! "$DISK_ENCRYPT" teardown "$ENC_CLEANUP_TARGET" --mnt "${ENC_MNT:-/run/tilo-install/target}" >/dev/null 2>&1; then
+      log "error: encrypted target teardown failed; leaving partitions in place"
+      [ "$ALONGSIDE" -eq 0 ] || restore_firmware_boot_state
+      return 1
+    fi
     [ "$ALONGSIDE" -eq 0 ] || restore_firmware_boot_state
   }
   trap 'status=$?; cleanup_encrypted_install \
         && { [ "$status" -eq 0 ] || [ "$GUIDED_ALONGSIDE" -eq 0 ] || remove_guided_partitions; }' EXIT
+  # A signal can enter EXIT with the previous command's successful status.
+  # A staged install must roll back its fresh target until finish succeeds,
+  # including the work between vault acknowledgement and finish.
+  if [ "$INSTALL_PLAN" -eq 1 ]; then
+    trap 'die_status 143 "staged installation interrupted"' TERM
+    trap 'die_status 129 "staged installation interrupted"' HUP
+    trap 'die_status 130 "staged installation interrupted"' INT
+  fi
   [ -n "$ENC_MNT" ] && [ -n "$ENC_LUKS" ] && [ -n "$ENC_KEYFILE" ] \
     && [ -n "$ENC_ROOT_UUID" ] && [ -n "$ENC_BOOT_PART" ] && [ -n "$ENC_KARGS" ] \
     || die "encryption: tilo-disk-encrypt prepare did not report the volume it made"
@@ -2362,6 +2376,8 @@ enrol_planned_server() {
       || die_status "$?" "your devices did not keep this disk's recovery key; nothing could open the disk if its other factors failed"
     shred -u "$PLAN_RECOVERY_KEY_FILE" 2>/dev/null || rm -f "$PLAN_RECOVERY_KEY_FILE"
     PLAN_RECOVERY_KEY_FILE=""
+  else
+    die "the staged disk recovery key is missing"
   fi
   for part in device-private device; do
     [ -d "$live/$part" ] || die "the login left no $live/$part to install"
@@ -2482,6 +2498,7 @@ if [ "$ENCRYPT" -eq 1 ]; then
   fi
   step "Closing the encrypted root"
   "$DISK_ENCRYPT" finish "$ENC_LUKS" "${FINISH_ARGS[@]}" 2>&1
+  if [ "$INSTALL_PLAN" -eq 1 ]; then trap - TERM HUP INT; fi
 else
   umount "$MOUNTED" 2>/dev/null || true
   MOUNTED=""
