@@ -3201,6 +3201,31 @@ test('both dock resize handles stay outside the magnified icons and can still be
   }
 });
 
+test('equal dock icons reach the same size at the ends and in the middle', async t => {
+  const tab = await dockFixture(t);
+  for (const vertical of [false, true]) {
+    const points = await tab.evaluate(`(() => {
+      const row = document.querySelectorAll('.w-drag-run')[+${vertical}];
+      row.setAttribute('data-reorder', '');
+      return [...row.querySelectorAll('button')].map(button => {
+        const r = button.getBoundingClientRect();
+        return {x:r.x + r.width / 2, y:r.y + r.height / 2};
+      });
+    })()`);
+    const rest = await settledDock(tab, vertical);
+    const peaks = [];
+    for (const i of [0, 2, 4]) {
+      await tab.send('Input.dispatchMouseEvent', {type:'mouseMoved', ...points[i]});
+      const sizes = await settledDock(tab, vertical);
+      assert.ok(sizes[i] > rest[i] + 4, 'the pointed icon rises');
+      peaks.push(sizes[i]);
+      await tab.send('Input.dispatchMouseEvent', {type:'mouseMoved', x:1, y:1});
+      assert.deepEqual(await settledDock(tab, vertical), rest);
+    }
+    assert.ok(Math.max(...peaks) - Math.min(...peaks) < 1, `peak sizes: ${peaks}`);
+  }
+});
+
 test('turning up magnification on a packed dock keeps lifting the pointed app', async t => {
   const tab = await dockFixture(t);
   for (const vertical of [false, true]) {

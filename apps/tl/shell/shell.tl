@@ -60,7 +60,16 @@ template view shell_around(
         // The shell's wallpaper, covering the whole shell under the windows and the bar: the
         // picture the person chose, or the shell's own gradient where it shows none.
         ui.Backdrop()
-        stack(gap: .tight, fill) {
+        // Make room for the lifted icon and its badge at rest, so hovering
+        // never moves the window. A separate footer already provides that gap.
+        let lifting = dock_takes_room
+            and s.dock_edge == .bottom
+            and s.dock_fit == .floating
+            and s.dock_zoom
+            and s.dock_zoom_amount > 0.0
+            and (not strip_footer or beside_dock)
+            and space.height * space.rem >= 480.0
+        stack(gap: if lifting { .group } else { .tight }, fill) {
             // The bar and the band stand apart as far as the band stands from a dock's band:
             // the dock's body keeps its `related` inset from the edge it rides plus the stack's
             // `tight`. A bar that rides edge to edge has no inset of its own, so the band takes

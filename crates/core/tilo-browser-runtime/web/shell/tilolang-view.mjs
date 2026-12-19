@@ -3909,6 +3909,12 @@ function dockMotion(surface, followDock) {
       leaving = true;
       schedule();
     }
+    // Same compact, twice-differentiable curve as Magnify::target.
+    function liftAt(item, axis, support) {
+      const distance = Math.abs(axis - item.center);
+      const t = item.extent ? Math.max(0, 1 - distance / (support * item.extent)) : 0;
+      return item.grow * t ** 3 * (10 + t * (6 * t - 15));
+    }
     function measure() {
       const tiles = run.querySelectorAll('.w-layer > .w-magnify');
       if (!tiles.length) return null;
@@ -3985,7 +3991,21 @@ function dockMotion(surface, followDock) {
         Math.min(min, item.extent - item.inset), Infinity) : Infinity;
       const available = Math.min(start + end, travel);
       const growth = Math.min(available + slack, 2 * travel);
-      return {vertical, items, grips, split, body, hasHandle, available, growth, support, travel,
+      // Size the wave once at the busiest slot. Otherwise an end tile or
+      // a tile beside the divider borrows the missing neighbour's lift,
+      // making the peak surge as the pointer crosses the shelf. The curve
+      // reaches just over two pitches. Keep the live cap for uneven slots.
+      let peakDemand = 0;
+      if (stretch) {
+        for (let i = 0; i < items.length; i++) {
+          let demand = 0;
+          for (let j = Math.max(0, i - 2); j <= i + 2 && j < items.length; j++) {
+            demand += items[j].extent * liftAt(items[j], items[i].center, support);
+          }
+          peakDemand = Math.max(peakDemand, demand);
+        }
+      }
+      return {vertical, items, grips, split, body, hasHandle, available, growth, support, travel, peakDemand,
         balance:geometry?.vertical === vertical ? geometry.balance : undefined,
         start, end,
         stretch, slack, bleed, size: body?.[span], duration};
@@ -4079,10 +4099,7 @@ function dockMotion(surface, followDock) {
           requested += item.extent * item.weight;
           continue;
         }
-        const distance = Math.abs(axis - item.center);
-        // Same compact, twice-differentiable curve as Magnify::target.
-        const t = item.extent ? Math.max(0, 1 - distance / (geometry.support * item.extent)) : 0;
-        const wanted = item.grow * t ** 3 * (10 + t * (6 * t - 15));
+        const wanted = liftAt(item, axis, geometry.support);
         // Keep the highlight in place while an outgoing face settles.
         // A jump to a distant tile must not swing its light across the icon.
         item.trackLight = wanted > 0;
@@ -4095,7 +4112,7 @@ function dockMotion(surface, followDock) {
       // empty inset around buttons before limiting growth. Never shrink a
       // button or take space from the grip or a live preview.
       const room = stretch && size && requested > 0;
-      const gain = room ? Math.min(1, geometry.growth / requested) : 1;
+      const gain = room ? Math.min(1, geometry.growth / Math.max(requested, geometry.peakDemand)) : 1;
       const squeeze = room && slack ? Math.min(1, Math.max(0, (requested * gain - geometry.available) / slack)) : 0;
       let extraSpace = 0, tracked;
       for (const item of items) {
