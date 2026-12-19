@@ -3167,7 +3167,7 @@ impl Map {
             | WindowEvent::MouseInput {
                 button: MouseButton::Middle,
                 ..
-            } if fixed || self.edge_drag.is_some() => return,
+            } if fixed || self.edge_drag.is_some() => {}
             // Two fingers on a touchscreen or a touchpad, and a wheel, over the canvas's free
             // space pan it (`canvas.md` §6); over a place they are the place's own scrolling.
             WindowEvent::MouseWheel { delta, .. } if !ctx.modifiers.state().control_key() => {
@@ -3534,7 +3534,7 @@ impl Map {
                 self.dirty = true;
                 *ctx.handled = true;
             }
-            WindowEvent::Touch(touch) => {
+            WindowEvent::Touch(touch) if !fixed => {
                 let phase = match touch.phase {
                     winit::event::TouchPhase::Started => GesturePhase::Begin,
                     winit::event::TouchPhase::Moved => GesturePhase::Update,

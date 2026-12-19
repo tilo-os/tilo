@@ -515,3 +515,46 @@ fn moving_by_the_bar_keeps_the_grab_point_and_dropping_a_file_uses_the_pointer()
         );
     }
 }
+
+#[test]
+fn two_fingers_can_navigate_the_canvas_but_leave_desktop_windows_in_place() {
+    use tilo_ui_controls::testing::Dispatch;
+    use winit::event::{DeviceId, Touch, TouchPhase};
+    for contain_pins in [false, true] {
+        let mut map = Map::from_props(
+            "work",
+            MapProps {
+                contain_pins,
+                ..Default::default()
+            },
+        );
+        laid(&mut map);
+        let before = map.camera;
+        let mut input = Dispatch::new();
+        for (id, phase, x) in [
+            (1, TouchPhase::Started, 200.),
+            (2, TouchPhase::Started, 400.),
+            (2, TouchPhase::Moved, 520.),
+            (1, TouchPhase::Moved, 240.),
+            (2, TouchPhase::Ended, 520.),
+            (1, TouchPhase::Ended, 240.),
+        ] {
+            input.send(
+                &mut map,
+                &WindowEvent::Touch(Touch {
+                    device_id: DeviceId::dummy(),
+                    phase,
+                    location: winit::dpi::PhysicalPosition::new(x, 200.),
+                    force: None,
+                    id,
+                }),
+            );
+        }
+        if contain_pins {
+            assert_eq!(map.camera, before);
+        } else {
+            assert!(map.camera.zoom > before.zoom);
+            assert_ne!(map.camera.origin, before.origin);
+        }
+    }
+}
