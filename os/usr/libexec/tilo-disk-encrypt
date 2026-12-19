@@ -875,6 +875,20 @@ cmd_teardown() {
   done
   [ -n "$disk" ] || die "teardown: missing <disk>"
   teardown "$mnt" "$disk"
+
+  # Pre-clean tolerates absent mounts and already closed mappings. The public
+  # command also gates guided rollback, so verify release independently. The
+  # boot and EFI mounts are siblings of the root partition in the block tree.
+  local targets target devices row
+  targets="$(findmnt -rn -o TARGET)" || return 1
+  [[ $'\n'"$targets"$'\n' == *$'\n/\n'* && $mnt == /* && $mnt != *[[:space:]\\]* ]] || return 1
+  while IFS= read -r target; do
+    [[ $target != "${mnt%/}" && $target != "${mnt%/}/"* ]] || return 1
+  done <<< "$targets"
+  devices="$(lsblk -nr -o TYPE,MOUNTPOINTS "$disk")" || return 1
+  while IFS= read -r row; do
+    [[ $row =~ ^(disk|loop|part)[[:space:]]*$ ]] || return 1
+  done <<< "$devices"
 }
 
 sub="${1:-}"; shift || true

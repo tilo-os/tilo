@@ -58,7 +58,24 @@ helper() (
   if [[ $1 == teardown ]]; then
     echo teardown >> events
     [[ $CASE != close_failed ]] || exit 58
-    exit 0
+    # Run the public helper with inert operations and independent readback.
+    umount() { [[ $CASE != held_boot || $1 != */boot ]]; }
+    cryptsetup() {
+      if [[ $1 == luksUUID ]]; then echo fictional; else [[ $CASE != held ]]; fi
+    }
+    findmnt() {
+      [[ $CASE == incomplete ]] || echo /
+      if [[ $CASE == held_boot ]]; then echo "$ENC_MNT/boot"; fi
+      [[ $CASE != mounts_unknown ]]
+    }
+    lsblk() {
+      if [[ $* == *NAME,TYPE* ]]; then echo 'fictional disk'; return; fi
+      echo 'part '
+      if [[ $CASE == held ]]; then echo 'crypt '; fi
+      [[ $CASE != devices_unknown && $CASE != TERM_uncertain ]]
+    }
+    source "$HELPER" "$@"
+    exit $?
   fi
   if [[ $1 == finish ]]; then
     echo finish >> events
@@ -91,7 +108,8 @@ vault() {
   echo "$VALUE"
   echo "$VALUE" >&2
   case $CASE in
-    vault|busy|close_failed) return 53 ;;
+    vault|busy|close_failed|held|held_boot|mounts_unknown|devices_unknown|incomplete) return 53 ;;
+    TERM_uncertain) kill -s TERM "$BASHPID" ;;
     TERM|HUP|INT) kill -s "$CASE" "$BASHPID" ;;
   esac
   echo accepted >> events
@@ -211,7 +229,9 @@ class RecoveryOutput(unittest.TestCase):
             if route == 'plan':
                 self.assertEqual((root / 'recovery-key').read_text(), 'preexisting')
                 accepted = case in ('success', 'lost_ack', 'after_delivery', 'cancelled_after_ack')
-                attempted = accepted or case in ('vault', 'busy', 'close_failed', 'TERM', 'HUP', 'INT')
+                blocked = case in ('busy', 'close_failed', 'held', 'held_boot',
+                                    'mounts_unknown', 'devices_unknown', 'incomplete', 'TERM_uncertain')
+                attempted = accepted or blocked or case in ('vault', 'TERM', 'HUP', 'INT')
                 order = ['joined', 'attempt'] if attempted else []
                 if accepted:
                     order.append('accepted')
@@ -225,7 +245,7 @@ class RecoveryOutput(unittest.TestCase):
                 if case != 'busy':
                     order.append('teardown')
                 order.append('restore')
-                if expected and case not in ('busy', 'close_failed'):
+                if expected and not blocked:
                     order.append('rollback')
                 self.assertEqual(events.read_text().splitlines(), order)
             elif route == 'interactive':
@@ -235,6 +255,8 @@ class RecoveryOutput(unittest.TestCase):
 
     def test_planned_recovery(self):
         cases = dict(success=0, vault=53, busy=53, close_failed=53, lost_ack=54,
+                     held=53, held_boot=53, mounts_unknown=53, devices_unknown=53,
+                     incomplete=53, TERM_uncertain=143,
                      TERM=143, HUP=129, INT=130, after_delivery=46, cancelled_after_ack=143)
         for case, status in cases.items():
             with self.subTest(case=case):
