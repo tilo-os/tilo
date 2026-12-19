@@ -447,3 +447,76 @@ async fn a_press_on_a_device_that_keeps_no_root_reaches_the_one_that_keeps_it() 
     verify_device_cert(&cert).expect("the person's root signed the certificate");
     assert_eq!(cert.device_public_key, key.verifying_key().to_bytes());
 }
+
+/// A creation belongs to the notebook, while the new record lives under
+/// its own kind. The joining device must be able to send one back.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_joined_device_can_reply_with_a_record_of_its_own() {
+    use collab_types::store::wire::{Command, Reply};
+    use collab_types::store::{Cell, Resource, Value};
+    use tilo_workspace_service::workspaces::fixtures;
+
+    const APP: &str = "org.example.notebook";
+    const NOTE: &str = "tl.org.example.notebook.Note";
+    let _home = tilo_test_env::TestHome::new().expect("a home");
+    let devices = founding_and_desk().await;
+    let workspace = person_workspace_id(&devices.person);
+    let person = hex::encode(devices.person);
+    let surface = collab_types::surface::canonical(&json!({
+        "format": 2,
+        "resources": [
+            {"kind": "tl.org.example.notebook.Book", "label": "Notebook", "version": 1,
+             "verbs": [{"id": "add", "kind": "undoable", "label": "Add",
+                        "returns": {"type": {"resource": NOTE}}}]},
+            {"kind": NOTE, "label": "Note", "version": 1,
+             "fields": [{"path": "title", "type": "text", "stored": "value"}]}
+        ]
+    }));
+    let laptop = devices.first.copies();
+    let desk = devices.second.copies();
+    for device in [laptop, desk] {
+        device.declare_package_surface(APP, surface.as_bytes());
+    }
+    for (from, to, id) in [(laptop, desk, "question"), (desk, laptop, "reply")] {
+        let title = Cell::One(Value::from(id.to_owned()));
+        let put = Command::Put {
+            kind: NOTE.to_owned(),
+            id: id.to_owned(),
+            resource: Resource {
+                readers: collab_types::EVERY_MEMBER.to_owned(),
+                parent: Some("book".to_owned()),
+                order: None,
+                fields: [("title".to_owned(), title.clone())].into(),
+                read: None,
+            },
+            stamp: tilo_resource_store::Stamp {
+                verb: "add".to_owned(),
+                invoker: person.clone(),
+                invocation: format!("add-{id}"),
+                moment: tilo_clock::unix_now_ns(),
+                ..tilo_resource_store::Stamp::default()
+            },
+        };
+        fixtures::write_store(from, &workspace, APP, put)
+            .await
+            .expect("add a note");
+        let get = Command::Get {
+            kind: NOTE.to_owned(),
+            id: id.to_owned(),
+        };
+        tilo_test_env::within(id, async {
+            loop {
+                if let Reply::Resource(Some(note)) = to
+                    .read_store_as(&workspace, &person, &get)
+                    .await
+                    .expect("read a note")
+                {
+                    assert_eq!(note.fields.get("title"), Some(&title));
+                    break;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+            }
+        })
+        .await;
+    }
+}

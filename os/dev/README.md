@@ -270,6 +270,13 @@ without building an OS disk. Retrieve that run’s PNGs with
 `t outputs imager-journey-screenshots --run RUN_ID --to /tmp/installer-shots`.
 Omit the input for the full journey and scaling checks.
 
+For a workspace change that should reach another computer, start with
+`t cargo test --locked -p tilo-runtime --lib a_joined_device_can_reply_with_a_record_of_its_own`.
+Two local runtimes pair with a ticket. Each creates a record through the
+store and reads the title created by the other. This exercises both directions
+without an OS build. The test summary measures the exchange and setup.
+The full run time also includes compiling the runtime and its dependencies.
+
 For installation and boot, choose the smallest check that exercises the
 change. Replace `aarch64` with `x86_64` for an Intel or AMD guest. Each
 check runs on a native KVM worker.
@@ -277,7 +284,7 @@ check runs on a native KVM worker.
 | What changed | Command | What runs |
 | --- | --- | --- |
 | VM host, tools or profile overlay | `t test medium/preflight-aarch64` | Check the worker and fixtures without building the OS |
-| Pairing or returning to a workspace | `t test os-acceptance-lean-aarch64 --input tracks=devices` | Issue a code in Settings and sign in on a second VM |
+| Pairing or returning to a workspace | `t test os-acceptance-lean-aarch64 --input tracks=devices` | Issue a code in Settings, sign in on a second VM, exchange notes both ways and verify a typed note saves |
 | Desktop CLI and workspace actions | `t test os-acceptance-lean-aarch64 --input tracks=admin` | Sign in, finish setup, open Notes, create and find a note, then close Notes |
 | Installed desktop or development boot entries | `t test os-acceptance-lean-aarch64 --input tracks=desktop` | Boot the development disk and check its separate kernel and initrd |
 | Installer, encryption or first login | `t test installer-cycle-aarch64` | Install the development image onto an empty virtual disk, cold boot, unlock and check the desktop |
