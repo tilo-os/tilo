@@ -173,9 +173,22 @@ fn a_dock_on_the_foot_magnifies_under_the_pointer() {
             .sum::<u32>()
             / 40
     };
-    let near = lightness(900, 720);
+    // Follow the bottom of the window over this strip of wallpaper.
+    // The reserved dock clearance can change with the shelf's settings.
+    let bottom = shell
+        .harness
+        .targets()
+        .iter()
+        .filter(|(path, r)| path.contains("WindowFrame") && r.x0 <= 900.0 && r.x1 >= 940.0)
+        .map(|(_, r)| usize_of_f64(r.y1.ceil()))
+        .max()
+        .expect("a desktop window above the sample");
+    let near = lightness(900, bottom + 2);
     let far = lightness(900, 782);
-    assert!(near + 6 < far, "window shadow: {near} to {far}");
+    assert!(
+        near + 6 < far,
+        "window shadow below {bottom}: {near} to {far}"
+    );
     assert!(far.abs_diff(lightness(1060, 782)) < 4);
     for theme in ["dark", "light"] {
         let path = out.join(format!("dock-bottom-magnified-{theme}.png"));
