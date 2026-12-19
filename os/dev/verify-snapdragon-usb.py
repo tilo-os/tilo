@@ -12,6 +12,7 @@ import tarfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import arm64_esp
+import bootc_esp
 import development_boot
 import hardware_profile
 
@@ -43,13 +44,14 @@ def verify(board, stage, disk, layer):
     if not tree or not tree.startswith("qcom/x1e"):
         raise ValueError(f"{board} is not a Snapdragon X laptop")
     image, _, _ = arm64_esp.read_esp(disk, stage)
-    ukis = stage / "ukis"
-    ukis.mkdir()
-    subprocess.run(["mcopy", "-i", image, "::/EFI/Linux/*.efi", ukis], check=True)
-    entries = list(ukis.iterdir())
-    if len(entries) != 1 or not entries[0].is_file() or entries[0].stat().st_size > development_boot.UKI_LIMIT:
-        raise ValueError("expected a single installed development UKI")
-    sections = development_boot.uki_sections(entries[0].read_bytes(), "aarch64")
+    uki, digest = bootc_esp.extract_boot(image, stage)
+    if not uki.is_file() or uki.is_symlink() or uki.stat().st_size > development_boot.UKI_LIMIT:
+        raise ValueError("invalid installed development UKI")
+    sections = development_boot.uki_sections(uki.read_bytes(), "aarch64")
+    tokens = sections[".cmdline"].rstrip(b"\0").decode("ascii").split()
+    seals = [token for token in tokens if token.partition("=")[0] == "composefs"]
+    if seals != [f"composefs={digest}"]:
+        raise ValueError("boot entry and UKI disagree about the composefs deployment")
     version = sections.get(".uname", b"").rstrip(b"\0").decode("ascii")
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._+-]*", version):
         raise ValueError("missing or invalid kernel version in UKI")
@@ -68,5 +70,5 @@ if __name__ == "__main__":
     args = parser.parse_args()
     try:
         verify(args.board, args.stage, args.disk, args.layer)
-    except (OSError, ValueError, tarfile.TarError, subprocess.CalledProcessError) as error:
+    except (OSError, ValueError, tarfile.TarError, subprocess.SubprocessError) as error:
         sys.exit(f"Snapdragon boot files: {error}")

@@ -9,9 +9,10 @@ import hashlib, io, json, struct, sys, tarfile
 from pathlib import Path
 
 sys.path.insert(0, "os/tests")
-from test_development_boot import synthetic_uki
+from test_development_boot import SEAL, synthetic_uki
 
 root = Path(sys.argv[1])
+(root / "seal").write_text(SEAL)
 with tarfile.open(root / "kernel.tar", "w") as archive:
     for panel in ("-oled", ""):
         dtb = struct.pack(">II", 0xd00dfeed, 40) + panel.encode().ljust(32, b"\0")
@@ -30,9 +31,13 @@ truncate -s 100M "$raw"
 printf 'label: gpt\nstart=2048, size=196608, type=U\n' | sfdisk "$raw" >/dev/null
 esp="$raw@@1048576"
 mformat -F -i "$esp" -T 196608 ::
-mmd -i "$esp" ::/EFI ::/EFI/BOOT ::/EFI/Linux
+mmd -i "$esp" ::/EFI ::/EFI/BOOT ::/EFI/Linux ::/EFI/Linux/bootc ::/loader ::/loader/entries
 mcopy -i "$esp" "${1:?supply an ARM64 EFI application}" ::/EFI/BOOT/BOOTAA64.EFI
-mcopy -i "$esp" "$work/lcd.efi" ::/EFI/Linux/
+digest=$(<"$work/seal")
+uki="/EFI/Linux/bootc/bootc_composefs-$digest.efi"
+echo "uki $uki" > "$work/boot.conf"
+mcopy -i "$esp" "$work/boot.conf" ::/loader/entries/
+mcopy -i "$esp" "$work/lcd.efi" "::$uki"
 qemu-img convert -f raw -O qcow2 "$raw" "$work/disk/disk.qcow2"
 echo revision > "$work/revision"
 echo digest > "$work/digest"
@@ -46,3 +51,15 @@ if bash tools/ci/publish/board-media.sh usb lenovo-21n1-oled "$work" "$work/oled
 fi
 grep -Fq 'x1e78100-lenovo-thinkpad-t14s-oled.dtb' "$work/error"
 test ! -e "$work/oled"
+
+# An otherwise correct LCD image must also boot the deployment in the entry.
+wrong=${uki/$digest/${digest//a/b}}
+echo "uki $wrong" > "$work/boot.conf"
+mcopy -o -i "$esp" "$work/boot.conf" ::/loader/entries/
+mren -i "$esp" "::$uki" "::$wrong"
+mkdir "$work/readback"
+if python3 -I os/dev/verify-snapdragon-usb.py lenovo-21n1-lcd "$work/readback" "$raw" "$work" 2>"$work/error"; then
+  echo 'accepted a boot entry for the wrong composefs deployment' >&2
+  exit 1
+fi
+grep -Fq 'disagree about the composefs deployment' "$work/error"

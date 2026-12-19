@@ -15,8 +15,12 @@ import re
 import stat
 import struct
 import subprocess
+import sys
 import tempfile
 import time
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from bootc_esp import extract_boot, selected_uki
 
 SCHEMA = 'tilo.installer-code-bootstrap.v1'
 FILES = ('tilo-installer-code-bootstrap.py', 'tilo-installer-code-refresh.py',
@@ -73,36 +77,15 @@ def sealed_cmdline(data):
 
 def selected_deployment(esp):
     entries = trusted(esp, 'loader/entries')
-    names = list(entries.glob('*.conf'))
-    require(len(names) == 1, 'bootstrap requires one selected CI boot entry')
-    lines = contents(names[0], 16384).decode().splitlines()
-    values = [line.split(None, 1)[1] for line in lines if line.startswith('uki ')]
-    require(len(values) == 1, 'CI boot entry has no unique UKI')
-    match = re.fullmatch(r'/EFI/Linux/bootc/bootc_composefs-([0-9a-f]{128})[.]efi', values[0])
-    require(match is not None, 'CI boot entry is not a composefs UKI')
-    path = trusted(esp, values[0].lstrip('/'))
+    target, digest = selected_uki(entries)
+    path = trusted(esp, target.lstrip('/'))
     require(path.is_file() and path.stat().st_size <= 256 * 1024 * 1024, 'invalid CI UKI')
     data = path.read_bytes()
     offset, length = sealed_cmdline(data)
     tokens = data[offset:offset + length].rstrip(b'\0').decode('utf-8').split()
-    require('tilo.install' in tokens and 'composefs=' + match[1] in tokens,
+    require('tilo.install' in tokens and 'composefs=' + digest in tokens,
             'bootstrap requires the exact installer UKI deployment')
-    return match[1], hashlib.sha256(data).hexdigest()
-
-
-def extract_boot(esp_device, destination):
-    # Standard WSL kernels omit VFAT. mtools reads just the selected entry and
-    # UKI without mounting or writing the ESP; no full-disk copy is performed.
-    entries = destination / 'loader/entries'; entries.mkdir(parents=True)
-    command('mcopy', '-i', str(esp_device), '::/loader/entries/*.conf', str(entries))
-    names = list(entries.glob('*.conf'))
-    require(len(names) == 1, 'CI ESP has no unique selected entry')
-    values = [line.split(None, 1)[1] for line in contents(names[0], 16384).decode().splitlines()
-              if line.startswith('uki ')]
-    require(len(values) == 1 and re.fullmatch(r'/EFI/Linux/bootc/bootc_composefs-[0-9a-f]{128}[.]efi', values[0]),
-            'CI ESP entry is not a selected composefs UKI')
-    target = destination / values[0].lstrip('/'); target.parent.mkdir(parents=True)
-    command('mcopy', '-i', str(esp_device), '::' + values[0], str(target))
+    return digest, hashlib.sha256(data).hexdigest()
 
 
 def seed(root, esp, checkout, receipt):
