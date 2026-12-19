@@ -13967,3 +13967,97 @@ test('empty app startup can retry without a held Enter reopening the workspace',
   assert.deepEqual(await tab.evaluate('[tries, location.hash, document.documentElement.dataset.workspace]'),[1,'','Print Studio']);
   await tab.evaluate('shell.dispose()');
 });
+
+test('fragment choice preserves the original until an explicit history decision', async t => {
+  let requests = 0;
+  const site = createServer((_, response) => {
+    requests++;
+    response.writeHead(200, {'Content-Type':'text/html', 'Cache-Control':'no-store'});
+    response.end('<input><p id="end">Garden</p>');
+  });
+  await new Promise(resolve => site.listen(0, '127.0.0.1', resolve));
+  t.after(() => new Promise(resolve => { site.close(resolve); site.closeAllConnections(); }));
+  const base = 'http://127.0.0.1:' + site.address().port + '/garden';
+  const {tab, key, type} = await browserTabs(t);
+  const wait = condition => tab.waitFor(condition, {timeout:5000});
+  const activate = async selector => {
+    await tab.evaluate(`document.querySelector('${selector}').focus()`);
+    await key('Enter');
+  };
+  const back = '.w-window-step button';
+  await tab.evaluate(`document.addEventListener("load", event => {
+    if (event.target === frame()) document.body.dataset.loaded = "yes";
+  }, true)`);
+  await tab.evaluate("views.setLocale('de-DE')");
+  await wait("newTab().title === 'Neuer Tab'");
+  await tab.evaluate('delete document.body.dataset.loaded');
+  await type(base);
+  await key('Enter');
+  await wait('document.body.dataset.loaded');
+  await t.waitFor(() => assert.equal(requests, 1));
+  await tab.evaluate('window.original = frame(); void 0');
+  await type(base + '#end');
+  await key('Enter');
+  await wait('frame() === original && frame().src.endsWith("#end")');
+  for (const [width,height] of [[1100,720],[320,240]]) {
+    await tab.send('Emulation.setDeviceMetricsOverride', {width,height,deviceScaleFactor:1,mobile:false});
+    await activate(back);
+    await wait('document.activeElement.textContent === "Abbrechen"');
+    assert.ok(await tab.evaluate(`[...document.querySelectorAll('dialog button')].length === 3 &&
+      [...document.querySelectorAll('dialog button')].every(button => {
+        const r = button.getBoundingClientRect();
+        return r.left >= 0 && r.right <= innerWidth && r.top >= 0 && r.bottom <= innerHeight &&
+          document.elementFromPoint(r.x+r.width/2,r.y+r.height/2) === button;
+      })`));
+    const ax = await tab.send('Accessibility.getFullAXTree');
+    assert.ok(ax.result.nodes.some(n => n.role.value === 'dialog' && n.name.value && n.description.value.includes('Eingaben')));
+    await tab.send('Input.dispatchKeyEvent', {type:'rawKeyDown',key:'Escape',code:'Escape',windowsVirtualKeyCode:27});
+    await tab.send('Input.dispatchKeyEvent', {type:'keyUp',key:'Escape',code:'Escape'});
+    await wait('!document.querySelector("dialog") && document.activeElement === document.querySelector(".w-window-step button")');
+    assert.ok(await tab.evaluate('frame() === original && sent.length === 2'));
+  }
+  await activate(back);
+  await tab.evaluate('recheck()');
+  await wait('!document.querySelector("dialog") && newTab().disabled');
+  await tab.evaluate('answer(true)');
+  await wait('!newTab().disabled');
+  await activate(back);
+  await tab.send('Input.dispatchKeyEvent', {type:'rawKeyDown',key:'Tab',code:'Tab',windowsVirtualKeyCode:9});
+  await tab.send('Input.dispatchKeyEvent', {type:'keyUp',key:'Tab',code:'Tab'});
+  await key('Enter');
+  await wait('!frame() && !document.querySelector(".w-window-resume").disabled');
+  assert.equal(requests, 1);
+  await activate('.w-window-resume');
+  await t.waitFor(() => assert.equal(requests, 2));
+  assert.equal(await tab.evaluate('frame().src'), base);
+  await activate('[role=tab]');
+  await wait('frame() === original');
+  await activate(back);
+  await tab.evaluate('delete document.body.dataset.loaded');
+  await activate('dialog button:last-child');
+  await wait('document.body.dataset.loaded');
+  await t.waitFor(() => assert.equal(requests, 3));
+  assert.equal(await tab.evaluate('!original.isConnected && frame().src'), base);
+
+  // Edited removal is an ordinary submission. Only the forward step asks.
+  await type(base + '#end');
+  await key('Enter');
+  await tab.evaluate('delete document.body.dataset.loaded');
+  await type(base);
+  await key('Enter');
+  await wait('document.body.dataset.loaded');
+  await t.waitFor(() => assert.equal(requests, 4));
+  await activate(back);
+  await wait('frame().src.endsWith("#end")');
+  await activate('.w-window-step button:last-child');
+  await wait('document.querySelector("dialog[open]")');
+  const point = await tab.evaluate(`(() => {
+    const r = document.querySelector('dialog button').getBoundingClientRect();
+    return {x:r.x+r.width/2,y:r.y+r.height/2};
+  })()`);
+  for (const type of ['mousePressed','mouseReleased']) {
+    await tab.send('Input.dispatchMouseEvent', {type,...point,button:'left',clickCount:1});
+  }
+  await wait('!document.querySelector("dialog") && frame().src.endsWith("#end")');
+  assert.equal(requests, 4);
+});

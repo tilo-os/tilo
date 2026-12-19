@@ -176,6 +176,13 @@ export const WINDOW_TABS_CSS = `
   font-size: 13px; max-width: 38%; overflow-wrap: anywhere;
   background: color-mix(in srgb, var(--tilo-accent) 12%, transparent);
 }
+.w-window-choice {
+  box-sizing: border-box; max-width: min(25rem, 94vw); max-height: 94dvh; overflow: auto;
+  color: var(--tilo-text); background: var(--tilo-ground); border: 1px solid var(--tilo-border);
+  border-radius: 12px; padding: 12px; font: inherit;
+}
+.w-window-choice p { margin: 0 0 8px; overflow-wrap: anywhere; }
+.w-window-choice button { display: block; width: 100%; min-height: 36px; margin-top: 4px; }
 .w-window-step { display: flex; }
 .w-window-step:dir(rtl) { scale: -1 1; }
 @container (max-width: 520px) {
@@ -364,6 +371,7 @@ export function mountWindowGroup({container, client, app, locale, saved, mount, 
   }
   function moved(tab, source, submitted) {
     if (disposed || !tabs.includes(tab)) return;
+    if (submitted || at(tab) !== source) dismissChoice();
     if (submitted && submitted === source && site(source) && usable() && tab === current) {
       tab.accepted = peer.actions;
       tab.resume = '';
@@ -385,21 +393,88 @@ export function mountWindowGroup({container, client, app, locale, saved, mount, 
     // submission only if the person was still following the selected tab.
     if (followSelection && submitted && at(tab) === submitted && tab === current) alignStrip(true);
   }
+  let choice;
+  function dismissChoice() {
+    const dialog = choice;
+    choice = null;
+    dialog?.close();
+    dialog?.remove();
+  }
+
+  // The saved addresses describe intent, never the live document. Removing
+  // a fragment needs a fresh frame even if these two starts share a base.
+  function chooseVisit(tab, by, target) {
+    const source = at(tab), index = tab.index, session = peer.actions;
+    const frame = tab.panel.querySelector('.w-webview > iframe.w-webview-frame[sandbox]');
+    const valid = () => usable() && session === peer.actions && canRepeat(tab) &&
+      tab.index === index && at(tab) === source && at(tab, by) === target &&
+      frame?.isConnected && tab.panel.contains(frame) && frame.getAttribute('src') === source;
+    if (!valid()) return;
+    const trigger = by < 0 ? back : forward;
+    const dialog = choice = add(root, 'dialog', 'choice');
+    const message = add(dialog, 'p', 'warning');
+    message.id = group + '-warning';
+    message.textContent = say('history-warning', 'Opening the starting address here reloads the page. You may lose what you typed.');
+    dialog.setAttribute('aria-describedby', message.id);
+    dialog.setAttribute('aria-label', trigger.title);
+    function option(text, run) {
+      const button = add(dialog, 'button', 'option');
+      button.textContent = text;
+      button.onclick = event => {
+        if (!event.isTrusted || choice !== dialog || !dialog.open) return;
+        dismissChoice();
+        if (current !== tab || !valid()) return;
+        if (run) run(event);
+        else trigger.focus();
+      };
+    }
+    option(say('history-cancel', 'Cancel'));
+    option(say('history-keep', 'Keep page and open a new tab…'), event => {
+      create(event);
+      if (current !== tab && valid()) {
+        offer = {source:tab, target, valid};
+        render();
+      }
+    });
+    option(say('history-reload', 'Reload here'), event => stepTo(tab, by, target, event));
+    dialog.oncancel = event => {
+      event.preventDefault();
+      if (choice === dialog) {
+        dismissChoice();
+        if (current === tab && valid()) trigger.focus();
+      }
+    };
+    dialog.onkeydown = event => {
+      event.stopPropagation();
+      if (event.repeat && event.key === 'Enter') event.preventDefault();
+    };
+    dialog.showModal();
+  }
+
   function visit(event, by) {
     const tab = current;
     if (!by && offer) {
       if (!event?.isTrusted || resume.hidden) return;
       if (!usable()) return cancelOffer();
       if (resume.disabled) return;
-      const {source, target} = offer;
+      const {source, target, valid} = offer;
       cancelOffer();
-      if (canRepeat(source) && at(source) === target && tab.view?.emptyAddress()) {
+      if ((valid ? valid() : canRepeat(source) && at(source) === target) && current === tab && tab.view?.emptyAddress()) {
         tab.view.submitAddress(event, target, '');
       }
       return;
     }
     const target = by ? at(tab, by) : tab.resume && tab.resume + '/';
     if (!target || !event?.isTrusted || !usable() || !tab.view || tab.stepping) return;
+    dismissChoice();
+    const source = at(tab);
+    if (by && source?.includes('#') && !target.includes('#') &&
+        new URL(source).href.split('#', 1)[0] === new URL(target).href) {
+      return chooseVisit(tab, by, target);
+    }
+    stepTo(tab, by, target, event);
+  }
+  function stepTo(tab, by, target, event) {
     tab.stepping = by;
     try { tab.view.submitAddress(event, target, at(tab)); }
     finally { tab.stepping = 0; }
@@ -443,6 +518,7 @@ export function mountWindowGroup({container, client, app, locale, saved, mount, 
   }
 
   function select(tab, address = false, moveFocus = true) {
+    dismissChoice();
     if (current !== tab || !tab.view) {
       offer = null;
       if (current) {
@@ -465,7 +541,7 @@ export function mountWindowGroup({container, client, app, locale, saved, mount, 
           addressWait:() => say('address-wait', 'Address not opened. Press Enter again when the tabs are available.'),
           invalidAddress:() => say('address-invalid', 'Check the web address and try again.'),
           onAddress:(source, submitted) => moved(tab, source, submitted),
-          onAddressEdit:() => { if (current === tab) cancelOffer(); },
+          onAddressEdit:() => { if (current === tab) { dismissChoice(); cancelOffer(); } },
           onAddressReady(layout) {
             if (disposed || !tabs.includes(tab)) return;
             tab.ready = true;
@@ -525,6 +601,7 @@ export function mountWindowGroup({container, client, app, locale, saved, mount, 
     saved = null;
   }
   function withdraw() {
+    dismissChoice();
     ++revision;
     forget();
     saved = owner = scope = blank = null;
@@ -544,6 +621,7 @@ export function mountWindowGroup({container, client, app, locale, saved, mount, 
   }
   let observedSession;
   async function verify() {
+    dismissChoice();
     const turn = ++revision, initial = admitted(peer), session = peer.actions;
     // Membership and peer notifications can arrive in either order. Never
     // reauthorize an existing tab group for another person or workspace.
@@ -616,6 +694,7 @@ export function mountWindowGroup({container, client, app, locale, saved, mount, 
   if (saved?.app !== app) begin();
   void verify();
   function setLocale(next) {
+    dismissChoice();
     locale = next;
     localeMessages(win, next).then(bundle => {
       if (next === locale) { language = bundle; render(); }
@@ -626,7 +705,7 @@ export function mountWindowGroup({container, client, app, locale, saved, mount, 
   return {
     session, readings, setLocale,
     setVisible(next) {
-      if (!next) offer = null;
+      if (!next) { dismissChoice(); offer = null; }
       visible = next;
       root.inert = !next;
       root.hidden = !next;
