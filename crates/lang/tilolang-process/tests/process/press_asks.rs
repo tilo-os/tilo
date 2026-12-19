@@ -169,7 +169,7 @@ fn press_send(
 }
 
 /// The calls `sent` carries, each as the app made it.
-fn invokes(sent: &Sent) -> Vec<tilo_actions::remote::InvokeRequest> {
+pub(super) fn invokes(sent: &Sent) -> Vec<tilo_actions::remote::InvokeRequest> {
     sent.borrow()
         .iter()
         .filter_map(|request| match request {
@@ -225,7 +225,7 @@ fn deliver(
 
 /// Answer the call `invocation` as the dispatch does once it ended: its update, as the app follows
 /// it.
-fn ended(
+pub(super) fn ended(
     inbox: &Inbox,
     invocation: tilo_actions::InvocationId,
     update: tilo_actions::InvocationUpdate,

@@ -1,5 +1,4 @@
-//! The Photos app's import: every picture the person chooses becomes a photo, as a person
-//! choosing a few in the system's chooser expects.
+//! Each imported picture has its own identity in Photos, through removal and Undo.
 
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
@@ -32,6 +31,130 @@ const PICTURES: [(&str, &str); 3] = [
 /// The pictures `base64` holds, decoded.
 fn png(base64: &str) -> Vec<u8> {
     base64::Engine::decode(&base64::engine::general_purpose::STANDARD, base64).expect("a PNG")
+}
+
+/// Each physical press announces one invocation and asks once on its behalf.
+/// Count the messages themselves: the fixture's dispatch coalesces repeated requests.
+fn check_removal_presses(session: &Session, chosen: &str) {
+    use tilo_actions::remote::{InvokeArgument, OWN_PROVIDER, RemoteActionMessage};
+    let sent = session.sent.borrow();
+    let mut calls = sent.iter().filter_map(|request| match request {
+        super::CollabRequest::RemoteAction {
+            message: RemoteActionMessage::Invoke(call),
+            press,
+        } if call.target.address.action == "remove" => Some((call, *press)),
+        _ => None,
+    });
+    let mut serials = std::collections::BTreeSet::new();
+    for _ in 0..2 {
+        let (press, serial) = calls.next().expect("the removal press was announced");
+        assert_eq!(press.target.provider, OWN_PROVIDER);
+        assert!(serials.insert(serial.expect("the pointer press has a serial")));
+        let (ask, _) = calls.next().expect("the removal asks once");
+        assert!(ask.asks);
+        assert_eq!(ask.on_behalf_of, Some(press.invocation));
+        assert_eq!(ask.target.address, press.target.address);
+        let InvokeArgument::Json(args) = &ask.argument else {
+            panic!("the picture is named")
+        };
+        let picture = &args["p"];
+        assert_eq!(picture["app"], "so.tilo.photos");
+        let id = picture["id"].as_str().expect("the photo's id");
+        assert_eq!(
+            tilolang_tilo::naming::resource_id("so.tilo.photos", id),
+            chosen
+        );
+    }
+    assert!(calls.next().is_none(), "no duplicate removal");
+}
+
+/// The viewer's Cancel, refusal of the system question and approval are distinct.
+/// Start with actual in-memory files: screenshot cards carry data URLs a file cannot open.
+#[test]
+fn removing_a_photo_waits_for_the_person_and_undo_restores_the_chosen_picture() {
+    use ui::component_lifecycle::WindowTitle as _;
+    const PHOTOS: &str = "so.tilo.photos";
+    let _settled = ui::motion::testing::settled();
+    let content = tilolang_process::hosted::memory_content();
+    Session::keeping_files_in(&content);
+    let mut session = Session::new(PHOTOS, "ada");
+    let host = session.instance_host();
+    let root = host.root_of(PHOTOS).unwrap();
+    let library = tilolang_tilo::naming::resource_id(PHOTOS, &root.id_string());
+    let mut before = Vec::new();
+    for (name, data) in PICTURES {
+        let hash = content.put(&png(data)).unwrap();
+        let args = super::json_map(serde_json::json!({"file": {"hash": hash, "name": name}}));
+        let answer = session
+            .invoke(None, None, &library, "import_photo", &args)
+            .unwrap();
+        let [item] = answer.resources.as_slice() else {
+            panic!("one photo per import")
+        };
+        before.push(item.clone());
+    }
+    let photos = || {
+        let Value::List(items) = host.runtime().read(&root, "photos").unwrap() else {
+            panic!("the library lists its photos");
+        };
+        items
+            .into_iter()
+            .map(|item| {
+                let Value::Ref(photo) = item else {
+                    panic!("a photo has an identity")
+                };
+                tilolang_tilo::naming::resource_id(PHOTOS, &photo.target.id_string())
+            })
+            .collect::<Vec<_>>()
+    };
+    session.settle();
+    assert_eq!(photos(), before);
+    // Choose the middle picture. A press that removes the first one cannot pass.
+    let chosen = PICTURES[1].0;
+    session.window.press_named(chosen);
+    session.settle();
+    assert_eq!(session.hosted().window_title(), Some(chosen));
+
+    session
+        .window
+        .press_key(ui::winit::keyboard::NamedKey::Delete);
+    session.settle();
+    assert!(session.says("Remove from library"));
+    session.window.press_named("Cancel");
+    session.settle();
+    assert!(!session.says("Remove from library"));
+    assert!(session.asked().is_empty());
+    assert_eq!(photos(), before);
+
+    session
+        .window
+        .press_key(ui::winit::keyboard::NamedKey::Delete);
+    session.settle();
+    for approve in [false, true] {
+        session.window.press_named("Remove from library");
+        session.settle();
+        assert_eq!(session.asked(), ["remove"]);
+        assert_eq!(photos(), before);
+        assert_eq!(session.hosted().window_title(), Some(chosen));
+        if approve {
+            assert_eq!(session.allow_asked(), 1);
+        } else {
+            assert_eq!(session.decline_asked(), 1);
+            assert_eq!(photos(), before);
+        }
+        assert!(session.asked().is_empty());
+        assert_eq!(session.allow_asked(), 0, "nothing is left to run again");
+    }
+
+    check_removal_presses(&session, &before[1]);
+    assert_eq!(photos(), [before[0].clone(), before[2].clone()]);
+    assert!(session.says(PICTURES[0].0));
+    assert!(!session.says(chosen));
+    session.window.chord(&["ctrl"], "z");
+    session.settle();
+    assert_eq!(photos(), before);
+    assert!(session.says(chosen));
+    check_removal_presses(&session, &before[1]);
 }
 
 /// What never answers a question this chooser is not asked.
