@@ -9264,7 +9264,7 @@ test('Browser keeps the trusted focused address through submit dispatch', async 
   assert.deepEqual(await tab.evaluate('[submissions, document.querySelector("iframe").src === location.origin + "/index.html"]'), [2, true]);
 });
 
-async function browserTabs(t, sandbox = '') {
+async function browserTabs(t, sandbox = '', {barWithoutNotice = false} = {}) {
   const tab = await fixture(t, `
     let id = 0;
     const field = '<input class="w-input" data-record="page" data-k="start" data-submit="1" data-a="edit">';
@@ -9301,7 +9301,8 @@ async function browserTabs(t, sandbox = '') {
     };
     window.views = mountWindowGroup({
       container:document.body, client, app:'so.tilo.browser', locale:'en-US', saved:takeWindowGroup(window),
-      mount:(container,windowBar) => mountTilolangApp({container, windowBar, appDir:'apps/tl/browser',
+      mount:(container,windowBar) => mountTilolangApp({container, appDir:'apps/tl/browser',
+        windowBar:${barWithoutNotice ? '{...windowBar,invalidAddress:undefined}' : 'windowBar'},
         onToast(text) { window.notice = text; return {close() { window.notice = null; }}; },
         client:{peer, onChanges() {}}}),
       dispatch:(press, event) => views.session(press,event), mayOpen:async () => window.membership ?? true, changed() {},
@@ -9329,6 +9330,70 @@ async function browserTabs(t, sandbox = '') {
   };
   return {tab, key, submit, type, start};
 }
+
+test('Browser rejects a malformed port before submitting and keeps the live document', async t => {
+  const {tab, key, submit, type} = await browserTabs(t);
+  await tab.evaluate("views.setLocale('de-DE')");
+  await tab.waitFor("newTab().title === 'Neuer Tab'", {timeout:5000});
+  await submit('garden');
+  const bad = await tab.evaluate(`(() => {
+    window.original = frame();
+    return location.origin + 'garden';
+  })()`);
+  await type(bad);
+  await key('Enter');
+  assert.deepEqual(await tab.evaluate(`[sent.length, frame() === original, original.isConnected,
+    input().value, document.activeElement === input(), input().getAttribute('aria-invalid'), !!window.notice]`),
+    [1, true, true, bad, true, 'true', true]);
+  assert.match(await tab.evaluate('window.notice'), /Webadresse/);
+  await key('Escape');
+  assert.deepEqual(await tab.evaluate('[sent.length, frame() === original, input().hasAttribute("aria-invalid"), !!window.notice]'),
+    [1, true, false, false]);
+  await type(await tab.evaluate("location.origin + '/index.html?next'"));
+  await key('Enter');
+  await tab.waitFor("frame()?.src.endsWith('?next')", {timeout:5000});
+  assert.deepEqual(await tab.evaluate('[sent.length, original.isConnected]'), [2, false]);
+});
+
+test('a malformed Browser draft cannot consume a composition, survive session replacement or block a search', async t => {
+  const {tab,key,submit,type} = await browserTabs(t,'',{barWithoutNotice:true});
+  await submit('herbs');
+  await tab.evaluate(`window.first = frame();
+    window.errors = []; addEventListener('error', e => errors.push(e.message));
+    input().focus(); input().select(); input().addEventListener('keydown', e => { window.ime = e.isComposing; }, {once:true})`);
+  const bad = 'https://[';
+  await tab.send('Input.imeSetComposition',{text:bad,selectionStart:bad.length,selectionEnd:bad.length});
+  await tab.send('Input.dispatchKeyEvent',{type:'rawKeyDown',key:'Enter',code:'Enter',windowsVirtualKeyCode:13});
+  await tab.send('Input.dispatchKeyEvent',{type:'keyUp',key:'Enter',code:'Enter',windowsVirtualKeyCode:13});
+  assert.ok(await tab.evaluate('ime && first === frame() && sent.length === 1 && !window.notice'));
+  await tab.send('Input.imeSetComposition',{text:'',selectionStart:0,selectionEnd:0});
+  await type(bad);
+  await tab.evaluate('input().dispatchEvent(new KeyboardEvent("keydown",{key:"Enter",bubbles:true}))');
+  assert.ok(await tab.evaluate('first === frame() && sent.length === 1 && !window.notice'));
+  await key('Enter');
+  assert.deepEqual(await tab.evaluate('[window.notice,errors,first===frame(),sent.length]'),
+    ['Check the web address and try again.',[],true,1]);
+  await tab.evaluate('recheck()');
+  await key('Enter');
+  assert.match(await tab.evaluate('window.notice'),/Press Enter/);
+  await tab.evaluate('answer(true)');
+  await tab.waitFor('!newTab().disabled');
+  assert.ok(await tab.evaluate('first===frame() && sent.length===1'));
+  await key('Enter');
+  assert.ok(await tab.evaluate('input().getAttribute("aria-invalid")==="true" && first===frame() && sent.length===1'));
+  await tab.evaluate('peer.actions = {}; update()');
+  await tab.waitFor('!newTab().disabled && !!input()');
+  assert.deepEqual(await tab.evaluate('[first.isConnected,!!frame(),input().value,!!window.notice,sent.length]'),
+    [false,false,'',false,1]);
+  // Observe only the argument. The fixture never contacts a search engine.
+  await tab.evaluate('window.destination = location.origin + "/index.html?local"');
+  for (const text of ['https://[ syntax guide','apple pie','http://[::1]:8080/path%20name']) {
+    await type(text);
+    await key('Enter');
+    assert.deepEqual(await tab.evaluate('[sent.at(-1),!!window.notice,errors]'),[text,false,[]]);
+  }
+  assert.equal(await tab.evaluate('sent.length'),4);
+});
 
 test('Browser keeps a trusted address through a membership check and waits for a new Return', async t => {
   const {tab, key, type} = await browserTabs(t);
@@ -11218,7 +11283,14 @@ test('typed and history visits cannot leave a previous document under a differen
   const empty = other + '/empty', next = garden + '/next';
   await visit(empty);
   await visit(next);
+  // A malformed edit for the other site must leave the current document
+  // and the exact Back and Forward sequence alone.
+  await tab.evaluate('window.beforeMistake = frame(); true');
+  await edit(other + 'oops/empty');
+  assert.ok(await tab.evaluate('input().getAttribute("aria-invalid") === "true" && frame() === beforeMistake'));
+  assert.deepEqual(visits, expected);
   await visit(empty, -1);
+  assert.ok(await tab.evaluate('!input().hasAttribute("aria-invalid") && !window.notice'));
   await visit(anchor, -1);
   await visit(empty, 1);
   await visit(next, 1);

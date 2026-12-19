@@ -7484,8 +7484,10 @@ export function mountTilolangApp({
       field.value === edit.value && field.dataset.record === edit.record &&
       field.dataset.k === edit.k && field.dataset.lvl === edit.lvl;
   }
-  let addressNotice;
+  let addressNotice, invalidAddress;
   function clearAddressNotice() {
+    invalidAddress?.removeAttribute('aria-invalid');
+    invalidAddress = null;
     addressNotice?.close?.();
     addressNotice = null;
   }
@@ -9192,11 +9194,15 @@ export function mountTilolangApp({
       flushPendingEditPressed();
       const field = ev.target;
       if (field === addressField()) {
+        // An app can still receive plain text without permission to open a
+        // site. A synthetic key must never discard an existing document.
+        if (!ev.isTrusted && frameAddress()) return;
         // Keep typing available through a recheck. Never replay a key on
         // completion. The next deliberate Return can use the same draft.
         if (!windowBar.selected() || !engine || handle == null) {
           if (ev.isTrusted && field === doc.activeElement) {
-            addressNotice = onToast(windowBar.addressWait()) ?? addressNotice;
+            clearAddressNotice();
+            addressNotice = onToast(windowBar.addressWait());
           }
           return;
         }
@@ -9206,6 +9212,16 @@ export function mountTilolangApp({
         const edit = addressEdits.get(field);
         // A replaced draft must not fall through as a new explicit URL.
         if (field !== doc.activeElement || !currentAddressEdit(field, edit)) return;
+        // Reject malformed HTTP addresses before Browser commits a new
+        // starting address. Browser treats words separated by spaces as
+        // search or extension input. Keep those on its normal submit path.
+        const typed = edit.value.trim();
+        if (/^https?:\/\//i.test(typed) && !typed.includes(' ') && !URL.canParse(typed)) {
+          field.setAttribute('aria-invalid', 'true');
+          invalidAddress = field;
+          addressNotice = onToast(windowBar.invalidAddress?.() ?? 'Check the web address and try again.');
+          return;
+        }
         addressEdits.delete(field);
         const address = browserSiteAddress(edit.value);
         if (address) return editAndSubmitAddress(field, address);

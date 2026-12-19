@@ -447,6 +447,7 @@ export function mountWindowGroup({container, client, app, locale, saved, mount, 
           // selected() can authorize a visit, at the time of the gesture.
           draftOwner:() => current === tab && visible && !disposed ? draftOwner(peer) : null,
           addressWait:() => say('address-wait', 'Address not opened. Press Enter again when the tabs are available.'),
+          invalidAddress:() => say('address-invalid', 'Check the web address and try again.'),
           onAddress:(source, submitted) => moved(tab, source, submitted),
           onAddressEdit:() => { if (current === tab) cancelOffer(); },
           onAddressReady(layout) {

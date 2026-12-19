@@ -228,6 +228,7 @@ window-again = Open starting address in a new tab…
 window-confirm-start = Open starting address on { $site }
 window-resume = Open { $site }/
 window-address-wait = Address not opened. Press Enter again when the tabs are available.
+window-address-invalid = Check the web address and try again.
 
 assistant-model-device = Models on
 setting-unconfirmed = Couldn’t confirm the saved setting.

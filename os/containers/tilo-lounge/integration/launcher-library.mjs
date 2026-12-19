@@ -176,6 +176,26 @@ async function exercise(tab, url, origin, strip, requests) {
     !blurs && editor.selectionStart === editor.value.length && editor.selectionEnd === editor.value.length`));
   assert.ok(await tab.evaluate('frame() === original && selected() === originalTab'));
   await check();
+  // An invalid edit is still a draft. It cannot replace the linked page,
+  // create a history entry or open a second notification on another Return.
+  await tab.evaluate('address().focus(); address().select()');
+  const invalid = origin + 'oops/next';
+  await tab.send('Input.insertText',{text:invalid});
+  for (let i=0; i<2; i++) {
+    await enter();
+    assert.deepEqual(await tab.evaluate(`[address().value,document.activeElement===editor,
+      editor.getAttribute('aria-invalid'),frame()===original,original.isConnected,
+      selected()===originalTab,selected().ariaLabel===titleBefore,
+      document.querySelectorAll('[data-toast-text="Check the web address and try again."]').length,
+      [...document.querySelectorAll('.w-window-step button')].every(button=>button.disabled)]`),
+      [invalid,true,'true',true,true,true,true,1,true]);
+    assert.deepEqual(requests,['/garden','/seeds']);
+  }
+  await key(tab,'Escape');
+  assert.deepEqual(await tab.evaluate(`[address().value,document.activeElement===editor,
+    editor.hasAttribute('aria-invalid'),!!document.querySelector('[data-toast-text="Check the web address and try again."]')]`),
+    [origin + '/garden',true,false,false]);
+  await check();
   for (const section of ['History','Bookmarks']) {
     // The production peer hides resourceScope until it is ready. The action
     // session, device and member all stay the same in this transition.

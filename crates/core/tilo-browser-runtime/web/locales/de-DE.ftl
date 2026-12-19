@@ -221,6 +221,7 @@ window-again = Startadresse in neuem Tab öffnen…
 window-confirm-start = Startadresse auf { $site } öffnen
 window-resume = { $site }/ öffnen
 window-address-wait = Adresse nicht geöffnet. Drücke die Eingabetaste erneut, sobald die Tabs verfügbar sind.
+window-address-invalid = Prüfe die Webadresse und versuche es erneut.
 
 assistant-model-device = Modelle auf
 setting-unconfirmed = Die gespeicherte Einstellung konnte nicht bestätigt werden.
