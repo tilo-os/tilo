@@ -408,6 +408,17 @@ Windows remains the default.
 
 ### Pick up where you left off
 
+If you created an identity in Imager, back it up **before restarting**.
+Choose **Back up your identity**. In **Devices and access**, choose **Back up**.
+Save the encrypted file somewhere the new system can reach, away from the
+drive you are about to write. Keep the passphrase separately. Wait for Tilo
+to verify the file. Opening Settings alone does not create a backup.
+
+On first boot, choose **Use my existing Tilo identity** and restore that
+file with its passphrase. Creating another identity would start a separate
+workspace. The identity backup restores your access. Keep a separate copy of
+files that exist only on the original computer.
+
 If you've used Tilo on another device or at tilo.sh, choose **Use my existing
 Tilo identity**. Bring it over from a device you still use or restore an
 encrypted identity backup. Check that you see the workspace you expect before

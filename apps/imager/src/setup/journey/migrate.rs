@@ -11,12 +11,12 @@ use zeroize::{Zeroize, Zeroizing};
 
 use super::*;
 
-/// The same destinations offered at the end of first boot. Neither link
-/// carries credentials or permission to transfer anything.
+/// These links carry no credentials or permission to transfer anything.
 #[derive(Clone, Copy)]
 pub(super) enum DestinationApp {
     Migrations,
     Accounts,
+    IdentityBackup,
 }
 
 impl DestinationApp {
@@ -24,6 +24,7 @@ impl DestinationApp {
         match self {
             Self::Migrations => "tilo://open#/me/so.tilo.migrate",
             Self::Accounts => "settings://accounts",
+            Self::IdentityBackup => "settings://devices_sync",
         }
     }
 }
@@ -247,6 +248,7 @@ impl SignIn {
                     self.status = Some(t(match destination {
                         DestinationApp::Migrations => "installer-migrate-open-failed",
                         DestinationApp::Accounts => "installer-migrate-accounts-failed",
+                        DestinationApp::IdentityBackup => "installer-migrate-backup-failed",
                     }));
                     self.status_is_error = true;
                 }
@@ -258,7 +260,9 @@ impl SignIn {
 
     #[cfg(test)]
     pub(super) fn complete_login(&mut self) {
-        assert!(self.choose("returning"));
+        if self.arrival.is_none() {
+            assert!(self.choose("returning"));
+        }
         let (sender, receiver) = std::sync::mpsc::channel();
         self.signing_in = Some(receiver);
         sender.send(Ok(())).unwrap();
@@ -302,6 +306,13 @@ impl InstallerPreview {
         }
         if self.sign_in.signed_in {
             for (icon, title, description, id, effect) in [
+                (
+                    Icon::Archive,
+                    "installer-migrate-backup",
+                    "installer-migrate-backup-help",
+                    "installer.migrate.backup",
+                    InstallerPreviewEffect::OpenIdentityBackupSettings,
+                ),
                 (
                     Icon::Layers,
                     "installer-migrate-open",
@@ -420,24 +431,32 @@ fn device_login_keeps_the_ticket_out_of_arguments_and_refusal_messages() {
 }
 
 #[test]
-fn declined_accounts_launch_preserves_login_and_allows_another_choice() {
-    let mut sign_in = SignIn::default();
-    sign_in.complete_login();
-    let (sender, receiver) = std::sync::mpsc::channel();
-    sign_in.opening = Some((DestinationApp::Accounts, receiver));
-    assert_eq!(
-        sign_in.open(DestinationApp::Migrations),
-        Err("installer-migrate-busy")
-    );
-    sender
-        .send(tilo_process_services::portal::LaunchOutcome::Failed(
-            "private service details".into(),
-        ))
-        .unwrap();
-    assert!(sign_in.poll());
-    assert!(sign_in.signed_in && !sign_in.busy());
-    assert_eq!(
-        sign_in.projection()["status"],
-        t("installer-migrate-accounts-failed")
-    );
+fn declined_settings_launch_preserves_login_and_allows_another_choice() {
+    for (destination, failure) in [
+        (
+            DestinationApp::Accounts,
+            "installer-migrate-accounts-failed",
+        ),
+        (
+            DestinationApp::IdentityBackup,
+            "installer-migrate-backup-failed",
+        ),
+    ] {
+        let mut sign_in = SignIn::default();
+        sign_in.complete_login();
+        let (sender, receiver) = std::sync::mpsc::channel();
+        sign_in.opening = Some((destination, receiver));
+        assert_eq!(
+            sign_in.open(DestinationApp::Migrations),
+            Err("installer-migrate-busy")
+        );
+        sender
+            .send(tilo_process_services::portal::LaunchOutcome::Failed(
+                "private service details".into(),
+            ))
+            .unwrap();
+        assert!(sign_in.poll());
+        assert!(sign_in.signed_in && !sign_in.busy());
+        assert_eq!(sign_in.projection()["status"], t(failure));
+    }
 }

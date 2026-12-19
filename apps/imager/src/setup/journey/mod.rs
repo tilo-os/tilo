@@ -149,6 +149,9 @@ pub enum InstallerPreviewEffect {
     /// Open Accounts in Settings. The person chooses and authorizes the service there.
     #[effect(kind = "outside", returns)]
     OpenAccounts,
+    /// Open Devices in Settings. Only the person can choose to export an encrypted backup.
+    #[effect(kind = "outside", returns)]
+    OpenIdentityBackupSettings,
     /// Set this device's name.
     #[effect(kind = "outside", returns)]
     SetPreviewDeviceName { value: String },
@@ -669,7 +672,9 @@ impl InstallerPreview {
             "sign-in-for-migration" => {
                 page == Page::Migrate && self.live && !self.sign_in.signed_in
             }
-            "open-migrations" | "open-accounts" => page == Page::Migrate && self.live,
+            "open-migrations" | "open-accounts" | "open-identity-backup-settings" => {
+                page == Page::Migrate && self.live
+            }
             "set-preview-device-name" => page == Page::Devices || page == Page::Machine,
             "set-target-identity-field"
             | "set-target-architecture"
@@ -827,6 +832,7 @@ impl InstallerPreview {
                     | InstallerPreviewEffect::SignInForMigration
                     | InstallerPreviewEffect::OpenMigrations
                     | InstallerPreviewEffect::OpenAccounts
+                    | InstallerPreviewEffect::OpenIdentityBackupSettings
             )
         {
             return Err("installer-migrate-busy");
@@ -974,16 +980,14 @@ impl InstallerPreview {
                 self.dirty = true;
                 return Ok(());
             }
-            InstallerPreviewEffect::OpenMigrations | InstallerPreviewEffect::OpenAccounts => {
-                let destination = if effect == InstallerPreviewEffect::OpenAccounts {
-                    migrate::DestinationApp::Accounts
-                } else {
-                    migrate::DestinationApp::Migrations
-                };
-                self.sign_in.open(destination)?;
-                self.error = None;
-                self.dirty = true;
-                return Ok(());
+            InstallerPreviewEffect::OpenMigrations => {
+                self.sign_in.open(migrate::DestinationApp::Migrations)?
+            }
+            InstallerPreviewEffect::OpenAccounts => {
+                self.sign_in.open(migrate::DestinationApp::Accounts)?
+            }
+            InstallerPreviewEffect::OpenIdentityBackupSettings => {
+                self.sign_in.open(migrate::DestinationApp::IdentityBackup)?
             }
             InstallerPreviewEffect::CheckStorage if page == Page::Storage && self.live => {
                 self.storage.review_capacity();
@@ -1860,6 +1864,7 @@ impl InstallerPreview {
         for action in [
             InstallerPreviewEffect::OPEN_MIGRATIONS,
             InstallerPreviewEffect::OPEN_ACCOUNTS,
+            InstallerPreviewEffect::OPEN_IDENTITY_BACKUP_SETTINGS,
         ] {
             if !self.effect_page_admitted(action.id()) {
                 continue;

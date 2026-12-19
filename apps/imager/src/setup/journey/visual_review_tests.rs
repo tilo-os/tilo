@@ -91,6 +91,7 @@ fn current_migrate_password_and_review_raster_matrix() {
                 evidence(app.harness(), &format!("migrate-{tag}"));
                 app.edit(|preview| {
                     preview.live = true;
+                    assert!(preview.sign_in.choose("new"));
                     preview.sign_in.complete_login();
                 });
                 evidence(app.harness(), &format!("migrate-ready-{tag}"));

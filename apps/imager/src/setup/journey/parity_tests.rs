@@ -374,6 +374,12 @@ fn the_internal_staging_route_walks_the_review_and_keeps_the_setup_when_no_relea
         "sign_in_required",
         &t("installer-migrate-login-required"),
     );
+    assert_refused(
+        &mut app,
+        &InstallerPreviewEffect::OpenIdentityBackupSettings,
+        "sign_in_required",
+        &t("installer-migrate-login-required"),
+    );
     // Someone new to Tilo names the identity this computer makes for them; until they do, there
     // is nothing to make.
     let chosen = app
@@ -425,6 +431,8 @@ fn the_internal_staging_route_walks_the_review_and_keeps_the_setup_when_no_relea
         &[
             t("installer-preview-migrate-heading"),
             t("installer-migrate-signed-in"),
+            t("installer-migrate-backup"),
+            t("installer-migrate-backup-help"),
             t("installer-migrate-open"),
             t("installer-migrate-review"),
             t("installer-migrate-accounts"),
@@ -437,6 +445,7 @@ fn the_internal_staging_route_walks_the_review_and_keeps_the_setup_when_no_relea
             "back-in-preview",
             "continue-preview",
             "open-accounts",
+            "open-identity-backup-settings",
             "open-migrations",
             "read-preview",
             "restart-preview",
@@ -544,7 +553,7 @@ fn the_internal_staging_route_walks_the_review_and_keeps_the_setup_when_no_relea
             t("installer-preview-review-heading"),
             t("installer-preview-review-intro"),
             t("installer-review-setup"),
-            t("installer-preview-deferred-handoff"),
+            t("installer-preview-restore-handoff"),
             t("installer-preview-prepare-direct"),
         ],
     );
